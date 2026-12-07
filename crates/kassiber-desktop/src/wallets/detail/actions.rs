@@ -385,150 +385,34 @@ pub fn submit_edit(app: &mut App) {
     if e.pending {
         return;
     }
-    let next_label = e.label.text.trim().to_owned();
-    if next_label.is_empty() {
+    if e.label.text.trim().is_empty() {
         return edit_error(app, t("connections:detail.edit.errorEnterLabel"));
     }
-    if enc && e.passphrase.text.is_empty() {
-        return edit_error(app, t("connections:detail.auth.enterPassphrase"));
-    }
-    if !enc && e.ack.text.trim() != CHANGE_ACK {
-        return edit_error(
-            app,
-            tr(
-                "connections:detail.edit.errorPlaintextAck",
-                &[("ack", CHANGE_ACK)],
-            ),
+    let (mut args, name_only) = match edit_request(app, &c, e) {
+        Ok(request) => request,
+        Err(message) => return edit_error(app, message),
+    };
+    // A name alone needs no re-authentication: it opens no connection, changes no accounting
+    // and is undone the same way (docs/reference/daemon.md). Anything beside it still does.
+    if !name_only {
+        if enc && e.passphrase.text.is_empty() {
+            return edit_error(app, t("connections:detail.auth.enterPassphrase"));
+        }
+        if !enc && e.ack.text.trim() != CHANGE_ACK {
+            return edit_error(
+                app,
+                tr(
+                    "connections:detail.edit.errorPlaintextAck",
+                    &[("ack", CHANGE_ACK)],
+                ),
+            );
+        }
+        args.insert(
+            "auth_response".into(),
+            auth(app, &e.passphrase.text, "plaintext_change_ack", CHANGE_ACK),
         );
     }
-    let kind = edit_kind(&c);
-    let label_changed = next_label != c.label;
-    let material = e.material.text.trim().to_owned();
-    let gap_text = e.gap.text.trim().to_owned();
-    let birthday = e.birthday.text.trim().to_owned();
-    let store_id = e.store_id.text.trim().to_owned();
-    let payment = e.payment_method.text.trim().to_owned();
-    let backend = e.backend.trim().to_owned();
-    let source_file = e.source_file.text.trim().to_owned();
-    let mut changes = Map::new();
-    let mut clear: Vec<&str> = vec![];
-    let current_birthday = birthday_of(app, &c);
-    let wallet_types = wallet_script_types(app, &c);
-    let xpub_wallet = !wallet_types.is_empty();
-    if kind == Some("descriptor") && !material.is_empty() {
-        let (dk, dlabel, dhint) = detect_material(&material);
-        if dk == "unknown" {
-            return edit_error(app, dhint.unwrap_or(dlabel));
-        }
-        if dk == "bare-xpub" && e.script_types.is_empty() {
-            return edit_error(app, t("connections:detail.edit.errorSelectScriptType"));
-        }
-        changes.insert("wallet_material".into(), json!(material));
-        if dk == "bare-xpub" {
-            changes.insert("script_types".into(), json!(e.script_types));
-        }
-    } else if kind == Some("descriptor") && xpub_wallet && !same_set(&e.script_types, &wallet_types)
-    {
-        if e.script_types.is_empty() {
-            return edit_error(app, t("connections:detail.edit.errorSelectScriptType"));
-        }
-        changes.insert("script_types".into(), json!(e.script_types));
-    }
-    if kind == Some("descriptor") && !gap_text.is_empty() {
-        match gap_text.parse::<i64>() {
-            Ok(g) if g > 0 => {
-                if g > MAX_GAP_LIMIT {
-                    return edit_error(
-                        app,
-                        tr(
-                            "connections:detail.edit.errorGapMax",
-                            &[("max", &super::count(MAX_GAP_LIMIT as f64))],
-                        ),
-                    );
-                }
-                if c.gap.map(|x| x as i64) != Some(g) {
-                    changes.insert("gap_limit".into(), json!(g));
-                }
-            }
-            _ => return edit_error(app, t("connections:detail.edit.errorGapPositive")),
-        }
-    }
-    let backend_kind = effective_backend_kind(app, &c, e);
-    if kind == Some("descriptor") || backend_kind.as_deref() == Some("bitcoinrpc") {
-        if birthday.is_empty() {
-            if !current_birthday.is_empty() {
-                clear.push("birthday");
-            }
-        } else {
-            let Some(iso) = crate::ui::date_picker::normalize_date(&birthday) else {
-                return edit_error(app, t("connections:add.validation.birthdayInvalid"));
-            };
-            if iso != current_birthday {
-                changes.insert("birthday".into(), json!(iso));
-            }
-        }
-    }
-    if kind == Some("btcpay") {
-        if !store_id.is_empty() {
-            changes.insert("store_id".into(), json!(store_id));
-        }
-        if !payment.is_empty() {
-            changes.insert("payment_method_id".into(), json!(payment));
-        }
-        if !backend.is_empty() {
-            changes.insert("backend".into(), json!(backend));
-        }
-    }
-    if live_backend_source(app, &c) && kind != Some("btcpay") {
-        let wb = super::wallet_detail(app, &c)
-            .and_then(|w| w.get("backend"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        if backend == CLEAR_BACKEND {
-            clear.push("backend");
-        } else if !backend.is_empty()
-            && (Some(backend.as_str()) != s(&wb, "name") || s(&wb, "source") != Some("explicit"))
-        {
-            changes.insert("backend".into(), json!(backend));
-        }
-    }
-    if kind == Some("file-wallet") && !source_file.is_empty() {
-        changes.insert("source_file".into(), json!(source_file));
-    }
-    let routes = provenance_routes(app, &c);
-    if e.clear_provenance && !routes.is_empty() {
-        clear.push("btcpay_provenance");
-    } else if !e.removed_routes.is_empty() {
-        let next: Vec<Value> = routes
-            .iter()
-            .filter(|r| !e.removed_routes.contains(&route_key(r)))
-            .cloned()
-            .collect();
-        if next.is_empty() {
-            clear.push("btcpay_provenance");
-        } else if next.len() != routes.len() {
-            changes.insert("btcpay_provenance".into(), json!(next));
-        }
-    }
-    if e.deprecated != is_deprecated(app, &c) {
-        changes.insert("deprecated".into(), json!(e.deprecated));
-    }
-    if !label_changed && changes.is_empty() && clear.is_empty() {
-        return edit_error(app, t("connections:detail.edit.errorChangeNothing"));
-    }
-    let mut args = Map::new();
-    args.insert("wallet".into(), json!(c.id));
-    if label_changed {
-        args.insert("label".into(), json!(next_label));
-    }
-    args.extend(changes);
-    if !clear.is_empty() {
-        args.insert("clear".into(), json!(clear));
-    }
-    args.insert(
-        "auth_response".into(),
-        auth(app, &e.passphrase.text, "plaintext_change_ack", CHANGE_ACK),
-    );
+
     args.insert("expected_scope".into(), app.expected_scope());
     let (next, serial) = app
         .wallets
@@ -553,6 +437,147 @@ pub fn submit_edit(app: &mut App) {
             e.pending = true;
         }
     }
+}
+
+/// Whether the open Edit form changes more than the name, so it asks for the passphrase or the
+/// typed confirmation: not while nothing or only the name changed.
+pub fn edit_needs_confirm(app: &App, c: &Conn) -> bool {
+    let Some(e) = app.wallets.detail.edit.as_ref() else {
+        return false;
+    };
+    match edit_request(app, c, e) {
+        Ok((_, name_only)) => !name_only,
+        Err(message) => message != t("connections:detail.edit.errorChangeNothing"),
+    }
+}
+
+/// The `ui.wallets.update` arguments the Edit form asks for (without re-authentication), and
+/// whether they change only the name.
+fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>, bool), String> {
+    let next_label = e.label.text.trim().to_owned();
+    let kind = edit_kind(c);
+    let label_changed = next_label != c.label;
+    let material = e.material.text.trim().to_owned();
+    let gap_text = e.gap.text.trim().to_owned();
+    let birthday = e.birthday.text.trim().to_owned();
+    let store_id = e.store_id.text.trim().to_owned();
+    let payment = e.payment_method.text.trim().to_owned();
+    let backend = e.backend.trim().to_owned();
+    let source_file = e.source_file.text.trim().to_owned();
+    let mut changes = Map::new();
+    let mut clear: Vec<&str> = vec![];
+    let current_birthday = birthday_of(app, c);
+    let wallet_types = wallet_script_types(app, c);
+    let xpub_wallet = !wallet_types.is_empty();
+    if kind == Some("descriptor") && !material.is_empty() {
+        let (dk, dlabel, dhint) = detect_material(&material);
+        if dk == "unknown" {
+            return Err(dhint.unwrap_or(dlabel));
+        }
+        if dk == "bare-xpub" && e.script_types.is_empty() {
+            return Err(t("connections:detail.edit.errorSelectScriptType"));
+        }
+        changes.insert("wallet_material".into(), json!(material));
+        if dk == "bare-xpub" {
+            changes.insert("script_types".into(), json!(e.script_types));
+        }
+    } else if kind == Some("descriptor") && xpub_wallet && !same_set(&e.script_types, &wallet_types)
+    {
+        if e.script_types.is_empty() {
+            return Err(t("connections:detail.edit.errorSelectScriptType"));
+        }
+        changes.insert("script_types".into(), json!(e.script_types));
+    }
+    if kind == Some("descriptor") && !gap_text.is_empty() {
+        match gap_text.parse::<i64>() {
+            Ok(g) if g > 0 => {
+                if g > MAX_GAP_LIMIT {
+                    return Err(tr(
+                        "connections:detail.edit.errorGapMax",
+                        &[("max", &super::count(MAX_GAP_LIMIT as f64))],
+                    ));
+                }
+                if c.gap.map(|x| x as i64) != Some(g) {
+                    changes.insert("gap_limit".into(), json!(g));
+                }
+            }
+            _ => return Err(t("connections:detail.edit.errorGapPositive")),
+        }
+    }
+    let backend_kind = effective_backend_kind(app, c, e);
+    if kind == Some("descriptor") || backend_kind.as_deref() == Some("bitcoinrpc") {
+        if birthday.is_empty() {
+            if !current_birthday.is_empty() {
+                clear.push("birthday");
+            }
+        } else {
+            let Some(iso) = crate::ui::date_picker::normalize_date(&birthday) else {
+                return Err(t("connections:add.validation.birthdayInvalid"));
+            };
+            if iso != current_birthday {
+                changes.insert("birthday".into(), json!(iso));
+            }
+        }
+    }
+    if kind == Some("btcpay") {
+        if !store_id.is_empty() {
+            changes.insert("store_id".into(), json!(store_id));
+        }
+        if !payment.is_empty() {
+            changes.insert("payment_method_id".into(), json!(payment));
+        }
+        if !backend.is_empty() {
+            changes.insert("backend".into(), json!(backend));
+        }
+    }
+    if live_backend_source(app, c) && kind != Some("btcpay") {
+        let wb = super::wallet_detail(app, c)
+            .and_then(|w| w.get("backend"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        if backend == CLEAR_BACKEND {
+            clear.push("backend");
+        } else if !backend.is_empty()
+            && (Some(backend.as_str()) != s(&wb, "name") || s(&wb, "source") != Some("explicit"))
+        {
+            changes.insert("backend".into(), json!(backend));
+        }
+    }
+    if kind == Some("file-wallet") && !source_file.is_empty() {
+        changes.insert("source_file".into(), json!(source_file));
+    }
+    let routes = provenance_routes(app, c);
+    if e.clear_provenance && !routes.is_empty() {
+        clear.push("btcpay_provenance");
+    } else if !e.removed_routes.is_empty() {
+        let next: Vec<Value> = routes
+            .iter()
+            .filter(|r| !e.removed_routes.contains(&route_key(r)))
+            .cloned()
+            .collect();
+        if next.is_empty() {
+            clear.push("btcpay_provenance");
+        } else if next.len() != routes.len() {
+            changes.insert("btcpay_provenance".into(), json!(next));
+        }
+    }
+    if e.deprecated != is_deprecated(app, c) {
+        changes.insert("deprecated".into(), json!(e.deprecated));
+    }
+    if !label_changed && changes.is_empty() && clear.is_empty() {
+        return Err(t("connections:detail.edit.errorChangeNothing"));
+    }
+    let name_only = changes.is_empty() && clear.is_empty();
+    let mut args = Map::new();
+    args.insert("wallet".into(), json!(c.id));
+    if label_changed {
+        args.insert("label".into(), json!(next_label));
+    }
+    args.extend(changes);
+    if !clear.is_empty() {
+        args.insert("clear".into(), json!(clear));
+    }
+    Ok((args, name_only))
 }
 
 fn same_set(a: &[String], b: &[String]) -> bool {

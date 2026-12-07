@@ -190,3 +190,40 @@ fn path_text(value: &Value, keys: &[&str]) -> String {
         None => String::new(),
     }
 }
+
+#[test]
+fn a_new_name_alone_needs_no_confirmation_but_anything_beside_it_does() {
+    let desk = Desk::new("desktop_asset_scope_unrecorded");
+    let label = |desk: &Desk| -> String {
+        desk.connection()
+            .query_row("SELECT label FROM wallets WHERE id='exchange'", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let renamed = desk.ask(UPDATE, r#"{"wallet": "Exchange", "label": "Kraken main"}"#);
+    assert_eq!(kind_of(&renamed), UPDATE, "{renamed:?}");
+    assert_eq!(label(&desk), "Kraken main");
+    // A name beside any other change still needs the acknowledgement, and
+    // nothing is written without it.
+    let refused = desk.ask(
+        UPDATE,
+        r#"{"wallet": "Kraken main", "label": "Kraken", "asset_scope": "crypto"}"#,
+    );
+    assert_eq!(error_code(&refused), "validation");
+    assert_eq!(label(&desk), "Kraken main");
+    assert!(stored_config(&desk, "exchange")
+        .get("asset_scope")
+        .is_none());
+    let cleared = desk.ask(
+        UPDATE,
+        r#"{"wallet": "Kraken main", "label": "Kraken", "clear": ["backend"]}"#,
+    );
+    assert_eq!(error_code(&cleared), "validation");
+    let both = update(
+        &desk,
+        r#""wallet": "Kraken main", "label": "Kraken", "asset_scope": "crypto""#,
+    );
+    assert_eq!(kind_of(&both), UPDATE, "{both:?}");
+    assert_eq!(label(&desk), "Kraken");
+}

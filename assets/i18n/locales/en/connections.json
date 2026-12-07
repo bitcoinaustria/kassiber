@@ -367,7 +367,8 @@
     "edit": {
       "title": "Edit connection",
       "descriptionEncrypted": "Confirm this change with the local database passphrase.",
-      "descriptionPlaintext": "These books are not encrypted, so type the confirmation word to continue.",
+      "descriptionPlaintext": "These books are not encrypted, so type CHANGE LOCAL DATA below to confirm this change.",
+      "descriptionName": "A new name is saved as it is. Other changes ask you to confirm them.",
       "label": "Label",
       "syncBackend": "Sync backend",
       "keepCurrentBackend": "Keep current backend",
@@ -407,7 +408,7 @@
       "deprecated": "Deprecated wallet",
       "deprecatedHelper": "Keeps its history but skips this wallet in Refresh all and background refresh. You can still refresh it by hand.",
       "passphrase": "Passphrase",
-      "plaintextChallenge": "Plaintext change challenge",
+      "plaintextChallenge": "Type CHANGE LOCAL DATA to confirm",
       "saving": "Saving…",
       "errorEnterLabel": "Enter a connection label.",
       "errorChangeNothing": "Change the label or update at least one field.",

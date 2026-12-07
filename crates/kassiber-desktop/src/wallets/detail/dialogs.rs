@@ -200,13 +200,16 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         .map(str::to_owned);
     let chain = super::wallet_chain(app, c);
     let mut items: Vec<El> = vec![];
+    // A new name alone is saved as it is; anything more asks for the passphrase or the typed
+    // confirmation, and only then shows its field.
+    let confirm = actions::edit_needs_confirm(app, c);
     items.push(ui::dialog_header(
         tk,
         &t("connections:detail.edit.title"),
-        &t(if enc {
-            "connections:detail.edit.descriptionEncrypted"
-        } else {
-            "connections:detail.edit.descriptionPlaintext"
+        &t(match (confirm, enc) {
+            (false, _) => "connections:detail.edit.descriptionName",
+            (true, true) => "connections:detail.edit.descriptionEncrypted",
+            (true, false) => "connections:detail.edit.descriptionPlaintext",
         }),
     ));
     let label_name = t("connections:detail.edit.label");
@@ -737,7 +740,7 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                 },
             )),
     );
-    if enc {
+    if confirm && enc {
         let name = t("connections:detail.edit.passphrase");
         items.push(ui::group(
             tk,
@@ -761,7 +764,7 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                 ),
             ],
         ));
-    } else {
+    } else if confirm {
         let name = t("connections:detail.edit.plaintextChallenge");
         items.push(ui::group(
             tk,

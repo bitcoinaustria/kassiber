@@ -592,8 +592,16 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
-            return Ok((Some(required), false));
+        // A new name alone opens no connection, changes no accounting and is undone the same
+        // way, so it needs no passphrase or typed acknowledgement; anything beside it does.
+        let name_only = kind == "ui.wallets.update"
+            && label.is_some()
+            && config.as_object().is_some_and(|o| o.is_empty())
+            && clear.is_empty();
+        if !name_only {
+            if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
+                return Ok((Some(required), false));
+            }
         }
         if kind == "ui.wallets.delete" {
             Operation::Delete {

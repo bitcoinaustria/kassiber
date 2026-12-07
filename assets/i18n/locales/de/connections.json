@@ -367,7 +367,8 @@
     "edit": {
       "title": "Verbindung bearbeiten",
       "descriptionEncrypted": "Bestätige diese Änderung mit der lokalen Datenbank-Passphrase.",
-      "descriptionPlaintext": "Diese Bücher sind nicht verschlüsselt. Tippe das Bestätigungswort ein, um fortzufahren.",
+      "descriptionPlaintext": "Diese Bücher sind nicht verschlüsselt. Tippe unten CHANGE LOCAL DATA, um diese Änderung zu bestätigen.",
+      "descriptionName": "Ein neuer Name wird direkt gespeichert. Andere Änderungen musst du bestätigen.",
       "label": "Label",
       "syncBackend": "Sync-Backend",
       "keepCurrentBackend": "Aktuelles Backend behalten",
@@ -407,7 +408,7 @@
       "deprecated": "Veraltete Wallet",
       "deprecatedHelper": "Behält die Historie, überspringt diese Wallet aber bei „Alle aktualisieren“ und der Hintergrund-Aktualisierung. Manuell aktualisieren geht weiterhin.",
       "passphrase": "Passphrase",
-      "plaintextChallenge": "Bestätigung für Änderung im Klartextmodus",
+      "plaintextChallenge": "Tippe CHANGE LOCAL DATA zur Bestätigung",
       "saving": "Wird gespeichert…",
       "errorEnterLabel": "Gib ein Verbindungslabel ein.",
       "errorChangeNothing": "Ändere das Label oder aktualisiere mindestens ein Feld.",
