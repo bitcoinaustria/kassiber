@@ -1059,23 +1059,12 @@ pub fn resolver(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                 list = list.child(component_row(app, tk, c, xl));
             }
             if comps.len() > visible {
-                list = list.child(
-                    row().w_full().pt(tk.r(0.25)).justify_center().child(
-                        btn::button(
-                            tk,
-                            "cc-load-more",
-                            Variant::Outline,
-                            Size::Sm,
-                            None,
-                            &t("review:swap.loadMore"),
-                            true,
-                        )
-                        .on_press(|a: &mut App| {
-                            let s = &mut a.custody.comps;
-                            s.visible = (if s.visible == 0 { PAGE } else { s.visible }) + PAGE;
-                        }),
-                    ),
-                );
+                // The next components show as the list's end scrolls into view.
+                let shown = visible.min(comps.len());
+                list = list.child(crate::ui::more::end("cc", shown, |a: &mut App| {
+                    let s = &mut a.custody.comps;
+                    s.visible = (if s.visible == 0 { PAGE } else { s.visible }) + PAGE;
+                }));
             }
             content = content.child(list);
         }
@@ -1342,11 +1331,7 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(body)
         .child(footer);
     // `kit::dialog`'s frame, without its padding: the header, body and footer carry their own.
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop("cc-dialog-scrim", wash)
             .on_press(close_form_guarded)
@@ -1402,7 +1387,7 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .h(height)
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .clip_rounded(tk.r(1.0))

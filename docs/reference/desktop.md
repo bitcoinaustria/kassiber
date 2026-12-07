@@ -217,15 +217,22 @@ dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
 elsewhere).
 
-Dialogs, the palette, and the sync progress card share the command palette's
-treatment: the same faint, unblurred backdrop and frosted surface. Sheets, the
-right panel's sheet and the Settings modal follow T3 Code instead: an opaque
-popover (or page) surface over a dimmed, 4px-blurred backdrop. Dialogs hang
-from one anchor below the title bar (8% of the window height, at least 1rem;
-`dialog_top` in `src/shell/mod.rs`) instead of centring, so a dialog whose
-content changes size grows downward rather than jumping. Yes/no confirmations
-are the exception (`confirm_dialog` in `src/settings/controls.rs`, shared by
-Settings and the assistant): they are centred in the window, show the
+Dialogs, confirmations, the palette, and the sync progress card share the
+command palette's treatment: the same faint, unblurred backdrop
+(`dialog_wash` in `src/shell/mod.rs`) and frosted surface (`dialog_blur`).
+Sheets, the right panel's sheet and the Settings modal follow T3 Code instead:
+an opaque popover (or page) surface over a dimmed, 4px-blurred backdrop
+(`sheet_backdrop`). Backdrops, dialogs and sheets all stay below the macOS
+title bar, and a press on the backdrop closes the dialog or sheet (the Add
+connection wizard included). Dialogs are centred in the window by their
+laid-out height (`dialog_top_centered`): one that changes size while open
+keeps its top and grows downward rather than jumping, moving up only as far
+as it must to stay 1rem above the bottom, and scrolls inside beyond the window
+less the title bar and 1rem above and below (`dialog_max_h`). No dialog is
+wider than the window less 1rem each side. The search palette and the
+full-height custody component editor stay anchored near the top
+(`dialog_top`). Yes/no confirmations (`confirm_dialog` in
+`src/settings/controls.rs`, shared by Settings and the assistant) show the
 message's question as the title with the explanation below, and have no close
 mark. The question is found in the translation before names are put in
 (`Ask`), so a name with a question mark of its own stays whole in the title; Cancel, Escape and the backdrop close them. A message too long for the
@@ -810,6 +817,37 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
+Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview` and
+follows Reports' layout. Its header holds the two inputs as toolbar controls: the departure day
+(a menu button over the shared month and year calendar; empty means the core's current day)
+and the destination as a segmented EU/EEA or third-country choice, then an "Estimate" tag
+whose hover says what the page is. Stat tiles show the estimated tax with its rate, the taxable
+(Neubestand) gain with the method, the Altbestand or excluded holdings at market value, and
+when the tax is collected. While the core reports unprocessed journals, quarantines or missing
+prices, a notice lists each cause with its one action (Journals, Review; for a missing BTC price on
+the current day "Fetch current price", which asks `ui.rates.latest` only from that click, never
+during a sync, and re-reads the estimate; otherwise a link to Settings' market data) and the
+money tiles say "Provisional". A "Market value at departure" card splits the total into one bar:
+the tax-free Altbestand in emerald, the Neubestand cost basis neutral, its gain in bitcoin orange
+with the estimated tax a deeper band at its end, and a legend with each amount (the bar goes
+when shares are hidden; it is left out while a total is unpriced). Under it a what-if row sets
+the preview's `assumed_btc_price`: "Market", a share of the day's market price (−25 %, +25 %,
++50 %, ×2, rounded to a whole thousand, a hundred below 10,000) or a typed price (Enter applies
+it; `150.000`, `150,000` and `150000,50` all read). While one is set, a header tag, the tiles
+and a line under the row name the price, the Basis card shows it as "Your what-if price",
+the readiness notice still names a missing market price, and the handoff card says exports keep
+market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
+page clears it. The lots and wallet holdings follow as tables, each asset led by its rail logo
+and each lot tagged by regime in the same orange (taxable) or emerald (tax-free). A lot row
+opens Transactions on the incoming rows of its regime's acquisition window in the departure
+zone (Altbestand up to 28 February 2021, Neubestand from 1 March 2021 through the departure
+day; a lot pools its asset, so every asset bought in the window shows). A side column carries the
+Steuerberater handoff (PDF and XLSX rows, each with one Export, then the native Save As; the
+last outcome stays at the top of the card), the Basis card (country, method, departure day
+and zone, destination, the collection rule, and each price with its source and time), and the
+core's assumptions with its review gate. The page does no tax math
+([tax](tax.md#exit-tax-departure-day-and-timezone)).
+
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the
 create/update request; when the API-key field is filled, the form sends the
@@ -1111,7 +1149,7 @@ Hashing happens only during an explicit import or check, streamed, up to
 CLI or desktop, stores its outcome on the wallet it ran for, also when no
 `--wallet` named it (`config_json.exchange_sync`: time, status, counts, and for
 a failure only an error class: `auth`, `rate_limited`, `offline`, `network`,
-`protocol`, `validation`, `config`, or `other`). No provider message, hint, or
+`protocol`, `validation`, `config`, `plain_http`, or `other`). No provider message, hint, or
 response text is stored; the desktop explains the class in its own words.
 Books written before classes kept the provider's message and hint there: every
 open rewrites such a record to its class, with `secure_delete` on so the old
@@ -1283,6 +1321,16 @@ tax year on Reports shows a placeholder until that year's report arrives,
 because the previous year's figures under the new heading would be wrong.
 Filter and period changes on Transactions keep the previous rows dimmed while
 the new ones load.
+
+Long lists load more as their end scrolls into view, with no Show more or
+Load more button: rows already read show first, then the daemon's next page.
+A list shorter than the window keeps filling until the window can scroll.
+Transactions, a wallet's Transactions and Coins tabs, custody gaps, linked
+transfers, swap components, Key Exposure, Activity, Changes, the
+source-of-funds target picker and the reconcile tool rows work this way
+(`src/ui/more.rs`; a list inside its own scroll area loads only at that
+area's end). Short previews that expand in place, such as a quarantine
+cause's rows, keep their button.
 
 A sync, a journal run, a market-rate refresh, a background freshness event,
 or a mutation that changes the book starts a book refresh cycle

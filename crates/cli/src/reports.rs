@@ -177,7 +177,23 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
     if command == "reports.key-exposure" {
         return book.reports(command, &key_exposure_request(args));
     }
+    if command == "reports.exit-tax" {
+        return book.reports(command, &exit_tax_request(args));
+    }
     book.reports(command, &request(args))
+}
+
+/// The shared report request plus `--assumed-btc-price`, the exit-tax preview's what-if price
+/// (only when given, so a market-price request is unchanged).
+fn exit_tax_request(args: &Namespace) -> Value {
+    let mut request = request(args);
+    if let Some(price) = args
+        .get("assumed_btc_price")
+        .filter(|v| !matches!(v, Value::Null))
+    {
+        kassiber_envelope::set(&mut request, "assumed_btc_price", price.clone());
+    }
+    request
 }
 
 /// The shared report request plus `--taproot-hidden`, the key-exposure report's own flag.

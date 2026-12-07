@@ -245,8 +245,6 @@
       "value": "Value",
       "status": "Status",
       "showing": "Showing {{shown}} of {{total}}",
-      "showMore_one": "Show {{count}} more",
-      "showMore_other": "Show {{count}} more",
       "openAll": "Open in Transactions"
     },
     "coins": {
@@ -697,8 +695,6 @@
     "openExplorer": "Open UTXO transaction on {{explorer}}",
     "transportedRows": "Showing {{returned}} transported rows of {{total}} total active UTXOs.",
     "loadedRows": "Loaded {{loaded}} of {{total}} active UTXOs.",
-    "showMore_one": "Show {{count}} more",
-    "showMore_other": "Show {{count}} more",
     "refresh": "Refresh",
     "refreshing": "Refreshing",
     "dialog": {
@@ -1590,6 +1586,7 @@
       "protocol": "{{provider}} answered in a way Kassiber cannot read safely. Nothing was imported.",
       "refused": "Nothing was imported: one entry could not be booked safely. If the details say a type is not recognised, please report it; meanwhile you can enter it with the Generic ledger import.",
       "config": "This connection's saved key is incomplete. Remove the connection and add the exchange again with a read-only key.",
+      "plainHttp": "Kassiber did not send the key: this connection's URL or its proxy would carry it in plain http:// to another machine. Use the server's https:// address, or a .onion address through a Tor proxy on this computer.",
       "timeout": "{{provider}} did not answer in time. Try again later.",
       "network": "Kassiber could not reach {{provider}}. Check the network connection and any proxy settings.",
       "http": "{{provider}} answered with an error.",

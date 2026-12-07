@@ -245,8 +245,6 @@
       "value": "Wert",
       "status": "Status",
       "showing": "{{shown}} von {{total}}",
-      "showMore_one": "{{count}} weitere anzeigen",
-      "showMore_other": "{{count}} weitere anzeigen",
       "openAll": "In Transaktionen öffnen"
     },
     "coins": {
@@ -697,8 +695,6 @@
     "openExplorer": "UTXO-Transaktion auf {{explorer}} öffnen",
     "transportedRows": "Es werden {{returned}} geladene von insgesamt {{total}} aktiven UTXOs angezeigt.",
     "loadedRows": "{{loaded}} von {{total}} aktiven UTXOs geladen.",
-    "showMore_one": "{{count}} weitere anzeigen",
-    "showMore_other": "{{count}} weitere anzeigen",
     "refresh": "Aktualisieren",
     "refreshing": "Wird aktualisiert",
     "dialog": {
@@ -1590,6 +1586,7 @@
       "protocol": "{{provider}} hat so geantwortet, dass Kassiber die Antwort nicht sicher lesen kann. Es wurde nichts importiert.",
       "refused": "Nichts wurde importiert: Ein Eintrag ließ sich nicht sicher verbuchen. Wenn die Details sagen, dass ein Typ nicht erkannt wird, melde ihn bitte; bis dahin kannst du ihn über den Import „Allgemeines Journal“ erfassen.",
       "config": "Der gespeicherte Key dieser Verbindung ist unvollständig. Entferne die Verbindung und füge die Börse mit einem Key nur zum Lesen erneut hinzu.",
+      "plainHttp": "Kassiber hat den Schlüssel nicht gesendet: Die Adresse dieser Verbindung oder ihr Proxy würde ihn unverschlüsselt per http:// zu einem anderen Rechner schicken. Verwende die https://-Adresse des Servers oder eine .onion-Adresse über einen Tor-Proxy auf diesem Computer.",
       "timeout": "{{provider}} hat nicht rechtzeitig geantwortet. Versuche es später erneut.",
       "network": "Kassiber konnte {{provider}} nicht erreichen. Prüfe die Netzwerkverbindung und etwaige Proxy-Einstellungen.",
       "http": "{{provider}} hat mit einem Fehler geantwortet.",

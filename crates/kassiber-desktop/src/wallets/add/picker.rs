@@ -2,7 +2,7 @@
 //! columns (categories, a searchable source list, the selected source's summary). Moved here
 //! from overview/add_connection.rs; the catalog is the web's own (overview/catalog.rs).
 
-use rune::{Color, Cx, El, Shadow, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{Color, Cx, El, TextStyle, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
 use crate::i18n::t;
@@ -100,7 +100,9 @@ pub fn art(
     }
 }
 
-/// `SourceArtwork`: a bordered, muted tile around the logo (or icon / lettered badge).
+/// `SourceArtwork`: the logo (or icon / lettered badge) in its slot, with no frame (the owner
+/// removed the web's bordered muted tile); a provider whose artwork needs its brand colour
+/// behind it (`Frame::Fill`) keeps that fill.
 #[allow(clippy::too_many_arguments)]
 fn artwork(
     app: &App,
@@ -113,28 +115,12 @@ fn artwork(
     icon_pt: f32,
     radius: f32,
 ) -> El {
-    let fill = match src.frame {
-        Frame::Fill(c) => h(c),
-        Frame::Default => tk.muted.alpha(if tk.dark { 0.55 } else { 0.6 }),
-    };
-    let border = tk
-        .border
-        .alpha(tk.border.a * if tk.dark { 0.8 } else { 0.7 });
     let inner = frame_pt - 2.0 * pad - 2.0;
-    row()
-        .size(frame_pt, frame_pt)
-        .center()
-        .radius(radius)
-        .fill(fill)
-        .border(1.0, border)
-        .border_layout()
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.2 } else { 0.05 }),
-            ..Shadow::default()
-        })
-        .a11y_hidden()
+    let mut tile = row().size(frame_pt, frame_pt).center().radius(radius);
+    if let Frame::Fill(c) = src.frame {
+        tile = tile.fill(h(c));
+    }
+    tile.a11y_hidden()
         .child(art(app, cx, tk, src, art_pt, inner, icon_pt))
 }
 

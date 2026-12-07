@@ -5040,6 +5040,11 @@
        "eu_eea",
        "third_country"
       ]
+     },
+     "assumed_btc_price": {
+      "type": "string",
+      "description": "Optional what-if price for one BTC in the book's currency, e.g. \"150000\" (at most two decimals), for planning questions such as \"what if BTC is at 150k when I leave?\". Every BTC and Liquid BTC holding is then valued at it instead of the market quote, and the answer says so (assumedBtcPrice, quote source \"assumed\", assumption EXIT-012). Omit for market prices; exports never take it.",
+      "pattern": "^[0-9]{1,12}(\\.[0-9]{1,2})?$"
      }
     }
    },

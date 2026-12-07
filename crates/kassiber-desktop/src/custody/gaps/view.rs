@@ -352,34 +352,25 @@ pub fn content(
     if s.cursor.is_some() {
         let loaded = gaps.len().to_string();
         let total = model::num(&summary["total"]);
+        // The next gaps load as the list's end scrolls into view.
+        page = page.child(crate::ui::more::end("cg", gaps.len(), super::load_more));
         page = page.child(
             col()
                 .w_full()
                 .gap(tk.r(0.5))
                 .items_center()
+                .role("status")
                 .child(muted_xs(
                     tk,
-                    tr(
-                        "custodyGaps:pagination.loaded",
-                        &[("loaded", &loaded), ("total", &total)],
-                    ),
-                ))
-                .child(
-                    btn::button(
-                        tk,
-                        "cg-more",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t(if s.loading_more {
-                            "custodyGaps:pagination.loading"
-                        } else {
-                            "custodyGaps:pagination.loadMore"
-                        }),
-                        !s.loading_more,
-                    )
-                    .on_press(super::load_more),
-                ),
+                    if s.loading_more {
+                        t("custodyGaps:pagination.loading")
+                    } else {
+                        tr(
+                            "custodyGaps:pagination.loaded",
+                            &[("loaded", &loaded), ("total", &total)],
+                        )
+                    },
+                )),
         );
     }
     page

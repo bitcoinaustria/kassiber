@@ -9,6 +9,7 @@ pub mod date_picker;
 pub mod feedback;
 pub mod kit_menu;
 mod loading;
+pub mod more;
 pub mod oneline;
 pub mod popup;
 pub mod table;
