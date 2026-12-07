@@ -959,7 +959,9 @@ class Book:
         self.run("workspaces", "create", "Shop")
         self.run("profiles", "create", "--workspace", "Shop", "--fiat-currency", "EUR", "Book")
         self.run("context", "set", "--workspace", "Shop", "--profile", "Book")
-        # A regtest book: the store lists no on-chain method to tell its network.
+        # A regtest book. A store that lists no on-chain method takes the
+        # backend's declared regtest even without it; the binding also holds
+        # every other wallet here to regtest.
         instance = state.setdefault("chain_instance_id", str(uuid.uuid4()))
         plan = self.run("networks", "plan", "--environment", "regtest", "--chain-instance-id", instance)
         self.run("networks", "bind", "--environment", "regtest", "--chain-instance-id", instance,

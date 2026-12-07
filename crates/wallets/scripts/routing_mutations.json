@@ -1537,5 +1537,45 @@
       "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
     ],
     "rule": "A Bark wallet found with Ark checkout off is recommended, not skipped as disabled."
+  },
+  {
+    "id": "routing-declared-network-bark-source",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "if !(action == \"payment_ledger\" || action == \"wallet_source\" && bark)",
+    "replace": "if !(action == \"payment_ledger\")",
+    "expect_failing": [
+      "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
+    ],
+    "rule": "A Bark wallet source with no address evidence takes the BTCPay backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-setup-cli",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "    setup::fill_declared_network(&mut routes, backend[\"network\"].as_str());\n",
+    "replace": "",
+    "expect_failing": [
+      "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
+    ],
+    "rule": "`btcpay setup` gives a Lightning-only store's routes the backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-account",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "    setup::fill_declared_network(&mut routes, candidate.backend[\"network\"].as_str());\n",
+    "replace": "",
+    "expect_failing": [
+      "the_desktop_setup_gives_routes_the_new_instance_network"
+    ],
+    "rule": "The desktop's account setup gives a Lightning-only store's routes the backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-new-instance",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "\"token\": key, \"network\": network}",
+    "replace": "\"token\": key}",
+    "expect_failing": [
+      "the_desktop_setup_gives_routes_the_new_instance_network"
+    ],
+    "rule": "A BTCPay instance created during setup declares, for its routes, the network it is saved with."
   }
 ]

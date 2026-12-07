@@ -50,12 +50,11 @@ fn btcpay(hits: Arc<Mutex<Vec<String>>>) -> HandledProvider {
     .unwrap()
 }
 
-fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
+fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
     command
         .arg("--data-root")
         .arg(root.join("data"))
-        .arg("--machine")
         .args(args)
         // The test observer lets loopback through and stops anything else.
         .env("KASSIBER_TEST_NO_EGRESS", "1")
@@ -71,7 +70,13 @@ fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().expect("the binary runs");
+    command
+}
+
+fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
+    let mut all = vec!["--machine"];
+    all.extend(args);
+    let mut child = command(root, &all).spawn().expect("the binary runs");
     if let Some(text) = stdin {
         use std::io::Write;
         child
@@ -104,12 +109,8 @@ fn method<'a>(plan: &'a Value, store: &str, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {store}:{id} in {plan}"))
 }
 
-#[test]
-fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let hits = Arc::new(Mutex::new(Vec::new()));
-    let server = btcpay(hits.clone());
+/// A fresh book with no network.
+fn init(root: &Path) {
     for args in [
         &["init"][..],
         &["workspaces", "create", "Shop"],
@@ -126,22 +127,72 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     ] {
         kassiber(root, args, None);
     }
+}
+
+/// A fresh book with no network and the BTCPay backend `shop`, declared on
+/// `network` when given.
+fn book(root: &Path, server: &str, network: Option<&str>) {
+    init(root);
+    let mut args = vec![
+        "backends",
+        "create",
+        "shop",
+        "--kind",
+        "btcpay",
+        "--url",
+        server,
+        "--token-stdin",
+    ];
+    if let Some(network) = network {
+        args.extend(["--network", network]);
+    }
+    kassiber(root, &args, Some(KEY));
+}
+
+fn setup_bark_and_lightning(root: &Path) -> Value {
     kassiber(
         root,
         &[
-            "backends",
-            "create",
-            "shop",
-            "--kind",
             "btcpay",
-            "--url",
-            server.base(),
-            "--network",
-            "regtest",
-            "--token-stdin",
+            "setup",
+            "--backend",
+            "shop",
+            "--label",
+            "Shop",
+            "--route",
+            "bark:BTC-ARK=wallet_source",
+            "--route",
+            "bark:BTC-LN=payment_ledger",
+            "--no-sync",
         ],
-        Some(KEY),
-    );
+        None,
+    )
+}
+
+/// The network each wallet the setup created was saved with.
+fn networks(applied: &Value) -> Vec<(String, String)> {
+    ["wallet_sources", "payment_ledgers"]
+        .iter()
+        .flat_map(|key| applied[*key].as_array().cloned().unwrap_or_default())
+        .map(|w| {
+            (
+                w["config"]["payment_method_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
+                w["config"]["network"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let server = btcpay(hits.clone());
+    book(root, server.base(), Some("regtest"));
     assert!(hits.lock().unwrap().is_empty(), "configuring asks nothing");
 
     let plan = kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
@@ -163,21 +214,7 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
         "{down}"
     );
 
-    let applied = kassiber(
-        root,
-        &[
-            "btcpay",
-            "setup",
-            "--backend",
-            "shop",
-            "--label",
-            "Shop",
-            "--route",
-            "bark:BTC-ARK=wallet_source",
-            "--no-sync",
-        ],
-        None,
-    );
+    let applied = setup_bark_and_lightning(root);
     let sources = applied["wallet_sources"].as_array().unwrap();
     assert_eq!(sources.len(), 1, "{applied}");
     assert_eq!(
@@ -185,6 +222,16 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
         "{applied}"
     );
     assert_eq!(sources[0]["config"]["store_id"], "bark", "{applied}");
+    // No store address proves the network and the book has none: the
+    // backend's declared regtest stands in, not `main`.
+    assert_eq!(
+        networks(&applied),
+        [
+            ("BTC-ARK".to_owned(), "regtest".to_owned()),
+            ("BTC-LN".to_owned(), "regtest".to_owned())
+        ],
+        "{applied}"
+    );
     let asked = hits.lock().unwrap().clone();
     for store in ["bark", "down"] {
         let wallet = format!("/api/v1/stores/{store}/payment-methods/BTC-ARK/wallet");
@@ -193,5 +240,75 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     assert!(
         !asked.iter().any(|hit| hit.contains("/wallet/transactions")),
         "setup without sync reads no wallet history: {asked:?}"
+    );
+}
+
+/// A mainnet backend saved without a network (the documented CLI flow) keeps
+/// setting up a Lightning-only store's wallets on `main`, as before.
+#[test]
+fn an_undeclared_backend_keeps_the_mainnet_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    book(root, server.base(), None);
+    let applied = setup_bark_and_lightning(root);
+    assert_eq!(
+        networks(&applied),
+        [
+            ("BTC-ARK".to_owned(), "main".to_owned()),
+            ("BTC-LN".to_owned(), "main".to_owned())
+        ],
+        "{applied}"
+    );
+}
+
+/// The desktop's path (`ui.connections.btcpay.create`, account mode) with a
+/// new instance: the instance is saved on the network the request names, and
+/// the Lightning-only store's routes take it.
+#[test]
+fn the_desktop_setup_gives_routes_the_new_instance_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    init(root);
+    let request = json!({
+        "request_id": "1",
+        "kind": "ui.connections.btcpay.create",
+        "args": {
+            "mode": "account",
+            "label": "Shop",
+            "backend_label": "shop",
+            "server_url": server.base(),
+            "api_key": KEY,
+            "network": "regtest",
+            "sync_provenance": false,
+            "routes": [
+                {"store_id": "bark", "payment_method_id": "BTC-ARK", "action": "wallet_source"},
+                {"store_id": "bark", "payment_method_id": "BTC-LN", "action": "payment_ledger"}
+            ]
+        }
+    });
+    let mut child = command(root, &["daemon"])
+        .spawn()
+        .expect("the daemon starts");
+    {
+        use std::io::Write;
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let answer = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|record| record["request_id"] == "1")
+        .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(answer["kind"], "ui.connections.btcpay.create", "{answer}");
+    assert_eq!(
+        networks(&answer["data"]),
+        [
+            ("BTC-ARK".to_owned(), "regtest".to_owned()),
+            ("BTC-LN".to_owned(), "regtest".to_owned())
+        ],
+        "{answer}"
     );
 }

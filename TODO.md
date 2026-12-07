@@ -2688,15 +2688,16 @@ See [tax countries](docs/reference/tax-countries.md) and
   reviewed re-record.
 
 - [ ] BTCPay setup of a store without an on-chain method (Lightning and Bark
-  only) creates its Bark wallet and payment ledger on `main` in a book with no
-  bound network, even when the backend says `--network regtest`: no store
-  address proves the network (2026-12-07, found by the `btcpay-bark` lane's
-  Ark-checkout-off step, which binds its books to regtest first; a listed
-  `BTC-ARK` on such a store behaves the same). Journals stop with
-  `book_network_review_required` only when other book evidence (such as a
-  regtest descriptor wallet) conflicts; without it the payments can book on
-  `main`. Open decision: may the backend's declared network stand in, or must
-  setup require a bound book first?
+  only) now takes the network declared on the BTCPay backend for its Bark
+  wallet and payment ledgers (2026-12-07). A backend saved without one (the
+  documented `backends create --kind btcpay` flow) still creates them on
+  `main` in a book with no network, so an undeclared test server's payments
+  can book there. Refusing that setup would break mainnet Lightning-only
+  stores set up that way today. Proposed instead, for the owner to decide: a
+  sync-time check of each payment's destination prefix (`ark1`/`tark1`,
+  BOLT11 `lnbc`/`lntb`/`lntbs`/`lnbcrt`) against the wallet's own network,
+  refusing before anything is booked, as `bark::require_book_network` does
+  for a bound book.
 
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's

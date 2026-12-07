@@ -703,8 +703,14 @@ Network. No Bark field names the network; `btcpay inspect` shows a store's
 `BTC-ARK` method with the network its own on-chain Bitcoin methods' addresses
 prove when they name exactly one that a prefix fixes (`main` or `regtest`;
 2026-12-05), and none otherwise. Setup takes the server's on-chain
-network for the wallet, as for ledgers; `wallets create --kind custom
---payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
+network for the wallet, as for ledgers. Where no on-chain address proves one
+(a store that takes only Lightning and Bark), the Bark wallet and the
+Lightning and LNURL payment ledgers take the Bitcoin network declared on the
+BTCPay backend (`backends create --network`; an instance created during setup
+saves `main` unless told otherwise); address evidence wins over the
+declaration. With neither, they are created without a network, which a book
+bound to a network fills in and a book without one takes as `main`.
+`wallets create --kind custom --payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
 `book_network_mismatch` before anything is booked. A server whose on-chain

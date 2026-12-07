@@ -1209,6 +1209,36 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
     Ok(routes)
 }
 
+/// A payment ledger or Bark wallet route names no network when no on-chain
+/// address of the server proves one (a Lightning-only store): Lightning and
+/// Bark expose no addresses. The Bitcoin network declared on the BTCPay
+/// backend then stands in, so a regtest server's payments do not book on
+/// `main` in a book with no network. A route that names a network keeps it:
+/// address evidence wins over the declaration. With neither, the route stays
+/// without one, as before (docs/reference/backends.md, Network). Runs after
+/// [`normalize_routes`]: its testnet refusal is about BTCPay's `tb1` label,
+/// while a declared `signet` or `testnet4` names its network exactly.
+pub fn fill_declared_network(routes: &mut [Value], declared: Option<&str>) {
+    let Some(declared) = declared.filter(|n| DECLARED_NETWORKS.contains(n)) else {
+        return;
+    };
+    for route in routes.iter_mut() {
+        let action = text(field(route, "action"));
+        let bark = methods::canonical(&text(field(route, "payment_method_id")))
+            == methods::BARK_PAYMENT_METHOD_ID;
+        if !(action == "payment_ledger" || action == "wallet_source" && bark)
+            || truthy(field(route, "network"))
+        {
+            continue;
+        }
+        set(route, "network", s(declared));
+    }
+}
+
+/// The Bitcoin networks a BTCPay backend can declare (`backends create
+/// --network`); a Liquid one says nothing about a Lightning or Bark route.
+const DECLARED_NETWORKS: [&str; 5] = ["main", "test", "testnet4", "signet", "regtest"];
+
 fn conflict(message: String, hint: &str, details: Vec<(&str, Value)>) -> AppError {
     AppError::new("conflict", message)
         .with_hint(hint)
@@ -2041,5 +2071,76 @@ mod network_tests {
             &s("network_ambiguous")
         );
         assert!(reason("network_ambiguous").is_some());
+    }
+
+    fn network_after(action: &str, method: &str, network: Value, declared: Option<&str>) -> Value {
+        let mut routes = vec![dict([
+            ("action", s(action)),
+            ("store_id", s("store")),
+            ("payment_method_id", s(method)),
+            ("network", network),
+        ])];
+        fill_declared_network(&mut routes, declared);
+        field(&routes[0], "network").clone()
+    }
+
+    /// A Lightning-only store shows no address: its payment ledger and Bark
+    /// wallet take the network declared on the BTCPay backend, so a regtest
+    /// server's payments do not book on `main` in a book with no network.
+    #[test]
+    fn ledgers_and_bark_take_the_declared_network_without_address_evidence() {
+        for (action, method) in [
+            ("payment_ledger", "BTC-LN"),
+            ("payment_ledger", "BTC-LNURL"),
+            ("payment_ledger", "BTC-ARK"),
+            ("wallet_source", "BTC-ARK"),
+        ] {
+            for declared in ["regtest", "signet", "main"] {
+                assert_eq!(
+                    network_after(action, method, Value::Null, Some(declared)),
+                    s(declared),
+                    "{action} {method} {declared}"
+                );
+            }
+        }
+    }
+
+    /// Address evidence wins over the declaration; on-chain wallet sources,
+    /// mappings and provenance keep what they had; a missing or Liquid
+    /// declaration leaves the route as before (the mainnet default).
+    #[test]
+    fn address_evidence_and_other_routes_keep_their_network() {
+        assert_eq!(
+            network_after("payment_ledger", "BTC-LN", s("main"), Some("regtest")),
+            s("main")
+        );
+        assert_eq!(
+            network_after("wallet_source", "BTC-ARK", s("regtest"), Some("main")),
+            s("regtest")
+        );
+        for (action, method) in [
+            ("wallet_source", "BTC-CHAIN"),
+            ("existing_wallet", "BTC-CHAIN"),
+            ("provenance_only", "BTC-LN"),
+            ("skip", "BTC-ARK"),
+        ] {
+            assert_eq!(
+                network_after(action, method, Value::Null, Some("regtest")),
+                Value::Null,
+                "{action} {method}"
+            );
+        }
+        for declared in [None, Some(""), Some("liquidv1")] {
+            assert_eq!(
+                network_after("payment_ledger", "BTC-LN", Value::Null, declared),
+                Value::Null,
+                "{declared:?}"
+            );
+            assert_eq!(
+                network_after("wallet_source", "BTC-ARK", Value::Null, declared),
+                Value::Null,
+                "{declared:?}"
+            );
+        }
     }
 }
