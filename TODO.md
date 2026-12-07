@@ -960,6 +960,20 @@ projections stay Python. Progress and remaining work for this slice:
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records
     (regtest covered every other type); decide whether an on-chain send
     Coinos lists before it confirms needs a later check for replacement.
+  - A replay bundle pseudonymizes a Coinos row's `raw_json.type`
+    (`bitcoin` is not a platform type `platform_type` keeps), so a bound
+    Coinos withdrawal that links by amount and time on the book stops
+    linking on the projection and the export refuses as
+    `replay_bundle_unfaithful`; keep Coinos's discriminator and add
+    projection coverage (CodeRabbit on #968).
+  - Desktop: the create's re-read of a checked coinos v3 export is bound to
+    its preview token, but the import after it reads the file again, as a
+    file wallet's first import does after its asset preview; bind that
+    import too if file wallets ever carry the token into `ui.wallets.sync`.
+- [ ] Exchange keys over plain HTTP: the shared transport sends an exchange
+  API key or token on an `http://` route to any host (a self-hosted Coinos
+  URL included); refuse credentials on plain HTTP except to loopback or an
+  onion route, with a regression per exchange kind (CodeRabbit on #968).
 - [ ] Exchange HTTP errors: the shared client quotes up to 200 characters of
   a non-2xx body (credentials withheld) for every exchange; decide whether
   exchange errors should show only the status, since a self-hosted server's
