@@ -751,11 +751,12 @@ exports, or backups can touch that project.
 perimeter. Pick a long passphrase from a password manager and treat
 the loss of that passphrase as data loss — there is no recovery path.
 Desktop macOS builds can optionally remember the database passphrase in a
-desktop-only Keychain item for Touch ID unlock. Production-entitled builds use
-an item-level `biometryCurrentSet` policy, which invalidates access when enrolled
-fingerprints change. Unsigned/ad-hoc preview builds cannot use the protected
-Keychain and retain an explicit app-level LocalAuthentication check before
-reading their desktop-only item. The CLI separately opts into its own
+desktop-only Keychain item for Touch ID unlock. Only the signed app offers it:
+the item lives in the data-protection Keychain with an item-level
+`biometryCurrentSet` policy, which invalidates access when enrolled fingerprints
+change, and that Keychain needs the release's Keychain access group. Unsigned,
+ad-hoc and development builds have no such store and offer no Touch ID; there
+is no weaker app-gated copy. The CLI separately opts into its own
 per-data-root item on macOS, Windows user-scope Credential Manager, or an
 available unlocked Linux Secret Service. The CLI opt-in
 is a non-secret boolean in managed `config/settings.json`; desktop-only Touch ID
@@ -797,10 +798,22 @@ ambiguous, the guard stays armed on any rotation error and is compare-and-cleare
 only after the desktop app successfully refreshes its credential, or cleared
 after verified removal. The desktop therefore requires manual passphrase entry
 and re-enrollment rather than attempting a known-stale biometric copy, including
-after a process crash between rekey and Keychain refresh. A preview build cannot
-replace an existing protected enrollment, and credential removal does not clear
-enrollment markers until the applicable fallback and protected copies have been
-cleaned up successfully.
+after a process crash between rekey and Keychain refresh. The protected item
+itself decides whether desktop Touch ID is set up (looked up without a prompt).
+Earlier builds also kept login-Keychain items: an app-gated passphrase copy
+(preview builds), enrollment markers, and the shared legacy item. Nothing reads
+them now; saving and forgetting remove the ones this build may remove (the
+legacy item only while the CLI does not own it). Login-Keychain items belong to
+the build that wrote them, so another build's leftovers are refused without a
+prompt (absence is checked by attributes, never by reading the secret) and stay
+until deleted in Keychain Access; Forget reports a passphrase copy that stays.
+The Keychain account is the data root of the book the daemon actually serves (a
+book waiting on the lock screen, else the `data_root` the daemon names in its
+`status`, its unlock challenge or its unlock answer; Touch ID commands wait for
+that answer after a launch, a lock or a book switch, and run for no book when
+nobody names one), and a Touch ID result for another book than the one now
+open is discarded: a passphrase read for one book is never sent to another, and
+Forget all does not clean up the CLI unlock of a book switched to meanwhile.
 Managed-settings reads for this guard fail closed, and the desktop keeps the
 lexical data-root for the settings path even when the Keychain account uses a canonical
 path; a symlinked final `data` directory therefore cannot split the two sides of

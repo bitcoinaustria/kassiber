@@ -116,14 +116,13 @@ impl SecretStore for NativeSecretStore {
         }?;
         // apple-native-keyring-store 1.0.0's classic-Keychain backend drops
         // SecKeychainItemDelete's OSStatus. Verify absence so an ACL/signing failure cannot be
-        // reported as successful credential revocation.
-        match entry.get_secret() {
-            Err(KeyringError::NoEntry) => Ok(()),
-            Ok(mut left) => {
-                zero(&mut left);
-                Err("The credential remained in the native store after deletion.".to_string())
-            }
-            Err(error) => Err(keyring_error_for_user(error)),
+        // reported as successful credential revocation. By attributes only: reading the
+        // secret of an item another build owns (which is exactly what stays behind) would ask
+        // for the login password.
+        if self.exists(service, account)? {
+            Err("The credential remained in the native store after deletion.".to_string())
+        } else {
+            Ok(())
         }
     }
 
@@ -303,10 +302,16 @@ pub fn current_secret_store_platform() -> SecretStorePlatform {
     }
 }
 
-/// The release build sets `KASSIBER_PRODUCTION_SIGNED` (or `KASSIBER_ADHOC_SIGNED`) at compile
-/// time, exactly as for the Tauri shell; a plain build is unknown/unsigned.
+/// How this build is signed, as the AI-key policy needs it. A process that carries Kassiber's
+/// own `keychain-access-groups` entitlement was signed with the Developer ID provisioning
+/// profile: only that build can claim it at launch (an ad-hoc one claiming it is killed), and
+/// its login-Keychain items are bound to the team's designated requirement, so updates keep
+/// reading them without asking. That is production, decided from the running signature alone
+/// (the `KASSIBER_PRODUCTION_SIGNED` build variable it replaces was never set by a release
+/// pipeline). `KASSIBER_ADHOC_SIGNED` still labels an ad-hoc build at compile time; a plain build
+/// is unknown/unsigned.
 fn macos_identity_strength() -> IdentityStrength {
-    if option_env!("KASSIBER_PRODUCTION_SIGNED").is_some() {
+    if super::biometric::entitled() {
         IdentityStrength::Production
     } else if option_env!("KASSIBER_ADHOC_SIGNED").is_some() {
         IdentityStrength::Adhoc
@@ -468,7 +473,7 @@ pub fn platform_policy_summary() -> BTreeMap<&'static str, &'static str> {
     BTreeMap::from([
         (
             "macos_unsigned_default",
-            "sqlcipher_inline; Keychain opt-in remains experimental until production signing",
+            "sqlcipher_inline; Keychain opt-in remains experimental outside the signed release",
         ),
         (
             "windows_scope",
@@ -765,8 +770,9 @@ mod tests {
         assert!(status["default"]["store_id"].is_string());
         assert!(status["default"]["reason"].is_string());
         assert!(status["policy"]["linux_fallback"].is_string());
-        // This dev build is not production-signed: SQLCipher stays the default on macOS.
-        if cfg!(target_os = "macos") && option_env!("KASSIBER_PRODUCTION_SIGNED").is_none() {
+        // A test binary is not the signed release (no Keychain group): SQLCipher stays the
+        // default on macOS.
+        if cfg!(target_os = "macos") && !super::super::biometric::entitled() {
             assert_eq!(status["default"]["store_id"], STORE_ID_SQLCIPHER_INLINE);
             assert_eq!(
                 status["availability"]["identity_strength"],

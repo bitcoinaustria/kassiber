@@ -1688,13 +1688,28 @@ impl Daemon {
         }
         match self.open(None, false) {
             Ok(()) => Ok(None),
-            Err(error) if error.code == "passphrase_required" => Ok(Some(locked_envelope(
-                UNLOCK_SCOPE,
-                UNLOCK_LABEL,
-                request_id,
-            ))),
+            Err(error) if error.code == "passphrase_required" => {
+                Ok(Some(self.unlock_challenge(request_id)))
+            }
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// The database's own challenge, naming the data root the passphrase would open: the
+    /// desktop keys its Touch ID item by that book, so it takes the daemon's word for it
+    /// rather than inferring the book from its launch or the catalog.
+    fn unlock_challenge(&self, request_id: &RequestId) -> Value {
+        with_request_id(
+            success(
+                "auth_required",
+                dict([
+                    ("scope", s(UNLOCK_SCOPE)),
+                    ("label", s(UNLOCK_LABEL)),
+                    ("data_root", s(self.data_root.as_str())),
+                ]),
+            ),
+            request_id,
+        )
     }
 
     /// `_ensure_daemon_project_owner(ctx)`.
@@ -1946,10 +1961,7 @@ impl Daemon {
         };
         if self.store.database_is_encrypted(&self.data_root)? {
             let Some(supplied) = supplied else {
-                return Ok((
-                    Some(locked_envelope(UNLOCK_SCOPE, UNLOCK_LABEL, request_id)),
-                    false,
-                ));
+                return Ok((Some(self.unlock_challenge(request_id)), false));
             };
             let Some(text) = supplied.as_str() else {
                 return Ok((Some(denied()), false));
