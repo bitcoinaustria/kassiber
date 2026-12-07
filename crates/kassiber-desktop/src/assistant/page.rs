@@ -517,7 +517,7 @@ pub fn medium_datetime(ts: &str) -> String {
             .unwrap_or(0),
         hm.get(3..5).unwrap_or("00"),
     );
-    if crate::i18n::lang() == crate::i18n::Lang::De {
+    if crate::i18n::lang().is_german() {
         format!("{:02}.{:02}.{}, {h:02}:{m}", day.d, day.m, day.y)
     } else {
         let (h12, ap) = match h {

@@ -3633,5 +3633,15 @@
       "unknown_types_and_inexact_amounts_refuse_the_sync"
     ],
     "rule": "A negative non-internal Coinos row with a tip (an old send or unclamped receipt, direction unknown) is refused."
+  },
+  {
+    "id": "bark-ledger-switch-provenance",
+    "file": "crates/wallets/src/btcpay/bark.rs",
+    "find": "            file_import::bark_sync_raw(&py_str(field(&record.record, \"raw_json\")))?,",
+    "replace": "            py_str(field(&record.record, \"raw_json\")),",
+    "expect_failing": [
+      "bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows"
+    ],
+    "rule": "A BTC-ARK ledger row kept by the switch to the Bark wallet carries the Bark sync's provenance."
   }
 ]

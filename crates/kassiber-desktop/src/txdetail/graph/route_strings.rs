@@ -1,91 +1,57 @@
-//! NEW STRINGS — not in the web i18n bundles.
-//!
-//! The transfer route card (route.rs) is an owner-requested redesign with no counterpart in the
-//! Tauri app: the gap between two linked transactions, the time between them and the note that
-//! a link is the owner's own assertion. Their English and German copy lives here until the
-//! bundles gain keys; everything else on the card reuses existing keys.
+//! Transfer route card strings, backed by `transactions:graph.route.*`.
 
-use crate::i18n::{Lang, lang};
-
-fn pick(en: String, de: String) -> String {
-    match lang() {
-        Lang::De => de,
-        _ => en,
-    }
-}
+use crate::i18n::{t, tc, tr};
 
 /// The gap node between two linked transactions.
 pub fn not_recorded() -> String {
-    pick(
-        "Not recorded in this book".into(),
-        "Nicht in diesem Buch erfasst".into(),
-    )
+    t("transactions:graph.route.notRecorded")
 }
 
 /// The gap node's hover help.
 pub fn not_recorded_help() -> String {
-    pick(
-        "No transaction in this book connects the two, for example a wallet that isn't connected.".into(),
-        "Keine Transaktion in diesem Buch verbindet die beiden, zum Beispiel eine nicht verbundene Wallet.".into(),
-    )
+    t("transactions:graph.route.notRecordedHelp")
 }
 
 /// Under an owner-made link: what the link is.
 pub fn owner_caveat() -> String {
-    pick(
-        "Your link, not chain evidence.".into(),
-        "Deine Verknüpfung, kein Chain-Nachweis.".into(),
-    )
+    t("transactions:graph.route.ownerCaveat")
 }
 
 /// The segmented control's caption: which leg the graph below shows.
 pub fn graph_of() -> String {
-    pick("Graph".into(), "Graph".into())
+    t("transactions:graph.route.graphOf")
 }
 
 /// "3 days later": the time from the send to the receipt.
 pub fn later(secs: f64) -> String {
     let d = duration(secs);
-    pick(format!("{d} later"), format!("{d} später"))
+    tr("transactions:graph.route.later", &[("duration", &d)])
 }
 
 /// A coarse duration: minutes, hours, days, months or years.
 pub fn duration(secs: f64) -> String {
     let secs = secs.max(0.0);
-    let (n, en1, en, de1, de) = if secs < 3600.0 {
-        ((secs / 60.0).round().max(1.0), "min", "min", "Min.", "Min.")
-    } else if secs < 86_400.0 {
+    let (n, key) = if secs < 3600.0 {
         (
-            (secs / 3600.0).floor(),
-            "hour",
-            "hours",
-            "Stunde",
-            "Stunden",
+            (secs / 60.0).round().max(1.0),
+            "transactions:graph.route.minutes",
         )
+    } else if secs < 86_400.0 {
+        ((secs / 3600.0).floor(), "transactions:graph.route.hours")
     } else if secs < 60.0 * 86_400.0 {
-        ((secs / 86_400.0).floor(), "day", "days", "Tag", "Tage")
+        ((secs / 86_400.0).floor(), "transactions:graph.route.days")
     } else if secs < 730.0 * 86_400.0 {
         (
             (secs / (30.44 * 86_400.0)).floor(),
-            "month",
-            "months",
-            "Monat",
-            "Monate",
+            "transactions:graph.route.months",
         )
     } else {
         (
             (secs / (365.25 * 86_400.0)).floor(),
-            "year",
-            "years",
-            "Jahr",
-            "Jahre",
+            "transactions:graph.route.years",
         )
     };
-    let n = n as u64;
-    pick(
-        format!("{n} {}", if n == 1 { en1 } else { en }),
-        format!("{n} {}", if n == 1 { de1 } else { de }),
-    )
+    tc(key, n as usize, &[])
 }
 
 #[cfg(test)]

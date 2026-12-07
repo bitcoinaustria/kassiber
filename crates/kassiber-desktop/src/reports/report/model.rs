@@ -432,7 +432,10 @@ pub fn tax_rate(rate: Option<&str>) -> String {
     if s.ends_with(".0") {
         s.truncate(s.len() - 2);
     }
-    if crate::i18n::lang() == crate::i18n::Lang::De {
+    if matches!(
+        crate::i18n::lang(),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe
+    ) {
         s = s.replace('.', ",");
     }
     format!("{s} %")

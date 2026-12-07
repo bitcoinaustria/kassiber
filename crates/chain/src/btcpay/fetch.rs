@@ -857,7 +857,8 @@ pub fn wallet_records(
 }
 
 /// `fetch_btcpay_records` for `BTC-ARK`: the Bark plugin's confirmed rows,
-/// unchanged. `check` books each one as `bark_records` would, page by page,
+/// unchanged, except on-chain sends still without their transaction's hash
+/// (`bark::settled`). `check` books each one as `bark_records` would, page by page,
 /// so a row Kassiber cannot book stops the walk where Python's does.
 pub fn bark_wallet_rows(
     reads: Reads<'_>,
@@ -889,7 +890,7 @@ pub fn bark_wallet_rows(
         let mut normalize_page = |page: &[Value]| -> Result<Vec<Value>> {
             let mut rows = Vec::new();
             for tx in page {
-                if confirmed(tx)? {
+                if confirmed(tx)? && super::bark::settled(tx) {
                     check(tx)?;
                     rows.push(tx.clone());
                 }

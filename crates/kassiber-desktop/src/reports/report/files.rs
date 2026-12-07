@@ -1220,12 +1220,11 @@ fn medium_date(s: &str) -> String {
     let Some(day) = format::Day::parse(s) else {
         return s.to_owned();
     };
-    match crate::i18n::lang() {
-        crate::i18n::Lang::De => {
-            let iso = day.iso();
-            format!("{}.{}.{}", &iso[8..10], &iso[5..7], &iso[0..4])
-        }
-        crate::i18n::Lang::En => day.long(),
+    if crate::i18n::lang().is_german() {
+        let iso = day.iso();
+        format!("{}.{}.{}", &iso[8..10], &iso[5..7], &iso[0..4])
+    } else {
+        day.long()
     }
 }
 

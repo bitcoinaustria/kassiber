@@ -226,41 +226,21 @@ pub fn set_enabled(app: &mut crate::app::App, on: bool) {
         }
         Err(_) => app.toast(
             crate::app::ToastTone::Error,
-            setting_text("failed"),
+            &setting_text("failed"),
             None,
             Some("txd-auto-lookup"),
         ),
     }
 }
 
-/// The Settings → Privacy row's copy (the web has none: the feature is Rune's).
-pub fn setting_text(key: &str) -> &'static str {
-    use crate::i18n::{Lang, lang};
-    let (en, de) = match key {
-        "heading" => ("Transaction details", "Transaktionsdetails"),
-        "label" => (
-            "Fill in transaction details from the wallet's backend",
-            "Transaktionsdetails vom Backend der Wallet ergänzen",
-        ),
-        "on" => (
-            "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
-            "Beim Öffnen einer Transaktion wird nur das eigene Backend der Wallet nach fehlenden Beträgen gefragt, per Transaktions-ID.",
-        ),
-        "off" => (
-            "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
-            "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain abfragen“ fragt weiterhin auf Anfrage.",
-        ),
-        "fixed" => (
-            "On. Without a preference file it cannot be changed here.",
-            "An. Ohne Einstellungsdatei lässt es sich hier nicht ändern.",
-        ),
-        "failed" => (
-            "The setting could not be saved.",
-            "Die Einstellung konnte nicht gespeichert werden.",
-        ),
-        _ => ("", ""),
-    };
-    if lang() == Lang::De { de } else { en }
+/// The Settings → Privacy row's copy, backed by `transactions:graph.autoSetting.*`.
+pub fn setting_text(key: &str) -> String {
+    match key {
+        "heading" | "label" | "on" | "off" | "fixed" | "failed" => {
+            crate::i18n::t(&format!("transactions:graph.autoSetting.{key}"))
+        }
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]

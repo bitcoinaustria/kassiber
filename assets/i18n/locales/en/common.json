@@ -134,5 +134,33 @@
       "sat": "Sa",
       "sun": "Su"
     }
+  },
+  "validation": {
+    "fillOutField": "Fill out this field",
+    "selectListItem": "Select an item in the list"
+  },
+  "relativeTime": {
+    "unknown": "Unknown",
+    "now": "now",
+    "justNow": "just now",
+    "twoDaysAgo": "2 days ago",
+    "yesterday": "yesterday",
+    "today": "today",
+    "tomorrow": "tomorrow",
+    "inTwoDays": "in 2 days",
+    "thisHour": "this hour",
+    "thisMinute": "this minute",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "inDays_one": "in {{count}} day",
+    "inDays_other": "in {{count}} days",
+    "hoursAgo_one": "{{count}} hour ago",
+    "hoursAgo_other": "{{count}} hours ago",
+    "inHours_one": "in {{count}} hour",
+    "inHours_other": "in {{count}} hours",
+    "minutesAgo_one": "{{count}} minute ago",
+    "minutesAgo_other": "{{count}} minutes ago",
+    "inMinutes_one": "in {{count}} minute",
+    "inMinutes_other": "in {{count}} minutes"
   }
 }

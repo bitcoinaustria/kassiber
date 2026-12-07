@@ -446,6 +446,12 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
+  closed, the receipt stays unvalued and unlinked): capture receipt names
+  for Core address-list wallets too (`fetch.rs` passes an empty `Named`);
+  keep a receipt whose `getrawtransaction` hit a transport timeout before the
+  sync deadline retryable instead of `Prevouts::Unavailable`; count a txid
+  two withdrawals name once per row in `fetch/core.rs`.
 - [x] Unblind Liquid `ct(<view key>, ...)` wallets natively with embit's
   view-key derivation
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c10-liquid-view-keys)).
@@ -2580,6 +2586,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   duplicating an observed receipt's txid still keeps the exact-txid rule
   from forming its row match (pre-existing: `recorded::detect` needs one
   row per side).
+
+- [ ] Follow-ups to BTCPay Bark links under the exchange rules
+  ([custody resolution](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid),
+  2026-12-05): Ark payments between two of the owner's Bark stores
+  (`ark-send` names no outpoint, txid or payment hash) stay unlinked until
+  Bark exposes an exact key; an on-chain send between two Bark stores, and
+  a Bark row against a platform row naming no txid (amount and time), stay
+  held or unlinked by design; Bark Lightning payments to or from the
+  owner's own Lightning node (same payment hash) still book as a disposal
+  and an acquisition (exchange Lightning links match platform rows only);
+  describe `bark_txid_exact` deposits and splits in the AI reference with a
+  reviewed re-record.
 
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
