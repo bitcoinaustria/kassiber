@@ -762,6 +762,9 @@ pub fn chain_coins(
         if truthy(&val(&row, "spent_at")) {
             continue;
         }
+        if script.is_none() {
+            known.unspent_without_script += 1;
+        }
         let vout = u32::try_from(py_int(&val(&row, "vout"))?).map_err(|_| {
             AppError::new("internal_error", "Stored coin has an invalid output index")
         })?;

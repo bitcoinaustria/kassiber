@@ -37,6 +37,7 @@ fn known() -> Known {
             },
         ],
         scripts: vec![SCRIPT.into()],
+        unspent_without_script: 0,
     }
 }
 
@@ -209,4 +210,56 @@ fn scripts_come_from_the_stored_script_or_the_address() {
     );
     assert_eq!(script_hex("", ""), None);
     assert_eq!(script_hex("zz", ""), None);
+}
+
+#[test]
+fn esplora_refuses_http_404_and_non_array_coin_lists() {
+    for reply in [
+        (404, "not found".to_owned()),
+        (200, "{}".to_owned()),
+        (200, "null".to_owned()),
+    ] {
+        let server =
+            FakeProvider::replies(vec![(200, TIP.into()), (200, "120".into()), reply]).unwrap();
+        let backend = json!({"name":"e","kind":"esplora","url":format!("{}/api", server.base())});
+        assert!(
+            ask(&backend, &known()).is_err(),
+            "missing or non-array Esplora UTXO reply must fail closed"
+        );
+    }
+}
+
+#[test]
+fn script_indexed_backends_refuse_coins_without_scripts_while_core_checks_them() {
+    let mut partial = known();
+    partial.unspent_without_script = 1;
+
+    let esplora_server = FakeProvider::replies(vec![(200, TIP.into())]).unwrap();
+    let esplora =
+        json!({"name":"e","kind":"esplora","url":format!("{}/api", esplora_server.base())});
+    let err = ask(&esplora, &partial).unwrap_err();
+    assert_eq!(err.code, "validation");
+    assert!(esplora_server.requests().is_empty());
+
+    let electrum_server = FakeElectrum::script(vec![]).unwrap();
+    let electrum = json!({"name":"f","kind":"electrum","url":electrum_server.url()});
+    let err = ask(&electrum, &partial).unwrap_err();
+    assert_eq!(err.code, "validation");
+    assert!(electrum_server.requests().is_empty());
+
+    // Bitcoin Core checks by outpoint (`gettxout`), so missing scripts still work.
+    let core_server = FakeProvider::replies(vec![
+        rpc("getbestblockhash", json!(TIP)),
+        rpc("getblockheader", json!({"hash":TIP,"height":120})),
+        rpc(
+            "gettxout",
+            json!({"bestblock":TIP,"value":0.001,"confirmations":3}),
+        ),
+        rpc("gettxout", Value::Null),
+        rpc("getbestblockhash", json!(TIP)),
+    ])
+    .unwrap();
+    let observed = ask(&core(core_server.base()), &partial).unwrap();
+    assert_eq!(observed.coverage, "known_outputs");
+    assert_eq!(observed.balance_msat(), 100_000_000);
 }

@@ -39,6 +39,12 @@ pub struct Output {
 pub struct Known {
     pub unspent: Vec<Output>,
     pub scripts: Vec<String>,
+    /// Unspent outputs whose script could not be reconstructed (no stored
+    /// `script_pubkey` or valid `address`, e.g. Wasabi imports without
+    /// addresses). Script-based checks (Esplora, Electrum) refuse when
+    /// non-zero so omitted coins are never reported as spent; Core checks by
+    /// outpoint (`gettxout`) and still works.
+    pub unspent_without_script: usize,
 }
 
 /// What a backend reported at one tip.
@@ -77,6 +83,18 @@ pub fn observe(
     deadline: Instant,
 ) -> Result<Observed> {
     let protocol = protocol(backend)?;
+    if !matches!(protocol, super::Protocol::Core) && known.unspent_without_script > 0 {
+        let missing = known.unspent_without_script;
+        return Err(AppError::new(
+            "validation",
+            format!(
+                "Cannot check this wallet against a script-indexed backend: {missing} stored unspent coin(s) lack an address or script"
+            ),
+        )
+        .with_hint(
+            "Use a Bitcoin Core backend (which checks coins by outpoint) or re-import with addresses or scripts.",
+        ));
+    }
     let items = match protocol {
         super::Protocol::Core => known.unspent.len(),
         _ => known.scripts.len(),
@@ -146,13 +164,14 @@ fn core_observe(core: &Core, known: &Known) -> Result<Option<Observed>> {
 }
 
 fn esplora_tip(esplora: &Esplora) -> Result<(i64, String)> {
-    let hash = esplora
-        .text("blocks/tip/hash")?
-        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| protocol_error("Esplora returned an invalid tip"))?;
+    let hash = esplora.text_required("blocks/tip/hash")?;
+    if !(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(protocol_error("Esplora returned an invalid tip"));
+    }
     let height = esplora
-        .tip_height()?
-        .ok_or_else(|| protocol_error("Esplora returned an invalid tip"))?;
+        .text_required("blocks/tip/height")?
+        .parse::<i64>()
+        .map_err(|_| protocol_error("Esplora returned an invalid tip"))?;
     Ok((height, hash.to_ascii_lowercase()))
 }
 
@@ -161,8 +180,8 @@ fn esplora_observe(esplora: &Esplora, known: &Known) -> Result<Option<Observed>>
     let mut unspent = Vec::new();
     for script in &known.scripts {
         let hash = crate::scan::esplora_query_hash(script)?;
-        let Some(Value::Array(rows)) = esplora.json(&format!("scripthash/{hash}/utxo"))? else {
-            continue;
+        let Value::Array(rows) = esplora.json_required(&format!("scripthash/{hash}/utxo"))? else {
+            return Err(protocol_error("Esplora returned an invalid coin list"));
         };
         for row in rows {
             unspent.push(Output {
