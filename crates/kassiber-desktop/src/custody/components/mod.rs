@@ -1059,23 +1059,12 @@ pub fn resolver(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                 list = list.child(component_row(app, tk, c, xl));
             }
             if comps.len() > visible {
-                list = list.child(
-                    row().w_full().pt(tk.r(0.25)).justify_center().child(
-                        btn::button(
-                            tk,
-                            "cc-load-more",
-                            Variant::Outline,
-                            Size::Sm,
-                            None,
-                            &t("review:swap.loadMore"),
-                            true,
-                        )
-                        .on_press(|a: &mut App| {
-                            let s = &mut a.custody.comps;
-                            s.visible = (if s.visible == 0 { PAGE } else { s.visible }) + PAGE;
-                        }),
-                    ),
-                );
+                // The next components show as the list's end scrolls into view.
+                let shown = visible.min(comps.len());
+                list = list.child(crate::ui::more::end("cc", shown, |a: &mut App| {
+                    let s = &mut a.custody.comps;
+                    s.visible = (if s.visible == 0 { PAGE } else { s.visible }) + PAGE;
+                }));
             }
             content = content.child(list);
         }

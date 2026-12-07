@@ -84,6 +84,12 @@ pub const TOUCH_ID_DESKTOP_ONLY: &str =
 /// floor lets through unchanged (`NATIVE_AUTH_ERROR_MESSAGES`): keep the two in step.
 pub const TOUCH_ID_SIGNED_ONLY: &str = "This build cannot access the protected Keychain item; reopen a production-entitled build to manage it.";
 
+/// The user closed the Touch ID sheet (Cancel, "Enter Password", or the system took it away):
+/// nothing failed.
+pub const TOUCH_ID_CANCELLED: &str = "Touch ID authentication was cancelled.";
+/// The sheet ended without a match.
+pub const TOUCH_ID_FAILED: &str = "Touch ID authentication failed.";
+
 /// LocalAuthentication and the protected Keychain.
 pub trait Biometric: Send + Sync {
     /// The build carries the release's Keychain group, so the protected Keychain is there.
@@ -374,15 +380,22 @@ mod macos {
             let context = context_if_available()?;
             let reason = NSString::from_str(&super::prompt());
             let (sender, receiver) = mpsc::channel();
-            let reply = RcBlock::new(move |success: Bool, _error: *mut AnyObject| {
-                let _ = sender.send(success.as_bool());
+            let reply = RcBlock::new(move |success: Bool, error: *mut AnyObject| {
+                // LAError: userCancel -2, userFallback -3, systemCancel -4, appCancel -9.
+                let code: isize = if error.is_null() {
+                    0
+                } else {
+                    unsafe { msg_send![error, code] }
+                };
+                let _ = sender.send((success.as_bool(), code));
             });
             unsafe {
                 let _: () = msg_send![&*context, evaluatePolicy: LAPOLICY_DEVICE_OWNER_AUTHENTICATION_WITH_BIOMETRICS, localizedReason: &*reason, reply: &*reply];
             }
             match receiver.recv() {
-                Ok(true) => Ok(()),
-                Ok(false) => Err("Touch ID authentication was cancelled or failed.".to_string()),
+                Ok((true, _)) => Ok(()),
+                Ok((false, -2 | -3 | -4 | -9)) => Err(super::TOUCH_ID_CANCELLED.to_string()),
+                Ok((false, _)) => Err(super::TOUCH_ID_FAILED.to_string()),
                 Err(_) => Err("Touch ID authentication did not return a result.".to_string()),
             }
         }

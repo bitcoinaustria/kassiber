@@ -2181,6 +2181,12 @@ pub(crate) mod tests {
         app
     }
 
+    /// Drops the answers waiting to be delivered (the quiet app's transport errors), so a test
+    /// can answer the requests itself.
+    pub(crate) fn drop_answers(app: &mut App) {
+        app.local.clear();
+    }
+
     /// A request as `send` registers it, without writing it anywhere.
     pub(crate) fn inject(app: &mut App, kind: &str, tag: &'static str) -> String {
         let id = app.daemon.alloc_id();

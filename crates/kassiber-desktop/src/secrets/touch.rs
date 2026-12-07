@@ -54,6 +54,9 @@ pub struct TouchIdPassphraseStatus {
     pub stale: bool,
     pub reason: Option<String>,
     pub stale_generation: Option<String>,
+    /// A credential is held for these books, even when `configured` is false because the
+    /// passphrase changed elsewhere (`stale`): Forget has something to remove.
+    pub held: bool,
 }
 
 impl TouchIdPassphraseStatus {
@@ -65,6 +68,7 @@ impl TouchIdPassphraseStatus {
             stale: false,
             reason: None,
             stale_generation: None,
+            held: false,
         }
     }
 }
@@ -101,21 +105,22 @@ impl Keychain<'_> {
             s.reason = Some(reason);
             return s;
         }
-        match self.bio.available() {
-            Ok(()) => {
-                let mut s = TouchIdPassphraseStatus::new(platform, true);
-                match self.saved(account) {
-                    Ok(saved) => s.configured = saved,
-                    Err(reason) => s.reason = Some(reason),
-                }
-                s
+        // The enrollment is read either way (attributes only, no prompt): a book saved for
+        // Touch ID while the sensor is unavailable (clamshell, no fingerprints) still says so,
+        // and one never saved stays quiet.
+        let available = self.bio.available();
+        let mut s = TouchIdPassphraseStatus::new(platform, available.is_ok());
+        match self.saved(account) {
+            Ok(saved) => {
+                s.configured = saved;
+                s.held = saved;
             }
-            Err(reason) => {
-                let mut s = TouchIdPassphraseStatus::new(platform, false);
-                s.reason = Some(reason);
-                s
-            }
+            Err(reason) => s.reason = Some(reason),
         }
+        if let Err(reason) = available {
+            s.reason = Some(reason);
+        }
+        s
     }
 
     /// `touch_id_store_passphrase`. `cli_owns_legacy`: the shared legacy item is the CLI's (its

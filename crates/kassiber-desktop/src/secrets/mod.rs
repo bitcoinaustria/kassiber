@@ -27,6 +27,7 @@ pub mod desktop;
 pub mod operator;
 pub mod store;
 pub mod touch;
+pub mod words;
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -153,6 +154,20 @@ pub struct Ui {
     /// Keychain commands that wait for the catalog to name the book: a passphrase is never
     /// saved, read or removed under a guessed (default) book.
     deferred: Vec<Job>,
+    /// The books (`persist::model::book_key`) whose lock screen already offered Touch ID and
+    /// got an answer: it is offered once per book, then only Settings sets it up.
+    pub asked: BookSet,
+    /// The books (`persist::model::book_key`) saved for Touch ID as far as this app knows. One
+    /// whose credential is now missing or stale (changed elsewhere, refused, gone with a
+    /// fingerprint change) is offered again, already on, until saved, declined or forgotten.
+    pub saved: BookSet,
+    /// The book (key) whose saved passphrase the Keychain refused to hand back although it is
+    /// there (an item a fingerprint change invalidated, say): offered as a repair, already on,
+    /// instead of the Touch ID button that cannot work.
+    unusable: Option<String>,
+    /// The book whose lock screen showed the offer for the unlock in flight, and whether that
+    /// offer was a repair: answered once that unlock succeeds.
+    answering: Option<(String, bool)>,
     outbox: Arc<Mutex<Vec<Done>>>,
     running: usize,
 }
@@ -175,6 +190,10 @@ impl Default for Ui {
             awaiting_root: false,
             projects_request: None,
             deferred: Vec::new(),
+            asked: Default::default(),
+            saved: Default::default(),
+            unusable: None,
+            answering: None,
             outbox: Arc::default(),
             running: 0,
         }
@@ -214,6 +233,41 @@ fn book_root(app: &App) -> Option<String> {
         .or_else(|| app.secrets.selected_root.clone())
 }
 
+/// Book keys in the order they were last marked, capped at `persist::model::MAX_BOOKS`: the
+/// one marked longest ago goes first, never the newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BookSet(Vec<String>);
+
+impl BookSet {
+    pub fn from_keys(keys: impl IntoIterator<Item = String>) -> Self {
+        let mut set = BookSet::default();
+        for k in keys {
+            set.insert(k);
+        }
+        set
+    }
+
+    pub fn keys(&self) -> &[String] {
+        &self.0
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.iter().any(|k| k == key)
+    }
+
+    pub fn insert(&mut self, key: String) {
+        self.0.retain(|k| *k != key);
+        self.0.push(key);
+        while self.0.len() > crate::persist::model::MAX_BOOKS {
+            self.0.remove(0);
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.0.retain(|k| k != key);
+    }
+}
+
 struct Inflight {
     /// The passphrase came from the pre-migration account: re-save it under the current one.
     migrate: Option<(String, String, bool, Zeroizing<String>)>,
@@ -221,8 +275,6 @@ struct Inflight {
 
 struct Remember {
     passphrase: Zeroizing<String>,
-    /// The lock screen's "Use Touch ID next time" (None when it was not offered).
-    remember: Option<bool>,
     stale_generation: Option<String>,
     data_root: Option<String>,
 }
@@ -230,7 +282,7 @@ struct Remember {
 #[derive(Clone)]
 enum StoreOrigin {
     Enroll,
-    LockRemember(Option<bool>),
+    LockRemember,
     ChangePassphrase,
     /// Setup's "Use Touch ID" after the encrypted database was created: best effort, as Settings
     /// can enroll later.
@@ -375,6 +427,11 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         // Another book's enrollment must not drive this one's controls while its read runs.
         if before.as_ref().is_some_and(|b| b.root != now.root) {
             app.secrets.status = None;
+            // Opening another book that asks for its passphrase: the user just asked for it, so
+            // Touch ID may prompt by itself as at launch (once its status says it can).
+            if now.locked && pending_root(app).is_some() {
+                app.secrets.auto_prompt_pending = true;
+            }
         }
         if became(before.as_ref().map(|b| b.locked), now.locked)
             || became(before.as_ref().map(|b| b.settings_open), now.settings_open)
@@ -383,14 +440,6 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
             refresh_status(app);
             changed = true;
         }
-    }
-    // SettingsScreen: an "Offer Touch ID" preference without a saved passphrase turns off.
-    if app.shell.settings_open
-        && app.settings.prefs.touch_id_unlock
-        && app.secrets.status.as_ref().is_some_and(|s| !s.configured)
-    {
-        app.settings.prefs.touch_id_unlock = false;
-        changed = true;
     }
     changed |= auto_prompt(app);
     if app.secrets.running > 0 {
@@ -444,6 +493,7 @@ fn superseded(app: &mut App, o: Outcome) {
                 // The CLI's cleanup would run against the new book: it is not sent.
                 let mut errors = app.secrets.forget_all_errors.take().unwrap_or_default();
                 if let Err(e) = r {
+                    let e = shown(app, e);
                     errors.push(e);
                 }
                 errors.push(changed);
@@ -475,7 +525,8 @@ fn apply(app: &mut App, o: Outcome) {
     match o {
         Outcome::Status(r) => {
             app.secrets.status_pending = false;
-            app.secrets.status = Some(r.unwrap_or_else(failed_status));
+            let s = r.unwrap_or_else(failed_status);
+            set_status(app, s);
         }
         Outcome::Store(origin, r) => stored(app, origin, r),
         Outcome::Forget(origin, r) => forgotten(app, origin, r),
@@ -498,6 +549,7 @@ fn failed_status(reason: String) -> TouchIdPassphraseStatus {
         stale: false,
         reason: Some(reason),
         stale_generation: None,
+        held: false,
     }
 }
 
@@ -812,9 +864,8 @@ pub fn enroll_after_setup(app: &mut App, passphrase: Zeroizing<String>) {
     );
 }
 
-/// The catch of `onEnrollTouchId`: Touch ID off, the partial enrollment removed, status re-read.
+/// The catch of `onEnrollTouchId`: the partial enrollment removed, status re-read.
 fn enroll_failed(app: &mut App, error: String) {
-    app.settings.prefs.touch_id_unlock = false;
     spawn(
         app,
         Job::Forget {
@@ -883,7 +934,11 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
         }
         None => {}
     }
-    app.settings.prefs.touch_id_unlock = false;
+    // A build without Touch ID removed only the CLI's unlock: the signed app's record of this
+    // book (which offers a broken Touch ID again) is not its to clear.
+    if touch_id_supported() {
+        forgotten_for_this_book(app);
+    }
     refresh_status(app);
     if !errors.is_empty() {
         record_credential_remains(app, errors);
@@ -912,23 +967,21 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
             let status = match r {
                 Ok(s) => s,
                 Err(e) => {
-                    return enroll_failed(
-                        app,
-                        if e.is_empty() {
-                            t("settings:touchIdEnroll.errorGeneric")
-                        } else {
-                            e
-                        },
-                    );
+                    let e = if e.is_empty() {
+                        t("settings:touchIdEnroll.errorGeneric")
+                    } else {
+                        shown(app, e)
+                    };
+                    return enroll_failed(app, e);
                 }
             };
             let configured = status.configured;
             let reason = status.reason.clone();
-            app.secrets.status = Some(status);
+            set_status(app, status);
             if !configured {
                 return enroll_failed(app, not_set_up(reason));
             }
-            app.settings.prefs.touch_id_unlock = true;
+            saved_for_this_book(app);
             app.secrets.enroll_pending = false;
             app.settings.dialog.touch_pass = rune::TextEdit::new("");
             app.settings.dialog.touch_open = false;
@@ -944,9 +997,9 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
         StoreOrigin::Setup => match r {
             Ok(s) => {
                 let configured = s.configured;
-                app.secrets.status = Some(s);
+                set_status(app, s);
                 if configured {
-                    app.settings.prefs.touch_id_unlock = true;
+                    saved_for_this_book(app);
                 }
             }
             // Not fatal (the books exist); Settings → Security can set it up later.
@@ -955,22 +1008,23 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
         StoreOrigin::ChangePassphrase => {
             let failure = match r {
                 Ok(s) if s.configured => {
-                    app.secrets.status = Some(s);
+                    set_status(app, s);
                     None
                 }
                 Ok(s) => {
                     let reason = s.reason.clone();
-                    app.secrets.status = Some(s);
+                    set_status(app, s);
                     Some(not_set_up(reason))
                 }
                 Err(e) => Some(if e.is_empty() {
                     t("settings:touchId.disabledBody")
                 } else {
-                    e
+                    shown(app, e)
                 }),
             };
             if let Some(f) = failure {
-                app.settings.prefs.touch_id_unlock = false;
+                // The old passphrase no longer opens the books; the book stays `saved`, so the
+                // next lock offers Touch ID again, already on.
                 spawn(
                     app,
                     Job::Forget {
@@ -980,39 +1034,70 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                 record_touch_off(app, f);
             }
         }
-        StoreOrigin::LockRemember(remember) => match r {
+        StoreOrigin::LockRemember => match r {
             Ok(s) => {
                 let (configured, reason) = (s.configured, s.reason.clone());
-                app.secrets.status = Some(s);
+                set_status(app, s);
                 if !configured {
-                    app.settings.prefs.touch_id_unlock = false;
                     let why = match reason {
-                        Some(reason) => {
-                            tr("chrome:lock.touchIdNotSavedReason", &[("reason", &reason)])
-                        }
+                        Some(reason) => tr(
+                            "chrome:lock.touchIdNotSavedReason",
+                            &[("reason", &reason_text(&reason))],
+                        ),
                         None => t("chrome:lock.touchIdNotSavedKeychain"),
                     };
                     record_touch_off(app, why);
                     return;
                 }
                 resolve_touch_off(app);
-                if remember == Some(true) {
-                    app.settings.prefs.touch_id_unlock = true;
-                }
+                saved_for_this_book(app);
             }
             Err(e) => {
-                record_touch_off(
-                    app,
-                    if e.is_empty() {
-                        t("chrome:lock.touchIdNotAcceptedKeychain")
-                    } else {
-                        e
-                    },
-                );
+                let e = if e.is_empty() {
+                    t("chrome:lock.touchIdNotAcceptedKeychain")
+                } else {
+                    shown(app, e)
+                };
+                record_touch_off(app, e);
                 refresh_status(app);
             }
         },
     }
+}
+
+/// A Touch ID failure as the screen shows it: in the user's language when this app wrote it
+/// (`words`), its English detail kept in the log; macOS's own localized text as it is.
+fn shown(app: &mut App, e: String) -> String {
+    match words::translated(&e) {
+        Some(text) => {
+            log_warning(app, e);
+            text
+        }
+        None => e,
+    }
+}
+
+/// Every status the app keeps goes through here. The reason stays as written and is translated
+/// where it is shown (`reason_text`), so a language change applies at once; the English detail
+/// of a failure this app wrote goes to the log. A held credential marks the book `saved`, so
+/// its loss later (a fingerprint change) is offered as a repair, across launches.
+fn set_status(app: &mut App, s: TouchIdPassphraseStatus) {
+    if let Some(reason) = &s.reason
+        && words::translated(reason).is_some()
+    {
+        log_warning(app, format!("touch-id status: {reason}"));
+    }
+    if s.held
+        && let Some(k) = book_key(app)
+    {
+        app.secrets.saved.insert(k);
+    }
+    app.secrets.status = Some(s);
+}
+
+/// A status reason as the screen shows it, in the current language.
+pub fn reason_text(reason: &str) -> String {
+    words::translated(reason).unwrap_or_else(|| reason.to_owned())
 }
 
 /// "Delete the … entry in Keychain Access", for the entry that remains.
@@ -1024,7 +1109,7 @@ fn not_set_up(reason: Option<String>) -> String {
     match reason {
         Some(reason) => tr(
             "settings:touchIdEnroll.errorNotSetUpReason",
-            &[("reason", &reason)],
+            &[("reason", &reason_text(&reason))],
         ),
         None => t("settings:touchIdEnroll.errorNotSetUp"),
     }
@@ -1034,24 +1119,28 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
     match origin {
         ForgetOrigin::Settings => match r {
             Ok(s) => {
-                app.secrets.status = Some(s);
-                app.settings.prefs.touch_id_unlock = false;
+                set_status(app, s);
                 app.secrets.credential_remains.clear();
+                forgotten_for_this_book(app);
             }
-            Err(e) => record_credential_remains(
-                app,
-                vec![
-                    if e.is_empty() {
-                        t("settings:touchId.removeFailedBody")
-                    } else {
-                        e
-                    },
-                    keychain_access_hint(touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE),
-                ],
-            ),
+            Err(e) => {
+                let e = if e.is_empty() {
+                    t("settings:touchId.removeFailedBody")
+                } else {
+                    shown(app, e)
+                };
+                record_credential_remains(
+                    app,
+                    vec![
+                        e,
+                        keychain_access_hint(touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE),
+                    ],
+                )
+            }
         },
         ForgetOrigin::ForgetAll => {
             if let Err(e) = r {
+                let e = shown(app, e);
                 let errors = app.secrets.forget_all_errors.get_or_insert_with(Vec::new);
                 errors.push(e);
                 errors.push(keychain_access_hint(
@@ -1072,64 +1161,138 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
 
 // ---- The lock screen ------------------------------------------------------------------------
 
+/// What the lock screen offers for the book it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// "Unlock with Touch ID".
+    Use,
+    /// "Use Touch ID next time", with the switch's default.
+    Enroll {
+        on: bool,
+    },
+    Nothing,
+}
+
+/// The lock screen's Touch ID, decided once from the book's status: a saved passphrase is used;
+/// one that stopped working (stale, refused, gone with a fingerprint change) is offered again,
+/// already on; a book never saved is offered once, off, and after that answer only Settings
+/// sets it up. Nothing while Touch ID cannot be used on this Mac.
+fn offer(s: Option<&TouchIdPassphraseStatus>, asked: bool, saved: bool, unusable: bool) -> Offer {
+    let Some(s) = s.filter(|s| s.available) else {
+        return Offer::Nothing;
+    };
+    if s.configured && unusable {
+        Offer::Enroll { on: true }
+    } else if s.configured {
+        Offer::Use
+    } else if saved {
+        // Saved before, missing or stale now: repair, already on.
+        Offer::Enroll { on: true }
+    } else if !asked && s.reason.is_none() {
+        Offer::Enroll { on: false }
+    } else {
+        Offer::Nothing
+    }
+}
+
+/// The book key (`persist::model::book_key`) of the book the commands are for, from the same
+/// canonical path the Keychain account uses: one book reached by another spelling of its path
+/// (relative, symlinked) is still one book.
+fn book_key(app: &App) -> Option<String> {
+    book_root(app).map(|r| crate::persist::model::book_key(Some(&canonical(&r))))
+}
+
+/// `fs::canonicalize`, remembered per path: the lock screen asks every frame.
+fn canonical(root: &str) -> std::path::PathBuf {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    static SEEN: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .expect("canonical paths");
+    if let Some(p) = seen.get(root) {
+        return p.clone();
+    }
+    let path = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    // A root that does not exist yet (first run) is looked up again once it does.
+    if path.exists() {
+        seen.insert(root.to_owned(), path.clone());
+    }
+    path
+}
+
+fn lock_offer(app: &App) -> Offer {
+    if !(touch_id_supported() && app.passphrase_required()) {
+        return Offer::Nothing;
+    }
+    let key = book_key(app);
+    let asked = key.as_ref().is_some_and(|k| app.secrets.asked.contains(k));
+    let saved = key.as_ref().is_some_and(|k| app.secrets.saved.contains(k));
+    let unusable = key.is_some() && app.secrets.unusable == key;
+    offer(app.secrets.status.as_ref(), asked, saved, unusable)
+}
+
+/// A passphrase was saved for the open book: its offer is answered and nothing needs repair.
+fn saved_for_this_book(app: &mut App) {
+    if let Some(k) = book_key(app) {
+        app.secrets.asked.insert(k.clone());
+        app.secrets.saved.insert(k);
+    }
+    app.secrets.unusable = None;
+}
+
+/// Touch ID was removed on purpose (or a repair declined): nothing to repair, and the lock
+/// screen does not offer it again.
+fn forgotten_for_this_book(app: &mut App) {
+    if let Some(k) = book_key(app) {
+        app.secrets.saved.remove(&k);
+        app.secrets.asked.insert(k);
+    }
+    app.secrets.unusable = None;
+    // Nothing waits to be set up again: the "Touch ID needs to be set up again" condition ends.
+    resolve_touch_off(app);
+}
+
 /// `canEnrollTouchIdPassphrase`: the "Use Touch ID next time" switch is offered.
 pub fn can_enroll(app: &App) -> bool {
-    touch_id_supported()
-        && app.passphrase_required()
-        && offers_enrollment(
-            app.settings.prefs.touch_id_unlock,
-            app.secrets.status.as_ref(),
-        )
+    matches!(lock_offer(app), Offer::Enroll { .. })
 }
 
-/// The status half of [`can_enroll`]. With Touch ID turned on, a missing (or stale) saved
-/// passphrase is offered again: otherwise the lock screen shows neither the Touch ID button nor
-/// a way to save the passphrase.
-fn offers_enrollment(touch_id_on: bool, s: Option<&TouchIdPassphraseStatus>) -> bool {
-    s.is_none_or(|s| s.available) && (!touch_id_on || s.is_some_and(|s| s.stale || !s.configured))
-}
-
-/// The switch's value: as set, else the default (`touchIdEnabled && canEnrollTouchId`: on when
-/// Touch ID was turned on but its saved passphrase is missing or stale).
+/// The switch's value: as set, else its default (on when a saved passphrase needs repair).
 pub fn enroll_switch(app: &App) -> bool {
-    can_enroll(app)
-        && app
-            .lock
-            .enroll_touch_id
-            .unwrap_or(app.settings.prefs.touch_id_unlock)
+    match lock_offer(app) {
+        Offer::Enroll { on } => app.lock.enroll_touch_id.unwrap_or(on),
+        _ => false,
+    }
 }
 
 /// `canUseTouchId`: the Touch ID button shows.
 pub fn can_use(app: &App) -> bool {
-    app.settings.prefs.touch_id_unlock
-        && touch_id_supported()
-        && app.passphrase_required()
-        && app
-            .secrets
-            .status
-            .as_ref()
-            .is_some_and(|s| s.available && s.configured)
+    lock_offer(app) == Offer::Use
 }
 
-/// Why Touch ID is not on offer although the user turned it on (`touchIdNote`).
+/// Why a book saved for Touch ID cannot use it now (the sensor is unavailable), or why its
+/// enrollment could not be read. Nothing for a book never saved.
 pub fn lock_note(app: &App) -> Option<String> {
-    if !(app.settings.prefs.touch_id_unlock && touch_id_supported() && app.passphrase_required()) {
+    if !(touch_id_supported() && app.passphrase_required()) {
         return None;
     }
     let s = app.secrets.status.as_ref()?;
-    if !s.available {
+    if s.configured && !s.available {
         Some(match &s.reason {
-            Some(r) => tr("chrome:lock.touchIdUnavailableReason", &[("reason", r)]),
+            Some(r) => tr(
+                "chrome:lock.touchIdUnavailableReason",
+                &[("reason", &reason_text(r))],
+            ),
             None => t("chrome:lock.touchIdUnavailable"),
         })
-    } else if !s.configured {
-        // The "Use Touch ID next time" switch is the answer when it is offered.
-        if s.reason.is_none() && can_enroll(app) {
-            return None;
-        }
-        Some(match &s.reason {
-            Some(r) => tr("chrome:lock.touchIdNotSetUpReason", &[("reason", r)]),
-            None => t("chrome:lock.touchIdNotSetUp"),
+    } else if s.available && !s.configured {
+        s.reason.as_ref().map(|r| {
+            tr(
+                "chrome:lock.touchIdNotSetUpReason",
+                &[("reason", &reason_text(r))],
+            )
         })
     } else {
         None
@@ -1139,7 +1302,8 @@ pub fn lock_note(app: &App) -> Option<String> {
 /// The passphrase submit, just before `App::submit_unlock`: keeps the passphrase for Touch ID
 /// when the unlock should also save it (`shouldStoreTouchIdPassphrase`).
 pub fn before_passphrase_unlock(app: &mut App) {
-    app.secrets.remember = None;
+    // A second submit while one is out (two Enter presses in a frame) keeps the first one's
+    // answer and passphrase: clearing them here would turn "on" into "declined".
     if app.lock.submitting
         || app.lock.touch_submitting
         || !app.passphrase_required()
@@ -1147,14 +1311,27 @@ pub fn before_passphrase_unlock(app: &mut App) {
     {
         return;
     }
+    app.secrets.remember = None;
+    let offered = lock_offer(app);
     let remember = can_enroll(app).then(|| enroll_switch(app));
-    let configured = app.secrets.status.as_ref().is_some_and(|s| s.configured);
+    // The offer was on screen: this unlock answers it, once it succeeds (`on_reply`).
+    app.secrets.answering = match offered {
+        // Only a repair offer starts switched on.
+        Offer::Enroll { on: repair } => book_key(app).map(|k| (k, repair)),
+        _ => None,
+    };
+    // A passphrase typed for a saved book refreshes the saved copy, only while Touch ID can
+    // write it now (not while the sensor is unavailable).
+    let configured = app
+        .secrets
+        .status
+        .as_ref()
+        .is_some_and(|s| s.configured && s.available);
     let store =
         touch_id_supported() && remember != Some(false) && (remember == Some(true) || configured);
     if store {
         app.secrets.remember = Some(Remember {
             passphrase: Zeroizing::new(app.lock.passphrase.text.clone()),
-            remember,
             stale_generation: app
                 .secrets
                 .status
@@ -1189,15 +1366,22 @@ fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, String>) {
             // The native side refused (the sheet was cancelled, the Keychain said no): its text
             // is a raw Security framework message, so the user's language says it instead and
             // the log keeps the detail.
-            log_warning(app, format!("touch-id unlock rejected: {e}"));
             app.lock.touch_submitting = false;
-            app.lock.error = Some(t("chrome:lock.touchIdFailed"));
             app.lock.passphrase.focused = true;
+            // Cancelling the sheet only returns to the field; a failure says so.
+            if words::is_cancel(&e) {
+                return;
+            }
+            // The Keychain holds the item but will not hand it back: offer to save it again.
+            if words::is_protected_failure(&e) {
+                app.secrets.unusable = book_key(app);
+            }
+            log_warning(app, format!("touch-id unlock rejected: {e}"));
+            app.lock.error = Some(t("chrome:lock.touchIdFailed"));
         }
         Ok(desktop::UnlockFetch::Refused { code, .. }) => {
             app.lock.touch_submitting = false;
             if code == "touch_id_passphrase_not_found" {
-                app.settings.prefs.touch_id_unlock = false;
                 refresh_status(app);
             }
             app.lock.error = Some(t("chrome:lock.touchIdNotFound"));
@@ -1285,13 +1469,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         match r.error_detail["code"].as_str() {
             Some("touch_id_passphrase_not_found") => {
-                app.settings.prefs.touch_id_unlock = false;
                 refresh_status(app);
             }
             Some("local_auth_denied") => {
                 // The saved passphrase passed Touch ID but no longer opens these books: remove it
-                // instead of offering a known-stale credential on every lock screen.
-                app.settings.prefs.touch_id_unlock = false;
+                // instead of offering a known-stale credential on every lock screen; the book
+                // stays `saved`, so the next lock offers to save the current one.
                 spawn(
                     app,
                     Job::Forget {
@@ -1305,14 +1488,32 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let remember = app.secrets.remember.take();
+    let answering = app.secrets.answering.take();
     if r.error.is_some() {
         return;
+    }
+    // The offer was answered (on or off): the lock screen does not ask this book again. A
+    // repair declined ends the book's Touch ID: the credential that stopped working (and a
+    // passphrase-change guard) is removed rather than offered again.
+    if let Some((k, repair)) = answering {
+        app.secrets.asked.insert(k.clone());
+        if repair && remember.is_none() {
+            // Always cleaned up: a credential, a stale guard, or a leftover marker that builds
+            // without the Keychain group would read as an enrollment.
+            app.secrets.saved.remove(&k);
+            app.secrets.unusable = None;
+            spawn(
+                app,
+                Job::Forget {
+                    origin: ForgetOrigin::Cleanup(Then::Nothing),
+                },
+            );
+        }
     }
     app.secrets.auto_prompt_pending = false;
     if let Some(rem) = remember {
         let Remember {
             passphrase,
-            remember,
             stale_generation,
             data_root,
         } = rem;
@@ -1322,7 +1523,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             Job::Store {
                 passphrase,
                 stale_generation,
-                origin: StoreOrigin::LockRemember(remember),
+                origin: StoreOrigin::LockRemember,
             },
         );
     }
@@ -1390,9 +1591,8 @@ fn settings_scene(app: &mut App) {
     app.secrets.seen = Some(seen_now(app));
 }
 
-fn lock_scene(app: &mut App, touch_pref: bool) {
+fn lock_scene(app: &mut App) {
     app.secrets.auto_prompt_pending = false;
-    app.settings.prefs.touch_id_unlock = touch_pref;
     as_encrypted(app);
     app.lock_session(false);
     refresh_status(app);
@@ -1431,12 +1631,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     // Saved in a production build (biometry-bound item), offered on the lock screen.
     ("secrets-settings-enrolled", |a| {
         fake(a, Ok(()), true, true);
-        a.settings.prefs.touch_id_unlock = true;
         settings_scene(a);
     }),
     // A development build (no Keychain group): Touch ID only in the signed app.
     ("secrets-settings-unsigned", |a| {
         fake(a, Ok(()), false, false);
+        settings_scene(a);
+    }),
+    // Saved for these books, but the sensor is unavailable now: the reason, and Forget.
+    ("secrets-settings-saved-unavailable", |a| {
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
         settings_scene(a);
     }),
     // Touch ID cannot be evaluated (no fingers enrolled): the system's reason.
@@ -1462,7 +1666,6 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("secrets-settings-enrolled-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         fake(a, Ok(()), true, true);
-        a.settings.prefs.touch_id_unlock = true;
         settings_scene(a);
     }),
     ("secrets-settings-failed-de", |a| {
@@ -1473,51 +1676,67 @@ pub const SCENES: &[crate::app::Scene] = &[
     // Lock screen, not a Mac: the passphrase alone.
     ("secrets-lock-unsupported", |a| {
         not_mac(a);
-        lock_scene(a, false);
+        lock_scene(a);
     }),
     // Lock screen, Touch ID available, nothing saved: "Use Touch ID next time".
     ("secrets-lock-available", |a| {
         fake(a, Ok(()), true, false);
-        lock_scene(a, false);
+        lock_scene(a);
     }),
     // Lock screen, enrolled: "Unlock with Touch ID".
     ("secrets-lock-enrolled", |a| {
         fake(a, Ok(()), true, true);
-        lock_scene(a, true);
+        lock_scene(a);
     }),
-    // Lock screen, Touch ID on but unavailable now: the note says why.
+    // Lock screen, a book saved for Touch ID while the sensor is unavailable: the note says why.
     ("secrets-lock-failed", |a| {
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
-        lock_scene(a, true);
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
+        lock_scene(a);
+    }),
+    // Lock screen, the saved passphrase stopped working: offered again, already on.
+    ("secrets-lock-repair", |a| {
+        fake(a, Ok(()), true, false);
+        if let Some(k) = book_key(a) {
+            a.secrets.saved.insert(k);
+        }
+        lock_scene(a);
+    }),
+    // Lock screen, a book that already answered the offer: the passphrase alone.
+    ("secrets-lock-asked", |a| {
+        fake(a, Ok(()), true, false);
+        if let Some(k) = book_key(a) {
+            a.secrets.asked.insert(k);
+        }
+        lock_scene(a);
     }),
     // Lock screen after a refused Touch ID attempt.
     ("secrets-lock-refused", |a| {
         fake(a, Ok(()), true, true);
-        lock_scene(a, true);
+        lock_scene(a);
         a.lock.attempt = 1;
         a.lock.error = Some(t("chrome:lock.touchIdFailed"));
     }),
     // Lock screen while the Touch ID sheet is up.
     ("secrets-lock-waiting", |a| {
         fake(a, Ok(()), true, true);
-        lock_scene(a, true);
+        lock_scene(a);
         a.lock.touch_submitting = true;
         a.lock.attempt = 1;
     }),
     ("secrets-lock-available-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         fake(a, Ok(()), true, false);
-        lock_scene(a, false);
+        lock_scene(a);
     }),
     ("secrets-lock-enrolled-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         fake(a, Ok(()), true, true);
-        lock_scene(a, true);
+        lock_scene(a);
     }),
     ("secrets-lock-failed-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
-        lock_scene(a, true);
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
+        lock_scene(a);
     }),
     // The notification center with both Touch ID conditions raised.
     ("secrets-conditions", |a| {
@@ -1544,23 +1763,282 @@ mod tests {
             stale: false,
             reason: None,
             stale_generation: None,
+            held: configured,
         }
     }
 
     #[test]
-    fn the_lock_screen_offers_enrollment_when_the_saved_passphrase_is_missing() {
-        // Touch ID turned on, nothing saved: offered (it used to show neither button nor switch).
-        assert!(offers_enrollment(true, Some(&status(true, false))));
-        // Turned on and saved: the Touch ID button instead.
-        assert!(!offers_enrollment(true, Some(&status(true, true))));
-        // Turned off: offered while Touch ID can be used at all.
-        assert!(offers_enrollment(false, None));
-        assert!(offers_enrollment(false, Some(&status(true, true))));
-        assert!(!offers_enrollment(false, Some(&status(false, false))));
-        // Stale: offered again.
+    fn the_lock_screen_offers_touch_id_once_per_book() {
+        let saved = status(true, true);
+        let none = status(true, false);
         let mut stale = status(true, false);
         stale.stale = true;
-        assert!(offers_enrollment(true, Some(&stale)));
+        let mut sensor_off = status(false, false);
+        sensor_off.reason = Some("Biometry is not enrolled.".into());
+        // Saved: the Touch ID button, whatever was answered before.
+        assert_eq!(offer(Some(&saved), true, true, false), Offer::Use);
+        // Never saved, never asked: offered once, off.
+        assert_eq!(
+            offer(Some(&none), false, false, false),
+            Offer::Enroll { on: false }
+        );
+        // Answered: the passphrase alone; Settings sets it up from here.
+        assert_eq!(offer(Some(&none), true, false, false), Offer::Nothing);
+        // A book saved before whose credential is missing or stale now: repair, already on.
+        assert_eq!(
+            offer(Some(&none), true, true, false),
+            Offer::Enroll { on: true }
+        );
+        assert_eq!(
+            offer(Some(&stale), true, true, false),
+            Offer::Enroll { on: true }
+        );
+        // A passphrase change on a book never saved is no repair: the ordinary offer, once.
+        assert_eq!(
+            offer(Some(&stale), false, false, false),
+            Offer::Enroll { on: false }
+        );
+        assert_eq!(offer(Some(&stale), true, false, false), Offer::Nothing);
+        // No Touch ID on this Mac now, or no status yet: nothing.
+        assert_eq!(
+            offer(Some(&sensor_off), false, false, false),
+            Offer::Nothing
+        );
+        assert_eq!(offer(None, false, false, false), Offer::Nothing);
+        // A Keychain error reading the enrollment is a note, not an offer.
+        let mut unreadable = status(true, false);
+        unreadable.reason = Some("x".into());
+        assert_eq!(
+            offer(Some(&unreadable), false, false, false),
+            Offer::Nothing
+        );
+    }
+
+    fn ok_reply() -> Reply {
+        Reply {
+            kind: "ui.projects.select".into(),
+            data: Value::Null,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn the_answer_is_kept_only_once_the_unlock_succeeds() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        let key = book_key(&app).expect("key");
+        let mut refused = ok_reply();
+        refused.error = Some("wrong passphrase".into());
+        app.secrets.answering = Some((key.clone(), false));
+        on_reply(&mut app, "app.unlock", &refused);
+        assert!(!app.secrets.asked.contains(&key));
+        app.secrets.answering = Some((key.clone(), false));
+        on_reply(&mut app, "app.unlock", &ok_reply());
+        assert!(app.secrets.asked.contains(&key));
+    }
+
+    /// Declining a repair ends the book's Touch ID: it is no longer `saved`, and the stale
+    /// credential is removed rather than offered at every lock.
+    #[test]
+    fn declining_a_repair_ends_it() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        let key = book_key(&app).unwrap();
+        app.secrets.saved.insert(key.clone());
+        let mut stale = status(true, false);
+        stale.stale = true;
+        stale.held = true;
+        app.secrets.status = Some(stale);
+        app.secrets.answering = Some((key.clone(), true));
+        on_reply(&mut app, "app.unlock", &ok_reply());
+        assert!(!app.secrets.saved.contains(&key));
+        assert!(app.secrets.asked.contains(&key));
+        if touch_id_supported() {
+            assert_eq!(app.secrets.running, 1, "the stale credential is removed");
+            settle(&mut app, Duration::from_secs(5));
+        }
+    }
+
+    #[test]
+    fn a_saved_passphrase_marks_the_book_saved_and_forget_unmarks_it() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        let key = book_key(&app).unwrap();
+        saved_for_this_book(&mut app);
+        assert!(app.secrets.saved.contains(&key) && app.secrets.asked.contains(&key));
+        forgotten_for_this_book(&mut app);
+        assert!(!app.secrets.saved.contains(&key));
+        // A status that finds a held credential marks the book saved again (another build may
+        // have saved it), so its later loss is a repair.
+        set_status(&mut app, status(true, true));
+        assert!(app.secrets.saved.contains(&key));
+    }
+
+    /// A typed passphrase refreshes the saved copy only where this build can write it now: not
+    /// while the sensor is unavailable (that raised a false "Touch ID is off").
+    #[test]
+    fn a_manual_unlock_does_not_resave_while_touch_id_is_unavailable() {
+        let mut app = App::new();
+        app.locked = true;
+        app.encrypted = true;
+        waiting_book(&mut app, "/books/b/data");
+        let mut off = status(false, true);
+        off.reason = Some("Biometry is not enrolled.".into());
+        app.secrets.status = Some(off);
+        app.lock.passphrase = rune::TextEdit::new("passphrase");
+        before_passphrase_unlock(&mut app);
+        assert!(app.secrets.remember.is_none());
+        app.secrets.status = Some(status(true, true));
+        before_passphrase_unlock(&mut app);
+        assert_eq!(app.secrets.remember.is_some(), touch_id_supported());
+    }
+
+    /// Declining a repair whose credential is already gone still cleans up: the signed build's
+    /// orphaned marker would otherwise read as an enrollment in builds without the group.
+    #[test]
+    fn declining_a_repair_cleans_up_even_without_a_credential() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        let key = book_key(&app).unwrap();
+        app.secrets.saved.insert(key.clone());
+        app.secrets.status = Some(status(true, false));
+        app.secrets.answering = Some((key.clone(), true));
+        on_reply(&mut app, "app.unlock", &ok_reply());
+        assert!(!app.secrets.saved.contains(&key));
+        if touch_id_supported() {
+            assert_eq!(app.secrets.running, 1);
+            settle(&mut app, Duration::from_secs(5));
+        }
+    }
+
+    /// A second submit while the first is out keeps the first one's answer.
+    #[test]
+    fn a_second_submit_does_not_turn_on_into_declined() {
+        let mut app = App::new();
+        app.locked = true;
+        app.encrypted = true;
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.status = Some(status(true, false));
+        app.lock.passphrase = rune::TextEdit::new("passphrase");
+        app.lock.enroll_touch_id = Some(true);
+        before_passphrase_unlock(&mut app);
+        if !touch_id_supported() {
+            return;
+        }
+        assert!(app.secrets.remember.is_some());
+        app.lock.submitting = true;
+        before_passphrase_unlock(&mut app);
+        assert!(
+            app.secrets.remember.is_some(),
+            "the first submit's passphrase stays"
+        );
+    }
+
+    /// The Keychain holding the item but refusing it (a fingerprint change): the button that
+    /// cannot work gives way to the repair offer, already on; saving ends that.
+    #[test]
+    fn a_refused_protected_read_offers_to_save_again() {
+        let mut app = App::new();
+        app.locked = true;
+        app.encrypted = true;
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.status = Some(status(true, true));
+        app.lock.touch_submitting = true;
+        fetched(
+            &mut app,
+            Err("macOS protected Keychain rejected the operation (-25293).".into()),
+        );
+        assert!(app.secrets.unusable.is_some());
+        let key = book_key(&app);
+        let unusable = key.is_some() && app.secrets.unusable == key;
+        assert_eq!(
+            offer(app.secrets.status.as_ref(), true, true, unusable),
+            Offer::Enroll { on: true }
+        );
+        saved_for_this_book(&mut app);
+        assert!(app.secrets.unusable.is_none());
+        // A cancelled sheet is not a refusal (a new attempt starts with no error shown).
+        app.lock.error = None;
+        app.lock.touch_submitting = true;
+        fetched(
+            &mut app,
+            Err("macOS protected Keychain rejected the operation (-128).".into()),
+        );
+        assert!(app.secrets.unusable.is_none());
+        assert!(app.lock.error.is_none());
+    }
+
+    /// Forget all in a build without Touch ID removes only the CLI's unlock: the book stays
+    /// marked saved for the signed app, which offers a broken Touch ID again.
+    #[test]
+    fn forget_all_without_touch_id_keeps_the_signed_apps_record() {
+        let mut app = App::new();
+        if touch_id_supported() {
+            return;
+        }
+        app.secrets.selected_root = Some("/books/a/data".into());
+        let k = book_key(&app).expect("a named book");
+        app.secrets.saved.insert(k.clone());
+        forget_all_done(&mut app, &ok_reply());
+        assert!(app.secrets.saved.contains(&k));
+    }
+
+    #[test]
+    fn forgetting_ends_the_set_up_again_condition() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.touch_off = Some("x".into());
+        forgotten_for_this_book(&mut app);
+        assert!(app.secrets.touch_off.is_none());
+    }
+
+    #[test]
+    fn remembered_books_drop_the_oldest_first() {
+        let mut set = BookSet::default();
+        for i in 0..crate::persist::model::MAX_BOOKS + 5 {
+            set.insert(format!("db#{i:016x}"));
+        }
+        assert_eq!(set.keys().len(), crate::persist::model::MAX_BOOKS);
+        assert!(!set.contains(&format!("db#{:016x}", 0)));
+        assert!(set.contains(&format!("db#{:016x}", crate::persist::model::MAX_BOOKS + 4)));
+        // Marking an old one again makes it the newest.
+        set.insert(format!("db#{:016x}", 5));
+        assert_eq!(
+            set.keys().last().map(String::as_str),
+            Some(format!("db#{:016x}", 5).as_str())
+        );
+    }
+
+    /// One book reached through another spelling of its path is one book.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_root_is_the_same_book() {
+        let dir = std::env::temp_dir().join(format!("rune-book-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/data")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let mut a = App::new();
+        waiting_book(&mut a, &dir.join("real/data").to_string_lossy());
+        let mut b = App::new();
+        waiting_book(&mut b, &dir.join("link/data").to_string_lossy());
+        assert_eq!(book_key(&a), book_key(&b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reason_is_shown_in_the_current_language() {
+        use crate::i18n::{Lang, set_lang};
+        let written = "macOS protected Keychain rejected the operation (-25291).";
+        set_lang(Lang::De);
+        let de = reason_text(written);
+        set_lang(Lang::En);
+        assert_ne!(de, reason_text(written));
+        assert_eq!(
+            reason_text("Biometry is not enrolled."),
+            "Biometry is not enrolled."
+        );
     }
 
     /// What a worker hands back for `root`.
@@ -1711,6 +2189,25 @@ mod tests {
         // A book waiting on the lock screen comes first.
         waiting_book(&mut app, "/books/b/data");
         assert_eq!(book_root(&app).as_deref(), Some("/books/b/data"));
+    }
+
+    #[test]
+    fn app_written_failures_are_shown_translated_and_logged() {
+        let mut app = App::new();
+        assert_eq!(
+            shown(
+                &mut app,
+                biometric::ProtectedError::MissingEntitlement.for_user()
+            ),
+            t("settings:touchIdErrors.missingEntitlement")
+        );
+        // macOS's own (localized) text is shown as it is, and nothing is logged for it.
+        let before = app.reports.diag.logs.store.records.len();
+        assert_eq!(
+            shown(&mut app, "Biometry is not enrolled.".into()),
+            "Biometry is not enrolled."
+        );
+        assert_eq!(app.reports.diag.logs.store.records.len(), before);
     }
 
     /// A book reset orphans a passphrase change's answer: its submitted passphrase is dropped,

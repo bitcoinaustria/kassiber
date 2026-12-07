@@ -311,6 +311,12 @@ remain available as labelled incomplete drafts. PDF/XLSX and the
 desktop FMV card disclose quote source and `asOf` in UTC (`Z`). Exit-tax exports intentionally create no
 ordinary realized-report snapshot. PDF/XLSX stamp `departureTimezone`, `journalInputVersion` and FMV
 quotes for manual freshness comparison, without automatic amendment tracking.
+For planning, `--assumed-btc-price 150000` (the preview's `assumed_btc_price`,
+a positive amount in the book's currency, at most cents) values every BTC and
+Liquid BTC holding at that price instead of a market quote: the answer names
+`assumedBtcPrice`, marks those quotes `source: "assumed"` and adds an EXIT-012
+assumption. It is a what-if figure, never a filing: CSV output and the PDF/XLSX
+exports refuse it and always use market quotes.
 See `docs/plan/11-exit-tax-deemed-disposal.md`.
 
 ## Wealth statement (Stichtag / point-in-time holdings)
