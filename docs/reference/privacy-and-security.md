@@ -783,9 +783,14 @@ only after the desktop app successfully refreshes its credential, or cleared
 after verified removal. The desktop therefore requires manual passphrase entry
 and re-enrollment rather than attempting a known-stale biometric copy, including
 after a process crash between rekey and Keychain refresh. A preview build cannot
-replace an existing protected enrollment, and credential removal does not clear
-enrollment markers until the applicable fallback and protected copies have been
-cleaned up successfully.
+replace an existing protected enrollment. The saved credential itself decides
+whether desktop Touch ID is set up: the protected item (looked up without a
+prompt), else the app-gated login-Keychain copy. A non-secret marker only tells
+builds without the Keychain access group that a protected enrollment exists.
+Login-Keychain items belong to the build that wrote them, so a leftover marker
+from another build (which this one may not delete) never counts as an enrollment
+and never blocks enrolling or forgetting. Forgetting reports any passphrase copy
+it could not remove.
 Managed-settings reads for this guard fail closed, and the desktop keeps the
 lexical data-root for the settings path even when the Keychain account uses a canonical
 path; a symlinked final `data` directory therefore cannot split the two sides of

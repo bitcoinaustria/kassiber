@@ -72,6 +72,9 @@ pub trait Biometric: Send + Sync {
     ) -> Result<(), ProtectedError>;
     /// Reads one (the system asks for Touch ID).
     fn protected_get(&self, service: &str, account: &str) -> Result<Vec<u8>, ProtectedError>;
+    /// Whether the item exists, without ever showing a prompt (an attributes-only query that
+    /// may not interact).
+    fn protected_exists(&self, service: &str, account: &str) -> Result<bool, ProtectedError>;
     fn protected_delete(&self, service: &str, account: &str) -> Result<(), ProtectedError>;
 }
 
@@ -89,6 +92,9 @@ impl Biometric for Unsupported {
         Err(ProtectedError::Unsupported)
     }
     fn protected_get(&self, _: &str, _: &str) -> Result<Vec<u8>, ProtectedError> {
+        Err(ProtectedError::Unsupported)
+    }
+    fn protected_exists(&self, _: &str, _: &str) -> Result<bool, ProtectedError> {
         Err(ProtectedError::Unsupported)
     }
     fn protected_delete(&self, _: &str, _: &str) -> Result<(), ProtectedError> {
@@ -154,6 +160,16 @@ impl Biometric for Fake {
             .cloned()
             .ok_or(ProtectedError::NotFound)
     }
+    fn protected_exists(&self, service: &str, account: &str) -> Result<bool, ProtectedError> {
+        if !self.entitled {
+            return Err(ProtectedError::MissingEntitlement);
+        }
+        Ok(self
+            .items
+            .lock()
+            .expect("fake items")
+            .contains_key(&(service.into(), account.into())))
+    }
     fn protected_delete(&self, service: &str, account: &str) -> Result<(), ProtectedError> {
         if !self.entitled {
             return Err(ProtectedError::MissingEntitlement);
@@ -178,10 +194,54 @@ mod macos {
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
 
+    /// `errSecInteractionNotAllowed`: the item exists but reading it would need the user.
+    const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25_308;
+
     /// LocalAuthentication.framework `LAPolicy.deviceOwnerAuthenticationWithBiometrics`.
     const LAPOLICY_DEVICE_OWNER_AUTHENTICATION_WITH_BIOMETRICS: i64 = 1;
 
     pub struct Native;
+
+    /// The running process carries a `keychain-access-groups` entitlement (the Developer ID
+    /// build with its provisioning profile). Without one the data-protection Keychain answers
+    /// queries with "not found" rather than errSecMissingEntitlement, so a lookup could not tell
+    /// "nothing saved" from "cannot see it".
+    fn entitled() -> bool {
+        use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+        use core_foundation::string::{CFString, CFStringRef};
+        use std::sync::OnceLock;
+
+        unsafe extern "C" {
+            fn SecTaskCreateFromSelf(allocator: CFTypeRef) -> CFTypeRef;
+            fn SecTaskCopyValueForEntitlement(
+                task: CFTypeRef,
+                entitlement: CFStringRef,
+                error: *mut CFTypeRef,
+            ) -> CFTypeRef;
+        }
+
+        static ENTITLED: OnceLock<bool> = OnceLock::new();
+        *ENTITLED.get_or_init(|| {
+            let task = unsafe { SecTaskCreateFromSelf(std::ptr::null()) };
+            if task.is_null() {
+                return false;
+            }
+            let key = CFString::new("keychain-access-groups");
+            let value = unsafe {
+                SecTaskCopyValueForEntitlement(
+                    task,
+                    key.as_concrete_TypeRef(),
+                    std::ptr::null_mut(),
+                )
+            };
+            unsafe { CFRelease(task) };
+            if value.is_null() {
+                return false;
+            }
+            unsafe { CFRelease(value) };
+            true
+        })
+    }
 
     fn protected_password_options(
         service: &str,
@@ -292,6 +352,59 @@ mod macos {
             )
             .map_err(|e| ProtectedError::from_code(e.code()))
         }
+
+        fn protected_exists(&self, service: &str, account: &str) -> Result<bool, ProtectedError> {
+            use core_foundation::base::{CFRelease, CFType, CFTypeRef, TCFType};
+            use core_foundation::boolean::CFBoolean;
+            use core_foundation::dictionary::CFDictionary;
+            use core_foundation::string::CFString;
+            use objc2::msg_send;
+            use objc2::rc::Retained;
+            use objc2::runtime::{AnyClass, AnyObject, Bool};
+            use security_framework_sys::item::{
+                kSecReturnAttributes, kSecUseAuthenticationContext,
+            };
+            use security_framework_sys::keychain_item::SecItemCopyMatching;
+
+            if !entitled() {
+                return Err(ProtectedError::MissingEntitlement);
+            }
+            // A context that may not interact: an item that would need Touch ID answers
+            // errSecInteractionNotAllowed instead of showing the sheet.
+            let class = AnyClass::get(c"LAContext").ok_or(ProtectedError::Unsupported)?;
+            let context: Retained<AnyObject> = unsafe { msg_send![class, new] };
+            unsafe {
+                let _: () = msg_send![&*context, setInteractionNotAllowed: Bool::YES];
+            }
+            let context =
+                unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&context) as CFTypeRef) };
+            let options = protected_password_options(service, account);
+            #[allow(deprecated)] // `query` is the only way to add keys the builder lacks
+            let mut query = options.query;
+            unsafe {
+                query.push((
+                    CFString::wrap_under_get_rule(kSecReturnAttributes),
+                    CFBoolean::true_value().into_CFType(),
+                ));
+                query.push((
+                    CFString::wrap_under_get_rule(kSecUseAuthenticationContext),
+                    context,
+                ));
+            }
+            let params = CFDictionary::from_CFType_pairs(&query);
+            let mut found: CFTypeRef = std::ptr::null();
+            let status = unsafe { SecItemCopyMatching(params.as_concrete_TypeRef(), &mut found) };
+            if !found.is_null() {
+                unsafe { CFRelease(found) };
+            }
+            match status {
+                0 | ERR_SEC_INTERACTION_NOT_ALLOWED => Ok(true),
+                code => match ProtectedError::from_code(code) {
+                    ProtectedError::NotFound => Ok(false),
+                    error => Err(error),
+                },
+            }
+        }
     }
 
     #[cfg(test)]
@@ -309,6 +422,42 @@ mod macos {
             }
         }
 
+        /// The protected item's lifecycle as an entitled build sees it: written, found without
+        /// a prompt, replaced on re-enrolment, read back behind Touch ID (with
+        /// `KASSIBER_TOUCH_ID_READ=1`; the sheet appears), deleted. Needs the Keychain group, so it
+        /// only passes inside a bundle signed with the Developer ID provisioning profile:
+        ///
+        /// ```text
+        /// cargo test --manifest-path crates/kassiber-desktop/Cargo.toml --no-run
+        /// mkdir -p Probe.app/Contents/MacOS
+        /// cp <the test executable> Probe.app/Contents/MacOS/probe
+        /// cp <a release Kassiber.app>/Contents/embedded.provisionprofile Probe.app/Contents/
+        /// # Info.plist: CFBundleIdentifier at.bitcoinaustria.kassiber, CFBundleExecutable probe
+        /// codesign -d --entitlements - --xml <a release Kassiber.app> > ent.plist
+        /// codesign --force --timestamp=none --options runtime --entitlements ent.plist \
+        ///   -s "Developer ID Application: …" Probe.app
+        /// Probe.app/Contents/MacOS/probe entitled_bundle_protected_lifecycle --ignored --nocapture
+        /// ```
+        #[test]
+        #[ignore]
+        fn entitled_bundle_protected_lifecycle() {
+            let service = "Kassiber Rune Desktop Test Only (Protected)";
+            let account = "rune-protected-probe";
+            let _ = Native.protected_delete(service, account);
+            assert_eq!(Native.protected_exists(service, account), Ok(false));
+            assert_eq!(Native.protected_set(service, account, b"value-one"), Ok(()));
+            assert_eq!(Native.protected_exists(service, account), Ok(true));
+            assert_eq!(Native.protected_set(service, account, b"value-two"), Ok(()));
+            if std::env::var_os("KASSIBER_TOUCH_ID_READ").is_some() {
+                assert_eq!(
+                    Native.protected_get(service, account),
+                    Ok(b"value-two".to_vec())
+                );
+            }
+            assert_eq!(Native.protected_delete(service, account), Ok(()));
+            assert_eq!(Native.protected_exists(service, account), Ok(false));
+        }
+
         /// An unsigned build has no Keychain access group: a protected write under a test-only
         /// service must fail with errSecMissingEntitlement (the trigger of the preview fallback)
         /// and leave nothing behind.
@@ -323,6 +472,11 @@ mod macos {
                 let _ = Native.protected_delete(service, "rune-protected-probe");
             }
             assert_eq!(r, Err(ProtectedError::MissingEntitlement));
+            // Nor can it look: the existence check says so instead of "not found".
+            assert_eq!(
+                Native.protected_exists(service, "rune-protected-probe"),
+                Err(ProtectedError::MissingEntitlement)
+            );
         }
     }
 }

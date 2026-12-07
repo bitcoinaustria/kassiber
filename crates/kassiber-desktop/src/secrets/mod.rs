@@ -138,8 +138,8 @@ pub struct Ui {
     pub credential_remains: Vec<String>,
     /// "Forget all" collects the Touch ID removal's error before the CLI's.
     forget_all_errors: Option<Vec<String>>,
-    /// (locked, settings open, encrypted) as last seen: status reads follow their changes.
-    seen: Option<(bool, bool, bool)>,
+    /// What the status depends on, as last seen: status reads follow its changes.
+    seen: Option<Seen>,
     outbox: Arc<Mutex<Vec<Outcome>>>,
     running: usize,
 }
@@ -164,6 +164,22 @@ impl Default for Ui {
     }
 }
 
+/// (locked, settings open, encrypted, the data root the status is for).
+type Seen = (bool, bool, bool, Option<String>);
+
+fn seen_now(app: &App) -> Seen {
+    (
+        app.locked,
+        app.shell.settings_open,
+        encrypted(app),
+        data_root(app).or_else(|| {
+            app.daemon
+                .data_root()
+                .map(|p| p.to_string_lossy().into_owned())
+        }),
+    )
+}
+
 struct Inflight {
     /// The passphrase came from the pre-migration account: re-save it under the current one.
     migrate: Option<(String, String, bool, Zeroizing<String>)>,
@@ -182,6 +198,9 @@ enum StoreOrigin {
     Enroll,
     LockRemember(Option<bool>),
     ChangePassphrase,
+    /// Setup's "Use Touch ID" after the encrypted database was created: best effort, as Settings
+    /// can enroll later.
+    Setup,
 }
 
 #[derive(Clone)]
@@ -297,14 +316,16 @@ fn encrypted(app: &App) -> bool {
 /// the launch lock's Touch ID prompt.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let mut changed = apply_outcomes(app);
-    let now = (app.locked, app.shell.settings_open, encrypted(app));
-    if app.secrets.seen != Some(now) {
-        let before = app.secrets.seen.replace(now);
-        let (locked, open, enc) = now;
+    let now = seen_now(app);
+    if app.secrets.seen.as_ref() != Some(&now) {
+        let before = app.secrets.seen.replace(now.clone());
+        let (locked, open, enc, root) = now;
         let became = |was: Option<bool>, is: bool| is && was != Some(true);
-        if became(before.map(|b| b.0), locked)
-            || became(before.map(|b| b.1), open)
-            || (before.is_some_and(|b| b.2 != enc) && (locked || open))
+        // Another book (a switch, or a book waiting on the lock screen) has its own enrollment.
+        let moved = |b: &Seen| b.2 != enc || b.3 != root;
+        if became(before.as_ref().map(|b| b.0), locked)
+            || became(before.as_ref().map(|b| b.1), open)
+            || (before.as_ref().is_some_and(moved) && (locked || open))
         {
             refresh_status(app);
             changed = true;
@@ -358,7 +379,7 @@ fn apply(app: &mut App, o: Outcome) {
         Outcome::Migrate(r) => {
             if let Err(e) = r {
                 // As the Tauri shell: reported, never fatal (the books are already open).
-                eprintln!("kassiber: {e}");
+                log_warning(app, e);
             }
         }
     }
@@ -386,6 +407,23 @@ pub fn refresh_status(app: &mut App) {
     }
     app.secrets.status_pending = true;
     spawn(app, Job::Status);
+}
+
+/// A native Touch ID or Keychain failure the screen words generically: its detail goes to the
+/// RAM log ring (Logs, support bundles), past the secret floor (LockScreen's
+/// `logRejectedUnlock`). Never a passphrase: these are OS error texts.
+fn log_warning(app: &mut App, msg: String) {
+    use crate::reports::diag::logstore::Record;
+    app.reports.diag.logs.store.emit(Record {
+        id: String::new(),
+        ts: String::new(),
+        level: "warning".into(),
+        module: "touch-id".into(),
+        file: "secrets/mod.rs".into(),
+        line: 0,
+        msg,
+        fields: Vec::new(),
+    });
 }
 
 // ---- Conditions -------------------------------------------------------------------------------
@@ -507,6 +545,21 @@ pub fn enroll_unlocked(app: &mut App, r: &Reply) {
             passphrase,
             stale_generation,
             origin: StoreOrigin::Enroll,
+        },
+    );
+}
+
+/// Setup asked for Touch ID: save the passphrase that just encrypted the new books.
+pub fn enroll_after_setup(app: &mut App, passphrase: Zeroizing<String>) {
+    if !touch_id_supported() || passphrase.is_empty() {
+        return;
+    }
+    spawn(
+        app,
+        Job::Store {
+            passphrase,
+            stale_generation: None,
+            origin: StoreOrigin::Setup,
         },
     );
 }
@@ -634,6 +687,17 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                 Some("touch-id.enroll"),
             );
         }
+        StoreOrigin::Setup => match r {
+            Ok(s) => {
+                let configured = s.configured;
+                app.secrets.status = Some(s);
+                if configured {
+                    app.settings.prefs.touch_id_unlock = true;
+                }
+            }
+            // Not fatal (the books exist); Settings → Security can set it up later.
+            Err(e) => log_warning(app, format!("Touch ID was not set up during setup: {e}")),
+        },
         StoreOrigin::ChangePassphrase => {
             let failure = match r {
                 Ok(s) if s.configured => {
@@ -845,9 +909,11 @@ fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, String>) {
         return;
     }
     match r {
-        Err(_) => {
+        Err(e) => {
             // The native side refused (the sheet was cancelled, the Keychain said no): its text
-            // is a raw Security framework message, so the user's language says it instead.
+            // is a raw Security framework message, so the user's language says it instead and
+            // the log keeps the detail.
+            log_warning(app, format!("touch-id unlock rejected: {e}"));
             app.lock.touch_submitting = false;
             app.lock.error = Some(t("chrome:lock.touchIdFailed"));
             app.lock.passphrase.focused = true;
@@ -996,17 +1062,32 @@ fn fake(
     });
     let bio = biometric::Fake::new(available, entitled);
     let scope = desktop::scope_for_data_root(None, app.daemon.data_root());
-    if let Some(p) = protection {
-        let marker = p
-            .marker_service()
-            .unwrap_or(touch::LEGACY_SHARED_PASSPHRASE_SERVICE);
-        let _ = mem.set(marker, &scope.account, b"1");
-        // The scenes' saved passphrase is a placeholder; nothing unlocks with it.
-        let _ = mem.set(
-            touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
-            &scope.account,
-            b"scene-placeholder",
-        );
+    // The scenes' saved passphrase is a placeholder; nothing unlocks with it. It sits where the
+    // real stores keep that kind of enrollment.
+    const PLACEHOLDER: &[u8] = b"scene-placeholder";
+    let account = scope.account.clone();
+    match protection {
+        Some(TouchIdProtection::BiometryCurrentSet) => {
+            bio.items.lock().expect("fake items").insert(
+                (touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE.into(), account),
+                PLACEHOLDER.to_vec(),
+            );
+        }
+        Some(TouchIdProtection::ApplicationLocalAuthentication) => {
+            let _ = mem.set(
+                touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+                &account,
+                PLACEHOLDER,
+            );
+        }
+        Some(TouchIdProtection::LegacyShared) => {
+            let _ = mem.set(
+                touch::LEGACY_SHARED_PASSPHRASE_SERVICE,
+                &account,
+                PLACEHOLDER,
+            );
+        }
+        None => {}
     }
     use_backend(Backend {
         store: Arc::new(mem),
@@ -1042,8 +1123,7 @@ fn settings_scene(app: &mut App) {
     as_encrypted(app);
     refresh_status(app);
     settle(app, Duration::from_secs(5));
-    let now = (app.locked, app.shell.settings_open, encrypted(app));
-    app.secrets.seen = Some(now);
+    app.secrets.seen = Some(seen_now(app));
 }
 
 fn lock_scene(app: &mut App, touch_pref: bool) {
@@ -1053,7 +1133,7 @@ fn lock_scene(app: &mut App, touch_pref: bool) {
     app.lock_session(false);
     refresh_status(app);
     settle(app, Duration::from_secs(5));
-    app.secrets.seen = Some((app.locked, app.shell.settings_open, encrypted(app)));
+    app.secrets.seen = Some(seen_now(app));
 }
 
 fn not_mac(app: &mut App) {

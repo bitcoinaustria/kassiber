@@ -5,14 +5,21 @@
 //!
 //! Desktop Touch ID (per data root, the canonical data-root path is the Keychain account):
 //! - Production-entitled builds keep the passphrase as a data-protection item bound to the
-//!   current biometry set (`BiometryCurrentSet`); the marker service records that mode.
+//!   current biometry set (`BiometryCurrentSet`).
 //! - Builds without the Keychain access group (unsigned, ad-hoc, or signed without the
 //!   provisioning profile) get `errSecMissingEntitlement` and fall back to a login-Keychain
 //!   copy that the app reads only after its own LocalAuthentication check
 //!   (`ApplicationLocalAuthentication`), never replacing a protected enrollment.
 //! - A legacy item shared with the CLI (`Kassiber Database Passphrase`) belongs to the desktop
 //!   only while the CLI's remembered unlock is off; its first use migrates it.
-//! - A stale marker (the passphrase changed elsewhere) hides any enrollment until re-enrolled.
+//!
+//! The saved credential itself is the enrollment: a protected item (looked up without a prompt),
+//! else the login copy, else the legacy item. The login-Keychain marker only tells a build that
+//! cannot see the protected Keychain that an entitled build enrolled, so it does not overwrite
+//! that enrollment with a fallback. Login-Keychain items are owned by the build that wrote them:
+//! another build (an older or ad-hoc one) cannot delete them (`errSecInvalidOwnerEdit`), so a
+//! leftover marker must never decide whether Touch ID is set up or block enrolling again. The
+//! passphrase-change stale guard is the CLI's managed setting (`desktop.rs`).
 
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -24,6 +31,7 @@ pub const LEGACY_SHARED_PASSPHRASE_SERVICE: &str = "Kassiber Database Passphrase
 #[allow(dead_code)] // the CLI's own item: named so the namespaces stay distinct (tests)
 pub const CLI_REMEMBERED_PASSPHRASE_SERVICE: &str = "Kassiber CLI Database Passphrase";
 pub const DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE: &str = "Kassiber Desktop Biometric Passphrase";
+/// Written by earlier builds; only removed now.
 pub const DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE: &str = "Kassiber Desktop Biometric Invalidated";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
 pub const OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE: &str = "Kassiber Operator Biometric Passphrase";
@@ -31,6 +39,7 @@ pub const OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE: &str = "Kassiber Operator Biome
 pub const OPERATOR_BIOMETRIC_MARKER_SERVICE: &str = "Kassiber Operator Biometric Enrollment";
 pub const DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE: &str =
     "Kassiber Desktop Biometric Enrollment (Current Set)";
+/// Written by earlier builds; only removed now.
 pub const DESKTOP_APPLICATION_GATE_MARKER_SERVICE: &str =
     "Kassiber Desktop Biometric Enrollment (Application Gate)";
 
@@ -44,16 +53,6 @@ pub enum TouchIdProtection {
     BiometryCurrentSet,
     ApplicationLocalAuthentication,
     LegacyShared,
-}
-
-impl TouchIdProtection {
-    pub fn marker_service(self) -> Option<&'static str> {
-        match self {
-            Self::BiometryCurrentSet => Some(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE),
-            Self::ApplicationLocalAuthentication => Some(DESKTOP_APPLICATION_GATE_MARKER_SERVICE),
-            Self::LegacyShared => None,
-        }
-    }
 }
 
 /// `TouchIdPassphraseStatus`, field for field (the web's `TouchIdPassphraseStatus`).
@@ -114,25 +113,13 @@ impl Keychain<'_> {
             return s;
         }
         match self.bio.available() {
-            Ok(()) => match self.is_stale(account) {
-                Ok(true) => {
+            Ok(()) => match self.enrollment(account, cli_remembered_unlock_enabled) {
+                Ok(protection) => {
                     let mut s = TouchIdPassphraseStatus::new(platform, true);
-                    s.stale = true;
+                    s.configured = protection.is_some();
+                    s.protection = protection;
                     s
                 }
-                Ok(false) => match self.enrollment(account, cli_remembered_unlock_enabled) {
-                    Ok(protection) => {
-                        let mut s = TouchIdPassphraseStatus::new(platform, true);
-                        s.configured = protection.is_some();
-                        s.protection = protection;
-                        s
-                    }
-                    Err(reason) => {
-                        let mut s = TouchIdPassphraseStatus::new(platform, true);
-                        s.reason = Some(reason);
-                        s
-                    }
-                },
                 Err(reason) => {
                     let mut s = TouchIdPassphraseStatus::new(platform, true);
                     s.reason = Some(reason);
@@ -153,55 +140,38 @@ impl Keychain<'_> {
         if passphrase.is_empty() {
             return Err("database passphrase must not be empty".to_string());
         }
+        if !self.macos {
+            return Err(ProtectedError::Unsupported.for_user());
+        }
         self.bio.available()?;
-        let protection = if self.macos {
-            let existing_marker = self.marker(account)?;
-            match self.bio.protected_set(
-                DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
-                account,
-                passphrase.as_bytes(),
-            ) {
-                Ok(()) => {
-                    if let Err(error) = self
-                        .store
-                        .delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
-                    {
-                        return Err(self.rollback_write(
-                            account,
-                            TouchIdProtection::BiometryCurrentSet,
-                            format!("The preview Keychain fallback could not be removed: {error}"),
-                        ));
-                    }
-                    TouchIdProtection::BiometryCurrentSet
-                }
-                Err(ProtectedError::MissingEntitlement) => {
-                    if !application_fallback_allowed(existing_marker) {
-                        return Err("This preview build cannot replace an existing protected Touch ID item; reopen a production-entitled build to update or remove it.".to_string());
-                    }
-                    self.store.set(
-                        DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
-                        account,
-                        passphrase.as_bytes(),
-                    )?;
-                    TouchIdProtection::ApplicationLocalAuthentication
-                }
-                Err(error) => return Err(error.for_user()),
+        match self.bio.protected_set(
+            DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+            account,
+            passphrase.as_bytes(),
+        ) {
+            Ok(()) => {
+                // The protected item wins over a login copy when both exist, so a copy another
+                // build owns (and this one cannot delete) does not undo the enrollment; it is
+                // still removed when possible so no second copy of the passphrase lingers.
+                let _ = self
+                    .store
+                    .delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account);
+                // Only a hint for builds that cannot see the protected item.
+                let _ = self.write_protected_marker(account);
             }
-        } else {
-            TouchIdProtection::ApplicationLocalAuthentication
-        };
-
-        if let Err(error) = self.write_marker(account, protection) {
-            return Err(self.rollback_write(account, protection, error));
+            Err(ProtectedError::MissingEntitlement) => {
+                if self.protected_marker(account)? {
+                    return Err("This preview build cannot replace an existing protected Touch ID item; reopen a production-entitled build to update or remove it.".to_string());
+                }
+                self.store.set(
+                    DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+                    account,
+                    passphrase.as_bytes(),
+                )?;
+            }
+            Err(error) => return Err(error.for_user()),
         }
-        if let Err(error) = self
-            .store
-            .delete(DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE, account)
-        {
-            let cleanup_error = self.rollback_write(account, protection, error);
-            let _ = self.delete_markers(account);
-            return Err(cleanup_error);
-        }
+        self.delete_legacy_markers(account);
         Ok(())
     }
 
@@ -212,9 +182,6 @@ impl Keychain<'_> {
         cli_remembered_unlock_enabled: bool,
     ) -> Result<Option<Zeroizing<String>>, String> {
         validate_touch_id_account(account)?;
-        if self.is_stale(account)? {
-            return Ok(None);
-        }
         let Some(protection) = self.enrollment(account, cli_remembered_unlock_enabled)? else {
             return Ok(None);
         };
@@ -233,9 +200,12 @@ impl Keychain<'_> {
         validate_touch_id_account(account)?;
         let enrollment = self.enrollment(account, cli_remembered_unlock_enabled)?;
         self.delete_copies(account, enrollment == Some(TouchIdProtection::LegacyShared))?;
-        self.delete_markers(account)?;
-        self.store
-            .delete(DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE, account)
+        // Markers are not credentials: one another build owns may stay behind harmlessly.
+        let _ = self
+            .store
+            .delete(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account);
+        self.delete_legacy_markers(account);
+        Ok(())
     }
 
     fn enrollment(
@@ -244,8 +214,22 @@ impl Keychain<'_> {
         cli_remembered_unlock_enabled: bool,
     ) -> Result<Option<TouchIdProtection>, String> {
         validate_touch_id_account(account)?;
-        if let Some(protection) = self.marker(account)? {
-            return Ok(Some(protection));
+        if self.macos {
+            match self
+                .bio
+                .protected_exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
+            {
+                Ok(true) => return Ok(Some(TouchIdProtection::BiometryCurrentSet)),
+                // A marker without its item is a leftover, not an enrollment.
+                Ok(false) => {}
+                // This build cannot look: an entitled build's marker stands for its item.
+                Err(ProtectedError::MissingEntitlement | ProtectedError::Unsupported) => {
+                    if self.protected_marker(account)? {
+                        return Ok(Some(TouchIdProtection::BiometryCurrentSet));
+                    }
+                }
+                Err(error) => return Err(error.for_user()),
+            }
         }
         if self
             .store
@@ -263,40 +247,33 @@ impl Keychain<'_> {
         Ok(None)
     }
 
-    fn marker(&self, account: &str) -> Result<Option<TouchIdProtection>, String> {
-        if self
-            .store
-            .exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account)?
-        {
-            return Ok(Some(TouchIdProtection::BiometryCurrentSet));
+    /// An entitled build enrolled this account (the marker builds without the Keychain group
+    /// read instead of the protected item).
+    fn protected_marker(&self, account: &str) -> Result<bool, String> {
+        self.store
+            .exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account)
+    }
+
+    /// Records the protected enrollment for builds that cannot see it. An existing marker is
+    /// kept as it is: rewriting one another build owns would ask for the login password.
+    fn write_protected_marker(&self, account: &str) -> Result<(), String> {
+        if self.protected_marker(account)? {
+            return Ok(());
         }
-        if self
-            .store
-            .exists(DESKTOP_APPLICATION_GATE_MARKER_SERVICE, account)?
-        {
-            return Ok(Some(TouchIdProtection::ApplicationLocalAuthentication));
+        self.store
+            .set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account, b"1")
+    }
+
+    /// Removes the markers earlier builds wrote and nothing reads any more, when this build may.
+    fn delete_legacy_markers(&self, account: &str) {
+        for service in [
+            DESKTOP_APPLICATION_GATE_MARKER_SERVICE,
+            DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE,
+        ] {
+            if self.store.exists(service, account).unwrap_or(false) {
+                let _ = self.store.delete(service, account);
+            }
         }
-        Ok(None)
-    }
-
-    fn is_stale(&self, account: &str) -> Result<bool, String> {
-        self.store
-            .exists(DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE, account)
-    }
-
-    fn write_marker(&self, account: &str, protection: TouchIdProtection) -> Result<(), String> {
-        self.delete_markers(account)?;
-        let service = protection
-            .marker_service()
-            .ok_or_else(|| "legacy enrollment cannot be written as a current marker".to_string())?;
-        self.store.set(service, account, b"1")
-    }
-
-    fn delete_markers(&self, account: &str) -> Result<(), String> {
-        self.store
-            .delete(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account)?;
-        self.store
-            .delete(DESKTOP_APPLICATION_GATE_MARKER_SERVICE, account)
     }
 
     fn read_for_protection(
@@ -351,7 +328,9 @@ impl Keychain<'_> {
         {
             Ok(secret) => Ok(Some(secret)),
             Err(ProtectedError::NotFound) => {
-                let _ = self.delete_markers(account);
+                let _ = self
+                    .store
+                    .delete(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account);
                 Ok(None)
             }
             Err(error) => Err(error.for_user()),
@@ -385,29 +364,6 @@ impl Keychain<'_> {
                 }
             },
         )
-    }
-
-    fn rollback_write(
-        &self,
-        account: &str,
-        protection: TouchIdProtection,
-        error: String,
-    ) -> String {
-        let cleanup = match protection {
-            TouchIdProtection::BiometryCurrentSet => self.delete_biometry_current_set(account),
-            TouchIdProtection::ApplicationLocalAuthentication => self
-                .store
-                .delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account),
-            TouchIdProtection::LegacyShared => {
-                self.store.delete(LEGACY_SHARED_PASSPHRASE_SERVICE, account)
-            }
-        };
-        match cleanup {
-            Ok(()) => error,
-            Err(cleanup_error) => format!(
-                "{error} The partially written credential also could not be removed: {cleanup_error}"
-            ),
-        }
     }
 
     // ---- Operator Touch ID (the broker's helper) --------------------------------------------
@@ -519,10 +475,6 @@ pub fn validate_operator_touch_id_account(account: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn application_fallback_allowed(existing_marker: Option<TouchIdProtection>) -> bool {
-    existing_marker != Some(TouchIdProtection::BiometryCurrentSet)
-}
-
 fn legacy_shared_item_belongs_to_desktop(cli_remembered_unlock_enabled: bool) -> bool {
     !cli_remembered_unlock_enabled
 }
@@ -556,7 +508,7 @@ where
         Ok(())
     } else {
         Err(format!(
-            "Desktop credential cleanup is incomplete ({}). Enrollment markers were preserved; retry Forget Touch ID from a build that can access both stores.",
+            "Desktop credential cleanup is incomplete ({}). Retry Forget Touch ID from a build that can access both stores, or delete the \"{DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE}\" item in Keychain Access.",
             failures.join("; ")
         ))
     }
@@ -717,9 +669,16 @@ mod tests {
             status.protection,
             Some(TouchIdProtection::ApplicationLocalAuthentication)
         );
+        // The login copy is its own proof; no marker is written for it.
         assert!(
-            s.exists(DESKTOP_APPLICATION_GATE_MARKER_SERVICE, ACCOUNT)
+            s.list(DESKTOP_APPLICATION_GATE_MARKER_SERVICE)
                 .unwrap()
+                .is_empty()
+        );
+        assert!(
+            s.list(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE)
+                .unwrap()
+                .is_empty()
         );
         assert_eq!(
             kc.get_passphrase(ACCOUNT, false)
@@ -749,13 +708,6 @@ mod tests {
 
     #[test]
     fn preview_fallback_never_replaces_a_protected_enrollment() {
-        assert!(!application_fallback_allowed(Some(
-            TouchIdProtection::BiometryCurrentSet
-        )));
-        assert!(application_fallback_allowed(Some(
-            TouchIdProtection::ApplicationLocalAuthentication
-        )));
-        assert!(application_fallback_allowed(None));
         // A production enrollment, then a preview build tries to re-enroll.
         let s = store();
         s.set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT, b"1")
@@ -778,27 +730,90 @@ mod tests {
         );
     }
 
+    /// The wedge seen on a real Mac: an ad-hoc build left an Application Gate marker (and an
+    /// old stale marker) without a passphrase, and the signed build may not delete items another
+    /// build owns (errSecInvalidOwnerEdit). Status must say "not set up", and enrolling, reading
+    /// and forgetting must all work around the leftovers.
     #[test]
-    fn a_stale_marker_hides_the_enrollment_until_re_enrolled() {
+    fn leftover_markers_another_build_owns_never_wedge_touch_id() {
         let s = store();
+        for service in [
+            DESKTOP_APPLICATION_GATE_MARKER_SERVICE,
+            DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE,
+        ] {
+            s.set(service, ACCOUNT, b"1").unwrap();
+        }
+        let foreign = ForeignOwned {
+            inner: &s,
+            services: &[
+                DESKTOP_APPLICATION_GATE_MARKER_SERVICE,
+                DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE,
+            ],
+        };
         let bio = Fake::new(Ok(()), true);
         let kc = Keychain {
-            store: &s,
+            store: &foreign,
             bio: &bio,
             macos: true,
         };
-        kc.store_passphrase(ACCOUNT, "old").unwrap();
-        s.set(DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE, ACCOUNT, b"1")
-            .unwrap();
         let status = kc.status(ACCOUNT, false);
-        assert!(status.stale && !status.configured);
+        assert!(status.available && !status.configured && !status.stale);
         assert_eq!(kc.get_passphrase(ACCOUNT, false).unwrap(), None);
-        kc.store_passphrase(ACCOUNT, "new").unwrap();
+
+        kc.store_passphrase(ACCOUNT, "correct horse").unwrap();
+        assert_eq!(
+            kc.status(ACCOUNT, false).protection,
+            Some(TouchIdProtection::BiometryCurrentSet)
+        );
+        assert_eq!(
+            kc.get_passphrase(ACCOUNT, false)
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("correct horse")
+        );
+
+        kc.delete_passphrase(ACCOUNT, false).unwrap();
+        assert!(!kc.status(ACCOUNT, false).configured);
+        assert!(bio.items.lock().unwrap().is_empty());
+        // The leftovers are still there (nobody here may remove them) and still harmless.
         assert!(
-            !s.exists(DESKTOP_BIOMETRIC_STALE_MARKER_SERVICE, ACCOUNT)
+            s.exists(DESKTOP_APPLICATION_GATE_MARKER_SERVICE, ACCOUNT)
                 .unwrap()
         );
-        assert!(kc.status(ACCOUNT, false).configured);
+    }
+
+    /// Items another build wrote: this one may read their attributes but not change them.
+    struct ForeignOwned<'a> {
+        inner: &'a MemoryStore,
+        services: &'a [&'a str],
+    }
+
+    impl SecretStore for ForeignOwned<'_> {
+        fn availability(&self) -> super::super::store::SecretStoreAvailability {
+            self.inner.availability()
+        }
+        fn get(&self, s: &str, a: &str) -> Result<Option<Vec<u8>>, String> {
+            self.inner.get(s, a)
+        }
+        fn exists(&self, s: &str, a: &str) -> Result<bool, String> {
+            self.inner.exists(s, a)
+        }
+        fn set(&self, s: &str, a: &str, v: &[u8]) -> Result<(), String> {
+            if self.services.contains(&s) && self.inner.exists(s, a)? {
+                return Err("secret_store_locked_or_denied".into());
+            }
+            self.inner.set(s, a, v)
+        }
+        fn delete(&self, s: &str, a: &str) -> Result<(), String> {
+            if self.services.contains(&s) && self.inner.exists(s, a)? {
+                return Err("secret_store_locked_or_denied".into());
+            }
+            self.inner.delete(s, a)
+        }
+        fn list(&self, s: &str) -> Result<Vec<super::super::store::SecretStoreEntryRef>, String> {
+            self.inner.list(s)
+        }
     }
 
     #[test]
@@ -896,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_protected_item_clears_its_markers() {
+    fn a_protected_marker_without_its_item_is_not_an_enrollment() {
         let s = store();
         s.set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT, b"1")
             .unwrap();
@@ -906,10 +921,32 @@ mod tests {
             bio: &bio,
             macos: true,
         };
+        assert!(!kc.status(ACCOUNT, false).configured);
         assert_eq!(kc.get_passphrase(ACCOUNT, false).unwrap(), None);
+        // An entitled build may enroll over it, and forgetting removes it.
+        kc.store_passphrase(ACCOUNT, "p").unwrap();
+        assert!(kc.status(ACCOUNT, false).configured);
+        kc.delete_passphrase(ACCOUNT, false).unwrap();
         assert!(
             !s.exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT)
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn an_unentitled_build_trusts_the_protected_marker_it_cannot_check() {
+        let s = store();
+        s.set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT, b"1")
+            .unwrap();
+        let bio = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &bio,
+            macos: true,
+        };
+        assert_eq!(
+            kc.status(ACCOUNT, false).protection,
+            Some(TouchIdProtection::BiometryCurrentSet)
         );
     }
 
@@ -963,38 +1000,35 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_marker_write_rolls_the_secret_back() {
+    fn a_failed_protected_marker_write_keeps_the_enrollment() {
         let s = store();
-        let bio = Fake::new(Ok(()), false);
-        let kc = Keychain {
-            store: &s,
-            bio: &bio,
-            macos: true,
-        };
-        // The fallback write succeeds; the marker write is the next set.
+        let bio = Fake::new(Ok(()), true);
+        // The marker is the first login-Keychain write of an entitled enrollment.
         let failing = FailNthSet {
             inner: &s,
             n: std::sync::atomic::AtomicUsize::new(0),
+            fail_at: 0,
         };
-        let kc2 = Keychain {
+        let kc = Keychain {
             store: &failing,
-            bio: kc.bio,
+            bio: &bio,
             macos: true,
         };
-        assert_eq!(
-            kc2.store_passphrase(ACCOUNT, "p"),
-            Err("marker denied".into())
+        kc.store_passphrase(ACCOUNT, "p").unwrap();
+        assert!(
+            !s.exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT)
+                .unwrap()
         );
         assert_eq!(
-            s.get(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, ACCOUNT)
-                .unwrap(),
-            None
+            kc.status(ACCOUNT, false).protection,
+            Some(TouchIdProtection::BiometryCurrentSet)
         );
     }
 
     struct FailNthSet<'a> {
         inner: &'a MemoryStore,
         n: std::sync::atomic::AtomicUsize,
+        fail_at: usize,
     }
 
     impl SecretStore for FailNthSet<'_> {
@@ -1008,7 +1042,7 @@ mod tests {
             self.inner.exists(s, a)
         }
         fn set(&self, s: &str, a: &str, v: &[u8]) -> Result<(), String> {
-            if self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            if self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == self.fail_at {
                 return Err("marker denied".into());
             }
             self.inner.set(s, a, v)
@@ -1019,19 +1053,6 @@ mod tests {
         fn list(&self, s: &str) -> Result<Vec<super::super::store::SecretStoreEntryRef>, String> {
             self.inner.list(s)
         }
-    }
-
-    #[test]
-    fn biometric_marker_services_are_mode_specific() {
-        assert_eq!(
-            TouchIdProtection::BiometryCurrentSet.marker_service(),
-            Some(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE)
-        );
-        assert_eq!(
-            TouchIdProtection::ApplicationLocalAuthentication.marker_service(),
-            Some(DESKTOP_APPLICATION_GATE_MARKER_SERVICE)
-        );
-        assert_eq!(TouchIdProtection::LegacyShared.marker_service(), None);
     }
 
     #[test]

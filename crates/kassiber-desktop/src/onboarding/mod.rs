@@ -992,7 +992,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or_else(|| t("onboarding:shell.errorInitSqlcipher"));
                 finish_failed(app, msg);
             }
-            None => send_complete(app),
+            None => {
+                if app.onboarding.form.enable_touch_id {
+                    let passphrase =
+                        zeroize::Zeroizing::new(app.onboarding.form.passphrase.text.clone());
+                    crate::secrets::enroll_after_setup(app, passphrase);
+                }
+                send_complete(app);
+            }
         },
         TAG_COMPLETE => match &r.error {
             Some(_) if r.error_detail["code"] == "auth_required" => {
