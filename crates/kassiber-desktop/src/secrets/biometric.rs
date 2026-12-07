@@ -279,7 +279,7 @@ mod macos {
             groups.iter().any(|group| {
                 group
                     .downcast::<CFString>()
-                    .is_some_and(|g| g.to_string() == KASSIBER_KEYCHAIN_GROUP)
+                    .is_some_and(|g| g == KASSIBER_KEYCHAIN_GROUP)
             })
         })
     }
