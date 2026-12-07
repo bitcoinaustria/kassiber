@@ -174,11 +174,25 @@ impl Keychain<'_> {
             return Err(ProtectedError::Unsupported.for_user());
         }
         self.bio.available()?;
-        match self.bio.protected_set(
-            DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
-            account,
-            passphrase.as_bytes(),
-        ) {
+        let set = || {
+            self.bio.protected_set(
+                DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+                account,
+                passphrase.as_bytes(),
+            )
+        };
+        // An item the update path cannot reach (invalidated by a fingerprint change, say) is
+        // replaced: removed, then written again once.
+        let saved = match set() {
+            Err(ProtectedError::Status(_)) => {
+                let _ = self
+                    .bio
+                    .protected_delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account);
+                set()
+            }
+            other => other,
+        };
+        match saved {
             Ok(()) => {
                 // The protected item wins over a login copy when both exist, so a copy another
                 // build owns (and this one cannot delete) does not undo the enrollment; it is
@@ -250,8 +264,16 @@ impl Keychain<'_> {
                 .protected_exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
             {
                 Ok(true) => return Ok(Some(TouchIdProtection::BiometryCurrentSet)),
-                // A marker without its item is a leftover, not an enrollment.
-                Ok(false) => {}
+                // A marker without its item is a leftover, not an enrollment. This build can see
+                // the protected Keychain, so it removes the leftover (when it may): otherwise
+                // every build without the group would keep reading it as a signed enrollment.
+                Ok(false) => {
+                    if self.protected_marker(account).unwrap_or(false) {
+                        let _ = self
+                            .store
+                            .delete(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, account);
+                    }
+                }
                 // This build cannot look: an entitled build's marker stands for its item.
                 Err(ProtectedError::MissingEntitlement | ProtectedError::Unsupported) => {
                     if self.protected_marker(account)? {
@@ -376,6 +398,10 @@ impl Keychain<'_> {
             .protected_delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
         {
             Ok(()) | Err(ProtectedError::NotFound) => Ok(()),
+            // A build without the Keychain group has no protected item of its own to remove
+            // (a preview build's Forget used to fail on this every time); only a signed build's
+            // enrollment, which its marker records, is left that this build cannot remove.
+            Err(ProtectedError::MissingEntitlement) if !self.protected_marker(account)? => Ok(()),
             Err(error) => Err(error.for_user()),
         }
     }
@@ -412,6 +438,15 @@ impl Keychain<'_> {
         self.bio
             .protected_set(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account, passphrase)
             .map_err(|e| e.for_user())?;
+        // An existing marker is kept as it is: rewriting one another build owns would ask for
+        // the login password, or fail and roll a working enrollment back.
+        if self
+            .store
+            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
         if let Err(error) = self
             .store
             .set(OPERATOR_BIOMETRIC_MARKER_SERVICE, account, b"1")
@@ -465,8 +500,27 @@ impl Keychain<'_> {
         if !self.macos {
             return Err(OPERATOR_DESKTOP_ONLY.to_string());
         }
-        self.store
-            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+        if !self
+            .store
+            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)?
+        {
+            return Ok(false);
+        }
+        // Still non-prompting: where the protected Keychain is visible the item itself decides,
+        // and a marker left without it (another build's, or a removed item's) is not an
+        // enrollment.
+        match self
+            .bio
+            .protected_exists(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account)
+        {
+            Ok(false) => {
+                let _ = self
+                    .store
+                    .delete(OPERATOR_BIOMETRIC_MARKER_SERVICE, account);
+                Ok(false)
+            }
+            Ok(true) | Err(_) => Ok(true),
+        }
     }
 }
 
@@ -1007,6 +1061,57 @@ mod tests {
         );
     }
 
+    /// Measured on a Mac: without the Keychain group, deleting a protected item answers
+    /// errSecMissingEntitlement even when none exists, and Forget in a preview build failed every
+    /// time. Only a signed build's recorded enrollment stays as something it cannot remove.
+    #[test]
+    fn a_preview_build_forgets_its_own_copy_and_leaves_a_signed_enrollment_alone() {
+        let s = store();
+        let bio = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &bio,
+            macos: true,
+        };
+        kc.store_passphrase(ACCOUNT, "preview pass").unwrap();
+        kc.delete_passphrase(ACCOUNT, false).unwrap();
+        assert!(!kc.status(ACCOUNT, false).configured);
+        s.set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT, b"1")
+            .unwrap();
+        assert!(kc.delete_passphrase(ACCOUNT, false).is_err());
+        assert!(
+            s.exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT)
+                .unwrap()
+        );
+    }
+
+    /// A signed build that finds its marker without the item removes the leftover on the status
+    /// read, so builds without the group stop reading it as a signed enrollment.
+    #[test]
+    fn a_signed_build_clears_its_orphaned_marker() {
+        let s = store();
+        s.set(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT, b"1")
+            .unwrap();
+        let bio = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &s,
+            bio: &bio,
+            macos: true,
+        };
+        assert!(!kc.status(ACCOUNT, false).configured);
+        assert!(
+            !s.exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT)
+                .unwrap()
+        );
+        let preview = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &preview,
+            macos: true,
+        };
+        assert!(!kc.status(ACCOUNT, false).configured);
+    }
+
     #[test]
     fn an_unentitled_build_trusts_the_protected_marker_it_cannot_check() {
         let s = store();
@@ -1154,9 +1259,48 @@ mod tests {
         };
         let account = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         assert!(!kc.operator_configured(account).unwrap());
+        kc.operator_store(account, b"pass").unwrap();
+        assert!(kc.operator_configured(account).unwrap());
+        // A marker left without its item (another build's, a removed item's) is no enrollment
+        // where the item can be checked, and the leftover goes.
+        bio.items.lock().unwrap().clear();
+        assert!(!kc.operator_configured(account).unwrap());
+        assert!(
+            !s.exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+                .unwrap()
+        );
+        // A build that cannot check trusts the marker.
         s.set(OPERATOR_BIOMETRIC_MARKER_SERVICE, account, b"1")
             .unwrap();
+        let preview = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &preview,
+            macos: true,
+        };
         assert!(kc.operator_configured(account).unwrap());
+    }
+
+    /// An operator marker another build owns cannot be rewritten: enrolling keeps it rather than
+    /// rolling the new item back.
+    #[test]
+    fn operator_enrollment_survives_a_marker_another_build_owns() {
+        let s = store();
+        let account = "b".repeat(64);
+        s.set(OPERATOR_BIOMETRIC_MARKER_SERVICE, &account, b"1")
+            .unwrap();
+        let foreign = ForeignOwned {
+            inner: &s,
+            services: &[OPERATOR_BIOMETRIC_MARKER_SERVICE],
+        };
+        let bio = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &foreign,
+            bio: &bio,
+            macos: true,
+        };
+        kc.operator_store(&account, b"pass").unwrap();
+        assert!(kc.operator_configured(&account).unwrap());
     }
 
     #[test]
