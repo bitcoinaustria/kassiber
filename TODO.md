@@ -446,6 +446,12 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
+  closed, the receipt stays unvalued and unlinked): capture receipt names
+  for Core address-list wallets too (`fetch.rs` passes an empty `Named`);
+  keep a receipt whose `getrawtransaction` hit a transport timeout before the
+  sync deadline retryable instead of `Prevouts::Unavailable`; count a txid
+  two withdrawals name once per row in `fetch/core.rs`.
 - [x] Unblind Liquid `ct(<view key>, ...)` wallets natively with embit's
   view-key derivation
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c10-liquid-view-keys)).
@@ -1864,12 +1870,40 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   exchange row whose stored fiat is not the rate times the quantity (a
   fiat fee on top or taken off) is taxed at the rate: a Strike sale of
   0.001 BTC at `BTC Price` 100000 that credited 99 after a fee of 1 is
-  booked with proceeds 100, and a buy that cost 1001 with basis 1000.
-  Every importer that stores a price beside a fee-adjusted fiat value
-  does this, before and after the 2026-12-05 Strike changes (PR #935
-  review R1-BUG-1). Decide whether the projection carries the stored fiat
-  per slice or importers store the effective rate; either changes tax
-  amounts and needs owner sign-off and a golden rewrite.
+  booked with proceeds 100, and a buy that cost 1001 with basis 1000
+  (PR #935 review R1-BUG-1).
+  - Affected: importers that store a stated price beside a fee-adjusted
+    total, namely Strike, Coinfinity, Pocket, the Kraken API trades and the
+    Binance API fiat payments. Importers that derive the rate from the total
+    (River, Bitstamp, Bitvavo, Bitfinex, the Binance CSV, CoinTracking,
+    Blockpit, the generic ledger) are unaffected. A fee hidden in the spread
+    is part of the exchange's price, which pricing never replaces
+    (`journals/src/prebuild/pricing.rs`), and is not separable; leave it.
+  - No fiat-fee column exists: importers fold an explicit fiat fee into
+    `fiat_value`. The engine's buy entry already takes
+    `fiat_in_with_fee = fiat_in_no_fee + fiat_fee`, but the walk passes 0;
+    a sale's `fiat_fee` only means its BTC fee units.
+  - Fix options: (a) the projection keeps the stored total, split across
+    the row's custody slices by quantity with the rounding remainder on
+    one slice so they sum to the stored total, so the fee is deducted in
+    every country (no schema change); (b) store the fiat fee
+    on its own, gross at the stated price, and let each country decide
+    (migration, about 20 importers, sale expenses in the engine and
+    reports). Choose after the Austrian rule below; both change tax
+    amounts and need owner sign-off and the reviewed golden rewrite.
+  - Owner or adviser question: are explicit purchase and sale fees
+    deductible for Austrian Neuvermögen (§ 27a Abs. 4 Z 2, § 20 Abs. 2 EStG
+    suggest not) and for Altvermögen speculation (§ 31)? If Neuvermögen
+    excludes them, today's rate-only valuation is accidentally right there
+    for the five importers above and (a) would be wrong; take (b) with a
+    per-country switch. (b) then also covers the importers that derive the
+    rate from a fee-adjusted total (Bitvavo, River and the rest above):
+    their fee sits inside the rate and must be stored on its own as well,
+    recovered from `raw_json` for existing rows.
+  - Independent importer bug: Kraken API buys leave the fee out of the
+    cost (`crates/wallets/src/file_import/exchange_api/kraken.rs`, `cost`).
+  - Unknown: whether 21bitcoin and Coinbase sale amounts are already net
+    of the fee.
 - [x] Python reference (wrong numbers): FIFO lot order among acquisitions
   sharing `occurred_at` and `created_at` fell back to the random row id, so
   books built from the same import booked different gains. Composition, the
@@ -2588,6 +2622,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   from forming its row match (pre-existing: `recorded::detect` needs one
   row per side).
 
+- [ ] Follow-ups to BTCPay Bark links under the exchange rules
+  ([custody resolution](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid),
+  2026-12-05): Ark payments between two of the owner's Bark stores
+  (`ark-send` names no outpoint, txid or payment hash) stay unlinked until
+  Bark exposes an exact key; an on-chain send between two Bark stores, and
+  a Bark row against a platform row naming no txid (amount and time), stay
+  held or unlinked by design; Bark Lightning payments to or from the
+  owner's own Lightning node (same payment hash) still book as a disposal
+  and an acquisition (exchange Lightning links match platform rows only);
+  describe `bark_txid_exact` deposits and splits in the AI reference with a
+  reviewed re-record.
+
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
   `ui.wallets.update` only. The root rule puts new book functionality in
@@ -2604,9 +2650,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
-  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
-  into a BTCPay-synced wallet, still reads as the adapter's (no stored
-  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  an adapter's row still reads as the adapter's (no stored provenance says
+  otherwise; R2-SPEC-01 residue; BTCPay ledger and Bark hashes are
+  row-bound since 2026-12-05); a BTCPay
   CSV/JSON-imported row the sync later fills reads as self-reported
   (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
   hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
@@ -2616,7 +2662,35 @@ See [tax countries](docs/reference/tax-countries.md) and
   amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
   `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
   which the raw `payment_hash` index cannot serve, and a book it does not
-  select runs it again on every open (R1-BUG-01).
+  select runs it again on every open (R1-BUG-01; `own-lightning-hash-v1`
+  groups its read but also reruns in an unselected book). Own-wallet links
+  (2026-12-05): the evidence reason stays `exchange_lightning_hash` for
+  stored decisions; the bark on-chain provenance loader
+  (`bark_sync_provenance` in `crates/journals/src/loader/direct.rs`) still
+  skips `source_mode == "payment_ledger"` while BTCPay stores `"payments"`
+  (left to the Bark worker).
+  Own-wallet payment-hash follow-ups from the #964 review (2026-12-06):
+  admit a Lightning file receipt in a `custom` wallet (R1-SPEC-05); a
+  regression for a native HTLC claim plus a competing Lightning receipt
+  (R1-BUG-02); a hashless node refresh re-stamping a file row that keeps
+  the file's hash (R1-SPEC-02); strip tabs and NBSP like custody in the
+  `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
+  edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
+  reference's dismissal guidance for own-wallet links, with a session
+  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  network (row, else the bound book's) so an explicit-signet wallet and a
+  networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
+  one predicate between the edge and rival scans (R2-STD-03). Codex on
+  #964 (P2): a stamped LND or Core Lightning row a loan leg reserves still
+  counts as a rival, so a matching receipt elsewhere is held as
+  `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
+  the recorded node rule's own pairs separately from `taken`.
+  Codex on #965 (P2): a BTCPay provenance refresh
+  (`btcpay::provenance::sync`, `btcpay_records::upsert_record`) that
+  changes or drops an already-booked payout's payment hash flips
+  `owns_payment_hash` without touching the transaction, so processed
+  journals stay current; mark the profile stale when a provenance write
+  changes that predicate, with a refresh-after-processing regression.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`

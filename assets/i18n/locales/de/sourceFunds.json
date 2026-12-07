@@ -41,13 +41,13 @@
     "plannedHint": "Geplante Berichte belegen die geprüfte Historie der Bitcoin, die du verkaufen möchtest. Wenn diese Sats ursprünglich auf einer Exchange gekauft wurden, hänge den Nachweis der Fiat-Mittel als separaten Beleg an diese Kaufquelle an."
   },
   "setup": {
-    "targetLabelPlanned": "Anker der Mittelhistorie",
+    "targetLabelPlanned": "Ausgangspunkt der Mittelherkunft",
     "targetLabelExisting": "Abgeschlossene Transaktion",
     "amountLabelPlanned": "Geplanter Verkaufsbetrag",
     "amountLabelExisting": "Berichtsbetrag",
     "selected": "Ausgewählt: {{date}} · {{wallet}} · {{txid}}",
     "transactionCount": "{{shown}} von {{total}} Transaktionen",
-    "searchPlaceholder": "txid, Wallet, Notiz suchen…",
+    "searchPlaceholder": "Txid, Wallet oder Notiz suchen…",
     "noMatches": "Keine Transaktionen passen zu diesen Filtern.",
     "exchangeBroker": {
       "label": "Exchange oder Broker",
@@ -67,11 +67,11 @@
     "clear": "Zurücksetzen",
     "direction": {
       "ariaLabel": "Nach Richtung filtern",
-      "all": "Alle Flüsse"
+      "all": "Alle Richtungen"
     },
     "date": {
       "ariaLabel": "Nach Datum filtern",
-      "all": "Alle Daten",
+      "all": "Alle Zeiträume",
       "today": "Heute",
       "yesterday": "Gestern",
       "last7days": "Letzte 7 Tage",
@@ -105,14 +105,14 @@
       "transaction": "Transaktion",
       "amount": "Betrag",
       "wallet": "Wallet",
-      "flow": "Fluss"
+      "flow": "Bewegung"
     }
   },
   "flow": {
     "incoming": "Eingehend",
     "outgoing": "Ausgehend",
     "swap": "Swap",
-    "transfer": "Transfer"
+    "transfer": "Übertragung"
   },
   "fallback": {
     "wallet": "Wallet",
@@ -128,12 +128,12 @@
     "assemble": "Historie zusammenstellen",
     "assembling": "Historie wird zusammengestellt…",
     "markGap": "Lücke markieren",
-    "assembleHint": "Kassiber stellt jeden Hop zusammen, den es aus lokalen Nachweisen belegen kann: Transaktions-Inputs/-Outputs synchronisierter Wallets (Bitcoin und Liquid), Lightning-Zahlungshashes, Plattform-IDs und geprüfte Paare. Je mehr Wallets und Verbindungen dieses Buch hat, desto vollständiger wird der zusammengestellte Fluss. Du dokumentierst nur, was übrig bleibt.",
+    "assembleHint": "Kassiber stellt jeden Hop zusammen, den es aus lokalen Nachweisen belegen kann: Transaktions-Inputs/-Outputs synchronisierter Wallets (Bitcoin und Liquid), Lightning-Payment-Hashes, Plattform-IDs und geprüfte Verknüpfungen. Je mehr Wallets und Verbindungen dieses Buch hat, desto vollständiger wird der zusammengestellte Verlauf. Du dokumentierst nur, was übrig bleibt.",
     "assembleResult_one": "{{count}} Hop belegt",
     "assembleResult_other": "{{count}} Hops belegt",
     "assembleResultEmpty": "in diesem Lauf keine neuen Nachweise",
-    "manualReviewHint_one": "{{count}} schwacher Vorschlag bzw. Vorschlag aus On-chain-Beobachtung braucht noch eine manuelle Prüfung.",
-    "manualReviewHint_other": "{{count}} schwache Vorschläge bzw. Vorschläge aus On-chain-Beobachtung brauchen noch eine manuelle Prüfung.",
+    "manualReviewHint_one": "{{count}} schwacher oder aus On-chain-Beobachtung abgeleiteter Vorschlag braucht noch eine manuelle Prüfung.",
+    "manualReviewHint_other": "{{count}} schwache oder aus On-chain-Beobachtung abgeleitete Vorschläge brauchen noch eine manuelle Prüfung.",
     "reassemble": "Zusammenstellung erneut ausführen"
   },
   "gapDefaults": {
@@ -148,16 +148,16 @@
   },
   "exportStage": {
     "title": "Einfrieren und übergeben",
-    "lede": "Der Export rendert aus einem gespeicherten unveränderlichen Fall-Snapshot. Live-Änderungen verändern ein übergebenes Dossier nie; spätere Renderings verwenden dieselben geprüften Falldaten, auch wenn generierte Datei-Metadaten abweichen können."
+    "lede": "Der Export erstellt das Dokument aus einer gespeicherten, unveränderlichen Momentaufnahme des Falls. Live-Änderungen verändern ein übergebenes Dossier nie; spätere Exporte verwenden dieselben geprüften Falldaten, auch wenn generierte Datei-Metadaten abweichen können."
   },
   "advancedReview": {
     "title": "Erweiterter Prüfeditor",
     "summary": "{{links}} Verknüpfungen, {{sources}} Quellen, {{evidence}} Nachweise"
   },
   "reviewQueue": {
-    "title": "Prüfwarteschlange",
+    "title": "Prüfliste",
     "description": "Passende Verknüpfungen für das ausgewählte Ziel sowie vorgeschlagene vorgelagerte Hops, die den Pfad verlängern können.",
-    "empty": "Noch keine passenden Verknüpfungen. Kassiber sucht nach Transfers mit gleicher id, geprüften Paaren, Anbieter-ids und engen Betrags-/Zeit-Hinweisen.",
+    "empty": "Noch keine passenden Verknüpfungen. Kassiber sucht nach Übertragungen mit gleicher ID, geprüften Verknüpfungen, Provider-IDs und naheliegenden Betrags- und Zeithinweisen.",
     "badge": {
       "path": "Pfad",
       "target": "Ziel"
@@ -172,7 +172,7 @@
     "to": "an {{target}}",
     "type": "Typ",
     "confidence": "Sicherheit",
-    "allocation": "Zuteilung",
+    "allocation": "Zuordnung",
     "fromAmount": "Quellbetrag",
     "reviewNote": "Prüfnotiz",
     "accept": "Annehmen",
@@ -180,7 +180,7 @@
   },
   "sourceOrGap": {
     "title": "Quelle oder Lücke",
-    "description": "Füge eine geprüfte Wurzelquelle oder einen expliziten Stopp für fehlende Historie hinzu.",
+    "description": "Füge eine geprüfte Ursprungsquelle oder einen dokumentierten Endpunkt für fehlende Historie hinzu.",
     "sourceType": "Quellentyp",
     "linkType": "Verknüpfungstyp",
     "label": "Bezeichnung",
@@ -192,22 +192,22 @@
   },
   "manualLink": {
     "title": "Manuelle Verknüpfung",
-    "description": "Verbinde zwei bekannte Transaktionen mit expliziter Zuteilung.",
+    "description": "Verbinde zwei bekannte Transaktionen mit expliziter Zuordnung.",
     "from": "Von",
     "to": "An",
     "type": "Typ",
     "confidence": "Sicherheit",
-    "allocation": "Zuteilung",
+    "allocation": "Zuordnung",
     "fromAmount": "Quellbetrag",
     "reviewNote": "Prüfnotiz",
     "add": "Geprüfte Verknüpfung hinzufügen"
   },
   "gates": {
-    "title": "Gates",
+    "title": "Export-Prüfungen",
     "description": "Blocker müssen vor dem Export beseitigt sein.",
-    "building": "Geprüfter Fluss wird erstellt…",
+    "building": "Geprüfter Verlauf wird erstellt…",
     "previewUnavailable": "Für dieses Ziel kann noch kein Mittelherkunfts-Bericht erstellt werden.",
-    "clear": "Gates frei.",
+    "clear": "Alle Prüfungen bestanden.",
     "nextStep": "Nächster Schritt: {{headline}}",
     "seeDocs": "(siehe Doku: {{anchor}})"
   },
@@ -217,7 +217,7 @@
     "evidence": "Nachweise",
     "excluded": "Ausgeschlossen",
     "summaryTitle": "Offenlegungsübersicht",
-    "narrative": "Dieser {{purpose}} legt den geprüften Fluss für {{target}} offen. Er gibt {{txids}}, {{evidence}}, {{links}} und {{sources}} preis.",
+    "narrative": "Dieser {{purpose}} legt den geprüften Verlauf für {{target}} offen. Er enthält {{txids}}, {{evidence}}, {{links}} und {{sources}}.",
     "narrativeTarget": "das ausgewählte Ziel",
     "narrativePurpose": "Mittelherkunfts-Bericht",
     "txidCount_one": "{{count}} txid",
@@ -248,13 +248,13 @@
     "openError": "Explorer-URL konnte nicht geöffnet werden."
   },
   "sourceMix": {
-    "title": "Quellenmix",
+    "title": "Herkunftsmix",
     "empty": "Keine geprüften Quellen."
   },
   "reviewedFlow": {
-    "title": "Geprüfter Fluss",
+    "title": "Geprüfter Verlauf",
     "fallbackLinkType": "Verknüpfung",
-    "empty": "Noch keine geprüften Graph-Kanten."
+    "empty": "Noch keine geprüften Verknüpfungen im Verlauf."
   },
   "caseBrief": {
     "fallbackTarget": "Ausgewähltes Ziel",
@@ -264,19 +264,19 @@
       "reviewedLinks": "Geprüfte Verknüpfungen",
       "sources": "Quellen",
       "blockers": "Blocker",
-      "batchable": "Stapelfähig"
+      "batchable": "Sammelprüfbar"
     },
     "noPreview": "Lokale Falldaten sind noch nicht verfügbar.",
     "manualReview_one": "{{count}} Eintrag zur manuellen Prüfung.",
     "manualReview_other": "{{count}} Einträge zur manuellen Prüfung.",
-    "batchableBeyondInspection_one": "{{count}} weiterer liegt oberhalb dieser Ansicht und wird von derselben Aktion geprüft.",
-    "batchableBeyondInspection_other": "{{count}} weitere liegen oberhalb dieser Ansicht und werden von derselben Aktion geprüft.",
+    "batchableBeyondInspection_one": "{{count}} weiterer vorgelagerter Eintrag außerhalb dieser Ansicht wird mit derselben Aktion geprüft.",
+    "batchableBeyondInspection_other": "{{count}} weitere vorgelagerte Einträge außerhalb dieser Ansicht werden mit derselben Aktion geprüft.",
     "unresolved": "ungeklärt"
   },
   "flowPath": {
-    "title": "Vereinfachter Flusspfad",
+    "title": "Vereinfachter Herkunftspfad",
     "privacyHopDeferred": "Privacy-Hop zurückgestellt",
-    "fallbackRole": "Fluss",
+    "fallbackRole": "Bewegung",
     "more": "+{{count}} weitere"
   },
   "coverage": {
@@ -285,14 +285,14 @@
     "summary": "{{amount}} BTC vollständig nachverfolgt über {{count}} eingehende Transaktionen",
     "computing": "Abdeckung wird berechnet…",
     "noInbound": "Noch keine eingehenden Transaktionen in diesem Profil.",
-    "truncated": "Abdeckung auf {{shown}} von {{total}} eingehenden Transaktionen gekürzt ({{notClassified}} nicht klassifiziert). Führe <0>source-funds coverage</0> mit einem höheren --max-transactions aus, um den vollständigen Satz zu berechnen.",
+    "truncated": "Abdeckung auf {{shown}} von {{total}} eingehenden Transaktionen gekürzt ({{notClassified}} nicht eingeordnet). Führe <0>source-funds coverage</0> mit einem höheren --max-transactions aus, um den gesamten Bestand zu berechnen.",
     "bucketStats": "{{count}} tx · {{percent}} %",
     "bucket": {
-      "fullyTraced": "Vollständig nachverfolgt",
-      "attested": "Bestätigt",
+      "fullyTraced": "Vollständig nachvollzogen",
+      "attested": "Bestätigte Historie",
       "inReview": "In Prüfung",
-      "untraced": "Nicht nachverfolgt",
-      "notClassified": "Nicht klassifiziert"
+      "untraced": "Nicht nachvollzogen",
+      "notClassified": "Nicht eingeordnet"
     }
   },
   "recipient": {
@@ -304,7 +304,7 @@
     "option": "{{label}} - {{kind}} - {{reveal}}",
     "inactiveSuffix": " (inaktiv)",
     "advisory": "{{label}} bevorzugt <0>{{preferred}}</0>. Dein aktueller Offenlegungsmodus ist <1>{{current}}</1>.",
-    "applyPreference": "Präferenz übernehmen"
+    "applyPreference": "Vorgabe übernehmen"
   },
   "select": {
     "transaction": "Transaktion wählen",
@@ -319,15 +319,15 @@
     "mining": "Mining",
     "income": "Einkünfte",
     "gift": "Schenkung",
-    "opening_balance_attestation": "Bestätigung Eröffnungsbestand",
+    "opening_balance_attestation": "Eröffnungsbestand (Eigenbestätigung)",
     "missing_history": "Fehlende Historie",
     "unknown": "Unbekannt",
     "unresolved": "Ungeklärt"
   },
   "linkType": {
-    "self_transfer": "Eigentransfer",
-    "exchange_transfer": "Exchange-Transfer",
-    "trade": "Handel",
+    "self_transfer": "Eigenübertragung",
+    "exchange_transfer": "Exchange-Übertragung",
+    "trade": "Trade",
     "swap": "Swap",
     "peg_in": "Peg-in",
     "peg_out": "Peg-out",
@@ -360,16 +360,16 @@
   },
   "method": {
     "same_external_id": "Veraltete externe ID (manuell)",
-    "same_onchain_scope": "Kanonische On-Chain-Transaktion",
-    "transaction_pair": "Transaktionspaar",
-    "utxo_spend": "UTXO-Ausgabe",
-    "payment_hash": "Lightning-Zahlungs-Hash",
-    "provider_trade_id": "Anbieter-Trade-ID",
-    "provider_order_id": "Anbieter-Order-ID",
-    "provider_payment_id": "Anbieter-Zahlungs-ID",
-    "provider_exchange_order_id": "Anbieter-Börsenauftrags-ID",
-    "provider_ledger_id": "Anbieter-Ledger-ID",
-    "provider_id": "Anbieter-ID",
+    "same_onchain_scope": "Eindeutige On-chain-Transaktion",
+    "transaction_pair": "Transaktionsverknüpfung",
+    "utxo_spend": "UTXO-Verwendung",
+    "payment_hash": "Lightning-Payment-Hash",
+    "provider_trade_id": "Provider-Trade-ID",
+    "provider_order_id": "Provider-Order-ID",
+    "provider_payment_id": "Provider-Payment-ID",
+    "provider_exchange_order_id": "Provider-Exchange-Order-ID",
+    "provider_ledger_id": "Provider-Ledger-ID",
+    "provider_id": "Provider-ID",
     "manual": "Manuell"
   },
   "toast": {
@@ -386,7 +386,7 @@
     "evidenceAttachFailed": "Verknüpfung angenommen, Nachweis nicht angehängt",
     "evidenceAttachFailedBody": "Die Verknüpfung ist angenommen, der gewählte Nachweis konnte aber nicht angehängt werden: {{error}}",
     "manualLinkAdded": "Manuelle Verknüpfung hinzugefügt",
-    "manualLinkBody": "Der geprüfte Fluss wurde aktualisiert.",
+    "manualLinkBody": "Der geprüfte Verlauf wurde aktualisiert.",
     "gapMarked": "Lücke als geprüft markiert",
     "sourceLinked": "Quelle verknüpft",
     "sourcePathBody": "Der Mittelherkunftspfad wurde aktualisiert.",
@@ -394,9 +394,9 @@
     "linkReviewStaleBody": "Diese Verknüpfung hat sich seit deiner Prüfung geändert. Sieh dir die aktualisierten Werte an und prüfe sie erneut.",
     "linkReviewFailedBody": "Kassiber konnte diese Prüfung nicht speichern.",
     "assemblyFailed": "Historie konnte nicht zusammengestellt werden",
-    "assemblyFailedBody": "Kassiber konnte die Chain-Evidenz dieser Transaktion nicht lesen. Versuche es mit „Zusammenstellung erneut ausführen“.",
-    "assembledBody_one": "{{count}} Zahlungsquelle aus der Chain-Evidenz verknüpft. Halte fest, woher sie stammt.",
-    "assembledBody_other": "{{count}} Zahlungsquellen aus der Chain-Evidenz verknüpft. Halte fest, woher sie stammen.",
+    "assemblyFailedBody": "Kassiber konnte die Blockchain-Nachweise dieser Transaktion nicht lesen. Versuche es mit „Zusammenstellung erneut ausführen“.",
+    "assembledBody_one": "{{count}} Zahlungsquelle aus Blockchain-Nachweisen verknüpft. Halte fest, woher sie stammt.",
+    "assembledBody_other": "{{count}} Zahlungsquellen aus Blockchain-Nachweisen verknüpft. Halte fest, woher sie stammen.",
     "rescanNeeded": "Vollständiger Rescan nötig",
     "rescanNeededBody_one": "{{count}} Transaktion wurde synchronisiert, bevor Kassiber festgehalten hat, welche Inputs ihr gehören. Führe einen vollständigen Rescan der Wallet aus, um ihre Historie zu verknüpfen.",
     "rescanNeededBody_other": "{{count}} Transaktionen wurden synchronisiert, bevor Kassiber festgehalten hat, welche Inputs ihnen gehören. Führe einen vollständigen Rescan der Wallet aus, um ihre Historie zu verknüpfen."
@@ -413,7 +413,7 @@
     "exportable": "Der aktuelle Bericht erfüllt die Exportprüfungen.",
     "reviewUnavailable": "Der aktuelle Nachweispfad konnte nicht geladen werden.",
     "targetUnavailable": "Diese Transaktion konnte im aktiven Buch nicht aufgelöst werden. Wähle eine Transaktion oder gib ihre genaue Referenz ein.",
-    "findings": "{{blockers}} Hindernisse · {{warnings}} Hinweise",
+    "findings": "{{blockers}} Blocker · {{warnings}} Warnungen",
     "findingsTitle": "Offene Prüfpunkte",
     "noBlockers": "Im aktuellen Bericht gibt es keine offenen Prüfpunkte. Die Exportmöglichkeit wird gesondert geprüft.",
     "targetSection": "Transaktion und Betrag",
@@ -484,9 +484,9 @@
     "workLedger": "Offene Prüfpunkte",
     "everyDossierIsAnchoredTo": "Wähle die Transaktion, deren Mittel du nachweisen möchtest.",
     "everythingBelowIsExactlyWhat": "Prüfe die Angaben und Belege, die du offenlegen möchtest.",
-    "kassiberProvesEveryHopIt": "Kassiber wertet vorhandene Wallet-Beobachtungen, Zahlungshashes und geprüfte Verknüpfungen aus. Vorschläge und bestätigte Nachweise bleiben unterscheidbar.",
+    "kassiberProvesEveryHopIt": "Kassiber wertet vorhandene Wallet-Beobachtungen, Payment-Hashes und geprüfte Verknüpfungen aus. Vorschläge und bestätigte Nachweise bleiben unterscheidbar.",
     "level1IsTheReport": "Ebene 1 ist die Zieltransaktion. Jede weitere Ebene folgt einer geprüften Verknüpfung zurück zu den ursprünglichen Quellen. Diese Tabelle erscheint auch im exportierten PDF.",
-    "noMatchedLinksYetAssemble": "Noch keine passenden Verknüpfungen. Die Historienprüfung berücksichtigt Ein- und Ausgänge, Zahlungshashes, Transaktionsidentitäten, geprüfte Paare und Anbieterreferenzen.",
+    "noMatchedLinksYetAssemble": "Noch keine passenden Verknüpfungen. „Historie zusammenstellen“ berücksichtigt Transaktions-Inputs und -Outputs, Payment-Hashes, Übertragungen mit gleicher ID, geprüfte Verknüpfungen und Provider-IDs.",
     "overrideTheRevealModeFor": "Passe die Offenlegung einzelner Transaktionen an. Änderungen aktualisieren die Vorschau und werden im exportierten Fall festgehalten.",
     "renderedOnThisDeviceIdentical": "Lokal erzeugte Vorschau der Berichtsdiagramme.",
     "reportPdfPlusTheOriginal": "Berichts-PDF, ausgewählte Nachweisdateien und SHA-256-Prüfverzeichnis im gewählten Offenlegungsumfang.",
@@ -496,7 +496,7 @@
     "buildingReviewedFlow": "Geprüfter Verlauf wird aufgebaut…",
     "computingCoverage": "Abdeckung wird berechnet…",
     "searchTxidWalletNote": "Txid, Wallet oder Notiz suchen…",
-    "krakenBitpandaOtcDesk": "Kraken, Bitpanda, OTC-Handel…"
+    "krakenBitpandaOtcDesk": "Kraken, Bitpanda, OTC-Desk…"
   },
   "gapAction": {
     "open_source_creator": "Diese Lücke dokumentieren",
@@ -557,10 +557,10 @@
       }
     },
     "transaction_overallocation": {
-      "title": "Transaktion zu stark zugeordnet",
+      "title": "Transaktionsbetrag überschritten",
       "nextStep": "Den zugeordneten Betrag auf den Betrag der Vorgängertransaktion reduzieren",
       "messages": {
-        "aReviewedPathRequiresMoreValueThan": "Ein geprüfter Pfad benötigt mehr Wert, als diese Transaktion enthält."
+        "aReviewedPathRequiresMoreValueThan": "Ein geprüfter Pfad beansprucht einen höheren Betrag, als diese Transaktion enthält."
       }
     },
     "unreviewed_link": {
@@ -596,15 +596,15 @@
       }
     },
     "privacy_hop_unresolved": {
-      "title": "Privatsphäre-Übergang ungeklärt",
-      "nextStep": "Ausdrückliche Nachweise für den Privatsphäre-Übergang ergänzen",
+      "title": "Privacy-Übergang ungeklärt",
+      "nextStep": "Ausdrückliche Nachweise für den Privacy-Übergang ergänzen",
       "messages": {
-        "privacy-hopLinksRequireExplicitSupportingEvidenceUnrelated": "Verknüpfungen über Privatsphäre-Transaktionen benötigen ausdrückliche Nachweise. Eingänge unbeteiligter Teilnehmer werden nicht angezeigt."
+        "privacy-hopLinksRequireExplicitSupportingEvidenceUnrelated": "Verknüpfungen über Privacy-Transaktionen benötigen ausdrückliche Nachweise. Inputs unbeteiligter Teilnehmer werden nicht angezeigt."
       }
     },
     "stale_custody_component_lineage": {
       "title": "Verwahrungsnachweis geändert",
-      "nextStep": "Prüfe diese Verknüpfung erneut gegen die aktuellen Verwahrungsdaten",
+      "nextStep": "Diese Verknüpfung erneut anhand der aktuellen Verwahrungsdaten prüfen",
       "messages": {
         "aReviewedCustodyLinkIsAbsentOr": "Eine geprüfte Verwahrungsverknüpfung fehlt in den aktuellen Verwahrungsdaten oder ist dort veraltet."
       }
@@ -620,7 +620,7 @@
       "title": "Abweichender Vermögenswert der Quelle",
       "nextStep": "Eine Quelle mit passendem Vermögenswert wählen",
       "messages": {
-        "aReviewedLinkAllocatesADifferentAsset": "Eine geprüfte Verknüpfung ordnet einen anderen Vermögenswert zu als ihren Quelldatensatz."
+        "aReviewedLinkAllocatesADifferentAsset": "Eine geprüfte Verknüpfung ordnet ein anderes Asset zu, als ihr Quelldatensatz angibt."
       }
     },
     "chronology_violation": {
@@ -646,17 +646,17 @@
       }
     },
     "source_overallocation": {
-      "title": "Quelle zu stark zugeordnet",
+      "title": "Quellbetrag überschritten",
       "nextStep": "Zuordnungen reduzieren oder auf mehrere Quellen verteilen",
       "messages": {
         "reviewedLinksAllocateMoreFundsThanThe": "Die geprüften Verknüpfungen ordnen mehr Mittel zu, als der Quelldatensatz enthält."
       }
     },
     "opening_balance_attestation": {
-      "title": "Bestätigter Anfangsbestand",
+      "title": "Eigenbestätigter Eröffnungsbestand",
       "nextStep": "Bestätigte Anfangsbestände sind schwächer als Primärnachweise",
       "messages": {
-        "openingBalanceIsAnAttestedPriorhistoryStop,": "Der Anfangsbestand bestätigt einen Endpunkt der früheren Historie. Er ist keine vollständig nachvollzogene Ursprungsquelle."
+        "openingBalanceIsAnAttestedPriorhistoryStop,": "Der Eröffnungsbestand bestätigt einen Endpunkt der früheren Historie. Er ist keine vollständig nachvollzogene Ursprungsquelle."
       }
     }
   },
@@ -695,7 +695,7 @@
       "privacy_boundary": "Ungeklärte Privacy-Grenze",
       "flow": "Bewegung"
     },
-    "reviewWithAssistant": "Mit Assistent prüfen"
+    "reviewWithAssistant": "Mit dem Assistenten prüfen"
   },
   "review": {
     "title": "Was du weitergibst",
@@ -722,10 +722,10 @@
     "unpriced_one": "{{count}} Kauf hat keinen exakten Fiat-Wert und kann nicht zugeordnet werden.",
     "unpriced_other": "{{count}} Käufe haben keinen exakten Fiat-Wert und können nicht zugeordnet werden.",
     "exactMatch": "Exakte Zuordnung",
-    "ambiguous_one": "{{count}} Kauf oder Überweisung passt zu mehr als einem Gegenstück und wird nicht vorgeschlagen; bestätige das richtige Paar von Hand.",
-    "ambiguous_other": "{{count}} Käufe oder Überweisungen passen zu mehr als einem Gegenstück und werden nicht vorgeschlagen; bestätige die richtigen Paare von Hand.",
+    "ambiguous_one": "{{count}} Kauf oder Überweisung passt zu mehreren Gegenbuchungen und wird nicht vorgeschlagen; bestätige die richtige Zuordnung manuell.",
+    "ambiguous_other": "{{count}} Käufe oder Überweisungen passen zu mehreren Gegenbuchungen und werden nicht vorgeschlagen; bestätige die richtigen Zuordnungen manuell.",
     "accountLabel": "Dein Konto",
-    "accountPlaceholder": "IBAN oder ein Name, z. B. Giro",
+    "accountPlaceholder": "IBAN oder Bezeichnung, z. B. Girokonto",
     "accountHelp": "Nötig für CSV-Exporte, die das Konto nicht nennen. Bleibt in deinem Buch.",
     "loadError": "Die Zuordnungsvorschläge konnten nicht geladen werden.",
     "acceptedLoadError": "Die bestätigten Nachweise aus Kontoauszügen konnten nicht geladen werden.",

@@ -120,7 +120,10 @@ pub fn format_size(bytes: u64) -> String {
     }
     let digits = if u == 0 || v >= 10.0 { 0 } else { 1 };
     let mut n = format!("{v:.digits$}");
-    if crate::i18n::lang() == crate::i18n::Lang::De {
+    if matches!(
+        crate::i18n::lang(),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe
+    ) {
         n = n.replace('.', ",");
     }
     format!("{n} {}", units[u])

@@ -10,7 +10,7 @@ use super::holdings_model::{self as hm, MonthFlow};
 use super::stats::mask;
 use crate::app::{App, Currency};
 use crate::format;
-use crate::i18n::{Lang, lang, t, tc, tr};
+use crate::i18n::{t, tc, tr};
 use crate::model::Snapshot;
 use crate::overview::grid::frame::{self, Slot};
 use crate::theme::Tk;
@@ -206,48 +206,14 @@ pub fn tax_natural(app: &App, tk: &Tk, s: &Snapshot, size: super::grid::model::S
     figures + tk.r(0.75) + foot
 }
 
-const MONTHS_EN: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const MONTHS_DE: [&str; 12] = [
-    "Januar",
-    "Februar",
-    "März",
-    "April",
-    "Mai",
-    "Juni",
-    "Juli",
-    "August",
-    "September",
-    "Oktober",
-    "November",
-    "Dezember",
-];
-
 /// `toLocaleDateString(lang, {month: "long", year: "numeric"})`.
 fn month_title(m: &MonthFlow) -> String {
-    let names = if lang() == Lang::De {
-        MONTHS_DE
-    } else {
-        MONTHS_EN
-    };
-    format!("{} {}", names[m.month as usize - 1], m.year)
+    format!("{} {}", crate::format::long_month_ui(m.month), m.year)
 }
 
 /// `{month: "narrow"}`: the month's initial (the same in English and German).
 fn month_narrow(m: &MonthFlow) -> String {
-    MONTHS_EN[m.month as usize - 1]
+    crate::format::long_month_ui(m.month)
         .chars()
         .next()
         .map(String::from)

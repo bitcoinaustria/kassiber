@@ -40,7 +40,7 @@
     "confirmed": "Bestätigt",
     "unconfirmed": "Unbestätigt",
     "failed": "Fehlgeschlagen",
-    "unpriced": "Ohne Preis",
+    "unpriced": "Ohne Kurs",
     "connected": "Verbunden",
     "disconnected": "Getrennt",
     "enabled": "Aktiviert",
@@ -65,7 +65,7 @@
   },
   "period": {
     "year": "Jahr",
-    "yearMenuAria": "Ein Kalenderjahr zeigen",
+    "yearMenuAria": "Ein Kalenderjahr anzeigen",
     "yearCount_one": "{{count}} Tx",
     "yearCount_other": "{{count}} Tx",
     "yearCountSoFar_one": "bis heute · {{count}} Tx",
@@ -134,5 +134,33 @@
       "sat": "Sa",
       "sun": "So"
     }
+  },
+  "validation": {
+    "fillOutField": "Fülle dieses Feld aus.",
+    "selectListItem": "Wähle einen Eintrag aus der Liste aus."
+  },
+  "relativeTime": {
+    "unknown": "Unbekannt",
+    "now": "jetzt",
+    "justNow": "gerade eben",
+    "twoDaysAgo": "vorgestern",
+    "yesterday": "gestern",
+    "today": "heute",
+    "tomorrow": "morgen",
+    "inTwoDays": "übermorgen",
+    "thisHour": "in dieser Stunde",
+    "thisMinute": "in dieser Minute",
+    "daysAgo_one": "vor {{count}} Tag",
+    "daysAgo_other": "vor {{count}} Tagen",
+    "inDays_one": "in {{count}} Tag",
+    "inDays_other": "in {{count}} Tagen",
+    "hoursAgo_one": "vor {{count}} Stunde",
+    "hoursAgo_other": "vor {{count}} Stunden",
+    "inHours_one": "in {{count}} Stunde",
+    "inHours_other": "in {{count}} Stunden",
+    "minutesAgo_one": "vor {{count}} Minute",
+    "minutesAgo_other": "vor {{count}} Minuten",
+    "inMinutes_one": "in {{count}} Minute",
+    "inMinutes_other": "in {{count}} Minuten"
   }
 }

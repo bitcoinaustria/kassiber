@@ -14,24 +14,23 @@ use rune::{Key, KeyEvent, MenuItem, Shortcut, Tx};
 
 use super::intent::{Intent, dispatch, has_workspace};
 use crate::app::App;
-use crate::i18n::{Lang, t};
+use crate::i18n::{Lang, t_in, tr_in};
 
 const DOCS_URL: &str = "https://github.com/bitcoinaustria/kassiber#readme";
 const ISSUES_URL: &str = "https://github.com/bitcoinaustria/kassiber/issues";
 
-/// How an item's label is translated: a web key (whose English is Tauri's label), or Tauri's
-/// English with a German of its own where the web has no string (the Tauri menu is English-only).
+/// How an item's label is translated: a key in the shared i18n bundles, or empty for a separator.
 #[derive(Clone, Copy, Debug)]
 pub enum Text {
     Key(&'static str),
-    Own(&'static str, &'static str),
+    Empty,
 }
 
 impl Text {
     pub fn get(self, lang: Lang) -> String {
         match self {
-            Text::Key(k) => t(k),
-            Text::Own(en, de) => if lang == Lang::De { de } else { en }.to_owned(),
+            Text::Key(k) => t_in(k, lang),
+            Text::Empty => String::new(),
         }
     }
 }
@@ -90,7 +89,7 @@ const fn sep(place: Place) -> Entry {
     Entry {
         id: "",
         place,
-        text: Text::Own("", ""),
+        text: Text::Empty,
         accel: None,
         gate: Gate::Always,
         after: None,
@@ -126,7 +125,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         CHECK_UPDATES,
         Place::App,
-        Text::Own("Check for Updates…", "Nach Updates suchen…"),
+        Text::Key("chrome:nativeMenu.checkUpdates"),
         None,
         Always,
     ),
@@ -134,7 +133,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         OPEN_SETTINGS,
         Place::App,
-        Text::Own("Settings...", "Einstellungen..."),
+        Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
         Always,
     ),
@@ -150,7 +149,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         CLOSE,
         FILE,
-        Text::Own("Close Window", "Fenster schließen"),
+        Text::Key("chrome:nativeMenu.closeWindow"),
         Some("cmd+w"),
         Always,
     ),
@@ -172,7 +171,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:navigate:connections",
         VIEW,
-        Text::Own("Wallets & sources", "Wallets & Quellen"),
+        Text::Key("chrome:nativeMenu.walletsAndSources"),
         Some("cmd+3"),
         Workspace,
     ),
@@ -223,7 +222,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:toggle-sensitive",
         VIEW,
-        Text::Own("Cycle Privacy Mode", "Privatsphäre-Modus wechseln"),
+        Text::Key("chrome:nativeMenu.cyclePrivacy"),
         Some("cmd+shift+h"),
         Always,
     ),
@@ -231,21 +230,21 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:ui-scale:decrease",
         VIEW,
-        Text::Own("Smaller UI", "Kleinere Oberfläche"),
+        Text::Key("chrome:nativeMenu.smallerUi"),
         Some("cmd+-"),
         Always,
     ),
     item(
         "kassiber:ui-scale:increase",
         VIEW,
-        Text::Own("Larger UI", "Größere Oberfläche"),
+        Text::Key("chrome:nativeMenu.largerUi"),
         Some("cmd+="),
         Always,
     ),
     item(
         "kassiber:ui-scale:reset",
         VIEW,
-        Text::Own("Default UI Scale", "Standardgröße der Oberfläche"),
+        Text::Key("chrome:nativeMenu.defaultUiScale"),
         Some("cmd+0"),
         Always,
     ),
@@ -253,7 +252,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         FULLSCREEN,
         VIEW,
-        Text::Own("Toggle Full Screen", "Vollbild ein/aus"),
+        Text::Key("chrome:nativeMenu.toggleFullscreen"),
         Some("f11"),
         Always,
     ),
@@ -261,10 +260,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:add-wallet",
         FLOWS,
-        Text::Own(
-            "Add Wallet Connection...",
-            "Wallet-Verbindung hinzufügen...",
-        ),
+        Text::Key("chrome:nativeMenu.addWalletConnection"),
         Some("cmd+shift+a"),
         Always,
     ),
@@ -272,14 +268,14 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:sync-all",
         FLOWS,
-        Text::Own("Sync All Wallets", "Alle Wallets synchronisieren"),
+        Text::Key("chrome:nativeMenu.syncAllWallets"),
         Some("cmd+r"),
         Workspace,
     ),
     item(
         "kassiber:workflow:process-journals",
         FLOWS,
-        Text::Own("Process Journals", "Journale verarbeiten"),
+        Text::Key("chrome:nativeMenu.processJournals"),
         Some("cmd+shift+j"),
         Workspace,
     ),
@@ -287,21 +283,21 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:open-reports",
         FLOWS,
-        Text::Own("Reports & Export...", "Berichte & Export..."),
+        Text::Key("chrome:nativeMenu.reportsAndExport"),
         Some("cmd+shift+e"),
         Workspace,
     ),
     item(
         "kassiber:workflow:connections-imports",
         FLOWS,
-        Text::Own("Wallets & sources...", "Wallets & Quellen..."),
+        Text::Key("chrome:nativeMenu.walletsAndSourcesDots"),
         None,
         Workspace,
     ),
     item(
         "kassiber:workflow:data-backup",
         FLOWS,
-        Text::Own("Local Data & Backup...", "Lokale Daten & Backup..."),
+        Text::Key("chrome:nativeMenu.localDataAndBackup"),
         None,
         Workspace,
     ),
@@ -338,7 +334,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:settings:backends",
         SETTINGS,
-        Text::Own("Sync Backends", "Sync-Backends"),
+        Text::Key("chrome:nativeMenu.syncBackends"),
         None,
         Always,
     ),
@@ -352,7 +348,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:settings:data",
         SETTINGS,
-        Text::Own("Local Data", "Lokale Daten"),
+        Text::Key("chrome:nativeMenu.localData"),
         None,
         Always,
     ),
@@ -360,7 +356,13 @@ pub static ENTRIES: &[Entry] = &[
     // stays below them (Rune can't drop a standard item); File › Close Window takes its ⌘W.
     Entry {
         after: Some("performMiniaturize:"),
-        ..item(ZOOM, WINDOW, Text::Own("Zoom", "Zoomen"), None, Always)
+        ..item(
+            ZOOM,
+            WINDOW,
+            Text::Key("chrome:nativeMenu.zoom"),
+            None,
+            Always,
+        )
     },
     Entry {
         after: Some(ZOOM),
@@ -371,10 +373,7 @@ pub static ENTRIES: &[Entry] = &[
         ..item(
             FOCUS,
             WINDOW,
-            Text::Own(
-                "Bring Main Window to Front",
-                "Hauptfenster nach vorne bringen",
-            ),
+            Text::Key("chrome:nativeMenu.bringToFront"),
             None,
             Always,
         )
@@ -383,7 +382,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         HELP_DOCS,
         HELP,
-        Text::Own("Kassiber Documentation", "Kassiber-Dokumentation"),
+        Text::Key("chrome:nativeMenu.documentation"),
         None,
         Always,
     ),
@@ -398,7 +397,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         HELP_ISSUES,
         HELP,
-        Text::Own("Report an Issue", "Problem melden"),
+        Text::Key("chrome:nativeMenu.reportIssue"),
         None,
         Always,
     ),
@@ -412,7 +411,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         OPEN_SETTINGS,
         FILE,
-        Text::Own("Settings...", "Einstellungen..."),
+        Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
         Always,
     ),
@@ -428,7 +427,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         CLOSE,
         FILE,
-        Text::Own("Close Window", "Fenster schließen"),
+        Text::Key("chrome:nativeMenu.closeWindow"),
         Some("cmd+w"),
         Always,
     ),
@@ -436,7 +435,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         QUIT,
         FILE,
-        Text::Own("Quit Kassiber", "Kassiber beenden"),
+        Text::Key("chrome:nativeMenu.quit"),
         Some("cmd+q"),
         Always,
     ),
@@ -457,7 +456,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:navigate:connections",
         VIEW,
-        Text::Own("Wallets & sources", "Wallets & Quellen"),
+        Text::Key("chrome:nativeMenu.walletsAndSources"),
         Some("cmd+3"),
         Workspace,
     ),
@@ -508,7 +507,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:toggle-sensitive",
         VIEW,
-        Text::Own("Cycle Privacy Mode", "Privatsphäre-Modus wechseln"),
+        Text::Key("chrome:nativeMenu.cyclePrivacy"),
         Some("cmd+shift+h"),
         Always,
     ),
@@ -516,21 +515,21 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:ui-scale:decrease",
         VIEW,
-        Text::Own("Smaller UI", "Kleinere Oberfläche"),
+        Text::Key("chrome:nativeMenu.smallerUi"),
         Some("cmd+-"),
         Always,
     ),
     item(
         "kassiber:ui-scale:increase",
         VIEW,
-        Text::Own("Larger UI", "Größere Oberfläche"),
+        Text::Key("chrome:nativeMenu.largerUi"),
         Some("cmd+="),
         Always,
     ),
     item(
         "kassiber:ui-scale:reset",
         VIEW,
-        Text::Own("Default UI Scale", "Standardgröße der Oberfläche"),
+        Text::Key("chrome:nativeMenu.defaultUiScale"),
         Some("cmd+0"),
         Always,
     ),
@@ -538,17 +537,14 @@ pub static ENTRIES: &[Entry] = &[
     item(
         FULLSCREEN,
         VIEW,
-        Text::Own("Toggle Full Screen", "Vollbild ein/aus"),
+        Text::Key("chrome:nativeMenu.toggleFullscreen"),
         Some("f11"),
         Always,
     ),
     item(
         "kassiber:workflow:add-wallet",
         FLOWS,
-        Text::Own(
-            "Add Wallet Connection...",
-            "Wallet-Verbindung hinzufügen...",
-        ),
+        Text::Key("chrome:nativeMenu.addWalletConnection"),
         Some("cmd+shift+a"),
         Always,
     ),
@@ -556,14 +552,14 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:sync-all",
         FLOWS,
-        Text::Own("Sync All Wallets", "Alle Wallets synchronisieren"),
+        Text::Key("chrome:nativeMenu.syncAllWallets"),
         Some("cmd+r"),
         Workspace,
     ),
     item(
         "kassiber:workflow:process-journals",
         FLOWS,
-        Text::Own("Process Journals", "Journale verarbeiten"),
+        Text::Key("chrome:nativeMenu.processJournals"),
         Some("cmd+shift+j"),
         Workspace,
     ),
@@ -571,21 +567,21 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:open-reports",
         FLOWS,
-        Text::Own("Reports & Export...", "Berichte & Export..."),
+        Text::Key("chrome:nativeMenu.reportsAndExport"),
         Some("cmd+shift+e"),
         Workspace,
     ),
     item(
         "kassiber:workflow:connections-imports",
         FLOWS,
-        Text::Own("Wallets & sources...", "Wallets & Quellen..."),
+        Text::Key("chrome:nativeMenu.walletsAndSourcesDots"),
         None,
         Workspace,
     ),
     item(
         "kassiber:workflow:data-backup",
         FLOWS,
-        Text::Own("Local Data & Backup...", "Lokale Daten & Backup..."),
+        Text::Key("chrome:nativeMenu.localDataAndBackup"),
         None,
         Workspace,
     ),
@@ -621,7 +617,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:settings:backends",
         SETTINGS,
-        Text::Own("Sync Backends", "Sync-Backends"),
+        Text::Key("chrome:nativeMenu.syncBackends"),
         None,
         Always,
     ),
@@ -635,33 +631,36 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:settings:data",
         SETTINGS,
-        Text::Own("Local Data", "Lokale Daten"),
+        Text::Key("chrome:nativeMenu.localData"),
         None,
         Always,
     ),
     item(
         MINIMIZE,
         WINDOW,
-        Text::Own("Minimize", "Minimieren"),
+        Text::Key("chrome:nativeMenu.minimize"),
         Some("cmd+m"),
         Always,
     ),
-    item(ZOOM, WINDOW, Text::Own("Zoom", "Zoomen"), None, Always),
+    item(
+        ZOOM,
+        WINDOW,
+        Text::Key("chrome:nativeMenu.zoom"),
+        None,
+        Always,
+    ),
     sep(WINDOW),
     item(
         FOCUS,
         WINDOW,
-        Text::Own(
-            "Bring Main Window to Front",
-            "Hauptfenster nach vorne bringen",
-        ),
+        Text::Key("chrome:nativeMenu.bringToFront"),
         None,
         Always,
     ),
     item(
         HELP_DOCS,
         HELP,
-        Text::Own("Kassiber Documentation", "Kassiber-Dokumentation"),
+        Text::Key("chrome:nativeMenu.documentation"),
         None,
         Always,
     ),
@@ -676,7 +675,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         HELP_ISSUES,
         HELP,
-        Text::Own("Report an Issue", "Problem melden"),
+        Text::Key("chrome:nativeMenu.reportIssue"),
         None,
         Always,
     ),
@@ -686,34 +685,34 @@ pub static ENTRIES: &[Entry] = &[
 /// (`rune::set_labels`). English keeps Rune's (and AppKit's) defaults.
 pub fn rune_label(label: rune::Label<'_>, lang: Lang) -> Option<String> {
     use rune::Label as L;
-    if lang != Lang::De {
+    if !lang.is_german() {
         return None;
     }
-    let s = match label {
-        L::Menu("File") => "Ablage",
-        L::Menu("Edit") => "Bearbeiten",
-        L::Menu("View") => "Darstellung",
-        L::Menu("Workflows") => "Abläufe",
-        L::Menu("Settings") => "Einstellungen",
-        L::Menu("Window") => "Fenster",
-        L::Menu("Help") => "Hilfe",
-        L::Undo => "Widerrufen",
-        L::Redo => "Wiederholen",
-        L::Cut => "Ausschneiden",
-        L::Copy => "Kopieren",
-        L::Paste => "Einsetzen",
-        L::SelectAll => "Alles auswählen",
-        L::Minimize => "Im Dock ablegen",
-        L::Close => "Schließen",
-        L::About(name) => return Some(format!("Über {name}")),
-        L::Services => "Dienste",
-        L::Hide(name) => return Some(format!("{name} ausblenden")),
-        L::HideOthers => "Andere ausblenden",
-        L::ShowAll => "Alle einblenden",
-        L::Quit(name) => return Some(format!("{name} beenden")),
+    let key = match label {
+        L::Menu("File") => "chrome:nativeMenu.topFile",
+        L::Menu("Edit") => "chrome:nativeMenu.topEdit",
+        L::Menu("View") => "chrome:nativeMenu.topView",
+        L::Menu("Workflows") => "chrome:nativeMenu.topWorkflows",
+        L::Menu("Settings") => "chrome:nativeMenu.topSettings",
+        L::Menu("Window") => "chrome:nativeMenu.topWindow",
+        L::Menu("Help") => "chrome:nativeMenu.topHelp",
+        L::Undo => "chrome:nativeMenu.undo",
+        L::Redo => "chrome:nativeMenu.redo",
+        L::Cut => "chrome:nativeMenu.cut",
+        L::Copy => "chrome:nativeMenu.copy",
+        L::Paste => "chrome:nativeMenu.paste",
+        L::SelectAll => "chrome:nativeMenu.selectAll",
+        L::Minimize => "chrome:nativeMenu.minimizeDock",
+        L::Close => "chrome:nativeMenu.close",
+        L::About(name) => return Some(tr_in("chrome:nativeMenu.about", lang, &[("name", name)])),
+        L::Services => "chrome:nativeMenu.services",
+        L::Hide(name) => return Some(tr_in("chrome:nativeMenu.hide", lang, &[("name", name)])),
+        L::HideOthers => "chrome:nativeMenu.hideOthers",
+        L::ShowAll => "chrome:nativeMenu.showAll",
+        L::Quit(name) => return Some(tr_in("chrome:nativeMenu.quitApp", lang, &[("name", name)])),
         _ => return None,
     };
-    Some(s.to_owned())
+    Some(t_in(key, lang))
 }
 
 /// What `set_menu_state` is computed from.

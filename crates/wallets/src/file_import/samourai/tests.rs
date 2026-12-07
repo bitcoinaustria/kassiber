@@ -21,7 +21,7 @@ fn input(name: &str) -> String {
 fn fixture(encrypted: bool) -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     if encrypted {
-        conn.execute_batch("PRAGMA key='disposable-test-key'")
+        conn.execute_batch("PRAGMA key='disposable-test-key'; PRAGMA kdf_iter=4000;")
             .unwrap();
     }
     conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
