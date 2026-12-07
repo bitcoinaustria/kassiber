@@ -269,8 +269,8 @@ exit 1
   "schema_version": 1,
   "error": {
     "code": "update_checks_disabled",
-    "message": "GitHub update checks are disabled",
-    "hint": "Enable them in Settings > Privacy or run `kassiber update --enable-checks`.",
+    "message": "GitHub update checks are disabled by KASSIBER_DISABLE_UPDATE_CHECK",
+    "hint": "Unset KASSIBER_DISABLE_UPDATE_CHECK to check for updates.",
     "details": null,
     "retryable": false,
     "debug": null
@@ -282,8 +282,7 @@ exit 1
 $ --format json update --once --status
 exit 2
 --- stderr
-usage: kassiber update [-h]
-                       [--enable-checks | --disable-checks | --status | --once]
+usage: kassiber update [-h] [--enable-checks | --disable-checks | --status]
 kassiber update: error: argument --status: not allowed with argument --once
 === preference files
 

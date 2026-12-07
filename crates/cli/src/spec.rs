@@ -200,10 +200,6 @@ pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under 
 /// The Rust-only `--parallel-wallets` help of `backends create` and
 /// `backends update` (docs/reference/backends.md#parallel-wallet-syncs).
 pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this backend's host at once (1-21). Default: 1 for a public Electrum server, 2 for a public Esplora server, 6 for a private host or Bitcoin Core.";
-/// `update --once`, a flag only the Rust backend accepts
-/// (docs/reference/privacy-and-security.md#update-checks).
-pub const UPDATE_ONCE_HELP: &str =
-    "Check GitHub once now, even with automatic checks off, without turning them on";
 /// `verify-download`'s inputs, optional only in the Rust backend: the built-in
 /// release key and the signed manifests beside the download stand in
 /// (docs/reference/release-signing.md#user-verification). Python's help, then
