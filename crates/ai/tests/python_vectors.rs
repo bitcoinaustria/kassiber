@@ -93,11 +93,12 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
     "ui.wallets.balance_trace",
+    "ui.sources.groups",
     "ui.reports.key_exposure",
 ];
 
 /// Rust-only tools and their capabilities, checked here since Python's vectors lack them.
-const RUST_ONLY: [(&str, &[&str]); 10] = [
+const RUST_ONLY: [(&str, &[&str]); 11] = [
     ("ui.sources.coverage", &["operations", "wallets"]),
     ("ui.sources.attest_coverage", &["operations", "wallets"]),
     ("ui.reports.wealth_preview", &["reports"]),
@@ -116,6 +117,7 @@ const RUST_ONLY: [(&str, &[&str]); 10] = [
         "ui.wallets.balance_trace",
         &["operations", "reports", "review", "wallets"],
     ),
+    ("ui.sources.groups", &["operations", "wallets"]),
     // The key-exposure page's privacy pack and the reports area.
     ("ui.reports.key_exposure", &["privacy", "reports"]),
 ];

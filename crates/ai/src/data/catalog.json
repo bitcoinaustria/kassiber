@@ -8747,6 +8747,21 @@
    "reversible": false
   },
   {
+   "name": "ui.sources.groups",
+   "wire_name": "ui_sources_groups",
+   "description": "Read which wallets each BTCPay store pays into, grouped per store: the store's name (when setup recorded it) and server, each member wallet with its role (mapped: the user's own wallet with its own sync; wallet_source: history imported from BTCPay; payment_ledger: BTCPay's settled payments and payouts, which cannot see funds leave), the payment methods (id, rail, settlement) that pay into it, store_count when stores share a wallet, and records_only methods kept as invoice records with no wallet booking them. A group is display structure: it never grants ownership, moves a balance, or decides a tax fact. Local read; never syncs.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.sources.groups",
+   "summary_template": "Read BTCPay store groups",
+   "egresses": false,
+   "reversible": false
+  },
+  {
    "name": "ui.reports.key_exposure",
    "wire_name": "ui_reports_key_exposure",
    "description": "Read the optional key-exposure check (Q-day preparation, for the extra careful; nothing it finds needs action for everyday use). summary: how many of the book's own Bitcoin addresses have their public key on chain while still funded (in_danger, split into in_danger_spent_* and in_danger_on_receive_*), were reused while funded or empty, or are clean, with funded msat totals and script type counts; coverage: what could not be assessed (complete is false when some rows were not checked); wallets: per wallet, address counts by status and script type, exposed keys, and funded, in_danger and reused_funded msat (pass wallet for one wallet's split totals). Optional wallet (id or label) narrows the receives to one wallet; taproot_hidden counts a Taproot key as exposed only once its address is spent from. Addresses, outpoints and keys are omitted; the Key Exposure page shows them to the user. Local read; contacts nothing.",
