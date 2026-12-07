@@ -274,7 +274,7 @@ impl Status {
     }
 }
 
-pub const PAYMENTS: [&str; 4] = ["On-chain", "Exchange", "Lightning", "Liquid"];
+pub const PAYMENTS: [&str; 5] = ["On-chain", "Exchange", "Lightning", "Liquid", "Ark"];
 
 /// One transaction row as the table shows it (`toDashboardTransaction` + `draftForTransaction`).
 /// Raw fields the table doesn't draw yet are kept for the row menu and detail hand-off.

@@ -248,6 +248,7 @@ fn payment(t: &str) -> String {
         "exchange" => "Exchange".into(),
         "lightning" => "Lightning".into(),
         "liquid" => "Liquid".into(),
+        "ark" => "Ark".into(),
         _ => String::new(),
     }
 }
