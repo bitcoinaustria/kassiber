@@ -312,8 +312,8 @@
   {
     "id": "wire-update-disable-env",
     "file": "crates/release/src/update.rs",
-    "find": ".is_some_and(|v| [\"1\", \"true\", \"yes\"].contains(&strip(&v)));",
-    "replace": ".is_some_and(|v| [\"1\", \"true\"].contains(&strip(&v)));",
+    "find": ".is_some_and(|v| [\"1\", \"true\", \"yes\"].contains(&strip(&v)))",
+    "replace": ".is_some_and(|v| [\"1\", \"true\"].contains(&strip(&v)))",
     "expect_failing": [
       "kassiber/black_box:test_update_preferences_and_refusals_match_python_without_contacting_github"
     ],
