@@ -370,7 +370,7 @@
         "provide": "Open the transaction; connecting the missing wallet or reviewing the route resolves it."
       },
       "basisBarrier": {
-        "title": "Waiting on an earlier transaction",
+        "title": "An earlier transaction needs review first",
         "why": "An earlier transaction ({{root}}) is unresolved, so cost basis from that point on can't be final.",
         "provide": "Nothing to do here. This clears once the earlier transaction is resolved."
       },

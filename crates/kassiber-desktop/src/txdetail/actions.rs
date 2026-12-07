@@ -49,6 +49,16 @@ pub fn save(app: &mut App, close_after: bool, next: bool) {
     if o.saving || o.dirty().count == 0 {
         return;
     }
+    // A minus typed into the manual price or value: the backend stores magnitudes (the row's
+    // direction says sent or received) and refuses it with an English message; say it here.
+    let signed = |v: &str| draft::parse_decimal(v).is_some_and(|x| x < 0.0);
+    if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
+        && (signed(&o.draft.manual_price) || signed(&o.draft.manual_value))
+    {
+        o.save_error = Some(t("transactions:pricing.noSign"));
+        o.tab = super::Tab::Pricing;
+        return;
+    }
     let source_tags: Vec<String> = rec
         .get("tags")
         .and_then(Value::as_array)

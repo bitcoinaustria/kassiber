@@ -106,6 +106,8 @@ pub struct QContext {
     pub category: String,
     pub evidence: Value,
     pub root_label: Option<String>,
+    /// The resolved root's transaction id (`root.transaction_id`), when the cause is another row.
+    pub root_id: Option<String>,
 }
 
 /// Which Review list "Save & next" walks (`DetailSource`): the waiting list, nothing, or the
@@ -189,6 +191,9 @@ pub struct Open {
     pub split_text: [String; 4],
     /// `t` pressed: focus the tag input on the next view.
     pub focus_tag: bool,
+    /// "Override Austrian category…" pressed: the category select is shown (it is hidden while
+    /// the row has no override, since the engine decides the category itself).
+    pub at_override: bool,
     /// Opened by the Review page: its reading and "Save & next" queue (None elsewhere).
     pub review: Option<ReviewHost>,
     /// The book the shown reading came from (`workspaceId`/`profileId` of the resolve reply).
@@ -247,6 +252,7 @@ impl Open {
             split_msg: None,
             split_text: Default::default(),
             focus_tag: false,
+            at_override: false,
             review: None,
             scope: None,
             explain: None,
