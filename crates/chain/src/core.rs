@@ -98,6 +98,12 @@ impl CoreClient {
             "listunspent",
             "getwalletinfo",
             "gettxout",
+            // Network state for the user's explicit backend questions
+            // (`ui.backends.query`); none of them reads or changes a wallet.
+            "getmempoolinfo",
+            "getmempoolentry",
+            "estimatesmartfee",
+            "getmininginfo",
         ]
         .contains(&method);
         if !replay_safe && method != "scantxoutset" && !watch_only_admin(method, params)? {

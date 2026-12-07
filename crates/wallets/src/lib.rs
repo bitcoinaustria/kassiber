@@ -19,6 +19,7 @@ pub mod acquisition;
 pub mod analysis_features;
 pub mod analysis_index;
 pub mod analysis_ops;
+pub mod backend_query;
 pub mod bdk;
 mod bdk_state;
 pub mod bitcoin_records;

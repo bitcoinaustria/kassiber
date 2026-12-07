@@ -565,6 +565,9 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                 assert!(
                     [
                         "ui.backends.list",
+                        // Fixed network questions; the answer carries the
+                        // backend's name and kind, never its URL or credentials.
+                        "ui.backends.query",
                         "ui.wallets.list",
                         "ui.wallets.utxos",
                         "ui.wallets.identify",

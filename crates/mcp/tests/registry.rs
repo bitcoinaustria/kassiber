@@ -50,8 +50,24 @@ const RUST_ONLY: [(&str, &str); 8] = [
 /// is checked on its own in `the_journal_check_is_a_read_for_every_grant`.
 const JOURNAL_CHECK: &str = "ui.journals.verify";
 
+/// Network questions for one backend (docs/reference/backends.md#asking-a-backend),
+/// also Rust only: it contacts the backend, so only from the operator grant.
+const BACKEND_QUERY: &str = "ui.backends.query";
+
+#[test]
+fn the_backend_question_tool_egresses_from_the_operator_grant() {
+    let tool = mcp_tools()
+        .iter()
+        .find(|tool| tool.entry.name == BACKEND_QUERY)
+        .expect("backends_query exposed");
+    assert_eq!(tool.name, "backends_query");
+    assert_eq!(tool.required.as_str(), "operator");
+    assert!(tool.egress && !tool.destructive && tool.idempotent);
+}
+
 fn rust_only(entry: &str) -> bool {
     entry == JOURNAL_CHECK
+        || entry == BACKEND_QUERY
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
         || bank_statement_tool(entry)

@@ -1178,5 +1178,22 @@
     "proxyNote": "Nur dieses Backend läuft über seinen Proxy: Der Server sieht deine Abfragen, aber nicht deine IP-Adresse.",
     "remote": "Drittanbieter-Server",
     "remoteNote": "Jemand anderes betreibt diesen Server und sieht deine Abfragen. Nutze einen eigenen Server oder einen Proxy, um das zu vermeiden."
+  },
+  "nodeCard": {
+    "title": "Dieses Backend fragen",
+    "explain": "Fragt dieses Backend jetzt, einmal pro Klick. Automatisch wird nichts abgefragt.",
+    "ask": {
+      "tip": "Letzter Block",
+      "sync_status": "Sync-Fortschritt",
+      "fees": "Gebührenschätzung",
+      "mempool": "Mempool"
+    },
+    "asking": "Wird abgefragt …",
+    "tipLine": "Block {{height}} · {{time}}",
+    "syncLine": "{{blocks}} von {{headers}} Blöcken · {{progress}} % geprüft",
+    "feeLine": "Innerhalb von {{blocks}} Blöcken: {{rate}} sat/vB",
+    "minFeeLine": "Mempool-Minimum: {{rate}} sat/vB",
+    "mempoolLine": "{{count}} Transaktionen · {{mvb}} MvB",
+    "notEvidence": "Netzwerkdaten, kein Buchhaltungsnachweis."
   }
 }

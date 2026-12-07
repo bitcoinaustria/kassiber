@@ -341,6 +341,20 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "boerse",
             "node",
             "channel",
+            // Network questions for a backend (`ui.backends.query`).
+            "mempool",
+            "fee rate",
+            "feerate",
+            "fee estimate",
+            "sat/vb",
+            "block height",
+            "blockheight",
+            "difficulty",
+            "hashrate",
+            // Stuck transactions (`fee_bump`).
+            "stuck",
+            "rbf",
+            "cpfp",
         ],
     ),
     (

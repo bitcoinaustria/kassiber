@@ -63,6 +63,8 @@ fn tables_match_python() {
         ("journals.quarantine.explain", "journals.quarantine.show"),
         // Pinning a certificate is a trust decision, admin like revealing a token.
         ("backends.trust-certificate", "backends.reveal-token"),
+        // One fixed network question to one backend: operator, like a sync.
+        ("backends.query", "wallets.sync"),
         // A disposable demo book outside the catalog: admin like creating a project.
         ("projects.demo", "projects.create"),
         // Book settings (docs/reference/tax.md#book-settings): a read beside
@@ -182,6 +184,8 @@ fn tables_match_python() {
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
+        // A backend's network answers: an explicit probe like a connection test.
+        ("ui.backends.query", "ui.backends.electrum.test"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),

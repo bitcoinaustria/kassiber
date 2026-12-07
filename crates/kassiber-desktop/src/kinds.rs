@@ -91,6 +91,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.certificate.trust",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    // The backend page's "Ask this backend" card (settings/nodecard.rs).
+    "ui.backends.query",
     "ui.profiles.snapshot",
     // Desktop-only (desktop_boundaries.rs `DESKTOP_ONLY_KINDS`): Book settings reads any book's settings.
     "ui.profiles.settings",
