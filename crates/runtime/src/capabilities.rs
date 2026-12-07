@@ -42,6 +42,7 @@ const CLI_READ_PATHS: &str = "
     workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
     wallets.kinds wallets.get wallets.preview-document wallets.identify
     wallets.analyze-file wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
+    wallets.merchant-evidence
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
     metadata.records.get metadata.records.history.list
@@ -80,7 +81,7 @@ const CLI_OPERATOR_PATHS: &str = "
     backends.clear-default context.set workspaces.create profiles.create
     accounts.create wallets.create wallets.update
     wallets.import-json wallets.import-csv wallets.import-btcpay
-    wallets.import-phoenix wallets.import-wasabi wallets.import-river
+    wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
     wallets.import-strike wallets.import-bisq wallets.import-bitvavo
@@ -90,7 +91,7 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.import-binance-supplemental wallets.import-binance-history
     wallets.import-bitcoinde wallets.sync-kraken
     wallets.sync-coinbase wallets.sync-binance wallets.sync-bitpanda wallets.sync-bitvavo
-    wallets.sync-bitstamp wallets.sync-bitfinex wallets.sync-bitcoinde
+    wallets.sync-bitstamp wallets.sync-bitfinex wallets.sync-bitcoinde wallets.sync-coinos
     wallets.import-ledger
     wallets.ledger-template wallets.import-document wallets.import-samourai
     wallets.sync-btcpay wallets.attach-btcpay wallets.attach-bullbitcoin-wallet
@@ -200,7 +201,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
-    ui.connections.exchange.status
+    ui.connections.exchange.status ui.connections.coinos.key_guide
     ui.connections.node.snapshot ui.reports.lightning_profitability
     ui.metadata.bip329.preview ui.exports.preview ui.reports.cross_check
     ai.providers.list ai.providers.get
@@ -259,6 +260,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.btcpay.create ui.connections.bullbitcoin_wallet.create
     ui.connections.btcpay.discover ui.connections.btcpay.test
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.create ui.connections.exchange.sync
+    ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
     ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
     ui.wallets.sync ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";

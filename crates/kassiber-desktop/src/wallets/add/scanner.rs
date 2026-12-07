@@ -451,13 +451,8 @@ fn content_and_mount(
 ) {
     // The square preview (`aspect-square rounded-lg border bg-black`), capped to the window's
     // height so the Cancel / Use buttons stay visible without scrolling on laptop displays.
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
-    let max_h = win_h - top - tk.r(1.0);
+    let win_h = crate::shell::window_h(app);
+    let max_h = crate::shell::dialog_max_h(tk, win_h);
     let side = inner_w.min((max_h - tk.r(19.0)).max(200.0)).min(420.0);
     let inset = side * 0.14;
     let frame = side - 2.0 * inset;
@@ -760,7 +755,7 @@ fn camera_picker(tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
 }
 
 /// `DialogContent` (ui/dialog.tsx): the glass backdrop and the `kb-glass-dialog` surface
-/// (`sm:max-w-[640px]`, `rounded-[1rem]`, `p-5 gap-4`) at `top: max(1rem, 8vh)`, its X button,
+/// (`sm:max-w-[640px]`, `rounded-[1rem]`, `p-5 gap-4`) vertically centred, its X button,
 /// with header and action footer pinned so Cancel / Use stay visible even on short displays.
 #[allow(clippy::too_many_arguments)]
 fn mount(
@@ -773,22 +768,14 @@ fn mount(
     body: El,
     footer: El,
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop("scanner-scrim", wash)
             .on_press(close)
             .a11y_hidden(),
     );
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
+    let win_h = crate::shell::window_h(app);
+    let top = crate::shell::dialog_top_centered(tk, win_h, "scanner-dialog");
     let (border, shadows) = if tk.dark {
         (
             Color::WHITE.alpha(0.08),
@@ -831,7 +818,7 @@ fn mount(
     )
     .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None)
     .on_press(close);
-    let max_h = win_h - top - tk.r(1.0);
+    let max_h = crate::shell::dialog_max_h(tk, win_h);
     let pinned_header = col()
         .w_full()
         .pl(tk.r(1.25))

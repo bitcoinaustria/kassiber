@@ -284,6 +284,49 @@ fn bitvavo_check_reads_the_balance_and_one_history_row_and_cannot_tell_the_scope
     assert!(seen.ends_with("&page=1&maxItems=1"), "{seen}");
 }
 
+/// The Coinos check: the local token check, one payment, then `/me`, which
+/// the read-only token must be refused; a token that reads it can spend.
+#[test]
+fn coinos_check_reads_one_payment_and_proves_the_token_cannot_spend() {
+    let coinos = |me: u16| {
+        serve("coinos", move |_, _, target| match target {
+            "/payments?limit=1" => (
+                200,
+                r#"{"payments":[],"count":0,"incoming":{},"outgoing":{}}"#.into(),
+            ),
+            "/me" if me == 200 => (200, r#"{"username":"me"}"#.into()),
+            _ => (me, "Unauthorized".into()),
+        })
+    };
+    let fake = coinos(401);
+    let result = check(&backend("coinos", &fake.url), true, false).0.unwrap();
+    assert_eq!(at(&result, "read_only"), &Py::Bool(true));
+    let seen: Vec<String> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.target.clone())
+        .collect();
+    assert_eq!(seen, ["/payments?limit=1", "/me"]);
+    assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
+    let fake = coinos(200);
+    let error = check(&backend("coinos", &fake.url), true, false)
+        .0
+        .unwrap_err();
+    assert_eq!(error.code, "auth_error");
+    assert!(error.message.contains("can spend"), "{}", error.message);
+    // The main token is refused before any request.
+    let fake = coinos(401);
+    let mut main = backend("coinos", &fake.url);
+    main["token"] = json!(loopback::jwt(
+        r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#
+    ));
+    let error = check(&main, true, false).0.unwrap_err();
+    assert!(error.message.contains("can spend"), "{}", error.message);
+    assert!(fake.seen.lock().unwrap().is_empty());
+}
+
 #[test]
 fn checks_need_consent_an_open_gate_and_credentials() {
     for kind in [
@@ -293,6 +336,7 @@ fn checks_need_consent_an_open_gate_and_credentials() {
         "bitpanda",
         "bitvavo",
         "bitcoinde",
+        "coinos",
     ] {
         let fake = serve(kind, |_, _, _| (500, "{}".into()));
         let refused = check(&backend(kind, &fake.url), false, false)
@@ -325,12 +369,15 @@ fn checks_withhold_an_echoed_key_and_secret() {
         "bitpanda",
         "bitvavo",
         "bitcoinde",
+        "coinos",
     ] {
         let stored = backend(kind, "http://127.0.0.1:9");
-        // The secret as the backend stores it (Kraken's is base64).
-        // Bitpanda has none: it authenticates with the key alone.
+        // The secret as the backend stores it (Kraken's is base64; Coinos's
+        // is its read-only token). Bitpanda has none: it authenticates with
+        // the key alone.
         let secret = stored["auth_header"]
             .as_str()
+            .or_else(|| stored["token"].as_str().filter(|_| kind == "coinos"))
             .unwrap_or(loopback::KEY)
             .to_owned();
         let echoed = secret.clone();
@@ -350,9 +397,10 @@ fn checks_withhold_an_echoed_key_and_secret() {
         let shown = kassiber_pyjson::dumps(&error.envelope(None), &Default::default()).unwrap();
         assert!(!shown.contains(loopback::KEY), "{kind}: {shown}");
         assert!(!shown.contains(&secret), "{kind}: {shown}");
-        // Bitpanda, Bitvavo and Bitcoin.de keep only a known error code, so their free
-        // text (and the echo in it) is dropped rather than shown redacted.
-        if !matches!(kind, "bitpanda" | "bitvavo" | "bitcoinde") {
+        // Bitpanda, Bitvavo and Bitcoin.de keep only a known error code, and
+        // Coinos only the status, so their free text (and the echo in it) is
+        // dropped rather than shown redacted.
+        if !matches!(kind, "bitpanda" | "bitvavo" | "bitcoinde" | "coinos") {
             assert!(shown.contains("<redacted>"), "{kind}: {shown}");
         }
     }
@@ -556,5 +604,141 @@ fn file_wallets_of_an_exchange_kind_are_api_connections_only_once_attached() {
             .err()
             .unwrap();
         assert_eq!(error.code, code, "{wallet}");
+    }
+}
+
+/// The Coinos setup's discover reads the whole payment list once, as the
+/// sync maps it, and writes nothing; the main token, no consent or offline
+/// mode make no request (docs/reference/coinos.md#desktop-setup).
+#[test]
+fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
+    const REGTEST: &str =
+        include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
+    let fake = serve("coinos", |_, _, target| match target {
+        "/payments" => (200, REGTEST.into()),
+        _ => (404, "{}".into()),
+    });
+    let read = |backend: &Json, consent: bool, offline: bool| {
+        let conn = book();
+        let before = tables(&conn);
+        let result = desktop::history(
+            &conn,
+            backend,
+            "ui.connections.coinos.discover",
+            &gate(Arc::new(AtomicBool::new(offline))),
+            "test",
+            &mut |route| consent.then(|| Consent::explicit_trigger(route.request())),
+        );
+        assert_eq!(tables(&conn), before);
+        result
+    };
+    let (records, skipped) = read(&backend("coinos", &fake.url), true, false).unwrap();
+    assert_eq!(records.len(), 17);
+    assert_eq!(
+        skipped.map(|s| kassiber_pyjson::dumps(&s, &Default::default()).unwrap()),
+        Some(r#"{"unconfirmed_payments": 0}"#.to_owned())
+    );
+    let refs = crate::coinos_setup::api_refs(&records);
+    let networks: Vec<&str> = refs.iter().map(|r| r.network).collect();
+    assert_eq!(networks.iter().filter(|n| **n == "bitcoin").count(), 2);
+    assert_eq!(networks.iter().filter(|n| **n == "liquid").count(), 2);
+    let seen: Vec<String> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.target.clone())
+        .collect();
+    assert_eq!(seen, ["/payments"]);
+    fake.seen.lock().unwrap().clear();
+    let mut main = backend("coinos", &fake.url);
+    main["token"] = json!(loopback::jwt(
+        r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#
+    ));
+    assert!(read(&main, true, false)
+        .unwrap_err()
+        .message
+        .contains("can spend"));
+    assert!(desktop::coinos_read_only(main["token"].as_str().unwrap()).is_err());
+    assert!(desktop::coinos_read_only(&loopback::coinos_token()).is_ok());
+    let refused = read(&backend("coinos", &fake.url), false, false).unwrap_err();
+    assert_eq!(refused.code, "interaction_required");
+    let offline = read(&backend("coinos", &fake.url), true, true).unwrap_err();
+    assert_eq!(offline.code, "network_egress_disabled");
+    assert!(fake.seen.lock().unwrap().is_empty());
+}
+
+/// No exchange key or token leaves in the clear for another machine: plain
+/// `http://` to a LAN or internet host, or through a proxy on another machine,
+/// is refused by the sync and by the desktop check before any request. This
+/// computer and `.onion` through a local proxy stay open. Every call is
+/// without consent, so a broken guard fails on the code, never on the wire.
+#[test]
+fn keys_never_travel_over_plain_http_to_another_machine() {
+    let local_tor = "socks5h://127.0.0.1:9050";
+    let lan_tor = "socks5h://192.168.1.5:9050";
+    for exchange in contract::registry::EXCHANGES {
+        let kind = exchange.kind;
+        let refused = [
+            ("http://192.168.1.20:3000", None, "to another machine"),
+            ("http://Exchange.Example/api", None, "to another machine"),
+            ("http://[fd00::1]:8080", None, "to another machine"),
+            (
+                "http://192.168.1.20:3000",
+                Some(local_tor),
+                "to another machine",
+            ),
+            (
+                "http://exchangeabcdefghij.onion",
+                Some(lan_tor),
+                "through a proxy on another machine",
+            ),
+            (
+                "http://127.0.0.1:9",
+                Some(lan_tor),
+                "through a proxy on another machine",
+            ),
+            (
+                "http://exchangeabcdefghij.onion",
+                Some("192.168.1.5:9050"),
+                "through a proxy on another machine",
+            ),
+        ];
+        for (url, proxy, route) in refused {
+            let mut stored = backend(kind, url);
+            if let Some(proxy) = proxy {
+                stored["tor_proxy"] = json!(proxy);
+            }
+            let sync = run(&stored, kind, "Source", false, Arc::default());
+            for error in [
+                sync.result.unwrap_err(),
+                check(&stored, false, false).0.unwrap_err(),
+            ] {
+                assert_eq!(error.code, "plain_http_refused", "{kind} {url} {proxy:?}");
+                assert!(
+                    error.message.contains(route),
+                    "{kind} {url}: {}",
+                    error.message
+                );
+                // Diagnostics keep the message: it names no host.
+                assert!(!error.message.contains("192.168") && !error.message.contains(".example"));
+            }
+        }
+        // Allowed routes reach the consent step (and stop there).
+        for (url, proxy) in [
+            ("http://127.0.0.1:9", None),
+            ("http://[::ffff:127.0.0.1]:9", None),
+            ("http://localhost:9", None),
+            ("http://exchangeabcdefghij.onion", Some(local_tor)),
+            ("http://exchangeabcdefghij.onion", Some("127.0.0.1:9050")),
+            ("https://192.168.1.20:3000", Some(lan_tor)),
+        ] {
+            let mut stored = backend(kind, url);
+            if let Some(proxy) = proxy {
+                stored["tor_proxy"] = json!(proxy);
+            }
+            let error = check(&stored, false, false).0.unwrap_err();
+            assert_eq!(error.code, "interaction_required", "{kind} {url} {proxy:?}");
+        }
     }
 }

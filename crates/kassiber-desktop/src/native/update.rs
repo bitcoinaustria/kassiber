@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
-use rune::{Color, El, Tx, col, row, text};
+use rune::{El, Tx, col, row, text};
 use serde::Deserialize;
 
 use crate::app::App;
@@ -490,7 +490,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 Some(0.0),
             )
             .center()
-            .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+            .fill(crate::shell::dialog_wash(tk))
             .a11y_hidden()
             .child(card),
     );

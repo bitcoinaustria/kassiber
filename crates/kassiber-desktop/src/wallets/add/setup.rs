@@ -401,6 +401,7 @@ fn file_filters(id: &str) -> Vec<(String, Vec<&'static str>)> {
         |k: &str, e: Vec<&'static str>| vec![(t(&format!("connections:add.fileFilter.{k}")), e)];
     match (m.source_format, m.kind()) {
         (Some("phoenix_csv"), _) => f("phoenixCsv", vec!["csv"]),
+        (Some("coinosv3_csv"), _) => f("coinosv3Csv", vec!["csv"]),
         (Some("river_csv"), _) => f("riverCsv", vec!["csv"]),
         (Some("bullbitcoin_csv"), _) => f("bullbitcoinCsv", vec!["csv"]),
         (Some("bullbitcoin_wallet_csv"), _) => f("bullbitcoinWalletCsv", vec!["csv"]),
@@ -3553,6 +3554,21 @@ fn fields(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> 
                 label_field(app, tk),
                 footer,
             )]
+        }
+        SetupKind::Coinos => {
+            let footer = sync_after(app, tk, &t("connections:coinos.syncAfter"));
+            let browse = browse(
+                tk,
+                "coinos-browse",
+                t("connections:add.field.browse"),
+                tr(
+                    "connections:add.field.selectExportFileTitle",
+                    &[("title", "coinos v3")],
+                ),
+                file_filters("coinosv3"),
+                super::coinos::pick,
+            );
+            vec![super::coinos::panel(app, cx, tk, browse, footer)]
         }
         SetupKind::Bip329 => bip329_fields(app, tk),
         SetupKind::BackendSettings if src.id == "bitcoin-core" => core_fields(app, tk, layer),

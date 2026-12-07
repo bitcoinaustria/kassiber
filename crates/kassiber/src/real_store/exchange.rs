@@ -86,18 +86,18 @@ fn exchange(args: &Value) -> Result<String, AppError> {
         .map(|kind| kassiber_pytext::lower(&kind))
         .ok_or_else(|| {
             AppError::new("validation", "Choose an exchange")
-                .with_hint("One of kraken, coinbase, binance, bitpanda, bitvavo, bitstamp, bitfinex or bitcoinde.")
+                .with_hint("One of kraken, coinbase, binance, bitpanda, bitvavo, bitstamp, bitfinex, bitcoinde or coinos.")
         })?;
     if !exchange_api::KINDS.contains(&kind.as_str()) {
         return Err(
             AppError::new("validation", format!("Unsupported exchange '{kind}'"))
-                .with_hint("One of kraken, coinbase, binance, bitpanda, bitvavo, bitstamp, bitfinex or bitcoinde."),
+                .with_hint("One of kraken, coinbase, binance, bitpanda, bitvavo, bitstamp, bitfinex, bitcoinde or coinos."),
         );
     }
     Ok(kind)
 }
 
-/// A pasted key (and secret, which Bitpanda does not use).
+/// A pasted key (and secret, which Bitpanda and Coinos do not use).
 struct Credentials {
     key: String,
     secret: Option<String>,
@@ -109,15 +109,16 @@ fn credentials(kind: &str, args: &Value) -> Result<Credentials, AppError> {
             .with_hint("Create a read-only key in your exchange account first.")
     })?;
     let secret = text(args, "api_secret")?;
-    if kind != "bitpanda" && secret.is_none() {
+    if !desktop::key_only(kind) && secret.is_none() {
         return Err(AppError::new(
             "validation",
             "Paste the API secret that belongs to this key",
         )
         .with_hint("The exchange shows the secret once, when the key is created."));
     }
-    // Bitpanda signs nothing; a stray secret is neither sent nor stored.
-    let secret = secret.filter(|_| kind != "bitpanda");
+    // Bitpanda and Coinos sign nothing; a stray secret is neither sent nor
+    // stored.
+    let secret = secret.filter(|_| !desktop::key_only(kind));
     Ok(Credentials { key, secret })
 }
 
@@ -211,7 +212,7 @@ impl RealBook {
                 ("has_api_key", Value::Bool(has_key)),
                 (
                     "has_api_secret",
-                    if target.kind == "bitpanda" {
+                    if desktop::key_only(&target.kind) {
                         Value::Null
                     } else {
                         Value::Bool(has_secret)

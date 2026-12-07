@@ -577,7 +577,13 @@ pub fn panel(
             .role("list")
             .label(title.clone());
         for it in items {
-            ul = ul.child(form::list_item(tk, "•", code(tk, it)));
+            // A permission name stays verbatim; a locale key is explanatory prose.
+            let item = if it.starts_with("connections:") {
+                text(t(it)).font(tk.txs(400.0)).color(tk.fg)
+            } else {
+                code(tk, it)
+            };
+            ul = ul.child(form::list_item(tk, "•", item));
         }
         col()
             .min_w(0.0)

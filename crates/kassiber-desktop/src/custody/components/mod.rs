@@ -1342,11 +1342,7 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(body)
         .child(footer);
     // `kit::dialog`'s frame, without its padding: the header, body and footer carry their own.
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop("cc-dialog-scrim", wash)
             .on_press(close_form_guarded)
@@ -1402,7 +1398,7 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .h(height)
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .clip_rounded(tk.r(1.0))

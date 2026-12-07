@@ -1,18 +1,23 @@
 # Exchange API connections in the desktop
 
 The desktop connects Kraken, Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp,
-Bitfinex and Bitcoin.de through a read-only API key and syncs their history
-on request. Each setup and sync runs the
-[exchange API framework](rust-exchange-sync.md) the CLI's
+Bitfinex, Bitcoin.de and Coinos through a read-only API key (Coinos: its
+read-only token) and syncs their history on request. Each setup and sync runs
+the [exchange API framework](rust-exchange-sync.md) the CLI's
 `wallets sync-<kind>` commands use ([Bitpanda](bitpanda.md),
-[Bitvavo](bitvavo.md), [Bitstamp](bitstamp.md), [Bitfinex](bitfinex.md) and
-[Bitcoin.de](bitcoinde.md) have their own pages).
+[Bitvavo](bitvavo.md), [Bitstamp](bitstamp.md), [Bitfinex](bitfinex.md),
+[Bitcoin.de](bitcoinde.md) and [Coinos](coinos.md) have their own pages).
+Coinos is not picked here: its one setup ([desktop setup](coinos.md#desktop-setup))
+recognizes the token, a coinos v3 export and the Savings key, and creates the
+account wallet through `ui.connections.exchange.create` and syncs it through
+`ui.connections.exchange.sync`; a `coinos` wallet's page is the exchange card
+below, and the token check below is the one `ui.connections.coinos.test` runs.
 
 ## Flow
 
 1. **Pick the exchange.** The Add connection dialog lists Kraken, Coinbase,
    Bitpanda, Bitvavo, Bitstamp API, Bitfinex, Bitcoin.de and Binance API under
-   Exchanges (setup kind `exchange-api`). The Binance supplemental CSV,
+   Exchanges (setup kind `exchange-api`); Coinos is its own entry under Merchant. The Binance supplemental CSV,
    Bitvavo CSV, Bitstamp CSV, Bitfinex CSV and Bitcoin.de CSV imports stay
    separate cards.
 2. **Create a read-only key.** The setup shows where to create the key and
@@ -29,8 +34,9 @@ on request. Each setup and sync runs the
    | Bitstamp | Account balance, User transactions (leave orders, withdrawals, deposits and transfers off) | nothing more: no Bitstamp read reveals a key's other permissions, so the guide names each one to leave off |
    | Bitfinex | Account History, Wallets (get); every write permission off | `POST /v2/auth/r/permissions`: a key with any write flag is refused |
    | Bitcoin.de | showPermissions, showAccountLedger, showMyTrades | `GET /v4/permissions`: a key granted any method but the documented reads is refused |
+   | Coinos | the read-only token from the signed-in coinos.io/docs page (never the main token) | the token's payload, locally, before any request: the main token (id without `-ro`) is refused; then `GET /me` must be refused |
 
-3. **Paste the key** (and secret; Bitpanda has none). The fields are password
+3. **Paste the key** (and secret; Bitpanda and Coinos have none). The fields are password
    inputs; the values stay in the form until it saves or closes.
 4. **Test connection** (`ui.connections.exchange.test`). This is the first
    request to the exchange. It signs the fewest reads that prove the key reads
@@ -39,8 +45,9 @@ on request. Each setup and sync runs the
    write-scope check, currencies and a one-row operations page, Bitvavo's
    BTC balance and a one-row history page, Bitstamp's BTC balance and a
    one-row user transactions page, Bitfinex's permissions, one BTC ledger
-   entry and its wallets, and Bitcoin.de's permission check and one
-   statement page. It writes
+   entry and its wallets, Bitcoin.de's permission check and one
+   statement page, and Coinos's local token check, one payment and the
+   refused `/me`. It writes
    nothing. The dialog saves only credentials that passed the test as they
    are; changing the key or secret asks for a new test.
 5. **Create connection** (`ui.connections.exchange.create`). No request. It
@@ -70,8 +77,8 @@ on request. Each setup and sync runs the
    tickers and entry count; `create` stores the answer as `asset_scope` and,
    with the preview's token, runs the first sync of exactly that history.
    When the history changed after the check, no connection is left behind
-   and the dialog asks again. Bitfinex and Bitcoin.de read only BTC and are
-   not asked. A history without other crypto assets asks nothing. A preview
+   and the dialog asks again. Bitfinex, Bitcoin.de and Coinos read only BTC
+   and are not asked. A history without other crypto assets asks nothing. A preview
    error is explained like the exchange's other errors.
 6. **Sync now** (`ui.connections.exchange.sync`), either right after creation
    when the user ticks **Import history right after adding the connection**
@@ -116,6 +123,7 @@ code, then the daemon's own message and hint:
 | `protocol_error` | an answer Kassiber cannot read safely; nothing imported |
 | `validation` | an entry Kassiber cannot book safely, such as Bitpanda's unrecognised types, Bitvavo's stablecoin trades or Bitfinex's margin and unknown ledger entries; nothing imported, please report it |
 | `config_error` | the saved key is incomplete |
+| `plain_http_refused` | the URL is plain `http://` to another machine, or through a proxy on another machine; nothing was sent ([privacy and security](privacy-and-security.md)) |
 | `backend_timeout`, `network_error`, `app_error` | unreachable, slow, or an HTTP error |
 
 ### Other crypto assets
@@ -147,7 +155,7 @@ re-reads a file the user did not choose for that import.
 Every sync, CLI or desktop, stores its outcome on the wallet it ran for, also
 when no `--wallet` named it (`config_json.exchange_sync`: `status`, `at`, the
 counts, and for a failure only its error class: `auth`, `rate_limited`,
-`offline`, `network`, `protocol`, `validation`, `config`, or `other`). Provider
+`offline`, `network`, `protocol`, `validation`, `config`, `plain_http`, or `other`). Provider
 text (messages, hints, response bodies) is never stored: the status read
 reports a stored failure as the class's error code and Kassiber's own
 explanation. Older records that held text are rewritten to their class when
@@ -172,7 +180,7 @@ rest operator), and refuse unknown arguments before any work.
 | --- | --- | --- | --- |
 | `ui.connections.exchange.status` | `wallet?` | none | `connections`: per exchange wallet of the active profile, `wallet_id`, `wallet`, `exchange`, `provider`, `backend`, `backend_configured`, `has_api_key`, `has_api_secret` (null for Bitpanda), `asset_scope` (only once the wallet stores one; absent means `bitcoin`) and `last_sync` (the stored `status`, `at`, `imported`, `updated`, `fetched`, `skipped`, or a failure's class as its error code and Kassiber's explanation; for a sync this open book ran also `provider_balance`, `assets`, `swap_pairs`, `corrections_ignored` and `changed_rows`) |
 | `ui.connections.exchange.test` | `backend`, or `exchange`, `api_key`, `api_secret`, `url?` | the check above, once | `exchange`, `ok`, `read_only` (true when the exchange confirmed it, null when it does not say) |
-| `ui.connections.exchange.preview` | `exchange`, `api_key`, `api_secret` (not for Bitpanda), `url?` | the sync's history reads, once (none for Bitfinex and Bitcoin.de) | `exchange`, `other_assets` (rows per crypto ticker other than Bitcoin), `excluded`, `unread`, `bitcoin_only` (false, with `bitcoin_only_error`, when the history trades BTC against another coin), `crypto_error` (when only the crypto scope's mapping refuses an event: the preview is then the Bitcoin scope's read and offers no choice), `choice`, `preview_token` (binds the book, the exchange and the history's Bitcoin rows and other assets) |
+| `ui.connections.exchange.preview` | `exchange`, `api_key`, `api_secret` (not for Bitpanda or Coinos), `url?` | the sync's history reads, once (none for Bitfinex, Bitcoin.de and Coinos) | `exchange`, `other_assets` (rows per crypto ticker other than Bitcoin), `excluded`, `unread`, `bitcoin_only` (false, with `bitcoin_only_error`, when the history trades BTC against another coin), `crypto_error` (when only the crypto scope's mapping refuses an event: the preview is then the Bitcoin scope's read and offers no choice), `choice`, `preview_token` (binds the book, the exchange and the history's Bitcoin rows and other assets) |
 | `ui.connections.exchange.create` | `exchange`, `api_key`, `api_secret` (not for Bitpanda), `label?` or `wallet?` (attach the backend to that existing wallet of the same exchange, such as a CSV-imported one, instead of creating a wallet), `asset_scope?` (a new wallet's scope; refused with `wallet`), `preview_token?` (then the create also runs the first sync; a wallet that keeps other assets syncs exactly the previewed history, its Bitcoin rows and other assets, and a changed history refuses with `import_preview_stale` and leaves no connection behind; a Bitcoin-only answer binds no history, because the preview is the crypto scope's read; an exchange that reads only Bitcoin hands out no token), `url?` | none, or with `preview_token` the sync's reads | `exchange`, `wallet` (`id`, `label`, `kind`), `backend` (the redacted backend row), and with `preview_token` `sync` (the sync's data) or `sync_error` (its error; the connection stays) |
 | `ui.connections.exchange.sync` | `wallet`, `changed_rows?` (`skip` or `import`, the answer to an `import_changed_rows` refusal; see [re-importing a newer export](imports.md#re-importing-a-newer-export)) | the CLI sync's reads | the CLI's `wallets.sync-<kind>` data |
 

@@ -716,6 +716,28 @@ fn partition_refuses_a_book_that_holds_bisq_trades() {
     let refused = partition::plan(conn, "profile-1", &args).unwrap_err();
     assert!(refused.message.contains("holds Bisq trades"));
 }
+#[test]
+fn partition_refuses_a_book_that_holds_merchant_invoices() {
+    let f = seed(5);
+    let conn = f.book.connection();
+    let args = dict([
+        ("environment", s("main")),
+        ("wallet_ids", Value::List(vec![s("wallet-a")])),
+    ]);
+    kassiber_store::optional::ensure(conn, kassiber_store::optional::MERCHANT_EVIDENCE).unwrap();
+    partition::plan(conn, "profile-1", &args).unwrap();
+    conn.execute(
+        "INSERT INTO merchant_evidence_records(id,workspace_id,profile_id,wallet_id,source,record_type,external_id,status,occurred_at,tip_msat,received_msat,pending_msat,created_at,updated_at) VALUES('m-1','ws-1','profile-1','wallet-a','coinos','invoice','inv-1','open','2026-01-01T00:00:00Z',0,0,0,'2026','2026')",
+        [],
+    )
+    .unwrap();
+    let refused = partition::plan(conn, "profile-1", &args).unwrap_err();
+    assert!(
+        refused.message.contains("holds merchant invoices"),
+        "{}",
+        refused.message
+    );
+}
 fn table_sql(f: &Fixture) -> String {
     f.book
         .connection()
