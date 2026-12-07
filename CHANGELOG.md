@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.0-alpha.3
+
+The fourth 1.0 pre-release. Expect breaking changes and verify accounting and
+tax output.
+
+### Added
+
+- Add Coinos: a read-only sync of a coinos.io account with its API token, coinos v3 history imports, links to your own Lightning wallets by payment hash, and its invoices kept as merchant evidence, all set up from one Coinos entry in the desktop ([#968](https://github.com/bitcoinaustria/kassiber/pull/968), [#969](https://github.com/bitcoinaustria/kassiber/pull/969), [#978](https://github.com/bitcoinaustria/kassiber/pull/978), [#979](https://github.com/bitcoinaustria/kassiber/pull/979), [#980](https://github.com/bitcoinaustria/kassiber/pull/980)).
+- Check for signed releases on GitHub and verify a download against the release key built into the app, with a guided update dialog. Setup offers update checks switched on and contacts nothing until you finish it; Check for Updates works with automatic checks off ([#995](https://github.com/bitcoinaustria/kassiber/pull/995), [#996](https://github.com/bitcoinaustria/kassiber/pull/996), [#997](https://github.com/bitcoinaustria/kassiber/pull/997)).
+- Make Touch ID a per-book choice offered once, with its errors in your language ([#989](https://github.com/bitcoinaustria/kassiber/pull/989), [#993](https://github.com/bitcoinaustria/kassiber/pull/993), [#994](https://github.com/bitcoinaustria/kassiber/pull/994)).
+- Link, unlink and remove BTCPay stores from the Wallets list, say which wallet a store's Lightning settles in, and rename or archive a wallet from its row menu ([#1000](https://github.com/bitcoinaustria/kassiber/pull/1000), [#1002](https://github.com/bitcoinaustria/kassiber/pull/1002)).
+- Rework the Exit tax page and add a what-if BTC price ([#992](https://github.com/bitcoinaustria/kassiber/pull/992)).
+- Gather a wallet page's coverage, sync, balance check and review notices in one Status card, and archive a wallet from it ([#999](https://github.com/bitcoinaustria/kassiber/pull/999), [#1003](https://github.com/bitcoinaustria/kassiber/pull/1003)).
+- Make the transaction detail panel less tall: a compact graph area and transfer card, a calmer header, one-line quarantine and exclusion banners with Include again, and only filled-in detail fields ([#1004](https://github.com/bitcoinaustria/kassiber/pull/1004), [#1005](https://github.com/bitcoinaustria/kassiber/pull/1005), [#1006](https://github.com/bitcoinaustria/kassiber/pull/1006)).
+- Load long lists, including a wallet's transactions, as they scroll instead of behind Show more buttons ([`86dda583`](https://github.com/bitcoinaustria/kassiber/commit/86dda58312494dce07ae3ad7560dec77eda31e5b), [`b1bf1c50`](https://github.com/bitcoinaustria/kassiber/commit/b1bf1c50ded5713499a366acb515663fe9ef6cb5)).
+
+### Fixed
+
+- Enroll and unlock with Touch ID on macOS again, following the saved credential instead of leftover markers ([#985](https://github.com/bitcoinaustria/kassiber/pull/985)).
+- Recognise the signed release at runtime, so new AI provider keys go to the Keychain by default, and keep re-entered keys in place ([#991](https://github.com/bitcoinaustria/kassiber/pull/991)).
+- Prefill an outgoing row's manual price with its magnitude, so saving it no longer fails with a negative-value error ([#1005](https://github.com/bitcoinaustria/kassiber/pull/1005)).
+- Refuse to send exchange keys over plain `http://` to another machine ([#990](https://github.com/bitcoinaustria/kassiber/pull/990)).
+- Show BTCPay transactions as Ark, Lightning or On-chain instead of always On-chain ([#1001](https://github.com/bitcoinaustria/kassiber/pull/1001)).
+- Show and change the offline-mode preference in the connections switch when `KASSIBER_NO_EGRESS` blocks connections ([#988](https://github.com/bitcoinaustria/kassiber/pull/988)).
+- End a refresh failure's sentence before the journal note ([#987](https://github.com/bitcoinaustria/kassiber/pull/987)).
+- Give every dialog and sheet one backdrop, blur and placement, centred and below the macOS title bar ([`55d72648`](https://github.com/bitcoinaustria/kassiber/commit/55d72648040f41dec9bef227efc06f0a3eaa4bf2), [`f09f89de`](https://github.com/bitcoinaustria/kassiber/commit/f09f89de72f027440d528537823d8c3f4e0929a9), [`321741ee`](https://github.com/bitcoinaustria/kassiber/commit/321741eed76b294bc2558a89bb1a11a43fc68dc1)).
+
 ## 1.0.0-alpha.2
 
 The third 1.0 pre-release. Expect breaking changes and verify accounting and
