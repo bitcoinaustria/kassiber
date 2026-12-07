@@ -90,7 +90,7 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.import-binance-supplemental wallets.import-binance-history
     wallets.import-bitcoinde wallets.sync-kraken
     wallets.sync-coinbase wallets.sync-binance wallets.sync-bitpanda wallets.sync-bitvavo
-    wallets.sync-bitstamp wallets.sync-bitfinex wallets.sync-bitcoinde
+    wallets.sync-bitstamp wallets.sync-bitfinex wallets.sync-bitcoinde wallets.sync-coinos
     wallets.import-ledger
     wallets.ledger-template wallets.import-document wallets.import-samourai
     wallets.sync-btcpay wallets.attach-btcpay wallets.attach-bullbitcoin-wallet

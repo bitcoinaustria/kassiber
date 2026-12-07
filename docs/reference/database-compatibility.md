@@ -384,7 +384,7 @@ until the user excludes it.
 
 The [exchange links](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
 changed again on 2026-12-01: both rules share one platform registry (a
-platform row naming a valid txid of any of the 14 platform kinds links
+platform row naming a valid txid of any of the then 14 platform kinds links
 exactly, where earlier builds held one outside the six-kind txid list),
 exact links are gated by movement kind and typed rail, a counterpart
 contradicting the address a row names is refused (a payout a foreign output
@@ -579,6 +579,20 @@ get no audit row. Older Rust builds refuse a book with the audit row
 rebuild it with the old figures, like every correction since its release.
 The calculation semantics version is not bumped, for the reason given for
 `binance-onchain-scope-v1` above.
+
+## Coinos platform kind
+
+On 2026-12-05 `coinos` joined custody's platform registry and the SQL list
+of the exchange invalidations above (15 kinds). No invalidation and no
+semantics bump: earlier builds refused the wallet kind and the platform
+binding `coinos`, so no stored book holds a row the wider registry decides
+differently, and a Coinos sync marks the journals stale like any import.
+An older build that reopens a book holding a `coinos` wallet reads it as an
+ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
+current binary for such books. If an older build has processed one, run
+`journals process` with the current binary afterwards: both builds share
+semantics version 10, so the current binary does not mark those journals
+stale on its own.
 
 ## BTCPay Bark on-chain settlements
 

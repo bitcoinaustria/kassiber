@@ -477,6 +477,12 @@ mod loopback {
                     && header("bfx-signature")
                         == bitfinex::signature(SECRET, &target[1..], nonce, body)
             }
+            // Coinos: the read-only token as a bearer token, reads only.
+            "coinos" => {
+                method == "GET"
+                    && body.is_empty()
+                    && header("Authorization") == format!("Bearer {}", coinos_token())
+            }
             // Bitcoin.de signs `GET#URL#KEY#NONCE#MD5("")` with the full URL.
             "bitcoinde" => {
                 let nonce = header("X-API-NONCE");
@@ -566,7 +572,30 @@ mod loopback {
         }
     }
 
+    /// A JWT with `payload` (unsigned: Kassiber reads the payload only, the
+    /// server checks the signature).
+    pub fn jwt(payload: &str) -> String {
+        let part = |text: &str| {
+            kassiber_chain::encode_base64(text.as_bytes())
+                .trim_end_matches('=')
+                .replace('+', "-")
+                .replace('/', "_")
+        };
+        let header = part(r#"{"alg":"HS256","typ":"JWT"}"#);
+        format!(
+            "{header}.{}.c3ludGhldGljLWNvaW5vcy1zaWduYXR1cmU",
+            part(payload)
+        )
+    }
+    /// The read-only token of the loopback Coinos account.
+    pub fn coinos_token() -> String {
+        jwt(r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c-ro","iat":1733400000}"#)
+    }
+
     pub fn backend(kind: &str, url: &str) -> Json {
+        if kind == "coinos" {
+            return json!({"name": "fixture", "kind": kind, "url": url, "token": coinos_token(), "timeout": 5});
+        }
         if kind == "bitpanda" {
             return json!({"name": "fixture", "kind": kind, "url": url, "token": KEY, "timeout": 5});
         }
@@ -658,6 +687,7 @@ mod bitfinex_api;
 mod bitcoinde_api;
 mod bitpanda_api;
 mod coinbase_api;
+mod coinos_api;
 #[rustfmt::skip]
 mod bitstamp_api;
 #[rustfmt::skip]

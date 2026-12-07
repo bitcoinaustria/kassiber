@@ -300,6 +300,7 @@ pub fn kind_category_label(kind: &str) -> &'static str {
         "btcpay" => "BTCPay",
         "kraken" | "bitstamp" | "coinbase" | "bitpanda" | "bitvavo" | "bitfinex" | "bitcoinde"
         | "river" | "bullbitcoin" | "coinfinity" => "Exchange",
+        "coinos" => "Custodial platform",
         "strike" => "Custodial platform",
         "csv" => "CSV",
         "bip329" => "BIP329",
@@ -327,6 +328,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "bitvavo" => "Bitvavo",
         "bitfinex" => "Bitfinex",
         "bitcoinde" => "Bitcoin.de",
+        "coinos" => "Coinos",
         "river" => "River",
         "bullbitcoin" => "Bull Bitcoin",
         "coinfinity" => "Coinfinity",

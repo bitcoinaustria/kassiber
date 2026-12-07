@@ -141,6 +141,7 @@ fn wallet(book: &Value, label: &str) -> String {
 fn platform(book: &mut Value, shape: &str, amount_msat: i64) {
     // `<kind>-legacy` stores a row as earlier builds stored it.
     let kind = shape.strip_suffix("-legacy").unwrap_or(shape);
+    let kind = kind.strip_suffix("-liquid").unwrap_or(kind);
     for w in book["wallets"].as_array_mut().unwrap() {
         if w["id"] == PLATFORM_WALLET {
             w["kind"] = json!(kind);
@@ -168,6 +169,26 @@ fn platform(book: &mut Value, shape: &str, amount_msat: i64) {
             r["external_id"] = json!("bitcoinde:20240201T100000Z:1:0");
             r["external_id_kind"] = Value::Null;
             r["raw_json"] = json!(json!({"txid": TXID, "ledger": {"type": "payout"}}).to_string());
+        }
+        // `exchange_api/coinos.rs`: the payment id is the identity, the
+        // txid of an on-chain payment travels in raw_json.
+        "coinos" => {
+            r["external_id"] = json!("coinos:00000000-0000-4000-8000-000000000004");
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"id": "00000000-0000-4000-8000-000000000004",
+                "type": "bitcoin", "amount": -600_000, "fee": 6000, "ourfee": 4000,
+                "confirmed": true, "txid": TXID})
+            .to_string());
+        }
+        // A Coinos Liquid payment: its Liquid txid is kept apart and the row
+        // is marked with the Liquid rail.
+        "coinos-liquid" => {
+            r["external_id"] = json!("coinos:00000000-0000-4000-8000-000000000006");
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"id": "00000000-0000-4000-8000-000000000006",
+                "type": "liquid", "amount": -600_000, "fee": 10_000, "ourfee": 0,
+                "confirmed": true, "liquid_txid": TXID, "normalized_network": "liquid"})
+            .to_string());
         }
         // `exchange_api/kraken.rs`: the ledger row is the identity; the
         // txid its funding status confirmed travels in raw_json.
@@ -401,6 +422,36 @@ fn bitcoinde_withdrawal_naming_its_txid_moves_exactly() {
         )]
     );
     assert_eq!(outcome.holds, vec![]);
+}
+
+#[test]
+fn coinos_withdrawal_naming_its_txid_moves_exactly() {
+    let mut book = base();
+    platform(&mut book, "coinos", 600_000_000);
+    single_receipt(&mut book);
+    let outcome = run(book);
+    assert_eq!(
+        outcome.moves,
+        vec![(
+            PLATFORM.into(),
+            "receipt-Cold".into(),
+            600_000_000,
+            10_000_000
+        )]
+    );
+    assert_eq!(outcome.holds, vec![]);
+}
+
+/// A Coinos Liquid payment never takes the Bitcoin transaction its Liquid
+/// txid happens to equal.
+#[test]
+fn a_coinos_liquid_payment_never_moves_to_a_bitcoin_receipt() {
+    let mut book = base();
+    platform(&mut book, "coinos-liquid", 600_000_000);
+    single_receipt(&mut book);
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.recorded, vec![]);
 }
 
 #[test]

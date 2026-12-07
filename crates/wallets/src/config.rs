@@ -34,6 +34,7 @@ pub const KINDS: &[&str] = &[
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
     "wasabi",
     "samourai",
     "untracked",

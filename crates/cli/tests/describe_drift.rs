@@ -28,6 +28,7 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
     ("import-bitfinex", "import-bitstamp"),
     ("sync-bitcoinde", "sync-bitfinex"),
     ("import-bitcoinde", "import-bitfinex"),
+    ("sync-coinos", "sync-bitcoinde"),
 ];
 /// Rust-only leaves with a grammar of their own and the Python leaf they
 /// follow: Python has nothing to compare, so they describe themselves.

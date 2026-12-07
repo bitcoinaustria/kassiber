@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 const DESCRIPTOR_KINDS: [&str; 4] = ["descriptor", "xpub", "silent-payment", "samourai"];
 const LIGHTNING_NODE_KINDS: [&str; 2] = ["coreln", "lnd"];
-const EXCHANGE_API_KINDS: [&str; 8] = [
+const EXCHANGE_API_KINDS: [&str; 9] = [
     "kraken",
     "coinbase",
     "binance",
@@ -21,8 +21,9 @@ const EXCHANGE_API_KINDS: [&str; 8] = [
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
 ];
-const CUSTODIAL_EXPORT_KINDS: [&str; 15] = [
+const CUSTODIAL_EXPORT_KINDS: [&str; 16] = [
     "river",
     "bullbitcoin",
     "coinfinity",
@@ -38,6 +39,7 @@ const CUSTODIAL_EXPORT_KINDS: [&str; 15] = [
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
 ];
 /// Classes Kassiber scans itself, so a missing sync time means nothing was
 /// observed yet.
@@ -431,6 +433,9 @@ mod tests {
                 r#"{"source_format":"bitcoinde_csv"}"#,
                 "exchange-export",
             ),
+            // Rust only (docs/reference/coinos.md): an exchange API wallet.
+            ("coinos", r#"{"backend":"c"}"#, "provider-api"),
+            ("coinos", "{}", "exchange-export"),
             ("custom", r#"{"source_format":"generic_ledger"}"#, "manual"),
             ("custom", r#"{"source_format":" "}"#, "manual"),
             ("custom", r#"{"source_format":"bisq"}"#, "file-import"),

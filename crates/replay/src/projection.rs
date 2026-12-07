@@ -252,6 +252,7 @@ pub const WALLET_KINDS: &[&str] = &[
     "bitfinex",
     "bitstamp",
     "bitvavo",
+    "coinos",
 ];
 const EXTERNAL_ID_KINDS: &[&str] = &[
     "txid",
@@ -1468,7 +1469,7 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/interpretation/exchange_lightning.rs"),
     ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync"],
         "custody/src/interpretation/exchange_lightning.rs"),
-    ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "kraken", "pocketbitcoin", "river", "strike"],
+    ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "coinos", "kraken", "pocketbitcoin", "river", "strike"],
         "custody/src/interpretation/platforms.rs"),
     ("transactions", &["kind"], &["lnd_invoice", "lnd_pay", "cln_invoice", "cln_pay", "ln_invoice", "ln_pay"],
         "custody/src/interpretation/recorded.rs"),

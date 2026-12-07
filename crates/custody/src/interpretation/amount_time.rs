@@ -160,6 +160,9 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         "river" => platforms::river_columns(&raw, "method")
             .into_iter()
             .any(|method| lower(method).contains("lightning")),
+        // Only Coinos' `bitcoin` rows are on chain; a bound wallet's row
+        // must say so too.
+        "coinos" => lower(&raw.field("type")) != "bitcoin",
         "bitstamp" => {
             platforms::BITSTAMP_INTERNAL_TYPES.contains(&lower(&raw.field("type")).as_str())
         }

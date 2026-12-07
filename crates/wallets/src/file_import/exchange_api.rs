@@ -24,6 +24,7 @@ pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
 pub(super) use coinbase::settled_since as coinbase_settled_since;
+mod coinos;
 mod contract;
 pub mod desktop;
 mod kraken;
@@ -42,9 +43,9 @@ const MAX_ROWS: usize = 1_000_000;
 /// Python has no overall budget; each read still has the backend timeout.
 const BUDGET: Duration = Duration::from_secs(3600);
 
-/// Bitpanda, Bitvavo, Bitstamp, Bitfinex and Bitcoin.de are Rust only; Python
-/// knows the first three.
-pub const KINDS: [&str; 8] = [
+/// Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Coinos are Rust
+/// only; Python knows the first three.
+pub const KINDS: [&str; 9] = [
     "kraken",
     "coinbase",
     "binance",
@@ -53,6 +54,7 @@ pub const KINDS: [&str; 8] = [
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
 ];
 
 /// The resolved backend as Python's `runtime_config["backends"][name]`.

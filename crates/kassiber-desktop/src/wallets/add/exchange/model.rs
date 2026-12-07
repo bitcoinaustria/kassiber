@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 /// `EXCHANGE_KINDS`.
-pub const KINDS: [&str; 8] = [
+pub const KINDS: [&str; 9] = [
     "kraken",
     "coinbase",
     "binance",
@@ -13,6 +13,7 @@ pub const KINDS: [&str; 8] = [
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
 ];
 
 pub fn is_kind(kind: &str) -> bool {
@@ -27,9 +28,10 @@ pub fn api_kind(kind: &str, backend_name: Option<&str>) -> Option<String> {
     (is_kind(&kind) && backend_name.is_some_and(|b| !b.trim().is_empty())).then_some(kind)
 }
 
-/// Bitpanda authenticates with the key alone; the others sign with a secret.
+/// Bitpanda authenticates with the key alone and Coinos with its read-only token; the others
+/// sign with a secret.
 pub fn needs_secret(kind: &str) -> bool {
-    kind != "bitpanda"
+    !matches!(kind, "bitpanda" | "coinos")
 }
 
 pub fn provider_name(kind: &str) -> &'static str {
@@ -42,6 +44,7 @@ pub fn provider_name(kind: &str) -> &'static str {
         "bitstamp" => "Bitstamp",
         "bitfinex" => "Bitfinex",
         "bitcoinde" => "Bitcoin.de",
+        "coinos" => "Coinos",
         _ => "Exchange",
     }
 }
@@ -49,6 +52,8 @@ pub fn provider_name(kind: &str) -> &'static str {
 /// `ExchangeKeyGuide`.
 pub struct KeyGuide {
     pub key_page_url: &'static str,
+    /// Provider permission names, shown verbatim; an entry starting with
+    /// `connections:` is a locale key for an explanatory label instead.
     pub grant: &'static [&'static str],
     pub deny: &'static [&'static str],
 }
@@ -123,6 +128,13 @@ pub fn key_guide(kind: &str) -> KeyGuide {
                 "createWithdrawal",
                 "requestDepositAddress",
             ],
+        },
+        // Coinos has no key scopes: its read-only token reads payments only, and Kassiber
+        // refuses the main token, which can spend.
+        "coinos" => KeyGuide {
+            key_page_url: "https://coinos.io/docs",
+            grant: &["connections:exchange.guide.coinos_grant"],
+            deny: &["connections:exchange.guide.coinos_deny"],
         },
         _ => KeyGuide {
             key_page_url: "https://pro.kraken.com/app/settings/api",
@@ -310,6 +322,30 @@ mod tests {
         );
         assert!(!is_kind("bitcoin.de") && !is_kind("river") && !is_kind(""));
         assert!(needs_secret("kraken") && needs_secret("bitvavo") && !needs_secret("bitpanda"));
+        assert!(is_kind("coinos") && !needs_secret("coinos"));
+        assert_eq!(provider_name("coinos"), "Coinos");
+        assert_eq!(key_guide("coinos").key_page_url, "https://coinos.io/docs");
+        // Coinos's labels are prose, so they resolve through both locale bundles.
+        for item in key_guide("coinos")
+            .grant
+            .iter()
+            .chain(key_guide("coinos").deny)
+        {
+            let key = item.strip_prefix("connections:").expect("a locale key");
+            for lang in ["en", "de"] {
+                let path = format!(
+                    "{}/../../assets/i18n/locales/{lang}/connections.json",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                let bundle: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+                let pointer = format!("/{}", key.replace('.', "/"));
+                assert!(
+                    bundle.pointer(&pointer).and_then(|v| v.as_str()).is_some(),
+                    "{lang}: {key}"
+                );
+            }
+        }
         assert_eq!(provider_name("binance"), "Binance");
         assert_eq!(provider_name("bitcoinde"), "Bitcoin.de");
     }

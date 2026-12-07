@@ -187,6 +187,10 @@ fn a_bound_wallet_s_rows_keep_the_platform_s_safeguards() {
         ("river", "Destination", ADDRESS_B, false),
         ("river", "Destination", ADDRESS_A, true),
         ("binance", "transferType", "1", false),
+        // Only a Coinos row whose type says it went on chain may link.
+        ("coinos", "type", "lightning", false),
+        ("coinos", "note", "no type", false),
+        ("coinos", "type", "bitcoin", true),
     ] {
         let conn = book("custom", bound(platform), None);
         raw(&conn, key, value);
