@@ -5,20 +5,44 @@ use rune::{Color, El, col, row, text};
 use serde_json::Value;
 
 use super::draft::{self, Direction, f, opt_s, s};
-use super::header::Cause;
 use super::widgets::{callout, field_label, hint, select_menu, select_trigger, toggle_select};
-use super::{Open, Select, Tab};
+use super::{Open, Select};
 use crate::app::App;
 use crate::format;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::ic;
 use crate::ui::popup::TriggerExt;
 
 const UNCLASSIFIED: &str = "__unclassified__";
 
 /// The "Plain English" sentence (TransactionDetailSheet.tsx:866-898).
-pub fn narrative(o: &Open, r: &Value) -> String {
+/// Whether the open book is Austrian (`taxCountry` "at"), whose engine reads the §27b markers.
+/// A book whose country isn't known yet counts as Austrian, the default the markers come from.
+pub fn austrian(app: &App) -> bool {
+    let Some(p) = app.read("ui.profiles.snapshot") else {
+        return true;
+    };
+    let active = p["activeProfileId"].as_str().unwrap_or("");
+    p["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["profiles"].as_array())
+        .flatten()
+        .find(|x| x["id"].as_str() == Some(active))
+        .and_then(|x| x["taxCountry"].as_str())
+        .is_none_or(|c| c.eq_ignore_ascii_case("at"))
+}
+
+/// Whether the row carries an Austrian category override (stored, or picked in this panel).
+fn at_overridden(o: &Open, r: &Value) -> bool {
+    let stored = |k: &str| r[k].as_str().is_some_and(|x| !x.trim().is_empty());
+    stored("atCategory") || stored("atRegime") || o.dirty().at
+}
+
+pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
     let counterparty = opt_s(r, "counter").filter(|c| !c.trim().is_empty());
     let fiat = match f(r, "eur").filter(|x| *x != 0.0) {
         Some(v) => tr(
@@ -29,6 +53,14 @@ pub fn narrative(o: &Open, r: &Value) -> String {
     };
     let treatment = if o.draft.excluded {
         t("transactions:tax.narrative.excludedTreatment")
+    } else if !austrian(app) || !at_overridden(o, r) {
+        // Other countries have no §27b category; an Austrian row without an override gets its
+        // category from the engine (from the lots it uses), so only whether it counts is said.
+        t(if o.draft.taxable {
+            "transactions:tax.narrative.taxableTreatment"
+        } else {
+            "transactions:tax.narrative.notTaxableTreatment"
+        })
     } else {
         tr(
             "transactions:tax.narrative.currentTreatment",
@@ -178,51 +210,19 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
             .radius(tk.r(0.375))
             .border(1.0, tk.border)
     };
+    // The sentence alone: what happened and how it counts.
     body = body.child(
-        box_()
-            .fill(tk.muted.alpha(0.5))
-            .child(
-                row()
-                    .mb(tk.r(0.25))
-                    .gap(tk.r(0.375))
-                    .center_y()
-                    .child(
-                        text(t("transactions:tax.plainEnglish").to_uppercase())
-                            .font(tk.txs(600.0))
-                            .color(tk.muted_fg),
-                    )
-                    .child(hint(
-                        tk,
-                        &t("transactions:tax.plainEnglish"),
-                        t("transactions:tax.plainEnglishHint"),
-                    )),
+        box_().fill(tk.muted.alpha(0.5)).child(
+            super::widgets::sens(
+                tk,
+                narrative(app, o, r),
+                tk.tsm(400.0).lh(tk.r(0.875) * 1.625),
+                tk.fg,
+                hide,
             )
-            .child(
-                super::widgets::sens(
-                    tk,
-                    narrative(o, r),
-                    tk.tsm(400.0).lh(tk.r(0.875) * 1.625),
-                    tk.fg,
-                    hide,
-                )
-                .wrap(),
-            ),
+            .wrap(),
+        ),
     );
-    let q = super::header::quarantine(app, o, r);
-    if q.as_ref()
-        .is_some_and(|q| q.cause == Cause::Basis && q.target != Tab::Tax)
-    {
-        body = body.child(callout(
-            tk,
-            &tk.warn,
-            &I::TRIANGLE_ALERT,
-            &t("transactions:tax.basisBlockerTitle"),
-            Some(tr(
-                "transactions:tax.basisBlockerBody",
-                &[("asset", opt_s(r, "asset").as_deref().unwrap_or("asset"))],
-            )),
-        ));
-    }
     match draft::direction(r) {
         Direction::Transfer => {}
         Direction::Receive => body = body.child(acquisition(app, tk, o, r, layer)),
@@ -332,14 +332,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
             .gap(tk.r(0.375))
             .center_y()
             .child(small_label(&excluded_label))
-            .children(dirt.excluded.then(|| super::widgets::dirty_dot(tk)))
-            .child(
-                row()
-                    .center_y()
-                    .child(text("(").font(tk.txs(400.0)).color(tk.muted_fg))
-                    .child(super::widgets::kbd(tk, "e"))
-                    .child(text(")").font(tk.txs(400.0)).color(tk.muted_fg)),
-            ),
+            .children(dirt.excluded.then(|| super::widgets::dirty_dot(tk))),
         crate::ui::switch(tk, "txd-excluded", o.draft.excluded, &excluded_label).on_press(
             |a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
@@ -377,6 +370,44 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         .center_y()
         .child(taxable)
         .child(excluded);
+    // The §27b category is the Austrian engine's marker; other countries' books don't read it.
+    if !austrian(app) {
+        body = body.child(box_().fill(tk.background).child(toggles));
+        return body.child(effect_table(app, tk, o, r));
+    }
+    // The engine works the category out itself; the select is an override, shown once there
+    // is one (or asked for).
+    if !(at_overridden(o, r) || o.at_override) {
+        let more = super::widgets::button(
+            tk,
+            "txd-at-override",
+            super::widgets::Variant::Ghost,
+            super::widgets::Size::Xs,
+            Some(&I::PENCIL),
+            &t("transactions:tax.overrideCategory"),
+            true,
+        )
+        .help(t("transactions:tax.austrianCategoryHint"))
+        .on_press(|a: &mut App| {
+            if let Some(o) = a.detail.open.as_mut() {
+                o.at_override = true;
+                o.select = Some(Select::Category);
+            }
+        });
+        body = body.child(
+            box_().fill(tk.background).child(
+                row()
+                    .w_full()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .flex_wrap()
+                    .child(toggles)
+                    .child(rune::el().grow(1.0))
+                    .child(more),
+            ),
+        );
+        return body.child(effect_table(app, tk, o, r));
+    }
     // `grid gap-3 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-end`: side by side once the tab
     // panel is 42 rem wide (a wide docked panel).
     let wide = super::view::tab_width() >= tk.r(42.0);
@@ -503,6 +534,32 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         .iter()
         .filter(|e| e.get("explanationReference").is_some_and(|x| !x.is_null()))
         .collect();
+    // Nothing computed yet: one line, not three rows of "Run journals to calculate".
+    if !matches!(
+        eff.state,
+        "transfer" | "disposal" | "income" | "acquisition"
+    ) && !manual
+        && refs.is_empty()
+    {
+        return row()
+            .key("txd-tax-effect")
+            .w_full()
+            .gap(tk.r(0.5))
+            .px(tk.r(0.75))
+            .py(tk.r(0.5))
+            .center_y()
+            .radius(tk.r(0.375))
+            .border(1.0, tk.border)
+            .child(ic(&I::SCALE, tk.r(0.875), tk.muted_fg))
+            .child(
+                text(t("transactions:tax.effectPending"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .shrink()
+                    .min_w(0.0),
+            );
+    }
     let gain_last = !manual && refs.is_empty();
     // `overflow-hidden rounded-md border`; the header `border-b bg-muted px-3 py-1.5 text-2xs
     // font-semibold uppercase tracking-wide text-muted-foreground`.
@@ -647,14 +704,12 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         .radius(tk.r(0.375))
         .border(1.0, tk.border)
         .fill(tk.background)
-        .child(field_label(tk, &t("transactions:tax.kind"), None, false))
-        .child(
-            text(t("transactions:tax.acquisition.help"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .w_full(),
-        );
+        .child(field_label(
+            tk,
+            &t("transactions:tax.kind"),
+            Some(t("transactions:tax.acquisition.help")),
+            false,
+        ));
     let mut trigger = select_trigger(
         tk,
         "txd-acq-kind",
@@ -709,7 +764,10 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     if can_preview {
         pv = pv.on_press(super::actions::acq_preview);
     }
-    buttons = buttons.child(pv);
+    // Only once a different classification is picked (or a preview is under way).
+    if changed || o.busy.acq || o.acq_preview.is_some() {
+        buttons = buttons.child(pv);
+    }
     if let Some(p) = &o.acq_preview {
         let ok = !locked && !o.busy.acq;
         let mut ap = super::widgets::button(
@@ -763,7 +821,9 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             }
         }
     }
-    c = c.child(buttons);
+    if changed || o.busy.acq || o.acq_preview.is_some() {
+        c = c.child(buttons);
+    }
     if let Some(e) = &o.acq_error {
         c = c.child(
             text(e.clone())
