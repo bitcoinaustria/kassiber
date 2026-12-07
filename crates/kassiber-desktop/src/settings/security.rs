@@ -198,17 +198,16 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = app.secrets.status.as_ref();
     let configured = st.is_some_and(|s| s.configured);
     let pending = app.secrets.status_pending;
-    use crate::secrets::touch::TouchIdProtection as P;
     let detail = if !enc {
         t("settings:security.biometricNeedsEncryption")
     } else if !supported {
-        t("settings:security.biometricAvailableMacos")
-    } else if configured {
-        t(match st.and_then(|s| s.protection) {
-            Some(P::BiometryCurrentSet) => "settings:security.biometricSavedProtected",
-            Some(P::LegacyShared) => "settings:security.biometricSavedLegacy",
-            _ => "settings:security.biometricSavedAppGated",
+        t(if crate::secrets::touch_id_signed_only() {
+            "settings:security.biometricSignedOnly"
+        } else {
+            "settings:security.biometricAvailableMacos"
         })
+    } else if configured {
+        t("settings:security.biometricSavedProtected")
     } else if st.is_some_and(|s| s.stale) {
         t("settings:security.biometricStale")
     } else if let Some(reason) = st.and_then(|s| s.reason.as_deref()) {
