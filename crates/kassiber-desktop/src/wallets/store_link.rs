@@ -13,7 +13,7 @@ use rune_kit::Placement;
 use super::conn::Conn;
 use super::detail::ui::{dialog, dialog_footer, dialog_header};
 use super::groups::{self, Group};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -38,14 +38,14 @@ pub struct Menu {
 
 /// The "Add to store…" dialog: opened from a wallet (pick its store) or from a store (pick the
 /// wallet); the payment methods follow from the wallet.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Form {
     pub wallet: Option<String>,
     pub store: Option<String>,
     /// Payment method ids the user keeps ticked.
     pub methods: Vec<String>,
-    /// Requests still out (one per method).
-    pub pending: usize,
+    /// Requests still out, one per method: only their answers reach this dialog.
+    pub out: Vec<(Ticket, String)>,
     pub error: Option<String>,
     /// Whether it opened on a store (the wallet is the choice) or a wallet.
     pub from_store: bool,
@@ -58,10 +58,19 @@ pub fn methods_for(c: &Conn) -> Vec<&'static str> {
     if c.is_backend() || c.sync_source.as_deref() == Some("btcpay") {
         return vec![];
     }
+    // The wallet's own chain, never its name (a Bitcoin wallet named "Liquid savings" is
+    // still Bitcoin).
+    let liquid = c.chain.as_deref() == Some("liquid")
+        || c.network
+            .as_deref()
+            .is_some_and(|n| n.starts_with("liquid"))
+        || c.asset
+            .as_deref()
+            .is_some_and(|a| a.eq_ignore_ascii_case("lbtc"));
     match c.kind.as_str() {
         "lnd" | "core-ln" | "coreln" | "nwc" | "phoenix" => vec!["BTC-LN", "BTC-LNURL"],
         "descriptor" | "xpub" | "address" => {
-            if c.asset_label() == "LBTC" {
+            if liquid {
                 vec!["LBTC-CHAIN"]
             } else {
                 vec!["BTC-CHAIN"]
@@ -112,7 +121,7 @@ pub fn close_form(a: &mut App) {
         .list
         .attach
         .as_ref()
-        .is_some_and(|f| f.pending > 0)
+        .is_some_and(|f| !f.out.is_empty())
     {
         return;
     }
@@ -167,6 +176,15 @@ fn preselect(a: &App, f: &mut Form) {
 }
 
 fn choose_store(a: &mut App, key: String) {
+    // The choice is frozen while its requests are out.
+    if a.wallets
+        .list
+        .attach
+        .as_ref()
+        .is_some_and(|f| !f.out.is_empty())
+    {
+        return;
+    }
     if let Some(mut f) = a.wallets.list.attach.take() {
         f.store = Some(key);
         f.error = None;
@@ -176,6 +194,15 @@ fn choose_store(a: &mut App, key: String) {
 }
 
 fn choose_wallet(a: &mut App, id: String) {
+    // The choice is frozen while its requests are out.
+    if a.wallets
+        .list
+        .attach
+        .as_ref()
+        .is_some_and(|f| !f.out.is_empty())
+    {
+        return;
+    }
     if let Some(mut f) = a.wallets.list.attach.take() {
         f.wallet = Some(id);
         f.error = None;
@@ -185,7 +212,7 @@ fn choose_wallet(a: &mut App, id: String) {
 }
 
 fn toggle_method(a: &mut App, m: &'static str) {
-    if let Some(f) = a.wallets.list.attach.as_mut() {
+    if let Some(f) = a.wallets.list.attach.as_mut().filter(|f| f.out.is_empty()) {
         if let Some(i) = f.methods.iter().position(|x| x == m) {
             f.methods.remove(i);
         } else {
@@ -208,7 +235,7 @@ fn confirm(a: &mut App) {
     ) else {
         return;
     };
-    let mut sent = 0;
+    let mut out = Vec::new();
     for m in &f.methods {
         let args = serde_json::json!({
             "wallet": wallet,
@@ -216,14 +243,11 @@ fn confirm(a: &mut App) {
             "store_id": g.store_id,
             "payment_method_id": m,
         });
-        if a.send("ui.connections.btcpay.attach", args, "wallets.list.attach")
-            .is_some()
-        {
-            sent += 1;
-        }
+        let ticket = a.send_ticket("ui.connections.btcpay.attach", args, "wallets.list.attach");
+        out.push((ticket, m.clone()));
     }
     if let Some(f) = a.wallets.list.attach.as_mut() {
-        f.pending = sent;
+        f.out = out;
         f.error = None;
     }
 }
@@ -232,10 +256,25 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag != "wallets.list.attach" {
         return;
     }
+    // Only an answer to this dialog's own requests (one closed and reopened meanwhile holds
+    // none of them).
+    let Some(i) = app
+        .wallets
+        .list
+        .attach
+        .as_ref()
+        .and_then(|f| f.out.iter().position(|(t, _)| t.answers(app)))
+    else {
+        return;
+    };
     let Some(f) = app.wallets.list.attach.as_mut() else {
         return;
     };
-    f.pending = f.pending.saturating_sub(1);
+    let (_, method) = f.out.remove(i);
+    if r.error.is_none() {
+        // Linked: a retry after another method failed sends only what is still open.
+        f.methods.retain(|m| *m != method);
+    }
     if let Some(e) = &r.error {
         // The first refusal stays; the core names the conflict (a ledger already books it).
         if f.error.is_none() {
@@ -246,7 +285,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             });
         }
     }
-    if f.pending > 0 {
+    if !f.out.is_empty() {
         return;
     }
     let failed = f.error.is_some();
@@ -490,6 +529,7 @@ fn choice(tk: &Tk, key: String, label: String, detail: String, chosen: bool, log
         })
         .hover(tk.accent)
         .role("radio")
+        .checked(chosen)
         .label(label.clone())
         .focusable(true)
         .child(mark)
@@ -530,7 +570,7 @@ pub fn mount_dialog(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>)
         .store
         .as_ref()
         .and_then(|k| groups.iter().find(|g| &g.key == k));
-    let busy = f.pending > 0;
+    let busy = !f.out.is_empty();
     let title = match (f.from_store, wallet, store) {
         (true, _, Some(g)) => tr("connections:storeLink.titleStore", &[("store", &g.name())]),
         (_, Some(c), _) => tr("connections:storeLink.titleWallet", &[("wallet", &c.label)]),
@@ -637,6 +677,7 @@ pub fn mount_dialog(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>)
                     })
                     .hover(tk.accent)
                     .role("checkbox")
+                    .checked(on)
                     .label(label.clone())
                     .focusable(true)
                     .children(on.then(|| ic(&I::CHECK, tk.r(0.875), tk.fg)))

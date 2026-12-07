@@ -1205,7 +1205,10 @@ Remove dialog); on a store header it opens "Payment methods…", "Add wallet to 
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
 (Stop records); Remove store unlinks every linked wallet and stops the
-records, keeping balances, history and imported wallets
+records of every method, keeping balances, history and imported wallets
+(it is disabled for a store that has only imported wallets). Both dialogs
+apply only the answers to their own requests and hold their choices while a
+request is out
 ([`ui.connections.btcpay.detach`](daemon.md#btcpay-store-groups)). The Add dialog
 picks the store (or the wallet) and the payment methods that wallet can take,
 on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one

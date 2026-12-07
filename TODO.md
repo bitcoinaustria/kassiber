@@ -2863,6 +2863,12 @@ Remaining:
   manual order (Move up / Move down, kept in the desktop preferences). BTCPay
   setup could offer a connected Lightning node as `existing_wallet` for
   `BTC-LN` (today only `wallets attach-btcpay` / "Add to store…" link it).
+- [ ] BTCPay store links follow-ups (review of #1000): Payment methods could
+  offer Stop records for a method a wallet takes while its invoice route
+  remains (the groups read would need to expose route presence apart from
+  `records_only`); the row menu's Remove opens before the page's `status`
+  read, so an encrypted book first shows the plaintext challenge until it
+  answers (the daemon still refuses the wrong one).
 - [ ] BTCPay Lightning served by the Bark plugin with Ark checkout off: the
   store lists only `BTC-LN`, so discovery cannot tell Bark is behind it and
   setup offers a payment ledger (the 2026-11-27 double count). Probe the
