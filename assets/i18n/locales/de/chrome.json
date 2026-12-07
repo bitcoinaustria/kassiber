@@ -432,9 +432,9 @@
         "body": "Bei Zahlungen dieser Stores fehlen die Rechnungsdetails, bis ein Sync sie lädt."
       },
       "touchIdOff": {
-        "title": "Touch-ID-Entsperrung ist aus",
-        "body": "Kassiber fragt nach deiner Passphrase, bis du Touch ID wieder einschaltest.",
-        "action": "Touch ID aktivieren"
+        "title": "Touch ID muss neu eingerichtet werden",
+        "body": "Kassiber fragt nach der Passphrase dieser Bücher, bis Touch ID wieder eingerichtet ist.",
+        "action": "Touch ID einrichten"
       },
       "unlockCredentialRemains": {
         "title": "Eine gespeicherte Entsperrmethode ist noch vorhanden",
@@ -662,16 +662,15 @@
   "lock": {
     "touchIdNotSavedReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
     "touchIdNotSavedKeychain": "Der macOS-Schlüsselbund hat die gespeicherte Passphrase nicht geliefert.",
-    "touchIdNotAcceptedKeychain": "Der macOS-Schlüsselbund hat die Passphrase nicht angenommen.",
     "importRootOpening": "Kassiber öffnet noch den ausgewählten Ordner mit lokalen Büchern.",
     "passphraseRequiredError": "Gib deine Passphrase ein.",
     "touchIdNotFound": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
     "passphrase": "Passphrase",
     "encrypted": "Verschlüsselt",
+    "touchIdPrompt": "deine Bücher entsperren",
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
-    "touchIdNotSetUp": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
     "useTouchIdNextTime": "Beim nächsten Mal Touch ID verwenden",
     "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Die gespeicherte Entsperrmethode der CLI ist davon getrennt.",
     "waitingForTouchId": "Warten auf Touch ID…",

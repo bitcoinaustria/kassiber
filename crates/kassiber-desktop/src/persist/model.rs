@@ -27,7 +27,6 @@ pub struct LockPolicy {
     pub idle_minutes: u32,
     pub require_on_launch: bool,
     pub lock_on_close: bool,
-    pub touch_id_unlock: bool,
 }
 
 impl Default for LockPolicy {
@@ -37,7 +36,6 @@ impl Default for LockPolicy {
             idle_minutes: 5,
             require_on_launch: false,
             lock_on_close: false,
-            touch_id_unlock: false,
         }
     }
 }
@@ -124,6 +122,12 @@ pub struct UiPrefs {
     pub identity: Option<crate::onboarding::model::Identity>,
     /// `firstSyncDone`: book identity key → its first sync finished.
     pub first_sync_done: BTreeMap<String, bool>,
+    /// Rune only (`touchIdAsked`): the books (`book_key`) whose lock screen already offered
+    /// Touch ID once (`crate::secrets`). Hashes, so no path is stored.
+    pub touch_id_asked: Vec<String>,
+    /// Rune only (`touchIdSaved`): the books saved for Touch ID as far as the app knows, so a
+    /// credential lost later (a fingerprint change) is offered as a repair.
+    pub touch_id_saved: Vec<String>,
     /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
     /// whether it was shown (`crate::star`).
     pub star_prompt: crate::star::Prompt,
@@ -178,6 +182,8 @@ impl Default for UiPrefs {
             last_route: None,
             identity: None,
             first_sync_done: BTreeMap::new(),
+            touch_id_asked: Default::default(),
+            touch_id_saved: Default::default(),
             star_prompt: Default::default(),
         }
     }
@@ -266,7 +272,6 @@ impl UiPrefs {
                 .map_or(5, |m| m as u32),
             require_on_launch: lb("requirePassphraseOnLaunch", false),
             lock_on_close: lb("lockOnWindowClose", false),
-            touch_id_unlock: lb("touchIdUnlock", false),
         };
         // `restoredPrivacy`: the mode (or the legacy boolean), raised to "hide amounts" at launch
         // when the user asked amounts to start hidden.
@@ -418,6 +423,8 @@ impl UiPrefs {
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
+            touch_id_asked: book_keys(&ui["touchIdAsked"]),
+            touch_id_saved: book_keys(&ui["touchIdSaved"]),
             star_prompt: crate::star::Prompt::from_json(&ui["githubStarPrompt"]),
         }
     }
@@ -481,7 +488,6 @@ impl UiPrefs {
                 "idleMinutes": l.idle_minutes,
                 "requirePassphraseOnLaunch": l.require_on_launch,
                 "lockOnWindowClose": l.lock_on_close,
-                "touchIdUnlock": l.touch_id_unlock,
             }),
         );
         ui.insert("aiFeaturesEnabled".into(), self.ai_features.into());
@@ -547,6 +553,8 @@ impl UiPrefs {
             self.identity.as_ref().map_or(Value::Null, |i| i.to_json()),
         );
         ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
+        ui.insert("touchIdAsked".into(), json!(self.touch_id_asked));
+        ui.insert("touchIdSaved".into(), json!(self.touch_id_saved));
         ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
         ui.insert("holdingsView".into(), self.holdings_view.to_json());
         ui.insert("overviewLayout".into(), self.overview_layout.to_json());
@@ -556,6 +564,25 @@ impl UiPrefs {
             None => doc.remove("lastRoute"),
         };
     }
+}
+
+/// A saved list of book keys, oldest first: only well-formed ones, each once, the newest
+/// `MAX_BOOKS` kept.
+fn book_keys(v: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for k in v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|k| is_book_key(k))
+    {
+        keys.retain(|x| x != k);
+        keys.push(k.to_owned());
+    }
+    let excess = keys.len().saturating_sub(MAX_BOOKS);
+    keys.drain(..excess);
+    keys
 }
 
 /// `db#<16 hex>`: the book key the per-book maps use (a hash, so no path is stored).
@@ -735,7 +762,6 @@ mod tests {
                 idle_minutes: 15,
                 require_on_launch: true,
                 lock_on_close: true,
-                touch_id_unlock: true,
             },
             ai_features: false,
             developer_tools: true,
@@ -786,6 +812,8 @@ mod tests {
                 ..Default::default()
             }),
             first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
+            touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
+            touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
                 days: 6,
                 last_day: Some(20_419),
