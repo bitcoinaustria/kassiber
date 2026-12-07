@@ -122,32 +122,28 @@ impl Keychain<'_> {
             );
             return s;
         }
-        match self.bio.available() {
-            Ok(()) => match self.enrollment(account, cli_remembered_unlock_enabled) {
-                Ok(protection) => {
-                    let mut s = TouchIdPassphraseStatus::new(platform, true);
-                    s.configured = protection.is_some();
-                    s.protection = protection;
-                    // Attributes only: no prompt, even for an item another build owns.
-                    s.retained_copy = protection == Some(TouchIdProtection::BiometryCurrentSet)
-                        && self
-                            .store
-                            .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
-                            .unwrap_or(false);
-                    s
-                }
-                Err(reason) => {
-                    let mut s = TouchIdPassphraseStatus::new(platform, true);
-                    s.reason = Some(reason);
-                    s
-                }
-            },
-            Err(reason) => {
-                let mut s = TouchIdPassphraseStatus::new(platform, false);
-                s.reason = Some(reason);
-                s
+        // The enrollment is read either way (attributes only, no prompt): a book saved for
+        // Touch ID while the sensor is unavailable (clamshell, no fingerprints) still says so,
+        // and one never saved stays quiet.
+        let available = self.bio.available();
+        let mut s = TouchIdPassphraseStatus::new(platform, available.is_ok());
+        match self.enrollment(account, cli_remembered_unlock_enabled) {
+            Ok(protection) => {
+                s.configured = protection.is_some();
+                s.protection = protection;
+                // Attributes only: no prompt, even for an item another build owns.
+                s.retained_copy = protection == Some(TouchIdProtection::BiometryCurrentSet)
+                    && self
+                        .store
+                        .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
+                        .unwrap_or(false);
             }
+            Err(reason) => s.reason = Some(reason),
         }
+        if let Err(reason) = available {
+            s.reason = Some(reason);
+        }
+        s
     }
 
     /// `touch_id_store_passphrase`.

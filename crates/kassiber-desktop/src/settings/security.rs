@@ -197,12 +197,20 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let actionable = enc && supported;
     let st = app.secrets.status.as_ref();
     let configured = st.is_some_and(|s| s.configured);
+    let available = st.is_some_and(|s| s.available);
+    let reason = st.and_then(|s| s.reason.as_deref());
     let pending = app.secrets.status_pending;
     use crate::secrets::touch::TouchIdProtection as P;
+    // Touch ID belongs to the open book: saved for it or not, and why not when it cannot be.
     let detail = if !enc {
         t("settings:security.biometricNeedsEncryption")
     } else if !supported {
         t("settings:security.biometricAvailableMacos")
+    } else if configured && !available {
+        crate::i18n::tr(
+            "settings:security.biometricSavedUnavailable",
+            &[("reason", reason.unwrap_or_default())],
+        )
     } else if configured {
         t(match st.and_then(|s| s.protection) {
             Some(P::BiometryCurrentSet) => "settings:security.biometricSavedProtected",
@@ -211,7 +219,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         })
     } else if st.is_some_and(|s| s.stale) {
         t("settings:security.biometricStale")
-    } else if let Some(reason) = st.and_then(|s| s.reason.as_deref()) {
+    } else if let Some(reason) = reason {
         crate::i18n::tr(
             "settings:security.biometricNotSetUpReason",
             &[("reason", reason)],
@@ -219,54 +227,52 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         t("settings:security.biometricVerifyHint")
     };
-    let status_text = t(if pending {
-        "settings:security.biometricChecking"
+    // One action: Forget what is saved (the sensor need not work for that), or Set up where
+    // Touch ID can be used. No standing "On": the description says what is saved.
+    let action = if !actionable || pending {
+        None
     } else if configured {
-        "settings:security.biometricEnrolled"
-    } else {
-        "settings:security.biometricNotEnrolled"
-    });
-    let status_color = if configured && !pending {
-        emerald(tk)
-    } else {
-        tk.muted_fg
-    };
-    let action = if configured {
-        button(
-            tk,
-            "set-touchid-forget",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &t("settings:security.forget"),
-            actionable,
+        Some(
+            button(
+                tk,
+                "set-touchid-forget",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("settings:security.forget"),
+                true,
+            )
+            .on_press(crate::secrets::settings_forget),
         )
-        .press_if(actionable, crate::secrets::settings_forget)
-    } else {
-        button(
-            tk,
-            "set-touchid-setup",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &t("settings:security.setUp"),
-            actionable,
+    } else if available {
+        Some(
+            button(
+                tk,
+                "set-touchid-setup",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("settings:security.setUp"),
+                true,
+            )
+            .on_press(super::dialogs::open_touch_id),
         )
-        .press_if(actionable, super::dialogs::open_touch_id)
+    } else {
+        None
     };
     let forget_busy = app.settings.is_busy("settings.forget_cli");
-    // One action per row: the status shows only while it says something ("On", "Checking…");
-    // re-reading the Keychain, the lock-screen offer and the cleanup of every saved unlock
-    // method sit behind Advanced.
-    // Where Touch ID cannot be used (no encryption, not a Mac) the line says why; no disabled
-    // button.
+    // One action per row; "Checking…" only while the Keychain is read. Re-reading it and the
+    // cleanup of every saved unlock method sit behind Advanced. Where Touch ID cannot be used
+    // (no encryption, not a Mac, no sensor) the line says why; no disabled button.
     let mut controls = vec![];
-    if pending || configured {
-        controls.push(text(status_text).font(tk.tsm(400.0)).color(status_color));
+    if actionable && pending {
+        controls.push(
+            text(t("settings:security.biometricChecking"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg),
+        );
     }
-    if actionable {
-        controls.push(action);
-    }
+    controls.extend(action);
     let bio = group()
         .anchor("biometricUnlock")
         .title(t("settings:security.biometricHeading"))
@@ -296,45 +302,30 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             ],
         ));
     }
-    let more = more
-        .row(srow(
-            app,
-            tk,
-            t("settings:security.offerBiometricLabel"),
-            desc(tk, t("settings:security.offerBiometricDescription")),
-            vec![switch(
+    let more = more.row(srow(
+        app,
+        tk,
+        t("settings:security.savedUnlockLabel"),
+        desc(tk, t("settings:security.forgetAllDescription")),
+        vec![
+            button(
                 tk,
-                "set-offer-touchid",
-                p.touch_id_unlock && configured,
-                &t("settings:security.offerBiometricLabel"),
-                enc && configured,
-                |a, v| a.settings.prefs.touch_id_unlock = v,
-            )],
-        ))
-        .row(srow(
-            app,
-            tk,
-            t("settings:security.savedUnlockLabel"),
-            desc(tk, t("settings:security.forgetAllDescription")),
-            vec![
-                button(
-                    tk,
-                    "set-forget-all",
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &t("settings:security.forgetAll"),
-                    !forget_busy,
+                "set-forget-all",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("settings:security.forgetAll"),
+                !forget_busy,
+            )
+            .press_if(!forget_busy, |a| {
+                super::dialogs::confirm(
+                    a,
+                    super::controls::Ask::t("settings:touchId.forgetAllConfirm"),
+                    super::dialogs::Confirmed::ForgetAllUnlock,
                 )
-                .press_if(!forget_busy, |a| {
-                    super::dialogs::confirm(
-                        a,
-                        super::controls::Ask::t("settings:touchId.forgetAllConfirm"),
-                        super::dialogs::Confirmed::ForgetAllUnlock,
-                    )
-                }),
-            ],
-        ));
+            }),
+        ],
+    ));
     col()
         .w_full()
         .gap(tk.r(1.5))

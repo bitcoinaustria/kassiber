@@ -556,7 +556,6 @@
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
-    "touchIdNotSetUp": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
     "useTouchIdNextTime": "Beim nächsten Mal Touch ID verwenden",
     "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Die gespeicherte Entsperrmethode der CLI ist davon getrennt.",
     "waitingForTouchId": "Warten auf Touch ID…",
