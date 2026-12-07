@@ -770,7 +770,8 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 Some(0.0),
             )
             .center()
-            .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+            // Not `.a11y_hidden()`: the card is this backdrop's child and would be hidden too.
+            .fill(crate::shell::dialog_wash(tk))
             .child(card),
     );
 }

@@ -195,6 +195,9 @@ pub const AMOUNT_INCLUDES_FEE_LEAVES: &[&str] = &[
 ];
 /// The `--amount-includes-fee` help.
 pub const AMOUNT_INCLUDES_FEE_HELP: &str = "Whether a send's amount already includes its fee: true when the amount is the whole debit with the fee in it (as most wallet exports write sends), false when the fee was paid on top. Required when the file has sends with a fee and no amount_includes_fee column; a row's own value wins.";
+/// The Rust-only `--assumed-btc-price` help of `reports exit-tax`
+/// (docs/reference/tax.md#exit-tax-what-if-price).
+pub const ASSUMED_BTC_PRICE_HELP: &str = "What-if price for one BTC in the book's currency (e.g. 120000): values every BTC and Liquid BTC holding at it instead of the market quote. Preview only; the exports always use market quotes";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
 /// The Rust-only `--parallel-wallets` help of `backends create` and

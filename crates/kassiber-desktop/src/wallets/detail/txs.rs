@@ -1,5 +1,6 @@
-//! The tabs strip and the Transactions tab: `WalletTransactionsTable` (the wallet's latest 100
-//! rows, 25 at a time, opening in the docked detail), its loading skeleton and empty state.
+//! The tabs strip and the Transactions tab: `WalletTransactionsTable` (the wallet's rows, newest
+//! first, 25 more each time the page is scrolled to its bottom, opening in the docked detail), its
+//! loading skeleton and empty state.
 
 use rune::{Color, El, col, el, row, text};
 use serde_json::Value;
@@ -7,7 +8,7 @@ use serde_json::Value;
 use super::ui::{self, h};
 use super::{Read, Tab, btc, count, f, s};
 use crate::app::App;
-use crate::i18n::{t, tc, tr};
+use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -16,6 +17,68 @@ use crate::wallets::conn::Conn;
 
 /// `PAGE_SIZE`.
 pub const PAGE: usize = 25;
+
+/// Shows the next `PAGE` rows: from the rows already read, and once those run out, the
+/// wallet's next page from the daemon (the cursor of the first read, its filters unchanged).
+fn more(app: &mut App) {
+    let d = &mut app.wallets.detail;
+    let Read::Ready(rows) = &d.txs else {
+        return;
+    };
+    let loaded = rows.len();
+    let fetch = d.tx_fetch.is_none() && d.tx_cursor.is_some();
+    if d.tx_visible >= loaded && !fetch {
+        return;
+    }
+    d.tx_visible = d.tx_visible.min(loaded) + PAGE;
+    if d.tx_visible <= loaded || !fetch {
+        return;
+    }
+    let Some(cursor) = d.tx_cursor.clone() else {
+        return;
+    };
+    let wallet = d.wallet.clone();
+    // The answer is appended to this wallet's rows, which a wallet change or a book reset
+    // replaces: the page state holds the ticket.
+    let ticket = app.send_ticket(
+        "ui.transactions.list",
+        serde_json::json!({"wallet": wallet, "limit": super::RECENT_LIMIT, "cursor": cursor}),
+        "wallets.detail.txs_more",
+    );
+    app.wallets.detail.tx_fetch = Some(ticket);
+}
+
+/// The next page's answer, appended to the rows (any already there skipped).
+pub(super) fn on_more(app: &mut App, r: &crate::app::Reply) {
+    let ours = app
+        .wallets
+        .detail
+        .tx_fetch
+        .as_ref()
+        .is_some_and(|t| t.answers(app));
+    if !ours {
+        return;
+    }
+    let d = &mut app.wallets.detail;
+    d.tx_fetch = None;
+    if r.error.is_some() {
+        // The cursor stays: the next scroll to the bottom asks again.
+        return;
+    }
+    let Read::Ready(rows) = &mut d.txs else {
+        return;
+    };
+    let id = |v: &Value| v.get("id").and_then(Value::as_str).map(str::to_owned);
+    let have: std::collections::HashSet<String> = rows.iter().filter_map(id).collect();
+    let page = r.data.get("txs").and_then(Value::as_array);
+    rows.extend(
+        page.into_iter()
+            .flatten()
+            .filter(|v| id(v).is_none_or(|i| !have.contains(&i)))
+            .cloned(),
+    );
+    d.tx_cursor = super::next_cursor(r);
+}
 
 fn tab_count(tk: &Tk, n: f64) -> El {
     text(count(n))
@@ -575,23 +638,13 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         }
         body = body.child(tr_);
     }
+    // While rows are left to show (read, or still with the daemon), the next show as the
+    // table's end scrolls into view.
+    if remaining > 0 || d.tx_cursor.is_some() {
+        body = body.child(crate::ui::more::end("wd-tx", n, more));
+    }
     let label = c.label.clone();
     let mut actions = row().gap(tk.r(0.25)).center_y();
-    if remaining > 0 {
-        let more = remaining.min(PAGE);
-        actions = actions.child(
-            button(
-                tk,
-                "wd-tx-more",
-                Variant::Link,
-                Size::Xs,
-                None,
-                &tc("connections:detail.transactionsTable.showMore", more, &[]),
-                true,
-            )
-            .on_press(|a: &mut App| a.wallets.detail.tx_visible += PAGE),
-        );
-    }
     actions = actions.child(
         crate::ui::button::button_trailing(
             tk,
@@ -681,4 +734,206 @@ fn row_label(r: &RowData, hide: bool, cur: &str) -> String {
 #[allow(dead_code)]
 fn _e() -> El {
     el()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rows(ids: std::ops::Range<usize>) -> Vec<Value> {
+        ids.map(|i| json!({"id": format!("t{i}")})).collect()
+    }
+
+    fn fetches(app: &App) -> Vec<Value> {
+        app.sent
+            .iter()
+            .filter(|(k, a)| k == "ui.transactions.list" && a.get("cursor").is_some())
+            .map(|(_, a)| a.clone())
+            .collect()
+    }
+
+    fn fetch_id(app: &App) -> String {
+        app.pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "wallets.detail.txs_more")
+            .map(|(id, _)| id.clone())
+            .expect("the next page was asked for")
+    }
+
+    fn page_of(app: &mut App, loaded: usize, cursor: Option<&str>) {
+        let d = &mut app.wallets.detail;
+        d.wallet = "w1".into();
+        d.txs = Read::Ready(rows(0..loaded));
+        d.tx_cursor = cursor.map(str::to_owned);
+        d.tx_visible = PAGE;
+    }
+
+    /// The bottom first shows the rows already read, 25 at a time, without asking the daemon.
+    #[test]
+    fn the_bottom_shows_read_rows_first() {
+        let mut app = crate::app::tests::quiet_app();
+        page_of(&mut app, 100, Some("c1"));
+        more(&mut app);
+        assert_eq!(app.wallets.detail.tx_visible, 2 * PAGE);
+        assert!(fetches(&app).is_empty());
+    }
+
+    /// Past the rows read, the bottom asks for the next page once (the first read's filters and
+    /// its cursor), and the answer extends the table: 100 shown of 113 is not the end.
+    #[test]
+    fn past_the_read_rows_the_bottom_reads_the_next_page() {
+        let mut app = crate::app::tests::quiet_app();
+        page_of(&mut app, 100, Some("c1"));
+        app.wallets.detail.tx_visible = 100;
+        more(&mut app);
+        more(&mut app);
+        let sent = fetches(&app);
+        assert_eq!(sent.len(), 1, "one page at a time: {sent:?}");
+        assert_eq!(sent[0]["wallet"], "w1");
+        assert_eq!(
+            sent[0]["limit"],
+            json!(crate::wallets::detail::RECENT_LIMIT)
+        );
+        assert_eq!(sent[0]["cursor"], "c1");
+        assert_eq!(app.wallets.detail.tx_visible, 100 + PAGE);
+        let id = fetch_id(&app);
+        crate::app::tests::drop_answers(&mut app); // the unit app's transport error
+        let mut page = rows(99..113);
+        page[0]["dup"] = json!(true);
+        crate::app::tests::answer(
+            &mut app,
+            &id,
+            "ui.transactions.list",
+            json!({"txs": page, "filters": {"wallet": "w1"}, "hasMore": false, "nextCursor": null}),
+        );
+        app.pump();
+        let d = &app.wallets.detail;
+        let ids: Vec<&str> = d
+            .txs
+            .ready()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 113, "the row already shown is not repeated");
+        assert_eq!(ids[112], "t112");
+        assert!(d.tx_cursor.is_none() && d.tx_fetch.is_none());
+        more(&mut app);
+        assert_eq!(fetches(&app).len(), 1, "no more pages to ask for");
+    }
+
+    /// A page asked for one wallet never lands on the next one opened.
+    #[test]
+    fn a_page_for_a_wallet_left_is_dropped() {
+        let mut app = crate::app::tests::quiet_app();
+        page_of(&mut app, 100, Some("c1"));
+        app.wallets.detail.tx_visible = 100;
+        more(&mut app);
+        let id = fetch_id(&app);
+        crate::app::tests::drop_answers(&mut app);
+        app.wallets.detail = Default::default();
+        page_of(&mut app, 10, None);
+        crate::app::tests::answer(
+            &mut app,
+            &id,
+            "ui.transactions.list",
+            json!({"txs": rows(100..113), "filters": {"wallet": "w1"}, "hasMore": false}),
+        );
+        app.pump();
+        assert_eq!(app.wallets.detail.txs.ready().unwrap().len(), 10);
+    }
+
+    /// A failed page leaves the cursor: the next time the page reaches its bottom asks again.
+    #[test]
+    fn a_failed_page_is_asked_for_again() {
+        let mut app = crate::app::tests::quiet_app();
+        page_of(&mut app, 100, Some("c1"));
+        app.wallets.detail.tx_visible = 100;
+        more(&mut app);
+        app.pump(); // the unit app's transport error
+        assert!(app.wallets.detail.tx_fetch.is_none());
+        more(&mut app);
+        assert_eq!(fetches(&app).len(), 2);
+    }
+
+    /// The wallet page in a headless window of `size`, holding the first 100 of 113 rows.
+    fn wallet_page(size: (f32, f32)) -> rune::Runtime<App> {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            poll: Some(crate::poll),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
+        });
+        let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
+        });
+        rt.state.reads.insert(
+            "ui.overview.snapshot".into(),
+            crate::app::Reply {
+                kind: "ui.overview.snapshot".into(),
+                data: json!({"connections": [{"id": "w1", "label": "Spending", "kind": "descriptor",
+                    "transaction_count": 113}]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        rt.state.route = crate::app::Route("/connections/w1".into());
+        // The page's own reads fail at once in the unit app; then it holds the first page.
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.wallets.detail.wallet, "w1");
+        page_of(&mut rt.state, 100, Some("c1"));
+        rt
+    }
+
+    /// In the window: scrolling the wallet page to its bottom shows the next rows, and past the
+    /// rows read it asks the daemon for the next page.
+    #[test]
+    fn scrolling_the_page_to_its_bottom_shows_more() {
+        let size = (1280.0, 800.0);
+        let mut rt = wallet_page(size);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.wallets.detail.tx_visible, PAGE,
+            "nothing more before a scroll"
+        );
+        let bottom = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..40 {
+                rt.wheel(size.0 / 2.0, size.1 / 2.0, -4000.0);
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        bottom(&mut rt);
+        assert!(
+            rt.state.wallets.detail.tx_visible > PAGE,
+            "the bottom showed more rows"
+        );
+        for _ in 0..6 {
+            bottom(&mut rt);
+        }
+        assert!(rt.state.wallets.detail.tx_visible > 100);
+        assert_eq!(fetches(&rt.state).len(), 1, "{:?}", fetches(&rt.state));
+    }
+
+    /// A window taller than the first rows fills itself: with nothing to scroll, the end of
+    /// the table is in view at once and the next rows show until it is not.
+    #[test]
+    fn a_tall_window_fills_without_a_scroll() {
+        let mut rt = wallet_page((1280.0, 2400.0));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let shown = rt.state.wallets.detail.tx_visible;
+        assert!(shown > PAGE && shown < 100, "{shown}");
+        assert!(fetches(&rt.state).is_empty());
+    }
 }

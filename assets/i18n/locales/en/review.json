@@ -614,8 +614,7 @@
       "categorySelection": "Selection",
       "categoryNavigation": "Navigation",
       "categoryActions": "Actions"
-    },
-    "loadMore": "Load more"
+    }
   },
   "reconcile": {
     "placeholder": "Paste one address or transaction id per line, for example:\nbc1qexampleaddress…\na1b2c3…  (64-char transaction id)",
@@ -798,7 +797,6 @@
       "openTransaction": "Open",
       "nothingToReview": "Nothing to review here.",
       "noRows": "No transactions match.",
-      "showMore": "Show {{count}} more",
       "export": "Export comparison",
       "saveTitle": "Save comparison",
       "saved": "Comparison saved",
@@ -847,7 +845,6 @@
     "refreshing": "Refreshing…",
     "emptyLabel": "No metadata activity matches these filters",
     "loadingMore": "Loading…",
-    "loadMore": "Load more",
     "revert": {
       "reasonField": "Reverted {{label}} from Activity",
       "reasonEvent": "Reverted Activity event",

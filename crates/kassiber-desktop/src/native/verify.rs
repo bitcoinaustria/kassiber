@@ -204,7 +204,14 @@ pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<Manua
         },
         ManualStep {
             title: t("chrome:shell.verify.manual.hashTitle"),
-            body: tr("chrome:shell.verify.manual.hashBody", &[("file", file)]),
+            // Windows hashes the file under the name it has on disk, so it needs no rename.
+            body: tr(
+                match os {
+                    Os::Windows => "chrome:shell.verify.manual.hashBodyWindows",
+                    _ => "chrome:shell.verify.manual.hashBody",
+                },
+                &[("file", file)],
+            ),
             code: Some(hash),
             expect: Some(expect),
         },
@@ -1096,7 +1103,7 @@ fn scrim(tk: &Tk, card: El) -> El {
             Some(0.0),
         )
         .center()
-        .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+        .fill(crate::shell::dialog_wash(tk))
         // Not a11y-hidden: that would hide the dialog inside it from assistive tech.
         .child(card)
 }
@@ -1232,6 +1239,9 @@ mod tests {
         assert!(hash.contains(
             "Select-String -SimpleMatch 'kassiber-windows-x64.msi' kassiber-1.2.3-manifest.txt"
         ));
+        // The command hashes the saved name, so the step must not ask for a rename first.
+        let unix = manual_steps(Os::Linux, "1.2.3", "kassiber-windows-x64.msi", "x");
+        assert_ne!(steps[3].body, unix[3].body);
         let mut v = Verified {
             artifact: scene_installer().into(),
             file: scene_installer().into(),

@@ -1,5 +1,5 @@
 //! The export dialog's look: the shared glass dialog (`shell::glass_dialog`, the
-//! `kb-glass-backdrop` wash, the `max(1rem, 8vh)` top anchor) laid out by flex constraints, so
+//! `kb-glass-backdrop` wash, vertically centred) laid out by flex constraints, so
 //! it fits any window from its first frame; three short choices on the left, a small human
 //! preview on the right, the summary and the two buttons in the footer.
 
@@ -80,8 +80,6 @@ pub fn mark(app: &App, tk: &Tk, f: Format, size: f32) -> El {
     };
     let inner = size - 2.0 - 2.0 * tk.r(0.125);
     tile.fill(Color::WHITE)
-        .border(1.0, tk.border)
-        .border_layout()
         .clip_rounded(tk.r(0.375))
         .child(crate::logos::fitted_at(app, 2.0, logo, inner, inner))
 }
@@ -1768,7 +1766,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             900.0
         });
     let inset = crate::shell::window_top_inset();
-    let top = crate::shell::dialog_top(tk, win_h) - inset;
+    let top = crate::shell::dialog_top_centered(tk, win_h, "txs-export-dialog") - inset;
     let mut popups: Vec<El> = Vec::new();
     // The header (`DialogHeader`, `text-lg` title, `text-sm` description) and the ghost ×.
     let header = col()
