@@ -346,6 +346,7 @@ stored data and exports need the owner's sign-off.
 | SILENT PAYMENTS | `./scripts/integration-harness.sh silent-payments` | yes | Starts the regtest Compose stack with the `silent-payments` profile, which builds/runs Sparrow Frigate against Bitcoin Core v30 and Fulcrum, waits until Frigate advertises `silent_payments: [0]` through `server.features`, then runs `tests/integration/test_live_silent_payments.py`: a Frigate backend with Silent Payments, a watch-only silent-payment wallet whose sync must import a real Core transaction exactly as Core reports it, and the CLI's refusals of spending material, a plain Electrum backend and a world-readable scan file. Override the cold-start wait with `KASSIBER_REGTEST_FRIGATE_WAIT_SECONDS` if the local Frigate index is slow. |
 | BOLTZ | `./scripts/integration-harness.sh boltz-liquid` | yes, upstream Boltz stack | Starts or reuses Boltz's official [`BoltzExchange/regtest`](https://github.com/BoltzExchange/regtest) Docker environment, probes the local Boltz API for Liquid-capable submarine, reverse, and BTC -> L-BTC chain-swap pairs, executes a Liquid on-chain payment plus an L-BTC -> BTC Lightning submarine swap, imports the paid invoice through the Rust binary's own LND adapter (a real `lnd` backend and wallet sync against a loopback LND REST fake that serves exactly that invoice and requires the macaroon header), records the Liquid policy-asset id and Elements regtest scope, and explicitly reviews the resulting strong provider-hash candidate while the plain Liquid payment stays unpaired. An outbound submarine lockup has no owned claim witness, so provider metadata plus a native invoice is intentionally not called exact. Optional `KASSIBER_BOLTZ_V2_EVIDENCE=/path/to/evidence.json` adds real Boltz wallet/client/provider v2 chain/reverse/refund evidence rows. Exact `provider_swap_id` assertions require a unique 1:1 provider key, canonical send/receive route txids, explicit chain/network scope and Liquid consensus asset id, plus integer-msat principals covering both complete rows; incomplete evidence must stay strong/manual. |
 | BTCPAY | `./scripts/integration-harness.sh btcpay` | yes | Starts the standard Bitcoin regtest stack plus a BTCPay overlay (Postgres, NBXplorer, BTCPay Server) wired to the same disposable `bitcoind`, creates a first admin user, creates or reuses a test store, generates a BTC on-chain store wallet, creates and pays a realistic invoice mix from the regtest Core wallet, confirms it, syncs BTCPay wallet history into a temporary Kassiber book, syncs invoice provenance, and writes a local seed JSON containing the store id, disposable API key, invoice ids, scenarios, and payment txids. |
+| COINJOIN STORY | `./scripts/integration-harness.sh coinjoin-story` | yes | Builds the [coinjoin proof-of-funds story](#coinjoin-proof-of-funds-story) on one regtest chain (plain, partial, Whirlpool, Wasabi, JoinMarket taker and maker, Payjoin sent and received, a missing wallet), one book per lane on Core RPC and on Fulcrum, gives the owner's answers through the review surfaces and holds every lane to its target or its recorded known gap. |
 | BTCPAY-BARK | `./scripts/integration-harness.sh btcpay-bark` | yes | Brings up a regtest Ark server and BTCPay with the Bark plugin in its own Compose project, drives every wallet-history row kind, records the Greenfield answers to a scratch directory, and tears the stack down. Needs the plugin package in `$KASSIBER_BARK_PLUGIN_CACHE`. |
 | LIGHTNING | `./scripts/integration-harness.sh lightning-business` | yes, Kassiber stack + CLN/LND overlay | Starts the existing regtest Compose stack plus `dev/regtest/compose.lightning.yml` with four pinned Core Lightning nodes and one LND backup merchant node. A seeded sim-ln-inspired business plan drives mainchain top-ups/withdrawals, merchant invoices, supplier payments, routed forwarding activity, LND backup receipts/outbound payments, an expired quote, and an intentionally failed oversized payment, opens private CLN merchant -> LND backup and LND backup -> CLN router channels, then verifies Kassiber through `wallets sync`, `ui.connections.node.snapshot` for both node implementations, `reports lightning-profitability`, and `export-lightning-profitability-csv`. |
 
@@ -784,6 +785,90 @@ the mempool-pending receipt is the newest row. Reused Core
 nodes can only move forward from their existing regtest chain tip, so their
 calendar dates may drift while preserving the same relative spacing and row
 shape.
+
+## Coinjoin proof-of-funds story
+
+The `coinjoin-story` lane is the acceptance test for proof of funds through
+coinjoins: one wallet receives payouts from two exchanges, the coins go
+through a collaborative transaction, on to a cold wallet, and the cold
+wallet deposits everything at a third exchange. The owner needs a complete
+source-of-funds report from the purchases to that deposit.
+
+```bash
+cargo build -p kassiber --release
+./scripts/integration-harness.sh coinjoin-story
+# keep the books (for UI work: open <dir>/<backend>/<lane>/data):
+KASSIBER_COINJOIN_STORY_OUT=/path/to/books ./scripts/integration-harness.sh coinjoin-story
+# fewer lanes:
+KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap ./scripts/integration-harness.sh coinjoin-story
+```
+
+The lane starts the regtest Compose stack under its own project
+(`kassiber-coinjoin-story-<worktree hash>` unless
+`KASSIBER_REGTEST_COMPOSE_PROJECT` names one) and tears it down afterwards.
+`tests/integration/coinjoin_chain.py` builds one chain on Bitcoin Core with
+the node's clock moved block by block (`setmocktime`, ten seconds apart),
+so no two steps share a timestamp. Every owner transaction states its
+outputs and fee, so every expected amount is arithmetic over that module's
+constants; the other participants' coins come from the miner wallet, never
+from a wallet of the book. Exchange A pays out 1,500,000 sats and exchange B
+1,000,000 sats in every lane:
+
+| Lane | Middle part | Owner's answer |
+| --- | --- | --- |
+| `plain` | pool to cold | none |
+| `partial` | 2,000,000 to cold, change stays | none |
+| `whirlpool` | Tx0 (50,000 coordinator fee, OP_RETURN, badbank), two mixes, a free remix, postmix and badbank to cold | both mixes' 302-sat residual is a mining-fee share, in one batch |
+| `wasabi` | WabiSabi round inside one wallet, standard denominations | the 398-sat residual is a mining-fee share |
+| `joinmarket_taker` | equal output to cold, three maker fees, change to cold | 1,500 sats of maker fees, the rest mining fee |
+| `joinmarket_maker` | payout A's coin earns a 500-sat maker fee | the 500 is income |
+| `payjoin_sent` | BIP 78 payment of 600,000 to a merchant who adds an input | 600,000 was a payment, the rest mining fee |
+| `payjoin_received` | BIP 78 receipt of 300,000; the owner adds payout A's coin | the 300,000 is income |
+| `gap` | two wallets the book lacks between main and cold | bridge main to cold, the residual is network fees |
+
+`tests/integration/coinjoin_story.py` makes one book per lane and backend,
+once on a Bitcoin Core RPC backend and once on the stack's Fulcrum, with
+descriptor wallets (receive and change descriptors), through the public CLI
+only. Exchanges A, B and C are Strike CSV imports whose withdrawals and
+deposit name the on-chain txids, imported before the wallets sync so custody
+links them (`exchange_txid_exact`). The owner answers only through the
+review surfaces the desktop uses: `review plan` / `review apply`,
+`transfers gaps plan` / `apply`, `metadata records kind set` and the
+source-of-funds editor. A shared transaction's residual is answered with the
+operation the coinjoin layers are to add; the story proposes its shape as
+`{"type": "shared_residual_classification", "txids": [...],
+"classification": "network_fee" | "service_fee" | "external_payment",
+"amount_msat": "...", "reason": "..."}`.
+
+Each lane declares its questions, answers and target result: no quarantine,
+custody not blocked, exact msat of fees, disposals, income and final
+holdings per wallet, an exportable `reports source-funds` for the deposit
+whose roots are the two purchases (pro rata where only part of the pool
+moves on), and no other participant's txid, outpoint or address anywhere in
+the report. Where Kassiber does not meet a target yet, `KNOWN_GAPS` records
+today's value per check and backend, with the layer that is to close it. A
+check must equal its target or exactly its recorded value: a gap that is
+fixed without removing it from the table fails, so progress is explicit.
+After a change, `today.json` in the output directory lists every check
+short of its target with its values, the material for the table.
+`tests/integration/test_coinjoin_story_table.py` checks the table and the
+expected arithmetic in the fast lane.
+
+Each book is kept right after its sync as `synced` beside `data`. Later
+work replays everything after the sync on copies of those, without Docker
+and with `KASSIBER_NO_EGRESS=1`:
+
+```bash
+KASSIBER_RUST_BIN=target/release/kassiber python3 -I -c 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)' \
+  "$PWD" tests.integration.coinjoin_story --replay-from /path/to/books --out /path/to/new-run
+```
+
+The same module builds and keeps the story against any regtest node named by
+`KASSIBER_REGTEST_CORE_URL`, `KASSIBER_REGTEST_RPC_USER`,
+`KASSIBER_REGTEST_RPC_PASSWORD` and `KASSIBER_REGTEST_ELECTRUM_URL` when
+run with `--out` alone. The story is not on a recorded tape: the tape server
+serves one Core wallet and has no recorder or Electrum half, and the books
+name up to five wallets per backend.
 
 ## Silent Payments Regtest
 
