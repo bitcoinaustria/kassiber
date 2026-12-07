@@ -787,6 +787,42 @@ pub fn sign(
     Ok(signature)
 }
 
+/// `manifest check-notes`: published release notes carry a block that reads back as a manifest
+/// the policy key signed for `version`, exactly as the update check will read it.
+pub fn check_notes(
+    notes: &Path,
+    version: &str,
+    public_key: &Path,
+    expected: &str,
+) -> Result<Vec<(&'static str, Value)>> {
+    let version = crate::verify::release_version(version)?;
+    let raw = std::fs::read(notes).map_err(|e| {
+        AppError::new(
+            "release_notes_unreadable",
+            format!("Could not read release notes: {e}"),
+        )
+    })?;
+    let text = String::from_utf8(raw)
+        .map_err(|_| AppError::new("release_notes_unreadable", "Release notes are not UTF-8"))?;
+    let signed = crate::signed::block_from_notes(&text, &version).ok_or_else(|| {
+        AppError::new(
+            "release_notes_block_invalid",
+            "The release notes carry no signed manifest block",
+        )
+    })?;
+    let key = crate::signed::TrustedKey {
+        public_key: small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?,
+        fingerprint: expected.to_owned(),
+        built_in: false,
+    };
+    let entries = crate::signed::authenticate(&signed, &key)?;
+    Ok(vec![
+        ("manifest", s(signed.name)),
+        ("version", s(version)),
+        ("entries", Value::Int(entries.len().into())),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,6 +851,14 @@ mod tests {
             crate::signed::notes_status(&written, "1.0.0-alpha.2").0,
             "verified"
         );
+        let entries = check_notes(&output, "v1.0.0-alpha.2", &key, fingerprint).unwrap();
+        assert_eq!(entries[2].1, Value::Int(12.into()));
+        // A block GitHub (or anyone) altered no longer passes.
+        let altered = output.with_extension("altered.md");
+        std::fs::write(&altered, written.replace("b46be99a", "b46be99b")).unwrap();
+        assert!(check_notes(&altered, "1.0.0-alpha.2", &key, fingerprint).is_err());
+        std::fs::write(&altered, "### Fixed\n").unwrap();
+        assert!(check_notes(&altered, "1.0.0-alpha.2", &key, fingerprint).is_err());
         let mut forged = std::fs::read(&manifest).unwrap();
         forged[100] ^= 1;
         std::fs::write(&manifest, forged).unwrap();

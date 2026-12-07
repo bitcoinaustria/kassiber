@@ -32,6 +32,8 @@ pub fn execute(
                 ("signature", field("signature")),
                 ("public_key", field("public_key")),
                 ("fingerprint", field("fingerprint")),
+                // Lets a found release say whether it is newer than this build.
+                ("running_version", s(build.version)),
             ]),
         )?;
         return Ok(Outcome::Emit("verify-download", payload));

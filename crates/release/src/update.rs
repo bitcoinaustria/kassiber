@@ -464,6 +464,9 @@ pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> 
         ),
         ("schema_version", Value::Int(1.into())),
     ]);
+    // An unsigned newer release keeps the manifest an earlier check verified, so a download of
+    // that release can still be checked against it.
+    let signed = signed.or_else(|| cached_manifest(context));
     if let (Some(signed), Value::Dict(items)) = (signed, &mut cache) {
         let text = |bytes: &[u8]| s(String::from_utf8_lossy(bytes).as_ref());
         for (key, value) in [

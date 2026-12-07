@@ -16,7 +16,8 @@ exit 0
     "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
     "signer_principal": "release@kassiber",
     "signature_namespace": "kassiber-release",
-    "built_in_key": false
+    "built_in_key": false,
+    "newer_than_running": true
   }
 }
 === preference files
@@ -40,7 +41,8 @@ exit 0
     "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
     "signer_principal": "release@kassiber",
     "signature_namespace": "kassiber-release",
-    "built_in_key": false
+    "built_in_key": false,
+    "newer_than_running": true
   }
 }
 === preference files
@@ -64,7 +66,8 @@ exit 0
     "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
     "signer_principal": "release@kassiber",
     "signature_namespace": "kassiber-release",
-    "built_in_key": false
+    "built_in_key": false,
+    "newer_than_running": true
   }
 }
 === preference files

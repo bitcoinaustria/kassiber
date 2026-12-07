@@ -215,6 +215,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
           RELEASE_ID: ${{ steps.release.outputs.release_id }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
           RELEASE_SIGNATURE: ${{ steps.release.outputs.signature }}
           RELEASE_PUBLIC_KEY_PATH: ${{ steps.release-signing.outputs.public_key_path }}
@@ -234,11 +235,15 @@ jobs:
           announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
           gh release edit "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" \
             --notes-file "$RUNNER_TEMP/notes-signed.md"
-          # Read the notes back as the update check will: the block must survive.
+          # Read the notes back as the update check will: the published block itself must
+          # authenticate for this version.
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .body \
             > "$RUNNER_TEMP/notes-published.md"
-          announce "$RUNNER_TEMP/notes-published.md" "$RUNNER_TEMP/notes-again.md"
-          cmp "$RUNNER_TEMP/notes-signed.md" "$RUNNER_TEMP/notes-again.md"
+          "$KASSIBER_RELEASE_TOOL" manifest check-notes \
+            --notes "$RUNNER_TEMP/notes-published.md" \
+            --version "$RELEASE_VERSION" \
+            --public-key "$RELEASE_PUBLIC_KEY_PATH" \
+            --fingerprint "$RELEASE_SIGNING_FINGERPRINT"
       - name: Publish the verified draft
         if: steps.release.outputs.draft == 'true'
         env:

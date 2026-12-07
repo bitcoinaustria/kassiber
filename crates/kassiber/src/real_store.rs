@@ -406,7 +406,7 @@ impl BookStore for RealStore {
                 (None, Ok(context)) => kassiber_release::update::cached_manifest(&context),
                 _ => None,
             };
-            return kassiber_release::signed::verify_download_auto(
+            let mut verified = kassiber_release::signed::verify_download_auto(
                 &artifact,
                 kassiber_release::signed::Inputs {
                     manifest: manifest.as_deref(),
@@ -415,7 +415,21 @@ impl BookStore for RealStore {
                     fingerprint: fingerprint.as_deref(),
                     update_check,
                 },
-            );
+            )?;
+            // Whether the verified release is newer than this build: the desktop offers
+            // Install only then, never a downgrade to an older signed release.
+            let running = field("running_version").unwrap_or_default();
+            let running = running.strip_prefix('v').unwrap_or(&running);
+            let version = kassiber_envelope::get(&verified, "version")
+                .map(kassiber_envelope::py_str)
+                .unwrap_or_default();
+            if let Value::Dict(items) = &mut verified {
+                items.push((
+                    kassiber_pyjson::Key::Str("newer_than_running".into()),
+                    Value::Bool(kassiber_release::update::is_newer(&version, running)),
+                ));
+            }
+            return Ok(verified);
         }
         if let Some(action) = operation.strip_prefix("update.") {
             use kassiber_release::update;

@@ -137,7 +137,9 @@ release notes (`kassiber-release manifest announce`), between
 `<!-- kassiber-signed-manifest:begin -->` and `:end -->` markers, in two
 `text` code blocks inside a folded `<details>` section. The tool checks the
 signature with the policy key before writing, replaces an earlier block, and
-the workflow reads the published notes back and compares them byte for byte.
+the workflow reads the published notes back and authenticates their block for
+that version (`kassiber-release manifest check-notes`), as the update check
+will.
 No second signature is needed: the block is the manifest the owner already
 signed.
 

@@ -468,6 +468,8 @@ fn test_verify_download_finds_signed_manifests_and_trusts_the_built_in_key() {
     assert_eq!(data(0)["verified"], true);
     assert_eq!(data(0)["manifest_source"], "files");
     assert_eq!(data(0)["built_in_key"], false);
+    // 9.8.7-rc.1 is newer than this build: the desktop may offer Install.
+    assert_eq!(data(0)["newer_than_running"], true);
     assert_eq!(data(1)["artifact"], "kassiber-cli-linux-x64.tar.gz");
     assert_eq!(data(1)["file"], "kassiber-cli-linux-x64 (1).tar.gz");
     let error = |i: usize| results[i].0.json()["error"]["code"].clone();
