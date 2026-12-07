@@ -476,8 +476,9 @@ menu → Archive wallet…, one confirmation that is the plaintext acknowledgeme
 on a plaintext book and asks for the passphrase on an encrypted one; Restore
 wallet undoes it at once, after the passphrase on an encrypted book; a wallet
 that never synced, and a full rescan of all wallets, still include it) shows
-an Archived row with Restore instead of the no-backend row and the Behind
-state, plus an amber row while it still holds bitcoin; the wallets list puts
+an Archived row with Restore instead of the Behind state, and once it has
+synced instead of the no-backend row and Sync now (until then Refresh all still
+includes it), plus an amber row while it still holds bitcoin; the wallets list puts
 archived wallets that hold nothing last. The Details tab lists every balance check
 with View history and Add balance, and the header's More menu has Add
 balance too ([balance checkpoints](balance-checkpoints.md)); the wallets list
