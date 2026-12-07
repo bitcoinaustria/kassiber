@@ -481,9 +481,11 @@ fn filter_name(test: &str) -> Option<&str> {
         .then_some(name)
 }
 
-/// Killers whose name begins no identifier in the Rust sources: a test the
+/// Killers whose name matches no identifier in the Rust sources: a test the
 /// change renamed or deleted while the catalog still expects it to fail.
-/// `run` would find these too, but only after building every suite.
+/// `cargo test` matches filter strings as substrings, so a filter passes when
+/// any identifier contains it. `run` would find stale entries too, but only
+/// after building every suite.
 pub fn stale_filters(mutations: &[Mutation], identifiers: &BTreeSet<String>) -> Vec<String> {
     let mut found = Vec::new();
     for mutation in mutations {
@@ -497,10 +499,11 @@ pub fn stale_filters(mutations: &[Mutation], identifiers: &BTreeSet<String>) -> 
             let known = identifiers
                 .range(name.to_owned()..)
                 .next()
-                .is_some_and(|word| word.starts_with(name));
+                .is_some_and(|word| word.starts_with(name))
+                || identifiers.iter().any(|word| word.contains(name));
             if !known {
                 found.push(format!(
-                    "{}: no Rust test name begins with {name:?} (killer {test:?}); \
+                    "{}: no Rust test name contains {name:?} (killer {test:?}); \
                      update the catalog with the test it renamed or replaced",
                     mutation.id
                 ));
@@ -594,12 +597,13 @@ mod tests {
         )
         .unwrap();
         let catalog = format!(
-            "[{},{},{},{},{}]",
+            "[{},{},{},{},{},{}]",
             entry("a", "f.rs", "x", "keeps_order"),
             entry("b", "f.rs", "x", "t::keeps_"),
             entry("c", "f.rs", "x", "kassiber/black_box:generated_case"),
             entry("d", "f.rs", "x", "ledger::tests::renamed_away"),
-            entry("e", "f.rs", "x", "pkg/bin:gone")
+            entry("e", "f.rs", "x", "pkg/bin:gone"),
+            entry("f", "f.rs", "x", "order")
         );
         let found = stale_filters(
             &parse_catalog(&catalog).unwrap(),
