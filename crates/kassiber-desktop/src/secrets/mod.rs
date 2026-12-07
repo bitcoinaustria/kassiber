@@ -153,11 +153,15 @@ pub struct Ui {
     deferred: Vec<Job>,
     /// The books (`persist::model::book_key`) whose lock screen already offered Touch ID and
     /// got an answer: it is offered once per book, then only Settings sets it up.
-    pub asked: std::collections::BTreeSet<String>,
+    pub asked: BookSet,
     /// The books (`persist::model::book_key`) saved for Touch ID as far as this app knows. One
     /// whose credential is now missing or stale (changed elsewhere, refused, gone with a
     /// fingerprint change) is offered again, already on, until saved, declined or forgotten.
-    pub saved: std::collections::BTreeSet<String>,
+    pub saved: BookSet,
+    /// The book (key) whose saved passphrase the Keychain refused to hand back although it is
+    /// there (an item a fingerprint change invalidated, say): offered as a repair, already on,
+    /// instead of the Touch ID button that cannot work.
+    unusable: Option<String>,
     /// The book whose lock screen showed the offer for the unlock in flight, and whether that
     /// offer was a repair: answered once that unlock succeeds.
     answering: Option<(String, bool)>,
@@ -185,6 +189,7 @@ impl Default for Ui {
             deferred: Vec::new(),
             asked: Default::default(),
             saved: Default::default(),
+            unusable: None,
             answering: None,
             outbox: Arc::default(),
             running: 0,
@@ -223,6 +228,41 @@ fn book_root(app: &App) -> Option<String> {
                 .map(|p| p.to_string_lossy().into_owned())
         })
         .or_else(|| app.secrets.selected_root.clone())
+}
+
+/// Book keys in the order they were last marked, capped at `persist::model::MAX_BOOKS`: the
+/// one marked longest ago goes first, never the newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BookSet(Vec<String>);
+
+impl BookSet {
+    pub fn from_keys(keys: impl IntoIterator<Item = String>) -> Self {
+        let mut set = BookSet::default();
+        for k in keys {
+            set.insert(k);
+        }
+        set
+    }
+
+    pub fn keys(&self) -> &[String] {
+        &self.0
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.iter().any(|k| k == key)
+    }
+
+    pub fn insert(&mut self, key: String) {
+        self.0.retain(|k| *k != key);
+        self.0.push(key);
+        while self.0.len() > crate::persist::model::MAX_BOOKS {
+            self.0.remove(0);
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.0.retain(|k| k != key);
+    }
 }
 
 struct Inflight {
@@ -1057,13 +1097,15 @@ enum Offer {
 /// one that stopped working (stale, refused, gone with a fingerprint change) is offered again,
 /// already on; a book never saved is offered once, off, and after that answer only Settings
 /// sets it up. Nothing while Touch ID cannot be used on this Mac.
-fn offer(s: Option<&TouchIdPassphraseStatus>, asked: bool, saved: bool) -> Offer {
+fn offer(s: Option<&TouchIdPassphraseStatus>, asked: bool, saved: bool, unusable: bool) -> Offer {
     let Some(s) = s.filter(|s| s.available) else {
         return Offer::Nothing;
     };
     if s.elsewhere {
         // A signed build's item this build cannot read: the note says so.
         Offer::Nothing
+    } else if s.configured && unusable {
+        Offer::Enroll { on: true }
     } else if s.configured {
         Offer::Use
     } else if saved {
@@ -1076,9 +1118,31 @@ fn offer(s: Option<&TouchIdPassphraseStatus>, asked: bool, saved: bool) -> Offer
     }
 }
 
-/// The book key (`persist::model::book_key`) of the book the commands are for.
+/// The book key (`persist::model::book_key`) of the book the commands are for, from the same
+/// canonical path the Keychain account uses: one book reached by another spelling of its path
+/// (relative, symlinked) is still one book.
 fn book_key(app: &App) -> Option<String> {
-    book_root(app).map(|r| crate::persist::model::book_key(Some(std::path::Path::new(&r))))
+    book_root(app).map(|r| crate::persist::model::book_key(Some(&canonical(&r))))
+}
+
+/// `fs::canonicalize`, remembered per path: the lock screen asks every frame.
+fn canonical(root: &str) -> std::path::PathBuf {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    static SEEN: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .expect("canonical paths");
+    if let Some(p) = seen.get(root) {
+        return p.clone();
+    }
+    let path = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    // A root that does not exist yet (first run) is looked up again once it does.
+    if path.exists() {
+        seen.insert(root.to_owned(), path.clone());
+    }
+    path
 }
 
 fn lock_offer(app: &App) -> Offer {
@@ -1088,7 +1152,8 @@ fn lock_offer(app: &App) -> Offer {
     let key = book_key(app);
     let asked = key.as_ref().is_some_and(|k| app.secrets.asked.contains(k));
     let saved = key.as_ref().is_some_and(|k| app.secrets.saved.contains(k));
-    offer(app.secrets.status.as_ref(), asked, saved)
+    let unusable = key.is_some() && app.secrets.unusable == key;
+    offer(app.secrets.status.as_ref(), asked, saved, unusable)
 }
 
 /// A passphrase was saved for the open book: its offer is answered and nothing needs repair.
@@ -1097,6 +1162,7 @@ fn saved_for_this_book(app: &mut App) {
         app.secrets.asked.insert(k.clone());
         app.secrets.saved.insert(k);
     }
+    app.secrets.unusable = None;
 }
 
 /// Touch ID was removed on purpose (or a repair declined): nothing to repair, and the lock
@@ -1106,6 +1172,9 @@ fn forgotten_for_this_book(app: &mut App) {
         app.secrets.saved.remove(&k);
         app.secrets.asked.insert(k);
     }
+    app.secrets.unusable = None;
+    // Nothing waits to be set up again: the "Touch ID needs to be set up again" condition ends.
+    resolve_touch_off(app);
 }
 
 /// `canEnrollTouchIdPassphrase`: the "Use Touch ID next time" switch is offered.
@@ -1158,7 +1227,8 @@ pub fn lock_note(app: &App) -> Option<String> {
 /// The passphrase submit, just before `App::submit_unlock`: keeps the passphrase for Touch ID
 /// when the unlock should also save it (`shouldStoreTouchIdPassphrase`).
 pub fn before_passphrase_unlock(app: &mut App) {
-    app.secrets.remember = None;
+    // A second submit while one is out (two Enter presses in a frame) keeps the first one's
+    // answer and passphrase: clearing them here would turn "on" into "declined".
     if app.lock.submitting
         || app.lock.touch_submitting
         || !app.passphrase_required()
@@ -1166,6 +1236,7 @@ pub fn before_passphrase_unlock(app: &mut App) {
     {
         return;
     }
+    app.secrets.remember = None;
     let offered = lock_offer(app);
     let remember = can_enroll(app).then(|| enroll_switch(app));
     // The offer was on screen: this unlock answers it, once it succeeds (`on_reply`).
@@ -1224,6 +1295,10 @@ fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, String>) {
             // Cancelling the sheet only returns to the field; a failure says so.
             if words::is_cancel(&e) {
                 return;
+            }
+            // The Keychain holds the item but will not hand it back: offer to save it again.
+            if words::is_protected_failure(&e) {
+                app.secrets.unusable = book_key(app);
             }
             log_warning(app, format!("touch-id unlock rejected: {e}"));
             app.lock.error = Some(t("chrome:lock.touchIdFailed"));
@@ -1348,20 +1423,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if let Some((k, repair)) = answering {
         app.secrets.asked.insert(k.clone());
         if repair && remember.is_none() {
+            // Always cleaned up: a credential, a stale guard, or a leftover marker that builds
+            // without the Keychain group would read as an enrollment.
             app.secrets.saved.remove(&k);
-            if app
-                .secrets
-                .status
-                .as_ref()
-                .is_some_and(|s| s.held || s.stale)
-            {
-                spawn(
-                    app,
-                    Job::Forget {
-                        origin: ForgetOrigin::Cleanup(Then::Nothing),
-                    },
-                );
-            }
+            app.secrets.unusable = None;
+            spawn(
+                app,
+                Job::Forget {
+                    origin: ForgetOrigin::Cleanup(Then::Nothing),
+                },
+            );
         }
     }
     app.secrets.auto_prompt_pending = false;
@@ -1688,34 +1759,46 @@ mod tests {
         let mut sensor_off = status(false, false);
         sensor_off.reason = Some("Biometry is not enrolled.".into());
         // Saved: the Touch ID button, whatever was answered before.
-        assert_eq!(offer(Some(&saved), true, true), Offer::Use);
+        assert_eq!(offer(Some(&saved), true, true, false), Offer::Use);
         // Never saved, never asked: offered once, off.
         assert_eq!(
-            offer(Some(&none), false, false),
+            offer(Some(&none), false, false, false),
             Offer::Enroll { on: false }
         );
         // Answered: the passphrase alone; Settings sets it up from here.
-        assert_eq!(offer(Some(&none), true, false), Offer::Nothing);
+        assert_eq!(offer(Some(&none), true, false, false), Offer::Nothing);
         // A book saved before whose credential is missing or stale now: repair, already on.
-        assert_eq!(offer(Some(&none), true, true), Offer::Enroll { on: true });
-        assert_eq!(offer(Some(&stale), true, true), Offer::Enroll { on: true });
+        assert_eq!(
+            offer(Some(&none), true, true, false),
+            Offer::Enroll { on: true }
+        );
+        assert_eq!(
+            offer(Some(&stale), true, true, false),
+            Offer::Enroll { on: true }
+        );
         // A passphrase change on a book never saved is no repair: the ordinary offer, once.
         assert_eq!(
-            offer(Some(&stale), false, false),
+            offer(Some(&stale), false, false, false),
             Offer::Enroll { on: false }
         );
-        assert_eq!(offer(Some(&stale), true, false), Offer::Nothing);
+        assert_eq!(offer(Some(&stale), true, false, false), Offer::Nothing);
         // No Touch ID on this Mac now, or no status yet: nothing.
-        assert_eq!(offer(Some(&sensor_off), false, false), Offer::Nothing);
-        assert_eq!(offer(None, false, false), Offer::Nothing);
+        assert_eq!(
+            offer(Some(&sensor_off), false, false, false),
+            Offer::Nothing
+        );
+        assert_eq!(offer(None, false, false, false), Offer::Nothing);
         // A Keychain error reading the enrollment is a note, not an offer.
         let mut unreadable = status(true, false);
         unreadable.reason = Some("x".into());
-        assert_eq!(offer(Some(&unreadable), false, false), Offer::Nothing);
+        assert_eq!(
+            offer(Some(&unreadable), false, false, false),
+            Offer::Nothing
+        );
         // A signed build's item a preview build cannot read: no button, no offer (the note).
         let mut elsewhere = status(true, true);
         elsewhere.elsewhere = true;
-        assert_eq!(offer(Some(&elsewhere), true, true), Offer::Nothing);
+        assert_eq!(offer(Some(&elsewhere), true, true, false), Offer::Nothing);
     }
 
     fn ok_reply() -> Reply {
@@ -1797,6 +1880,123 @@ mod tests {
         app.secrets.status = Some(status(true, true));
         before_passphrase_unlock(&mut app);
         assert_eq!(app.secrets.remember.is_some(), touch_id_supported());
+    }
+
+    /// Declining a repair whose credential is already gone still cleans up: the signed build's
+    /// orphaned marker would otherwise read as an enrollment in builds without the group.
+    #[test]
+    fn declining_a_repair_cleans_up_even_without_a_credential() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        let key = book_key(&app).unwrap();
+        app.secrets.saved.insert(key.clone());
+        app.secrets.status = Some(status(true, false));
+        app.secrets.answering = Some((key.clone(), true));
+        on_reply(&mut app, "app.unlock", &ok_reply());
+        assert!(!app.secrets.saved.contains(&key));
+        if touch_id_supported() {
+            assert_eq!(app.secrets.running, 1);
+            settle(&mut app, Duration::from_secs(5));
+        }
+    }
+
+    /// A second submit while the first is out keeps the first one's answer.
+    #[test]
+    fn a_second_submit_does_not_turn_on_into_declined() {
+        let mut app = App::new();
+        app.locked = true;
+        app.encrypted = true;
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.status = Some(status(true, false));
+        app.lock.passphrase = rune::TextEdit::new("passphrase");
+        app.lock.enroll_touch_id = Some(true);
+        before_passphrase_unlock(&mut app);
+        if !touch_id_supported() {
+            return;
+        }
+        assert!(app.secrets.remember.is_some());
+        app.lock.submitting = true;
+        before_passphrase_unlock(&mut app);
+        assert!(
+            app.secrets.remember.is_some(),
+            "the first submit's passphrase stays"
+        );
+    }
+
+    /// The Keychain holding the item but refusing it (a fingerprint change): the button that
+    /// cannot work gives way to the repair offer, already on; saving ends that.
+    #[test]
+    fn a_refused_protected_read_offers_to_save_again() {
+        let mut app = App::new();
+        app.locked = true;
+        app.encrypted = true;
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.status = Some(status(true, true));
+        app.lock.touch_submitting = true;
+        fetched(
+            &mut app,
+            Err("macOS protected Keychain rejected the operation (-25293).".into()),
+        );
+        assert!(app.secrets.unusable.is_some());
+        let key = book_key(&app);
+        let unusable = key.is_some() && app.secrets.unusable == key;
+        assert_eq!(
+            offer(app.secrets.status.as_ref(), true, true, unusable),
+            Offer::Enroll { on: true }
+        );
+        saved_for_this_book(&mut app);
+        assert!(app.secrets.unusable.is_none());
+        // A cancelled sheet is not a refusal (a new attempt starts with no error shown).
+        app.lock.error = None;
+        app.lock.touch_submitting = true;
+        fetched(
+            &mut app,
+            Err("macOS protected Keychain rejected the operation (-128).".into()),
+        );
+        assert!(app.secrets.unusable.is_none());
+        assert!(app.lock.error.is_none());
+    }
+
+    #[test]
+    fn forgetting_ends_the_set_up_again_condition() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.touch_off = Some("x".into());
+        forgotten_for_this_book(&mut app);
+        assert!(app.secrets.touch_off.is_none());
+    }
+
+    #[test]
+    fn remembered_books_drop_the_oldest_first() {
+        let mut set = BookSet::default();
+        for i in 0..crate::persist::model::MAX_BOOKS + 5 {
+            set.insert(format!("db#{i:016x}"));
+        }
+        assert_eq!(set.keys().len(), crate::persist::model::MAX_BOOKS);
+        assert!(!set.contains(&format!("db#{:016x}", 0)));
+        assert!(set.contains(&format!("db#{:016x}", crate::persist::model::MAX_BOOKS + 4)));
+        // Marking an old one again makes it the newest.
+        set.insert(format!("db#{:016x}", 5));
+        assert_eq!(
+            set.keys().last().map(String::as_str),
+            Some(format!("db#{:016x}", 5).as_str())
+        );
+    }
+
+    /// One book reached through another spelling of its path is one book.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_root_is_the_same_book() {
+        let dir = std::env::temp_dir().join(format!("rune-book-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/data")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let mut a = App::new();
+        waiting_book(&mut a, &dir.join("real/data").to_string_lossy());
+        let mut b = App::new();
+        waiting_book(&mut b, &dir.join("link/data").to_string_lossy());
+        assert_eq!(book_key(&a), book_key(&b));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

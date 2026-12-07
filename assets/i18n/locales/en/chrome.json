@@ -317,9 +317,9 @@
         "body": "Payments from these stores lack their invoice details until a sync loads them."
       },
       "touchIdOff": {
-        "title": "Touch ID unlock is off",
-        "body": "Kassiber asks for your passphrase until you turn Touch ID on again.",
-        "action": "Enable Touch ID"
+        "title": "Touch ID needs to be set up again",
+        "body": "Kassiber asks for the passphrase of these books until Touch ID is set up again.",
+        "action": "Set up Touch ID"
       },
       "unlockCredentialRemains": {
         "title": "A saved unlock method remains",

@@ -124,10 +124,10 @@ pub struct UiPrefs {
     pub first_sync_done: BTreeMap<String, bool>,
     /// Rune only (`touchIdAsked`): the books (`book_key`) whose lock screen already offered
     /// Touch ID once (`crate::secrets`). Hashes, so no path is stored.
-    pub touch_id_asked: std::collections::BTreeSet<String>,
+    pub touch_id_asked: Vec<String>,
     /// Rune only (`touchIdSaved`): the books saved for Touch ID as far as the app knows, so a
     /// credential lost later (a fingerprint change) is offered as a repair.
-    pub touch_id_saved: std::collections::BTreeSet<String>,
+    pub touch_id_saved: Vec<String>,
     /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
     /// whether it was shown (`crate::star`).
     pub star_prompt: crate::star::Prompt,
@@ -566,16 +566,23 @@ impl UiPrefs {
     }
 }
 
-/// A saved list of book keys: only well-formed ones, bounded.
-fn book_keys(v: &Value) -> std::collections::BTreeSet<String> {
-    v.as_array()
+/// A saved list of book keys, oldest first: only well-formed ones, each once, the newest
+/// `MAX_BOOKS` kept.
+fn book_keys(v: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for k in v
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|k| is_book_key(k))
-        .map(str::to_owned)
-        .take(MAX_BOOKS)
-        .collect()
+    {
+        keys.retain(|x| x != k);
+        keys.push(k.to_owned());
+    }
+    let excess = keys.len().saturating_sub(MAX_BOOKS);
+    keys.drain(..excess);
+    keys
 }
 
 /// `db#<16 hex>`: the book key the per-book maps use (a hash, so no path is stored).

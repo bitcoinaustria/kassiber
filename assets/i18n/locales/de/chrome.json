@@ -317,9 +317,9 @@
         "body": "Bei Zahlungen dieser Stores fehlen die Rechnungsdetails, bis ein Sync sie lädt."
       },
       "touchIdOff": {
-        "title": "Touch-ID-Entsperrung ist aus",
-        "body": "Kassiber fragt nach deiner Passphrase, bis du Touch ID wieder einschaltest.",
-        "action": "Touch ID aktivieren"
+        "title": "Touch ID muss neu eingerichtet werden",
+        "body": "Kassiber fragt nach der Passphrase dieser Bücher, bis Touch ID wieder eingerichtet ist.",
+        "action": "Touch ID einrichten"
       },
       "unlockCredentialRemains": {
         "title": "Eine gespeicherte Entsperrmethode ist noch vorhanden",

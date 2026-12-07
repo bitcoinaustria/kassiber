@@ -154,8 +154,8 @@ fn apply(app: &mut App, p: &UiPrefs) {
     // The identity first: the saved page is only reachable with one.
     app.onboarding.identity = p.identity.clone();
     app.onboarding.first_sync_done = p.first_sync_done.clone();
-    app.secrets.asked = p.touch_id_asked.clone();
-    app.secrets.saved = p.touch_id_saved.clone();
+    app.secrets.asked = crate::secrets::BookSet::from_keys(p.touch_id_asked.clone());
+    app.secrets.saved = crate::secrets::BookSet::from_keys(p.touch_id_saved.clone());
     let a = &mut app.prefs;
     a.lang = p.lang;
     a.currency = p.currency;
@@ -421,20 +421,8 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         last_route: model::route_root(&crate::demo::persisted_route(app))
             .filter(|r| restorable(app, r)),
         identity: crate::demo::persisted_identity(app),
-        touch_id_asked: app
-            .secrets
-            .asked
-            .iter()
-            .take(model::MAX_BOOKS)
-            .cloned()
-            .collect(),
-        touch_id_saved: app
-            .secrets
-            .saved
-            .iter()
-            .take(model::MAX_BOOKS)
-            .cloned()
-            .collect(),
+        touch_id_asked: app.secrets.asked.keys().to_vec(),
+        touch_id_saved: app.secrets.saved.keys().to_vec(),
         first_sync_done: {
             let mut m = app.onboarding.first_sync_done.clone();
             while m.len() > model::MAX_BOOKS {

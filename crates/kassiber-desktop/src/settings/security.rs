@@ -225,7 +225,9 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             "settings:security.biometricUnavailable",
             &[("reason", &reason)],
         )
-    } else if stale {
+    } else if stale && held {
+        // A passphrase change arms the guard for every book; it means something only where a
+        // passphrase was saved.
         t("settings:security.biometricStale")
     } else if configured {
         t(match st.and_then(|s| s.protection) {

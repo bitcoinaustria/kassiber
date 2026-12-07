@@ -107,6 +107,12 @@ pub fn is_cancel(error: &str) -> bool {
             .is_some_and(|rest| rest.starts_with("-128)"))
 }
 
+/// The protected item is there but the Keychain refused to hand it back (any OSStatus but a
+/// cancel): the saved passphrase cannot be used and should be saved again.
+pub fn is_protected_failure(error: &str) -> bool {
+    error.trim().starts_with(PROTECTED_REJECTED) && !is_cancel(error)
+}
+
 /// The translated sentence for a failure this app wrote, or None for text macOS wrote.
 pub fn translated(error: &str) -> Option<String> {
     let error = error.trim();
