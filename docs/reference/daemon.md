@@ -943,11 +943,19 @@ Both kinds are sensitive local-state changes: encrypted databases require
 `args.auth_response.passphrase_secret`, verified with the same throwaway
 SQLCipher round-trip used by reveal requests; plaintext databases require an
 explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). An update that only renames (`label`) or archives or restores
-(`deprecated`) the wallet needs neither: it opens no connection, changes no
-accounting and is undone the same way. Any other config change or `clear`
-still asks, deleting always does, and the desktop's Edit dialog shows the
-passphrase or acknowledgement field only when it asks.
+for deletes). An update that only renames the wallet (`label` alone) needs
+neither: a name opens no connection and changes no accounting. Any config
+change or `clear` beside it still asks, and the desktop's Edit dialog shows the
+passphrase or acknowledgement field only then. `{"wallet":"...","deprecated":true|false}` archives or restores the
+wallet. It is authenticated like every other update: besides taking the wallet
+out of Refresh all and background refresh once it has synced (a wallet that never
+synced, and a forced-full sync of all wallets, still include it; see
+[backends](backends.md)), `deprecated` decides custody's owner when two wallets
+claim the same coins (the non-archived one wins), so it is an accounting input.
+The desktop's Archive dialog is the plaintext acknowledgement on a plaintext book
+and asks for the passphrase on an encrypted one. Asking for the state the wallet
+is already in writes nothing (journal inputs stay as they are), so a repeated or
+retried request has no effect.
 
 ## Desktop invoke contract
 
@@ -1435,7 +1443,8 @@ and the suggestion stays unreviewed until the user accepts it. It refuses with `
 payment_ledger_books_lightning`) while a payment ledger books the same store's
 Lightning, which would count those payments twice, and BTCPay setup refuses a
 payment ledger for a store whose Lightning a wallet already takes
-(`mapped_to_wallet`). Like every wallet config change it marks journals for
+(`mapped_to_wallet`, or `configured_via_other_key` when the link was made
+through another saved key for the same server). Like every wallet config change it marks journals for
 reprocessing.
 
 `ui.connections.btcpay.detach` (`{backend, store_id, payment_method_id,

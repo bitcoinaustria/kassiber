@@ -98,6 +98,75 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             false,
         );
     }
+    let l = t("connections:balanceChecks.menuAdd");
+    p.item(
+        menu_item(tk, "wd-menu-add-balance", &I::SCALE, &l, false, true).on_press(|a: &mut App| {
+            close_menu(a);
+            crate::wallets::checks::open_add(a);
+        }),
+        "wd-menu-add-balance",
+        l,
+        true,
+        false,
+    );
+    // Archive: Refresh all and background refresh skip the wallet (`archive`).
+    let archived = super::actions::is_deprecated(app, c);
+    let l = t(if archived {
+        "connections:detail.archive.restoreMenu"
+    } else {
+        "connections:detail.archive.menu"
+    });
+    p.item(
+        menu_item(
+            tk,
+            "wd-menu-archive",
+            if archived {
+                &I::UNDO_2
+            } else {
+                &I::FILE_ARCHIVE
+            },
+            &l,
+            false,
+            true,
+        )
+        .on_press(super::archive::open),
+        "wd-menu-archive",
+        l,
+        true,
+        false,
+    );
+    // Coverage's "No activity after…", here too while the Status card stays away.
+    if crate::wallets::sources::attestable(app, c) {
+        let l = t("connections:coverage.card.attest");
+        p.item(
+            menu_item(tk, "wd-menu-attest", &I::CALENDAR_DAYS, &l, false, true).on_press(
+                |a: &mut App| {
+                    close_menu(a);
+                    crate::wallets::sources::open_attest(a);
+                },
+            ),
+            "wd-menu-attest",
+            l,
+            true,
+            false,
+        );
+    }
+    // And "Clear statement", which a current, otherwise quiet wallet shows nowhere else.
+    if crate::wallets::sources::attested(app, c) {
+        let l = t("connections:coverage.card.attestClear");
+        p.item(
+            menu_item(tk, "wd-menu-attest-clear", &I::X, &l, false, true).on_press(
+                |a: &mut App| {
+                    close_menu(a);
+                    crate::wallets::sources::open_clear(a);
+                },
+            ),
+            "wd-menu-attest-clear",
+            l,
+            true,
+            false,
+        );
+    }
     if !exchange {
         let l = t("connections:detail.fullRescan");
         let mut item = menu_item(tk, "wd-menu-rescan", &I::ROTATE_CCW, &l, false, !busy);
@@ -200,8 +269,8 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         .map(str::to_owned);
     let chain = super::wallet_chain(app, c);
     let mut items: Vec<El> = vec![];
-    // Renaming and archiving are saved as they are; anything more asks for the passphrase or
-    // the typed confirmation, and only then shows its field.
+    // A new name is saved as it is; anything more asks for the passphrase or the typed
+    // confirmation, and only then shows its field.
     let confirm = actions::edit_needs_confirm(app, c);
     items.push(ui::dialog_header(
         tk,
@@ -703,43 +772,6 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                 )),
         );
     }
-    let dep = col()
-        .gap(tk.r(0.125))
-        .grow(1.0)
-        .shrink()
-        .child(
-            text(t("connections:detail.edit.deprecated"))
-                .font(tk.tsm(400.0))
-                .color(tk.fg),
-        )
-        .child(
-            text(t("connections:detail.edit.deprecatedHelper"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .w_full(),
-        );
-    items.push(
-        col()
-            .w_full()
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-            .border_layout()
-            .child(ui::checkbox_row(
-                tk,
-                "wd-edit-deprecated",
-                e.deprecated,
-                true,
-                &t("connections:detail.edit.deprecated"),
-                dep,
-                |a: &mut App| {
-                    if let Some(f) = a.wallets.detail.edit.as_mut() {
-                        f.deprecated = !f.deprecated;
-                    }
-                },
-            )),
-    );
     if confirm && enc {
         let name = t("connections:detail.edit.passphrase");
         items.push(ui::group(

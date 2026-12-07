@@ -311,7 +311,6 @@ pub fn open_edit(app: &mut App) {
             .unwrap_or_default(),
         gap: edit_text(&c.gap.map(|g| format!("{}", g as i64)).unwrap_or_default()),
         birthday: edit_text(&birthday_of(app, &c)),
-        deprecated: is_deprecated(app, &c),
         ..EditForm::default()
     };
     let d = &mut app.wallets.detail;
@@ -392,8 +391,8 @@ pub fn submit_edit(app: &mut App) {
         Ok(request) => request,
         Err(message) => return edit_error(app, message),
     };
-    // Renaming and archiving need no re-authentication: they open no connection, change no
-    // accounting and are undone the same way (docs/reference/daemon.md). Anything else does.
+    // A new name needs no re-authentication: it opens no connection and changes no
+    // accounting (docs/reference/daemon.md). Anything else does.
     if !housekeeping {
         if enc && e.passphrase.text.is_empty() {
             return edit_error(app, t("connections:detail.auth.enterPassphrase"));
@@ -439,8 +438,8 @@ pub fn submit_edit(app: &mut App) {
     }
 }
 
-/// Whether the open Edit form changes more than the name or the archived flag, so it asks for
-/// the passphrase or the typed confirmation: not while nothing, or only those, changed.
+/// Whether the open Edit form changes more than the name, so it asks for the passphrase or the
+/// typed confirmation: not while nothing, or only the name, changed.
 pub fn edit_needs_confirm(app: &App, c: &Conn) -> bool {
     let Some(e) = app.wallets.detail.edit.as_ref() else {
         return false;
@@ -452,7 +451,7 @@ pub fn edit_needs_confirm(app: &App, c: &Conn) -> bool {
 }
 
 /// The `ui.wallets.update` arguments the Edit form asks for (without re-authentication), and
-/// whether they only rename or archive the wallet.
+/// whether they only rename the wallet.
 fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>, bool), String> {
     let next_label = e.label.text.trim().to_owned();
     let kind = edit_kind(c);
@@ -561,14 +560,12 @@ fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>
             changes.insert("btcpay_provenance".into(), json!(next));
         }
     }
-    if e.deprecated != is_deprecated(app, c) {
-        changes.insert("deprecated".into(), json!(e.deprecated));
-    }
     if !label_changed && changes.is_empty() && clear.is_empty() {
         return Err(t("connections:detail.edit.errorChangeNothing"));
     }
-    // A name and archiving need no confirmation; any other change does.
-    let housekeeping = changes.keys().all(|k| k == "deprecated") && clear.is_empty();
+    // A new name needs no confirmation; any other change does (archiving has its own
+    // authenticated dialog).
+    let housekeeping = changes.is_empty() && clear.is_empty();
     let mut args = Map::new();
     args.insert("wallet".into(), json!(c.id));
     if label_changed {

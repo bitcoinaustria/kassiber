@@ -578,3 +578,46 @@ pub fn skeleton(tk: &Tk, w: Option<f32>, h: f32) -> El {
         None => e.w_full(),
     }
 }
+
+/// One row of the wallet page's Status card: an icon in its tone, a title, detail lines and the
+/// row's actions on the right. Rows sit flat in the card (no fill or border of their own); the
+/// tone is the icon's and title's ink.
+pub fn status_row(
+    tk: &Tk,
+    key: &str,
+    glyph: &'static rune::Icon,
+    ink: rune::Color,
+    title: El,
+    details: Vec<El>,
+    actions: Vec<El>,
+) -> El {
+    let mut r = rune::row()
+        .key(key.to_owned())
+        .w_full()
+        .px(tk.r(1.0))
+        .py(tk.r(0.75))
+        .gap(tk.r(0.75))
+        .items_start()
+        .child(crate::ui::ic(glyph, tk.r(1.0), ink).mt(tk.r(0.125)))
+        .child(
+            rune::col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(tk.r(0.25))
+                .child(title)
+                .children(details),
+        );
+    if !actions.is_empty() {
+        r = r.child(rune::row().gap(tk.r(0.5)).center_y().children(actions));
+    }
+    r
+}
+
+/// A status row's detail line.
+pub fn status_detail(tk: &Tk, s: String, ink: rune::Color) -> El {
+    rune::text(s)
+        .font(tk.txs(400.0).lh(tk.r(1.25)))
+        .color(ink)
+        .wrap()
+        .w_full()
+}
