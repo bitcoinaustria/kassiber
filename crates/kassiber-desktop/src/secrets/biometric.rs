@@ -79,8 +79,10 @@ fn prompt() -> String {
 
 pub const TOUCH_ID_DESKTOP_ONLY: &str =
     "Touch ID passphrase unlock is only available in the macOS desktop app.";
-/// A build without the release's Keychain group (unsigned, ad-hoc, development).
-pub const TOUCH_ID_SIGNED_ONLY: &str = "Touch ID unlock needs the signed Kassiber app.";
+/// A build without the release's Keychain group (unsigned, ad-hoc, development). The operator
+/// helper prints it after `kassiber native auth: `, so it is one of the texts the log's secret
+/// floor lets through unchanged (`NATIVE_AUTH_ERROR_MESSAGES`): keep the two in step.
+pub const TOUCH_ID_SIGNED_ONLY: &str = "This build cannot access the protected Keychain item; reopen a production-entitled build to manage it.";
 
 /// The user closed the Touch ID sheet (Cancel, "Enter Password", or the system took it away):
 /// nothing failed.
