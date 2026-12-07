@@ -330,6 +330,16 @@ fn menu(c: &Ctx, record: &Value, r: &SwapRoute, from: &str, to: &str, layer: &mu
     trigger
 }
 
+/// A wallet name as assistive technology reads it: masked while sensitive values are hidden,
+/// as `sensitive()` masks its label.
+fn shown_name(c: &Ctx, name: &str) -> String {
+    if c.hide {
+        crate::i18n::t("transactions:graph.hidden")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// One leg as a pill: rail logo, wallet, amount (and the asset where the two legs differ). The
 /// leg's role, network, date and txid are its hover text. `selected` is Some when the pill picks
 /// whose graph is drawn below (true for the leg drawn).
@@ -367,7 +377,7 @@ fn leg_pill(
         .gap(tk.r(0.375))
         .center_y()
         .radius(h / 2.0)
-        .label(format!("{label}: {}", wallet(leg)))
+        .label(format!("{label}: {}", shown_name(c, &wallet(leg))))
         .help(help)
         .child(lead(c, leg))
         .child(crate::custody::kit::wallet_name_fit(
@@ -645,7 +655,7 @@ pub fn card(
     .key(format!("graph-route-legs{}", c.sfx))
     .min_w(0.0)
     .shrink()
-    .label(format!("{from} → {to}"));
+    .label(format!("{} → {}", shown_name(c, &from), shown_name(c, &to)));
     if pick.is_some() {
         legs = legs.role("radiogroup").label(S::graph_of()).focus_group();
     }
@@ -841,7 +851,11 @@ pub fn exchange_card(
     .min_w(0.0)
     .shrink()
     .role("group")
-    .label(format!("{} → {}", wallet(&r.out_leg), wallet(&r.in_leg)));
+    .label(format!(
+        "{} → {}",
+        shown_name(c, &wallet(&r.out_leg)),
+        shown_name(c, &wallet(&r.in_leg))
+    ));
 
     // The exchange's fee, the blockchain transaction (drawn below) and the exchange's
     // reference are behind the info mark after the title.

@@ -55,14 +55,32 @@ fn diagnostic(p: Option<&Payload>) -> Option<(&'static str, &'static str)> {
 
 /// A settled record with nothing to draw and nothing to do about it (an exchange trade, a manual
 /// entry, an asset the graph doesn't cover): the panel shows no empty state for it. A Liquid
-/// record that needs a backend, a failed read and the loading state keep theirs.
+/// record that needs a backend, a failed read, the loading state and a payload saying why its
+/// references could not be read (`reference_failure`) keep theirs.
 pub fn nothing_to_show(p: Option<&Payload>, loading: bool, error: Option<&str>) -> bool {
     !loading
         && error.is_none()
         && p.is_some_and(|p| {
             p.unsupported_reason.as_deref() != Some("liquid_reference_graph_not_local")
+                && !reference_failure(p)
         })
         && diagnostic(p).is_none()
+}
+
+/// Warnings that explain why a record's references could not be read (`enrich` in
+/// crates/journals/src/transaction_graph.rs): they stay visible with the empty state.
+fn reference_failure(p: &Payload) -> bool {
+    p.warnings.iter().any(|w| {
+        matches!(w.level.as_deref(), Some("warning") | Some("error"))
+            && matches!(
+                w.code.as_str(),
+                "local_reference_conflict"
+                    | "invalid_reference_scope"
+                    | "book_network_mismatch"
+                    | "graph_lookup_failed"
+                    | "graph_lookup_warning"
+            )
+    })
 }
 
 fn action_button(c: &Ctx, target: &'static str, key: &'static str) -> El {
@@ -375,4 +393,37 @@ pub fn technical(c: &Ctx, p: &Payload) -> Option<El> {
         out = out.child(grid);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn graphless(code: &str, level: &str) -> Payload {
+        Payload::parse(&json!({
+            "transaction": {"id": "t1", "chain": "bitcoin", "network": "main"},
+            "supportLevel": "graphless",
+            "warnings": [{"code": code, "level": level, "message": "m"}],
+            "inputs": [], "outputs": [],
+        }))
+        .unwrap()
+    }
+
+    /// A graphless record is quiet unless a warning says why its references could not be read.
+    #[test]
+    fn reference_failures_keep_the_empty_state() {
+        let quiet = graphless("custody_projection_stale", "warning");
+        assert!(nothing_to_show(Some(&quiet), false, None));
+        for code in [
+            "local_reference_conflict",
+            "invalid_reference_scope",
+            "book_network_mismatch",
+        ] {
+            let p = graphless(code, "warning");
+            assert!(!nothing_to_show(Some(&p), false, None), "{code}");
+        }
+        assert!(!nothing_to_show(None, true, None), "loading");
+    }
 }

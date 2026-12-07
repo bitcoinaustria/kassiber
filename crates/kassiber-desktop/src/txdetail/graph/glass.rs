@@ -368,9 +368,10 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The canvas height that shows the content at full width, with `pad` px above and below.
+    /// The canvas height that shows the framed height (`hh`, what the camera scales by) at full
+    /// width, with `pad` px above and below.
     pub fn fit_height(&self, w: f32, pad: f32) -> f32 {
-        (w as f64 * self.span / self.hw) as f32 + 2.0 * pad
+        (w as f64 * self.hh / self.hw) as f32 + 2.0 * pad
     }
 }
 

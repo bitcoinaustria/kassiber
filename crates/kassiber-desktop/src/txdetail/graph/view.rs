@@ -38,6 +38,15 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
     let w = canvas_width(cx, &key, if v == View::Expanded { 1120.0 } else { 900.0 });
     let scene = glass::layout_cached(p, c.hide);
     let frame = scene.frame();
+    // Inline, the camera frames the content's own height (not the web's minimum), so the canvas
+    // fitted to it and the camera's scale agree and a flat scene is drawn at full width.
+    let frame = match v {
+        View::Compact => glass::Frame {
+            hh: frame.span.max(0.25),
+            ..frame
+        },
+        View::Expanded => frame,
+    };
     let h = match v {
         // Inline: as tall as the content at full width, between a floor (a hover card fits) and
         // the old fixed height, so a flat piece does not sit in an empty band.
