@@ -1125,7 +1125,13 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
                 } else {
                     shown(app, e)
                 };
-                record_credential_remains(app, vec![e, keychain_access_hint(touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE)])
+                record_credential_remains(
+                    app,
+                    vec![
+                        e,
+                        keychain_access_hint(touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE),
+                    ],
+                )
             }
         },
         ForgetOrigin::ForgetAll => {
