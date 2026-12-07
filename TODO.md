@@ -979,6 +979,11 @@ projections stay Python. Progress and remaining work for this slice:
   API key or token on an `http://` route to any host (a self-hosted Coinos
   URL included); refuse credentials on plain HTTP except to loopback or an
   onion route, with a regression per exchange kind (CodeRabbit on #968).
+- [ ] Exchange connection create: the shared desktop create commits the
+  backend (with its key or token) before it creates or attaches the wallet,
+  and a failed wallet step only tries to delete the backend; an interrupted
+  create can leave the backend without its wallet, and a retry picks a new
+  backend name. Write both in one transaction (CodeRabbit on #968).
 - [ ] Exchange HTTP errors: the shared client quotes up to 200 characters of
   a non-2xx body (credentials withheld) for every exchange; decide whether
   exchange errors should show only the status, since a self-hosted server's
