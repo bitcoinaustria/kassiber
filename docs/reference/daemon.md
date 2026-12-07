@@ -1415,6 +1415,14 @@ generated for its wallets, `<connection> - <store> - <method>`
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
 
+The Transactions list's `paymentMethod` (and its network filter) reads a
+BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark
+wallet's own movements are `Ark`, its Lightning sends and receipts
+`Lightning`, and its on-chain receipts, sends, boards, offboards, exits and
+their fees and claims (`exit-fee`, `exit-claim`) `On-chain`; a payment ledger's rows follow their payment method (`BTC-LN` and
+`BTC-LNURL` are `Lightning`); a BTCPay wallet source follows its stored payment
+method. This changes only the display: stored rows and journals are as before.
+
 ## Backend certificate kinds
 
 `ui.backends.certificate.fetch` (`{name}`) and `ui.backends.certificate.trust`
