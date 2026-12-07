@@ -169,7 +169,14 @@ fn require_enabled(context: &Context, once: bool) -> Result<()> {
         )
         .with_hint("Turn off offline mode to connect."));
     }
-    if once && !env_disabled(context) {
+    if once {
+        if env_disabled(context) {
+            return Err(AppError::new(
+                "update_checks_disabled",
+                "GitHub update checks are disabled by KASSIBER_DISABLE_UPDATE_CHECK",
+            )
+            .with_hint("Unset KASSIBER_DISABLE_UPDATE_CHECK to check for updates."));
+        }
         return Ok(());
     }
     if enabled(context)? {

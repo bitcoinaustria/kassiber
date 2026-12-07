@@ -154,6 +154,13 @@ rotation therefore needs a release signed with the old key that ships the
 new one; builds older than the rotation report later releases as unverified
 and send users to the release page.
 
+`kassiber update` reports `signature_status` (`verified`, `missing` or
+`invalid`) and `newer_release_unverified`; `update_available` is true only for
+a verified newer release. `verify-download` without every input also reports
+`file` (the name on disk), `version`, `manifest_source` (`files` or
+`update_check`), `built_in_key` and `newer_than_running`. `update --once` is
+left out of `kassiber update --help`'s usage (recorded sessions pin that line).
+
 ## User verification
 
 With Kassiber installed, put the manifest and its `.sig` from the release

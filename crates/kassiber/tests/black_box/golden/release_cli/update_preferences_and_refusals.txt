@@ -178,8 +178,7 @@ offline.json: "broken"
 $ --format json update --status --disable-checks
 exit 2
 --- stderr
-usage: kassiber update [-h]
-                       [--enable-checks | --disable-checks | --status | --once]
+usage: kassiber update [-h] [--enable-checks | --disable-checks | --status]
 kassiber update: error: argument --disable-checks: not allowed with argument --status
 === preference files
 
@@ -306,8 +305,7 @@ offline.json: "broken"
 $ --format table update --status --disable-checks
 exit 2
 --- stderr
-usage: kassiber update [-h]
-                       [--enable-checks | --disable-checks | --status | --once]
+usage: kassiber update [-h] [--enable-checks | --disable-checks | --status]
 kassiber update: error: argument --disable-checks: not allowed with argument --status
 === preference files
 
@@ -418,8 +416,7 @@ offline.json: "broken"
 $ --format plain update --status --disable-checks
 exit 2
 --- stderr
-usage: kassiber update [-h]
-                       [--enable-checks | --disable-checks | --status | --once]
+usage: kassiber update [-h] [--enable-checks | --disable-checks | --status]
 kassiber update: error: argument --disable-checks: not allowed with argument --status
 === preference files
 

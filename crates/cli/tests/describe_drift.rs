@@ -119,8 +119,9 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
-    // `update --once` follows `--status`, described as it is
-    // (docs/reference/privacy-and-security.md#update-checks), and
+    // `update --once` follows `--status`, described as it is but with no help
+    // (hidden from usage, which recorded sessions pin;
+    // docs/reference/privacy-and-security.md#update-checks), and
     // `verify-download`'s inputs are optional, their help naming the default
     // (docs/reference/release-signing.md#user-verification).
     for command in commands.iter_mut() {
@@ -137,8 +138,8 @@ fn python_catalog() -> Value {
                 .replace("\"status\"", "\"once\"")
                 .replace("\"--status\"", "\"--once\"")
                 .replace(
-                    "Show the persisted update-check permission without contacting GitHub",
-                    kassiber_cli::spec::UPDATE_ONCE_HELP,
+                    "\"Show the persisted update-check permission without contacting GitHub\"",
+                    "null",
                 );
             arguments.push(kassiber_pytext::loads(&once).unwrap());
         } else if kind == "verify-download" {
