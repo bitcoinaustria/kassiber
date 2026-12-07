@@ -164,20 +164,32 @@ impl Default for Ui {
     }
 }
 
-/// (locked, settings open, encrypted, the data root the status is for).
-type Seen = (bool, bool, bool, Option<String>);
+/// What the Touch ID status depends on.
+#[derive(Clone, PartialEq, Eq)]
+struct Seen {
+    locked: bool,
+    settings_open: bool,
+    encrypted: bool,
+    /// The data root the status is for.
+    root: Option<String>,
+}
 
 fn seen_now(app: &App) -> Seen {
-    (
-        app.locked,
-        app.shell.settings_open,
-        encrypted(app),
-        data_root(app).or_else(|| {
-            app.daemon
-                .data_root()
-                .map(|p| p.to_string_lossy().into_owned())
-        }),
-    )
+    Seen {
+        locked: app.locked,
+        settings_open: app.shell.settings_open,
+        encrypted: encrypted(app),
+        root: status_root(app),
+    }
+}
+
+/// The data root the commands run for: a book waiting on the lock screen, else the daemon's.
+fn status_root(app: &App) -> Option<String> {
+    data_root(app).or_else(|| {
+        app.daemon
+            .data_root()
+            .map(|p| p.to_string_lossy().into_owned())
+    })
 }
 
 struct Inflight {
@@ -240,7 +252,8 @@ enum Job {
 }
 
 enum Outcome {
-    Status(Result<TouchIdPassphraseStatus, String>),
+    /// The data root it was read for, and the status.
+    Status(Option<String>, Result<TouchIdPassphraseStatus, String>),
     Store(StoreOrigin, Result<TouchIdPassphraseStatus, String>),
     Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, String>),
     Unlock(Result<desktop::UnlockFetch, String>),
@@ -264,6 +277,9 @@ fn spawn(app: &mut App, job: Job) {
 
 fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
     let active: Option<PathBuf> = app.daemon.data_root().map(|p| p.to_path_buf());
+    let for_root = root
+        .clone()
+        .or_else(|| active.as_deref().map(|p| p.to_string_lossy().into_owned()));
     let outbox = app.secrets.outbox.clone();
     app.secrets.running += 1;
     let work = move || {
@@ -271,7 +287,7 @@ fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
         let kc = b.keychain();
         let scope = desktop::scope_for_data_root(root.as_deref(), active.as_deref());
         let outcome = match job {
-            Job::Status => Outcome::Status(desktop::status_command(&kc, &scope)),
+            Job::Status => Outcome::Status(for_root, desktop::status_command(&kc, &scope)),
             Job::Store {
                 passphrase,
                 stale_generation,
@@ -319,13 +335,12 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let now = seen_now(app);
     if app.secrets.seen.as_ref() != Some(&now) {
         let before = app.secrets.seen.replace(now.clone());
-        let (locked, open, enc, root) = now;
         let became = |was: Option<bool>, is: bool| is && was != Some(true);
         // Another book (a switch, or a book waiting on the lock screen) has its own enrollment.
-        let moved = |b: &Seen| b.2 != enc || b.3 != root;
-        if became(before.as_ref().map(|b| b.0), locked)
-            || became(before.as_ref().map(|b| b.1), open)
-            || (before.as_ref().is_some_and(moved) && (locked || open))
+        let moved = |b: &Seen| b.encrypted != now.encrypted || b.root != now.root;
+        if became(before.as_ref().map(|b| b.locked), now.locked)
+            || became(before.as_ref().map(|b| b.settings_open), now.settings_open)
+            || (before.as_ref().is_some_and(moved) && (now.locked || now.settings_open))
         {
             refresh_status(app);
             changed = true;
@@ -369,7 +384,12 @@ pub fn settle(app: &mut App, timeout: Duration) {
 
 fn apply(app: &mut App, o: Outcome) {
     match o {
-        Outcome::Status(r) => {
+        Outcome::Status(root, r) => {
+            // A read for another book (switched since it started) is dropped; the switch started
+            // the read for the current one.
+            if root != status_root(app) {
+                return;
+            }
             app.secrets.status_pending = false;
             app.secrets.status = Some(r.unwrap_or_else(failed_status));
         }
@@ -395,6 +415,7 @@ fn failed_status(reason: String) -> TouchIdPassphraseStatus {
         protection: None,
         reason: Some(reason),
         stale_generation: None,
+        retained_copy: false,
     }
 }
 
@@ -653,6 +674,11 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
 }
 
 fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus, String>) {
+    // Enrolled, but an older login-Keychain copy another build owns could not be removed: the
+    // single-copy rule is surfaced rather than failing an enrollment that works.
+    if r.as_ref().is_ok_and(|s| s.retained_copy) {
+        record_credential_remains(app, vec![t("settings:touchId.fallbackCopyRemains")]);
+    }
     match origin {
         StoreOrigin::Enroll => {
             let status = match r {
@@ -811,15 +837,23 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
 
 /// `canEnrollTouchIdPassphrase`: the "Use Touch ID next time" switch is offered.
 pub fn can_enroll(app: &App) -> bool {
-    let s = app.secrets.status.as_ref();
     touch_id_supported()
         && app.passphrase_required()
-        && s.is_none_or(|s| s.available)
-        && (!app.settings.prefs.touch_id_unlock || s.is_some_and(|s| s.stale))
+        && offers_enrollment(
+            app.settings.prefs.touch_id_unlock,
+            app.secrets.status.as_ref(),
+        )
 }
 
-/// The switch's value: as set, else the default (`touchIdEnabled && canEnrollTouchId`, which
-/// is false whenever the switch shows unless the saved passphrase went stale).
+/// The status half of [`can_enroll`]. With Touch ID turned on, a missing (or stale) saved
+/// passphrase is offered again: otherwise the lock screen shows neither the Touch ID button nor
+/// a way to save the passphrase.
+fn offers_enrollment(touch_id_on: bool, s: Option<&TouchIdPassphraseStatus>) -> bool {
+    s.is_none_or(|s| s.available) && (!touch_id_on || s.is_some_and(|s| s.stale || !s.configured))
+}
+
+/// The switch's value: as set, else the default (`touchIdEnabled && canEnrollTouchId`: on when
+/// Touch ID was turned on but its saved passphrase is missing or stale).
 pub fn enroll_switch(app: &App) -> bool {
     can_enroll(app)
         && app
@@ -852,6 +886,10 @@ pub fn lock_note(app: &App) -> Option<String> {
             None => t("chrome:lock.touchIdUnavailable"),
         })
     } else if !s.configured {
+        // The "Use Touch ID next time" switch is the answer when it is offered.
+        if s.reason.is_none() && can_enroll(app) {
+            return None;
+        }
         Some(match &s.reason {
             Some(r) => tr("chrome:lock.touchIdNotSetUpReason", &[("reason", r)]),
             None => t("chrome:lock.touchIdNotSetUp"),
@@ -1276,6 +1314,56 @@ mod tests {
     #[test]
     fn scene_names_are_prefixed() {
         assert!(SCENES.iter().all(|(n, _)| n.starts_with("secrets-")));
+    }
+
+    fn status(available: bool, configured: bool) -> TouchIdPassphraseStatus {
+        TouchIdPassphraseStatus {
+            platform: store::SecretStorePlatform::Macos,
+            available,
+            configured,
+            stale: false,
+            protection: configured.then_some(TouchIdProtection::BiometryCurrentSet),
+            reason: None,
+            stale_generation: None,
+            retained_copy: false,
+        }
+    }
+
+    #[test]
+    fn the_lock_screen_offers_enrollment_when_the_saved_passphrase_is_missing() {
+        // Touch ID turned on, nothing saved: offered (it used to show neither button nor switch).
+        assert!(offers_enrollment(true, Some(&status(true, false))));
+        // Turned on and saved: the Touch ID button instead.
+        assert!(!offers_enrollment(true, Some(&status(true, true))));
+        // Turned off: offered while Touch ID can be used at all.
+        assert!(offers_enrollment(false, None));
+        assert!(offers_enrollment(false, Some(&status(true, true))));
+        assert!(!offers_enrollment(false, Some(&status(false, false))));
+        // Stale: offered again.
+        let mut stale = status(true, false);
+        stale.stale = true;
+        assert!(offers_enrollment(true, Some(&stale)));
+    }
+
+    #[test]
+    fn a_status_read_for_another_book_is_dropped() {
+        let mut app = App::new();
+        app.lock.pending_project = Some(json!({"id": "b", "data_root": "/books/b/data"}));
+        app.secrets.status_pending = true;
+        apply(
+            &mut app,
+            Outcome::Status(Some("/books/a/data".into()), Ok(status(true, true))),
+        );
+        assert!(app.secrets.status.is_none() && app.secrets.status_pending);
+        apply(
+            &mut app,
+            Outcome::Status(Some("/books/b/data".into()), Ok(status(true, false))),
+        );
+        assert!(!app.secrets.status_pending);
+        assert_eq!(
+            app.secrets.status.as_ref().map(|s| s.configured),
+            Some(false)
+        );
     }
 
     #[test]

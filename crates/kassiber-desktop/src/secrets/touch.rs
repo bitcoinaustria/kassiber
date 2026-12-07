@@ -68,6 +68,10 @@ pub struct TouchIdPassphraseStatus {
     pub reason: Option<String>,
     #[serde(rename = "staleGeneration", skip_serializing_if = "Option::is_none")]
     pub stale_generation: Option<String>,
+    /// Enrolled in the protected Keychain, but a login-Keychain copy of the passphrase is still
+    /// there (another build owns it, so this one could not remove it).
+    #[serde(skip)]
+    pub retained_copy: bool,
 }
 
 impl TouchIdPassphraseStatus {
@@ -80,6 +84,7 @@ impl TouchIdPassphraseStatus {
             protection: None,
             reason: None,
             stale_generation: None,
+            retained_copy: false,
         }
     }
 }
@@ -118,6 +123,12 @@ impl Keychain<'_> {
                     let mut s = TouchIdPassphraseStatus::new(platform, true);
                     s.configured = protection.is_some();
                     s.protection = protection;
+                    // Attributes only: no prompt, even for an item another build owns.
+                    s.retained_copy = protection == Some(TouchIdProtection::BiometryCurrentSet)
+                        && self
+                            .store
+                            .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
+                            .unwrap_or(false);
                     s
                 }
                 Err(reason) => {
@@ -508,7 +519,7 @@ where
         Ok(())
     } else {
         Err(format!(
-            "Desktop credential cleanup is incomplete ({}). Retry Forget Touch ID from a build that can access both stores, or delete the \"{DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE}\" item in Keychain Access.",
+            "Desktop credential cleanup is incomplete ({}). Enrollment markers were preserved; retry Forget Touch ID from a build that can access both stores.",
             failures.join("; ")
         ))
     }
@@ -781,6 +792,50 @@ mod tests {
             s.exists(DESKTOP_APPLICATION_GATE_MARKER_SERVICE, ACCOUNT)
                 .unwrap()
         );
+    }
+
+    /// A login copy another build owns survives a protected enrollment: the enrollment stands
+    /// and the status says a copy remains, so the app can tell the user.
+    #[test]
+    fn a_fallback_copy_another_build_owns_is_reported_after_protected_enrollment() {
+        let s = store();
+        s.set(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, ACCOUNT, b"old")
+            .unwrap();
+        let foreign = ForeignOwned {
+            inner: &s,
+            services: &[DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE],
+        };
+        let bio = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &foreign,
+            bio: &bio,
+            macos: true,
+        };
+        kc.store_passphrase(ACCOUNT, "new").unwrap();
+        let status = kc.status(ACCOUNT, false);
+        assert_eq!(
+            status.protection,
+            Some(TouchIdProtection::BiometryCurrentSet)
+        );
+        assert!(status.retained_copy);
+        // The protected item is what unlocks.
+        assert_eq!(
+            kc.get_passphrase(ACCOUNT, false)
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("new")
+        );
+        // Without a leftover the flag stays off.
+        let clean = store();
+        let bio = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &clean,
+            bio: &bio,
+            macos: true,
+        };
+        kc.store_passphrase(ACCOUNT, "p").unwrap();
+        assert!(!kc.status(ACCOUNT, false).retained_copy);
     }
 
     /// Items another build wrote: this one may read their attributes but not change them.

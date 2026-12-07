@@ -87,6 +87,25 @@ struct Finished {
     ai_mode: AiMode,
     gains: String,
     days: u32,
+    /// The passphrase `ui.secrets.init` was sent with, when Setup asked for Touch ID: the form
+    /// stays editable while the request runs, so it is taken at submit, not from the reply.
+    touch_id: Option<SubmittedPassphrase>,
+}
+
+/// The passphrase Setup saves for Touch ID, taken when `ui.secrets.init` is sent.
+fn setup_touch_id(form: &Form) -> Option<SubmittedPassphrase> {
+    (form.db_mode == DbMode::Sqlcipher && form.enable_touch_id)
+        .then(|| SubmittedPassphrase(zeroize::Zeroizing::new(form.passphrase.text.clone())))
+}
+
+/// A submitted passphrase that never prints.
+#[derive(Clone, PartialEq)]
+struct SubmittedPassphrase(zeroize::Zeroizing<String>);
+
+impl std::fmt::Debug for SubmittedPassphrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubmittedPassphrase([redacted])")
+    }
 }
 
 #[derive(Default)]
@@ -504,6 +523,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         }
     }
     let encrypted = app.onboarding.form.db_mode == DbMode::Sqlcipher;
+    let touch_id = setup_touch_id(&app.onboarding.form);
     app.onboarding.finishing = Some(Finished {
         stage: if encrypted {
             Finish::Secrets
@@ -514,6 +534,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         ai_mode,
         gains,
         days,
+        touch_id,
     });
     if encrypted {
         let f = &app.onboarding.form;
@@ -993,9 +1014,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 finish_failed(app, msg);
             }
             None => {
-                if app.onboarding.form.enable_touch_id {
-                    let passphrase =
-                        zeroize::Zeroizing::new(app.onboarding.form.passphrase.text.clone());
+                let submitted = app
+                    .onboarding
+                    .finishing
+                    .as_mut()
+                    .and_then(|f| f.touch_id.take());
+                if let Some(SubmittedPassphrase(passphrase)) = submitted {
                     crate::secrets::enroll_after_setup(app, passphrase);
                 }
                 send_complete(app);
@@ -1361,4 +1385,27 @@ pub fn is_first_sync(app: &App) -> bool {
             .copied()
             .unwrap_or(false)
     })
+}
+
+#[cfg(test)]
+mod touch_id_tests {
+    use super::*;
+
+    #[test]
+    fn setup_takes_the_submitted_passphrase_only_when_touch_id_was_asked_for() {
+        let mut form = Form {
+            db_mode: DbMode::Sqlcipher,
+            passphrase: rune::TextEdit::new("submitted"),
+            ..Form::default()
+        };
+        assert!(setup_touch_id(&form).is_none());
+        form.enable_touch_id = true;
+        let taken = setup_touch_id(&form).expect("taken");
+        // An edit after submitting does not change what is enrolled.
+        form.passphrase = rune::TextEdit::new("edited later");
+        assert_eq!(taken.0.as_str(), "submitted");
+        assert!(!format!("{taken:?}").contains("submitted"));
+        form.db_mode = DbMode::Plaintext;
+        assert!(setup_touch_id(&form).is_none());
+    }
 }

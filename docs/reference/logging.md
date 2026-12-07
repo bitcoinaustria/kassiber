@@ -189,6 +189,11 @@ message.
   broker and has no generic export or durable activity table.
 - **Desktop app** — daemon transport round-trips ("Daemon invoke finished",
   derived from the app's request timings) and supervisor lifecycle events.
+- **Desktop Touch ID** — warnings under module `touch-id` when the native
+  Touch ID or Keychain step fails: a rejected unlock (the lock screen only says
+  it failed), a Touch ID enrollment Setup asked for but could not save, and a
+  credential that could not follow migrated books. The text is the system's
+  error message past the secret floor; never a passphrase.
 
 ## AI tool failures
 
