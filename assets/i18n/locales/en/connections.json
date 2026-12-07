@@ -168,7 +168,9 @@
       "remove": "Remove wallet…",
       "methods": "Payment methods…",
       "removeStore": "Remove store…",
-      "rename": "Rename…"
+      "rename": "Rename…",
+      "archive": "Archive…",
+      "restore": "Restore"
     }
   },
   "detail": {

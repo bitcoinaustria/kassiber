@@ -571,6 +571,11 @@ pub fn open_rename(app: &mut App, id: &str) {
     on_page(app, id, actions::open_edit);
 }
 
+/// The wallet's page with its Archive confirmation, or Restore (the page's own flow).
+pub fn open_archive(app: &mut App, id: &str) {
+    on_page(app, id, archive::open);
+}
+
 /// Whether the current route shows a wallet page (not a node page).
 pub fn shows_wallet(app: &App) -> bool {
     current(app).is_some()

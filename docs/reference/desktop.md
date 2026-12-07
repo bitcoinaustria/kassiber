@@ -1267,8 +1267,9 @@ answers, or when it fails, the list stays flat.
 The store's header carries the same BTCPay badge as its wallets. A right-click
 on a wallet row opens Open, "Add to store…" (for an on-chain wallet or a
 Lightning node, when a store exists), and for a wallet that is not a node
-"Rename…" (the wallet page's Edit dialog) and "Remove wallet…" (its Remove
-dialog); on a store header it opens "Payment methods…", "Add wallet to store…" and
+"Rename…" (the wallet page's Edit dialog), "Archive…" or "Restore" (the
+page's archive flow, authenticated like the page's own) and "Remove wallet…"
+(its Remove dialog), each opened once the wallet's details have arrived; on a store header it opens "Payment methods…", "Add wallet to store…" and
 "Remove store…". Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
