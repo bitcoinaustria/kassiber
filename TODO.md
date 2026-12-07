@@ -3241,12 +3241,13 @@ on the CLI, daemon and desktop.
   and Linux repository/artifact signatures.
 - [ ] Publish the SSH release-key fingerprint
   `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` on the Kassiber website
-  and through one independent Bitcoin Austria channel, compare them with this
-  repository, and only then embed the key in packaged builds. Add two-person
+  and through one independent Bitcoin Austria channel and compare them with this
+  repository (the owner approved embedding the key in builds on 2026-12-07, for
+  signed update notices and `verify-download`). Add two-person
   finalization once a second operator exists, and consider moving the key to
   an `ed25519-sk` hardware key; see [release signing](docs/reference/release-signing.md).
-  Keep it separate from the CI-held Linux archive key. GitHub update notices
-  remain a separate notification-only HTTPS trust path.
+  Keep it separate from the CI-held Linux archive key. Update notices are
+  believed only with the manifest block this key signed in the release notes.
 
 ## Deferred product decisions
 

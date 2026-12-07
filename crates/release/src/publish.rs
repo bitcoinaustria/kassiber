@@ -364,15 +364,15 @@ pub fn announce(
     })?;
     let current = String::from_utf8(current)
         .map_err(|_| AppError::new("release_notes_unreadable", "Release notes are not UTF-8"))?;
-    let rendered = crate::signed::notes_with_block(&current, &signed);
-    // The block must read back as exactly what was signed.
-    if crate::signed::block_from_notes(&rendered, &version).as_ref() != Some(&signed)
-        || crate::signed::authenticate(
-            &crate::signed::block_from_notes(&rendered, &version).unwrap(),
-            &key,
+    let rendered = crate::signed::notes_with_block(&current, &signed).ok_or_else(|| {
+        AppError::new(
+            "release_notes_block_invalid",
+            "The release notes carry an earlier signed manifest block without its end marker",
         )
-        .is_err()
-    {
+        .with_hint("Fix or remove the earlier block in the release notes, then run again.")
+    })?;
+    // The block must read back as exactly the manifest authenticated above.
+    if crate::signed::block_from_notes(&rendered, &version).as_ref() != Some(&signed) {
         return Err(AppError::new(
             "release_notes_block_invalid",
             "The signed manifest does not read back from the rendered release notes",
