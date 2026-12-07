@@ -101,7 +101,9 @@
       "signedHelp": "Kassiber hat diese Ankündigung mit dem in die App eingebauten Release-Schlüssel geprüft.",
       "howItWorks": "Du entscheidest, wann du aktualisierst. Lade den Installer herunter, lass ihn von Kassiber prüfen und installiere ihn dann. Ohne dich passiert nichts.",
       "checkDownload": "Download prüfen…",
-      "download": "Herunterladen"
+      "download": "Herunterladen",
+      "envDisabledTitle": "Update-Prüfungen sind auf diesem Computer aus",
+      "envDisabled": "KASSIBER_DISABLE_UPDATE_CHECK ist gesetzt, deshalb kontaktiert Kassiber GitHub nicht. Entferne die Variable, um nach Updates zu suchen."
     },
     "verify": {
       "title": "Download prüfen",

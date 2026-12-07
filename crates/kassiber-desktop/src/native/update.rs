@@ -7,9 +7,11 @@
 //!
 //! - Automatic (`useAppUpdateScheduler`): with consent and an open book, 10 s after it arms,
 //!   then once a day. Quiet: failures are dropped.
-//! - Manual (`runManualAppUpdateCheck`): always answers in a dialog (disabled, failed with the
-//!   CLI's reason, a newer version with Open GitHub / Verify download / Not now, a newer version
-//!   whose announcement is not signed, or up to date).
+//! - Manual (`runManualAppUpdateCheck`): a pressed check is its own trigger, a one-off
+//!   `kassiber update --once` with or without automatic checks, and always answers in a dialog
+//!   (failed with the CLI's reason, the guided update for a signed newer version, a newer
+//!   version whose announcement is not signed, up to date, or turned off on this computer by
+//!   `KASSIBER_DISABLE_UPDATE_CHECK`).
 //!
 //! The CLI offers a release only when its notes carry a manifest the built-in release key
 //! signed (`kassiber_release::signed`); this side only shows what it found.
@@ -345,8 +347,8 @@ fn start(app: &mut App, manual: bool) {
     let (send, rx) = channel();
     let generation = app.native.update.generation;
     let env = offline_env(app);
-    // A pressed check without standing consent is a one-off; the schedule never is.
-    let once = manual && !consent(app);
+    // A pressed check is always a one-off (consent may change under it); the schedule never is.
+    let once = manual;
     if rune::is_headless() || cfg!(test) {
         // Never from agent tooling or tests: no process, no network.
         let _ = send.send(Err(UpdateError::Headless));
@@ -370,7 +372,17 @@ pub fn run_manual(app: &mut App) {
     if app.native.update.job.as_ref().is_some_and(|j| j.manual) {
         return;
     }
-    // Mirror the consent file first: without it the press is a one-off check.
+    // KASSIBER_DISABLE_UPDATE_CHECK stops every check; say so instead of starting the CLI, whose
+    // refusal would point at a setting that cannot help.
+    if crate::settings::effects::env_disables_update_checks() {
+        app.native.update.dialog = Some(Dialog::message(
+            Tone::Warn,
+            "chrome:shell.version.envDisabledTitle",
+            t("chrome:shell.version.envDisabled"),
+        ));
+        return;
+    }
+    // Mirror the consent file first: it decides only whether the result stays for the pill.
     sync_consent(app);
     start(app, true);
 }
@@ -858,6 +870,47 @@ mod tests {
         let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.56","latest_version":"0.22.56","update_available":false,"prerelease":true,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56"}}"#).unwrap();
         assert!(!r.update_available && r.prerelease && r.release_url.is_none());
         assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
+    }
+
+    /// A pressed check without consent answers in the dialog but keeps no result: the sidebar
+    /// pill only follows automatic checks.
+    #[test]
+    fn a_pressed_check_without_consent_answers_but_keeps_no_pill() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = crate::app::tests::quiet_app();
+        app.settings.prefs.update_checks = false;
+        let (_, rx) = channel();
+        let job = Job {
+            manual: true,
+            generation: 0,
+            rx,
+        };
+        let found = AppUpdate {
+            current_version: "1.0.0".into(),
+            latest_version: Some("1.1.0".into()),
+            release_url: Some(format!("{TRUSTED_RELEASE_URL_PREFIX}tag/v1.1.0")),
+            update_available: true,
+            prerelease: false,
+            checked_at: 0,
+            newer_unverified: false,
+        };
+        finish(&mut app, &job, Ok(found.clone()));
+        assert!(matches!(
+            app.native.update.dialog,
+            Some(Dialog::Available { ref latest, .. }) if latest == "1.1.0"
+        ));
+        assert!(app.native.update.update.is_none());
+        assert!(pill(&app, &crate::theme::Tk::new(true, 1.0)).is_none());
+        // The schedule's quiet answer without consent is dropped entirely.
+        app.native.update.dialog = None;
+        let (_, rx) = channel();
+        let scheduled = Job {
+            manual: false,
+            generation: app.native.update.generation,
+            rx,
+        };
+        finish(&mut app, &scheduled, Ok(found));
+        assert!(app.native.update.dialog.is_none() && app.native.update.update.is_none());
     }
 
     #[test]

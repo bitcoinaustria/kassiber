@@ -633,10 +633,10 @@ Per [01-stack-decision.md](01-stack-decision.md) and
 - The Rust shell may query a fixed GitHub releases endpoint ten seconds after
   launch and daily while open only after setup persists the shared update-check
   permission. Redirects are refused and responses are bounded.
-- macOS exposes a native **Check for Updates…** action, but it does not invoke
-  the native network command while permission is disabled. A newer release is
-  always opened manually in the default browser; Kassiber never selects,
-  downloads, installs, or executes an asset.
+- macOS exposes a native **Check for Updates…** action; a press checks once
+  (`kassiber update --once`) even while the scheduled checks are off. A newer release is
+  always downloaded manually in the default browser; Kassiber never downloads
+  an asset, and opens a verified installer only when the user presses Install.
 - The native command and packaged CLI independently read the same owner-only
   global consent file and fail closed when it is missing, malformed, or false.
   A shared advisory lock serializes checks with consent writes so revocation

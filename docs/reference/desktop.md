@@ -267,48 +267,47 @@ and Wayland, which hides window positions, keeps no position
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
 
-The native desktop shell also carries a deliberately minimal release notifier,
-modeled on Sparrow Wallet's cadence and manual-download flow. Setup explicitly
-asks whether Kassiber may contact GitHub; no scheduled check is eligible before
-that setup choice is persisted. Ten seconds after launch, and then every 24
-hours while open, the desktop asks the bundled CLI sidecar to perform the
-check (`kassiber --format json update`) when **Settings → Privacy → Allow
-GitHub update checks** is enabled. The CLI owns the single GitHub code path:
-prerelease/dev builds read one listing page — GitHub returns it newest-first, so
-the highest published semantic-version tag is on it — and compare that tag with
-the packaged version, while stable `release` builds use GitHub's latest-stable
-endpoint so a run of prereleases cannot hide a stable update. Desktop-triggered
-checks therefore share the CLI's response cache instead of contacting GitHub
-separately, and dev builds run the same path as release builds rather than a
-stub that always reports "current". If a newer version exists, the version
-label at the bottom-left of the sidebar changes to an underlined
-`update available · vLatest` link to that GitHub release page. The macOS
-Kassiber menu also includes **Check for Updates…** directly below About; while
-permission is enabled, an explicit check reports whether Kassiber is current
-and offers to open the release page when an update exists, and reports the
-specific reason when the check fails rather than a generic retry message.
-Clicking the sidebar version line runs that same check while permission is
-enabled; without it the line stays an ordinary link to the repository.
-While disabled, the menu action reports that checks are disabled without
-spawning the sidecar. The switch lives in the existing Privacy panel; there is
-no separate update settings panel.
-Kassiber never selects an asset, downloads a file, installs an update, or
-restarts itself; automatic failures stay silent so they cannot interfere with
-startup. The app independently
-reads the same owner-only `<state-root>/config/update-checks.json` consent used
-by the packaged CLI before spawning anything, fails closed when it is absent,
-malformed, or disabled, and rejects any release URL that leaves the official
-repository. The app keeps no copy of that consent of its own; every check
-re-reads the file before using its result, so a revocation made from the CLI
-while the desktop is running still suppresses the result and turns the toggle
-off. Consent writes are atomic and take effect immediately. See
-[Privacy & security](privacy-and-security.md) for the outbound-request disclosure.
-The update announcement remains unsigned and relies on HTTPS plus control of
-the Kassiber GitHub repository. Release builds include a versioned SHA-256
-manifest, and signed releases attach its detached OpenSSH signature from the
-pinned release key. The notifier does not verify downloads or claim that
-downloaded bytes are authenticated. See
-[release signing](release-signing.md).
+The native desktop shell carries a release notifier modeled on Sparrow Wallet:
+it tells you about a signed release, and you download, check and install it
+yourself. Kassiber never downloads or installs an update on its own.
+
+- **Consent.** Setup shows **Check GitHub for updates** switched on; nothing is
+  saved or contacted until setup finishes with it still on, and the Review
+  step lists it. **Settings → Privacy** turns it on or off. The app reads the
+  owner-only `<state-root>/config/update-checks.json` the CLI uses, fails
+  closed when it is absent, malformed or disabled, and re-reads it before
+  using a result, so a revocation from the CLI takes effect at once.
+- **Automatic checks.** With consent, ten seconds after launch and then every
+  24 hours while open, the app runs the bundled CLI's check (`kassiber --format
+  json update`), which owns the single GitHub code path: prerelease and dev
+  builds read one listing page, stable builds GitHub's latest-stable endpoint.
+  Failures stay silent. A newer release shows the sidebar pill **Update
+  available · vX**, which opens the update dialog.
+- **Check for Updates.** The macOS menu item and the sidebar version line
+  always check, as a one-off `kassiber update --once` when automatic checks are
+  off; the answer shows in a dialog, and without consent no result is kept.
+  Offline mode stops it (the CLI gets the daemon's offline preference, so a
+  demo session's offline mode counts), and `KASSIBER_DISABLE_UPDATE_CHECK`
+  stops it before the CLI starts.
+- **Signed announcements.** The CLI reports an update only when the release
+  notes carry the release manifest signed by the release key built into
+  Kassiber ([signed release notes](release-signing.md#signed-release-notes)).
+  An unsigned or forged announcement shows as an unverified release, never as
+  an update. The app also refuses any release URL outside the official
+  repository.
+- **Update dialog.** The app icon, the version jump, "Signed by the Kassiber
+  team", the Download / Check / Install steps, **Check a download…** and
+  **Download** (the release page in the browser).
+- **Verify download** (the update dialog, Settings → Privacy, the macOS app
+  menu) runs `kassiber verify-download` on a picked or dropped file, with the
+  built-in key and the signed manifest next to the file or from the last
+  check. For this platform's installer of a newer release, **Install…** asks
+  to close Kassiber, checks the file once more, hands it to the system and
+  quits. **Check it yourself** shows the OpenSSH and SHA-256 commands for
+  macOS, Windows and Linux.
+
+See [Privacy & security](privacy-and-security.md#update-checks) for the
+outbound-request disclosure and [release signing](release-signing.md).
 
 For a real installable `.app` built locally on Apple Silicon (without
 Rosetta), use `./scripts/build-macos-arm64-app.sh`. The build is unsigned

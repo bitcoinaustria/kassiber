@@ -120,7 +120,7 @@ pub fn update_preference_writable() -> bool {
     update_preference_path().is_some()
 }
 
-fn env_disables_update_checks() -> bool {
+pub(crate) fn env_disables_update_checks() -> bool {
     std::env::var("KASSIBER_DISABLE_UPDATE_CHECK")
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }

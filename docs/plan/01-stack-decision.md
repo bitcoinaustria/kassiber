@@ -34,11 +34,10 @@ Adopt the following stack:
   installation. Installed desktop builds may query the fixed public GitHub
   releases endpoint after a short startup delay and daily while open; setup and
   **Settings → Privacy → Allow GitHub update checks** control the shared
-  desktop/CLI permission. macOS exposes **Check for Updates…**, but the action
-  also refuses network access while that permission is disabled.
-  The notification trusts GitHub/TLS and is not an authenticated release
-  announcement. Builds carry a versioned SHA-256 manifest; signed releases add
-  a Sparrow-style detached OpenSSH signature from the pinned release key. The complete disclosure lives in
+  desktop/CLI permission. **Check for Updates…** and the sidebar version line
+  check once when pressed (`kassiber update --once`), also without that
+  permission. Since 2026-12-07 an update is announced only when the release
+  notes carry the manifest signed by the release key built into Kassiber. The complete disclosure lives in
   [Privacy & security](../reference/privacy-and-security.md).
 
 The shell's Rust scope stays small: process supervision, stdin/stdout
