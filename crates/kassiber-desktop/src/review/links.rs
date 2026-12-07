@@ -20,6 +20,11 @@ pub fn item_context(item: &Item) -> Option<QContext> {
         category,
         evidence: item.evidence().clone(),
         root_label: item.root().map(model::root_label),
+        root_id: item
+            .root()
+            .and_then(|r| r["transaction_id"].as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -31,6 +36,7 @@ pub fn group_context(g: &Group) -> Option<QContext> {
         category: g.category.clone(),
         evidence: g.evidence.clone(),
         root_label: None,
+        root_id: g.root_transaction_id.clone(),
     })
 }
 
@@ -273,4 +279,25 @@ pub fn open_pairing_review(app: &mut App) {
         .to_owned();
     crate::txdetail::close(app);
     app.navigate(&format!("/transfers?link={link}"));
+}
+
+#[cfg(test)]
+mod root_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A downstream row's context carries its resolved root's id (`root.transaction_id`), so the
+    /// panel can open the transaction that blocks it.
+    #[test]
+    fn a_downstream_row_names_its_root() {
+        let item = Item::parse(&json!({
+            "transaction_id": "child", "reason": "custody_basis_barrier",
+            "category": "downstream", "evidence": {},
+            "root": {"transaction_id": "root-tx", "occurred_at": "2018-02-14T12:26:00Z", "wallet": "Treasury"},
+        }));
+        let c = item_context(&item).unwrap();
+        assert_eq!(c.root_id.as_deref(), Some("root-tx"));
+        assert!(c.root_label.is_some());
+    }
 }

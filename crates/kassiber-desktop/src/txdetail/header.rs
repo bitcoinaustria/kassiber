@@ -115,14 +115,24 @@ pub fn quarantine(app: &App, o: &Open, r: &Value) -> Option<Quarantine> {
         qm::cause_key(&low, &evidence, &Value::Null),
         Some("basisBarrier" | "pairDependency")
     );
-    let root_id = evidence["root_transaction_ids"]
-        .as_array()
-        .and_then(|ids| {
-            ids.iter()
-                .filter_map(Value::as_str)
-                .find(|id| *id != s(r, "id"))
-        })
-        .map(str::to_owned);
+    // The other row: the review projection's resolved root, else the first root or transfer
+    // counterpart its evidence names (never this row itself).
+    let first_other = |k: &str| {
+        evidence[k]
+            .as_array()
+            .and_then(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .find(|id| !id.is_empty() && *id != s(r, "id"))
+            })
+            .map(str::to_owned)
+    };
+    let root_id = ctx
+        .as_ref()
+        .and_then(|c| c.root_id.clone())
+        .filter(|id| id != s(r, "id"))
+        .or_else(|| first_other("root_transaction_ids"))
+        .or_else(|| first_other("counterpart_transaction_ids"));
     let explanation = known.then(|| {
         // Unknown here, the earlier transaction is "on the Review page" (the shared fallback,
         // "see the cause above", points at a list the panel doesn't have).
@@ -737,9 +747,14 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         (hx("#d97706"), hx("#b45309"), hx("#fffbeb").alpha(0.6))
     };
     let mut buttons = row().gap(tk.r(0.375)).flex_wrap();
-    let names_root = q.as_ref().is_some_and(|q| q.names_root);
-    let show_primary = !(q.is_some() && o.tab == target) && !names_root;
-    if let Some(q) = q.as_ref().filter(|q| q.names_root) {
+    // A cause that is another row replaces the tab button with a way to that row: the row
+    // itself, or the Review page when the panel doesn't know which one (not inside Review,
+    // which lists it already; there the tab button stays).
+    let replaced = q.as_ref().is_some_and(|q| {
+        q.names_root && (q.root_id.is_some() || super::review_host(app).is_none())
+    });
+    let show_primary = !(q.is_some() && o.tab == target) && !replaced;
+    if let Some(q) = q.as_ref().filter(|_| replaced) {
         // The way forward is the other transaction: open it (Back returns here), or the Review
         // page that lists it when the panel doesn't know which one it is.
         let b = match q.root_id.clone() {
