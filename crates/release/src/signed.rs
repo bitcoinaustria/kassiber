@@ -85,8 +85,13 @@ pub fn notes_with_block(notes: &str, signed: &SignedManifest) -> Option<String> 
     let notes = notes.replace("\r\n", "\n");
     let mut kept = notes.as_str().to_owned();
     while let Some(start) = kept.find(BLOCK_BEGIN) {
-        let end = start + kept[start..].find(BLOCK_END)? + BLOCK_END.len();
-        kept.replace_range(start..end, "");
+        let end = start + kept[start..].find(BLOCK_END)?;
+        // Another begin marker before this block's end: an earlier block is torn, and pairing
+        // it with a later end would delete the notes in between.
+        if kept[start + BLOCK_BEGIN.len()..end].contains(BLOCK_BEGIN) {
+            return None;
+        }
+        kept.replace_range(start..end + BLOCK_END.len(), "");
     }
     let kept = kept.trim_end();
     Some(if kept.is_empty() {
@@ -432,6 +437,9 @@ mod tests {
         // A start marker without its end is refused rather than cutting the notes after it.
         let torn = format!("{BLOCK_BEGIN}\nhalf a block\n\n### Fixed\n\n- Keep me.\n");
         assert_eq!(notes_with_block(&torn, &real()), None);
+        // Also when a complete block follows the torn one.
+        let torn_then_whole = format!("{torn}\n{}", render_block(&real()));
+        assert_eq!(notes_with_block(&torn_then_whole, &real()), None);
     }
 
     fn scratch(name: &str) -> PathBuf {

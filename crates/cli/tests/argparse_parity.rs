@@ -175,14 +175,6 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
         out = collapse(&out).replace(",network_fee,", ",");
         changed = true;
     }
-    // `update --once` (docs/reference/privacy-and-security.md#update-checks).
-    if out.contains("--once") && !expected.contains("--once") {
-        let help = collapse(kassiber_cli::spec::UPDATE_ONCE_HELP);
-        out = collapse(&out)
-            .replace(&format!(" --once {help}"), "")
-            .replace(" | --once]", "]");
-        changed = true;
-    }
     // `verify-download`'s optional inputs, with the defaults in their help
     // (docs/reference/release-signing.md#user-verification).
     if out.contains("[--manifest MANIFEST]") && !expected.contains("[--manifest MANIFEST]") {
