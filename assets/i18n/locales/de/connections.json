@@ -167,9 +167,7 @@
       "remove": "Wallet entfernen…",
       "methods": "Zahlungsarten…",
       "removeStore": "Store entfernen…",
-      "rename": "Umbenennen…",
-      "archive": "Archivieren…",
-      "restore": "Wiederherstellen"
+      "rename": "Umbenennen…"
     }
   },
   "detail": {
