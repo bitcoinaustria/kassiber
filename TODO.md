@@ -926,11 +926,20 @@ projections stay Python. Progress and remaining work for this slice:
   read-only token checked locally before any request, every payment a BTC
   deposit or withdrawal with its rail; the main token refused). See
   [Coinos](docs/reference/coinos.md).
+- [x] Link Coinos Lightning payments by payment hash: the exchange
+  contract's optional payment hash, a send's decoded from its bolt11 (BOLT12
+  and keysend sends from their preimage), the sync's rows trusted as
+  `coinos_api` provenance. See [Coinos](docs/reference/coinos.md#lightning-payment-hashes).
 - [ ] Coinos follow-ups:
-  - A2: link Coinos Lightning payments by payment hash (typed
-    `payment_hash` and `payment_hash_source`, the hash decoded from a send's
-    BOLT11 before it is dropped, adapter provenance in
-    `crates/custody/src/interpretation/exchange_lightning.rs`).
+  - `completeness.rs` lists `coinos` in `CUSTODIAL_EXPORT_KINDS`, so a
+    Coinos wallet without a backend reads as covered by an exchange export,
+    though no file imports into it; show it as needing its API sync.
+  - Two platforms' Lightning rows naming one payment hash (a Strike
+    withdrawal paying a Coinos invoice) are only a `transfers suggest`
+    candidate; decide whether platform-to-platform payments should link
+    automatically like platform-to-wallet ones.
+  - Decode BOLT12 invoices (`lni1…`) for their payment hash and chain, so a
+    BOLT12 send without a preimage still links and its network is checked.
   - B: the Coinos v3 history CSV (`coinos-history-YYYY-MM-DD.csv`, the Ark
     spending account; Savings rows stay with the descriptor wallet).
   - C: merchant evidence (invoices, POS items, the invoice's fiat price) in

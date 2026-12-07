@@ -2281,6 +2281,9 @@ fn run(
     } else {
         None
     };
+    if let Some(wallet) = &wallet {
+        exchange::refuse_api_only(conn, wallet)?;
+    }
     if request.format.migration() {
         let wallet = wallet.as_ref().expect("migration wallet");
         let kind: String = conn

@@ -57,8 +57,8 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
 
 | Provider type value | Meaning | Kassiber `kind` | `direction` | Action | Source | Notes |
 |---|---|---|---|---|---|---|
-| `lightning`, amount > 0 | Lightning invoice paid to the account | `deposit` | inbound | import | sample | `normalized_network: "lightning"`; a 64-hex `payment_hash` kept in raw_json; preimage (`ref`) and invoice (`hash`) dropped |
-| `lightning`, amount < 0 | Lightning payment | `withdrawal` | outbound | import | sample | fee = `fee` + `ourfee` (`ourfee` as charged, net of Coinos's free-tier credit); invoice (`hash`) and preimage dropped; listed `confirmed: false` while in flight and deleted if it fails |
+| `lightning`, amount > 0 | Lightning invoice paid to the account | `deposit` | inbound | import | sample | `normalized_network: "lightning"`; a 64-hex `payment_hash` kept in raw_json and as the typed payment hash; preimage (`ref`) and invoice (`hash`) dropped |
+| `lightning`, amount < 0 | Lightning payment | `withdrawal` | outbound | import | sample | fee = `fee` + `ourfee` (`ourfee` as charged, net of Coinos's free-tier credit); typed payment hash from the bolt11 in `hash` (a BOLT12 invoice `lni1…` or keysend label: from the preimage); invoice (`hash`) and preimage dropped; listed `confirmed: false` while in flight and deleted if it fails |
 | `bolt12`, amount > 0 / < 0 | BOLT12 offer receipt / payment | `deposit` / `withdrawal` | in / out | import | sample (receipt), docs (payment) | as `lightning`; a receipt's `hash` is the BOLT12 invoice (`lni1…`) |
 | `bitcoin`, amount > 0 | On-chain deposit | `deposit` | inbound | import | sample | `txid` and `vout` from `ref` (`txid:vout`), receiving address (`hash`) as `_kassiber_address`; `confirmed: false` until one confirmation |
 | `bitcoin`, amount < 0 | On-chain withdrawal | `withdrawal` | outbound | import | sample | `txid` = `hash`; fee = `fee` + `ourfee`; `confirmed: true` already in the mempool; the raw transaction (`hex`) is dropped |

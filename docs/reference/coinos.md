@@ -58,7 +58,7 @@ with identity `coinos:<payment id>`.
 
 | `type` | Stored | Rail marker (`raw_json.normalized_network`) | Chain evidence in raw_json |
 | --- | --- | --- | --- |
-| `lightning`, `bolt12` | `deposit` / `withdrawal` | `lightning` | a receipt's 64-hex `payment_hash` |
+| `lightning`, `bolt12` | `deposit` / `withdrawal` | `lightning` | a receipt's 64-hex `payment_hash`; the typed payment hash ([below](#lightning-payment-hashes)) |
 | `bitcoin` | `deposit` / `withdrawal` | none | `txid` (a send's `hash`; a receipt's `ref` `txid:vout`, also `vout`), a receipt's address as `_kassiber_address` when it parses as a Bitcoin address |
 | `liquid` | `deposit` / `withdrawal` | `liquid` | `liquid_txid` (never `txid`, which custody reads as a Bitcoin transaction), `vout` and a receipt's address as `liquid_address` |
 | `internal`, `fund`, `reconcile` | `deposit` / `withdrawal` | `internal` | none |
@@ -99,8 +99,58 @@ evidence above. Never stored: `ref` (a Lightning preimage, the counterparty's
 user id), `hash` on Lightning, BOLT12 and internal rows (the invoice), `hex`
 (the raw transaction), `memo` (free text or a Nostr zap request naming
 pubkeys), `with` (the other user's profile), `path`, `items`, `uid`
-([Lightning discard policy](lightning-opsec.md)). Linking Lightning payments
-by payment hash is a follow-up (TODO.md).
+([Lightning discard policy](lightning-opsec.md)).
+
+### Lightning payment hashes
+
+A settled `lightning` or `bolt12` payment stores its payment hash in the
+typed `payment_hash` column with the `importer` source
+([exchange contract](exchange-contract.md#payment-hash)). The record can
+name it in three places, and every one present must name the same hash:
+
+- a receipt's `payment_hash`;
+- the bolt11 in a `lightning` row's `hash` (a send's paid invoice, a
+  receipt's own), decoded for its hash and network and then dropped; its
+  network must be the book's;
+- the SHA-256 of the preimage in `ref`, computed and then dropped. It is
+  the only source for what Kassiber does not decode: a BOLT12 send (Coinos
+  books it as `lightning` with the BOLT12 invoice `lni1…` in `hash`) and a
+  keysend (its `hash` is a 64-hex label). Such a send has no invoice network
+  to check; without a preimage it has no hash, also when the record states
+  one.
+
+Any other `hash` on a `lightning` row must decode as a bolt11, and a
+nonempty `ref` must be a 64-hex preimage. A bolt11 Kassiber cannot read, a
+`ref` that is no preimage, hashes that disagree, or an invoice of another
+network than the book's refuse the sync, naming the payment. `internal` rows never
+get a hash, also when they carry the bolt11 Coinos minted for a transfer
+between its users: no other wallet saw that payment.
+
+The sync's rows have no import run. The sync marks each row whose hash it
+wrote with the reserved raw key `_kassiber_payment_hash_by` (`coinos_api`),
+which the import strips from every input, and no file imports into a
+`coinos` wallet (`wallet_kind_mismatch`): a Phoenix export cannot fill a
+hash onto a hashless sync row there. The journal loader names a hashed row
+of a `coinos` wallet that no file import created and that carries the mark
+`coinos_api`, and custody trusts its `importer` hash as an adapter's, like
+Strike's CSV importer's; a hash without the mark stays self-reported. A
+sync that fills a hash onto a row an earlier build stored without one
+writes the mark with it.
+
+The wallet a sync creates takes the book's chain and network, as a new
+Phoenix or NWC wallet does, and a sync gives a wallet an earlier build
+created with its backend alone the same (it never overwrites a stored
+value), so its Lightning rows meet the owner's wallets on the book's
+network.
+A Coinos send then links by hash to the owner's Lightning wallet receiving
+it (Phoenix, NWC, LND, Core Lightning, BTCPay Lightning, Bark, a coinos v3
+`ln-receive`), and the owner's Lightning payment to a Coinos receipt links
+the same way ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
+Two platforms' rows (a Strike withdrawal paying a Coinos invoice) never link
+automatically; `transfers suggest` offers them as a `payment_hash`
+candidate. A send that reached a coinos v3 wallet as an Ark `receive`
+(through the coinos name service) names no hash there; the review's
+amount-and-time heuristic offers that pair.
 
 ## Refusals
 

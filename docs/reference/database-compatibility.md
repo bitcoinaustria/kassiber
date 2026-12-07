@@ -592,7 +592,11 @@ ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
 current binary for such books. If an older build has processed one, run
 `journals process` with the current binary afterwards: both builds share
 semantics version 10, so the current binary does not mark those journals
-stale on its own.
+stale on its own. The same holds for the Coinos Lightning
+payment hashes (2026-12-06, [Coinos](coinos.md#lightning-payment-hashes)):
+an older development build of the Coinos stack reads them as self-reported,
+so a book whose journals it rebuilds after a sync filled them loses the
+links; rebuild with the current binary.
 
 ## BTCPay Bark on-chain settlements
 

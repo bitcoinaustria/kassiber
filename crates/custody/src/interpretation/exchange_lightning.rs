@@ -53,6 +53,9 @@ const IMPORTER_FORMATS: [&str; 5] = [
 /// A BTCPay sync's own row: a payment-ledger or Bark row whose identity and
 /// hash the loader bound to the sync's records, no file import created.
 const BTCPAY_SYNC: &str = "btcpay_sync";
+/// A `coinos` wallet's row no file import created: the Coinos API sync's,
+/// which writes the `importer` hash source as Strike's importer does.
+const COINOS_API: &str = "coinos_api";
 
 /// Where a row's payment hash came from.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,9 +106,10 @@ fn hash_source<R: Fields + ?Sized>(row: &R) -> String {
 /// Where the row's hash came from. The `payment_hash_source` text alone is
 /// never authority: a generic ledger or JSON file may write any label. An
 /// `importer` hash counts only from a platform or wallet importer's own file
-/// format; a `btcpay` or `btcpay_bark` hash only from the BTCPay sync (a
-/// row the loader bound to the sync's own records); a stamped LND or Core
-/// Lightning record carries provenance no file import keeps.
+/// format or the Coinos API sync; a `btcpay` or `btcpay_bark` hash only from
+/// the BTCPay sync (a row the loader bound to the sync's own records); a
+/// stamped LND or Core Lightning record carries provenance no file import
+/// keeps.
 fn origin<R: Row + ?Sized>(row: &R, imports: &Imports) -> Origin {
     if recorded::lightning_row(row) {
         return Origin::Adapter;
@@ -119,7 +123,7 @@ fn origin<R: Row + ?Sized>(row: &R, imports: &Imports) -> Origin {
         })
     };
     let adapter = match hash_source(row).as_str() {
-        "importer" => only(&IMPORTER_FORMATS),
+        "importer" => only(&IMPORTER_FORMATS) || only(&[COINOS_API]),
         "btcpay" | "btcpay_bark" => only(&[BTCPAY_SYNC]),
         _ => false,
     };

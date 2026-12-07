@@ -618,7 +618,7 @@ rows).
 ## Exchange Lightning payments
 
 A platform's Lightning payout or deposit (today Strike's and River's CSV
-imports, which keep the payment hash) names no txid, and its payment hash
+imports and the Coinos API sync, which keep the payment hash) names no txid, and its payment hash
 alone never linked to the owner's wallet: the recorded hash rule needs two
 stamped LND or Core Lightning records. The owner decided (2026-12-01) that
 a payment between a platform and the owner's own Lightning wallet links by
@@ -677,15 +677,18 @@ and identity alone prove nothing: a file import may copy both. A Bark
 Lightning row stored before the sync stamped these rows has no stamp and
 counts as self-reported until the next Bark sync of its wallet stamps it
 (that sync reads the wallet's whole history once, see
-[imports](imports.md)). An `importer` hash is an adapter's only when
-every import of its row was Strike's, River's, Phoenix's or the Bull
-Bitcoin wallet's own CSV format; an LND or Core Lightning record by the
-provenance its adapter stamps (which file imports strip). Every other hash,
-including a generic file claiming `importer` or `btcpay`, a `btcpay` row a
-pre-batch file import wrote into a BTCPay-synced wallet, rows imported
-before import batches were recorded, and Kraken or Binance rows (whose
-importers write no hash today), counts as self-reported: on one side only,
-so two such rows never link. A file import of any other format stores an `importer`,
+[imports](imports.md)). A row no file import created in a
+`coinos` wallet counts as `coinos_api` when its raw object carries the Coinos
+sync's own mark (`_kassiber_payment_hash_by`; every input has it stripped,
+and no file imports into a `coinos` wallet). An `importer` hash is an
+adapter's only when every import of its row was Strike's, River's,
+Phoenix's, the Bull Bitcoin wallet's or coinos v3's own CSV format; an LND
+or Core Lightning record by the provenance its adapter stamps (which file
+imports strip). Every other hash, including a generic file claiming
+`importer` or `btcpay`, a `btcpay` row a pre-batch file import wrote into a
+BTCPay-synced wallet, rows imported before import batches were recorded,
+and Kraken or Binance rows (whose importers write no hash today), counts as
+self-reported: on one side only, so two such rows never link. A file import of any other format stores an `importer`,
 `btcpay` or `btcpay_bark` label as `generic_ledger`, so a hash a generic
 file fills onto an existing adapter row (one it matches by id, direction,
 asset and amount) stays the file's own report. A hash a generic import of
