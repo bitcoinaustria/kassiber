@@ -2106,6 +2106,10 @@ source's covered end (`attestation_gap` names what a later date leaves open)
 and creates no transactions, balances or tax facts. Exports of a period whose
 sources lag carry the same provisional note. Both are local; see
 [source coverage](desktop.md#sources-live-sync-and-file-snapshots).
+`ui_sources_groups` reads which wallets each BTCPay store pays into, with each
+member's role and payment methods; a payment ledger books BTCPay's payments
+and cannot see money leave. A group is display structure, never ownership
+(see [BTCPay store groups](daemon.md#btcpay-store-groups)).
 
 Source-funds evidence writes are also consent-gated:
 `ui_source_funds_sources_create`,
@@ -2410,6 +2414,60 @@ The bundled skill references do not mention `ui_diagnostics_recent_failures`,
 `ui_journals_quarantine_explain` or `ui_wallets_balance_trace` yet. Recorded sessions read those
 references verbatim, so new text there waits for a reviewed re-record. Until
 then the tools' descriptions and the plan-failure hint carry the guidance.
+
+### Key exposure
+
+`ui_reports_key_exposure` (MCP `reports_key_exposure`; read, local, Rust
+only, appended last in the catalog) reads the [key-exposure
+report](key-exposure.md#assistant-and-mcp) with its optional `wallet` and
+`taproot_hidden` arguments. The projection keeps fields by name: `options`,
+the scope wallet's id and label, the summary counts and msat totals, the
+coverage counts, and per wallet the address counts by status and script type,
+exposed keys and funded msat. Addresses, scripts, outpoints, transaction ids,
+public keys and timestamps stay on the Key Exposure page. The tool is in the
+`privacy` and `reports` areas, and the page asks the assistant under its own
+screen route, `/key-exposure`.
+
+### Network questions
+
+`ui_backends_query` asks one of the user's Bitcoin backends (Bitcoin Core RPC,
+Esplora or Electrum; the book's default unless the call names another) one
+fixed question: `tip`, `sync_status`, `fees`, `mempool`, `block` (by `height`
+or `hash`), `tx_status` (by `txid`), `fee_bump` (by `txid`), `mining` or
+`node_info`. It contacts that backend, so it always asks first (only **Full
+access** skips the card), and it is never an automatic context read. A question
+the backend kind cannot answer comes back as `supported: false` with a reason,
+contacting nothing, and the model is told to say so rather than guess. Answers
+name the backend and its kind, never its URL, and say they are network
+observations, not accounting evidence. Which question each kind answers, the
+reads behind them, and what is dropped are in [asking a backend](backends.md#asking-a-backend).
+Questions about the mempool, fee rates, block heights, difficulty or
+hashrate offer the wallets area, as questions naming a node already did.
+
+`ui_wallets_checkpoints_check` checks one chain-synced wallet's coins against
+a backend and stores the total as a `node` balance checkpoint
+([checking against a backend](balance-checkpoints.md#checking-against-a-backend)).
+It writes and egresses, so it always asks first, and it is bound to
+`expected_input_version` from `ui_wallets_checkpoints_list` like the manual
+add. Its answer lists differing outpoints and amounts, never scripts,
+addresses or the backend's URL.
+
+### Spending cost
+
+`ui_wallets_spend_cost` estimates what spending one chain-synced Bitcoin
+wallet's coins would cost at one to six fee rates the model passes (sat/vB;
+from a `fees` answer or from the user). It reads the coins the last sync
+stored, groups them by script type with typical input sizes (P2WPKH 68 vB,
+P2TR 57.5, P2SH assumed to wrap P2WPKH 91, P2PKH 148; P2WSH and other scripts
+are counted but not sized), and per rate gives the size and fee of
+consolidating every sized coin into one output of the wallet's most common
+type, what that output would receive, and how many coins cost more to spend
+than they hold. It also says that spending coins together links them as one
+owner. It is a local read: it contacts nothing, writes nothing, and lists no
+scripts or addresses. Like `fee_bump` answers, it is advice; Kassiber builds,
+signs and broadcasts nothing. It is an assistant and MCP tool (a read, like
+`ui.wallets.utxos`) with no desktop kind or CLI command. Questions about
+consolidating, stuck transactions, RBF or CPFP offer the wallets area.
 
 ### Backend certificate errors
 

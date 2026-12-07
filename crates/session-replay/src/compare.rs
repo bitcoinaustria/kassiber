@@ -738,6 +738,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.connections.exchange.preview",
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
+    "ui.sources.groups",
     "ui.reports.wealth_preview",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
@@ -748,6 +749,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.import",
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
+    "ui.backends.query",
+    "ui.wallets.checkpoints.check",
 ];
 
 /// Replayed daemon output without the Rust-only kinds in its `daemon.ready`

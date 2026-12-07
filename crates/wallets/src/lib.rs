@@ -8,6 +8,7 @@ pub mod config;
 pub mod connections;
 pub mod coverage;
 pub mod file_import;
+pub mod groups;
 mod progress;
 mod silent_payments;
 mod snapshot;
@@ -18,6 +19,7 @@ pub mod acquisition;
 pub mod analysis_features;
 pub mod analysis_index;
 pub mod analysis_ops;
+pub mod backend_query;
 pub mod bdk;
 mod bdk_state;
 pub mod bitcoin_records;
@@ -31,6 +33,7 @@ pub mod lwk;
 mod network;
 pub mod psbt;
 pub mod psbt_privacy;
+pub mod spend_cost;
 pub use lifecycle::{
     account as resolve_account, execute, execute_with_creation_identity, CreationIdentity,
     Operation,

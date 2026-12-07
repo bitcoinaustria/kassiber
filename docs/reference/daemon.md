@@ -227,8 +227,27 @@ redaction, and non-goals.
 address reuse and public keys already on chain, from stored history and the
 output inventory only; it accepts an optional `wallet` (id or label) and
 `taproot_hidden` (boolean) and nothing else. Unlike the privacy reports it carries addresses, outpoints and
-on-chain public keys for the owner; it is not an assistant tool yet (that
-needs a redacted projection). See [key exposure](key-exposure.md).
+on-chain public keys for the owner; the assistant and MCP read only its
+redacted counts through `ui_reports_key_exposure`. See
+[key exposure](key-exposure.md#assistant-and-mcp).
+
+`ui.backends.query` (operator, Rust only and listed in
+`kassiber_daemon::RUST_ONLY_KINDS`) asks one Bitcoin backend one fixed
+network question. It accepts `question`, an optional `backend` name, and
+`height`, `hash` or `txid` where the question takes one, and refuses every
+other key. Each request is a user action that contacts that backend: offline
+mode and `KASSIBER_NO_EGRESS` refuse it, and an unsupported question answers
+`supported: false` without contacting anything. It is an assistant and MCP
+tool, and the desktop sends it from the **Ask this backend** card of a saved
+Bitcoin backend's settings page, one request per press. See
+[asking a backend](backends.md#asking-a-backend).
+
+`ui.wallets.checkpoints.check` (operator, Rust only) asks one Bitcoin backend
+which of a chain-synced wallet's coins are unspent at its tip and stores the
+total as a `node` balance checkpoint. It accepts `wallet`, an optional
+`backend` and `expected_input_version`, holds no write lock while the backend
+answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
+[checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
@@ -1341,6 +1360,34 @@ Both refuse unknown arguments. The read is classified `read`, the attestation
 attest-coverage` likewise). `ui.overview.snapshot` embeds each connection's
 coverage for today and derives its `status` from it. Neither kind contacts a
 network.
+
+## BTCPay store groups
+
+`ui.sources.groups` (no arguments; Rust only, desktop-invokable, an AI and MCP
+`read` tool) groups wallets by the BTCPay store that pays into them, for the
+Wallets list. It reads the routes setup stored and writes nothing:
+
+- a BTCPay wallet source (`wallet_source`) or payment ledger
+  (`payment_ledger`): a `custom` wallet whose config names the store;
+- a wallet the user tracks (`mapped`): its `btcpay_provenance` routes;
+- invoice-only methods (`records_only`): `provenance_only` account routes
+  whose method no wallet in the group books.
+
+The answer is `summary` (`groups`, `backends`, distinct `wallets`) and
+`groups`, named stores first by name, then unnamed ones. Each group has `key`
+(`btcpay:<backend>:<store_id>`), `kind` (`btcpay_store`), `backend`,
+`store_id`, `label`, `label_source`, `wallets` and `records_only`; each member
+has `wallet_id`, `label`, `kind`, `role`, `payment_methods` and `store_count`
+(2+ when stores share the wallet, which then appears in each group). Payment
+methods carry `id`, `rail`, `settlement` and an English `label`, in rail order
+(on-chain, Liquid, Lightning, LNURL, Bark, other plugins).
+
+BTCPay's store name is not stored on its own. `label` comes from the
+invoice-only route's label (`label_source: "route"`) or from the name setup
+generated for its wallets, `<connection> - <store> - <method>`
+(`"wallet_label"`); it is `null` once the user renamed those wallets. A group
+is display structure: it never grants ownership, moves a balance or decides a
+tax fact, and each wallet keeps its own sync and pairing rules.
 
 ## Backend certificate kinds
 

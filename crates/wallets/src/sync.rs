@@ -188,7 +188,7 @@ pub fn resolve_backend(
                 .with_hint("Add a backend in Settings before refreshing this wallet."),
         );
     }
-    current.resolve(conn, name)
+    current.resolve_configured(conn, Some(name))
 }
 
 impl Sync {

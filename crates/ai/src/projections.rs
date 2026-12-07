@@ -166,7 +166,7 @@ pub fn redact_source_funds_for_ai(value: &Value) -> Value {
 }
 
 /// Keeps `keys` of a dict, in its own order; anything else becomes `{}`.
-fn only(value: &Value, keys: &[&str]) -> Value {
+pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     match value {
         Value::Dict(fields) => Value::Dict(
             fields
@@ -964,6 +964,14 @@ pub fn read_for_ai(
             }
             // `report_privacy_mirror(..., redacted=True)`: the CLI's audience.
             book.read("reports.privacy-mirror", &empty, "gui")
+        }
+        "ui.reports.key_exposure" => {
+            refuse_unknown(arguments, &["wallet", "taproot_hidden"], kind)?;
+            // The owner's report names addresses, scripts, outpoints and
+            // keys; the assistant gets counts and amounts only.
+            Ok(crate::key_exposure::key_exposure_for_ai(
+                &book.read(kind, arguments, "gui")?,
+            ))
         }
         "ui.egress.snapshot" => egress_view(arguments, &mut |after_id, limit| {
             book.egress_ledger(after_id, limit)

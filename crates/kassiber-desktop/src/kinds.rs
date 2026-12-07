@@ -91,6 +91,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.certificate.trust",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    // The backend page's "Ask this backend" card (settings/nodecard.rs).
+    "ui.backends.query",
     "ui.profiles.snapshot",
     // Desktop-only (desktop_boundaries.rs `DESKTOP_ONLY_KINDS`): Book settings reads any book's settings.
     "ui.profiles.settings",
@@ -116,8 +118,9 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.tax_summary",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
-    // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys);
-    // not an AI tool (docs/reference/key-exposure.md).
+    // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys).
+    // The assistant reads only its redacted counts, through its own tool
+    // (docs/reference/key-exposure.md#assistant-and-mcp).
     "ui.reports.key_exposure",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
@@ -212,6 +215,9 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.review.apply",
     "ui.review.request_input",
     "ui.wallets.utxos",
+    "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.add",
+    "ui.wallets.checkpoints.remove",
     "ui.privacy_hygiene.snapshot",
     "ui.loans.list",
     "ui.loans.link",
@@ -245,6 +251,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.connections.exchange.sync",
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
+    "ui.sources.groups",
     "ui.connections.node.snapshot",
     "ui.reports.lightning_profitability",
     "ui.metadata.bip329.preview",

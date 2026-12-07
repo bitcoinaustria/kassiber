@@ -360,6 +360,9 @@ export KASSIBER_REGTEST_RPC_PASSWORD=...
 ./scripts/integration-harness.sh bitcoin-core
 # Or run only the Fulcrum/Electrum parity slice:
 ./scripts/integration-harness.sh bitcoin-electrum
+# Or the network questions and holdings checks against Core, Fulcrum and
+# the Esplora shim (tests/integration/test_live_backend_checks.py):
+./scripts/integration-harness.sh backend-checks
 ```
 
 ### Runtime selection
@@ -444,6 +447,10 @@ passed; add a CI label again then. Pushes to `main` run the full lane of
 `ci.yml`, and `.github/workflows/integration.yml` runs the recorded-session
 replay nightly on `main` (or on demand for any branch with
 `gh workflow run integration.yml --ref <branch> -f lane=session-replay`).
+On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
+Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
+`tooling`, `required`), `integration.yml`, packaging, platform credential,
+and release/signing workflows run on GitHub-hosted runners.
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch only the locked test data they read (`--only` / `--exclude`):
