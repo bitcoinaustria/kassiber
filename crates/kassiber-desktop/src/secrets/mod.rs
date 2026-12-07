@@ -145,6 +145,11 @@ pub struct Ui {
     selected_root: Option<String>,
     /// A status read waits for `ui.projects.list` to name the daemon's book.
     awaiting_root: bool,
+    /// That request's id: a book reset can drop it unanswered (`poll` asks again).
+    projects_request: Option<String>,
+    /// Keychain commands that wait for the catalog to name the book: a passphrase is never
+    /// saved, read or removed under a guessed (default) book.
+    deferred: Vec<Job>,
     outbox: Arc<Mutex<Vec<Done>>>,
     running: usize,
 }
@@ -165,6 +170,8 @@ impl Default for Ui {
             seen: None,
             selected_root: None,
             awaiting_root: false,
+            projects_request: None,
+            deferred: Vec::new(),
             outbox: Arc::default(),
             running: 0,
         }
@@ -293,6 +300,16 @@ fn spawn(app: &mut App, job: Job) {
 }
 
 fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
+    // Which book the daemon serves is not known yet: ask the catalog first, then run.
+    let root = root.or_else(|| book_root(app));
+    if root.is_none() && !matches!(job, Job::Status) && ask_for_root(app) {
+        app.secrets.deferred.push(job);
+        return;
+    }
+    spawn_now(app, root, job);
+}
+
+fn spawn_now(app: &mut App, root: Option<String>, job: Job) {
     let outbox = app.secrets.outbox.clone();
     app.secrets.running += 1;
     let work = move || {
@@ -345,6 +362,7 @@ fn encrypted(app: &App) -> bool {
 /// the launch lock's Touch ID prompt.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let mut changed = apply_outcomes(app);
+    changed |= recover_orphaned_lookup(app);
     let now = seen_now(app);
     if app.secrets.seen.as_ref() != Some(&now) {
         let before = app.secrets.seen.replace(now.clone());
@@ -383,7 +401,9 @@ fn apply_outcomes(app: &mut App) -> bool {
     let any = !done.is_empty();
     for d in done {
         app.secrets.running = app.secrets.running.saturating_sub(1);
-        if d.root == book_root(app) {
+        // While the daemon switches books (`App::switching`) the visible book is not yet the
+        // one requests reach: nothing is applied or sent then either.
+        if d.root == book_root(app) && !app.switching() {
             apply(app, d.outcome);
         } else {
             superseded(app, d.outcome);
@@ -424,7 +444,6 @@ fn superseded(app: &mut App, o: Outcome) {
                     errors.push(e);
                 }
                 errors.push(changed);
-                app.settings.prefs.touch_id_unlock = false;
                 record_credential_remains(app, errors);
             }
             ForgetOrigin::Cleanup(Then::EnrollError(error)) => {
@@ -489,17 +508,64 @@ pub fn refresh_status(app: &mut App) {
         return;
     }
     app.secrets.status_pending = true;
-    if book_root(app).is_none() && !app.secrets.awaiting_root {
-        // Which book the daemon opened is the catalog's answer (a local read that works while
-        // locked); the read starts with it (`on_reply`).
-        app.secrets.awaiting_root = true;
-        app.send("ui.projects.list", Value::Null, TAG_PROJECTS);
-        return;
-    }
-    if app.secrets.awaiting_root {
+    // Which book the daemon opened is the catalog's answer (a local read that works while
+    // locked); the read starts with it (`on_reply`).
+    if book_root(app).is_none() && ask_for_root(app) {
         return;
     }
     spawn(app, Job::Status);
+}
+
+/// Asks the catalog which book the daemon opened, unless that is known or already asked. True
+/// while the answer is outstanding (the caller waits for it).
+fn ask_for_root(app: &mut App) -> bool {
+    if book_root(app).is_some() {
+        return false;
+    }
+    if !app.secrets.awaiting_root {
+        let Some(id) = app.send("ui.projects.list", Value::Null, TAG_PROJECTS) else {
+            // Not sent: nothing would answer, so the caller goes on without the catalog.
+            return false;
+        };
+        app.secrets.awaiting_root = true;
+        app.secrets.projects_request = Some(id);
+    }
+    true
+}
+
+/// A book reset drops pending requests unanswered (`App::reset_book_state`): a catalog lookup
+/// that was dropped is asked again (or, if a switch named the book meanwhile, the waiting
+/// commands run), rather than waiting for an answer that never comes.
+fn recover_orphaned_lookup(app: &mut App) -> bool {
+    let dropped = app.secrets.awaiting_root
+        && app
+            .secrets
+            .projects_request
+            .as_ref()
+            .is_none_or(|id| !app.pending.contains_key(id));
+    if !dropped {
+        return false;
+    }
+    app.secrets.awaiting_root = false;
+    app.secrets.projects_request = None;
+    if !ask_for_root(app) {
+        root_answered(app);
+    }
+    true
+}
+
+/// The catalog answered (or could not): the status read and the deferred commands run, for the
+/// book it named (else the default project's root, as before the catalog existed).
+fn root_answered(app: &mut App) {
+    app.secrets.awaiting_root = false;
+    app.secrets.projects_request = None;
+    let root = book_root(app);
+    for job in std::mem::take(&mut app.secrets.deferred) {
+        spawn_now(app, root.clone(), job);
+    }
+    if app.secrets.status_pending {
+        spawn_now(app, root, Job::Status);
+    }
 }
 
 const TAG_PROJECTS: &str = "secrets.projects";
@@ -1132,12 +1198,8 @@ fn auto_prompt(app: &mut App) -> bool {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     learn_selected_root(app, r);
     if tag == TAG_PROJECTS {
-        // Answered (or refused: the default project's root stands in); the status read waits
-        // no longer.
-        app.secrets.awaiting_root = false;
-        if app.secrets.status_pending {
-            spawn(app, Job::Status);
-        }
+        // Answered (or refused: the default project's root stands in).
+        root_answered(app);
         return;
     }
     if tag != "app.unlock" {
@@ -1547,6 +1609,53 @@ mod tests {
                 .credential_remains
                 .contains(&t("settings:touchId.bookChanged"))
         );
+    }
+
+    fn projects_reply(selected_root: &str) -> Reply {
+        Reply {
+            kind: "ui.projects.list".into(),
+            data: json!({"projects": [{"id": "b", "data_root": selected_root, "selected": true}]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    /// Setup (or a lock-screen save) before the catalog named the book: the passphrase waits,
+    /// and is saved under the book the catalog names, never under the default one.
+    #[test]
+    fn keychain_commands_wait_for_the_catalog_to_name_the_book() {
+        let mut app = App::new();
+        assert_eq!(book_root(&app), None);
+        enroll_after_setup(&mut app, Zeroizing::new("passphrase".into()));
+        if !touch_id_supported() {
+            return;
+        }
+        assert_eq!(app.secrets.deferred.len(), 1);
+        assert_eq!(app.secrets.running, 0);
+        assert!(app.secrets.awaiting_root);
+        on_reply(
+            &mut app,
+            TAG_PROJECTS,
+            &projects_reply("/state/projects/b/data"),
+        );
+        assert!(app.secrets.deferred.is_empty());
+        assert_eq!(app.secrets.running, 1);
+        settle(&mut app, Duration::from_secs(5));
+    }
+
+    /// A book reset dropped the lookup: it is asked again instead of waiting forever.
+    #[test]
+    fn a_dropped_catalog_lookup_is_asked_again() {
+        let mut app = App::new();
+        app.secrets.status_pending = true;
+        app.secrets.awaiting_root = true;
+        app.secrets.projects_request = Some("rune-gone".into());
+        assert!(recover_orphaned_lookup(&mut app));
+        let asked_again = app.secrets.projects_request.clone();
+        assert!(asked_again.is_some_and(|id| id != "rune-gone" && app.pending.contains_key(&id)));
+        // Still outstanding: nothing to recover.
+        assert!(!recover_orphaned_lookup(&mut app));
     }
 
     #[test]
