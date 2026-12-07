@@ -727,7 +727,7 @@ pub fn choose_source_mode(app: &mut App, id: &'static str) {
 }
 
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
-    // `--kb-dialog-top: max(1rem, 8vh)`, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
+    // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
     let win_w = if app.shell.window_w > 0.0 {
         app.shell.window_w
@@ -929,7 +929,12 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(footer)
         .child(close_btn);
     // `.kb-glass-backdrop`: black at 22 % in dark, the foreground at 6 % in light.
-    layer.push(crate::shell::window_backdrop("add-scrim", tk.glass_backdrop).a11y_hidden());
+    // A press outside closes it, as it closes every other dialog.
+    layer.push(
+        crate::shell::window_backdrop("add-scrim", tk.glass_backdrop)
+            .on_press(close)
+            .role("none"),
+    );
     layer.push(crate::shell::centered(panel, win_w, width, top));
     layer.extend(popups);
     setup::selects(app, tk, layer);

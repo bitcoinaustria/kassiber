@@ -210,11 +210,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         return;
     }
     let key = "lg-verify";
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
@@ -364,7 +360,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .w(width)
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()

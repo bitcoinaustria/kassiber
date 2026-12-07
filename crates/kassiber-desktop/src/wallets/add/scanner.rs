@@ -755,7 +755,7 @@ fn camera_picker(tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
 }
 
 /// `DialogContent` (ui/dialog.tsx): the glass backdrop and the `kb-glass-dialog` surface
-/// (`sm:max-w-[640px]`, `rounded-[1rem]`, `p-5 gap-4`) at `top: max(1rem, 8vh)`, its X button,
+/// (`sm:max-w-[640px]`, `rounded-[1rem]`, `p-5 gap-4`) vertically centred, its X button,
 /// with header and action footer pinned so Cancel / Use stay visible even on short displays.
 #[allow(clippy::too_many_arguments)]
 fn mount(
@@ -768,11 +768,7 @@ fn mount(
     body: El,
     footer: El,
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop("scanner-scrim", wash)
             .on_press(close)

@@ -52,10 +52,9 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         900.0
     };
     let w = tk.r(32.0).min(win_w - tk.r(3.0));
-    // `bg-background/60 backdrop-blur-xs` over the window.
+    // The sheet backdrop every sheet shares.
     layer.push(
-        crate::shell::window_backdrop("tp-rules-scrim", tk.background.alpha(0.6))
-            .backdrop_blur(2.0)
+        crate::shell::sheet_backdrop(tk, "tp-rules-scrim")
             .on_press(super::close)
             .role("none"),
     );
@@ -347,7 +346,7 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let surface = col()
         .key("tp-rules-sheet")
         .w(w)
-        .h(win_h)
+        .h(win_h - crate::shell::window_top_inset())
         .gap(tk.r(1.0))
         .fill(tk.popover)
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
@@ -370,7 +369,9 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(body)
         .child(close);
     // `SheetContent side="right"` as its own layer root, sliding in as the web's does.
-    layer.push(surface.absolute((win_w - w).max(0.0), 0.0));
+    // On the right edge below the title bar.
+    let inset = crate::shell::window_top_inset();
+    layer.push(surface.absolute((win_w - w).max(0.0), inset));
 }
 
 fn model_s(v: &Value, k: &str) -> String {

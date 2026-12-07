@@ -217,15 +217,22 @@ dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
 elsewhere).
 
-Dialogs, the palette, and the sync progress card share the command palette's
-treatment: the same faint, unblurred backdrop and frosted surface. Sheets, the
-right panel's sheet and the Settings modal follow T3 Code instead: an opaque
-popover (or page) surface over a dimmed, 4px-blurred backdrop. Dialogs hang
-from one anchor below the title bar (8% of the window height, at least 1rem;
-`dialog_top` in `src/shell/mod.rs`) instead of centring, so a dialog whose
-content changes size grows downward rather than jumping. Yes/no confirmations
-are the exception (`confirm_dialog` in `src/settings/controls.rs`, shared by
-Settings and the assistant): they are centred in the window, show the
+Dialogs, confirmations, the palette, and the sync progress card share the
+command palette's treatment: the same faint, unblurred backdrop
+(`dialog_wash` in `src/shell/mod.rs`) and frosted surface (`dialog_blur`).
+Sheets, the right panel's sheet and the Settings modal follow T3 Code instead:
+an opaque popover (or page) surface over a dimmed, 4px-blurred backdrop
+(`sheet_backdrop`). Backdrops, dialogs and sheets all stay below the macOS
+title bar, and a press on the backdrop closes the dialog or sheet (the Add
+connection wizard included). Dialogs are centred in the window by their
+laid-out height (`dialog_top_centered`): one that changes size while open
+keeps its top and grows downward rather than jumping, moving up only as far
+as it must to stay 1rem above the bottom, and scrolls inside beyond the window
+less the title bar and 1rem above and below (`dialog_max_h`). No dialog is
+wider than the window less 1rem each side. The search palette and the
+full-height custody component editor stay anchored near the top
+(`dialog_top`). Yes/no confirmations (`confirm_dialog` in
+`src/settings/controls.rs`, shared by Settings and the assistant) show the
 message's question as the title with the explanation below, and have no close
 mark. The question is found in the translation before names are put in
 (`Ask`), so a name with a question mark of its own stays whole in the title; Cancel, Escape and the backdrop close them. A message too long for the

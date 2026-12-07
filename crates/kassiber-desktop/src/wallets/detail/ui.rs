@@ -434,7 +434,7 @@ pub fn copy_button(
 
 /// `DialogContent` (ui/dialog.tsx): the faint glass backdrop, then the `kb-glass-dialog` surface
 /// (`background` at 80 % over a blur, a hairline, a deep soft shadow), `rounded-[1rem]`,
-/// `p-(--kb-card-padding)` (1.25 rem), `gap-4`, at `top: max(1rem, 8vh)`, with the close button.
+/// `p-(--kb-card-padding)` (1.25 rem), `gap-4`, vertically centred (`shell::dialog_top_centered`), with the close button.
 #[allow(clippy::too_many_arguments)]
 pub fn dialog(
     app: &App,
@@ -446,11 +446,14 @@ pub fn dialog(
     content: El,
     close: fn(&mut App),
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
+    let win_w = if app.shell.window_w > 0.0 {
+        app.shell.window_w
     } else {
-        tk.fg.alpha(0.06)
+        1440.0
     };
+    // Never wider than the window less 1 rem each side.
+    let width = width.min(win_w - tk.r(2.0));
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
@@ -523,7 +526,7 @@ pub fn dialog(
         .w(width)
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()
@@ -534,11 +537,6 @@ pub fn dialog(
     for sh in shadows {
         surface = surface.box_shadow(sh);
     }
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
     layer.push(crate::shell::centered(surface, win_w, width, top));
 }
 

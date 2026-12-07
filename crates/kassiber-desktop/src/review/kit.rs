@@ -40,6 +40,12 @@ pub fn info_note(
         for n in notes {
             body = body.child(text(n.clone()).font(tk.txs(400.0)).color(tk.fg).wrap());
         }
+        // A press outside closes it, as every other popover does.
+        let scrim_key = key.to_owned();
+        layer.push(rune_kit::scrim(
+            format!("{key}-scrim"),
+            move |a: &mut App| toggle(a, &scrim_key),
+        ));
         let surface = crate::shell::glass(tk, body)
             .modal(true, move |a: &mut App| toggle(a, &close_key))
             .focus_return(key.to_owned());
@@ -118,7 +124,7 @@ pub fn inset(tk: &Tk) -> El {
 }
 
 /// `DialogContent` (ui/dialog.tsx) at `max_w` (rem): a faint backdrop, then the glass dialog
-/// surface centred at `top: max(1rem, 8vh)` with the `top-3 right-3` close button.
+/// surface centred in the window (`shell::dialog_top_centered`) with the `top-3 right-3` close button.
 pub fn dialog(
     app: &App,
     tk: &Tk,
@@ -128,11 +134,7 @@ pub fn dialog(
     content: El,
     close: fn(&mut App),
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
@@ -197,7 +199,7 @@ pub fn dialog(
         .gap(tk.r(1.0))
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .modal(true, close)

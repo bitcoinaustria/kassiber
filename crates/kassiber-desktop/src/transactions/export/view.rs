@@ -1,5 +1,5 @@
 //! The export dialog's look: the shared glass dialog (`shell::glass_dialog`, the
-//! `kb-glass-backdrop` wash, the `max(1rem, 8vh)` top anchor) laid out by flex constraints, so
+//! `kb-glass-backdrop` wash, vertically centred) laid out by flex constraints, so
 //! it fits any window from its first frame; three short choices on the left, a small human
 //! preview on the right, the summary and the two buttons in the footer.
 
