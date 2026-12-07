@@ -1959,6 +1959,12 @@ fn on_job(app: &mut App, r: &Reply) {
             if stage == Stage::ImportFile {
                 return fail_job(app, job, t("connections:reimport.choice.staleImport"));
             }
+            // The coinos v3 export changed after Check: its plan is void, so the user checks
+            // again; resubmitting would send the same refused token.
+            if stage == Stage::CoinosCreate {
+                app.wallets.add.coinos.plan = None;
+                return fail_job(app, job, t("connections:coinos.issue.stale"));
+            }
             fail_job(app, job, String::new());
             let s = stm(app);
             s.setup_error = None;
@@ -3873,6 +3879,46 @@ mod tests {
             )
         );
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// A coinos v3 export changed after Check: the create is refused once and the user checks
+    /// again; the same refused request is not sent again.
+    #[test]
+    fn a_changed_coinos_export_asks_for_another_check() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::select_source_for_setup(&mut app, "coinos");
+        let path = "/tmp/coinos-history.csv";
+        app.wallets.add.coinos.file = rune::TextEdit::new(path);
+        let plan = json!({"file": {"rows": 1, "preview_token": "tok"}, "wallets": [
+            {"role": "coinosv3", "kind": "coinosv3", "label": "coinos v3 Spending"},
+        ]});
+        app.wallets.add.coinos.plan = Some((plan, (String::new(), path.to_owned())));
+        submit(&mut app);
+        let (stage, kind, args) = sent(&app);
+        assert_eq!(
+            (stage, kind.as_str()),
+            (Stage::CoinosCreate, "ui.connections.coinos.create")
+        );
+        assert_eq!(args["preview_token"], "tok");
+        let before = app.sent.len();
+        on_job(
+            &mut app,
+            &reply(
+                Value::Null,
+                Some(json!({"code": "import_preview_stale", "message": "changed"})),
+            ),
+        );
+        let kinds: Vec<&str> = app.sent[before..].iter().map(|(k, _)| k.as_str()).collect();
+        // Only the dialog's own refreshes follow; the refused create is not sent again.
+        assert_eq!(kinds, ["status", "ui.wallets.list"]);
+        assert!(st(&app).job.is_none());
+        assert!(app.wallets.add.coinos.plan.is_none());
+        assert_eq!(
+            st(&app).setup_error.as_deref(),
+            Some(
+                "The export changed after Check and nothing was added. Check again to see what it holds now."
+            )
+        );
     }
 
     #[test]

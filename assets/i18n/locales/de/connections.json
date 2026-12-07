@@ -1648,7 +1648,8 @@
     },
     "issue": {
       "empty": "Füge einen Read-only-Token ein oder wähle einen coinos-v3-Export.",
-      "checkFirst": "Prüfe zuerst, damit Kassiber zeigen kann, was es hinzufügt."
+      "checkFirst": "Prüfe zuerst, damit Kassiber zeigen kann, was es hinzufügt.",
+      "stale": "Der Export hat sich nach dem Prüfen geändert; es wurde nichts hinzugefügt. Prüfe erneut, um zu sehen, was er jetzt enthält."
     },
     "plan": {
       "account_one": "coinos.io: {{count}} Zahlung zum Importieren",

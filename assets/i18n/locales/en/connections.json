@@ -1648,7 +1648,8 @@
     },
     "issue": {
       "empty": "Paste a read-only token or choose a coinos v3 export.",
-      "checkFirst": "Check first, so Kassiber can show what it will add."
+      "checkFirst": "Check first, so Kassiber can show what it will add.",
+      "stale": "The export changed after Check and nothing was added. Check again to see what it holds now."
     },
     "plan": {
       "account_one": "coinos.io: {{count}} payment to import",
