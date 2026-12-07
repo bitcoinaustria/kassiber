@@ -172,24 +172,31 @@ pub fn run_cli_check(
     program: &std::path::Path,
     cwd: &std::path::Path,
     preference: Option<&std::path::Path>,
+    env: &[(String, String)],
 ) -> Result<AppUpdate, UpdateError> {
     let args = ["--format", "json", "update"].map(OsStr::new);
-    let body = run_cli_json(program, cwd, &args, preference, SIDECAR_UPDATE_TIMEOUT)?;
+    let body = run_cli_json(program, cwd, &args, preference, env, SIDECAR_UPDATE_TIMEOUT)?;
     from_envelope(&body)
 }
 
 /// The bundled CLI with `args` (fixed words and, for a download check, the path the user
-/// picked), under `deadline`, stdout read through a hard cap, stderr discarded.
+/// picked), under `deadline`, stdout read through a hard cap, stderr discarded. `env` is the
+/// daemon's preference environment (a demo's own offline file), so the CLI honours the same
+/// offline mode the app shows.
 pub fn run_cli_json(
     program: &std::path::Path,
     cwd: &std::path::Path,
     args: &[&OsStr],
     preference: Option<&std::path::Path>,
+    env: &[(String, String)],
     deadline: Duration,
 ) -> Result<Vec<u8>, UpdateError> {
     let mut cmd = Command::new(program);
     if let Some(p) = preference {
         cmd.env(crate::settings::prefpath::UPDATE_CHECKS.env, p);
+    }
+    for (key, value) in env {
+        cmd.env(key, value);
     }
     let mut child = cmd
         .args(args)
@@ -233,13 +240,24 @@ pub fn run_cli_json(
 
 /// `check_app_update`: the fail-closed consent gate before anything is spawned (the CLI reads
 /// the same file again before it connects).
-fn check_blocking() -> Result<AppUpdate, UpdateError> {
+fn check_blocking(env: &[(String, String)]) -> Result<AppUpdate, UpdateError> {
     if !crate::settings::effects::read_update_checks() {
         return Err(UpdateError::Disabled);
     }
     let preference = crate::settings::effects::update_preference_path();
     let cmd = super::cli::kassiber_command().map_err(|(m, _)| UpdateError::Failed(m))?;
-    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref())
+    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env)
+}
+
+/// The daemon's offline preference (a demo session has its own), for the CLI a check starts.
+pub fn offline_env(app: &App) -> Vec<(String, String)> {
+    app.daemon
+        .launch
+        .env
+        .iter()
+        .filter(|(key, _)| key == "KASSIBER_OFFLINE_PREFERENCE_FILE")
+        .cloned()
+        .collect()
 }
 
 pub struct Job {
@@ -321,6 +339,7 @@ fn set_update(app: &mut App, u: AppUpdate) {
 fn start(app: &mut App, manual: bool) {
     let (send, rx) = channel();
     let generation = app.native.update.generation;
+    let env = offline_env(app);
     if rune::is_headless() || cfg!(test) {
         // Never from agent tooling or tests: no process, no network.
         let _ = send.send(Err(UpdateError::Headless));
@@ -328,7 +347,7 @@ fn start(app: &mut App, manual: bool) {
         std::thread::Builder::new()
             .name("kassiber-update-check".into())
             .spawn(move || {
-                let _ = send.send(check_blocking());
+                let _ = send.send(check_blocking(&env));
             })
             .ok();
     }
@@ -882,17 +901,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("kassiber");
         write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
-        let r = run_cli_check(&fake, &dir, None).unwrap();
+        let r = run_cli_check(&fake, &dir, None, &[]).unwrap();
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         let big = dir.join("big");
         write_executable(&big, "#!/bin/sh\nhead -c 300000 /dev/zero\n").unwrap();
         crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(
-            run_cli_check(&big, &dir, None).unwrap_err().message(),
+            run_cli_check(&big, &dir, None, &[]).unwrap_err().message(),
             "The Kassiber CLI returned an unexpectedly large update response."
         );
         assert_eq!(
-            run_cli_check(&dir.join("missing"), &dir, None)
+            run_cli_check(&dir.join("missing"), &dir, None, &[])
                 .unwrap_err()
                 .message(),
             "Could not start the Kassiber CLI to check for updates."
@@ -904,10 +923,20 @@ mod tests {
             run_cli_check(
                 &named,
                 &dir,
-                Some(std::path::Path::new("/x/config/update-checks.json"))
+                Some(std::path::Path::new("/x/config/update-checks.json")),
+                &[]
             )
             .is_ok()
         );
+        // A demo's offline file reaches the CLI, which then refuses before any request.
+        let demo = dir.join("demo");
+        write_executable(&demo, "#!/bin/sh\n[ \"$KASSIBER_OFFLINE_PREFERENCE_FILE\" = /d/offline.json ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"1\",\"latest_version\":\"1\",\"update_available\":false,\"prerelease\":false,\"release_url\":\"\"}}'\n").unwrap();
+        let env = [(
+            "KASSIBER_OFFLINE_PREFERENCE_FILE".to_owned(),
+            "/d/offline.json".to_owned(),
+        )];
+        assert!(run_cli_check(&demo, &dir, None, &env).is_ok());
+        assert!(run_cli_check(&demo, &dir, None, &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -51,6 +51,14 @@ pub struct Verified {
     pub built_in_key: bool,
     /// `files` (beside the download) or `update_check`.
     pub manifest_source: String,
+    /// Newer than the running build: only then may Install open it (never a downgrade).
+    #[serde(default)]
+    pub newer_than_running: bool,
+}
+
+/// Install is offered for this platform's installer of a newer release only.
+fn can_install(v: &Verified) -> bool {
+    installable(&v.artifact) && v.newer_than_running
 }
 
 #[derive(Deserialize)]
@@ -123,7 +131,11 @@ pub struct ManualStep {
 
 /// The manual check for `os`: save the manifest and its signature, check the signature with
 /// OpenSSH, compare the key, check the file's hash. `version` and `file` fill the names in.
-pub fn manual_steps(os: Os, version: &str, file: &str) -> Vec<ManualStep> {
+/// `saved` is the download's name on disk (a browser may have renamed it); Windows hashes that
+/// file directly, the others need it under the manifest's name.
+pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<ManualStep> {
+    // A PowerShell single-quoted literal: a quote inside is doubled.
+    let ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
     let manifest = format!("kassiber-{version}-manifest.txt");
     let key = RELEASE_PUBLIC_KEY
         .split_whitespace()
@@ -151,7 +163,9 @@ pub fn manual_steps(os: Os, version: &str, file: &str) -> Vec<ManualStep> {
         ),
         Os::Windows => (
             format!(
-                "(Get-FileHash -Algorithm SHA256 {file}).Hash.ToLower()\nSelect-String -SimpleMatch {file} {manifest}"
+                "(Get-FileHash -Algorithm SHA256 {}).Hash.ToLower()\nSelect-String -SimpleMatch {} {manifest}",
+                ps(saved),
+                ps(file)
             ),
             t("chrome:shell.verify.manual.hashExpectWindows"),
         ),
@@ -255,7 +269,7 @@ fn run_blocking(file: &Path) -> Outcome {
         OsStr::new("--"),
         file.as_os_str(),
     ];
-    match super::update::run_cli_json(&cmd.program, &cmd.cwd, &args, None, VERIFY_TIMEOUT) {
+    match super::update::run_cli_json(&cmd.program, &cmd.cwd, &args, None, &[], VERIFY_TIMEOUT) {
         Ok(body) => from_envelope(&body),
         Err(e) => Outcome::Refused {
             code: "run_failed".into(),
@@ -334,7 +348,7 @@ fn install(app: &mut App) {
     let (Some(Outcome::Verified(v)), Some(file)) = (&st.outcome, &st.file) else {
         return;
     };
-    if !installable(&v.artifact) {
+    if !can_install(v) {
         return;
     }
     let (sha, file) = (v.sha256.clone(), file.clone());
@@ -354,12 +368,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             st.job = None;
             if let Some(expected) = st.installing.take() {
                 let same = matches!(&outcome, Outcome::Verified(v)
-                    if v.sha256 == expected && installable(&v.artifact));
+                    if v.sha256 == expected && can_install(v));
                 if let (true, Some(file)) = (same, st.file.clone()) {
                     st.outcome = Some(outcome);
                     // The user confirmed: the system opens the installer, then Kassiber quits
                     // so it can be replaced.
-                    if crate::txdetail::open_external(&file.to_string_lossy()) {
+                    if crate::txdetail::open_external(&file) {
                         tx.quit();
                     }
                     return true;
@@ -422,10 +436,10 @@ fn refusal(code: &str, message: &str) -> (String, String) {
 
 /// The version and release file the manual commands name: the checked file's, else the
 /// release the update check found, else placeholders.
-fn manual_names(app: &App, os: Os) -> (String, String) {
+fn manual_names(app: &App, os: Os) -> (String, String, String) {
     let st = &app.native.verify;
     if let Some(Outcome::Verified(v)) = &st.outcome {
-        return (v.version.clone(), v.artifact.clone());
+        return (v.version.clone(), v.artifact.clone(), v.file.clone());
     }
     let version = app
         .native
@@ -439,7 +453,7 @@ fn manual_names(app: &App, os: Os) -> (String, String) {
         Os::Windows => "kassiber-windows-x64.msi",
         Os::Linux => "kassiber-linux-x64.deb",
     };
-    (version, file.into())
+    (version, file.into(), file.into())
 }
 
 fn code_block(app: &App, tk: &Tk, key: String, code: String) -> El {
@@ -479,9 +493,12 @@ fn code_block(app: &App, tk: &Tk, key: String, code: String) -> El {
 
 /// "Check it yourself": the steps for one system, numbered, with copyable commands.
 fn manual_view(app: &App, tk: &Tk, os: Os) -> El {
-    let (version, file) = manual_names(app, os);
+    let (version, file, saved) = manual_names(app, os);
     let mut steps = col().w_full().gap(tk.r(1.0));
-    for (i, step) in manual_steps(os, &version, &file).into_iter().enumerate() {
+    for (i, step) in manual_steps(os, &version, &file, &saved)
+        .into_iter()
+        .enumerate()
+    {
         let dot = tk.r(1.375);
         let mut body = col()
             .grow(1.0)
@@ -662,8 +679,10 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
                 t("chrome:shell.verify.ready"),
                 Some(muted(
                     tk,
-                    t(if installable(&v.artifact) {
+                    t(if can_install(v) {
                         "chrome:shell.verify.readyBody"
+                    } else if installable(&v.artifact) {
+                        "chrome:shell.verify.readyBodyOlder"
                     } else {
                         "chrome:shell.verify.readyBodyManual"
                     }),
@@ -967,7 +986,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         (Some(_), Some(file)) => file.parent().map(Path::to_path_buf),
         _ => None,
     };
-    let can_install = verified.is_some_and(|v| installable(&v.artifact));
+    let can_install = verified.is_some_and(can_install);
     if let Some(folder) = folder {
         footer = footer.child(
             outline_button(
@@ -978,7 +997,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             )
             .on_press(move |_: &mut App| {
                 // The folder, never the file: only Install opens the installer.
-                crate::txdetail::open_external(&folder.to_string_lossy());
+                crate::txdetail::open_external(&folder);
             }),
         );
     }
@@ -1076,7 +1095,7 @@ mod tests {
         let policy = include_str!("../../../../packaging/release/signing-policy.json");
         assert!(policy.contains(&format!("\"fingerprint\": \"{RELEASE_FINGERPRINT}\"")));
         for os in [Os::Macos, Os::Windows, Os::Linux] {
-            let steps = manual_steps(os, "1.2.3", "kassiber-x.dmg");
+            let steps = manual_steps(os, "1.2.3", "kassiber-x.dmg", "kassiber-x.dmg");
             assert_eq!(steps.len(), 4);
             let all: String = steps
                 .iter()
@@ -1107,26 +1126,58 @@ mod tests {
             assert!(steps[2].body.contains(RELEASE_FINGERPRINT));
         }
         assert!(
-            manual_steps(Os::Macos, "1", "f")[3]
+            manual_steps(Os::Macos, "1", "f", "f")[3]
                 .code
                 .as_deref()
                 .unwrap()
                 .starts_with("shasum -a 256")
         );
         assert!(
-            manual_steps(Os::Linux, "1", "f")[3]
+            manual_steps(Os::Linux, "1", "f", "f")[3]
                 .code
                 .as_deref()
                 .unwrap()
                 .starts_with("sha256sum")
         );
         assert!(
-            manual_steps(Os::Windows, "1", "f")[1]
+            manual_steps(Os::Windows, "1", "f", "f")[1]
                 .code
                 .as_deref()
                 .unwrap()
                 .contains("cmd /c")
         );
+    }
+
+    #[test]
+    fn windows_hashes_the_saved_name_quoted_and_install_needs_a_newer_release() {
+        let steps = manual_steps(
+            Os::Windows,
+            "1.2.3",
+            "kassiber-windows-x64.msi",
+            "kassiber-windows-x64 (1)'s.msi",
+        );
+        let hash = steps[3].code.as_deref().unwrap();
+        assert!(
+            hash.starts_with("(Get-FileHash -Algorithm SHA256 'kassiber-windows-x64 (1)''s.msi')"),
+            "{hash}"
+        );
+        assert!(hash.contains(
+            "Select-String -SimpleMatch 'kassiber-windows-x64.msi' kassiber-1.2.3-manifest.txt"
+        ));
+        let mut v = Verified {
+            artifact: scene_installer().into(),
+            file: scene_installer().into(),
+            sha256: "ab".into(),
+            version: "1.0.0".into(),
+            signer_fingerprint: RELEASE_FINGERPRINT.into(),
+            built_in_key: true,
+            manifest_source: "files".into(),
+            newer_than_running: false,
+        };
+        // An older (or the same) signed release is never offered for install.
+        assert!(!can_install(&v));
+        v.newer_than_running = true;
+        assert_eq!(can_install(&v), installable(scene_installer()));
     }
 
     #[test]
@@ -1164,7 +1215,8 @@ mod tests {
             OsStr::new("-x.dmg"),
         ];
         let body =
-            super::super::update::run_cli_json(&fake, &dir, &args, None, VERIFY_TIMEOUT).unwrap();
+            super::super::update::run_cli_json(&fake, &dir, &args, None, &[], VERIFY_TIMEOUT)
+                .unwrap();
         assert!(
             matches!(from_envelope(&body), Outcome::Refused { code, .. } if code == "release_manifest_not_found")
         );

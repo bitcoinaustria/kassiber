@@ -160,6 +160,7 @@
         }
       },
       "readyBodyManual": "Open it from its folder to install it. If your system warns about the file, stop and ask in the Kassiber channels.",
+      "readyBodyOlder": "This release is not newer than the Kassiber you run, so Install is off. Open it from its folder only if you mean to go back to it.",
       "install": "Install…",
       "installing": "Checking the file once more before it opens…",
       "installConfirmTitle": "Close Kassiber and install?",

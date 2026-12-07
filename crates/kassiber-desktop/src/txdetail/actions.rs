@@ -960,7 +960,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                         .data_root()
                         .ok_or_else(|| "Attachments folder could not be found.".to_owned())
                         .and_then(|root| attachment_file(&root, std::path::Path::new(&path)))
-                        .and_then(|p| opened(super::open_external(&p.to_string_lossy()))),
+                        .and_then(|p| opened(super::open_external(&p))),
                     _ => Ok(()),
                 };
                 if let Err(e) = result {

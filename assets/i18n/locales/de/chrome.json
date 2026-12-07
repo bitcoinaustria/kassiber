@@ -160,6 +160,7 @@
         }
       },
       "readyBodyManual": "Öffne sie aus ihrem Ordner, um sie zu installieren. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
+      "readyBodyOlder": "Dieses Release ist nicht neuer als dein Kassiber, deshalb ist Installieren aus. Öffne es nur aus seinem Ordner, wenn du wirklich zurück willst.",
       "install": "Installieren…",
       "installing": "Datei wird vor dem Öffnen noch einmal geprüft…",
       "installConfirmTitle": "Kassiber schließen und installieren?",

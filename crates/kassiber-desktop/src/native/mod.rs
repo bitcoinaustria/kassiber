@@ -292,6 +292,7 @@ pub static SCENES: &[crate::app::Scene] = &[
             signer_fingerprint: "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M".into(),
             built_in_key: true,
             manifest_source: "update_check".into(),
+            newer_than_running: true,
         }));
     }),
     ("native-verify-mismatch", |a| {
