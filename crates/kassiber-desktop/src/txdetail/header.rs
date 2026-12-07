@@ -2,7 +2,7 @@
 //! actions, the process timeline and review checklist; plus the review/quarantine banner and
 //! quarantine classification (TransactionDetailSheet.tsx:526-864, SheetParts.tsx).
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, col, row, text};
 use serde_json::Value;
 
 use super::draft::{self, Flow, f, opt_s, s};
@@ -42,6 +42,11 @@ pub struct Quarantine {
     pub explanation: Option<Explanation>,
     /// Whether "Exclude" can be an answer (`exclusionFitsReason`).
     pub exclusion_fits: bool,
+    /// The cause is another transaction (an earlier unresolved one, a held transfer partner):
+    /// the banner's way forward is that transaction, not a tab of this one.
+    pub names_root: bool,
+    /// That transaction, when the Review page's reading of this row is loaded.
+    pub root_id: Option<String>,
 }
 
 /// The journal quarantine of the row (only while not excluded), classified as
@@ -56,7 +61,11 @@ pub fn quarantine(app: &App, o: &Open, r: &Value) -> Option<Quarantine> {
         return None;
     }
     let low = reason.to_lowercase();
-    let ctx = ctx.filter(|c| c.reason.to_lowercase() == low);
+    // Outside the Review page, its reading of this row still names the earlier transaction
+    // when the page has loaded it.
+    let ctx = ctx
+        .or_else(|| crate::review::detail_context(app, s(r, "id"), None))
+        .filter(|c| c.reason.to_lowercase() == low);
     let evidence = ctx
         .as_ref()
         .map(|c| c.evidence.clone())
@@ -102,8 +111,35 @@ pub fn quarantine(app: &App, o: &Open, r: &Value) -> Option<Quarantine> {
     } else {
         Cause::Pricing
     };
+    let names_root = matches!(
+        qm::cause_key(&low, &evidence, &Value::Null),
+        Some("basisBarrier" | "pairDependency")
+    );
+    // The other row: the review projection's resolved root, else the first root or transfer
+    // counterpart its evidence names (never this row itself).
+    let first_other = |k: &str| {
+        evidence[k]
+            .as_array()
+            .and_then(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .find(|id| !id.is_empty() && *id != s(r, "id"))
+            })
+            .map(str::to_owned)
+    };
+    let root_id = ctx
+        .as_ref()
+        .and_then(|c| c.root_id.clone())
+        .filter(|id| id != s(r, "id"))
+        .or_else(|| first_other("root_transaction_ids"))
+        .or_else(|| first_other("counterpart_transaction_ids"));
     let explanation = known.then(|| {
-        let root = ctx.as_ref().and_then(|c| c.root_label.clone());
+        // Unknown here, the earlier transaction is "on the Review page" (the shared fallback,
+        // "see the cause above", points at a list the panel doesn't have).
+        let root = ctx
+            .as_ref()
+            .and_then(|c| c.root_label.clone())
+            .or_else(|| names_root.then(|| t("transactions:sheet.banner.rootInReview")));
         let c = qm::cause_copy_with_root(
             &low,
             &category,
@@ -126,6 +162,8 @@ pub fn quarantine(app: &App, o: &Open, r: &Value) -> Option<Quarantine> {
         target,
         explanation,
         exclusion_fits,
+        names_root,
+        root_id,
     })
 }
 
@@ -337,7 +375,9 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     ));
     let status = displayed_status(o, r);
     let conf = f(r, "conf").unwrap_or(0.0);
-    if !(status == "completed" || (status == "pending" && conf <= 0.0)) {
+    // "Needs review" is the Review page's work state: the banner says what needs doing, so the
+    // chip only names what the chain says (failed, or pending with confirmations).
+    if !(status == "completed" || status == "review" || (status == "pending" && conf <= 0.0)) {
         let (glyph, tone): (&'static rune::Icon, Tone) = match status.as_str() {
             "failed" => (&I::CIRCLE_X, tk.alert),
             "review" => (&I::ROTATE_CCW, tk.info),
@@ -416,10 +456,12 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     let big = tk.ty_amount();
     let then_text = then.map(|v| format::fiat(v, &then_currency));
     let btc_text = draft::btc_amount(amount_btc);
+    // An excluded row's amount counts nowhere: greyed, as the banner above says.
+    let ink = if o.draft.excluded { tk.muted_fg } else { tk.fg };
     let headline = row()
         .key("txd-amount")
         .min_w(0.0)
-        .child(text(prefix.to_owned()).font(big).color(tk.fg))
+        .children((!prefix.is_empty()).then(|| text(prefix.to_owned()).font(big).color(ink)))
         .child(amount_btn(
             "txd-amount-main",
             if fiat_first {
@@ -428,7 +470,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 btc_text.clone()
             },
             big,
-            tk.fg,
+            ink,
         ));
     let sec = tk.tbase(500.0);
     // The web's line is one inline span: it wraps at its spaces, and only there. A Rune row wraps
@@ -520,38 +562,49 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
 
     // Description line.
     // Description (`SheetDescription mt-1 flex-wrap gap-x-2 text-sm`): counterparty (medium,
-    // foreground) ·, the wallet (muted) · unless a pair or the same name, then the date.
+    // foreground), the wallet (muted) unless a pair or the same name, then the date.
     let muted = tk.tsm(400.0);
     let counterparty = opt_s(r, "counter")
         .map(|c| super::graph::route::arrows(c.trim()))
         .filter(|c| !c.is_empty());
     let wallet = opt_s(r, "account");
     // Long names wrap onto their own line, where they are cut in the middle.
-    let mut desc = row().gap(tk.r(0.5)).center_y().flex_wrap().min_w(0.0);
+    // No "·" between the parts: the wallet and the date have their icons, and a dot would dangle
+    // at the end of a wrapped line.
+    let mut desc = row()
+        .gaps(tk.r(0.25), tk.r(1.0))
+        .center_y()
+        .flex_wrap()
+        .min_w(0.0);
     if let Some(c) = &counterparty {
-        desc = desc
-            .child(
-                super::widgets::sens(tk, c.clone(), tk.tsm(500.0), tk.fg, hide).truncate_middle(),
-            )
-            .child(text("·").font(muted).color(tk.muted_fg));
+        desc = desc.child(
+            super::widgets::sens(tk, c.clone(), tk.tsm(500.0), tk.fg, hide).truncate_middle(),
+        );
     }
     let same = match (&wallet, &counterparty) {
         (Some(w), Some(c)) => w.trim().eq_ignore_ascii_case(c.trim()),
         _ => false,
     };
     if r.get("pair").is_none_or(Value::is_null) && !same {
-        desc = desc
-            .child(
-                super::widgets::sens(
-                    tk,
-                    wallet.unwrap_or_else(|| t("transactions:detailHeader.unassignedWallet")),
-                    muted,
-                    tk.muted_fg,
-                    hide,
-                )
-                .truncate_middle(),
-            )
-            .child(text("·").font(muted).color(tk.muted_fg));
+        // The wallet icon says what the name is (a wallet named "Silent Payments" read as a
+        // payment kind).
+        desc = desc.child(
+            row()
+                .gap(tk.r(0.25))
+                .center_y()
+                .min_w(0.0)
+                .child(ic(&I::WALLET, tk.r(0.875), tk.muted_fg))
+                .child(
+                    super::widgets::sens(
+                        tk,
+                        wallet.unwrap_or_else(|| t("transactions:detailHeader.unassignedWallet")),
+                        muted,
+                        tk.muted_fg,
+                        hide,
+                    )
+                    .truncate_middle(),
+                ),
+        );
     }
     desc = desc.child(
         row()
@@ -569,7 +622,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     );
 
     // `SheetHeader border-b`: `px-4 pt-5 pb-4 sm:px-6 sm:pt-6`, `justify-between gap-4`; chips
-    // `mb-2`, description `mt-1`; then the timeline bar.
+    // `mb-2`, description `mt-1`.
     let _ = sheet;
     col()
         .key("txd-header")
@@ -593,9 +646,6 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 )
                 .children(sheet.then_some(actions)),
         )
-        // `SheetHeader` keeps its `gap-1.5` between the two rows.
-        .child(el().h(tk.r(0.375)))
-        .child(trail_bar(app, tk, o, r))
 }
 
 impl Tk {
@@ -607,338 +657,12 @@ impl Tk {
     }
 }
 
-// ---- Timeline + checklist (§2.3) ------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Done,
-    Warn,
-    Current,
-    Idle,
-}
-
-/// One `StatusTimeline` step: a 1 rem ring (`border bg-…/15 text-…`, a check, warning or the
-/// number in text-2xs) and the label (`text-xs`, `cursor-help` with its hint as the title).
-fn step(tk: &Tk, n: usize, state: Step, label: &str, hint_text: &str) -> El {
-    let h = |x: &str| rune::color::hex(x).unwrap();
-    let tone = |solid: &str, dark_text: &str, light_text: &str| {
-        (
-            h(solid).alpha(0.4),
-            h(solid).alpha(0.15),
-            if tk.dark { h(dark_text) } else { h(light_text) },
-        )
-    };
-    let (border, fill, ink) = match state {
-        Step::Done => tone("#10b981", "#34d399", "#059669"),
-        Step::Warn => tone("#f59e0b", "#fbbf24", "#d97706"),
-        Step::Current => tone("#3b82f6", "#60a5fa", "#2563eb"),
-        Step::Idle => (tk.border, tk.muted.alpha(0.4), tk.muted_fg),
-    };
-    let dot = row()
-        .size(tk.r(1.0), tk.r(1.0))
-        .radius(tk.r(0.5))
-        .center()
-        .fill(fill)
-        .border(1.0, border)
-        .child(match state {
-            Step::Done => ic(&I::CHECK, tk.r(0.625), ink),
-            Step::Warn => ic(&I::TRIANGLE_ALERT, tk.r(0.625), ink),
-            _ => text(n.to_string()).font(tk.t2xs(400.0)).color(ink),
-        });
-    let label_ink = match state {
-        Step::Warn => {
-            if tk.dark {
-                h("#fcd34d")
-            } else {
-                h("#b45309")
-            }
-        }
-        Step::Idle => tk.muted_fg,
-        _ => tk.fg,
-    };
-    row()
-        .role("listitem")
-        .label(label.to_owned())
-        .gap(tk.r(0.375))
-        .center_y()
-        .child(dot.a11y_hidden())
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(400.0))
-                .color(label_ink)
-                .help(hint_text.to_owned()),
-        )
-}
-
-pub struct ChecklistItem {
-    pub label: String,
-    pub done: bool,
-    pub warn: bool,
-    pub tab: Tab,
-}
-
-pub fn checklist(app: &App, o: &Open, r: &Value) -> Vec<ChecklistItem> {
-    let missing = draft::pricing_missing(&o.draft, r);
-    let q = quarantine(app, o, r);
-    let pricing_blocker = missing && !o.draft.excluded;
-    let pricing_label = if missing {
-        t("transactions:sheet.checklist.setPricingSource")
-    } else {
-        let kind = o.draft.pricing_source_kind.clone().unwrap_or_default();
-        tr(
-            "transactions:sheet.checklist.pricedVia",
-            &[("label", &draft::source_kind_phrase(&kind))],
-        )
-    };
-    let labeled = o.draft.label != "Unlabeled" && !o.draft.label.trim().is_empty();
-    let tax_label = if o.draft.excluded {
-        t("transactions:sheet.checklist.excludedFromReports")
-    } else {
-        tr(
-            "transactions:sheet.checklist.taxLabel",
-            &[(
-                "label",
-                &draft::tax_short(draft::tax_option(&o.draft.at_regime, &o.draft.at_category)),
-            )],
-        )
-    };
-    let quarantine_label = match &q {
-        Some(q) => t(match q.cause {
-            Cause::Sync => "transactions:sheet.checklist.resolveSyncMismatch",
-            Cause::Basis => "transactions:sheet.checklist.restoreBasis",
-            Cause::Transfer => "transactions:sheet.checklist.reviewPairing",
-            _ => "transactions:sheet.checklist.resolveQuarantine",
-        }),
-        None if pricing_blocker => t("transactions:sheet.checklist.pricingIncomplete"),
-        None => t("transactions:sheet.checklist.noQuarantine"),
-    };
-    let q_ok = q.is_none() && !pricing_blocker;
-    vec![
-        ChecklistItem {
-            label: pricing_label,
-            done: !missing,
-            warn: missing,
-            tab: Tab::Pricing,
-        },
-        ChecklistItem {
-            label: if labeled {
-                tr(
-                    "transactions:sheet.checklist.labeled",
-                    &[("label", &draft::label_text(&o.draft.label))],
-                )
-            } else {
-                t("transactions:sheet.checklist.pickLabel")
-            },
-            done: labeled,
-            warn: false,
-            tab: Tab::Classify,
-        },
-        ChecklistItem {
-            label: tax_label,
-            done: true,
-            warn: false,
-            tab: Tab::Tax,
-        },
-        ChecklistItem {
-            label: quarantine_label,
-            done: q_ok,
-            warn: !q_ok,
-            tab: q.as_ref().map(|q| q.target).unwrap_or(Tab::Pricing),
-        },
-    ]
-}
-
-fn trail_bar(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
-    let status = opt_s(r, "status")
-        .or_else(|| opt_s(r, "queueStatus"))
-        .unwrap_or_else(|| "pending".into());
-    let displayed = displayed_status(o, r);
-    let missing = draft::pricing_missing(&o.draft, r);
-    let quarantined = quarantine(app, o, r).is_some();
-    let settled = match status.as_str() {
-        "completed" => (Step::Done, t("transactions:sheet.timeline.settledOnChain")),
-        "pending" => (
-            Step::Current,
-            t("transactions:sheet.timeline.waitingConfirmation"),
-        ),
-        "failed" => (Step::Warn, t("transactions:sheet.timeline.settlementIssue")),
-        _ => (Step::Idle, t("transactions:sheet.timeline.settlementIssue")),
-    };
-    let journal_label = if o.draft.excluded {
-        t("transactions:sheet.timeline.excluded")
-    } else if quarantined {
-        t("transactions:sheet.timeline.quarantined")
-    } else if missing {
-        t("transactions:sheet.timeline.pendingJournal")
-    } else {
-        t("transactions:sheet.timeline.journaled")
-    };
-    let journal_state = if !o.draft.excluded && !quarantined && !missing {
-        Step::Done
-    } else if !o.draft.excluded {
-        Step::Warn
-    } else {
-        Step::Idle
-    };
-    let sep = || ic(&I::CHEVRON_RIGHT, tk.r(0.75), tk.muted_fg);
-    // `<ol flex-wrap gap-x-2 gap-y-1>`; each `<li gap-1.5>` ends with its chevron.
-    let timeline = row()
-        .role("list")
-        .gaps(tk.r(0.25), tk.r(0.375))
-        .center_y()
-        .flex_wrap()
-        .child(step(
-            tk,
-            1,
-            Step::Done,
-            &t("transactions:sheet.timeline.imported"),
-            &t("transactions:sheet.timeline.importedHint"),
-        ))
-        .child(sep())
-        .child(step(
-            tk,
-            2,
-            settled.0,
-            &t(draft::status_key(&status)),
-            &settled.1,
-        ))
-        .child(sep())
-        .child(step(
-            tk,
-            3,
-            if displayed != "review" {
-                Step::Done
-            } else {
-                Step::Idle
-            },
-            &if displayed == "review" {
-                t("transactions:sheet.timeline.needsReview")
-            } else {
-                t("transactions:sheet.timeline.reviewed")
-            },
-            &t("transactions:sheet.timeline.reviewedHint"),
-        ))
-        .child(sep())
-        .child(step(
-            tk,
-            4,
-            journal_state,
-            &journal_label,
-            &t("transactions:sheet.timeline.journaledHint"),
-        ));
-    let items = checklist(app, o, r);
-    let done = items.iter().filter(|i| i.done).count();
-    // Whether the checklist fits beside the timeline (`flex-wrap justify-between gap-x-6`):
-    // measured as the web lays them out, so a narrow panel puts it on its own line.
-    let m = |s: &str| rune::text::measure(s, &[], tk.txs(400.0), None).0;
-    let step_labels = [
-        t("transactions:sheet.timeline.imported"),
-        t(draft::status_key(&status)),
-        t("transactions:sheet.timeline.reviewed"),
-        journal_label.clone(),
-    ];
-    let timeline_w: f32 = step_labels
-        .iter()
-        .map(|l| tk.r(1.0) + tk.r(0.375) + m(l))
-        .sum::<f32>()
-        + 3.0 * (tk.r(0.75) + 2.0 * tk.r(0.375));
-    let list_w: f32 = tk.r(0.875)
-        + tk.r(0.25)
-        + m("3/4")
-        + tk.r(0.25)
-        + items
-            .iter()
-            .map(|i| {
-                tk.r(0.375) + tk.r(1.0) + 2.0 + m(&i.label) + if i.done { tk.r(1.0) } else { 0.0 }
-            })
-            .sum::<f32>();
-    let panel_w = if app.detail.maximized {
-        app.shell.window_w
-    } else {
-        app.detail.width
-    };
-    let together = timeline_w + tk.r(1.5) + list_w <= panel_w - 2.0 * tk.r(1.5);
-    // `ReviewChecklist`: `flex-wrap gap-1.5 text-xs`; the count (`mr-1 gap-1 font-medium
-    // text-muted-foreground`, ListChecks 0.875 rem) then rounded-full pills.
-    let mut list = row()
-        .role("group")
-        .label(t("transactions:sheet.checklist.title"))
-        .gap(tk.r(0.375))
-        .center_y()
-        .child(
-            row()
-                .mr(tk.r(0.25))
-                .gap(tk.r(0.25))
-                .center_y()
-                .child(ic(&I::LIST_CHECKS, tk.r(0.875), tk.muted_fg))
-                .child(
-                    text(format!("{done}/{}", items.len()))
-                        .font(tk.txs(500.0).features("'tnum' 1"))
-                        .color(tk.muted_fg),
-                ),
-        );
-    for (i, item) in items.into_iter().enumerate() {
-        let h = |x: &str| rune::color::hex(x).unwrap();
-        // Each item is a secondary `Xs` button that opens its tab; its state is in the ink, not
-        // the fill: done items lead with an emerald check, warnings read amber, open ones muted.
-        let fg = if item.done {
-            tk.fg
-        } else if item.warn {
-            if tk.dark { h("#fcd34d") } else { h("#b45309") }
-        } else {
-            tk.muted_fg
-        };
-        let check_ink = if tk.dark { h("#34d399") } else { h("#059669") };
-        let tab = item.tab;
-        let bh = tk.r(1.75);
-        let mut pill = crate::ui::button::sized_surface(
-            tk,
-            row()
-                .key(format!("txd-check-{i}"))
-                .h(bh)
-                .px(tk.r(0.5))
-                .gap(tk.r(0.25))
-                .center_y(),
-            super::widgets::Variant::Outline,
-            bh,
-        )
-        .role("button")
-        .label(item.label.clone())
-        .focusable(true)
-        .on_press(move |a: &mut App| {
-            if let Some(o) = a.detail.open.as_mut() {
-                o.tab = tab;
-            }
-        });
-        if item.done {
-            pill = pill.child(ic(&I::CHECK, tk.r(0.75), check_ink));
-        }
-        list = list.child(pill.child(text(item.label).font(tk.txs(400.0)).color(fg)));
-    }
-    // `flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t bg-muted/50 px-4 py-2
-    // sm:px-6`.
-    row()
-        .w_full()
-        .px(tk.r(1.5))
-        .py(tk.r(0.5))
-        .gaps(tk.r(0.5), tk.r(1.5))
-        .center_y()
-        .justify_between()
-        .flex_wrap()
-        .fill(tk.muted.alpha(0.5))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .child(timeline)
-        // Measured to fit beside the timeline: one line (a wrapping row would fold early).
-        .child(if together {
-            list
-        } else {
-            list.flex_wrap().w_full()
-        })
-}
-
 // ---- Review banner (§2.5) -------------------------------------------------------------------
 
 pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
+    if o.draft.excluded {
+        return Some(excluded_banner(tk, o));
+    }
     let hide = app.prefs.hide_sensitive();
     let q = quarantine(app, o, r);
     let missing = draft::pricing_missing(&o.draft, r) && !o.draft.excluded;
@@ -1023,7 +747,43 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         (hx("#d97706"), hx("#b45309"), hx("#fffbeb").alpha(0.6))
     };
     let mut buttons = row().gap(tk.r(0.375)).flex_wrap();
-    let show_primary = !(q.is_some() && o.tab == target);
+    // A cause that is another row replaces the tab button with a way to that row: the row
+    // itself, or the Review page when the panel doesn't know which one (not inside Review,
+    // which lists it already; there the tab button stays).
+    let replaced = q.as_ref().is_some_and(|q| {
+        q.names_root && (q.root_id.is_some() || super::review_host(app).is_none())
+    });
+    let show_primary = !(q.is_some() && o.tab == target) && !replaced;
+    if let Some(q) = q.as_ref().filter(|_| replaced) {
+        // The way forward is the other transaction: open it (Back returns here), or the Review
+        // page that lists it when the panel doesn't know which one it is.
+        let b = match q.root_id.clone() {
+            Some(id) => crate::ui::button::button_trailing(
+                tk,
+                "txd-banner-root",
+                super::widgets::Variant::Outline,
+                super::widgets::Size::Sm,
+                None,
+                &t("transactions:sheet.banner.openEarlier"),
+                &I::ARROW_RIGHT,
+                true,
+            )
+            .on_press(move |a: &mut App| super::follow(a, &id)),
+            None if super::review_host(app).is_none() => crate::ui::button::button_trailing(
+                tk,
+                "txd-banner-review",
+                super::widgets::Variant::Outline,
+                super::widgets::Size::Sm,
+                None,
+                &t("transactions:sheet.banner.openReview"),
+                &I::ARROW_RIGHT,
+                true,
+            )
+            .on_press(|a: &mut App| a.navigate("/review")),
+            None => row(),
+        };
+        buttons = buttons.child(b);
+    }
     if show_primary {
         buttons = buttons.child(
             crate::ui::button::button_trailing(
@@ -1068,50 +828,113 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 .as_ref()
                 .map_or(q.cause == Cause::Basis, |e| e.why_quotes_amounts)
         });
+    // One line: the title, then the reason and what would resolve it behind the info hint (a
+    // reason that quotes amounts stays out of it while sensitive values are hidden); the screen
+    // reader hears the reason with the title.
+    let (help, label) = if hidden {
+        (hint_body, title.clone())
+    } else {
+        (
+            format!("{reason}\n\n{hint_body}"),
+            format!("{title}. {reason}"),
+        )
+    };
     Some(
         row()
             .key("txd-banner")
             .w_full()
             .role("status")
-            .label(title.clone())
-            .gap(tk.r(0.75))
-            .items_start()
+            .label(label)
+            .gaps(tk.r(0.375), tk.r(0.75))
+            .center_y()
             .flex_wrap()
             .px(tk.r(0.75))
-            .py(tk.r(0.625))
+            .py(tk.r(0.375))
             .radius(tk.r(0.375))
             .fill(fill)
             .border(1.0, amber500.alpha(0.4))
             .border_sides([1.0, 1.0, 1.0, 4.0], amber500)
-            .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), icon_ink).mt(tk.r(0.125)))
             .child(
-                col()
+                row()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(tk.r(0.125))
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), icon_ink))
                     .child(
-                        row()
-                            .gap(tk.r(0.375))
-                            .center_y()
-                            .child(text(title).font(tk.tsm(500.0)).color(title_ink))
-                            .child(super::widgets::hint_named(
-                                tk,
-                                t("transactions:infoHint.quarantineMeaning"),
-                                hint_body,
-                                title_ink,
-                            )),
+                        text(title)
+                            .font(tk.tsm(500.0))
+                            .color(title_ink)
+                            .shrink()
+                            .min_w(0.0)
+                            .wrap(),
                     )
-                    .child(
-                        super::widgets::sens(
-                            tk,
-                            reason,
-                            tk.txs(400.0),
-                            title_ink.alpha(0.8),
-                            hidden,
-                        )
-                        .wrap(),
-                    ),
+                    .child(super::widgets::hint_named(
+                        tk,
+                        t("transactions:infoHint.quarantineMeaning"),
+                        help,
+                        title_ink,
+                    )),
             )
             .child(buttons),
     )
+}
+
+/// An excluded row says so at the top in place of any quarantine or pricing banner (both stop
+/// mattering once the row is out of the journals), with the one way back. Neutral, not amber:
+/// nothing is wrong, the row just doesn't count.
+fn excluded_banner(tk: &Tk, o: &Open) -> El {
+    let title = if o.base.excluded {
+        t("transactions:sheet.banner.excluded")
+    } else {
+        t("transactions:sheet.banner.excludedPending")
+    };
+    let help = t("transactions:sheet.banner.excludedHint");
+    row()
+        .key("txd-banner-excluded")
+        .w_full()
+        .role("status")
+        .label(format!("{title}. {help}"))
+        .gaps(tk.r(0.375), tk.r(0.75))
+        .center_y()
+        .flex_wrap()
+        .px(tk.r(0.75))
+        .py(tk.r(0.375))
+        .radius(tk.r(0.375))
+        .fill(tk.muted.alpha(0.6))
+        .border(1.0, tk.border)
+        .border_sides([1.0, 1.0, 1.0, 4.0], tk.muted_fg)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(ic(&I::EYE_OFF, tk.r(1.0), tk.fg))
+                .child(
+                    text(title.clone())
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .shrink()
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(super::widgets::hint_named(tk, title, help, tk.muted_fg)),
+        )
+        .child(
+            super::widgets::button(
+                tk,
+                "txd-banner-include",
+                super::widgets::Variant::Outline,
+                super::widgets::Size::Sm,
+                Some(&I::EYE),
+                &t("transactions:sheet.banner.include"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                if let Some(o) = a.detail.open.as_mut() {
+                    o.draft.excluded = false;
+                }
+            }),
+        )
 }

@@ -830,6 +830,14 @@ fn brief(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
     }
 }
 
+/// Why "Look up on-chain" is disabled: offline mode, and where to turn it off.
+pub fn offline_help() -> String {
+    sr(
+        "lookup.offline",
+        &[("online", &t("chrome:network.offlineMode.label"))],
+    )
+}
+
 // ---- Rendering -------------------------------------------------------------------------------
 
 /// The lookup notice under the graph's header, for the states that need the user's attention
@@ -842,7 +850,7 @@ pub fn notice(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> Option<El> {
     };
     let (glyph, tone): (&'static rune::Icon, rune::Color) = match l {
         Lookup::Offer { .. } => (&I::GLOBE, tk.muted_fg),
-        Lookup::Offline { .. } => (&I::WIFI_OFF, tk.muted_fg),
+        // Offline: said on the disabled button's hover (`offline_help`), not in a box.
         Lookup::Running => (&I::GLOBE, tk.muted_fg),
         Lookup::Done(_) => (&I::CIRCLE_CHECK, tk.good.solid),
         Lookup::Failed(_) => (&I::TRIANGLE_ALERT, tk.warn.solid),

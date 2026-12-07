@@ -106,7 +106,6 @@ pub struct GraphUi {
     tech_open: bool,
     /// "Network & data sources" unfolded.
     pub sources_open: bool,
-    fee_absolute: bool,
     /// The route card's ⋯ menu is open.
     route_menu: bool,
     /// The dev harness's transaction.
@@ -138,7 +137,6 @@ impl Default for GraphUi {
             active: None,
             tech_open: false,
             sources_open: false,
-            fee_absolute: false,
             route_menu: false,
             dev_record: None,
             gpu_jobs: Default::default(),
@@ -624,11 +622,14 @@ pub(crate) struct Ctx<'a> {
     pub fiat: Option<f64>,
     /// The record's own price at all (the amount click toggles the currency only then).
     pub priced: bool,
+    /// The record's quarantine reason when the graph is its own: the banner above the graph
+    /// says it, so the graph's "Journal blocker" warning for the same code is left out.
+    pub quarantine: Option<&'a str>,
 }
 
 /// The graph area for the open transaction (`record` is the full transaction row JSON as the
 /// list/resolve kinds return it).
-fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &Value, sh: &Shown, sfx: &'static str) -> Ctx<'a> {
+fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &'a Value, sh: &Shown, sfx: &'static str) -> Ctx<'a> {
     let hide = app.prefs.hide_sensitive();
     let euro = record["fiatCurrency"]
         .as_str()
@@ -642,6 +643,23 @@ fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &Value, sh: &Shown, sfx: &'static s
     } else {
         None
     };
+    // Left out only while the banner shows that same blocker: not for an excluded row (no
+    // banner), nor when the Review page's reason for the row differs from the row's own.
+    let open = app
+        .detail
+        .open
+        .as_ref()
+        .filter(|o| o.id() == record["id"].as_str());
+    let quarantine = record["quarantineReason"]
+        .as_str()
+        .filter(|r| sh.own && !r.is_empty())
+        .filter(|r| {
+            open.is_some_and(|o| {
+                !o.draft.excluded
+                    && crate::txdetail::header::quarantine_reason(app, o, record)
+                        .is_some_and(|b| b.eq_ignore_ascii_case(r))
+            })
+        });
     Ctx {
         sfx,
         app,
@@ -649,6 +667,7 @@ fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &Value, sh: &Shown, sfx: &'static s
         hide,
         fiat,
         priced,
+        quarantine,
     }
 }
 
@@ -665,7 +684,7 @@ fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
         !off,
     );
     if off {
-        b.help(t("chrome:network.indicator.offlineMode"))
+        b.help(sources::offline_help())
     } else {
         b.on_press(move |a: &mut App| {
             // Offline mode can have turned on since this frame.
@@ -676,7 +695,15 @@ fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
     }
 }
 
-pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut Vec<El>) -> El {
+/// The graph card with its sources fold, or None when the record has no graph and nothing on
+/// the panel would change that (no route card, lookup, warning or technical facts).
+pub fn section(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    record: &Value,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let record_id = record["id"].as_str().unwrap_or("").to_owned();
     let sh = shown(app, &record_id);
     let c = ctx(app, tk, record, &sh, "");
@@ -697,6 +724,11 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
         sources::Lookup::Offer { .. } | sources::Lookup::Offline { .. }
     );
     let off = matches!(state, sources::Lookup::Offline { .. });
+    // A failed lookup keeps the empty state and the sources fold that explain it.
+    let lookup_failed = matches!(
+        state,
+        sources::Lookup::Failed(_) | sources::Lookup::WalletFailed(_)
+    );
     let lookup = || lookup_button(tk, "graph-lookup", record_id.clone(), off);
     // `KB_TXD_PLAIN=1` leaves out this round's additions (the notice and the sources fold), only
     // to measure the tabs' parity against the web on the same layout.
@@ -708,6 +740,17 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
     };
 
     let mut panel = col().key("graph-panel").w_full().gap(tk.r(1.0));
+    let routed = payload.as_ref().is_some_and(|p| p.swap_route.is_some());
+    // The route alone in the card (no drawing, trade receipt or empty state follows it): no
+    // divider under it.
+    let alone = !drawn
+        && payload
+            .as_ref()
+            .filter(|_| sh.own && !loading && error.is_none())
+            .and_then(|p| trade::kind(record, p))
+            .is_none()
+        && !lookup_failed
+        && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
     if let Some(route) = payload.as_ref().and_then(|p| p.swap_route.as_ref()) {
         let id = record_id.clone();
         panel = panel.child(strip::route(
@@ -718,6 +761,7 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
             move |a: &mut App, leg| select_leg(a, &id, leg),
             layer,
             cx.layout_size("graph-route").map(|[w, _]| w).unwrap_or(0.0),
+            !alone,
         ));
     }
     let mut card = surface(tk)
@@ -734,17 +778,31 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
                 actions = actions.child(lookup());
             }
             actions = actions.child(view::expand_button(tk));
-            // A caption wider than the card wraps under the title instead of leaving it.
-            let mut heading = col().min_w(0.0).shrink().child(
-                text(t("transactions:graph.title"))
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .truncate(),
+            // What the graph can show (the support caption) is behind an info mark after the
+            // title, and the annotation badges sit beside it (wrapping under it when narrow), so
+            // neither takes a line of its own above the drawing.
+            let heading = col().min_w(0.0).shrink().child(
+                row()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .gaps(tk.r(0.375), tk.r(0.625))
+                    .center_y()
+                    .child(
+                        text(t("transactions:graph.title"))
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .truncate(),
+                    )
+                    .children(warnings::support_caption(p).map(|caption| {
+                        crate::txdetail::widgets::hint_named(
+                            tk,
+                            caption.clone(),
+                            caption,
+                            tk.muted_fg,
+                        )
+                    }))
+                    .children(strip::annotations(&c, p)),
             );
-            if let Some(caption) = warnings::support_caption(p) {
-                heading =
-                    heading.child(text(caption).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
-            }
             panel = panel
                 .child(
                     row()
@@ -758,20 +816,63 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
                         .child(actions),
                 )
                 .children(notice)
-                .children(strip::annotations(&c, p))
                 .child(flow_layout(&c, cx, p, View::Compact))
                 .children(warnings::warnings(&c, Some(p)));
         }
         _ => {
-            if can_lookup {
-                card = card.child(row().w_full().justify_end().child(lookup()));
-            }
             // A buy or sell from an exchange import with no chain transaction: the trade receipt
             // in place of the empty graph (`graphlessContent`), the record's own graph only.
             let trade = payload
                 .as_ref()
                 .filter(|_| sh.own && !loading && error.is_none())
                 .and_then(|p| trade::kind(record, p).map(|k| (p.clone(), k)));
+            let quiet = trade.is_none()
+                && !lookup_failed
+                && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
+            if quiet {
+                // No graph, nothing to fix: no card, no "No graph for this source", no sources
+                // fold, no Chain Analysis link and none of the graph's own warnings (ownership
+                // marks, partial values: nothing to say without a graph). An on-chain row whose
+                // graph the wallet's backend fills in on open shows nothing either; only when
+                // that can't happen does one line say why: offline mode (no button: it would be
+                // disabled), or no backend of the wallet's own (what "Look up on-chain" would
+                // ask, and the button). Lightning, exchange and manual rows show nothing.
+                let offline_now = off || matches!(state, sources::Lookup::WalletOffline);
+                let offer = matches!(state, sources::Lookup::Offer { .. });
+                let notice = if offline_now { None } else { notice };
+                let note = offline_now.then(|| {
+                    text(t("transactions:graph.offlineNotLoaded"))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0)
+                });
+                if !routed && notice.is_none() && note.is_none() && !offer {
+                    return None;
+                }
+                let mut out = col().key("graph-section").w_full().gap(tk.r(0.5));
+                if routed {
+                    out = out.child(card.child(panel));
+                }
+                if offer || notice.is_some() || note.is_some() {
+                    out = out.child(
+                        row()
+                            .key("graph-lookup-line")
+                            .w_full()
+                            .gap(tk.r(0.5))
+                            .center_y()
+                            .justify_end()
+                            .children(notice.map(|n| n.grow(1.0).min_w(0.0)))
+                            .children(note)
+                            .children(offer.then(lookup)),
+                    );
+                }
+                return Some(out);
+            }
+            if can_lookup {
+                card = card.child(row().w_full().justify_end().child(lookup()));
+            }
             panel = match trade {
                 Some((p, k)) => panel
                     .children(notice)
@@ -795,9 +896,9 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
         out = out.child(tech);
     }
     if plain {
-        return out;
+        return Some(out);
     }
-    out.child(sources::panel(&c, record, &sh, &state))
+    Some(out.child(sources::panel(&c, record, &sh, &state)))
 }
 
 /// The drawing with its inputs and outputs listed below it, as mempool shows a transaction.

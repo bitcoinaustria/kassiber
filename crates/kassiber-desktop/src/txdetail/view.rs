@@ -612,7 +612,11 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
                     t("transactions:sheet.footer.shortcutTabs")
                 )))
                 .child(kbd(tk, "e"))
-                .child(words(t("transactions:sheet.footer.shortcutExclude"))),
+                .child(words(t(if o.draft.excluded {
+                    "transactions:sheet.footer.shortcutInclude"
+                } else {
+                    "transactions:sheet.footer.shortcutExclude"
+                }))),
         );
     }
     if let Some(e) = &o.save_error {
@@ -860,7 +864,7 @@ fn body(
         col()
             .key("txd-graph-area")
             .w_full()
-            .child(super::graph::section(app, cx, tk, r, layer)),
+            .children(super::graph::section(app, cx, tk, r, layer)),
     );
     // Two columns once the detail container is at least 72 rem wide:
     // `grid-cols-[minmax(0,1fr)_minmax(400px,460px)]` (CSS px; the right column takes its 460).

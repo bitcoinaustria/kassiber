@@ -34,7 +34,6 @@
     "title": "Quelldatensatz",
     "kassiberRow": "Kassiber-Zeile",
     "source": "Quelle",
-    "noExplorer": "Kein öffentlicher Explorer",
     "openOn": "{{txid}} auf {{explorer}} öffnen"
   },
   "explorerDialog": {
@@ -803,7 +802,7 @@
       "bitcoin_reference_lookup_prevout_limit": "Diese Transaktion benötigt zu viele nicht zwischengespeicherte vorherige Transaktionen; der Abruf wurde begrenzt, um das Backend nicht zu überlasten.",
       "bitcoin_reference_lookup_unavailable": "Kein konfiguriertes Bitcoin-Backend kann öffentliche Transaktions-Referenzen abrufen.",
       "confidential_values_hidden": "Bei mindestens einem Liquid-Strang sind die Beträge vertraulich. Referenzen und Eigentumshinweise sind verfügbar, aber keine betragsproportionalen Stränge und keine Gebührenrate.",
-      "custody_projection_stale": "Wallet-Zuordnungen erscheinen, nachdem die Journale verarbeitet sind.",
+      "custody_projection_stale": "Verarbeite die Journale neu, damit deine eigenen Wallets in diesem Graphen markiert werden.",
       "graphless_import": "Dieser Quelldatensatz enthält keine Bitcoin-Input/Output-Referenzen.",
       "input_prevout_values_missing": "Input-Beträge stammen aus den ausgegebenen vorherigen Outputs, die lokal nicht gespeichert sind. Referenzen und Outputs werden trotzdem gezeichnet; Gebühr und Gebührenrate brauchen diese Beträge.",
       "liquid_reference_graph_not_local": "Lokal liegt nur die importierte Liquid-Zeile. Füge ein Liquid-Explorer-Backend hinzu, um öffentliche Referenzen zu sehen; vertrauliche Beträge bleiben verborgen.",
@@ -839,6 +838,7 @@
       "notRecordedHelp": "Keine Transaktion in diesem Buch verbindet die beiden, zum Beispiel weil eine Wallet nicht verbunden ist.",
       "ownerCaveat": "Deine Verknüpfung, kein Blockchain-Nachweis.",
       "graphOf": "Graph",
+      "showGraph": "Graph dieser Transaktion unten zeigen",
       "later": "{{duration}} später",
       "minutes_one": "{{count}} Min.",
       "minutes_other": "{{count}} Min.",
@@ -963,7 +963,8 @@
         "local": "„{{label}}“ öffnet die Chain-Analyse auf diesem Gerät. Das Öffnen sendet nichts; eine öffentliche Abfrage dort fragt vorher nach.",
         "none": "Nicht verfügbar: Dafür braucht es eine Transaktions-ID mit Chain und Netzwerk."
       }
-    }
+    },
+    "offlineNotLoaded": "Der Offline-Modus ist an, daher wird der Graph dieser Transaktion nicht geladen."
   },
   "commercial": {
     "title": "Kommerzielle Herkunft",
@@ -1047,9 +1048,6 @@
     "importedPrice": "Importierter Preis",
     "importedPriceHint": "Der Preis, der mit dem Import kam. Bleibt hier als Prüfreferenz, auch wenn du ihn überschreibst.",
     "importedPriceNone": "Keiner",
-    "spotNow": "Spot jetzt",
-    "spotNowHint": "Aktueller zwischengespeicherter Spotkurs. Nützlich, um eine manuelle Überschreibung zu plausibilisieren.",
-    "spotNowUnknown": "Unbekannt",
     "perBtc": "{{value}} / BTC",
     "rateCacheSource": "Quelle des Kurs-Caches",
     "priceSource": "Preisquelle",
@@ -1070,11 +1068,10 @@
     "noCachedSpotBody": "Neuere Transaktionen können neuer sein als der lokale Kurs-Cache. Importiere oder rufe Kurse ab oder gib einen exakten geprüften Wert ein.",
     "manualExactPrice": "Manueller exakter Preis",
     "manualPricePlaceholder": "69.453,46",
-    "manualValuePlaceholder": "17.086,29"
+    "manualValuePlaceholder": "17086,29",
+    "noSign": "Gib Preis und Wert ohne Minuszeichen ein. Die Transaktion hält bereits fest, ob die Bitcoin gesendet oder empfangen wurden."
   },
   "tax": {
-    "plainEnglish": "Verständlich erklärt",
-    "plainEnglishHint": "Aus der Tx und deinem aktuellen Entwurf generiert. Nutze das, um die rechtlichen Labels unten zu plausibilisieren.",
     "austrianCategory": "Österreichische Kategorie",
     "austrianCategoryHint": "Bildet die Bereiche nach § 27b EStG ab. „Neu“ umfasst Bestände, die am oder nach dem 1. März 2021 angeschafft wurden; „Alt“ ist Altbestand vor dem 1. März 2021, nur innerhalb der einjährigen Spekulationsfrist steuerpflichtig; „Eigenübertragung“ bleibt außerhalb der Realisierungsregeln.",
     "taxable": "Steuerpflichtig",
@@ -1113,7 +1110,9 @@
       "sentTo": "Du hast am {{date}} {{amount}} an {{counterparty}} gesendet, {{fiat}}. {{treatment}}.",
       "sentUnknown": "Du hast am {{date}} {{amount}} gesendet, {{fiat}}. {{treatment}}.",
       "movedTo": "Du hast am {{date}} {{amount}} mit {{counterparty}} übertragen, {{fiat}}. {{treatment}}.",
-      "movedUnknown": "Du hast am {{date}} {{amount}} zwischen deinen Wallets übertragen, {{fiat}}. {{treatment}}."
+      "movedUnknown": "Du hast am {{date}} {{amount}} zwischen deinen Wallets übertragen, {{fiat}}. {{treatment}}.",
+      "taxableTreatment": "Sie zählt derzeit als steuerpflichtig",
+      "notTaxableTreatment": "Sie zählt derzeit als nicht steuerpflichtig"
     },
     "kind": "Erfasst als",
     "kindHint": "Steuerliche Einordnung dieser Transaktion. Einkunftsarten erfassen Einnahmen zum Marktwert; eine reine Anschaffung hält nur die Anschaffungskosten fest. Anders als Tags steuert dies direkt den Steuerbericht. Schenkung, Spende, Verloren und Gestohlen sind Abgänge, aber keine Verkäufe – sie werden zur Prüfung zurückgehalten statt zum Marktwert verbucht.",
@@ -1134,15 +1133,15 @@
       "incompleteBasis": "Die Anschaffungskosten sind unvollständig. Betroffene Veräußerungen bleiben bis zur Klärung des Zugangs gesperrt.",
       "otherBlocker": "Ein weiteres Buchhaltungsproblem muss geprüft werden. Öffne die Prüfliste des Buchs für Details.",
       "blocked": "Das Buch enthält noch offene Sperren. Beim Anwenden wird die Klassifizierung gespeichert; die Berichtssperren bleiben bestehen."
-    }
+    },
+    "effectPending": "Anschaffungskosten, Erlös und Gewinn erscheinen, sobald die Journale verarbeitet sind.",
+    "overrideCategory": "Österreichische Kategorie überschreiben…"
   },
   "classify": {
     "label": "Label",
     "reviewStatus": "Prüfstatus",
     "reviewStatusHint": "Lokaler Prüfstatus für Filterung und Audit-Workflow. Er ändert nichts an den on-chain-Bestätigungen.",
     "tags": "Tags",
-    "tagsFocusHint": "(drücke überall <0>t</0> zum Fokussieren)",
-    "noTagsYet": "Noch keine Tags",
     "removeTagAria": "Tag {{tag}} entfernen",
     "addTagPlaceholder": "Tag hinzufügen",
     "addTagAria": "Tag hinzufügen",
@@ -1157,11 +1156,8 @@
     "unpairing": "Verknüpfung wird aufgehoben…",
     "unpair": "Verknüpfung aufheben",
     "outWallet": "Quell-Wallet",
-    "outAmount": "Ausgangsbetrag",
     "inWallet": "Ziel-Wallet",
-    "inAmount": "Eingangsbetrag",
     "pairFee": "Verknüpfungsgebühr",
-    "pairFeeHint": "Vorzeichenbehaftete Gebühr, berechnet zum Zeitpunkt der Verknüpfung.",
     "pairKind": "Verknüpfungsart",
     "unknown": "Unbekannt",
     "noPairedMovement": "Keine verknüpfte Bewegung",
@@ -1216,7 +1212,8 @@
       "attaching": "Wird angehängt…",
       "attachMany": "{{count}} Links anhängen",
       "attachOne": "Link anhängen"
-    }
+    },
+    "reuseEvidenceHelp": "Die Anhänge einer anderen Transaktion zu dieser kopieren."
   },
   "evidenceReuse": {
     "title": "Beleg wiederverwenden",
@@ -1253,39 +1250,16 @@
       "viewLinked": "Verknüpfungen ansehen",
       "viewBasisContext": "Anschaffungskosten ergänzen",
       "openPricing": "Bewertung öffnen",
-      "exclude": "Ausnehmen"
+      "exclude": "Ausnehmen",
+      "excluded": "Aus Steuerberichten ausgenommen",
+      "excludedPending": "Nach dem Speichern aus Steuerberichten ausgenommen",
+      "excludedHint": "Diese Transaktion wird bei der Journalverarbeitung ausgelassen und zählt daher in keinem Steuerbericht. Bezieh sie wieder ein, damit sie zählt.",
+      "include": "Wieder einbeziehen",
+      "openEarlier": "Frühere Transaktion öffnen",
+      "openReview": "Prüfung öffnen",
+      "rootInReview": "auf der Seite „Prüfung“ gelistet"
     },
     "quarantineHint": "Transaktionen in Quarantäne werden erst nach ihrer Klärung in Journale und Steuerberichte aufgenommen.",
-    "timeline": {
-      "imported": "Importiert",
-      "importedHint": "Transaktion aus einer Wallet, Exchange oder Importdatei gelesen.",
-      "settledOnChain": "On-chain abgewickelt.",
-      "waitingConfirmation": "Wartet auf Bestätigung.",
-      "settlementIssue": "Abwicklungsproblem — Details prüfen.",
-      "needsReview": "Prüfung nötig",
-      "reviewed": "Geprüft",
-      "reviewedHint": "Aus der Prüfliste entfernt.",
-      "excluded": "Ausgenommen",
-      "quarantined": "In Quarantäne",
-      "pendingJournal": "Journal ausstehend",
-      "journaled": "Verbucht",
-      "journaledHint": "Wird in das Steuerjournal einbezogen, sobald die Bewertung festgelegt und die Tx nicht ausgenommen ist."
-    },
-    "checklist": {
-      "title": "Prüf-Checkliste",
-      "setPricingSource": "Eine Preisquelle festlegen",
-      "pricedVia": "Bewertet mit {{label}}",
-      "pickLabel": "Ein Label wählen",
-      "labeled": "Label: {{label}}",
-      "excludedFromReports": "Aus Steuerberichten ausgenommen",
-      "taxLabel": "Steuer: {{label}}",
-      "resolveQuarantine": "Quarantäne klären, damit die Transaktion in Berichten erscheint",
-      "resolveSyncMismatch": "Wallet-Outputs neu synchronisieren oder prüfen",
-      "restoreBasis": "Anschaffungskosten ergänzen",
-      "reviewPairing": "Verknüpfte Bewegung prüfen",
-      "pricingIncomplete": "Bewertung unvollständig",
-      "noQuarantine": "Keine Quarantäne"
-    },
     "footer": {
       "unsavedChanges_one": "{{count}} nicht gespeicherte Änderung",
       "unsavedChanges_other": "{{count}} nicht gespeicherte Änderungen",
@@ -1295,7 +1269,8 @@
       "discard": "Verwerfen",
       "saving": "Wird gespeichert…",
       "saveAndNext": "Speichern & weiter",
-      "save": "Speichern"
+      "save": "Speichern",
+      "shortcutInclude": "Einbeziehen"
     }
   },
   "rightRail": {
