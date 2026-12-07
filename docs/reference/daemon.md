@@ -943,16 +943,16 @@ Both kinds are sensitive local-state changes: encrypted databases require
 `args.auth_response.passphrase_secret`, verified with the same throwaway
 SQLCipher round-trip used by reveal requests; plaintext databases require an
 explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). One update needs neither: `{"wallet":"...","deprecated":true|false}`
-with no other field archives or restores the wallet. Archiving only takes it out
-of Refresh all and background refresh once it has synced (a wallet that never
+for deletes). `{"wallet":"...","deprecated":true|false}` archives or restores the
+wallet. It is authenticated like every other update: besides taking the wallet
+out of Refresh all and background refresh once it has synced (a wallet that never
 synced, and a forced-full sync of all wallets, still include it; see
-[backends](backends.md)); it opens no
-connection, changes no accounting and is undone the same way, so the desktop
-asks for one confirmation instead. Asking for the state the wallet is already in
-writes nothing (journal inputs stay as they are), so a repeated or retried request
-has no effect. Any other field beside `deprecated` makes it an ordinary update
-with the usual re-authentication.
+[backends](backends.md)), `deprecated` decides custody's owner when two wallets
+claim the same coins (the non-archived one wins), so it is an accounting input.
+The desktop's Archive dialog is the plaintext acknowledgement on a plaintext book
+and asks for the passphrase on an encrypted one. Asking for the state the wallet
+is already in writes nothing (journal inputs stay as they are), so a repeated or
+retried request has no effect.
 
 ## Desktop invoke contract
 

@@ -139,6 +139,8 @@
       "rowTitle": "Archiviert",
       "rowBody": "Sobald sie synchronisiert wurde, überspringen „Alle aktualisieren“ und die Hintergrund-Aktualisierung diese Wallet; ein vollständiger Neuscan aller Wallets schließt sie weiterhin ein. Manuell aktualisieren geht weiterhin.",
       "restore": "Wiederherstellen",
+      "restoreTitle": "{{label}} wiederherstellen?",
+      "restoreBody": "„Alle aktualisieren“ und die Hintergrund-Aktualisierung schließen sie wieder ein.",
       "holdsTitle": "Archiviert, hält aber noch {{amount}}",
       "holdsBody": "Wenn du diese Wallet noch verwendest, stelle sie wieder her, damit sie synchron bleibt."
     },

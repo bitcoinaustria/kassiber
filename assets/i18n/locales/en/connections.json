@@ -139,6 +139,8 @@
       "rowTitle": "Archived",
       "rowBody": "Once it has synced, Refresh all and background refresh skip this wallet; a full rescan of all wallets still includes it. You can still refresh it by hand.",
       "restore": "Restore",
+      "restoreTitle": "Restore {{label}}?",
+      "restoreBody": "Refresh all and background refresh include it again.",
       "holdsTitle": "Archived, but it still holds {{amount}}",
       "holdsBody": "If you still use this wallet, restore it so it stays in sync."
     },

@@ -1,11 +1,14 @@
 //! Archiving a wallet (the stored `deprecated` flag): Refresh all and background refresh skip
 //! it; its history stays in the books and reports, and it can still be refreshed by hand.
-//! The page's More menu archives it after one confirmation and restores it at once; neither
-//! needs re-authentication (docs/reference/daemon.md). An archived wallet's Status card says
-//! so instead of asking for a backend or a sync, and warns when it still holds bitcoin.
+//! The page's More menu archives it after one confirmation and restores it at once. Both are
+//! authenticated like every wallet change, since `deprecated` also decides which of two
+//! wallets claiming the same coins owns them (docs/reference/daemon.md): on a plaintext book the
+//! confirmation itself is the acknowledgement; an encrypted book's dialog asks for the
+//! passphrase (and Restore opens it too). An archived wallet's Status card says so instead of
+//! asking for a backend or a sync, and warns when it still holds bitcoin.
 
-use rune::{El, text};
-use serde_json::json;
+use rune::{El, TextEdit, text};
+use serde_json::{Value, json};
 
 use super::ui;
 use crate::app::{App, Reply, Ticket, ToastTone};
@@ -15,9 +18,13 @@ use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use crate::wallets::conn::Conn;
 
-/// The Archive confirmation.
+/// The Archive (or, on an encrypted book, Restore) confirmation.
 #[derive(Default)]
 pub struct ArchiveForm {
+    /// Restore instead of archive.
+    pub restore: bool,
+    /// The database passphrase, on an encrypted book.
+    pub passphrase: TextEdit,
     pub error: Option<String>,
     pub pending: bool,
     /// The request this dialog sent: only its answer closes or fails this dialog.
@@ -39,15 +46,30 @@ fn shown(app: &App) -> Option<Conn> {
     crate::wallets::conn::find(app, &app.wallets.detail.wallet)
 }
 
-/// More menu → Archive wallet…: the confirmation; Restore wallet restores at once.
+/// More menu → Archive wallet…: the confirmation. Restore wallet restores at once on a
+/// plaintext book; an encrypted book's Restore asks for the passphrase first.
 pub fn open(app: &mut App) {
     app.wallets.detail.menu = false;
     let Some(c) = shown(app) else { return };
-    if super::actions::is_deprecated(app, &c) {
-        send(app, &c, false);
+    let restore = super::actions::is_deprecated(app, &c);
+    if restore && !super::encrypted(app) {
+        send(app, &c, false, auth(app, ""));
         return;
     }
-    app.wallets.detail.archive = Some(ArchiveForm::default());
+    app.wallets.detail.archive = Some(ArchiveForm {
+        restore,
+        ..Default::default()
+    });
+}
+
+/// The re-authentication every wallet change carries: the passphrase on an encrypted book, the
+/// plaintext acknowledgement (given by the confirmation itself) otherwise.
+fn auth(app: &App, passphrase: &str) -> Value {
+    if super::encrypted(app) {
+        json!({"passphrase_secret": passphrase})
+    } else {
+        json!({"plaintext_change_ack": super::CHANGE_ACK})
+    }
 }
 
 pub fn close(app: &mut App) {
@@ -62,7 +84,16 @@ fn submit(app: &mut App) {
     if f.pending {
         return;
     }
-    let ticket = send(app, &c, true);
+    if super::encrypted(app) && f.passphrase.text.is_empty() {
+        let msg = t("connections:detail.auth.enterPassphrase");
+        if let Some(f) = app.wallets.detail.archive.as_mut() {
+            f.error = Some(msg);
+        }
+        return;
+    }
+    let archive = !f.restore;
+    let auth = auth(app, &f.passphrase.text);
+    let ticket = send(app, &c, archive, auth);
     if let Some(f) = app.wallets.detail.archive.as_mut() {
         f.pending = true;
         f.error = None;
@@ -70,11 +101,12 @@ fn submit(app: &mut App) {
     }
 }
 
-/// `ui.wallets.update` with `deprecated` alone (no re-authentication), with its own ticket.
-fn send(app: &mut App, c: &Conn, archive: bool) -> Ticket {
+/// `ui.wallets.update` with `deprecated` alone and its re-authentication, with its own ticket.
+fn send(app: &mut App, c: &Conn, archive: bool, auth: Value) -> Ticket {
     let args = json!({
         "wallet": c.id,
         "deprecated": archive,
+        "auth_response": auth,
         "expected_scope": app.expected_scope(),
     });
     let ticket = app.send_ticket("ui.wallets.update", args, TAG);
@@ -154,12 +186,49 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     let Some(f) = app.wallets.detail.archive.as_ref() else {
         return;
     };
-    let title = tr("connections:detail.archive.title", &[("label", &c.label)]);
-    let mut items = vec![ui::dialog_header(
-        tk,
-        &title,
-        &t("connections:detail.archive.body"),
-    )];
+    let (title, body, confirm_key, glyph) = if f.restore {
+        (
+            "connections:detail.archive.restoreTitle",
+            "connections:detail.archive.restoreBody",
+            "connections:detail.archive.restore",
+            &I::UNDO_2,
+        )
+    } else {
+        (
+            "connections:detail.archive.title",
+            "connections:detail.archive.body",
+            "connections:detail.archive.confirm",
+            &I::FILE_ARCHIVE,
+        )
+    };
+    let title = tr(title, &[("label", &c.label)]);
+    let mut items = vec![ui::dialog_header(tk, &title, &t(body))];
+    if super::encrypted(app) {
+        let name = t("connections:detail.reveal.passphrase");
+        items.push(ui::group(
+            tk,
+            vec![
+                ui::label(tk, &name),
+                ui::input_submit(
+                    tk,
+                    "wd-archive-pass",
+                    &f.passphrase,
+                    &name,
+                    "",
+                    |a| {
+                        &mut a
+                            .wallets
+                            .detail
+                            .archive
+                            .get_or_insert_with(Default::default)
+                            .passphrase
+                    },
+                    true,
+                    submit,
+                ),
+            ],
+        ));
+    }
     if let Some(e) = &f.error {
         items.push(crate::ui::error_line(tk, e));
     }
@@ -168,8 +237,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         "wd-archive-confirm",
         Variant::Default,
         Size::Sm,
-        Some(&I::FILE_ARCHIVE),
-        &t("connections:detail.archive.confirm"),
+        Some(glyph),
+        &t(confirm_key),
         !f.pending,
     )
     .busy(f.pending);
@@ -382,9 +451,21 @@ mod tests {
         assert_eq!(app.toasts.len(), toasts + 1, "the success toast shows");
     }
 
-    /// Restore sends at once, with no dialog; archive-only, so no re-authentication.
+    /// On a plaintext book Restore sends at once, carrying the plaintext acknowledgement the
+    /// backend asks of every wallet change; Archive carries it after its confirmation.
     #[test]
-    fn restore_sends_deprecated_alone() {
+    fn a_plaintext_book_acknowledges_archive_and_restore() {
+        let mut app = page();
+        open(&mut app);
+        let archived = sent(&mut app, submit);
+        let args = &app.sent_args[&archived];
+        assert_eq!(args["deprecated"], true);
+        assert_eq!(
+            args["auth_response"]["plaintext_change_ack"],
+            super::super::CHANGE_ACK
+        );
+        assert!(args.get("label").is_none());
+
         let mut app = page();
         // An archived wallet: the page's wallet row says so.
         app.wallets.detail.wallets = super::super::Read::Ready(vec![
@@ -397,7 +478,43 @@ mod tests {
         );
         let args = &app.sent_args[&id];
         assert_eq!(args["deprecated"], false);
-        assert!(args.get("auth_response").is_none());
-        assert!(args.get("label").is_none());
+        assert_eq!(
+            args["auth_response"]["plaintext_change_ack"],
+            super::super::CHANGE_ACK
+        );
+    }
+
+    /// On an encrypted book Archive and Restore both ask for the passphrase and send it.
+    #[test]
+    fn an_encrypted_book_asks_for_the_passphrase() {
+        let mut app = page();
+        app.wallets.detail.encrypted = true;
+        app.wallets.detail.wallets = super::super::Read::Ready(vec![
+            json!({"id": "w1", "label": "Spending", "deprecated": true}),
+        ]);
+        let before = app.pending.len();
+        open(&mut app);
+        let f = app
+            .wallets
+            .detail
+            .archive
+            .as_ref()
+            .expect("the restore dialog");
+        assert!(f.restore);
+        assert_eq!(
+            app.pending.len(),
+            before,
+            "nothing sent before the passphrase"
+        );
+        submit(&mut app);
+        assert!(
+            app.wallets.detail.archive.as_ref().unwrap().error.is_some(),
+            "an empty passphrase is refused"
+        );
+        app.wallets.detail.archive.as_mut().unwrap().passphrase = TextEdit::new("secret");
+        let id = sent(&mut app, submit);
+        let args = &app.sent_args[&id];
+        assert_eq!(args["deprecated"], false);
+        assert_eq!(args["auth_response"]["passphrase_secret"], "secret");
     }
 }

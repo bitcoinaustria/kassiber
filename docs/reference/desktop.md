@@ -455,9 +455,10 @@ chain or node check that matches is not shown there, since it compares the
 book with the data it came from. With nothing to act on (a current source
 and none of these rows) the card is not shown; "No activity after…" and
 Clear statement are in the header's More menu too. An archived wallet (More
-menu → Archive wallet…, one confirmation and no re-authentication; Restore
-wallet undoes it at once; a wallet that never synced, and a full rescan of all
-wallets, still include it) shows
+menu → Archive wallet…, one confirmation that is the plaintext acknowledgement
+on a plaintext book and asks for the passphrase on an encrypted one; Restore
+wallet undoes it at once, after the passphrase on an encrypted book; a wallet
+that never synced, and a full rescan of all wallets, still include it) shows
 an Archived row with Restore instead of the no-backend row and the Behind
 state, plus an amber row while it still holds bitcoin; the wallets list puts
 archived wallets that hold nothing last. The Details tab lists every balance check

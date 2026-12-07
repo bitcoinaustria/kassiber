@@ -183,6 +183,8 @@ fn auth(
     Ok(None)
 }
 /// Whether an update only archives or restores the wallet (sets `deprecated` and nothing else).
+/// It is authenticated like every other update: `deprecated` also decides which of two wallets
+/// claiming the same coins owns them (docs/reference/daemon.md).
 fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
     label.is_none()
         && clear.is_empty()
@@ -600,23 +602,19 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        // Archiving (`deprecated` alone) only takes the wallet out of Refresh all and
-        // background refresh: no egress, no accounting change, undone the same way. It needs
-        // no re-authentication; every other change does (docs/reference/daemon.md).
-        let archive_only =
-            kind == "ui.wallets.update" && archive_only(label.as_ref(), &config, &clear);
-        if !archive_only {
-            if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
-                return Ok((Some(required), false));
-            }
-        } else if config.get("deprecated").and_then(Json::as_bool)
-            == match get(&current, "deprecated") {
-                Some(Value::Bool(b)) => Some(*b),
-                _ => None,
-            }
+        if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
+            return Ok((Some(required), false));
+        }
+        // Archiving or restoring (`deprecated` alone) a wallet that is already in that state
+        // writes nothing, so a repeated or retried request leaves the journals' inputs alone.
+        if kind == "ui.wallets.update"
+            && archive_only(label.as_ref(), &config, &clear)
+            && config.get("deprecated").and_then(Json::as_bool)
+                == match get(&current, "deprecated") {
+                    Some(Value::Bool(b)) => Some(*b),
+                    _ => None,
+                }
         {
-            // Already in that state: answer without writing, so a repeated or retried
-            // request (which needs no re-authentication) leaves the journals' inputs alone.
             return Ok((
                 Some(with_request_id(
                     success(kind, dict([("wallet", current)])),
