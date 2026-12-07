@@ -12,6 +12,7 @@
 //! Kassiber does not map in another coin never stops a Bitcoin wallet.
 use super::*;
 use assets::{Class, Scope, Tally};
+use kassiber_transactions::merchant_evidence;
 
 pub(super) mod registry;
 #[cfg(test)]
@@ -61,6 +62,23 @@ pub(super) struct Event {
     pub description: Option<PyStr>,
     /// The provider's evidence, stored as the record's `raw_json`.
     pub raw: Py,
+    /// The Lightning payment this event settled, where the provider names
+    /// it (docs/reference/exchange-contract.md#payment-hash).
+    pub payment_hash: Option<PaymentHash>,
+}
+
+/// A Lightning payment hash an exchange states for an event: stored in the
+/// record's typed `payment_hash` with the `importer` source, so custody links
+/// it to the other side's Lightning row. The sync refuses one whose invoice
+/// names another network than the book's ([`Mapped::networks`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PaymentHash {
+    /// 64 lowercase hex digits.
+    pub hash: String,
+    /// The network the invoice it was read from names (`main`, `test`,
+    /// `signet`, `regtest`, `simnet`), or `None` when the provider stated
+    /// the hash itself.
+    pub network: Option<&'static str>,
 }
 
 impl Event {
@@ -85,6 +103,7 @@ impl Event {
             pricing: None,
             description: None,
             raw: Py::Null,
+            payment_hash: None,
         }
     }
 }
@@ -150,6 +169,12 @@ pub(super) struct Mapped {
     /// withdrawal it cancelled): a sync refuses while the wallet still counts
     /// one an earlier sync stored ([`Mapper::void`]).
     pub voided: Vec<PyStr>,
+    /// The record id and invoice network of every payment hash read from an
+    /// invoice, which the sync checks against the book's network.
+    pub networks: Vec<(PyStr, &'static str)>,
+    /// The merchant evidence the sync read (Coinos invoices), stored with
+    /// the rows; `None` where the exchange reads none.
+    pub merchant: Option<merchant_evidence::Batch>,
 }
 
 /// Turns one exchange's events into records under one wallet's asset scope.
@@ -177,6 +202,8 @@ pub(super) struct Mapper {
     /// user-triggered sync, never in the desktop's setup preview.
     enriches: bool,
     voided: Vec<PyStr>,
+    networks: Vec<(PyStr, &'static str)>,
+    merchant: Option<merchant_evidence::Batch>,
 }
 
 impl Mapper {
@@ -205,6 +232,8 @@ impl Mapper {
             counted: None,
             enriches: true,
             voided: vec![],
+            networks: vec![],
+            merchant: None,
         }
     }
 
@@ -337,6 +366,7 @@ impl Mapper {
             pricing,
             description,
             raw,
+            payment_hash,
         } = event;
         let (inbound, leg) = match (received, sent) {
             (Some(leg), None) => (true, leg),
@@ -362,6 +392,13 @@ impl Mapper {
             "fee" => assets::fee_only(leg.amount),
             _ => (leg.amount, fee),
         };
+        if let Some(PaymentHash {
+            network: Some(network),
+            ..
+        }) = &payment_hash
+        {
+            self.networks.push((external_id.clone(), network));
+        }
         let mut record = record(Entry {
             provider: self.exchange.provider,
             external_id,
@@ -377,6 +414,12 @@ impl Mapper {
         })?;
         if let Some(reference) = reference {
             kassiber_envelope::set(&mut record, "swap_ref", Py::Str(reference));
+        }
+        if let Some(PaymentHash { hash, .. }) = payment_hash {
+            // The source Strike's importer writes; custody trusts it only
+            // from a source that provably wrote it (`payment_hash_provenance`).
+            kassiber_envelope::set(&mut record, "payment_hash", s(hash));
+            kassiber_envelope::set(&mut record, "payment_hash_source", s("importer"));
         }
         self.records.push(record);
         Ok(())
@@ -396,6 +439,16 @@ impl Mapper {
         self.voided.push(external_id);
     }
 
+    /// Merchant evidence the fetch read, stored with the rows in the same
+    /// write ([`merchant_evidence::store`]); evidence only, never a row.
+    pub fn merchant(&mut self, batch: merchant_evidence::Batch) {
+        let kept = self.merchant.get_or_insert_with(Default::default);
+        kept.records.extend(batch.records);
+        kept.skipped += batch.skipped;
+        kept.unavailable |= batch.unavailable;
+        kept.warnings.extend(batch.warnings);
+    }
+
     pub fn finish(mut self) -> Mapped {
         self.tally.unread(self.exchange.provider, &self.unread);
         let counts = [self.fiat_only, self.other, self.internal];
@@ -412,6 +465,8 @@ impl Mapper {
             tally: self.tally,
             skipped,
             voided: self.voided,
+            networks: self.networks,
+            merchant: self.merchant,
         }
     }
 }

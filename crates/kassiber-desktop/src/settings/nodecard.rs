@@ -217,11 +217,11 @@ pub fn card(app: &App, tk: &Tk, b: &Backend) -> Option<El> {
 mod tests {
     use super::*;
 
-    fn backend(kind: &str, net: Net) -> Backend {
+    fn backend(kind: &str, net_kind: Net) -> Backend {
         Backend {
             name: "home".into(),
             kind: Some(kind.into()),
-            net_kind: net,
+            net_kind,
             ..Backend::default()
         }
     }

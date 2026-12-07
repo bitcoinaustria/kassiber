@@ -2449,8 +2449,7 @@ fn channel_sheet(app: &App, tk: &Tk, ch: &Channel, total_cap: f64, layer: &mut V
         )
         .child(close_btn);
     layer.push(
-        crate::shell::window_backdrop("node-sheet-overlay", tk.background.alpha(0.6))
-            .backdrop_blur(4.0)
+        crate::shell::sheet_backdrop(tk, "node-sheet-overlay")
             .on_press(close)
             .a11y_hidden(),
     );

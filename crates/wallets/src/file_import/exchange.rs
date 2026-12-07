@@ -255,6 +255,34 @@ pub(super) fn require_platform(
     }
 }
 
+/// Wallet kinds only their exchange's API sync writes: no file format
+/// imports into them. A document import still can, but its rows never
+/// carry a payment hash, and custody's `coinos_api` hash provenance also
+/// needs the sync's mark (docs/reference/coinos.md#lightning-payment-hashes).
+const API_ONLY_KINDS: [&str; 1] = ["coinos"];
+
+/// Refuses any file import into an [`API_ONLY_KINDS`] wallet.
+pub(super) fn refuse_api_only(conn: &Connection, wallet: &crate::Wallet) -> Result<(), AppError> {
+    let (actual, _) = kind_and_platform(conn, wallet)?;
+    if !API_ONLY_KINDS.contains(&actual.as_str()) {
+        return Ok(());
+    }
+    Err(AppError::new(
+        WALLET_KIND_MISMATCH,
+        format!(
+            "'{}' is a {actual} wallet, which only its API sync writes; no file imports into it",
+            wallet.label
+        ),
+    )
+    .with_hint(
+        "Import the file into its own wallet (a custom wallet, or the kind its format names).",
+    )
+    .with_details(dict([
+        ("wallet", s(wallet.label.as_str())),
+        ("wallet_kind", s(actual.as_str())),
+    ])))
+}
+
 fn refusal(
     wallet: &crate::Wallet,
     provider: &str,

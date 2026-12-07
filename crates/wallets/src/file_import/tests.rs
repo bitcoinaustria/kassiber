@@ -7096,6 +7096,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod coinosv3;
 mod fee_convention;
 mod fee_inclusive;
 mod reimport;

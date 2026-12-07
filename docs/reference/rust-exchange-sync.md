@@ -29,11 +29,12 @@ kind, desktop action or AI tool calls an exchange API:
   backend addresses configured"}` without I/O.
 
 The Rust backend keeps these boundaries. The three CLI commands run natively.
-Five more, `wallets sync-bitpanda`, `wallets sync-bitvavo`,
-`wallets sync-bitstamp`, `wallets sync-bitfinex` and `wallets sync-bitcoinde`,
-exist only in Rust and follow the same framework; [Bitpanda](bitpanda.md),
-[Bitvavo](bitvavo.md), [Bitstamp](bitstamp.md), [Bitfinex](bitfinex.md) and
-[Bitcoin.de](bitcoinde.md) record their APIs, mappings and refusals.
+Six more, `wallets sync-bitpanda`, `wallets sync-bitvavo`,
+`wallets sync-bitstamp`, `wallets sync-bitfinex`, `wallets sync-bitcoinde` and
+`wallets sync-coinos`, exist only in Rust and follow the same framework;
+[Bitpanda](bitpanda.md), [Bitvavo](bitvavo.md), [Bitstamp](bitstamp.md),
+[Bitfinex](bitfinex.md), [Bitcoin.de](bitcoinde.md) and [Coinos](coinos.md)
+record their APIs, mappings and refusals.
 `ui.wallets.sync` and the AI tool now answer the direct path natively when
 every selected wallet is sourceless (exchange API wallets and empty manual
 wallets). They still return `native_fallback_required` for any other direct-path
@@ -113,6 +114,7 @@ All three share these rules:
 | Bitstamp (Rust only) | `POST /api/v2/user_transactions/` with `limit=1000&since_id=<n>&sort=asc`; when they hold a BTC deposit or withdrawal (sync only, never the setup preview), `POST /api/v2/crypto-transactions/` with `limit=1000&offset=<n>` ([Bitstamp](bitstamp.md#crypto-transactions)); then `POST /api/v2/account_balances/btc/` for the reported balance | `since_id` from 1, then one past the last id, until a page holds fewer than 1,000 rows; ids out of cursor order fail closed. Crypto transactions by `offset` from 0 until a page lists fewer than 1,000 entries | `X-Auth: BITSTAMP <key>`, `X-Auth-Signature` = hex HMAC-SHA256(secret, `BITSTAMP <key>` ‖ method ‖ host ‖ path ‖ content type ‖ nonce ‖ timestamp ‖ `v2` ‖ body), `X-Auth-Nonce` (random UUID per attempt), `X-Auth-Timestamp`, `X-Auth-Version: v2` |
 | Bitfinex (Rust only; [reference](bitfinex.md)) | `POST /v2/auth/r/permissions`, `/ledgers/BTC/hist`, `/trades/hist`, `/movements/BTC/hist`, `/wallets`, JSON bodies | `end` = the oldest millisecond of the last page (inclusive) until a page is shorter than its limit (2,500; movements 1,000) | `bfx-apikey`, `bfx-nonce` (rising microseconds, one request of the process at a time), `bfx-signature` = hex HMAC-SHA384(secret, `/api/` ‖ path ‖ nonce ‖ body) |
 | Bitcoin.de (Rust only) | `GET /v4/permissions` (refuses a key that can write), then `GET /v4/btc/account/ledger?datetime_start=2011-01-01T00:00:00+01:00` and `GET /v4/btceur/trades?state=1` | `page` from 1 until `page.current` reaches `page.last`; another page than asked for fails closed; waits for `credits` up to 120 s | `X-API-KEY`, `X-API-NONCE` (ms, rising per process), `X-API-SIGNATURE` = hex HMAC-SHA256(secret, `GET#URL#KEY#NONCE#` MD5 of the empty body); re-signed with a new nonce on each retry |
+| Coinos (Rust only; [reference](coinos.md)) | the read-only token's JWT payload is checked locally first (no request for the main or an expired token), then `GET /payments` and `GET /invoices` ([merchant evidence](coinos.md#merchant-invoices)) | none: one read of each whole list (Coinos's `limit`/`offset` paging is broken upstream) | `Authorization: Bearer <read-only token>` |
 
 Kraken API errors (`error` truthy) fail as `auth_error` when any entry mentions
 `permission`, otherwise `protocol_error`, with `details.kraken_errors`.
@@ -131,6 +133,7 @@ by ticker, and `next_step`) and `swap_pairs`. A Kraken sync sets `skipped` to
 
 Binance, Bitvavo, Bitstamp and Bitfinex read their BTC balance last (the
 table above); Bitpanda and Bitcoin.de derive it from the history they read.
+Coinos reports none: its read-only token cannot read the balance.
 The [contract](exchange-contract.md#balances) reports it as
 `provider_balance`/`reported_balance` and stores a known figure as an `api`
 [balance checkpoint](balance-checkpoints.md#exchange-syncs) with the rows,

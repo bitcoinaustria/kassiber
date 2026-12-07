@@ -48,6 +48,12 @@
     "config_fields": "source_file, source_format"
   },
   {
+    "kind": "coinosv3",
+    "summary": "coinos v3 Spending (Ark) history CSV importer; add Savings as a descriptor wallet.",
+    "requires": "",
+    "config_fields": "source_file, source_format"
+  },
+  {
     "kind": "river",
     "summary": "River Bitcoin Activity or Account Activity CSV importer.",
     "requires": "",
@@ -154,6 +160,12 @@
     "summary": "Bitcoin.de read-only Trading API sync and BTC account statement CSV importer for BTC trades and wallet movements.",
     "requires": "",
     "config_fields": "backend, source_file, source_format"
+  },
+  {
+    "kind": "coinos",
+    "summary": "Coinos (coinos.io) read-only API sync for the custodial account's Lightning, on-chain, Liquid and internal payments.",
+    "requires": "",
+    "config_fields": "backend"
   },
   {
     "kind": "wasabi",
