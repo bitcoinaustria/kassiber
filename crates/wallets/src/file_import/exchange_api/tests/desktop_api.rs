@@ -667,3 +667,78 @@ fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
     assert_eq!(offline.code, "network_egress_disabled");
     assert!(fake.seen.lock().unwrap().is_empty());
 }
+
+/// No exchange key or token leaves in the clear for another machine: plain
+/// `http://` to a LAN or internet host, or through a proxy on another machine,
+/// is refused by the sync and by the desktop check before any request. This
+/// computer and `.onion` through a local proxy stay open. Every call is
+/// without consent, so a broken guard fails on the code, never on the wire.
+#[test]
+fn keys_never_travel_over_plain_http_to_another_machine() {
+    let local_tor = "socks5h://127.0.0.1:9050";
+    let lan_tor = "socks5h://192.168.1.5:9050";
+    for exchange in contract::registry::EXCHANGES {
+        let kind = exchange.kind;
+        let refused = [
+            ("http://192.168.1.20:3000", None, "to another machine"),
+            ("http://Exchange.Example/api", None, "to another machine"),
+            ("http://[fd00::1]:8080", None, "to another machine"),
+            (
+                "http://192.168.1.20:3000",
+                Some(local_tor),
+                "to another machine",
+            ),
+            (
+                "http://exchangeabcdefghij.onion",
+                Some(lan_tor),
+                "through a proxy on another machine",
+            ),
+            (
+                "http://127.0.0.1:9",
+                Some(lan_tor),
+                "through a proxy on another machine",
+            ),
+            (
+                "http://exchangeabcdefghij.onion",
+                Some("192.168.1.5:9050"),
+                "through a proxy on another machine",
+            ),
+        ];
+        for (url, proxy, route) in refused {
+            let mut stored = backend(kind, url);
+            if let Some(proxy) = proxy {
+                stored["tor_proxy"] = json!(proxy);
+            }
+            let sync = run(&stored, kind, "Source", false, Arc::default());
+            for error in [
+                sync.result.unwrap_err(),
+                check(&stored, false, false).0.unwrap_err(),
+            ] {
+                assert_eq!(error.code, "plain_http_refused", "{kind} {url} {proxy:?}");
+                assert!(
+                    error.message.contains(route),
+                    "{kind} {url}: {}",
+                    error.message
+                );
+                // Diagnostics keep the message: it names no host.
+                assert!(!error.message.contains("192.168") && !error.message.contains(".example"));
+            }
+        }
+        // Allowed routes reach the consent step (and stop there).
+        for (url, proxy) in [
+            ("http://127.0.0.1:9", None),
+            ("http://[::ffff:127.0.0.1]:9", None),
+            ("http://localhost:9", None),
+            ("http://exchangeabcdefghij.onion", Some(local_tor)),
+            ("http://exchangeabcdefghij.onion", Some("127.0.0.1:9050")),
+            ("https://192.168.1.20:3000", Some(lan_tor)),
+        ] {
+            let mut stored = backend(kind, url);
+            if let Some(proxy) = proxy {
+                stored["tor_proxy"] = json!(proxy);
+            }
+            let error = check(&stored, false, false).0.unwrap_err();
+            assert_eq!(error.code, "interaction_required", "{kind} {url} {proxy:?}");
+        }
+    }
+}

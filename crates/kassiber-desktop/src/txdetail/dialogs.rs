@@ -27,7 +27,7 @@ pub fn explorer_target(app: &App, r: &Value) -> Option<(String, String)> {
 }
 
 thread_local! {
-    /// The window height the dialogs anchor against (`--kb-dialog-top: max(1rem, 8vh)`).
+    /// The window height the dialogs anchor against (`shell::dialog_top_centered`).
     static WINDOW_H: std::cell::Cell<f32> = const { std::cell::Cell::new(900.0) };
     /// The window width the dialogs centre in.
     static WINDOW_W: std::cell::Cell<f32> = const { std::cell::Cell::new(1440.0) };
@@ -36,7 +36,7 @@ thread_local! {
 /// `DialogContent` (ui/dialog.tsx): a faint `kb-glass-backdrop` (dark `black/22%`, light
 /// `foreground/6%`), then the `kb-glass-dialog` surface (`background` at 80 % with a 12 px blur,
 /// a 10 % hairline, a deep soft shadow), `max-w-[calc(100%-2rem)] sm:max-w-lg`, `rounded-[1rem]`,
-/// `p-(--kb-card-padding)`, `gap-4`, centred horizontally at `top: max(1rem, 8vh)`, with the
+/// `p-(--kb-card-padding)`, `gap-4`, centred in the window (`shell::dialog_top_centered`), with the
 /// `absolute top-3 right-3 size-7` close button.
 fn dialog(tk: &Tk, layer: &mut Vec<El>, key: &str, width: f32, content: El, close: fn(&mut App)) {
     dialog_capped(tk, layer, key, width, tk.r(32.0), content, close);
@@ -53,21 +53,12 @@ fn dialog_capped(
     content: El,
     close: fn(&mut App),
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
     layer.push(
-        el().key(format!("{key}-scrim"))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(wash)
+        crate::shell::window_backdrop(format!("{key}-scrim"), crate::shell::dialog_wash(tk))
             .on_press(close)
             .role("none"),
     );
-    let top = crate::shell::dialog_top(tk, WINDOW_H.with(|h| h.get()));
+    let top = crate::shell::dialog_top_centered(tk, WINDOW_H.with(|h| h.get()), key);
     let (border, shadows) = if tk.dark {
         (
             Color::WHITE.alpha(0.08),
@@ -111,19 +102,34 @@ fn dialog_capped(
     .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None)
     .on_press(close);
     let w = width.min(cap).min(WINDOW_W.with(|w| w.get()) - tk.r(2.0));
+    // Scrolls inside beyond the window less the title bar and 1 rem above and below.
+    let max_h = crate::shell::dialog_max_h(tk, WINDOW_H.with(|h| h.get()));
+    let body = col()
+        .key(format!("{key}-scroll"))
+        .w_full()
+        .max_h(max_h - 2.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            col()
+                .w_full()
+                .padding(tk.r(1.25))
+                .gap(tk.r(1.0))
+                .child(content),
+        );
     let mut surface = col()
         .key(key.to_owned())
         .role("dialog")
         .w(w)
-        .padding(tk.r(1.25))
-        .gap(tk.r(1.0))
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
+        .clip_rounded(tk.r(1.0))
         .modal(true, close)
-        .child(content)
+        .child(body)
         .child(close_btn);
     for sh in shadows {
         surface = surface.box_shadow(sh);
@@ -151,9 +157,7 @@ fn desc(tk: &Tk, s: String) -> El {
 
 pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let Some(r) = &o.record else { return };
-    if app.shell.window_h > 0.0 {
-        WINDOW_H.with(|h| h.set(app.shell.window_h));
-    }
+    WINDOW_H.with(|h| h.set(crate::shell::window_h(app)));
     if app.shell.window_w > 0.0 {
         WINDOW_W.with(|w| w.set(app.shell.window_w));
     }
@@ -263,7 +267,7 @@ fn explorer(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) {
         tk,
         layer,
         "txd-explorer-dialog",
-        34.0 * tk.rem,
+        32.0 * tk.rem,
         c.label(t("transactions:explorerDialog.title")),
         close_explorer,
     );
@@ -682,7 +686,7 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                 )
                 .child(copy),
         );
-    dialog(tk, layer, "txd-reuse-dialog", 34.0 * tk.rem, c, close_reuse);
+    dialog(tk, layer, "txd-reuse-dialog", 32.0 * tk.rem, c, close_reuse);
     layer.extend(popups);
 }
 

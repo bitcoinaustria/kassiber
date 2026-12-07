@@ -975,10 +975,15 @@ projections stay Python. Progress and remaining work for this slice:
     not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
     show as On-chain and the Exchange filter misses them; classify Coinos
     rows by their `raw_json.type` (Codex on #968).
-- [ ] Exchange keys over plain HTTP: the shared transport sends an exchange
-  API key or token on an `http://` route to any host (a self-hosted Coinos
-  URL included); refuse credentials on plain HTTP except to loopback or an
-  onion route, with a regression per exchange kind (CodeRabbit on #968).
+- [ ] Exchange backends: pin a self-signed certificate (the chain backends'
+  confirmed trust-on-first-use `certificate`) for a self-hosted server such
+  as Coinos; until then plain `http://` to another machine is refused and
+  `https://` needs system trust ([privacy and security](docs/reference/privacy-and-security.md)).
+- [ ] Exchange plain-HTTP guard: move the `tor_proxy` parsing into one
+  `kassiber_net` function that both `plain_http_hop` and the chain
+  transport's `parse_proxy` call (today the guard mirrors the `HOST:PORT` →
+  `socks5h://` rule and tests pin the agreement), and run the allowed routes
+  through the sync `run` as well as the desktop check (PR #990 review).
 - [ ] Exchange connection create: the shared desktop create commits the
   backend (with its key or token) before it creates or attaches the wallet,
   and a failed wallet step only tries to delete the backend; an interrupted
@@ -2971,6 +2976,10 @@ Remaining:
   reporting surfaces, shared enum-to-label helpers, and locale-aware number/date
   formatting. Follow [i18n](docs/reference/i18n.md) and the Austrian glossary;
   keep CLI/daemon output machine-deterministic.
+- [ ] Have the exit-tax preview name the Alt/Neu boundary (behind an opt-in
+  argument, as recorded sessions pin its shape) so the desktop's lot links to
+  Transactions stop repeating the 2021-03-01 cutoff the tax engine owns
+  (`lot_link` in `reports/ledger/exit_tax.rs`).
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
   per-book fiat rows, and a readiness manifest. Keep tax lots, transfers,
   capital gains, and mixed-fiat semantics book-scoped.

@@ -1103,7 +1103,7 @@ fn scrim(tk: &Tk, card: El) -> El {
             Some(0.0),
         )
         .center()
-        .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+        .fill(crate::shell::dialog_wash(tk))
         // Not a11y-hidden: that would hide the dialog inside it from assistive tech.
         .child(card)
 }
