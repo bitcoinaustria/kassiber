@@ -172,7 +172,9 @@ impl Default for Form {
             recovery_ack: false,
             plaintext_ack: false,
             migrate_credentials: true,
-            update_checks: false,
+            // On by default (owner, 2026-12-07): the setup step shows it, and nothing is saved
+            // or contacted until the user finishes setup with it still on.
+            update_checks: true,
             backend_mode: None,
             include_liquid: false,
             backend_kind: BackendKind::Electrum,

@@ -7,9 +7,11 @@
 //!
 //! - Automatic (`useAppUpdateScheduler`): with consent and an open book, 10 s after it arms,
 //!   then once a day. Quiet: failures are dropped.
-//! - Manual (`runManualAppUpdateCheck`): always answers in a dialog (disabled, failed with the
-//!   CLI's reason, a newer version with Open GitHub / Verify download / Not now, a newer version
-//!   whose announcement is not signed, or up to date).
+//! - Manual (`runManualAppUpdateCheck`): a pressed check is its own trigger, a one-off
+//!   `kassiber update --once` with or without automatic checks, and always answers in a dialog
+//!   (failed with the CLI's reason, the guided update for a signed newer version, a newer
+//!   version whose announcement is not signed, up to date, or turned off on this computer by
+//!   `KASSIBER_DISABLE_UPDATE_CHECK`).
 //!
 //! The CLI offers a release only when its notes carry a manifest the built-in release key
 //! signed (`kassiber_release::signed`); this side only shows what it found.
@@ -173,8 +175,12 @@ pub fn run_cli_check(
     cwd: &std::path::Path,
     preference: Option<&std::path::Path>,
     env: &[(String, String)],
+    once: bool,
 ) -> Result<AppUpdate, UpdateError> {
-    let args = ["--format", "json", "update"].map(OsStr::new);
+    let mut args = ["--format", "json", "update"].map(OsStr::new).to_vec();
+    if once {
+        args.push(OsStr::new("--once"));
+    }
     let body = run_cli_json(program, cwd, &args, preference, env, SIDECAR_UPDATE_TIMEOUT)?;
     from_envelope(&body)
 }
@@ -239,14 +245,16 @@ pub fn run_cli_json(
 }
 
 /// `check_app_update`: the fail-closed consent gate before anything is spawned (the CLI reads
-/// the same file again before it connects).
-fn check_blocking(env: &[(String, String)]) -> Result<AppUpdate, UpdateError> {
-    if !crate::settings::effects::read_update_checks() {
+/// the same file again before it connects). `once` is a pressed Check for Updates: its own
+/// explicit trigger (`kassiber update --once`), which needs no standing consent but still stops
+/// in offline mode (`env` carries a demo's own offline file).
+fn check_blocking(env: &[(String, String)], once: bool) -> Result<AppUpdate, UpdateError> {
+    if !once && !crate::settings::effects::read_update_checks() {
         return Err(UpdateError::Disabled);
     }
     let preference = crate::settings::effects::update_preference_path();
     let cmd = super::cli::kassiber_command().map_err(|(m, _)| UpdateError::Failed(m))?;
-    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env)
+    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env, once)
 }
 
 /// The daemon's offline preference (a demo session has its own), for the CLI a check starts.
@@ -286,7 +294,6 @@ pub enum Dialog {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Good,
-    Info,
     Warn,
     Error,
 }
@@ -340,6 +347,8 @@ fn start(app: &mut App, manual: bool) {
     let (send, rx) = channel();
     let generation = app.native.update.generation;
     let env = offline_env(app);
+    // A pressed check is always a one-off (consent may change under it); the schedule never is.
+    let once = manual;
     if rune::is_headless() || cfg!(test) {
         // Never from agent tooling or tests: no process, no network.
         let _ = send.send(Err(UpdateError::Headless));
@@ -347,7 +356,7 @@ fn start(app: &mut App, manual: bool) {
         std::thread::Builder::new()
             .name("kassiber-update-check".into())
             .spawn(move || {
-                let _ = send.send(check_blocking(&env));
+                let _ = send.send(check_blocking(&env, once));
             })
             .ok();
     }
@@ -363,20 +372,19 @@ pub fn run_manual(app: &mut App) {
     if app.native.update.job.as_ref().is_some_and(|j| j.manual) {
         return;
     }
-    if !sync_consent(app) {
+    // KASSIBER_DISABLE_UPDATE_CHECK stops every check; say so instead of starting the CLI, whose
+    // refusal would point at a setting that cannot help.
+    if crate::settings::effects::env_disables_update_checks() {
         app.native.update.dialog = Some(Dialog::message(
-            Tone::Info,
-            "chrome:shell.version.disabledTitle",
-            t("chrome:shell.version.disabled"),
+            Tone::Warn,
+            "chrome:shell.version.envDisabledTitle",
+            t("chrome:shell.version.envDisabled"),
         ));
         return;
     }
+    // Mirror the consent file first: it decides only whether the result stays for the pill.
+    sync_consent(app);
     start(app, true);
-}
-
-/// Whether the version line checks (consent given; the desktop app can check).
-pub fn can_check(app: &App) -> bool {
-    consent(app)
 }
 
 /// Every frame: arm or disarm the schedule, run what's due, take finished checks.
@@ -460,11 +468,11 @@ fn finish(app: &mut App, job: &Job, r: Result<AppUpdate, UpdateError>) {
             return;
         }
     };
-    // Consent can be revoked from another CLI process while the check runs.
-    if !sync_consent(app) {
-        return;
+    // The user asked: answer even without standing consent, but keep the result (the sidebar
+    // pill) only while automatic checks are on, re-read as another CLI may have changed it.
+    if sync_consent(app) {
+        set_update(app, u.clone());
     }
-    set_update(app, u.clone());
     app.native.update.dialog = Some(match (&u.latest_version, &u.release_url) {
         (Some(latest), _) if u.newer_unverified => Dialog::message(
             Tone::Warn,
@@ -715,7 +723,6 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         Dialog::Message { tone, title, body } => {
             let (glyph, ink): (&'static rune::Icon, Color) = match tone {
                 Tone::Good => (&I::CIRCLE_CHECK, crate::custody::kit::emerald_icon(tk)),
-                Tone::Info => (&I::INFO, tk.muted_fg),
                 Tone::Warn => (&I::SHIELD_ALERT, crate::custody::kit::amber_icon(tk)),
                 Tone::Error => (&I::CIRCLE_ALERT, tk.destructive),
             };
@@ -866,6 +873,47 @@ mod tests {
         assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
     }
 
+    /// A pressed check without consent answers in the dialog but keeps no result: the sidebar
+    /// pill only follows automatic checks.
+    #[test]
+    fn a_pressed_check_without_consent_answers_but_keeps_no_pill() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = crate::app::tests::quiet_app();
+        app.settings.prefs.update_checks = false;
+        let (_, rx) = channel();
+        let job = Job {
+            manual: true,
+            generation: 0,
+            rx,
+        };
+        let found = AppUpdate {
+            current_version: "1.0.0".into(),
+            latest_version: Some("1.1.0".into()),
+            release_url: Some(format!("{TRUSTED_RELEASE_URL_PREFIX}tag/v1.1.0")),
+            update_available: true,
+            prerelease: false,
+            checked_at: 0,
+            newer_unverified: false,
+        };
+        finish(&mut app, &job, Ok(found.clone()));
+        assert!(matches!(
+            app.native.update.dialog,
+            Some(Dialog::Available { ref latest, .. }) if latest == "1.1.0"
+        ));
+        assert!(app.native.update.update.is_none());
+        assert!(pill(&app, &crate::theme::Tk::new(true, 1.0)).is_none());
+        // The schedule's quiet answer without consent is dropped entirely.
+        app.native.update.dialog = None;
+        let (_, rx) = channel();
+        let scheduled = Job {
+            manual: false,
+            generation: app.native.update.generation,
+            rx,
+        };
+        finish(&mut app, &scheduled, Ok(found));
+        assert!(app.native.update.dialog.is_none() && app.native.update.update.is_none());
+    }
+
     #[test]
     fn rejects_unexpected_kinds_and_maps_cli_errors() {
         assert!(from_envelope(b"not json").is_err());
@@ -902,17 +950,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("kassiber");
         write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
-        let r = run_cli_check(&fake, &dir, None, &[]).unwrap();
+        let r = run_cli_check(&fake, &dir, None, &[], false).unwrap();
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         let big = dir.join("big");
         write_executable(&big, "#!/bin/sh\nhead -c 300000 /dev/zero\n").unwrap();
         crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(
-            run_cli_check(&big, &dir, None, &[]).unwrap_err().message(),
+            run_cli_check(&big, &dir, None, &[], false)
+                .unwrap_err()
+                .message(),
             "The Kassiber CLI returned an unexpectedly large update response."
         );
         assert_eq!(
-            run_cli_check(&dir.join("missing"), &dir, None, &[])
+            run_cli_check(&dir.join("missing"), &dir, None, &[], false)
                 .unwrap_err()
                 .message(),
             "Could not start the Kassiber CLI to check for updates."
@@ -925,7 +975,8 @@ mod tests {
                 &named,
                 &dir,
                 Some(std::path::Path::new("/x/config/update-checks.json")),
-                &[]
+                &[],
+                false
             )
             .is_ok()
         );
@@ -936,8 +987,13 @@ mod tests {
             "KASSIBER_OFFLINE_PREFERENCE_FILE".to_owned(),
             "/d/offline.json".to_owned(),
         )];
-        assert!(run_cli_check(&demo, &dir, None, &env).is_ok());
-        assert!(run_cli_check(&demo, &dir, None, &[]).is_err());
+        assert!(run_cli_check(&demo, &dir, None, &env, false).is_ok());
+        assert!(run_cli_check(&demo, &dir, None, &[], false).is_err());
+        // A pressed check without consent asks the CLI for a one-off check.
+        let once = dir.join("once");
+        write_executable(&once, "#!/bin/sh\n[ \"$1 $2 $3 $4\" = \"--format json update --once\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"1\",\"latest_version\":\"1\",\"update_available\":false,\"prerelease\":false,\"release_url\":\"\"}}'\n").unwrap();
+        assert!(run_cli_check(&once, &dir, None, &[], true).is_ok());
+        assert!(run_cli_check(&once, &dir, None, &[], false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

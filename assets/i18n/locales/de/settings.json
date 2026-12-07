@@ -416,7 +416,7 @@
     "notificationsOff": "Hintergrundarbeit wird nur in der App gemeldet.",
     "updatesLabel": "Bei GitHub nach Updates suchen",
     "updatesOn": "Prüft einmal täglich und auf Anfrage bei GitHub. GitHub sieht deine IP, Version und Uhrzeit, keine Buchdaten.",
-    "updatesOff": "Nichts kontaktiert GitHub, auch nicht „Nach Updates suchen …“ und die CLI.",
+    "updatesOff": "Kassiber kontaktiert GitHub nur, wenn du „Nach Updates suchen …“ oder die Versionszeile drückst, nie von selbst.",
     "updatesSaveFailedTitle": "Update-Prüfung konnte nicht geändert werden",
     "updatesSaveFailedBody": "Die bisherige Einstellung gilt weiter.",
     "verifyDownloadLabel": "Download prüfen",

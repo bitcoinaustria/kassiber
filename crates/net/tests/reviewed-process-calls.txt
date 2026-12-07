@@ -122,7 +122,7 @@ crates/kassiber/tests/tax_platform_swaps.rs|kassiber|let output = Command::new(e
 crates/kassiber/tests/exchange_swaps.rs|binary|let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
 # Rune desktop app (crates/kassiber-desktop). The bundled `kassiber` binary: the supervised
 # daemon, its pre-launch state-root migration, the demo-book creator, installed-app CLI
-# forwarding, and the consent-gated update check (any egress is the CLI's own, through
+# forwarding, the update check (consent-gated, or a pressed one-off) and Verify download (any egress is the CLI's own, through
 # kassiber-net's routes); headless scene books run it with KASSIBER_NO_EGRESS=1.
 crates/kassiber-desktop/src/daemon.rs|migrate_default_state_root|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/daemon.rs|spawn|let mut c = Command::new(&cmd.program);

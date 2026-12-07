@@ -70,7 +70,6 @@
       "updateTitle": "Kassiber v{{current}} → v{{latest}} is available on GitHub",
       "updateLabel": "Update available · v{{version}}",
       "updateDismiss": "Dismiss until next launch",
-      "disabled": "Update checks are off. Turn them on in Settings → Privacy to let Kassiber contact GitHub.",
       "checkFailed": "Kassiber could not reach GitHub to check for updates. Try again later.",
       "current": "Kassiber v{{version}} is up to date.",
       "notNow": "Not now",
@@ -99,11 +98,12 @@
       "currentTitle": "You're up to date",
       "failedTitle": "Couldn't check for updates",
       "unverifiedTitle": "This release isn't verified",
-      "disabledTitle": "Update checks are off",
       "signedHelp": "Kassiber checked this announcement against the release key built into the app.",
       "howItWorks": "You decide when to update. Download the installer, let Kassiber check it, then install. Nothing happens without you.",
       "checkDownload": "Check a download…",
-      "download": "Download"
+      "download": "Download",
+      "envDisabledTitle": "Update checks are off on this computer",
+      "envDisabled": "KASSIBER_DISABLE_UPDATE_CHECK is set, so Kassiber does not contact GitHub. Unset it to check for updates."
     },
     "verify": {
       "title": "Verify download",

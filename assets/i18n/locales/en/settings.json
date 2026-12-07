@@ -416,7 +416,7 @@
     "notificationsOff": "Background work is reported only inside the app.",
     "updatesLabel": "Check GitHub for updates",
     "updatesOn": "Checks GitHub once a day and when you ask. GitHub sees your IP, version and the time, no book data.",
-    "updatesOff": "Nothing contacts GitHub, including Check for Updates… and the CLI.",
+    "updatesOff": "Kassiber contacts GitHub only when you press Check for Updates… or the version line, never on its own.",
     "updatesSaveFailedTitle": "Could not change update checks",
     "updatesSaveFailedBody": "The previous setting is still in effect.",
     "verifyDownloadLabel": "Verify a download",
