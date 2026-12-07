@@ -565,6 +565,9 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                 assert!(
                     [
                         "ui.backends.list",
+                        // Fixed network questions; the answer carries the
+                        // backend's name and kind, never its URL or credentials.
+                        "ui.backends.query",
                         "ui.wallets.list",
                         "ui.wallets.utxos",
                         "ui.wallets.identify",
@@ -585,6 +588,11 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         "ui.wallets.checkpoints.list",
                         "ui.wallets.checkpoints.add",
                         "ui.wallets.checkpoints.remove",
+                        // Coins checked against a backend: outpoints and
+                        // amounts, never scripts, addresses or a URL.
+                        "ui.wallets.checkpoints.check",
+                        // Coin counts and fees by script type; no scripts.
+                        "ui.wallets.spend_cost",
                         // The balance walk: counted and left-out msat per
                         // row, never a source's configuration.
                         "ui.wallets.balance_trace"

@@ -811,6 +811,47 @@ fn bitvavo_cancelled_withdrawal_already_stored_waits_for_its_exclusion() {
     assert_eq!(at(&result, "imported"), &Py::from(0));
 }
 
+/// An import or sync sent to the wallet holding the account
+/// (`exchange_api::account_wallet`) refuses while that wallet, or the one it
+/// named, still books a withdrawal Bitvavo shows cancelled, as an import
+/// naming either wallet would.
+#[test]
+fn bitvavo_redirected_import_guards_both_wallets_cancelled_rows() {
+    let debit = "Europe/Amsterdam,2024-08-01,10:00:00,withdrawal,BTC,-0.0031,,,,,BTC,0.0001,Completed,wd-x,bc1qx";
+    let back = "Europe/Amsterdam,2024-08-02,10:00:00,withdrawal_cancelled,BTC,0.0031,,,,,,,Completed,back-x,";
+    let second = "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitvavo 2023','bitvavo','{}','fixed');";
+    let cancelled = |message: &str| message.starts_with("This wallet stores 1 transaction(s) the exchange has since cancelled");
+    // The wallet holding the account stores the withdrawal.
+    let conn = book();
+    conn.execute_batch(second).unwrap();
+    import_into(&conn, &format!("{CSV}{debit}\n"), crate::file_import::Format::Bitvavo, "Bitvavo 2023").unwrap();
+    let before = rows(&conn);
+    let error = import_into(&conn, &format!("{CSV}{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap_err();
+    assert!(cancelled(&error.message), "{}", error.message);
+    assert_eq!(rows(&conn), before);
+    conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-x'", []).unwrap();
+    let result = import_into(&conn, &format!("{CSV}{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
+    assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitvavo 2023"));
+    // The named wallet stores it; the sync goes to the wallet holding the account.
+    let conn = book();
+    let mut script = Script::new();
+    script.history = vec![withdrawal("wd-later", WD_AT, "0.003", "0.0001")];
+    sync_into(&conn, &serve_script(script));
+    conn.execute_batch(second).unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitvavo, "Bitvavo 2023").unwrap();
+    let mut script = Script::new();
+    script.history.extend([withdrawal("wd-later", WD_AT, "0.003", "0.0001"), credit("back", BACK_AT, "0.0031")]);
+    let fake = serve_script(script);
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    let backend = backend("bitvavo", &fake.url);
+    let error = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap_err();
+    assert!(cancelled(&error.message), "{}", error.message);
+    conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-later'", []).unwrap();
+    let result = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap();
+    assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitvavo 2023"));
+}
+
 /// Transfers between Bitvavo accounts and balances brought over from LiteBit
 /// move the side Bitvavo fills, marked off chain so no Bitcoin receipt
 /// matches them by amount.

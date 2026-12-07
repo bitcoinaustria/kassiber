@@ -76,7 +76,7 @@ const CLI_OPERATOR_PATHS: &str = "
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
     chain-analysis.cases.save chain-analysis.cases.delete chain-analysis.labels.upsert chain-analysis.labels.delete chain-analysis.labels.import chain-analysis.acquire.apply
     networks.bind networks.split offline.on offline.off
-    projects.select chat backends.create backends.update backends.set-default
+    projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
     accounts.create wallets.create wallets.update
     wallets.import-json wallets.import-csv wallets.import-btcpay
@@ -96,7 +96,7 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.sync-btcpay wallets.attach-btcpay wallets.attach-bullbitcoin-wallet
     wallets.sync wallets.derive transactions.export attachments.add
     wallets.checkpoints.add wallets.checkpoints.remove wallets.checkpoints.import
-    wallets.checkpoints.export
+    wallets.checkpoints.export wallets.checkpoints.check
     attachments.rename attachments.remove attachments.gc metadata.notes.set
     metadata.notes.clear metadata.tags.create metadata.tags.add
     metadata.tags.remove metadata.bip329.import metadata.bip329.export
@@ -223,12 +223,12 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.rates.latest ui.attachments.add ui.attachments.copy
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
-    ui.wallets.checkpoints.import ui.wallets.checkpoints.export
+    ui.wallets.checkpoints.import ui.wallets.checkpoints.export ui.wallets.checkpoints.check
     ui.wallets.identify_onchain.cancel
     ui.backends.create ui.backends.update ui.backends.set_default
     ui.backends.bitcoinrpc.test ui.backends.btcpay.test
     ui.backends.detect_core ui.backends.electrum.test ui.backends.http.test
-    ui.backends.lightning.test ui.backends.certificate.fetch ui.reports.export_pdf
+    ui.backends.lightning.test ui.backends.query ui.backends.certificate.fetch ui.reports.export_pdf
     ui.reports.export_summary_pdf ui.reports.export_csv ui.reports.export_xlsx
     ui.reports.export_capital_gains_csv ui.reports.export_austrian_e1kv_pdf
     ui.reports.export_austrian_e1kv_xlsx ui.reports.export_austrian_e1kv_csv

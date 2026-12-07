@@ -17,6 +17,8 @@ const SENDERS: &[&str] = &[
     "run",
     "request",
     "send_read",
+    "send_ticket",
+    "send_ticket_id",
 ];
 
 /// Kinds the app's code sends that ALLOWED_DAEMON_KINDS lacks, with the reason.

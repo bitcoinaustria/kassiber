@@ -1570,3 +1570,109 @@ fn coinbase_resync_keeps_a_reviewed_unsettled_movement() {
         [("t-r".to_owned(), json!("pending"), 0)]
     );
 }
+
+/// When a Coinbase sync redirects to another wallet (holding more rows), a
+/// legacy movement still stored under its chain hash in the requested wallet
+/// is recognized by its stored Coinbase movement id (`raw_json.id`) and
+/// enriched in place rather than booked a second time.
+#[test]
+fn coinbase_redirect_preserves_legacy_hash_movement_identity() {
+    let hash = "ab".repeat(32);
+    let conn = book("bitcoin");
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+         VALUES('cb2','ws','p','Coinbase 2','coinbase','{}','2025-04-01');",
+    )
+    .unwrap();
+    let legacy_receive = with(
+        with(
+            tx(
+                "r-legacy",
+                "send",
+                "2025-03-02T10:00:00Z",
+                "0.1",
+                "BTC",
+                None,
+            ),
+            "network",
+            json!({"status": "confirmed", "name": "bitcoin", "hash": hash.to_uppercase()}),
+        ),
+        "from",
+        json!({"resource": "bitcoin_network"}),
+    );
+    // Requested wallet `cb` holds the legacy deposit stored under its chain hash.
+    store_legacy(
+        &conn,
+        "t-legacy",
+        &hash,
+        &legacy_receive,
+        10_000_000_000,
+        false,
+    );
+    // Other wallet `cb2` holds two provider-ID rows of the same Coinbase account.
+    let buy1 = tx(
+        "b-1",
+        "buy",
+        "2025-03-03T10:00:00Z",
+        "0.02",
+        "BTC",
+        Some("1000.00"),
+    );
+    let buy2 = tx(
+        "b-2",
+        "buy",
+        "2025-03-04T10:00:00Z",
+        "0.03",
+        "BTC",
+        Some("1500.00"),
+    );
+    let fake_seed = btc_history(vec![buy1.clone(), buy2.clone()]);
+    let gate = Gate::new(
+        || kassiber_net::Offline::Online,
+        kassiber_net::Ledger::default(),
+    );
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    execute(
+        &conn,
+        "p",
+        "Coinbase 2",
+        &backend("coinbase", &fake_seed.url),
+        "coinbase",
+        &gate,
+        "test",
+        consent,
+        None,
+    )
+    .unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 3);
+
+    // Syncing `cb` with all 3 rows redirects to `cb2` (2 > 1) and must match
+    // `cb`'s legacy hash-ID deposit in place without inserting a duplicate.
+    let fake_all = btc_history(vec![legacy_receive, buy1, buy2]);
+    let result = sync(&conn, &fake_all.url).unwrap();
+    assert_eq!(
+        at(at(&result, "merged_into"), "wallet"),
+        &Py::from("Coinbase 2")
+    );
+    assert_eq!(at(&result, "imported"), &Py::from(0), "{result:?}");
+    assert_eq!(
+        at(&result, "already_in_other_wallets"),
+        &Py::from(1),
+        "{result:?}"
+    );
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 3);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE wallet_id='cb'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE wallet_id='cb2'"
+        ),
+        2
+    );
+}

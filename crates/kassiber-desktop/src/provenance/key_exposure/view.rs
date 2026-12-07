@@ -62,26 +62,15 @@ fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     }
 }
 
-/// The page header, as on the other report pages: the name with an "Optional" tag (what the
-/// page is for on hover), the answer in one line, coverage gaps as tags, the read in flight, and
-/// the refresh.
+/// The page header: an "Optional" tag (what the page is for on hover), the answer in one line,
+/// coverage gaps as tags, the read in flight, and the refresh. The title bar names the page and
+/// is its heading, so the header does not repeat it (docs/reference/desktop.md).
 fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
     let loading = app.provenance.key_exposure.loading;
-    let title = row()
-        .gap(tk.r(0.75))
-        .center_y()
-        .min_w(0.0)
-        .child(
-            text(t("keyExposure:title"))
-                .font(tk.tlg(600.0).lh(tk.r(1.125) * 1.25))
-                .color(tk.fg)
-                .role("heading")
-                .level(1),
-        )
-        .child(
-            crate::ui::tag(tk, tk.muted_fg, Some(&I::INFO), t("keyExposure:optional"))
-                .help(t("keyExposure:intro")),
-        );
+    let title = row().center_y().min_w(0.0).child(
+        crate::ui::tag(tk, tk.muted_fg, Some(&I::INFO), t("keyExposure:optional"))
+            .help(t("keyExposure:intro")),
+    );
     let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.25)).child(title);
     if let Some(p) = p {
         left = left.child(
@@ -173,29 +162,35 @@ fn signals(tk: &Tk, p: &Value) -> Vec<El> {
         + n(&coverage, "transactions_unreadable");
     let unread = n(&coverage, "inventory_unreadable");
     if !complete && unread > 0 {
-        out.push(crate::ui::tag(
-            tk,
-            crate::reports::books::kit::amber(tk),
-            Some(&I::TRIANGLE_ALERT),
-            tc(
-                "keyExposure:coverage.inventoryUnreadable",
-                unread as usize,
-                &[],
-            ),
-        ));
+        out.push(
+            crate::ui::tag(
+                tk,
+                crate::reports::books::kit::amber(tk),
+                Some(&I::TRIANGLE_ALERT),
+                tc(
+                    "keyExposure:coverage.inventoryUnreadable",
+                    unread as usize,
+                    &[],
+                ),
+            )
+            .role("alert"),
+        );
     }
     let conflicts = n(&coverage, "amount_conflicts");
     if !complete && conflicts > 0 {
-        out.push(crate::ui::tag(
-            tk,
-            crate::reports::books::kit::amber(tk),
-            Some(&I::TRIANGLE_ALERT),
-            tc(
-                "keyExposure:coverage.amountConflicts",
-                conflicts as usize,
-                &[],
-            ),
-        ));
+        out.push(
+            crate::ui::tag(
+                tk,
+                crate::reports::books::kit::amber(tk),
+                Some(&I::TRIANGLE_ALERT),
+                tc(
+                    "keyExposure:coverage.amountConflicts",
+                    conflicts as usize,
+                    &[],
+                ),
+            )
+            .role("alert"),
+        );
     }
     if !complete && unchecked > 0 {
         out.push(
@@ -420,7 +415,8 @@ fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
                 .w_full()
                 .padding(tk.card_pad())
                 .child(
-                    text(t(if p["coverage"]["complete"] == false {
+                    // Missing or unreadable coverage counts as incomplete, as in the headline.
+                    text(t(if p["coverage"]["complete"] != true {
                         "keyExposure:headlineBody.noneAssessable"
                     } else {
                         "keyExposure:headlineBody.no_addresses"
@@ -641,16 +637,20 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             ],
         )
     };
-    let funded = btc(a.get("funded_msat"));
-    let amount = match &funded {
-        Some(f) if f != "₿0.00000000" => {
-            sensitive(f.clone(), tk.tsm(500.0).features("'tnum' 1"), tk.fg, hide).single_line()
+    // Empty by its msat, not its display: a sub-satoshi balance still shows as an amount.
+    let funded_msat = a
+        .get("funded_msat")
+        .and_then(Value::as_str)
+        .and_then(|m| m.parse::<i128>().ok());
+    let amount = match (funded_msat, btc(a.get("funded_msat"))) {
+        (Some(m), Some(f)) if m != 0 => {
+            sensitive(f, tk.tsm(500.0).features("'tnum' 1"), tk.fg, hide).single_line()
         }
-        Some(_) => text(t("keyExposure:row.empty"))
+        (Some(_), _) => text(t("keyExposure:row.empty"))
             .font(small)
             .color(tk.muted_fg)
             .single_line(),
-        None => text(t("keyExposure:amountUnknown"))
+        (None, _) => text(t("keyExposure:amountUnknown"))
             .font(small)
             .color(tk.muted_fg)
             .single_line(),

@@ -852,27 +852,8 @@ pub(super) fn bind(conn: &Connection, wallet: &str, records: &[Record]) -> Resul
     // A priced booking must keep its stored fiat value: the CSV and the API
     // state a trade's cash differently, and a re-import never changes a
     // stored price silently.
-    let price = |id: &str| -> Result<Option<String>, AppError> {
-        let sql = "SELECT fiat_value_exact FROM transactions WHERE wallet_id=? AND external_id=?";
-        let price = conn.query_row(sql, [wallet, id], |r| r.get::<_, Option<String>>(0));
-        Ok(price.optional().map_err(database_error)?.flatten())
-    };
     for record in records {
-        let (id, value) = (
-            string(&record.fields, "external_id"),
-            string(&record.fields, "fiat_value_exact"),
-        );
-        let Some(old) = price(&id)?.filter(|_| !value.is_empty()) else {
-            continue;
-        };
-        if !dec(&old)?
-            .sub(&dec(&value)?, &CTX)
-            .map_err(decimal_error)?
-            .is_zero()
-        {
-            let message = format!("Bitcoin.de booking '{id}' has a fiat value of {value} where Kassiber imported {old} earlier");
-            return Err(AppError::new("validation", message).with_hint(REIMPORT));
-        }
+        check_price(conn, wallet, record)?;
     }
     let known: BTreeSet<&str> = stored.iter().map(|b| b.0.as_str()).collect();
     let newest = stored.iter().map(|b| b.5.as_str()).max();
@@ -889,6 +870,40 @@ pub(super) fn bind(conn: &Connection, wallet: &str, records: &[Record]) -> Resul
     )
     .with_hint(REIMPORT))
 }
+/// Refuses an incoming Bitcoin.de row whose fiat value differs from the
+/// already-stored booking under the same `external_id` in `wallet`.
+pub(super) fn check_price(
+    conn: &Connection,
+    wallet: &str,
+    record: &Record,
+) -> Result<(), AppError> {
+    let (id, value) = (
+        string(&record.fields, "external_id"),
+        string(&record.fields, "fiat_value_exact"),
+    );
+    if id.is_empty() || value.is_empty() {
+        return Ok(());
+    }
+    let sql = "SELECT fiat_value_exact FROM transactions WHERE wallet_id=? AND external_id=?";
+    let Some(old) = conn
+        .query_row(sql, [wallet, &id], |r| r.get::<_, Option<String>>(0))
+        .optional()
+        .map_err(database_error)?
+        .flatten()
+    else {
+        return Ok(());
+    };
+    if !dec(&old)?
+        .sub(&dec(&value)?, &CTX)
+        .map_err(decimal_error)?
+        .is_zero()
+    {
+        let message = format!("Bitcoin.de booking '{id}' has a fiat value of {value} where Kassiber imported {old} earlier");
+        return Err(AppError::new("validation", message).with_hint(REIMPORT));
+    }
+    Ok(())
+}
+
 const REIMPORT: &str = "Kassiber imports a Bitcoin.de statement once and later only adds newer bookings. For a corrected statement, roll back the earlier Bitcoin.de import runs (kassiber imports list, then imports rollback) and import the full statement again; nothing was imported.";
 
 /// An API sync is an import run of its own, as a CSV import is: its new

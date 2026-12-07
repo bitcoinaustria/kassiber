@@ -448,6 +448,8 @@ pub struct BackendForm {
     pub deleting: Option<String>,
     /// A Core Lightning wallet created once its backend saves.
     pub pending_wallet: Option<Value>,
+    /// The "Ask this backend" card of a saved Bitcoin backend.
+    pub node: super::nodecard::Node,
     /// The certificate trust dialog over the page: an edited TLS backend, or a new one whose
     /// connection test failed on its certificate.
     pub cert: certtrust::Trust,
@@ -2623,6 +2625,13 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 muted(tk, trust.note.clone()),
             ],
         ));
+    }
+    if let Some(card) = f
+        .initial
+        .as_ref()
+        .and_then(|b| super::nodecard::card(app, tk, b))
+    {
+        side.push(card);
     }
     if let Some(b) = &f.initial {
         let del_label = tr("settings:backendModal.deleteBackend", &[("name", &b.name)]);
