@@ -23,10 +23,11 @@ checkpoints and the request adapter in `crates/workspace/src/balance_checks.rs`.
 | `file` | the running balance after the last row of an imported file | reserved | not produced yet (see [limits](#limits)) |
 | `chain` | the unspent outputs the wallet's last sync stored (`wallet_utxos` under the same source filter as the overview's chain balance), as of that refresh's `last_seen_at` | no, derived on every read | nothing: reading it opens no connection |
 | `node` | the Core Lightning bookkeeper balances (`balance_snapshot` records, on-chain wallet plus channels) of the wallet's last successful node sync, as of its completion | no, derived on every read | nothing: reading it opens no connection |
+| `node` (holdings check) | a Bitcoin backend's answer to a [holdings check](#checking-against-a-backend): the wallet's coins unspent at its tip, as of the moment it was asked (scope `known_outputs_unspent_at_tip` or `known_scripts_unspent_at_tip`) | yes | `wallets checkpoints check`, `ui.wallets.checkpoints.check` |
 | `manual` | the user's own entry, e.g. from a statement, or a CSV import | yes | `wallets checkpoints add\|import`, `ui.wallets.checkpoints.add\|import` |
 
-Stored checkpoints come only from an explicit action: a user-triggered sync
-or import, or a manual entry. Reading and comparing checkpoints uses stored
+Stored checkpoints come only from an explicit action: a user-triggered sync,
+import or holdings check, or a manual entry. Reading and comparing checkpoints uses stored
 data only and opens no socket, HTTP request, RPC or probe.
 
 ### Exchange syncs
@@ -63,6 +64,61 @@ read no balance and store no checkpoint. A differing checkpoint names what its
 scope covers (`checkpoints::scope_note`), e.g. that Binance's API history does
 not import spot trades.
 
+### Checking against a backend
+
+A holdings check asks one Bitcoin backend which of a chain-synced wallet's
+coins are unspent now, independently of the wallet's last sync. It is how a
+book is checked against the user's own node: a coin the book holds that the
+node sees spent means a missed spend or a stale sync, and a coin the node sees
+on one of the wallet's scripts that the book lacks means a missed receipt.
+
+`wallets checkpoints check --wallet W [--backend B]`,
+`ui.wallets.checkpoints.check {wallet, backend?, expected_input_version?}` and
+the assistant's `ui_wallets_checkpoints_check`:
+
+1. read the wallet's stored coins (`wallet_utxos`, BTC, under the wallet's
+   chain checkpoint source filter): its unspent outputs and every script it
+   has received to (`script_pubkey`, else the script its address encodes).
+   Wallets that are not chain-synced Bitcoin are refused;
+2. resolve the backend (the named one, else the book's default) and refuse
+   one on another network than the wallet's;
+3. ask it, with no write lock held, at one tip:
+
+   | Backend | Asked | Coverage (`scope`) |
+   | --- | --- | --- |
+   | Bitcoin Core RPC | `getbestblockhash`, `getblockheader`, then `gettxout <txid> <vout> true` per unspent coin the book holds, then the tip again | `known_outputs_unspent_at_tip`: only coins the book knows |
+   | Esplora / mempool | `blocks/tip/hash`, `blocks/tip/height`, then `scripthash/<hash>/utxo` per known script, then the tip again | `known_scripts_unspent_at_tip`: every coin on a script the book knows |
+   | Electrum | `blockchain.headers.subscribe`, then `blockchain.scripthash.listunspent` per known script (batched), then the tip again | `known_scripts_unspent_at_tip` |
+
+   Mempool coins count. A tip that moves during the check (or a Core
+   `gettxout` answered at another block) is asked again once, then refused
+   (`chain_moved`) with nothing stored. A wallet with more than 2,000 coins
+   (Core) or scripts (Esplora, Electrum) is refused before anything is
+   contacted;
+4. store the total as a `node` checkpoint (the table's `origin` CHECK already
+   admits `node`, so no schema change; the scope tells it apart from a
+   Lightning node's derived checkpoint): `as_of` the moment the backend
+   was asked, `scope` as above, `origin_ref` `<kind>:check:<backend name>`,
+   `note` `Block <height> (<hash>)`, and compare it as in
+   [Comparison](#comparison). The daemon's `expected_input_version` binds the
+   write to the book that was read.
+
+The answer is the stored checkpoint with its comparison, plus `check`: the
+backend's name and kind, the tip height and hash, the coverage, how many coins
+or scripts were asked about, and `differences`: `matched`, `spent_on_backend`
+(the book holds it, the backend does not), `not_in_book` (the backend holds it
+on a known script, the book does not) and `amount_differs`, each a count and
+up to 20 outpoints with msat amounts. Scripts, addresses and URLs are never
+listed. Neither coverage sees coins on scripts the book never learned; a sync
+does that.
+
+The check is one explicit request to that backend: offline mode and
+`KASSIBER_NO_EGRESS` refuse it, and it tells the backend which coins or
+scripts the user holds, so use your own node (see
+[external requests](privacy-and-security.md#external-requests-complete-list)).
+Like every checkpoint it never changes custody, journals, basis or tax
+results; a differing check is a review item and the readiness warning below.
+
 ## Storage
 
 `balance_checkpoints` (additive; see [database compatibility](database-compatibility.md)):
@@ -73,7 +129,7 @@ not import spot trades.
 | `asset` | `BTC` or `LBTC`; anything else is refused (altcoins and stablecoins by name) |
 | `as_of` | UTC ISO-8601 instant the balance refers to |
 | `amount_msat` | exact integer msat, non-negative |
-| `origin` | `api`, `file`, `chain`, `node` or `manual` (only `api`, `file` and `manual` are written) |
+| `origin` | `api`, `file`, `chain`, `node` or `manual` (only `api`, `file`, `node` from a holdings check, and `manual` are written) |
 | `scope` | which balance it is, e.g. `spot_free_plus_locked` |
 | `origin_ref` | the source, e.g. `binance:api:<backend>` or `csv:<file name>` |
 | `attachment_id` | an existing attachment holding the statement (optional) |
@@ -180,17 +236,23 @@ source and writes nothing.
 
 | Surface | Read | Write |
 | --- | --- | --- |
-| CLI | `wallets checkpoints list [--wallet W] [--history]`, `trace --wallet W [--asset] [--start] [--end] [--limit]` (read) | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]` |
-| Daemon | `ui.wallets.checkpoints.list {wallet?, history?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}` (operator) |
-| Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids; `ui_wallets_balance_trace` ([balance trace](#balance-trace)) | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`: consented, bound to `expected_input_version` from the read |
-| Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged | |
+| CLI | `wallets checkpoints list [--wallet W] [--history]`, `trace --wallet W [--asset] [--start] [--end] [--limit]` (read) | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]`, `check --wallet W [--backend B]` (contacts the backend) |
+| Daemon | `ui.wallets.checkpoints.list {wallet?, history?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}`, `.check {wallet, backend?, expected_input_version?}` (operator) |
+| Desktop | the **Balance checks** card on a connection's page (Lightning node pages included), a mismatch mark in the wallets list, one Needs attention row naming the wallets whose reported balance differs (or waits for the next sync) | **Add balance** on the card (LBTC on a Liquid connection, BTC elsewhere); **View history** lists every checkpoint with **Remove** for stored ones |
+| Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids; `ui_wallets_balance_trace` ([balance trace](#balance-trace)) | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`, `ui_wallets_checkpoints_check` (also egresses): consented, bound to `expected_input_version` from the read |
+| Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged. The desktop Reports page shows a "Reported balance differs" notice naming the wallets (masked as the privacy mode masks names), after the journal, quarantine and completeness notices | |
 
-`trace` has a CLI leaf and an assistant tool but no desktop kind. All five kinds and the six leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
+`trace` has a CLI leaf and an assistant tool but no desktop kind. All six kinds and the seven leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
 `RUST_ONLY_KINDS`). The operator broker classifies each leaf by its own path
 (`checkpoints_command` extends the command path and the envelope kind). The
 daemon never receives a path: a client sends CSV text it read itself, and
 `export` returns the CSV text. The CLI `export --file` writes a new file and
 refuses an existing one.
+The desktop sends list, add and remove; import and export stay CLI and
+daemon only. The Needs attention row names the wallets, never an amount, and
+opens the connection (the wallets list when several differ); it clears when a
+later read shows the wallet matching. Like every notification it lives in
+memory only.
 
 ## CSV
 

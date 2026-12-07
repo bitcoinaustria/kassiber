@@ -669,7 +669,10 @@ fn mutate(
         }
         // Balance checkpoints (docs/reference/balance-checkpoints.md): the
         // service refuses a write whose expected_input_version is stale.
-        "ui.wallets.checkpoints.add" | "ui.wallets.checkpoints.remove" => {
+        // `check` also asks one backend (consented as an egressing call).
+        "ui.wallets.checkpoints.add"
+        | "ui.wallets.checkpoints.remove"
+        | "ui.wallets.checkpoints.check" => {
             scoped(runtime, host, &mut |book, _| {
                 // Projected like the list: a repeated add returns the stored
                 // row, which must not show its import reference.

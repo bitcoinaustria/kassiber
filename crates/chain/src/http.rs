@@ -193,6 +193,35 @@ impl HttpClient {
         let response = self.get_checked(path, "application/json", consent, deadline, check)?;
         decode_json(&response.body)
     }
+    /// [`Self::get_json`] that reads an HTTP 404 as "the backend does not
+    /// know this object" (`None`) instead of a failure.
+    pub fn get_json_or_missing(
+        &self,
+        path: &str,
+        consent: Option<&Consent>,
+        deadline: Instant,
+    ) -> Result<Option<Value>> {
+        match self.get(path, "application/json", consent, deadline) {
+            Ok(response) => decode_json(&response.body).map(Some),
+            Err(error) if error.message.starts_with(MISSING) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    /// [`Self::get_text`] with [`Self::get_json_or_missing`]'s 404 reading.
+    pub fn get_text_or_missing(
+        &self,
+        path: &str,
+        consent: Option<&Consent>,
+        deadline: Instant,
+    ) -> Result<Option<String>> {
+        match self.get(path, "text/plain", consent, deadline) {
+            Ok(response) => String::from_utf8(response.body)
+                .map(Some)
+                .map_err(|_| app("Backend returned invalid UTF-8")),
+            Err(error) if error.message.starts_with(MISSING) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     /// `http_post_json(append_url_path(url, path), payload)`'s request: one
     /// JSON body POSTed under the host limiter, bounded 429/503 retries and
     /// the exact-route gate. The body comes back undecoded; the caller
@@ -636,6 +665,8 @@ fn scrub_error_body(body: &[u8], forms: &kassiber_credentials::Forms) -> Vec<u8>
 }
 /// The shortest credential form a JSON error body is withheld of as text.
 const TEXT_FORM_CHARS: usize = 4;
+/// The start of the error a backend's HTTP 404 becomes in `retry_checked`.
+const MISSING: &str = "HTTP 404 from backend";
 /// `str(UnicodeDecodeError)` for `bytes.decode("utf-8")`.
 pub fn utf8_error(bytes: &[u8], error: &std::str::Utf8Error) -> String {
     let at = error.valid_up_to();

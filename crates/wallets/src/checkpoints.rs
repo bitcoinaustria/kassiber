@@ -18,8 +18,10 @@ use kassiber_store::rusqlite::{params, Connection, OptionalExtension};
 
 /// Every origin a checkpoint can have, in display order.
 pub const ORIGINS: [&str; 5] = ["api", "file", "chain", "node", "manual"];
-/// The origins stored in `balance_checkpoints`; `chain` and `node` are derived.
-pub const STORED_ORIGINS: [&str; 3] = ["api", "file", "manual"];
+/// The origins stored in `balance_checkpoints`. `chain` is derived; `node`
+/// is derived for Lightning node wallets and stored for holdings checks
+/// (`record_check`), which the table's `origin` CHECK already admits.
+pub const STORED_ORIGINS: [&str; 4] = ["api", "file", "node", "manual"];
 pub const ASSETS: [&str; 2] = ["BTC", "LBTC"];
 /// Checkpoint fields a read for the assistant or a trace leaves out: an
 /// imported file or backend name, and an attachment.
@@ -584,6 +586,8 @@ pub fn scope_note(scope: &str) -> Option<&'static str> {
         "kraken_ledger_balance" => "Kraken's ledger export balance is the spot balance after the file's last BTC row.",
         "file_running_balance" => "The file's running balance is the balance after its last row.",
         "chain_utxo_set" => "The chain figure is the unspent outputs the last sync observed; a transaction seen after that sync is not included.",
+        "known_outputs_unspent_at_tip" => "Checked against Bitcoin Core: only the coins the book holds were asked about, so a coin the book never saw is not in this figure.",
+        "known_scripts_unspent_at_tip" => "Checked against the backend for every script the book knows: a coin on a script the book never learned is not in this figure.",
         "cln_bookkeeper_accounts" => "The node figure is the sum of Core Lightning's bookkeeper accounts (on-chain wallet and channels) at its last sync.",
         _ => return None,
     })
@@ -875,6 +879,51 @@ pub fn add_manual(conn: &Connection, profile_id: &str, manual: &Manual<'_>) -> R
             .map(|a| kassiber_pytext::strip(a).to_owned())
             .filter(|a| !a.is_empty()),
         note: note(manual.note),
+    };
+    let (id, created) = record(conn, profile_id, &new)?;
+    let checkpoint = stored(conn, profile_id, Some(&wallet.id))?
+        .into_iter()
+        .find(|c| c.id.as_deref() == Some(id.as_str()))
+        .expect("recorded checkpoint");
+    let journals = journal_status(conn, profile_id)?;
+    let comparison = compare(conn, profile_id, &checkpoint, journals)?;
+    let mut value = entry(&checkpoint, &wallet.label, &comparison);
+    kassiber_envelope::set(&mut value, "created", Value::Bool(created));
+    Ok(value)
+}
+
+/// A holdings check's answer (docs/reference/balance-checkpoints.md#checking-against-a-backend).
+pub struct Check<'a> {
+    pub wallet_id: &'a str,
+    /// The instant the backend was asked, UTC microseconds.
+    pub as_of_us: i64,
+    pub amount_msat: i64,
+    /// `known_outputs` or `known_scripts`.
+    pub coverage: &'a str,
+    pub backend_kind: &'a str,
+    pub backend_name: &'a str,
+    pub tip_height: i64,
+    pub tip_hash: &'a str,
+}
+
+/// Store a holdings check's total as a `node` checkpoint (a Bitcoin backend's
+/// own answer; its scope says which coverage) and compare it with the book.
+/// The tip it was read at is its note.
+pub fn record_check(conn: &Connection, profile_id: &str, check: &Check<'_>) -> Result<Value> {
+    let wallet = crate::resolve(conn, profile_id, check.wallet_id)?;
+    let new = New {
+        wallet_id: wallet.id.clone(),
+        asset: "BTC".into(),
+        as_of: iso(check.as_of_us)?,
+        amount_msat: check.amount_msat,
+        origin: "node",
+        scope: Some(format!("{}_unspent_at_tip", check.coverage)),
+        origin_ref: Some(format!(
+            "{}:check:{}",
+            check.backend_kind, check.backend_name
+        )),
+        attachment_id: None,
+        note: Some(format!("Block {} ({})", check.tip_height, check.tip_hash)),
     };
     let (id, created) = record(conn, profile_id, &new)?;
     let checkpoint = stored(conn, profile_id, Some(&wallet.id))?
