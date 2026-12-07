@@ -329,11 +329,19 @@ fn set_key(
     name: &str,
     key: Option<&str>,
 ) -> Result<Value, AppError> {
+    // An explicit store wins. Otherwise a key that is already stored stays where it is (a
+    // replacement or removal must not move it, nor leave the old copy behind when the default
+    // differs); only a provider without a key takes the desktop's default for new keys.
     let target = match field(args, "store_id") {
         Value::Str(text) if text.code_points().next().is_some() => crate::pyval::lossy(text),
-        _ => match field(args, "_desktop_secret_store_default") {
-            Value::Str(text) if text.code_points().next().is_some() => crate::pyval::lossy(text),
-            _ => "sqlcipher_inline".into(),
+        _ => match current_store(conn, name)? {
+            Some(current) => current,
+            None => match field(args, "_desktop_secret_store_default") {
+                Value::Str(text) if text.code_points().next().is_some() => {
+                    crate::pyval::lossy(text)
+                }
+                _ => "sqlcipher_inline".into(),
+            },
         },
     };
     let target = store_id_arg(&target)?;
@@ -363,6 +371,23 @@ fn set_key(
             store::set_native_secret_ref(conn, &provider_name, &target, &service, &account, "ok")
         }
     }
+}
+
+/// Where the provider's key is stored now: its native reference, else inline when it has one,
+/// else nowhere (None).
+fn current_store(conn: &Connection, name: &str) -> Result<Option<String>, AppError> {
+    let provider = store::get(conn, name)?;
+    let reference = field(&provider, "secret_ref");
+    // A provider without a key still names `sqlcipher_inline` in its reference: only a native
+    // reference, or an inline key that is actually there, is a store the key is in.
+    let named = kassiber_envelope::py_str(field(reference, "store_id"));
+    if truthy(field(reference, "store_id")) && named != "sqlcipher_inline" {
+        return Ok(Some(named));
+    }
+    if truthy(field(&provider, "api_key")) {
+        return Ok(Some("sqlcipher_inline".into()));
+    }
+    Ok(None)
 }
 
 /// `_move_ai_provider_key(ctx, args, name, target_store_id, api_key)`.
@@ -1659,6 +1684,65 @@ mod tests {
             kind,
             Some(&kassiber_pytext::loads(args).unwrap()),
         )
+    }
+
+    /// The desktop default for new keys (the Keychain in the signed release) applies only to a
+    /// provider without a key: a replacement or removal stays in the store the key is in, so
+    /// re-entering an inline key never moves it and a native key is removed where it lives.
+    #[test]
+    fn a_replaced_key_stays_in_its_store() {
+        let book = book();
+        let mut desk = Desk::default();
+        let raw = |name: &str| -> Option<String> {
+            book.conn
+                .query_row(
+                    "SELECT api_key FROM ai_providers WHERE name=?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        for name in ["inline", "native"] {
+            call(
+                &book.conn,
+                &mut desk,
+                "ai.providers.create",
+                &format!(r#"{{"name": "{name}", "base_url": "https://c.test/v1"}}"#),
+            )
+            .unwrap();
+        }
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.set_api_key",
+            r#"{"name": "inline", "api_key": "sk-1"}"#,
+        )
+        .unwrap();
+        // Re-entered under a Keychain default: stays inline, nothing reaches the Keychain.
+        call(&book.conn, &mut desk, "ai.providers.set_api_key", r#"{"name": "inline", "api_key": "sk-2", "_desktop_secret_store_default": "macos_keychain", "_desktop_secret_store_bridge": true}"#).unwrap();
+        assert_eq!(raw("inline").as_deref(), Some("sk-2"));
+        assert!(desk.calls.is_empty());
+        // A first key takes the default.
+        call(&book.conn, &mut desk, "ai.providers.set_api_key", r#"{"name": "native", "api_key": "sk-3", "_desktop_secret_store_default": "macos_keychain", "_desktop_secret_store_bridge": true}"#).unwrap();
+        assert!(desk
+            .calls
+            .last()
+            .unwrap()
+            .starts_with("set:native:macos_keychain:"));
+        // Replaced without a default: stays native.
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.set_api_key",
+            r#"{"name": "native", "api_key": "sk-4", "_desktop_secret_store_bridge": true}"#,
+        )
+        .unwrap();
+        assert!(desk
+            .calls
+            .last()
+            .unwrap()
+            .starts_with("set:native:macos_keychain:"));
+        assert_eq!(raw("native"), None);
     }
 
     #[test]
