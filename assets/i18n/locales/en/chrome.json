@@ -432,9 +432,9 @@
         "body": "Payments from these stores lack their invoice details until a sync loads them."
       },
       "touchIdOff": {
-        "title": "Touch ID unlock is off",
-        "body": "Kassiber asks for your passphrase until you turn Touch ID on again.",
-        "action": "Enable Touch ID"
+        "title": "Touch ID needs to be set up again",
+        "body": "Kassiber asks for the passphrase of these books until Touch ID is set up again.",
+        "action": "Set up Touch ID"
       },
       "unlockCredentialRemains": {
         "title": "A saved unlock method remains",
@@ -662,16 +662,15 @@
   "lock": {
     "touchIdNotSavedReason": "Touch ID unlock is not set up: {{reason}}",
     "touchIdNotSavedKeychain": "The macOS Keychain did not return the saved passphrase.",
-    "touchIdNotAcceptedKeychain": "The macOS Keychain did not accept the passphrase.",
     "importRootOpening": "Kassiber is still opening the selected local books folder.",
     "passphraseRequiredError": "Enter your passphrase.",
     "touchIdNotFound": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",
     "passphrase": "Passphrase",
     "encrypted": "Encrypted",
+    "touchIdPrompt": "unlock your books",
     "touchIdUnavailableReason": "Touch ID unlock is unavailable: {{reason}}",
     "touchIdUnavailable": "Touch ID unlock is not available right now.",
     "touchIdNotSetUpReason": "Touch ID unlock is not set up: {{reason}}",
-    "touchIdNotSetUp": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",
     "useTouchIdNextTime": "Use Touch ID next time",
     "useTouchIdNextTimeBody": "Saves your passphrase in the macOS Keychain for this app, readable only after Touch ID. The CLI's saved unlock is separate.",
     "waitingForTouchId": "Waiting for Touch ID…",
