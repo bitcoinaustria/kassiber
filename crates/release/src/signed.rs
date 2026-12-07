@@ -78,22 +78,22 @@ pub fn render_block(signed: &SignedManifest) -> String {
     )
 }
 
-/// Release notes with any earlier block replaced by this one.
-pub fn notes_with_block(notes: &str, signed: &SignedManifest) -> String {
+/// Release notes with any earlier block replaced by this one, or `None` when an
+/// earlier block has no end marker: removing it would take the notes after it
+/// along, so the notes must be fixed by hand first.
+pub fn notes_with_block(notes: &str, signed: &SignedManifest) -> Option<String> {
     let notes = notes.replace("\r\n", "\n");
     let mut kept = notes.as_str().to_owned();
     while let Some(start) = kept.find(BLOCK_BEGIN) {
-        let end = kept[start..]
-            .find(BLOCK_END)
-            .map_or(kept.len(), |at| start + at + BLOCK_END.len());
+        let end = start + kept[start..].find(BLOCK_END)? + BLOCK_END.len();
         kept.replace_range(start..end, "");
     }
     let kept = kept.trim_end();
-    if kept.is_empty() {
+    Some(if kept.is_empty() {
         render_block(signed)
     } else {
         format!("{kept}\n\n{}", render_block(signed))
-    }
+    })
 }
 
 /// The manifest and signature from release notes, as signed, or `None` when
@@ -176,6 +176,11 @@ fn folder_manifests(artifact: &Path) -> Vec<SignedManifest> {
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let file = entry.file_name().to_str()?.to_owned();
+            // Regular files only (not following links): opening a FIFO that happens to carry a
+            // manifest's name would block the check.
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
             let version = manifest_version(&file).ok()?;
             let parsed = crate::version::parse_version(&version)?;
             Some((parsed, entry.path(), file))
@@ -186,6 +191,13 @@ fn folder_manifests(artifact: &Path) -> Vec<SignedManifest> {
         .into_iter()
         .filter_map(|(_, path, file)| {
             let signature = PathBuf::from(format!("{}.sig", path.to_string_lossy()));
+            if !std::fs::symlink_metadata(&signature)
+                .ok()?
+                .file_type()
+                .is_file()
+            {
+                return None;
+            }
             Some(SignedManifest {
                 manifest: small_file(&path, MAX_MANIFEST_BYTES, "release manifest").ok()?,
                 signature: small_file(&signature, MAX_SIGNATURE_BYTES, "release signature").ok()?,
@@ -264,8 +276,10 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
                 .into_iter()
                 .map(|m| (m, "files")),
         );
+        // The cached manifest stays a candidate unless a file beside the download is the same
+        // signed manifest: a stale or broken same-named copy must not hide it.
         if let Some(cached) = inputs.update_check {
-            if !candidates.iter().any(|(m, _)| m.name == cached.name) {
+            if !candidates.iter().any(|(m, _)| *m == cached) {
                 candidates.push((cached, "update_check"));
             }
         }
@@ -281,20 +295,26 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
         )
         .with_details(dict([("artifact", s(file.as_str()))])));
     }
-    let actual = sha256_file(&artifact_path)?;
+    // Every signature is checked before the download is read, as with explicit inputs.
     let mut first_refusal: Option<AppError> = None;
-    let mut mismatch: Option<(String, String)> = None;
-    let mut authenticated = 0;
+    let mut authenticated = Vec::new();
     for (signed, source) in &candidates {
-        let entries = match authenticate(signed, &key) {
-            Ok(entries) => entries,
+        match authenticate(signed, &key) {
+            Ok(entries) => authenticated.push((signed, *source, entries)),
             Err(error) if explicit => return Err(error),
             Err(error) => {
                 first_refusal.get_or_insert(error);
-                continue;
             }
-        };
-        authenticated += 1;
+        }
+    }
+    if authenticated.is_empty() {
+        if let Some(error) = first_refusal {
+            return Err(error);
+        }
+    }
+    let actual = sha256_file(&artifact_path)?;
+    let mut mismatch: Option<(String, String)> = None;
+    for (signed, source, entries) in &authenticated {
         if let Some((entry, _)) = entries.iter().find(|(_, digest)| *digest == actual) {
             return Ok(dict([
                 ("verified", Value::Bool(true)),
@@ -329,11 +349,6 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
             ("expected_sha256", s(expected)),
             ("actual_sha256", s(actual)),
         ])));
-    }
-    if authenticated == 0 {
-        if let Some(error) = first_refusal {
-            return Err(error);
-        }
     }
     Err(AppError::new(
         "artifact_not_in_release_manifest",
@@ -393,7 +408,7 @@ mod tests {
 
     #[test]
     fn the_notes_block_round_trips_and_replaces_an_earlier_one() {
-        let notes = notes_with_block("### Added\n\n- A thing.\n", &real());
+        let notes = notes_with_block("### Added\n\n- A thing.\n", &real()).unwrap();
         assert!(
             notes.starts_with("### Added\n\n- A thing.\n\n<!-- kassiber-signed-manifest:begin -->")
         );
@@ -404,7 +419,7 @@ mod tests {
             notes_status(&notes.replace('\n', "\r\n"), "1.0.0-alpha.2").0,
             "verified"
         );
-        let again = notes_with_block(&notes, &real());
+        let again = notes_with_block(&notes, &real()).unwrap();
         assert_eq!(again, notes);
         assert_eq!(again.matches(BLOCK_BEGIN).count(), 1);
         // The tag names the version the signed manifest must carry.
@@ -414,5 +429,72 @@ mod tests {
         assert_eq!(notes_status(&tampered, "1.0.0-alpha.2").0, "invalid");
         let one_block = notes.replacen(FENCE_OPEN, "", 1);
         assert_eq!(notes_status(&one_block, "1.0.0-alpha.2").0, "missing");
+        // A start marker without its end is refused rather than cutting the notes after it.
+        let torn = format!("{BLOCK_BEGIN}\nhalf a block\n\n### Fixed\n\n- Keep me.\n");
+        assert_eq!(notes_with_block(&torn, &real()), None);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("kassiber-signed-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn inputs(update_check: Option<SignedManifest>) -> Inputs<'static> {
+        Inputs {
+            manifest: None,
+            signature: None,
+            public_key: None,
+            fingerprint: None,
+            update_check,
+        }
+    }
+
+    /// A broken same-named copy beside the download does not hide the cached manifest. The fake
+    /// dmg cannot match, so reaching the hash comparison (a mismatch against the real manifest)
+    /// proves the cached manifest authenticated.
+    #[test]
+    fn a_broken_sibling_does_not_hide_the_cached_manifest() {
+        let dir = scratch("sibling");
+        std::fs::write(dir.join("kassiber-1.0.0-alpha.2-manifest.txt"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("kassiber-1.0.0-alpha.2-manifest.txt.sig"),
+            b"not a signature\n",
+        )
+        .unwrap();
+        let dmg = dir.join("kassiber-macos-arm64.dmg");
+        std::fs::write(&dmg, b"not the release").unwrap();
+        let error = verify_download_auto(&dmg.to_string_lossy(), inputs(Some(real()))).unwrap_err();
+        assert_eq!(error.code, "release_artifact_hash_mismatch");
+        let error = verify_download_auto(&dmg.to_string_lossy(), inputs(None)).unwrap_err();
+        assert_eq!(error.code, "release_signature_verification_failed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A FIFO named like a manifest is skipped, not opened (which would block).
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_named_fifo_is_skipped() {
+        let dir = scratch("fifo");
+        nix::unistd::mkfifo(
+            &dir.join("kassiber-9.9.9-manifest.txt"),
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .unwrap();
+        std::fs::write(dir.join("kassiber-9.9.9-manifest.txt.sig"), b"x").unwrap();
+        let dmg = dir.join("kassiber-macos-arm64.dmg");
+        std::fs::write(&dmg, b"not the release").unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let path = dmg.to_string_lossy().into_owned();
+        std::thread::spawn(move || {
+            let _ = send.send(verify_download_auto(&path, inputs(None)).unwrap_err().code);
+        });
+        let code = recv
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the scan must not block on the FIFO");
+        assert_eq!(code, "release_manifest_not_found");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

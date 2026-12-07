@@ -87,6 +87,8 @@ pub struct State {
     pub confirm_install: bool,
     /// The second check before the installer opens, with the SHA-256 the first one found.
     pub installing: Option<String>,
+    /// Linux: the installer was handed to the system and Kassiber stays open.
+    pub installer_opened: bool,
     /// "Check it yourself": the commands for this system, without Kassiber's checker.
     pub manual: Option<Os>,
     /// The manual view's last copy button and until when it shows its check.
@@ -223,6 +225,10 @@ fn installers() -> &'static [&'static str] {
     }
 }
 
+/// Whether Kassiber quits after handing over the installer: a running app blocks the macOS and
+/// Windows installers from replacing it; a Linux package manager does not need it closed.
+const QUIT_FOR_INSTALL: bool = !cfg!(target_os = "linux");
+
 pub fn installable(artifact: &str) -> bool {
     installers().contains(&artifact)
 }
@@ -252,14 +258,8 @@ pub fn from_envelope(body: &[u8]) -> Outcome {
 }
 
 fn run_blocking(file: &Path) -> Outcome {
-    let cmd = match super::cli::kassiber_command() {
-        Ok(cmd) => cmd,
-        Err((message, _)) => {
-            return Outcome::Refused {
-                code: "start_failed".into(),
-                message,
-            };
-        }
+    let Ok(cmd) = super::cli::kassiber_command() else {
+        return refused("start_failed");
     };
     let args = [
         OsStr::new("--format"),
@@ -271,11 +271,26 @@ fn run_blocking(file: &Path) -> Outcome {
     ];
     match super::update::run_cli_json(&cmd.program, &cmd.cwd, &args, None, &[], VERIFY_TIMEOUT) {
         Ok(body) => from_envelope(&body),
-        Err(e) => Outcome::Refused {
-            code: "run_failed".into(),
-            message: e.message(),
-        },
+        Err(e) => run_error(&e),
     }
+}
+
+/// A refusal this app makes itself (no CLI message to show).
+fn refused(code: &str) -> Outcome {
+    Outcome::Refused {
+        code: code.into(),
+        message: String::new(),
+    }
+}
+
+/// The shared CLI runner's failure, in this dialog's own words (not the update check's).
+fn run_error(e: &super::update::UpdateError) -> Outcome {
+    use super::update::UpdateError as E;
+    refused(match e {
+        E::TimedOut => "timed_out",
+        E::StartFailed => "start_failed",
+        _ => "run_failed",
+    })
 }
 
 /// Opens the dialog (menu, Settings, the update dialog).
@@ -300,6 +315,7 @@ fn start(app: &mut App, file: PathBuf) {
     let (send, rx) = channel();
     let st = &mut app.native.verify;
     st.confirm_install = false;
+    st.installer_opened = false;
     st.file = Some(file.clone());
     st.outcome = None;
     st.job = Some(rx);
@@ -311,12 +327,17 @@ fn start(app: &mut App, file: PathBuf) {
         });
         return;
     }
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("kassiber-verify-download".into())
         .spawn(move || {
             let _ = send.send(run_blocking(&file));
-        })
-        .ok();
+        });
+    if spawned.is_err() {
+        let st = &mut app.native.verify;
+        st.job = None;
+        st.installing = None;
+        st.outcome = Some(refused("start_failed"));
+    }
 }
 
 fn choose(_: &mut App, tx: &mut Tx) {
@@ -371,10 +392,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
                     if v.sha256 == expected && can_install(v));
                 if let (true, Some(file)) = (same, st.file.clone()) {
                     st.outcome = Some(outcome);
-                    // The user confirmed: the system opens the installer, then Kassiber quits
-                    // so it can be replaced.
-                    if crate::txdetail::open_external(&file) {
+                    // The user confirmed: the system opens the installer. On macOS and Windows
+                    // Kassiber then quits so the installer can replace it; a Linux package
+                    // manager replaces it while it runs, and if nothing handles the package the
+                    // app is still open to say so.
+                    if !crate::txdetail::open_external(&file) {
+                        st.outcome = Some(refused("open_failed"));
+                    } else if QUIT_FOR_INSTALL {
                         tx.quit();
+                    } else {
+                        st.installer_opened = true;
                     }
                     return true;
                 }
@@ -395,7 +422,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             false
         }
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            // The worker ended without an answer: say so rather than show nothing.
             st.job = None;
+            st.installing = None;
+            st.outcome = Some(refused("run_failed"));
             true
         }
     }
@@ -419,6 +449,9 @@ fn refusal(code: &str, message: &str) -> (String, String) {
         | "invalid_release_manifest" => pair("badSignature"),
         "release_verification_file_error" => pair("unreadable"),
         "changed" => pair("changed"),
+        "timed_out" => pair("timedOut"),
+        "start_failed" => pair("startFailed"),
+        "open_failed" => pair("openFailed"),
         "headless" => pair("headless"),
         _ => (
             t("chrome:shell.verify.refused.failed.title"),
@@ -676,10 +709,18 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
                 tk,
                 &I::CIRCLE_CHECK,
                 good,
-                t("chrome:shell.verify.ready"),
+                t(if st.installer_opened {
+                    "chrome:shell.verify.installerOpened"
+                } else if can_install(v) {
+                    "chrome:shell.verify.ready"
+                } else {
+                    "chrome:shell.verify.verified"
+                }),
                 Some(muted(
                     tk,
-                    t(if can_install(v) {
+                    t(if st.installer_opened {
+                        "chrome:shell.verify.installerOpenedBody"
+                    } else if can_install(v) {
                         "chrome:shell.verify.readyBody"
                     } else if installable(&v.artifact) {
                         "chrome:shell.verify.readyBodyOlder"
@@ -844,7 +885,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                         crate::ui::button::button(
                             tk,
                             "native-verify-guide",
-                            crate::ui::button::Variant::Ghost,
+                            crate::ui::button::Variant::Link,
                             crate::ui::button::Size::Sm,
                             Some(&I::EXTERNAL_LINK),
                             &t("chrome:shell.verify.manual.guide"),
@@ -929,8 +970,19 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     tk,
                     &I::POWER,
                     amber,
-                    t("chrome:shell.verify.installConfirmTitle"),
-                    Some(muted(tk, t("chrome:shell.verify.installConfirmBody"))),
+                    t(if QUIT_FOR_INSTALL {
+                        "chrome:shell.verify.installConfirmTitle"
+                    } else {
+                        "chrome:shell.verify.installConfirmTitleLinux"
+                    }),
+                    Some(muted(
+                        tk,
+                        t(if QUIT_FOR_INSTALL {
+                            "chrome:shell.verify.installConfirmBody"
+                        } else {
+                            "chrome:shell.verify.installConfirmBodyLinux"
+                        }),
+                    )),
                 ))
                 .child(
                     row()
@@ -951,7 +1003,11 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                                 tk,
                                 "native-verify-install-confirm",
                                 Some(&I::POWER),
-                                &t("chrome:shell.verify.installConfirm"),
+                                &t(if QUIT_FOR_INSTALL {
+                                    "chrome:shell.verify.installConfirm"
+                                } else {
+                                    "chrome:shell.verify.installConfirmLinux"
+                                }),
                             )
                             .autofocus()
                             .on_press(install),
@@ -986,7 +1042,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         (Some(_), Some(file)) => file.parent().map(Path::to_path_buf),
         _ => None,
     };
-    let can_install = verified.is_some_and(can_install);
+    let can_install = verified.is_some_and(can_install) && !st.installer_opened;
     if let Some(folder) = folder {
         footer = footer.child(
             outline_button(
@@ -1178,6 +1234,54 @@ mod tests {
         assert!(!can_install(&v));
         v.newer_than_running = true;
         assert_eq!(can_install(&v), installable(scene_installer()));
+    }
+
+    #[test]
+    fn runner_failures_read_as_a_download_check_not_an_update_check() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        use super::super::update::UpdateError as E;
+        for (e, code) in [
+            (E::TimedOut, "timed_out"),
+            (E::StartFailed, "start_failed"),
+            (E::TooLarge, "run_failed"),
+            (E::ReadFailed, "run_failed"),
+        ] {
+            let Outcome::Refused { code: got, message } = run_error(&e) else {
+                panic!("{e:?}")
+            };
+            assert_eq!(got, code);
+            let (title, body) = refusal(&got, &message);
+            for text in [&title, &body] {
+                assert!(!text.to_lowercase().contains("update"), "{e:?}: {text}");
+                assert!(!text.contains("chrome:"), "{e:?}: {text}");
+            }
+        }
+        let (title, _) = refusal("open_failed", "");
+        assert!(!title.contains("chrome:"));
+    }
+
+    /// A stand-in CLI that never answers ends as a timed-out download check.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_checker_times_out_in_this_dialogs_words() {
+        use kassiber_test_support::write_executable;
+        let dir =
+            std::env::temp_dir().join(format!("kassiber-rune-verify-hang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("kassiber");
+        write_executable(&fake, "#!/bin/sh\nexec sleep 5\n").unwrap();
+        let args = [OsStr::new("verify-download")];
+        let e = super::super::update::run_cli_json(
+            &fake,
+            &dir,
+            &args,
+            None,
+            &[],
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(matches!(run_error(&e), Outcome::Refused { code, .. } if code == "timed_out"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
