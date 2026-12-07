@@ -2755,6 +2755,16 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [ ] Desktop Touch ID book binding (Codex review round 2 on #985; predates it):
+  the Keychain account and the managed stale guard come from the launch root,
+  falling back to `projects/default/data`, while an implicit launch opens the
+  catalog's selected project, so a non-default selected book shares the
+  default book's Touch ID entry (also Tauri's behavior). Store, Forget and
+  Forget-all completions are not bound to the book they started on; a switch
+  mid-operation can apply their status to the new book, and Forget-all's CLI
+  cleanup then runs against the new book. Status reads are already bound.
+  A "Current Set" marker another signed build owns survives Forget and makes
+  ad-hoc builds refuse the app-gated fallback for that book.
 - [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
   the trailing spacer in `kit_menu` and similar rows adds one extra row gap
   (Rune has no `ml-auto`); submenus (`kit_menu` sub path, `Popup::mount_sub`)

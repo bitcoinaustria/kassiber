@@ -338,6 +338,10 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         let became = |was: Option<bool>, is: bool| is && was != Some(true);
         // Another book (a switch, or a book waiting on the lock screen) has its own enrollment.
         let moved = |b: &Seen| b.encrypted != now.encrypted || b.root != now.root;
+        // Another book's enrollment must not drive this one's controls while its read runs.
+        if before.as_ref().is_some_and(|b| b.root != now.root) {
+            app.secrets.status = None;
+        }
         if became(before.as_ref().map(|b| b.locked), now.locked)
             || became(before.as_ref().map(|b| b.settings_open), now.settings_open)
             || (before.as_ref().is_some_and(moved) && (now.locked || now.settings_open))
@@ -677,7 +681,13 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
     // Enrolled, but an older login-Keychain copy another build owns could not be removed: the
     // single-copy rule is surfaced rather than failing an enrollment that works.
     if r.as_ref().is_ok_and(|s| s.retained_copy) {
-        record_credential_remains(app, vec![t("settings:touchId.fallbackCopyRemains")]);
+        record_credential_remains(
+            app,
+            vec![
+                t("settings:touchId.fallbackCopyRemains"),
+                t("settings:touchId.keychainAccessHint"),
+            ],
+        );
     }
     match origin {
         StoreOrigin::Enroll => {
@@ -807,19 +817,21 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
             }
             Err(e) => record_credential_remains(
                 app,
-                vec![if e.is_empty() {
-                    t("settings:touchId.removeFailedBody")
-                } else {
-                    e
-                }],
+                vec![
+                    if e.is_empty() {
+                        t("settings:touchId.removeFailedBody")
+                    } else {
+                        e
+                    },
+                    t("settings:touchId.keychainAccessHint"),
+                ],
             ),
         },
         ForgetOrigin::ForgetAll => {
             if let Err(e) = r {
-                app.secrets
-                    .forget_all_errors
-                    .get_or_insert_with(Vec::new)
-                    .push(e);
+                let errors = app.secrets.forget_all_errors.get_or_insert_with(Vec::new);
+                errors.push(e);
+                errors.push(t("settings:touchId.keychainAccessHint"));
             }
             forget_cli(app);
         }

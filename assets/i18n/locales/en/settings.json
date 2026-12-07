@@ -199,7 +199,8 @@
     "forgetAllBody": "Touch ID and the CLI's saved unlock were removed for these books.",
     "forgetAllConfirm": "Remove every saved unlock method for these books? You will need the database passphrase next time.",
     "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed.",
-    "fallbackCopyRemains": "Touch ID is set up, but an older copy of the passphrase that another Kassiber build saved is still in the macOS Keychain, and this build may not remove it. Delete the “Kassiber Desktop Biometric Passphrase” entry in Keychain Access."
+    "fallbackCopyRemains": "Touch ID is set up, but an older copy of the passphrase from another Kassiber build is still in the macOS Keychain, and this build may not remove it.",
+    "keychainAccessHint": "Delete the “Kassiber Desktop Biometric Passphrase” entry in Keychain Access."
   },
   "resetWelcome": {
     "confirm": "Show the Welcome screen again?\n\nThis clears only the app's local setup state. Your books and data on disk are not touched."

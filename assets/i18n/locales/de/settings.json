@@ -199,7 +199,8 @@
     "forgetAllBody": "Touch ID und die gespeicherte Entsperrmethode der CLI wurden für diese Bücher entfernt.",
     "forgetAllConfirm": "Alle gespeicherten Entsperrmethoden für diese Bücher entfernen? Beim nächsten Mal ist die Datenbank-Passphrase erforderlich.",
     "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden.",
-    "fallbackCopyRemains": "Touch ID ist eingerichtet, aber eine ältere Kopie der Passphrase, die ein anderer Kassiber-Build gespeichert hat, liegt noch im macOS-Schlüsselbund, und dieser Build darf sie nicht entfernen. Lösche den Eintrag „Kassiber Desktop Biometric Passphrase“ in der Schlüsselbundverwaltung."
+    "fallbackCopyRemains": "Touch ID ist eingerichtet, aber eine ältere Kopie der Passphrase von einem anderen Kassiber-Build liegt noch im macOS-Schlüsselbund, und dieser Build darf sie nicht entfernen.",
+    "keychainAccessHint": "Lösche den Eintrag „Kassiber Desktop Biometric Passphrase“ in der Schlüsselbundverwaltung."
   },
   "resetWelcome": {
     "confirm": "Willkommensbildschirm erneut anzeigen?\n\nDas löscht nur den lokalen Setup-Status der App. Deine Bücher und Daten auf dem Datenträger bleiben unberührt."
