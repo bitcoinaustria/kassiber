@@ -576,7 +576,7 @@
     },
     "panel": {
       "blocksReports": "Blockiert Berichte",
-      "deprecatedWallet": "{{wallet}} ist als veraltet markiert, daher überspringt „Alles aktualisieren“ sie; synchronisiere sie einzeln.",
+      "deprecatedWallet": "{{wallet}} ist archiviert, daher überspringt „Alles aktualisieren“ sie; synchronisiere sie einzeln.",
       "gapReviewLocked": "Die Prüfung von Verwahrungslücken gehört derzeit zu den Entwicklerwerkzeugen. Verbinde die fehlende Wallet oder lass den Assistenten untersuchen.",
       "linkedBackTitle": "Wieder verknüpft",
       "linkedBackBody": "Die Journale werden neu berechnet.",

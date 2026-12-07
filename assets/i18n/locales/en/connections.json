@@ -84,7 +84,7 @@
       "channels_one": "{{count}} channel",
       "channels_other": "{{count}} channels",
       "gapLimit": "gap limit {{gap}}",
-      "deprecated": "deprecated"
+      "deprecated": "archived"
     },
     "share": {
       "firstParty": "First-party infrastructure",
@@ -172,6 +172,28 @@
     }
   },
   "detail": {
+    "archive": {
+      "menu": "Archive wallet…",
+      "restoreMenu": "Restore wallet",
+      "title": "Archive {{label}}?",
+      "body": "Once it has synced, Refresh all and background refresh skip this wallet; a full rescan of all wallets still includes it. Its history stays in your books and reports, and you can still refresh it by hand. You can restore it at any time.",
+      "confirm": "Archive",
+      "doneTitle": "{{label}} archived",
+      "doneBody": "Once it has synced, Refresh all and background refresh skip it.",
+      "restoredTitle": "{{label}} restored",
+      "restoredBody": "Refresh all and background refresh include it again.",
+      "couldNotChange": "Could not change the wallet.",
+      "rowTitle": "Archived",
+      "rowBody": "Once it has synced, Refresh all and background refresh skip this wallet; a full rescan of all wallets still includes it. You can still refresh it by hand.",
+      "restore": "Restore",
+      "restoreTitle": "Restore {{label}}?",
+      "restoreBody": "Refresh all and background refresh include it again.",
+      "holdsTitle": "Archived, but it still holds {{amount}}",
+      "holdsBody": "If you still use this wallet, restore it so it stays in sync."
+    },
+    "status": {
+      "title": "Status"
+    },
     "notFound": "No connection found for {{id}}.",
     "backToWallets": "Back to wallets",
     "moreActions": "More actions",
@@ -281,6 +303,8 @@
       "review_other": "{{count}} transactions need review",
       "prices_one": "{{count}} has no price",
       "prices_other": "{{count}} have no price",
+      "pending_one": "{{count}} transaction not confirmed yet",
+      "pending_other": "{{count}} transactions not confirmed yet",
       "openReview": "Open review",
       "openPrices": "Show unpriced"
     },
@@ -362,7 +386,7 @@
       "btcpay": "BTCPay enrichment",
       "notConfigured": "Manual / not configured"
     },
-    "deprecatedBadge": "Deprecated",
+    "deprecatedBadge": "Archived",
     "edit": {
       "title": "Edit connection",
       "descriptionEncrypted": "Confirm this change with the local database passphrase.",
@@ -403,8 +427,6 @@
       "keepProvenanceRoute": "Keep route",
       "clearProvenance": "Clear BTCPay provenance routes",
       "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add wallet.",
-      "deprecated": "Deprecated wallet",
-      "deprecatedHelper": "Keeps its history but skips this wallet in Refresh all and background refresh. You can still refresh it by hand.",
       "passphrase": "Passphrase",
       "plaintextChallenge": "Plaintext change challenge",
       "saving": "Saving…",
@@ -1778,7 +1800,6 @@
       "refreshingNow": "{{count}} refreshing now"
     },
     "card": {
-      "title": "Coverage",
       "window": "Covers {{from}} – {{through}}",
       "windowThrough": "Covers through {{through}}",
       "windowNone": "No dated history yet",
@@ -2529,6 +2550,14 @@
       "save": "Save balance"
     },
     "indicator": "Balance differs from the book",
-    "incompleteUntilSync": "The book also holds transactions dated after this sync’s coin snapshot; the comparison is incomplete until the next sync."
+    "incompleteUntilSync": "The book also holds transactions dated after this sync’s coin snapshot; the comparison is incomplete until the next sync.",
+    "notice": {
+      "differsTitle": "Reported balance differs from the book",
+      "waitsTitle": "A balance check waits for the next sync",
+      "line": "{{origin}}, {{date}}: reported {{reported}}, book {{book}}, difference {{difference}}",
+      "show": "Show balance checks"
+    },
+    "confirmed": "Reported balance matches the book",
+    "menuAdd": "Add balance…"
   }
 }

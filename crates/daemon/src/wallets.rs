@@ -182,6 +182,16 @@ fn auth(
     }
     Ok(None)
 }
+/// Whether an update only archives or restores the wallet (sets `deprecated` and nothing else).
+/// It is authenticated like every other update: `deprecated` also decides which of two wallets
+/// claiming the same coins owns them (docs/reference/daemon.md).
+fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
+    label.is_none()
+        && clear.is_empty()
+        && config
+            .as_object()
+            .is_some_and(|c| c.len() == 1 && c.contains_key("deprecated"))
+}
 pub(crate) fn source_file(args: &Value) -> Result<Option<String>, AppError> {
     local_file(args, "source_file")
 }
@@ -594,6 +604,24 @@ fn lifecycle(
         );
         if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
             return Ok((Some(required), false));
+        }
+        // Archiving or restoring (`deprecated` alone) a wallet that is already in that state
+        // writes nothing, so a repeated or retried request leaves the journals' inputs alone.
+        if kind == "ui.wallets.update"
+            && archive_only(label.as_ref(), &config, &clear)
+            && config.get("deprecated").and_then(Json::as_bool)
+                == match get(&current, "deprecated") {
+                    Some(Value::Bool(b)) => Some(*b),
+                    _ => None,
+                }
+        {
+            return Ok((
+                Some(with_request_id(
+                    success(kind, dict([("wallet", current)])),
+                    request_id,
+                )),
+                false,
+            ));
         }
         if kind == "ui.wallets.delete" {
             Operation::Delete {

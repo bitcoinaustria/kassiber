@@ -84,7 +84,7 @@
       "channels_one": "{{count}} Channel",
       "channels_other": "{{count}} Channels",
       "gapLimit": "Gap Limit {{gap}}",
-      "deprecated": "veraltet"
+      "deprecated": "archiviert"
     },
     "share": {
       "firstParty": "Eigene Infrastruktur",
@@ -172,6 +172,28 @@
     }
   },
   "detail": {
+    "archive": {
+      "menu": "Wallet archivieren …",
+      "restoreMenu": "Wallet wiederherstellen",
+      "title": "{{label}} archivieren?",
+      "body": "Sobald sie synchronisiert wurde, überspringen „Alle aktualisieren“ und die Hintergrund-Aktualisierung diese Wallet; ein vollständiger Neuscan aller Wallets schließt sie weiterhin ein. Ihre Historie bleibt in den Büchern und Berichten, und du kannst sie weiterhin manuell aktualisieren. Du kannst sie jederzeit wiederherstellen.",
+      "confirm": "Archivieren",
+      "doneTitle": "{{label}} archiviert",
+      "doneBody": "Sobald sie synchronisiert wurde, überspringen „Alle aktualisieren“ und die Hintergrund-Aktualisierung sie.",
+      "restoredTitle": "{{label}} wiederhergestellt",
+      "restoredBody": "„Alle aktualisieren“ und die Hintergrund-Aktualisierung schließen sie wieder ein.",
+      "couldNotChange": "Die Wallet konnte nicht geändert werden.",
+      "rowTitle": "Archiviert",
+      "rowBody": "Sobald sie synchronisiert wurde, überspringen „Alle aktualisieren“ und die Hintergrund-Aktualisierung diese Wallet; ein vollständiger Neuscan aller Wallets schließt sie weiterhin ein. Manuell aktualisieren geht weiterhin.",
+      "restore": "Wiederherstellen",
+      "restoreTitle": "{{label}} wiederherstellen?",
+      "restoreBody": "„Alle aktualisieren“ und die Hintergrund-Aktualisierung schließen sie wieder ein.",
+      "holdsTitle": "Archiviert, hält aber noch {{amount}}",
+      "holdsBody": "Wenn du diese Wallet noch verwendest, stelle sie wieder her, damit sie synchron bleibt."
+    },
+    "status": {
+      "title": "Status"
+    },
     "notFound": "Keine Verbindung für {{id}} gefunden.",
     "backToWallets": "Zurück zu den Wallets",
     "moreActions": "Weitere Aktionen",
@@ -281,6 +303,8 @@
       "review_other": "{{count}} Transaktionen müssen geprüft werden",
       "prices_one": "{{count}} ohne Preis",
       "prices_other": "{{count}} ohne Preis",
+      "pending_one": "{{count}} Transaktion noch nicht bestätigt",
+      "pending_other": "{{count}} Transaktionen noch nicht bestätigt",
       "openReview": "Prüfung öffnen",
       "openPrices": "Ohne Preis anzeigen"
     },
@@ -362,7 +386,7 @@
       "btcpay": "BTCPay-Anreicherung",
       "notConfigured": "Manuell / nicht konfiguriert"
     },
-    "deprecatedBadge": "Veraltet",
+    "deprecatedBadge": "Archiviert",
     "edit": {
       "title": "Verbindung bearbeiten",
       "descriptionEncrypted": "Bestätige diese Änderung mit der lokalen Datenbank-Passphrase.",
@@ -403,8 +427,6 @@
       "keepProvenanceRoute": "Route behalten",
       "clearProvenance": "BTCPay-Herkunftsrouten leeren",
       "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Wallet hinzufügen“ erneut hinzu.",
-      "deprecated": "Veraltete Wallet",
-      "deprecatedHelper": "Behält die Historie, überspringt diese Wallet aber bei „Alle aktualisieren“ und der Hintergrund-Aktualisierung. Manuell aktualisieren geht weiterhin.",
       "passphrase": "Passphrase",
       "plaintextChallenge": "Bestätigung für Änderung im Klartextmodus",
       "saving": "Wird gespeichert…",
@@ -1778,7 +1800,6 @@
       "refreshingNow": "{{count}} werden gerade aktualisiert"
     },
     "card": {
-      "title": "Abdeckung",
       "window": "Deckt {{from}} – {{through}} ab",
       "windowThrough": "Deckt bis {{through}} ab",
       "windowNone": "Noch kein datierter Verlauf",
@@ -2529,6 +2550,14 @@
       "save": "Guthaben speichern"
     },
     "indicator": "Guthaben weicht vom Buch ab",
-    "incompleteUntilSync": "Das Buch hat auch Transaktionen nach dem Coin-Stand dieser Synchronisierung; der Vergleich ist bis zur nächsten Synchronisierung unvollständig."
+    "incompleteUntilSync": "Das Buch hat auch Transaktionen nach dem Coin-Stand dieser Synchronisierung; der Vergleich ist bis zur nächsten Synchronisierung unvollständig.",
+    "notice": {
+      "differsTitle": "Gemeldetes Guthaben weicht vom Buch ab",
+      "waitsTitle": "Ein Saldenabgleich wartet auf die nächste Synchronisierung",
+      "line": "{{origin}}, {{date}}: gemeldet {{reported}}, Buch {{book}}, Abweichung {{difference}}",
+      "show": "Saldenabgleich anzeigen"
+    },
+    "confirmed": "Gemeldetes Guthaben stimmt mit dem Buch überein",
+    "menuAdd": "Guthaben erfassen …"
   }
 }

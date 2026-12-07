@@ -1422,6 +1422,9 @@ fn table(
             if asc { o } else { o.reverse() }
         });
     }
+    // Archived wallets that hold nothing go last, in the chosen order among themselves; one
+    // that still holds bitcoin stays among the others.
+    rows.sort_by_key(|c| c.deprecated && c.balance <= 0.0);
     let sm = win_w(app) >= 640.0;
     let lg = win_w(app) >= 1024.0;
     let pad_x = if sm { tk.card_pad() } else { tk.r(0.75) };

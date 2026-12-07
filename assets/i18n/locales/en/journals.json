@@ -576,7 +576,7 @@
     },
     "panel": {
       "blocksReports": "Blocks reports",
-      "deprecatedWallet": "{{wallet}} is marked deprecated, so “Refresh all” skips it; sync it on its own.",
+      "deprecatedWallet": "{{wallet}} is archived, so “Refresh all” skips it; sync it on its own.",
       "gapReviewLocked": "Custody-gap review is currently part of the developer tools. Connect the missing wallet or ask the assistant to investigate.",
       "linkedBackTitle": "Linked again",
       "linkedBackBody": "Journals are being recalculated.",

@@ -455,16 +455,35 @@ date span, last sync and backend) and its monthly booked balance from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
 months the wallet held nothing in show as zero, and the line stays in bitcoin
 for a range with an unpriced month). When the on-chain inventory and the books
-disagree, a card compares the two. Below it, the Balance checks card lists the
-latest balance each source reported (exchange API, chain, Lightning node, your
-own entry) against the booked balance at that time, with an Add balance
-action and the history ([balance checkpoints](balance-checkpoints.md)); the
-wallets list marks a wallet whose latest reported balance differs, and such
-a wallet is a Needs attention condition until a later read shows it
-matching. A notice appears only when the wallet has
-transactions in the review queue or without a price, counted by the
-wallet-scoped `ui.transactions.dashboard` read the Transactions page uses, and
-links into that page filtered to the wallet. Tabs carry the rest. Transactions is
+disagree, a card compares the two. One Status card sits under the panel: its
+header names the source's mode and state, its first row says how far the
+source reaches with the actions that extend it, and every item that needs
+attention follows as a row of its own: no backend (Add backend replaces Sync
+now), the last sync error, a balance check, and transactions marked for
+review, failed or without a price (counted by the wallet-scoped
+`ui.transactions.dashboard` read the Transactions page uses, linking into
+that page filtered to the wallet). Pending transactions (no confirmation time
+yet) are not review items and block no report: they get one quiet row of
+their own. A balance check shows there only when the
+latest reported balance differs (or waits for the next sync), with its
+reported, booked and difference amounts, or as one quiet row when a stored
+balance (exchange API, holdings check, your own entry) matches; a derived
+chain or node check that matches is not shown there, since it compares the
+book with the data it came from. With nothing to act on (a current source
+and none of these rows) the card is not shown; "No activity after…" and
+Clear statement are in the header's More menu too. An archived wallet (More
+menu → Archive wallet…, one confirmation that is the plaintext acknowledgement
+on a plaintext book and asks for the passphrase on an encrypted one; Restore
+wallet undoes it at once, after the passphrase on an encrypted book; a wallet
+that never synced, and a full rescan of all wallets, still include it) shows
+an Archived row with Restore instead of the no-backend row and the Behind
+state, plus an amber row while it still holds bitcoin; the wallets list puts
+archived wallets that hold nothing last. The Details tab lists every balance check
+with View history and Add balance, and the header's More menu has Add
+balance too ([balance checkpoints](balance-checkpoints.md)); the wallets list
+marks a wallet whose latest reported balance differs, and such a wallet is a
+Needs attention condition until a later read shows it matching. Tabs carry
+the rest. Transactions is
 a table of the wallet's transactions (date, type, description, amount, value,
 status) whose rows open in the docked transaction detail; its footer opens the
 full list on the Transactions page. Coins groups the unspent outputs by size
@@ -1264,26 +1283,39 @@ on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one
 A refusal, such as a payment ledger already booking the store's Lightning,
 stays in the dialog.
 
-### Connection detail: Coverage card
+### Connection detail: Status card
 
-The card sits under the balance panel, above an exchange's sync card, in its own
-module (`crates/kassiber-desktop/src/wallets/sources.rs`).
+The card sits under the balance panel, above an exchange's sync card. Its header
+and first row are the source's coverage (`crates/kassiber-desktop/src/wallets/sources.rs`);
+the rows after it are the page's attention items (`wallets/detail/notices.rs`) and
+its balance check (`wallets/checks.rs`), each as one flat row in its tone with
+its actions on the right (`wallets/detail/ui.rs::status_row`). Only the
+reconciliation's figures keep a card of their own.
 
 ```
- ┌ Coverage ─────────────────────────────────────────────────────────────┐
- │ File snapshot · Bitpanda CSV                         ▲ Behind for 2026 │
- │ Covers 3 Feb 2024 – 30 Jun 2026 · 3 imports, last 2 Jul 2026          │
- │ Updated file found — import it?                                       │
- │ [ Import newer export ]  [ No activity after… ]                       │
- │ In Bitpanda: History → Export → CSV, all assets, full range.          │
- └───────────────────────────────────────────────────────────────────────┘
- ┌ Coverage ─────────────────────────────────────────────────────────────┐
- │ API + CSV · Kraken                                        ● Current    │
- │ API keeps recent activity current; CSV covers history before 2023.    │
- │ Synced 2 h ago (12 new, 340 fetched)                                  │
- │ [ Sync now ]  [ Import older CSV ]  [ No activity after… ]            │
- └───────────────────────────────────────────────────────────────────────┘
+ ┌ Status  File snapshot ─────────────────────────────── ▲ Behind for 2026 ┐
+ │ ▦ Covers 3 Feb 2024 – 30 Jun 2026     [ Import newer export ] [ No act… ]│
+ │   3 imports, last 2 Jul 2026 · Updated file found — import it?          │
+ │   In Bitpanda: History → Export → CSV, all assets, full range.          │
+ ├──────────────────────────────────────────────────────────────────────────┤
+ │ ⚠ Reported balance differs from the book          [ Show balance checks ]│
+ │   Exchange API, Nov 13: reported 0.5 BTC, book 0.4 BTC, difference +0.1 │
+ ├──────────────────────────────────────────────────────────────────────────┤
+ │ ⚠ 1 transaction needs review                              [ Open review ]│
+ └──────────────────────────────────────────────────────────────────────────┘
+ ┌ Status  Live sync ──────────────────────────────────────────── Behind ──┐
+ │ ▦ Covers 31 Aug 2017 – 2 Dec 2026                     [ No activity… ]  │
+ │   Synced 4 d ago                                                         │
+ ├──────────────────────────────────────────────────────────────────────────┤
+ │ ⌁ Offline — wallet sync is off                          [ + Add backend ]│
+ ├──────────────────────────────────────────────────────────────────────────┤
+ │ ✓ Reported balance matches the book        Show balance checks          │
+ │   Entered by you · 13 Nov 2026                                           │
+ └──────────────────────────────────────────────────────────────────────────┘
 ```
+
+Sync now shows on a live source only while the wallet has a backend; without
+one the no-backend row offers Add backend instead.
 
 After an import the card reports "N new rows, M already present, now covers
 through *date*", or "Nothing new — every row in this file is already present"
