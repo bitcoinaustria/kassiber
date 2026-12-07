@@ -53,6 +53,26 @@ impl ProtectedError {
     }
 }
 
+/// The reason the Touch ID sheet gives, in the user's language: set on the UI thread before a
+/// read (`secrets::start_touch_unlock`), read by the worker that shows the sheet.
+static PROMPT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_prompt(text: String) {
+    if let Ok(mut prompt) = PROMPT.lock() {
+        *prompt = text;
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path
+fn prompt() -> String {
+    PROMPT
+        .lock()
+        .ok()
+        .map(|p| p.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "unlock your books".to_string())
+}
+
 pub const TOUCH_ID_DESKTOP_ONLY: &str =
     "Touch ID passphrase unlock is only available in the macOS desktop app.";
 
@@ -111,6 +131,8 @@ pub struct Fake {
     /// The build has the Keychain access group (else protected writes fail with -34018).
     pub entitled: bool,
     pub items: std::sync::Mutex<std::collections::BTreeMap<(String, String), Vec<u8>>>,
+    /// Answers for the next protected writes, in order (tests of a refused write).
+    pub fail_set: std::sync::Mutex<Vec<ProtectedError>>,
 }
 
 impl Fake {
@@ -120,6 +142,7 @@ impl Fake {
             authenticate: Ok(()),
             entitled,
             items: Default::default(),
+            fail_set: Default::default(),
         }
     }
 }
@@ -140,6 +163,12 @@ impl Biometric for Fake {
     ) -> Result<(), ProtectedError> {
         if !self.entitled {
             return Err(ProtectedError::MissingEntitlement);
+        }
+        {
+            let mut fails = self.fail_set.lock().expect("fake fails");
+            if !fails.is_empty() {
+                return Err(fails.remove(0));
+            }
         }
         self.items
             .lock()
@@ -207,7 +236,8 @@ mod macos {
     /// queries with "not found" rather than errSecMissingEntitlement, so a lookup could not tell
     /// "nothing saved" from "cannot see it".
     fn entitled() -> bool {
-        use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+        use core_foundation::array::CFArray;
+        use core_foundation::base::{CFRelease, CFType, CFTypeRef, TCFType};
         use core_foundation::string::{CFString, CFStringRef};
         use std::sync::OnceLock;
 
@@ -238,10 +268,24 @@ mod macos {
             if value.is_null() {
                 return false;
             }
-            unsafe { CFRelease(value) };
-            true
+            // Kassiber's own group, not merely some group: a build provisioned for another one
+            // can reach none of Kassiber's protected items and is not the signed release.
+            let value = unsafe { CFType::wrap_under_create_rule(value) };
+            if value.type_of() != CFArray::<CFType>::type_id() {
+                return false;
+            }
+            let groups: CFArray<CFType> =
+                unsafe { CFArray::wrap_under_get_rule(value.as_CFTypeRef() as _) };
+            groups.iter().any(|group| {
+                group
+                    .downcast::<CFString>()
+                    .is_some_and(|g| g.to_string() == KASSIBER_KEYCHAIN_GROUP)
+            })
         })
     }
+
+    /// The release's `keychain-access-groups` entry (packaging/macos/Kassiber.entitlements).
+    const KASSIBER_KEYCHAIN_GROUP: &str = "6Q4R2C3GJK.at.bitcoinaustria.kassiber";
 
     fn protected_password_options(
         service: &str,
@@ -302,7 +346,7 @@ mod macos {
             use std::sync::mpsc;
 
             let context = context_if_available()?;
-            let reason = NSString::from_str("Unlock Kassiber with Touch ID");
+            let reason = NSString::from_str(&super::prompt());
             let (sender, receiver) = mpsc::channel();
             let reply = RcBlock::new(move |success: Bool, _error: *mut AnyObject| {
                 let _ = sender.send(success.as_bool());
@@ -345,10 +389,53 @@ mod macos {
             if !entitled() {
                 return Err(ProtectedError::MissingEntitlement);
             }
-            security_framework::passwords::generic_password(protected_password_options(
-                service, account,
-            ))
-            .map_err(|e| ProtectedError::from_code(e.code()))
+            use core_foundation::base::{CFRelease, CFType, CFTypeRef, TCFType};
+            use core_foundation::boolean::CFBoolean;
+            use core_foundation::data::CFData;
+            use core_foundation::dictionary::CFDictionary;
+            use core_foundation::string::CFString;
+            use objc2::msg_send;
+            use objc2::rc::Retained;
+            use objc2::runtime::{AnyClass, AnyObject};
+            use objc2_foundation::NSString;
+            use security_framework_sys::item::{kSecReturnData, kSecUseAuthenticationContext};
+            use security_framework_sys::keychain_item::SecItemCopyMatching;
+
+            // The item's own Touch ID prompt, with the reason in the user's language.
+            let class = AnyClass::get(c"LAContext").ok_or(ProtectedError::Unsupported)?;
+            let context: Retained<AnyObject> = unsafe { msg_send![class, new] };
+            let reason = NSString::from_str(&super::prompt());
+            unsafe {
+                let _: () = msg_send![&*context, setLocalizedReason: &*reason];
+            }
+            let context =
+                unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&context) as CFTypeRef) };
+            #[allow(deprecated)] // `query` is the only way to add keys the builder lacks
+            let mut query = protected_password_options(service, account).query;
+            unsafe {
+                query.push((
+                    CFString::wrap_under_get_rule(kSecReturnData),
+                    CFBoolean::true_value().into_CFType(),
+                ));
+                query.push((
+                    CFString::wrap_under_get_rule(kSecUseAuthenticationContext),
+                    context,
+                ));
+            }
+            let params = CFDictionary::from_CFType_pairs(&query);
+            let mut found: CFTypeRef = std::ptr::null();
+            let status = unsafe { SecItemCopyMatching(params.as_concrete_TypeRef(), &mut found) };
+            if status != 0 {
+                if !found.is_null() {
+                    unsafe { CFRelease(found) };
+                }
+                return Err(ProtectedError::from_code(status));
+            }
+            if found.is_null() {
+                return Err(ProtectedError::NotFound);
+            }
+            let data = unsafe { CFData::wrap_under_create_rule(found as _) };
+            Ok(data.bytes().to_vec())
         }
 
         fn protected_delete(&self, service: &str, account: &str) -> Result<(), ProtectedError> {
