@@ -147,10 +147,9 @@ pub struct Ui {
     /// The data root of the book the daemon serves, in its own word: its `status`, or its unlock
     /// challenge while locked. It names the Keychain account; a book reset forgets it.
     daemon_root: Option<String>,
-    /// A status read waits for the daemon to name its book.
-    awaiting_root: bool,
-    /// That request's id: a book reset can drop it unanswered (`poll` asks again).
-    root_request: Option<String>,
+    /// The outstanding root lookup: its id (a book reset can drop it unanswered; `poll` asks
+    /// again) and the ticket its answer is delivered to while this state holds it.
+    root_lookup: Option<(String, crate::app::Ticket)>,
     /// Keychain commands that wait for the daemon to name the book: a passphrase is never
     /// saved, read or removed under a guessed (default) book.
     deferred: Vec<Job>,
@@ -187,8 +186,7 @@ impl Default for Ui {
             forget_all_errors: None,
             seen: None,
             daemon_root: None,
-            awaiting_root: false,
-            root_request: None,
+            root_lookup: None,
             deferred: Vec::new(),
             asked: Default::default(),
             saved: Default::default(),
@@ -571,18 +569,13 @@ fn ask_for_root(app: &mut App) -> bool {
     if book_root(app).is_some() || (app.locked && !app.encrypted) {
         return false;
     }
-    if !app.secrets.awaiting_root {
+    if app.secrets.root_lookup.is_none() {
         let kind = if app.locked {
             "daemon.unlock"
         } else {
             "status"
         };
-        let Some(id) = app.send(kind, Value::Null, TAG_ROOT) else {
-            // Not sent: nothing would answer, so the caller goes on without it.
-            return false;
-        };
-        app.secrets.awaiting_root = true;
-        app.secrets.root_request = Some(id);
+        app.secrets.root_lookup = Some(app.send_ticket_id(kind, Value::Null, TAG_ROOT));
     }
     true
 }
@@ -591,17 +584,15 @@ fn ask_for_root(app: &mut App) -> bool {
 /// dropped is asked again (or, if a switch named the book meanwhile, the waiting
 /// commands run), rather than waiting for an answer that never comes.
 fn recover_orphaned_lookup(app: &mut App) -> bool {
-    let dropped = app.secrets.awaiting_root
-        && app
-            .secrets
-            .root_request
-            .as_ref()
-            .is_none_or(|id| !app.pending.contains_key(id));
+    let dropped = app
+        .secrets
+        .root_lookup
+        .as_ref()
+        .is_some_and(|(id, _)| !app.pending.contains_key(id));
     if !dropped {
         return false;
     }
-    app.secrets.awaiting_root = false;
-    app.secrets.root_request = None;
+    app.secrets.root_lookup = None;
     if !ask_for_root(app) {
         root_answered(app);
     }
@@ -612,8 +603,7 @@ fn recover_orphaned_lookup(app: &mut App) -> bool {
 /// that book. When nobody named one, nothing runs: a passphrase is never saved, read or removed,
 /// and no book's Touch ID state is shown, for a book nobody named.
 fn root_answered(app: &mut App) {
-    app.secrets.awaiting_root = false;
-    app.secrets.root_request = None;
+    app.secrets.root_lookup = None;
     let root = book_root(app);
     for job in std::mem::take(&mut app.secrets.deferred) {
         if root.is_some() {
@@ -686,8 +676,9 @@ fn dropped(app: &mut App, job: Job) {
 /// dropped too; an enrollment waiting for its verification ends.
 pub fn book_reset(app: &mut App) {
     app.secrets.changing_to.clear();
-    // Another book, or the same one locked: the daemon names it again.
+    // Another book, or the same one locked: the daemon names it again, to a new lookup.
     app.secrets.daemon_root = None;
+    app.secrets.root_lookup = None;
     // Its verification (`settings.touch_unlock`) was orphaned with the rest.
     app.secrets.enroll_pending = false;
     for job in std::mem::take(&mut app.secrets.deferred) {
@@ -695,8 +686,10 @@ pub fn book_reset(app: &mut App) {
     }
 }
 
-/// The root lookup's tag (kept through a lock: its answer is the lock's challenge).
-pub const TAG_ROOT: &str = "secrets.root";
+/// The root lookup's tag. Its answer reaches `on_reply` only through the lookup's ticket; one
+/// a lock's challenge swallows has already named the book (`note_daemon_root`), and `poll`
+/// finishes the lookup (`recover_orphaned_lookup`).
+const TAG_ROOT: &str = "secrets.root";
 
 /// Every terminal answer, whoever asked: the daemon's `status` and its unlock challenge
 /// (`auth_required` with scope `unlock_database`) name the data root of the book it serves.
@@ -1454,7 +1447,14 @@ fn auto_prompt(app: &mut App) -> bool {
 /// Every reply; acts on the unlock and on the root lookup's answer, nothing else.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == TAG_ROOT {
-        root_answered(app);
+        if app
+            .secrets
+            .root_lookup
+            .as_ref()
+            .is_some_and(|(_, ticket)| ticket.answers(app))
+        {
+            root_answered(app);
+        }
         return;
     }
     if tag != "app.unlock" {
@@ -2143,7 +2143,8 @@ mod tests {
             error_detail: json!({"code": "auth_required"}),
             elapsed: Duration::ZERO,
         };
-        on_reply(app, TAG_ROOT, &reply);
+        let id = app.secrets.root_lookup.as_ref().expect("asked").0.clone();
+        app.deliver_as(TAG_ROOT, &id, reply);
     }
 
     /// Setup (or a lock-screen save) before the daemon named the book: the passphrase waits,
@@ -2158,7 +2159,7 @@ mod tests {
         }
         assert_eq!(app.secrets.deferred.len(), 1);
         assert_eq!(app.secrets.running, 0);
-        assert!(app.secrets.awaiting_root);
+        assert!(app.secrets.root_lookup.is_some());
         daemon_names(&mut app, "/state/projects/b/data");
         assert!(app.secrets.deferred.is_empty());
         assert_eq!(app.secrets.running, 1);
@@ -2170,10 +2171,12 @@ mod tests {
     fn a_dropped_root_lookup_is_asked_again() {
         let mut app = App::new();
         app.secrets.status_pending = true;
-        app.secrets.awaiting_root = true;
-        app.secrets.root_request = Some("rune-gone".into());
+        app.secrets.root_lookup = Some((
+            "rune-gone".into(),
+            app.send_ticket("status", Value::Null, "test.gone"),
+        ));
         assert!(recover_orphaned_lookup(&mut app));
-        let asked_again = app.secrets.root_request.clone();
+        let asked_again = app.secrets.root_lookup.as_ref().map(|(id, _)| id.clone());
         assert!(asked_again.is_some_and(|id| id != "rune-gone" && app.pending.contains_key(&id)));
         // Still outstanding: nothing to recover.
         assert!(!recover_orphaned_lookup(&mut app));
@@ -2184,13 +2187,12 @@ mod tests {
     /// commands run for that book.
     #[test]
     fn the_unlock_challenge_names_the_book_through_the_reply_path() {
-        use crate::app::tests::{answer, inject, quiet_app};
+        use crate::app::tests::{answer, inject_ticket, quiet_app};
         let mut app = quiet_app();
         app.secrets.daemon_root = Some("/books/old/data".into());
-        app.secrets.awaiting_root = true;
         app.secrets.status_pending = true;
-        let id = inject(&mut app, "status", TAG_ROOT);
-        app.secrets.root_request = Some(id.clone());
+        let (id, ticket) = inject_ticket(&mut app, "status", TAG_ROOT);
+        app.secrets.root_lookup = Some((id.clone(), ticket));
         answer(
             &mut app,
             &id,
@@ -2200,7 +2202,36 @@ mod tests {
         );
         app.pump();
         assert_eq!(book_root(&app).as_deref(), Some("/books/new/data"));
-        assert!(!app.secrets.awaiting_root);
+        // The challenge locked the app and swallowed the answer; the next frame finishes the
+        // lookup for the book it named.
+        recover_orphaned_lookup(&mut app);
+        assert!(app.secrets.root_lookup.is_none());
+        assert_eq!(book_root(&app).as_deref(), Some("/books/new/data"));
+    }
+
+    /// The lookup's answer reaches the secrets state only through its ticket: one released by
+    /// a book reset (a lock, a switch) names nobody's book and starts nothing.
+    #[test]
+    fn a_released_lookup_answers_nobody() {
+        use crate::app::tests::quiet_app;
+        let mut app = quiet_app();
+        app.secrets.status_pending = true;
+        assert!(ask_for_root(&mut app));
+        let id = app.secrets.root_lookup.as_ref().expect("asked").0.clone();
+        book_reset(&mut app);
+        assert!(app.secrets.root_lookup.is_none());
+        app.secrets.deferred.push(Job::Forget {
+            origin: ForgetOrigin::Settings,
+        });
+        let reply = Reply {
+            kind: "status".into(),
+            data: Value::Null,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Duration::ZERO,
+        };
+        app.deliver_as(TAG_ROOT, &id, reply);
+        assert_eq!(app.secrets.deferred.len(), 1, "the old lookup ran nothing");
     }
 
     /// Behind the lock nothing may read the book, so the lookup is a passphrase-less
@@ -2215,7 +2246,7 @@ mod tests {
         assert!(!ask_for_root(&mut app));
         app.encrypted = true;
         assert!(ask_for_root(&mut app));
-        let id = app.secrets.root_request.clone().expect("asked");
+        let id = app.secrets.root_lookup.as_ref().expect("asked").0.clone();
         assert_eq!(
             app.pending.get(&id).map(|p| p.1.as_str()),
             Some("daemon.unlock")
@@ -2224,7 +2255,7 @@ mod tests {
         // Open again: `status`.
         let mut app = quiet_app();
         assert!(ask_for_root(&mut app));
-        let id = app.secrets.root_request.clone().expect("asked");
+        let id = app.secrets.root_lookup.as_ref().expect("asked").0.clone();
         assert_eq!(app.pending.get(&id).map(|p| p.1.as_str()), Some("status"));
     }
 
@@ -2256,7 +2287,6 @@ mod tests {
     fn an_unnamed_book_shows_no_touch_id_state() {
         let mut app = App::new();
         app.secrets.status_pending = true;
-        app.secrets.awaiting_root = true;
         root_answered(&mut app);
         assert!(!app.secrets.status_pending);
         assert_eq!(app.secrets.status, None);
@@ -2350,7 +2380,6 @@ mod tests {
     #[test]
     fn an_unanswered_root_lookup_drops_keychain_writes() {
         let mut app = App::new();
-        app.secrets.awaiting_root = true;
         app.secrets.deferred.push(Job::Forget {
             origin: ForgetOrigin::Settings,
         });
