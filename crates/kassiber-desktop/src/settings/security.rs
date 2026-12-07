@@ -201,8 +201,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let stale = st.is_some_and(|s| s.stale);
     let available = st.is_some_and(|s| s.available);
     let reason = st
-        .and_then(|s| s.reason.as_deref())
-        .map(crate::secrets::reason_text)
+        .and_then(|s| s.reason.as_ref())
+        .map(|r| r.text())
         .unwrap_or_default();
     let pending = app.secrets.status_pending;
     // Touch ID belongs to the open book: what is saved for it, or what stands in the way, the

@@ -22,7 +22,8 @@
 
 use zeroize::Zeroizing;
 
-use super::biometric::{Biometric, ProtectedError, TOUCH_ID_DESKTOP_ONLY};
+use super::biometric::{Biometric, ProtectedError};
+use super::error::TouchError;
 use super::store::{SecretStore, SecretStorePlatform, current_secret_store_platform, zero};
 
 pub const DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE: &str = "Kassiber Desktop Biometric Passphrase";
@@ -41,10 +42,6 @@ pub const DESKTOP_APPLICATION_GATE_MARKER_SERVICE: &str =
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
 pub const OPERATOR_BIOMETRIC_MARKER_SERVICE: &str = "Kassiber Operator Biometric Enrollment";
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-const OPERATOR_DESKTOP_ONLY: &str =
-    "Touch ID operator unlock is only available in the macOS desktop app.";
-
 /// `TouchIdPassphraseStatus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TouchIdPassphraseStatus {
@@ -52,7 +49,7 @@ pub struct TouchIdPassphraseStatus {
     pub available: bool,
     pub configured: bool,
     pub stale: bool,
-    pub reason: Option<String>,
+    pub reason: Option<TouchError>,
     pub stale_generation: Option<String>,
     /// A credential is held for these books, even when `configured` is false because the
     /// passphrase changed elsewhere (`stale`): Forget has something to remove.
@@ -82,12 +79,12 @@ pub struct Keychain<'a> {
 
 impl Keychain<'_> {
     /// Touch ID exists in this build: a Mac, and the signed app's Keychain group.
-    pub fn supported(&self) -> Result<(), String> {
+    pub fn supported(&self) -> Result<(), TouchError> {
         if !self.macos {
-            return Err(TOUCH_ID_DESKTOP_ONLY.to_string());
+            return Err(TouchError::DesktopOnly);
         }
         if !self.bio.entitled() {
-            return Err(ProtectedError::MissingEntitlement.for_user());
+            return Err(TouchError::SignedOnly);
         }
         Ok(())
     }
@@ -130,10 +127,10 @@ impl Keychain<'_> {
         account: &str,
         passphrase: &str,
         cli_owns_legacy: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), TouchError> {
         validate_touch_id_account(account)?;
         if passphrase.is_empty() {
-            return Err("database passphrase must not be empty".to_string());
+            return Err(TouchError::EmptyPassphrase);
         }
         self.supported()?;
         self.bio.available()?;
@@ -157,13 +154,13 @@ impl Keychain<'_> {
             }
             other => other,
         };
-        saved.map_err(|e| e.for_user())?;
+        saved.map_err(TouchError::from)?;
         self.remove_leftovers(account, cli_owns_legacy);
         Ok(())
     }
 
     /// `touch_id_get_passphrase`: None when nothing is saved. Reading shows the Touch ID sheet.
-    pub fn get_passphrase(&self, account: &str) -> Result<Option<Zeroizing<String>>, String> {
+    pub fn get_passphrase(&self, account: &str) -> Result<Option<Zeroizing<String>>, TouchError> {
         validate_touch_id_account(account)?;
         self.supported()?;
         match self
@@ -172,7 +169,7 @@ impl Keychain<'_> {
         {
             Ok(secret) => utf8(secret).map(Some),
             Err(ProtectedError::NotFound) => Ok(None),
-            Err(error) => Err(error.for_user()),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -180,7 +177,11 @@ impl Keychain<'_> {
     /// clears the login-Keychain leftovers it owns. Forgetting promises the passphrase is gone,
     /// so an earlier build's login-Keychain copy that stays (another build owns it) is an error:
     /// the caller tells the user which entry to delete in Keychain Access.
-    pub fn delete_passphrase(&self, account: &str, cli_owns_legacy: bool) -> Result<(), String> {
+    pub fn delete_passphrase(
+        &self,
+        account: &str,
+        cli_owns_legacy: bool,
+    ) -> Result<(), TouchError> {
         validate_touch_id_account(account)?;
         if !self.macos {
             return Ok(());
@@ -191,7 +192,7 @@ impl Keychain<'_> {
                 .protected_delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
             {
                 Ok(()) | Err(ProtectedError::NotFound) => {}
-                Err(error) => return Err(error.for_user()),
+                Err(error) => return Err(error.into()),
             }
         }
         self.remove_leftovers(account, cli_owns_legacy);
@@ -200,17 +201,17 @@ impl Keychain<'_> {
             .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
             .unwrap_or(false)
         {
-            return Err("The credential remained in the native store after deletion.".to_string());
+            return Err(TouchError::CopyRemains);
         }
         Ok(())
     }
 
     /// The protected item exists (attributes only: never a prompt).
-    fn saved(&self, account: &str) -> Result<bool, String> {
+    fn saved(&self, account: &str) -> Result<bool, TouchError> {
         validate_touch_id_account(account)?;
         self.bio
             .protected_exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
-            .map_err(|e| e.for_user())
+            .map_err(TouchError::from)
     }
 
     /// Removes what earlier builds kept in the login Keychain for this account, where this build
@@ -238,27 +239,27 @@ impl Keychain<'_> {
 
     /// `operator_touch_id_store_passphrase`.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-    pub fn operator_store(&self, account: &str, passphrase: &[u8]) -> Result<(), String> {
+    pub fn operator_store(&self, account: &str, passphrase: &[u8]) -> Result<(), TouchError> {
         if !self.macos {
-            return Err(OPERATOR_DESKTOP_ONLY.to_string());
+            return Err(TouchError::OperatorDesktopOnly);
         }
         validate_operator_touch_id_account(account)?;
         if passphrase.is_empty() {
-            return Err("database passphrase must not be empty".to_string());
+            return Err(TouchError::EmptyPassphrase);
         }
         self.bio.available()?;
         self.bio
             .protected_set(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account, passphrase)
-            .map_err(|e| e.for_user())?;
+            .map_err(TouchError::from)?;
         self.remove_operator_marker(account);
         Ok(())
     }
 
     /// `operator_touch_id_get_passphrase`.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-    pub fn operator_get(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    pub fn operator_get(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, TouchError> {
         if !self.macos {
-            return Err(OPERATOR_DESKTOP_ONLY.to_string());
+            return Err(TouchError::OperatorDesktopOnly);
         }
         validate_operator_touch_id_account(account)?;
         self.bio.available()?;
@@ -268,15 +269,15 @@ impl Keychain<'_> {
         {
             Ok(secret) => Ok(Some(Zeroizing::new(secret))),
             Err(ProtectedError::NotFound) => Ok(None),
-            Err(error) => Err(error.for_user()),
+            Err(error) => Err(error.into()),
         }
     }
 
     /// `operator_touch_id_delete_passphrase`.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-    pub fn operator_delete(&self, account: &str) -> Result<(), String> {
+    pub fn operator_delete(&self, account: &str) -> Result<(), TouchError> {
         if !self.macos {
-            return Err(OPERATOR_DESKTOP_ONLY.to_string());
+            return Err(TouchError::OperatorDesktopOnly);
         }
         validate_operator_touch_id_account(account)?;
         match self
@@ -284,7 +285,7 @@ impl Keychain<'_> {
             .protected_delete(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account)
         {
             Ok(()) | Err(ProtectedError::NotFound) => {}
-            Err(error) => return Err(error.for_user()),
+            Err(error) => return Err(error.into()),
         }
         self.remove_operator_marker(account);
         Ok(())
@@ -292,14 +293,14 @@ impl Keychain<'_> {
 
     /// `operator_touch_id_configured`: the item exists (attributes only: never a prompt).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-    pub fn operator_configured(&self, account: &str) -> Result<bool, String> {
+    pub fn operator_configured(&self, account: &str) -> Result<bool, TouchError> {
         validate_operator_touch_id_account(account)?;
         if !self.macos {
-            return Err(OPERATOR_DESKTOP_ONLY.to_string());
+            return Err(TouchError::OperatorDesktopOnly);
         }
         self.bio
             .protected_exists(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account)
-            .map_err(|e| e.for_user())
+            .map_err(TouchError::from)
     }
 
     /// The marker earlier builds kept beside the operator item; best effort, as for the desktop.
@@ -318,7 +319,7 @@ impl Keychain<'_> {
 }
 
 /// A stored passphrase as text; the bytes are cleared either way.
-fn utf8(mut secret: Vec<u8>) -> Result<Zeroizing<String>, String> {
+fn utf8(mut secret: Vec<u8>) -> Result<Zeroizing<String>, TouchError> {
     match std::str::from_utf8(&secret) {
         Ok(text) => {
             let out = Zeroizing::new(text.to_owned());
@@ -327,27 +328,27 @@ fn utf8(mut secret: Vec<u8>) -> Result<Zeroizing<String>, String> {
         }
         Err(_) => {
             zero(&mut secret);
-            Err("stored database passphrase is not UTF-8".to_string())
+            Err(TouchError::NotUtf8)
         }
     }
 }
 
-pub fn validate_touch_id_account(account: &str) -> Result<(), String> {
+pub fn validate_touch_id_account(account: &str) -> Result<(), TouchError> {
     if account.trim().is_empty() {
-        return Err("Touch ID account is missing.".to_string());
+        return Err(TouchError::MissingAccount);
     }
     Ok(())
 }
 
 /// The broker names an operator item by a lowercase SHA-256 digest.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
-pub fn validate_operator_touch_id_account(account: &str) -> Result<(), String> {
+pub fn validate_operator_touch_id_account(account: &str) -> Result<(), TouchError> {
     if account.len() != 64
         || !account
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
-        return Err("Touch ID operator account is invalid.".to_string());
+        return Err(TouchError::OperatorAccount);
     }
     Ok(())
 }
@@ -445,7 +446,7 @@ mod tests {
         };
         let status = kc.status(ACCOUNT);
         assert!(!status.available && !status.configured);
-        assert!(status.reason.unwrap().contains("macOS desktop app"));
+        assert_eq!(status.reason, Some(TouchError::DesktopOnly));
         assert!(kc.operator_configured(&"a".repeat(64)).is_err());
         assert_eq!(kc.delete_passphrase(ACCOUNT, false), Ok(()));
     }
@@ -459,13 +460,10 @@ mod tests {
         let kc = keychain(&s, &bio);
         let status = kc.status(ACCOUNT);
         assert!(!status.available && !status.configured);
-        assert_eq!(
-            status.reason,
-            Some(ProtectedError::MissingEntitlement.for_user())
-        );
+        assert_eq!(status.reason, Some(TouchError::SignedOnly));
         assert_eq!(
             kc.store_passphrase(ACCOUNT, "pass", false),
-            Err(ProtectedError::MissingEntitlement.for_user())
+            Err(TouchError::SignedOnly)
         );
         assert!(
             s.list(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE)
@@ -486,14 +484,18 @@ mod tests {
     #[test]
     fn unavailable_biometrics_report_the_system_reason() {
         let s = store();
-        let bio = Fake::new(Err("Biometry is not enrolled.".into()), true);
+        let bio = Fake::new(
+            Err(TouchError::System("Biometry is not enrolled.".into())),
+            true,
+        );
         let kc = keychain(&s, &bio);
         let status = kc.status(ACCOUNT);
         assert_eq!((status.available, status.configured), (false, false));
-        assert_eq!(status.reason.as_deref(), Some("Biometry is not enrolled."));
+        let not_enrolled = TouchError::System("Biometry is not enrolled.".into());
+        assert_eq!(status.reason, Some(not_enrolled.clone()));
         assert_eq!(
             kc.store_passphrase(ACCOUNT, "pass", false),
-            Err("Biometry is not enrolled.".into())
+            Err(not_enrolled)
         );
     }
 
@@ -522,12 +524,12 @@ mod tests {
     fn a_cancelled_read_is_an_error_not_a_missing_passphrase() {
         let s = store();
         let mut bio = Fake::new(Ok(()), true);
-        bio.authenticate = Err("cancelled".into());
+        bio.authenticate = Err(TouchError::Cancelled);
         let kc = keychain(&s, &bio);
         kc.store_passphrase(ACCOUNT, "p", false).unwrap();
         assert_eq!(
             kc.get_passphrase(ACCOUNT).map(|o| o.is_some()),
-            Err(ProtectedError::Status(-128).for_user())
+            Err(TouchError::Protected(-128))
         );
     }
 
@@ -678,7 +680,7 @@ mod tests {
         let kc = keychain(&s, &unentitled);
         assert_eq!(
             kc.operator_store(account, b"pass"),
-            Err(ProtectedError::MissingEntitlement.for_user())
+            Err(TouchError::SignedOnly)
         );
     }
 
@@ -689,12 +691,16 @@ mod tests {
     fn operator_helper_texts_pass_the_secret_floor() {
         let allowed = include_str!("../../../envelope/src/redaction.rs");
         for text in [
-            ProtectedError::MissingEntitlement.for_user(),
-            ProtectedError::NotFound.for_user(),
-            OPERATOR_DESKTOP_ONLY.to_string(),
-            validate_operator_touch_id_account("x").unwrap_err(),
-            "database passphrase must not be empty".to_string(),
-        ] {
+            TouchError::SignedOnly,
+            TouchError::NotFound,
+            TouchError::OperatorDesktopOnly,
+            TouchError::OperatorAccount,
+            TouchError::EmptyPassphrase,
+            TouchError::Unavailable,
+            TouchError::NotEnrolled,
+        ]
+        .map(|e| e.to_string())
+        {
             assert!(allowed.contains(&format!("\"{text}\"")), "{text}");
         }
     }

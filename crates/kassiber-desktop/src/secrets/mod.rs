@@ -24,10 +24,10 @@
 pub mod biometric;
 pub mod bridge;
 pub mod desktop;
+pub mod error;
 pub mod operator;
 pub mod store;
 pub mod touch;
-pub mod words;
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -38,6 +38,7 @@ use zeroize::Zeroizing;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use biometric::Biometric;
+use error::TouchError;
 use store::SecretStore;
 use touch::{Keychain, TouchIdPassphraseStatus};
 
@@ -324,11 +325,11 @@ struct Done {
 }
 
 enum Outcome {
-    Status(Result<TouchIdPassphraseStatus, String>),
-    Store(StoreOrigin, Result<TouchIdPassphraseStatus, String>),
-    Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, String>),
-    Unlock(Result<desktop::UnlockFetch, String>),
-    Migrate(Result<(), String>),
+    Status(Result<TouchIdPassphraseStatus, TouchError>),
+    Store(StoreOrigin, Result<TouchIdPassphraseStatus, TouchError>),
+    Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, TouchError>),
+    Unlock(Result<desktop::UnlockFetch, TouchError>),
+    Migrate(Result<(), TouchError>),
 }
 
 /// The book waiting to open on the lock screen.
@@ -506,7 +507,7 @@ fn superseded(app: &mut App, o: Outcome) {
         }
         Outcome::Migrate(r) => {
             if let Err(e) = r {
-                log_warning(app, e);
+                log_warning(app, e.to_string());
             }
         }
     }
@@ -525,14 +526,14 @@ fn apply(app: &mut App, o: Outcome) {
         Outcome::Migrate(r) => {
             if let Err(e) = r {
                 // As the Tauri shell: reported, never fatal (the books are already open).
-                log_warning(app, e);
+                log_warning(app, e.to_string());
             }
         }
     }
 }
 
 /// A status read that failed (`refreshTouchIdStatus`'s catch).
-fn failed_status(reason: String) -> TouchIdPassphraseStatus {
+fn failed_status(reason: TouchError) -> TouchIdPassphraseStatus {
     TouchIdPassphraseStatus {
         platform: store::SecretStorePlatform::Macos,
         available: false,
@@ -965,17 +966,13 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
     );
 }
 
-fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus, String>) {
+fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus, TouchError>) {
     match origin {
         StoreOrigin::Enroll => {
             let status = match r {
                 Ok(s) => s,
                 Err(e) => {
-                    let e = if e.is_empty() {
-                        t("settings:touchIdEnroll.errorGeneric")
-                    } else {
-                        shown(app, e)
-                    };
+                    let e = shown(app, e);
                     return enroll_failed(app, e);
                 }
             };
@@ -1020,11 +1017,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                     set_status(app, s);
                     Some(not_set_up(reason))
                 }
-                Err(e) => Some(if e.is_empty() {
-                    t("settings:touchId.disabledBody")
-                } else {
-                    shown(app, e)
-                }),
+                Err(e) => Some(shown(app, e)),
             };
             if let Some(f) = failure {
                 // The old passphrase no longer opens the books; the book stays `saved`, so the
@@ -1046,7 +1039,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                     let why = match reason {
                         Some(reason) => tr(
                             "chrome:lock.touchIdNotSavedReason",
-                            &[("reason", &reason_text(&reason))],
+                            &[("reason", &reason.text())],
                         ),
                         None => t("chrome:lock.touchIdNotSavedKeychain"),
                     };
@@ -1057,11 +1050,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                 saved_for_this_book(app);
             }
             Err(e) => {
-                let e = if e.is_empty() {
-                    t("chrome:lock.touchIdNotAcceptedKeychain")
-                } else {
-                    shown(app, e)
-                };
+                let e = shown(app, e);
                 record_touch_off(app, e);
                 refresh_status(app);
             }
@@ -1069,26 +1058,21 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
     }
 }
 
-/// A Touch ID failure as the screen shows it: in the user's language when this app wrote it
-/// (`words`), its English detail kept in the log; macOS's own localized text as it is.
-fn shown(app: &mut App, e: String) -> String {
-    match words::translated(&e) {
-        Some(text) => {
-            log_warning(app, e);
-            text
-        }
-        None => e,
+/// A Touch ID failure as the screen shows it, in the user's language; the English detail of
+/// one this app wrote goes to the log (macOS's own localized text is shown as it is).
+fn shown(app: &mut App, e: TouchError) -> String {
+    if e.app_written() {
+        log_warning(app, e.to_string());
     }
+    e.text()
 }
 
-/// Every status the app keeps goes through here. The reason stays as written and is translated
-/// where it is shown (`reason_text`), so a language change applies at once; the English detail
-/// of a failure this app wrote goes to the log. A held credential marks the book `saved`, so
+/// Every status the app keeps goes through here. The reason stays typed and is worded where it
+/// is shown (`TouchError::text`), so a language change applies at once; the English detail of
+/// a failure this app wrote goes to the log. A held credential marks the book `saved`, so
 /// its loss later (a fingerprint change) is offered as a repair, across launches.
 fn set_status(app: &mut App, s: TouchIdPassphraseStatus) {
-    if let Some(reason) = &s.reason
-        && words::translated(reason).is_some()
-    {
+    if let Some(reason) = s.reason.as_ref().filter(|r| r.app_written()) {
         log_warning(app, format!("touch-id status: {reason}"));
     }
     if s.held
@@ -1099,27 +1083,22 @@ fn set_status(app: &mut App, s: TouchIdPassphraseStatus) {
     app.secrets.status = Some(s);
 }
 
-/// A status reason as the screen shows it, in the current language.
-pub fn reason_text(reason: &str) -> String {
-    words::translated(reason).unwrap_or_else(|| reason.to_owned())
-}
-
 /// "Delete the … entry in Keychain Access", for the entry that remains.
 fn keychain_access_hint(entry: &str) -> String {
     tr("settings:touchId.keychainAccessHint", &[("entry", entry)])
 }
 
-fn not_set_up(reason: Option<String>) -> String {
+fn not_set_up(reason: Option<TouchError>) -> String {
     match reason {
         Some(reason) => tr(
             "settings:touchIdEnroll.errorNotSetUpReason",
-            &[("reason", &reason_text(&reason))],
+            &[("reason", &reason.text())],
         ),
         None => t("settings:touchIdEnroll.errorNotSetUp"),
     }
 }
 
-fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseStatus, String>) {
+fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseStatus, TouchError>) {
     match origin {
         ForgetOrigin::Settings => match r {
             Ok(s) => {
@@ -1128,11 +1107,7 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
                 forgotten_for_this_book(app);
             }
             Err(e) => {
-                let e = if e.is_empty() {
-                    t("settings:touchId.removeFailedBody")
-                } else {
-                    shown(app, e)
-                };
+                let e = shown(app, e);
                 record_credential_remains(
                     app,
                     vec![
@@ -1287,7 +1262,7 @@ pub fn lock_note(app: &App) -> Option<String> {
         Some(match &s.reason {
             Some(r) => tr(
                 "chrome:lock.touchIdUnavailableReason",
-                &[("reason", &reason_text(r))],
+                &[("reason", &r.text())],
             ),
             None => t("chrome:lock.touchIdUnavailable"),
         })
@@ -1295,7 +1270,7 @@ pub fn lock_note(app: &App) -> Option<String> {
         s.reason.as_ref().map(|r| {
             tr(
                 "chrome:lock.touchIdNotSetUpReason",
-                &[("reason", &reason_text(r))],
+                &[("reason", &r.text())],
             )
         })
     } else {
@@ -1360,24 +1335,23 @@ pub fn start_touch_unlock(app: &mut App) {
     spawn(app, Job::Unlock);
 }
 
-fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, String>) {
+fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, TouchError>) {
     if !app.locked || !app.lock.touch_submitting {
         // Unlocked another way meanwhile: the passphrase is dropped (and cleared).
         return;
     }
     match r {
         Err(e) => {
-            // The native side refused (the sheet was cancelled, the Keychain said no): its text
-            // is a raw Security framework message, so the user's language says it instead and
-            // the log keeps the detail.
+            // The native side refused (the sheet was cancelled, the Keychain said no): the lock
+            // screen says so in the user's language, and the log keeps the detail.
             app.lock.touch_submitting = false;
             app.lock.passphrase.focused = true;
             // Cancelling the sheet only returns to the field; a failure says so.
-            if words::is_cancel(&e) {
+            if e.is_cancel() {
                 return;
             }
             // The Keychain holds the item but will not hand it back: offer to save it again.
-            if words::is_protected_failure(&e) {
+            if e.is_protected_failure() {
                 app.secrets.unusable = book_key(app);
             }
             log_warning(app, format!("touch-id unlock rejected: {e}"));
@@ -1543,7 +1517,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// A scripted Touch ID: `available` (else the system's reason), `entitled` (the signed app),
 /// and whether a passphrase is already saved for the scene's data root.
-fn fake(app: &mut App, available: Result<(), String>, entitled: bool, saved: bool) {
+fn fake(app: &mut App, available: Result<(), TouchError>, entitled: bool, saved: bool) {
     let mem = store::MemoryStore::new(store::SecretStoreAvailability::Available {
         identity_strength: store::IdentityStrength::UnknownOrUnsigned,
     });
@@ -1650,12 +1624,22 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Saved for these books, but the sensor is unavailable now: the reason, and Forget.
     ("secrets-settings-saved-unavailable", |a| {
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
+        fake(
+            a,
+            Err(TouchError::System(NOT_ENROLLED_REASON.into())),
+            true,
+            true,
+        );
         settings_scene(a);
     }),
     // Touch ID cannot be evaluated (no fingers enrolled): the system's reason.
     ("secrets-settings-failed", |a| {
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
+        fake(
+            a,
+            Err(TouchError::System(NOT_ENROLLED_REASON.into())),
+            true,
+            false,
+        );
         settings_scene(a);
     }),
     // The enrollment page after the Keychain refused the passphrase.
@@ -1680,7 +1664,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("secrets-settings-failed-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
+        fake(
+            a,
+            Err(TouchError::System(NOT_ENROLLED_REASON.into())),
+            true,
+            false,
+        );
         settings_scene(a);
     }),
     // Lock screen, not a Mac: the passphrase alone.
@@ -1700,7 +1689,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Lock screen, a book saved for Touch ID while the sensor is unavailable: the note says why.
     ("secrets-lock-failed", |a| {
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
+        fake(
+            a,
+            Err(TouchError::System(NOT_ENROLLED_REASON.into())),
+            true,
+            true,
+        );
         lock_scene(a);
     }),
     // Lock screen, the saved passphrase stopped working: offered again, already on.
@@ -1745,7 +1739,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("secrets-lock-failed-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
+        fake(
+            a,
+            Err(TouchError::System(NOT_ENROLLED_REASON.into())),
+            true,
+            true,
+        );
         lock_scene(a);
     }),
     // The notification center with both Touch ID conditions raised.
@@ -1784,7 +1783,7 @@ mod tests {
         let mut stale = status(true, false);
         stale.stale = true;
         let mut sensor_off = status(false, false);
-        sensor_off.reason = Some("Biometry is not enrolled.".into());
+        sensor_off.reason = Some(TouchError::System("Biometry is not enrolled.".into()));
         // Saved: the Touch ID button, whatever was answered before.
         assert_eq!(offer(Some(&saved), true, true, false), Offer::Use);
         // Never saved, never asked: offered once, off.
@@ -1817,7 +1816,7 @@ mod tests {
         assert_eq!(offer(None, false, false, false), Offer::Nothing);
         // A Keychain error reading the enrollment is a note, not an offer.
         let mut unreadable = status(true, false);
-        unreadable.reason = Some("x".into());
+        unreadable.reason = Some(TouchError::System("x".into()));
         assert_eq!(
             offer(Some(&unreadable), false, false, false),
             Offer::Nothing
@@ -1895,7 +1894,7 @@ mod tests {
         app.encrypted = true;
         waiting_book(&mut app, "/books/b/data");
         let mut off = status(false, true);
-        off.reason = Some("Biometry is not enrolled.".into());
+        off.reason = Some(TouchError::System("Biometry is not enrolled.".into()));
         app.secrets.status = Some(off);
         app.lock.passphrase = rune::TextEdit::new("passphrase");
         before_passphrase_unlock(&mut app);
@@ -1956,10 +1955,7 @@ mod tests {
         waiting_book(&mut app, "/books/b/data");
         app.secrets.status = Some(status(true, true));
         app.lock.touch_submitting = true;
-        fetched(
-            &mut app,
-            Err("macOS protected Keychain rejected the operation (-25293).".into()),
-        );
+        fetched(&mut app, Err(TouchError::Protected(-25_293)));
         assert!(app.secrets.unusable.is_some());
         let key = book_key(&app);
         let unusable = key.is_some() && app.secrets.unusable == key;
@@ -1972,10 +1968,7 @@ mod tests {
         // A cancelled sheet is not a refusal (a new attempt starts with no error shown).
         app.lock.error = None;
         app.lock.touch_submitting = true;
-        fetched(
-            &mut app,
-            Err("macOS protected Keychain rejected the operation (-128).".into()),
-        );
+        fetched(&mut app, Err(TouchError::Protected(-128)));
         assert!(app.secrets.unusable.is_none());
         assert!(app.lock.error.is_none());
     }
@@ -2040,15 +2033,13 @@ mod tests {
     #[test]
     fn a_reason_is_shown_in_the_current_language() {
         use crate::i18n::{Lang, set_lang};
-        let written = "macOS protected Keychain rejected the operation (-25291).";
+        let written = TouchError::Protected(-25_291);
         set_lang(Lang::De);
-        let de = reason_text(written);
+        let de = written.text();
         set_lang(Lang::En);
-        assert_ne!(de, reason_text(written));
-        assert_eq!(
-            reason_text("Biometry is not enrolled."),
-            "Biometry is not enrolled."
-        );
+        assert_ne!(de, written.text());
+        let system = TouchError::System("Biometry is not enrolled.".into());
+        assert_eq!(system.text(), "Biometry is not enrolled.");
     }
 
     /// What a worker hands back for `root`.
@@ -2327,16 +2318,16 @@ mod tests {
     fn app_written_failures_are_shown_translated_and_logged() {
         let mut app = App::new();
         assert_eq!(
-            shown(
-                &mut app,
-                biometric::ProtectedError::MissingEntitlement.for_user()
-            ),
+            shown(&mut app, TouchError::SignedOnly),
             t("settings:touchIdErrors.missingEntitlement")
         );
         // macOS's own (localized) text is shown as it is, and nothing is logged for it.
         let before = app.reports.diag.logs.store.records.len();
         assert_eq!(
-            shown(&mut app, "Biometry is not enrolled.".into()),
+            shown(
+                &mut app,
+                TouchError::System("Biometry is not enrolled.".into())
+            ),
             "Biometry is not enrolled."
         );
         assert_eq!(app.reports.diag.logs.store.records.len(), before);

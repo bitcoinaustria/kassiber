@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use super::error::TouchError;
 use super::touch::{Keychain, TouchIdPassphraseStatus};
 
 const DEFAULT_STATE_DIR: &str = ".kassiber";
@@ -115,11 +116,16 @@ pub fn managed_unlock_state(data_root: &str) -> Result<(bool, Option<String>), S
     Ok((cli_owns_legacy, stale_generation))
 }
 
+/// A managed-settings failure, with its English detail.
+fn settings<T>(r: Result<T, String>) -> Result<T, TouchError> {
+    r.map_err(TouchError::Settings)
+}
+
 pub fn status_with_managed_guard(
     kc: &Keychain,
     scope: &TouchIdScope,
-) -> Result<TouchIdPassphraseStatus, String> {
-    let (_, stale_generation) = managed_unlock_state(&scope.data_root)?;
+) -> Result<TouchIdPassphraseStatus, TouchError> {
+    let (_, stale_generation) = settings(managed_unlock_state(&scope.data_root))?;
     let mut status = kc.status(&scope.account);
     if !status.configured
         && !status.stale
@@ -142,11 +148,11 @@ pub fn status_with_managed_guard(
 static LIFECYCLE: OnceLock<Mutex<()>> = OnceLock::new();
 
 /// Serializes enrollment and removal (`touch_id_credential_lifecycle_lock`).
-fn lifecycle_lock() -> Result<MutexGuard<'static, ()>, String> {
+fn lifecycle_lock() -> Result<MutexGuard<'static, ()>, TouchError> {
     LIFECYCLE
         .get_or_init(|| Mutex::new(()))
         .lock()
-        .map_err(|_| "Touch ID credential lifecycle lock is poisoned.".to_string())
+        .map_err(|_| TouchError::Lifecycle)
 }
 
 #[cfg(target_os = "macos")]
@@ -348,7 +354,7 @@ fn migrated_legacy_touch_id_account(selected: &Path) -> Option<String> {
 pub fn status_command(
     kc: &Keychain,
     scope: &TouchIdScope,
-) -> Result<TouchIdPassphraseStatus, String> {
+) -> Result<TouchIdPassphraseStatus, TouchError> {
     status_with_managed_guard(kc, scope)
 }
 
@@ -359,15 +365,15 @@ pub fn store_command(
     scope: &TouchIdScope,
     passphrase: &str,
     stale_generation: Option<&str>,
-) -> Result<TouchIdPassphraseStatus, String> {
+) -> Result<TouchIdPassphraseStatus, TouchError> {
     let expected = stale_generation.filter(|v| !v.trim().is_empty());
     let _lifecycle = lifecycle_lock()?;
-    let (cli_owns_legacy, current) = managed_unlock_state(&scope.data_root)?;
+    let (cli_owns_legacy, current) = settings(managed_unlock_state(&scope.data_root))?;
     if current.as_deref() != expected {
-        return Err("Touch ID enrollment state changed; refresh status and verify the current passphrase again.".to_string());
+        return Err(TouchError::StateChanged);
     }
     kc.store_passphrase(&scope.account, passphrase, cli_owns_legacy)?;
-    clear_stale_guard_if_matches(&scope.data_root, expected)?;
+    settings(clear_stale_guard_if_matches(&scope.data_root, expected))?;
     status_with_managed_guard(kc, scope)
 }
 
@@ -375,14 +381,14 @@ pub fn store_command(
 pub fn forget_command(
     kc: &Keychain,
     scope: &TouchIdScope,
-) -> Result<TouchIdPassphraseStatus, String> {
+) -> Result<TouchIdPassphraseStatus, TouchError> {
     let _lifecycle = lifecycle_lock()?;
-    let (cli_owns_legacy, _) = managed_unlock_state(&scope.data_root)?;
+    let (cli_owns_legacy, _) = settings(managed_unlock_state(&scope.data_root))?;
     kc.delete_passphrase(&scope.account, cli_owns_legacy)?;
     if let Some(legacy) = scope.legacy_account.as_deref() {
         kc.delete_passphrase(legacy, cli_owns_legacy)?;
     }
-    clear_stale_guard(&scope.data_root)?;
+    settings(clear_stale_guard(&scope.data_root))?;
     status_with_managed_guard(kc, scope)
 }
 
@@ -405,8 +411,8 @@ pub enum UnlockFetch {
     },
 }
 
-pub fn unlock_fetch(kc: &Keychain, scope: &TouchIdScope) -> Result<UnlockFetch, String> {
-    let (cli_owns_legacy, stale_generation) = managed_unlock_state(&scope.data_root)?;
+pub fn unlock_fetch(kc: &Keychain, scope: &TouchIdScope) -> Result<UnlockFetch, TouchError> {
+    let (cli_owns_legacy, stale_generation) = settings(managed_unlock_state(&scope.data_root))?;
     if stale_generation.is_some() {
         return Ok(UnlockFetch::Refused {
             code: "touch_id_passphrase_not_found",
@@ -450,11 +456,11 @@ pub fn unlock_follow_migration(
     legacy_account: &str,
     cli_owns_legacy: bool,
     passphrase: &str,
-) -> Result<(), String> {
+) -> Result<(), TouchError> {
     kc.store_passphrase(account, passphrase, cli_owns_legacy)
-        .map_err(|e| format!("Touch ID credential could not follow the migrated books: {e}"))?;
+        .map_err(|e| TouchError::FollowMigration(Box::new(e)))?;
     kc.delete_passphrase(legacy_account, cli_owns_legacy)
-        .map_err(|e| format!("migrated Touch ID credential cleanup failed: {e}"))
+        .map_err(|e| TouchError::MigrationCleanup(Box::new(e)))
 }
 
 /// The unlock request the passphrase goes out with: `ui.projects.select` for a book that asked
@@ -574,9 +580,7 @@ mod tests {
         let before = status_command(&kc, &scope).unwrap();
         assert!(before.stale && before.stale_generation.as_deref() == Some("g2"));
         assert!(
-            store_command(&kc, &scope, "pass", Some("g1"))
-                .unwrap_err()
-                .contains("enrollment state changed")
+            store_command(&kc, &scope, "pass", Some("g1")).unwrap_err() == TouchError::StateChanged
         );
         let after = store_command(&kc, &scope, "pass", Some("g2")).unwrap();
         assert!(after.configured && !after.stale);

@@ -13,6 +13,8 @@
 //! provisioning profile has; any other build gets `errSecMissingEntitlement` (-34018) and offers
 //! no Touch ID (`touch`).
 
+use super::error::TouchError;
+
 /// Why a data-protection Keychain operation failed (`security_framework::base::Error` codes the
 /// Tauri shell tells apart).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,20 +41,6 @@ impl ProtectedError {
             ERR_SEC_MISSING_ENTITLEMENT => ProtectedError::MissingEntitlement,
             ERR_SEC_ITEM_NOT_FOUND => ProtectedError::NotFound,
             code => ProtectedError::Status(code),
-        }
-    }
-
-    /// `security_framework_error_for_user`.
-    pub fn for_user(&self) -> String {
-        match self {
-            ProtectedError::MissingEntitlement => TOUCH_ID_SIGNED_ONLY.to_string(),
-            ProtectedError::NotFound => {
-                "No saved desktop biometric passphrase was found.".to_string()
-            }
-            ProtectedError::Status(code) => {
-                format!("macOS protected Keychain rejected the operation ({code}).")
-            }
-            ProtectedError::Unsupported => TOUCH_ID_DESKTOP_ONLY.to_string(),
         }
     }
 }
@@ -96,9 +84,9 @@ pub trait Biometric: Send + Sync {
     fn entitled(&self) -> bool;
     /// Touch ID can be evaluated now (`touch_id_biometrics_available`); the error is the system's
     /// localized reason.
-    fn available(&self) -> Result<(), String>;
+    fn available(&self) -> Result<(), TouchError>;
     /// Shows the Touch ID sheet and waits for it (`authenticate_touch_id_for_passphrase`).
-    fn authenticate(&self) -> Result<(), String>;
+    fn authenticate(&self) -> Result<(), TouchError>;
     /// Writes a biometry-current-set item (`store_biometry_current_set_passphrase`).
     fn protected_set(
         &self,
@@ -121,11 +109,11 @@ impl Biometric for Unsupported {
     fn entitled(&self) -> bool {
         false
     }
-    fn available(&self) -> Result<(), String> {
-        Err(TOUCH_ID_DESKTOP_ONLY.to_string())
+    fn available(&self) -> Result<(), TouchError> {
+        Err(TouchError::DesktopOnly)
     }
-    fn authenticate(&self) -> Result<(), String> {
-        Err(TOUCH_ID_DESKTOP_ONLY.to_string())
+    fn authenticate(&self) -> Result<(), TouchError> {
+        Err(TouchError::DesktopOnly)
     }
     fn protected_set(&self, _: &str, _: &str, _: &[u8]) -> Result<(), ProtectedError> {
         Err(ProtectedError::Unsupported)
@@ -144,9 +132,9 @@ impl Biometric for Unsupported {
 /// A scripted Touch ID for tests and scenes: no sheet, no Keychain.
 pub struct Fake {
     /// `available()`'s answer.
-    pub available: Result<(), String>,
+    pub available: Result<(), TouchError>,
     /// `authenticate()`'s answer.
-    pub authenticate: Result<(), String>,
+    pub authenticate: Result<(), TouchError>,
     /// The build has the Keychain access group (else protected writes fail with -34018).
     pub entitled: bool,
     pub items: std::sync::Mutex<std::collections::BTreeMap<(String, String), Vec<u8>>>,
@@ -155,7 +143,7 @@ pub struct Fake {
 }
 
 impl Fake {
-    pub fn new(available: Result<(), String>, entitled: bool) -> Fake {
+    pub fn new(available: Result<(), TouchError>, entitled: bool) -> Fake {
         Fake {
             available,
             authenticate: Ok(()),
@@ -170,10 +158,10 @@ impl Biometric for Fake {
     fn entitled(&self) -> bool {
         self.entitled
     }
-    fn available(&self) -> Result<(), String> {
+    fn available(&self) -> Result<(), TouchError> {
         self.available.clone()
     }
-    fn authenticate(&self) -> Result<(), String> {
+    fn authenticate(&self) -> Result<(), TouchError> {
         self.available.clone()?;
         self.authenticate.clone()
     }
@@ -245,7 +233,7 @@ pub fn entitled() -> bool {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{Biometric, ProtectedError};
+    use super::{Biometric, ProtectedError, TouchError};
 
     // `LAContext` lives in LocalAuthentication.framework (the Tauri shell links it from build.rs).
     #[link(name = "LocalAuthentication", kind = "framework")]
@@ -325,13 +313,13 @@ mod macos {
         options
     }
 
-    fn context_if_available() -> Result<objc2::rc::Retained<objc2::runtime::AnyObject>, String> {
+    fn context_if_available() -> Result<objc2::rc::Retained<objc2::runtime::AnyObject>, TouchError>
+    {
         use objc2::msg_send;
         use objc2::rc::Retained;
         use objc2::runtime::{AnyClass, AnyObject, Bool};
 
-        let class = AnyClass::get(c"LAContext")
-            .ok_or_else(|| "LocalAuthentication is unavailable on this Mac".to_string())?;
+        let class = AnyClass::get(c"LAContext").ok_or(TouchError::Unavailable)?;
         let context: Retained<AnyObject> = unsafe { msg_send![class, new] };
         let mut can_evaluate_error: *mut AnyObject = std::ptr::null_mut();
         let can_evaluate: Bool = unsafe {
@@ -340,11 +328,8 @@ mod macos {
         if can_evaluate.as_bool() {
             Ok(context)
         } else {
-            Err(
-                ns_error_localized_description(can_evaluate_error).unwrap_or_else(|| {
-                    "Touch ID is not available or not enrolled for this Mac user.".to_string()
-                }),
-            )
+            Err(ns_error_localized_description(can_evaluate_error)
+                .map_or(TouchError::NotEnrolled, TouchError::System))
         }
     }
 
@@ -366,11 +351,11 @@ mod macos {
             entitled()
         }
 
-        fn available(&self) -> Result<(), String> {
+        fn available(&self) -> Result<(), TouchError> {
             context_if_available().map(|_| ())
         }
 
-        fn authenticate(&self) -> Result<(), String> {
+        fn authenticate(&self) -> Result<(), TouchError> {
             use block2::RcBlock;
             use objc2::msg_send;
             use objc2::runtime::{AnyObject, Bool};
@@ -394,9 +379,9 @@ mod macos {
             }
             match receiver.recv() {
                 Ok((true, _)) => Ok(()),
-                Ok((false, -2 | -3 | -4 | -9)) => Err(super::TOUCH_ID_CANCELLED.to_string()),
-                Ok((false, _)) => Err(super::TOUCH_ID_FAILED.to_string()),
-                Err(_) => Err("Touch ID authentication did not return a result.".to_string()),
+                Ok((false, -2 | -3 | -4 | -9)) => Err(TouchError::Cancelled),
+                Ok((false, _)) => Err(TouchError::Failed),
+                Err(_) => Err(TouchError::NoResult),
             }
         }
 

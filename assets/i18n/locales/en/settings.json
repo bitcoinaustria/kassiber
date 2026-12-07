@@ -188,7 +188,6 @@
     "errorUnlock": "That passphrase did not unlock these books.",
     "errorNotSetUpReason": "Touch ID unlock is not set up: {{reason}}",
     "errorNotSetUp": "The macOS Keychain did not confirm the saved passphrase.",
-    "errorGeneric": "Could not set up Touch ID unlock.",
     "notifyTitle": "Touch ID unlock enabled",
     "notifyBody": "Your passphrase is saved in the macOS Keychain for Touch ID."
   },
@@ -202,15 +201,13 @@
     "noResult": "Touch ID did not answer. Try again.",
     "unavailable": "Touch ID is not available on this Mac.",
     "notEnrolled": "No fingerprint is set up for Touch ID on this Mac. Add one in System Settings.",
-    "keychainDenied": "The macOS Keychain refused access. Another Kassiber build may own the entry.",
     "keychainFailed": "The macOS Keychain reported an error. The details are in Logs.",
     "stateChanged": "The passphrase changed meanwhile. Enter the current passphrase and try again.",
     "settingsUnreadable": "Kassiber could not read the unlock settings of these books. The details are in Logs.",
     "legacyRemains": "The passphrase an older version saved could not be moved. The details are in Logs."
   },
   "touchId": {
-    "removeFailedBody": "macOS Keychain did not remove the saved passphrase.",
-    "disabledBody": "The passphrase changed, but the macOS Keychain did not accept the new one for Touch ID. Set up Touch ID again.",
+    "removeFailedBody": "An older Kassiber build's copy of the passphrase is still in the login Keychain, and this build may not remove it.",
     "forgetAllTitle": "Saved unlock methods removed",
     "forgetAllBody": "Touch ID and the CLI's saved unlock were removed for these books.",
     "notSaved": "Touch ID was not saved: the books changed or locked before it finished. Set it up in Settings → Lock & encryption.",

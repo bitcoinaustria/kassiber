@@ -547,7 +547,6 @@
   "lock": {
     "touchIdNotSavedReason": "Touch ID unlock is not set up: {{reason}}",
     "touchIdNotSavedKeychain": "The macOS Keychain did not return the saved passphrase.",
-    "touchIdNotAcceptedKeychain": "The macOS Keychain did not accept the passphrase.",
     "importRootOpening": "Kassiber is still opening the selected local books folder.",
     "passphraseRequiredError": "Enter your passphrase.",
     "touchIdNotFound": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",

@@ -547,7 +547,6 @@
   "lock": {
     "touchIdNotSavedReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
     "touchIdNotSavedKeychain": "Der macOS-Schlüsselbund hat die gespeicherte Passphrase nicht geliefert.",
-    "touchIdNotAcceptedKeychain": "Der macOS-Schlüsselbund hat die Passphrase nicht angenommen.",
     "importRootOpening": "Kassiber öffnet noch den ausgewählten Ordner mit lokalen Büchern.",
     "passphraseRequiredError": "Gib deine Passphrase ein.",
     "touchIdNotFound": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
