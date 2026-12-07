@@ -230,6 +230,70 @@ fn stored_ids(
     Ok((!kept.is_empty()).then_some(("coinbase_repair_kept", Py::List(kept))))
 }
 
+/// Eligible wallets in `profile` holding this Coinbase movement under its
+/// legacy chain-hash `external_id`, matched strictly by Coinbase's
+/// account-scoped movement id (`raw_json.id`) rather than the chain hash
+/// alone. Returns `(wallet_id, stored_external_id)` pairs ordered by wallet.
+pub(super) fn legacy_holders(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    record: &Record,
+) -> Result<Vec<(String, String)>, AppError> {
+    let raw = kassiber_pytext::loads(&string(&record.fields, "raw_json")).unwrap_or(Py::Null);
+    let Py::Str(id) = at(&raw, "id") else {
+        return Ok(vec![]);
+    };
+    if !MOVEMENTS.contains(&kind(&raw).as_str().unwrap_or("")) {
+        return Ok(vec![]);
+    }
+    let current = string(&record.fields, "external_id");
+    let (direction, asset) = (
+        string(&record.fields, "direction"),
+        string(&record.fields, "asset"),
+    );
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT t.wallet_id, t.external_id FROM transactions t \
+             JOIN wallets w ON w.id=t.wallet_id \
+             WHERE t.profile_id=?1 AND t.direction=?2 AND t.asset=?3 \
+               AND COALESCE(t.excluded,0)=0 \
+               AND t.external_id IS NOT NULL AND t.external_id!=?4 AND json_valid(t.raw_json) \
+               AND json_extract(t.raw_json,'$.id')=?5 \
+               AND json_type(t.raw_json,'$.network')='object' \
+               AND lower(trim(t.external_id))=lower(trim(json_extract(t.raw_json,'$.network.hash'))) \
+               AND (t.wallet_id=?6 OR lower(trim(w.kind))='coinbase' OR t.counterparty='Coinbase') \
+             ORDER BY t.wallet_id, t.external_id",
+        )
+        .map_err(database_error)?;
+    let rows: Vec<(String, String)> = stmt
+        .query_map(
+            params![profile, direction, asset, current, lossy(id), wallet],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .and_then(|rows| rows.collect())
+        .map_err(database_error)?;
+    let mut eligible = Vec::new();
+    for (holder_id, ext_id) in rows {
+        if holder_id == wallet {
+            eligible.push((holder_id, ext_id));
+            continue;
+        }
+        let candidate = crate::resolve(conn, profile, &holder_id)?;
+        if super::super::exchange::require_platform(
+            conn,
+            &candidate,
+            EXCHANGE.provider,
+            EXCHANGE.kind,
+        )
+        .is_ok()
+        {
+            eligible.push((holder_id, ext_id));
+        }
+    }
+    Ok(eligible)
+}
+
 /// Whether a stored Coinbase deposit or withdrawal (`existing`, its raw
 /// row) that an earlier build stored before Coinbase completed it (its
 /// status other than `completed`, or none) is the movement the sync now

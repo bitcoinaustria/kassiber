@@ -1010,9 +1010,11 @@ the same exchange wallet match only where both carry the same transaction ID
 scheme.
 An exchange import or API sync (Kraken, Coinbase, Bitpanda, Bitvavo, Bitstamp,
 Bitfinex, Bitcoin.de) also matches the rows other wallets of the book hold for
-the same account, so one account is never booked twice. Binance takes no part:
-its history CSV, supplemental CSV and API fallbacks build most IDs from row
-content, so its rows deduplicate only within one wallet.
+the same account wherever both carry the exchange's own provider ID, so those
+rows are not booked twice across wallets. Binance takes no part — its history
+CSV, supplemental CSV and API fallbacks build most IDs from row content, so its
+rows deduplicate only within one wallet — and content-derived rows (such as
+Bitcoin.de statement rows and Coinbase API fallbacks) likewise stay per-wallet.
 - A row another wallet already holds enriches the stored copy there (what the
   other source lacks, such as a price, fee or txid) instead of being stored
   again. The result counts these rows in `already_in_other_wallets`.
@@ -1226,9 +1228,9 @@ last sync result.
 Name a wallet of the right kind, create one
 (`wallets create --label <label> --kind <kind>`), or rename the other wallet
 (`wallets update --wallet <wallet> --label <new label>`) so the import creates
-the provider's wallet. Kassiber never changes a wallet's kind and never picks
-a second wallet on its own: the same export imported into two wallets would
-store every row twice.
+the provider's wallet. Kassiber never changes a wallet's kind and never invents
+a second wallet on its own (cross-wallet redirection only routes into an
+existing eligible wallet that already holds the same account's provider-ID rows).
 
 Rows in a generic wallet (a `custom` wallet labelled `Kraken`, say) book as
 a generic import's and never link automatically until the owner binds that

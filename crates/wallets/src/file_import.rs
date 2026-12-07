@@ -640,6 +640,7 @@ const PRICE: &[&str] = &[
     "pricing_external_ref",
     "pricing_quality",
 ];
+#[derive(Clone)]
 struct Record {
     fields: Fields,
     amount: Decimal,
@@ -670,6 +671,15 @@ struct Record {
     /// [`REDATE_REPAIR`]: a stored copy from this format may take the row's
     /// date and kind.
     redate_repair: bool,
+}
+
+impl Record {
+    fn with_external_id(&self, external_id: &str) -> Self {
+        let mut copy = self.clone();
+        copy.fields
+            .insert("external_id".into(), Sql::Text(external_id.to_owned()));
+        copy
+    }
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -2672,9 +2682,9 @@ struct Inserted {
     /// Rows the user's `changed_rows` answer applied to: (re-identified,
     /// corrected).
     changed: (i64, i64),
-    /// `skip` answers to remember once the run is recorded: (stored
-    /// transaction id, incoming key).
-    answered: Vec<(String, String)>,
+    /// `skip` answers to remember once the run is recorded, keyed by the
+    /// wallet holding the stored row: `wallet_id -> [(stored_tx_id, key)]`.
+    answered: BTreeMap<String, Vec<(String, String)>>,
     /// Rows another wallet of the exchange account already held, enriched
     /// there instead of stored again.
     elsewhere: i64,
@@ -2815,6 +2825,51 @@ fn insert_settled_records(
                 .map(|row| row.id.clone())
         })
         .collect();
+    let wallet_scope = account
+        .map(|_| assets::Scope::of_wallet(conn, &wallet.id))
+        .transpose()?;
+    let check_scope = |other: &str, exchange: exchange_api::Exchange| -> Result<(), AppError> {
+        if let Some(scope) = wallet_scope {
+            if assets::Scope::of_wallet(conn, other)? != scope {
+                let target = crate::resolve(conn, profile, other)?;
+                return Err(exchange_api::scope_conflict(
+                    exchange,
+                    &wallet.label,
+                    &target,
+                    1,
+                ));
+            }
+        }
+        Ok(())
+    };
+    type HeldMatch = (String, String, Fields, Option<Record>);
+    let find_elsewhere =
+        |exchange: exchange_api::Exchange, r: &Record| -> Result<Option<HeldMatch>, AppError> {
+            for other in exchange_api::holding(conn, profile, exchange, &wallet.id, r)? {
+                if other == wallet.id {
+                    continue;
+                }
+                check_scope(&other, exchange)?;
+                let theirs = fingerprint(&other, r);
+                if let Some(row) = lookup(conn, &other, r, &theirs)? {
+                    return Ok(Some((other, theirs, row, None)));
+                }
+            }
+            for (other, legacy_ext) in
+                exchange_api::legacy_holders(conn, profile, exchange, &wallet.id, r)?
+            {
+                if other == wallet.id {
+                    continue;
+                }
+                check_scope(&other, exchange)?;
+                let aliased = r.with_external_id(&legacy_ext);
+                let theirs = fingerprint(&other, &aliased);
+                if let Some(row) = lookup(conn, &other, &aliased, &theirs)? {
+                    return Ok(Some((other, theirs, row, Some(aliased))));
+                }
+            }
+            Ok(None)
+        };
     let found = match screen {
         Some(screen) => {
             let mut matched = Vec::with_capacity(records.len());
@@ -2830,17 +2885,80 @@ fn insert_settled_records(
                     continue;
                 }
                 let fp = fingerprint(&wallet.id, r);
-                matched.push(lookup(conn, &wallet.id, r, &fp)?.map(|row| Some(string(&row, "id"))));
+                let mut hit = lookup(conn, &wallet.id, r, &fp)?.map(|row| Some(string(&row, "id")));
+                if hit.is_none() {
+                    if let Some(exchange) = account {
+                        if let Some((_, _, row, _)) = find_elsewhere(exchange, r)? {
+                            hit = Some(Some(string(&row, "id")));
+                        }
+                    }
+                }
+                matched.push(hit);
             }
-            changed::conflicts(conn, &wallet.id, records, &matched, screen)?
+            let mut found = changed::conflicts(conn, &wallet.id, records, &matched, screen)?;
+            // Screen remaining unmatched rows against other eligible wallets
+            // holding the same exchange provider ID (or Coinbase legacy hash
+            // row) so a redirect never bypasses `changed_rows` and inserts a
+            // duplicate copy.
+            if let Some(exchange) = account {
+                let mut by_holder: BTreeMap<String, Vec<(usize, Option<String>)>> = BTreeMap::new();
+                for (index, r) in records.iter().enumerate() {
+                    if matched[index].is_some() || found.contains_key(&index) {
+                        continue;
+                    }
+                    let mut picked: Option<(String, Option<String>)> = None;
+                    for other in exchange_api::holding(conn, profile, exchange, &wallet.id, r)? {
+                        if other != wallet.id {
+                            check_scope(&other, exchange)?;
+                            picked = Some((other, None));
+                            break;
+                        }
+                    }
+                    if picked.is_none() {
+                        for (other, legacy_ext) in
+                            exchange_api::legacy_holders(conn, profile, exchange, &wallet.id, r)?
+                        {
+                            if other != wallet.id {
+                                check_scope(&other, exchange)?;
+                                picked = Some((other, Some(legacy_ext)));
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((other, alias)) = picked {
+                        by_holder.entry(other).or_default().push((index, alias));
+                    }
+                }
+                for (other, items) in by_holder {
+                    let mut mask: Vec<Option<Option<String>>> = vec![Some(None); records.len()];
+                    let needs_alias = items.iter().any(|(_, alias)| alias.is_some());
+                    let aliased: Option<Vec<Record>> = needs_alias.then(|| {
+                        let mut copy = records.to_vec();
+                        for (index, alias) in &items {
+                            if let Some(ext) = alias {
+                                copy[*index] = copy[*index].with_external_id(ext);
+                            }
+                        }
+                        copy
+                    });
+                    for (index, _) in &items {
+                        mask[*index] = None;
+                    }
+                    let slice = aliased.as_deref().unwrap_or(records);
+                    for (index, item) in changed::conflicts(conn, &other, slice, &mask, screen)? {
+                        found.entry(index).or_insert(item);
+                    }
+                }
+            }
+            found
         }
         None => BTreeMap::new(),
     };
     let choice = screen.and_then(|screen| screen.changed_rows);
     let mut corrections = Vec::new();
     let mut changed = (0_i64, 0_i64);
-    // `skip` answers to remember: (stored transaction id, incoming key).
-    let mut answered: Vec<(String, String)> = Vec::new();
+    // `skip` answers to remember, keyed by the holding wallet id.
+    let mut answered: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let total = records.len();
     import_progress(&wallet.label, 0, total, None);
     for (index, (r, slot)) in records.iter().zip(&slots).enumerate() {
@@ -2911,9 +3029,16 @@ fn insert_settled_records(
                         corrections.extend(changed::ignored(stored, r, None));
                     }
                     if !remembered {
+                        let holder_id = string(stored, "wallet_id");
+                        let owner = if holder_id.is_empty() {
+                            wallet.id.clone()
+                        } else {
+                            holder_id
+                        };
                         let answer = (string(stored, "id"), item.key.clone());
-                        if !answered.contains(&answer) {
-                            answered.push(answer);
+                        let list = answered.entry(owner).or_default();
+                        if !list.contains(&answer) {
+                            list.push(answer);
                         }
                     }
                     selected.push(Some(string(stored, "id")));
@@ -2944,32 +3069,36 @@ fn insert_settled_records(
         }
         let mut existing = lookup(conn, &wallet.id, r, &fp)?;
         // The wallet holding the matched row when it is another wallet of the
-        // account: its label, and the row's fingerprint there.
-        let mut holder: Option<(String, String)> = None;
+        // account: its label, the row's fingerprint there, and an aliased
+        // record when matched through a Coinbase legacy hash external_id.
+        let mut holder: Option<(String, String, Option<Record>)> = None;
         if let (None, Some(exchange)) = (&existing, account) {
-            for other in exchange_api::holding(conn, profile, exchange, &wallet.id, r)? {
-                if other == wallet.id {
-                    continue;
-                }
-                let theirs = fingerprint(&other, r);
-                if let Some(row) = lookup(conn, &other, r, &theirs)? {
-                    existing = Some(row);
-                    holder = Some((crate::resolve(conn, profile, &other)?.label, theirs));
-                    elsewhere += 1;
-                    break;
-                }
+            if let Some((other, theirs, row, aliased)) = find_elsewhere(exchange, r)? {
+                let effective = aliased.as_ref().unwrap_or(r);
+                exchange_api::check_holder_price(conn, exchange, &other, effective)?;
+                existing = Some(row);
+                holder = Some((
+                    crate::resolve(conn, profile, &other)?.label,
+                    theirs,
+                    aliased,
+                ));
+                elsewhere += 1;
             }
         }
-        let fp = holder.as_ref().map_or(fp, |(_, theirs)| theirs.clone());
-        let label = holder.as_ref().map_or(&wallet.label, |(label, _)| label);
+        let fp = holder.as_ref().map_or(fp, |(_, theirs, _)| theirs.clone());
+        let label = holder.as_ref().map_or(&wallet.label, |(label, _, _)| label);
+        let r_for_merge = holder
+            .as_ref()
+            .and_then(|(_, _, aliased)| aliased.as_ref())
+            .unwrap_or(r);
         let fiat = string(&r.fields, "fiat_currency");
         price_currency(r, currency)?;
         if let Some(existing) = existing {
             let id = string(&existing, "id");
             let settlement = settlement_ids.is_some_and(|settled| {
-                settled.contains(&string(&r.fields, "external_id"))
+                settled.contains(&string(&r_for_merge.fields, "external_id"))
                     && string(&existing, "wallet_id") == wallet.id
-                    && same_lnd_settlement(&existing, r)
+                    && same_lnd_settlement(&existing, r_for_merge)
             });
             // A Bull row stating a negative count never changes a transaction
             // the book already holds, not even its metadata.
@@ -2978,7 +3107,7 @@ fn insert_settled_records(
             } else {
                 merge(
                     &existing,
-                    r,
+                    r_for_merge,
                     &fp,
                     settlement,
                     &|| reviewed(conn, &string(&existing, "id")),
@@ -2992,7 +3121,7 @@ fn insert_settled_records(
                 )?
             };
             if screen.is_some() {
-                corrections.extend(changed::ignored(&existing, r, Some(&changes)));
+                corrections.extend(changed::ignored(&existing, r_for_merge, Some(&changes)));
             }
             if changes.is_empty() {
                 unchanged += 1;
@@ -3393,9 +3522,14 @@ fn apply_records(
         if updated_count > 0 {
             result.push(("updated", Py::from(updated_count)));
         }
+        if elsewhere > 0 {
+            result.push(("already_in_other_wallets", Py::from(elsewhere)));
+        }
         // An API sync records no import run, so its `skip` answers stand
         // until the user answers otherwise.
-        changed::remember(conn, &wallet.id, &answered, None)?;
+        for (owner, items) in &answered {
+            changed::remember(conn, owner, items, None)?;
+        }
         return Ok(dict(result));
     }
     if request.format == Format::Phoenix {
@@ -3490,7 +3624,9 @@ fn apply_records(
         None
     };
     // A `skip` answer stands while the run that recorded it is in the book.
-    changed::remember(conn, &wallet.id, &answered, batch.as_deref())?;
+    for (owner, items) in &answered {
+        changed::remember(conn, owner, items, batch.as_deref())?;
+    }
     if let Some(merge) = merged {
         result.push(("merged_into", merge.envelope()));
     }

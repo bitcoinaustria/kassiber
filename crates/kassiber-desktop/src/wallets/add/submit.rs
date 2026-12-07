@@ -1846,7 +1846,12 @@ fn set_last_import(app: &mut App, job: &mut Job, result: Value) {
     let mut replay = job.replay.take();
     // The rows went to the wallet holding the exchange account: a replay goes there too, so
     // tracking more assets re-scopes and re-imports the same wallet.
-    if let (Some(r), Some(home)) = (replay.as_mut(), result["merged_into"]["wallet"].as_str()) {
+    if let (Some(r), Some(home)) = (
+        replay.as_mut(),
+        result["merged_into"]["wallet_id"]
+            .as_str()
+            .or_else(|| result["merged_into"]["wallet"].as_str()),
+    ) {
         r.wallet = home.to_owned();
     }
     let s = stm(app);

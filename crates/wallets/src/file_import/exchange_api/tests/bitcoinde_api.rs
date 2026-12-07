@@ -506,3 +506,31 @@ fn bitcoinde_reimport_refuses_a_changed_fiat_value() {
     assert_eq!(error.message, "Bitcoin.de booking 'bitcoinde:TRADE1' has a fiat value of 397.00 where Kassiber imported 398.00 earlier");
     assert_eq!(rows(&conn), expected_rows());
 }
+
+/// When a Bitcoin.de import redirects to wallet B (holding two trades), a
+/// trade enriched in requested wallet A must still run Bitcoin.de's stored
+/// fiat-value check and refuse repricing.
+#[test]
+fn bitcoinde_redirect_preserves_price_check_for_rows_enriched_elsewhere() {
+    use crate::file_import::tests::import_into;
+    let conn = eur_book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+         ('w1','ws','p','treasury','Bitcoin.de A','bitcoinde','{}','fixed'),
+         ('w2','ws','p','treasury','Bitcoin.de B','bitcoinde','{}','fixed');",
+    )
+    .unwrap();
+    let header = "Datum;Typ;Währung;Referenz;BTC-Adresse;Kurs;\"Einheit (Kurs)\";\"BTC vor Gebühr\";\"Menge vor Gebühr\";\"Einheit (Menge vor Gebühr)\";\"BTC nach Bitcoin.de-Gebühr\";\"Menge nach Bitcoin.de-Gebühr\";\"Einheit (Menge nach Bitcoin.de-Gebühr)\";\"Zu- / Abgang\";Kontostand\n";
+    let trade1 = "\"2024-01-01 10:00:00\";Kauf;BTC;TRADE1;;40000.00;\"BTC / EUR\";0.01000000;400.00;EUR;0.00990000;398.00;EUR;0.00990000;0.00990000\n";
+    let trade2 = "\"2024-01-02 10:00:00\";Kauf;BTC;TRADE2;;41000.00;\"BTC / EUR\";0.01000000;410.00;EUR;0.00990000;407.95;EUR;0.00990000;0.01980000\n";
+    let trade3_alone = "\"2024-01-03 10:00:00\";Kauf;BTC;TRADE3;;42000.00;\"BTC / EUR\";0.01000000;420.00;EUR;0.00990000;417.90;EUR;0.00990000;0.00990000\n";
+    let trade3_combined = "\"2024-01-03 10:00:00\";Kauf;BTC;TRADE3;;42000.00;\"BTC / EUR\";0.01000000;420.00;EUR;0.00990000;417.90;EUR;0.00990000;0.02970000\n";
+    // Requested wallet A holds newer priced TRADE3; destination B holds two older trades TRADE1 and TRADE2.
+    import_into(&conn, &format!("{header}{trade3_alone}"), crate::file_import::Format::Bitcoinde, "Bitcoin.de A").unwrap();
+    import_into(&conn, &format!("{header}{trade2}{trade1}"), crate::file_import::Format::Bitcoinde, "Bitcoin.de B").unwrap();
+    let repriced = format!("{header}{}{trade2}{trade1}", trade3_combined.replace(";417.90;EUR;", ";415.00;EUR;"));
+    let err = import_into(&conn, &repriced, crate::file_import::Format::Bitcoinde, "Bitcoin.de A").unwrap_err();
+    assert_eq!(err.message, "Bitcoin.de booking 'bitcoinde:TRADE3' has a fiat value of 415.00 where Kassiber imported 417.90 earlier");
+    let stored_fiat: String = conn.query_row("SELECT fiat_value_exact FROM transactions WHERE wallet_id='w1' AND external_id='bitcoinde:TRADE3'", [], |r| r.get(0)).unwrap();
+    assert_eq!(stored_fiat, "417.90");
+}

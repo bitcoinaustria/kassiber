@@ -13,6 +13,7 @@ use kassiber_chain::{Backend, HttpClient};
 use kassiber_envelope::{get, truthy};
 use kassiber_net::{Consent, Gate, HttpRequest};
 use kassiber_pyjson::{Key, PyStr};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod binance;
@@ -536,14 +537,34 @@ pub(super) fn account_wallet(
     let Some(account) = account(format, api_source) else {
         return Ok(None);
     };
-    let exchange = account.0;
-    // Rows per wallet holding them, and rows the named wallet holds as well.
+    // Rows per wallet holding them (only rows that wallet can actually match
+    // on write), and rows the named wallet holds as well.
     let mut held: BTreeMap<String, i64> = BTreeMap::new();
     let mut shared: BTreeMap<String, i64> = BTreeMap::new();
     for record in records {
-        let wallets = holding(conn, profile, account, &wallet.id, record)?;
-        let here = wallets.contains(&wallet.id);
-        for id in wallets {
+        if record.deferred.is_some()
+            || ["external_id", "asset"]
+                .iter()
+                .any(|key| record.binding_errors.contains_key(*key))
+        {
+            continue;
+        }
+        let mut matched_wallets: BTreeSet<String> = BTreeSet::new();
+        for id in holding(conn, profile, account, &wallet.id, record)? {
+            let fp = super::fingerprint(&id, record);
+            if super::lookup(conn, &id, record, &fp)?.is_some() {
+                matched_wallets.insert(id);
+            }
+        }
+        for (id, legacy_ext) in legacy_holders(conn, profile, account, &wallet.id, record)? {
+            let aliased = record.with_external_id(&legacy_ext);
+            let fp = super::fingerprint(&id, &aliased);
+            if super::lookup(conn, &id, &aliased, &fp)?.is_some() {
+                matched_wallets.insert(id);
+            }
+        }
+        let here = matched_wallets.contains(&wallet.id);
+        for id in matched_wallets {
             if here && id != wallet.id {
                 *shared.entry(id.clone()).or_default() += 1;
             }
@@ -568,22 +589,7 @@ pub(super) fn account_wallet(
         None => assets::Scope::of_wallet(conn, &wallet.id)?,
     };
     if assets::Scope::of_wallet(conn, &home)? != read_for {
-        return Err(AppError::new(
-            "conflict",
-            format!(
-                "{count} of these {} transactions are already in the wallet '{}', which tracks other assets than '{}'",
-                exchange.provider, target.label, wallet.label
-            ),
-        )
-        .with_hint(format!(
-            "One {} account belongs in one wallet: give both wallets the same asset scope, then import again.",
-            exchange.provider
-        ))
-        .with_details(dict([
-            ("wallet_id", s(target.id.as_str())),
-            ("wallet", s(target.label.as_str())),
-            ("duplicates", Py::from(count)),
-        ])));
+        return Err(scope_conflict(account, &wallet.label, &target, count));
     }
     Ok(Some(Merge {
         left_behind: shared.get(&home).copied().unwrap_or(0),
@@ -689,8 +695,79 @@ pub(super) fn holding(
         )
         .map_err(database_error)?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(database_error);
-    wallets
+        .map_err(database_error)?;
+    let mut eligible = Vec::with_capacity(wallets.len());
+    for id in wallets {
+        if id == wallet {
+            eligible.push(id);
+            continue;
+        }
+        let candidate = crate::resolve(conn, profile, &id)?;
+        if super::exchange::require_platform(conn, &candidate, exchange.provider, exchange.kind)
+            .is_ok()
+        {
+            eligible.push(id);
+        }
+    }
+    Ok(eligible)
+}
+
+/// Refusal when a matching exchange-account row lives in a wallet whose
+/// asset scope differs from the wallet the import read rows for.
+pub(super) fn scope_conflict(
+    Exchange(exchange): Exchange,
+    requested_label: &str,
+    target: &crate::Wallet,
+    count: i64,
+) -> AppError {
+    AppError::new(
+        "conflict",
+        format!(
+            "{count} of these {} transactions are already in the wallet '{}', which tracks other assets than '{}'",
+            exchange.provider, target.label, requested_label
+        ),
+    )
+    .with_hint(format!(
+        "One {} account belongs in one wallet: give both wallets the same asset scope, then import again.",
+        exchange.provider
+    ))
+    .with_details(dict([
+        ("wallet_id", s(target.id.as_str())),
+        ("wallet", s(target.label.as_str())),
+        ("duplicates", Py::from(count)),
+    ]))
+}
+
+/// Checks an exchange's per-row price invariant against `holder` before
+/// enriching a row stored outside the import's primary wallet (currently
+/// Bitcoin.de's stored fiat-value check).
+pub(super) fn check_holder_price(
+    conn: &Connection,
+    Exchange(exchange): Exchange,
+    holder: &str,
+    record: &Record,
+) -> Result<(), AppError> {
+    if exchange.kind == bitcoinde::EXCHANGE.kind {
+        bitcoinde::check_price(conn, holder, record)?;
+    }
+    Ok(())
+}
+
+/// Eligible wallets in `profile` holding a Coinbase movement under its
+/// legacy chain-hash `external_id`, matched strictly by Coinbase's movement
+/// id (`raw_json.id`). Empty for every other exchange.
+pub(super) fn legacy_holders(
+    conn: &Connection,
+    profile: &str,
+    Exchange(exchange): Exchange,
+    wallet: &str,
+    record: &Record,
+) -> Result<Vec<(String, String)>, AppError> {
+    if exchange.kind == coinbase::EXCHANGE.kind {
+        coinbase::legacy_holders(conn, profile, wallet, record)
+    } else {
+        Ok(vec![])
+    }
 }
 
 /// An import sent to the wallet that holds the account ([`account_wallet`]).
@@ -761,7 +838,7 @@ fn move_backend(
     let attached = home.get("backend").and_then(Json::as_str).map(str::trim);
     if let Some(name) = attached.filter(|name| !name.is_empty()) {
         // Its own key: this sync's key stays where it is, unless it is the same one.
-        return Ok(name == backend.trim());
+        return Ok(name.eq_ignore_ascii_case(backend.trim()));
     }
     home["backend"] = Json::from(backend);
     conn.execute(
@@ -778,7 +855,11 @@ fn move_backend(
         .map_err(database_error)?;
     let mut named = config(from)?;
     // The named wallet's own backend, not another one a CLI run named.
-    let same = named.get("backend").and_then(Json::as_str).map(str::trim) == Some(backend.trim());
+    let same = named
+        .get("backend")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .is_some_and(|name| name.eq_ignore_ascii_case(backend.trim()));
     if left == 0 && same {
         if let Some(map) = named.as_object_mut() {
             map.remove("backend");
