@@ -7,7 +7,7 @@
 
 use crate::i18n::{t, tr};
 
-use super::biometric::TOUCH_ID_DESKTOP_ONLY;
+use super::biometric::{TOUCH_ID_CANCELLED, TOUCH_ID_DESKTOP_ONLY, TOUCH_ID_FAILED};
 use super::touch::PROTECTED_ENROLLMENT_ELSEWHERE;
 
 /// (how the English failure begins, its translation key).
@@ -25,10 +25,8 @@ const PREFIXES: &[(&str, &str)] = &[
         "settings:touchIdErrors.notFound",
     ),
     (TOUCH_ID_DESKTOP_ONLY, "settings:touchIdErrors.desktopOnly"),
-    (
-        "Touch ID authentication was cancelled or failed",
-        "settings:touchIdErrors.cancelled",
-    ),
+    (TOUCH_ID_CANCELLED, "settings:touchIdErrors.cancelled"),
+    (TOUCH_ID_FAILED, "settings:touchIdErrors.failed"),
     (
         "Touch ID authentication did not return a result",
         "settings:touchIdErrors.noResult",
@@ -102,10 +100,11 @@ const PROTECTED_REJECTED: &str = "macOS protected Keychain rejected the operatio
 /// The user cancelled the Touch ID sheet (`errSecUserCanceled`, -128, from the protected
 /// item's own prompt): nothing failed, the lock screen just returns to the field.
 pub fn is_cancel(error: &str) -> bool {
-    error
-        .trim()
-        .strip_prefix(PROTECTED_REJECTED)
-        .is_some_and(|rest| rest.starts_with("-128)"))
+    let error = error.trim();
+    error == TOUCH_ID_CANCELLED
+        || error
+            .strip_prefix(PROTECTED_REJECTED)
+            .is_some_and(|rest| rest.starts_with("-128)"))
 }
 
 /// The translated sentence for a failure this app wrote, or None for text macOS wrote.
@@ -177,12 +176,37 @@ mod tests {
         assert!(!is_cancel(
             "macOS protected Keychain rejected the operation (-25293)."
         ));
+        assert!(is_cancel(TOUCH_ID_CANCELLED));
+        assert!(!is_cancel(TOUCH_ID_FAILED));
         // LocalAuthentication's own, already localized reason.
         assert_eq!(translated("Biometry is not enrolled."), None);
         assert_eq!(
             translated("Für Touch ID sind keine Fingerabdrücke registriert."),
             None
         );
+    }
+
+    /// The prefixes are coupled to the producers' English: every message the native layers can
+    /// write is recognized, so rewording one cannot silently skip the translation.
+    #[test]
+    fn every_message_the_native_layers_write_is_recognized() {
+        use super::super::biometric::ProtectedError as E;
+        for e in [
+            E::MissingEntitlement,
+            E::NotFound,
+            E::Status(-25_291),
+            E::Unsupported,
+        ] {
+            assert!(translated(&e.for_user()).is_some(), "{e:?}");
+        }
+        for message in [
+            TOUCH_ID_CANCELLED,
+            TOUCH_ID_FAILED,
+            TOUCH_ID_DESKTOP_ONLY,
+            PROTECTED_ENROLLMENT_ELSEWHERE,
+        ] {
+            assert!(translated(message).is_some(), "{message}");
+        }
     }
 
     /// Every key this module uses exists in both bundles (a missing German one would fall back
