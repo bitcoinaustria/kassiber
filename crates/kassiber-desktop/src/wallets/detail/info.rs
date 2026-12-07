@@ -75,7 +75,10 @@ fn backend_detail(b: Option<&Value>) -> (String, ui::Val) {
 }
 
 pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
-    let mut out = vec![details(app, tk, c, width)];
+    let mut out = vec![
+        details(app, tk, c, width),
+        crate::wallets::checks::section(app, tk, c),
+    ];
     if let Some(p) = imports(app, tk) {
         out.push(p);
     }

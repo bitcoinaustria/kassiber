@@ -2512,7 +2512,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   balance the exchange contract already reads in a sync, chain and Core
   Lightning node checkpoints derived from stored sync state, manual entries,
   CSV import/export, `wallets checkpoints` and `ui.wallets.checkpoints.*`, the
-  desktop Balance checks card (wallet and Lightning node pages), the wallets
+  desktop balance checks (a wallet page's Status card row, the list on its
+  Details tab, a Lightning node's Accounting tab), the wallets
   list mark, one Needs attention row, a readiness warning, and the assistant
   tools `ui_wallets_checkpoints_list|add|remove`
   ([AI](docs/reference/ai.md#balance-checkpoints)).

@@ -1,6 +1,6 @@
-//! The notices between the hero and the tabs, in the web's order: backend required, the sync
-//! error, the balance reconciliation (only when the books and the chain differ) and the
-//! review / unpriced attention line.
+//! The wallet's attention items, in the web's order: backend required, the sync error, the
+//! balance reconciliation (only when the books and the chain differ) and the review / unpriced
+//! attention line. All but the reconciliation are rows of the page's Status card.
 
 use rune::{Color, El, col, el, row, text};
 use serde_json::Value;
@@ -45,70 +45,64 @@ pub fn reconciliation(balance_btc: f64, inv: Option<&Value>) -> Option<(i64, i64
     Some((imported, utxo))
 }
 
-pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
-    let mut out = vec![];
+/// The wallet's attention items, split by where the page shows them: `rows` go into the Status
+/// card (no backend, the sync error, the review / unpriced line), `cards` stand on their own
+/// (the reconciliation's figures).
+pub struct Notices {
+    /// No backend: the Status card offers Add backend instead of Sync now.
+    pub backend_missing: bool,
+    pub sync_rows: Vec<El>,
+    pub attention_rows: Vec<El>,
+    pub cards: Vec<El>,
+}
+
+/// `archived`: an archived wallet is not asked for a backend (`archive::status_rows` says what
+/// archiving means instead).
+pub fn all(app: &App, tk: &Tk, c: &Conn, archived: bool) -> Notices {
+    let mut out = Notices {
+        backend_missing: super::backend_required(app, c),
+        sync_rows: vec![],
+        attention_rows: vec![],
+        cards: vec![],
+    };
     let hide = app.prefs.hide_sensitive();
-    if super::backend_required(app, c) {
-        let (fill, border, ink) = amber(tk);
+    if out.backend_missing && !archived {
+        let (_, _, ink) = amber(tk);
         let route = if super::wallet_chain(app, c) == "liquid" {
             "/settings/liquid"
         } else {
             "/settings/bitcoin"
         };
-        out.push(
-            row()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .gap(tk.r(0.75))
-                .center_y()
-                .radius(tk.r(0.5))
-                .fill(fill)
-                .border(1.0, border)
-                .border_layout()
-                .role("status")
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.75))
-                        .items_start()
-                        .child(ic(&I::WIFI_OFF, tk.r(1.0), ink).mt(tk.r(0.125)))
-                        .child(
-                            col()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .child(
-                                    text(t("connections:detail.sync.backendRequiredTitle"))
-                                        .font(tk.tsm(500.0))
-                                        .color(ink),
-                                )
-                                .child(
-                                    text(t("connections:detail.sync.backendRequiredBody"))
-                                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                                        .color(ink)
-                                        .wrap()
-                                        .mt(tk.r(0.25)),
-                                ),
-                        ),
+        out.sync_rows.push(ui::status_row(
+            tk,
+            "wd-status-backend",
+            &I::WIFI_OFF,
+            ink,
+            text(t("connections:detail.sync.backendRequiredTitle"))
+                .font(tk.tsm(500.0))
+                .color(ink),
+            vec![ui::status_detail(
+                tk,
+                t("connections:detail.sync.backendRequiredBody"),
+                tk.muted_fg,
+            )],
+            vec![
+                button(
+                    tk,
+                    "wd-add-backend",
+                    Variant::Outline,
+                    Size::Xs,
+                    Some(&I::PLUS),
+                    &t("connections:detail.sync.addBackend"),
+                    true,
                 )
-                .child(
-                    button(
-                        tk,
-                        "wd-add-backend",
-                        Variant::Outline,
-                        Size::Sm,
-                        Some(&I::PLUS),
-                        &t("connections:detail.sync.addBackend"),
-                        true,
-                    )
-                    .role("link")
-                    .on_press(move |a: &mut App| a.navigate(route)),
-                ),
-        );
+                .role("link")
+                .on_press(move |a: &mut App| a.navigate(route)),
+            ],
+        ));
     }
     if let Some(msg) = &app.wallets.detail.sync_error {
-        let (fill, border, ink) = red(tk);
+        let (_, _, ink) = red(tk);
         // "Check certificate…" beside an error an untrusted or changed certificate caused.
         let backend = super::wallet_detail(app, c).and_then(|w| w.get("backend"));
         let named = backend.and_then(|b| s(b, "name").zip(Some(s(b, "kind").unwrap_or(""))));
@@ -118,30 +112,28 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
             app.wallets.detail.cert_problem,
             named,
         );
-        out.push(
-            col()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .radius(tk.r(0.5))
-                .fill(fill)
-                .border(1.0, border)
-                .border_layout()
-                .role("status")
-                .child(
-                    text(msg.clone())
-                        .font(tk.tsm(400.0))
-                        .color(ink)
-                        .wrap()
-                        .w_full(),
-                )
-                .children(offer),
+        out.sync_rows.push(
+            ui::status_row(
+                tk,
+                "wd-status-sync-error",
+                &I::TRIANGLE_ALERT,
+                ink,
+                text(msg.clone())
+                    .font(tk.tsm(400.0))
+                    .color(ink)
+                    .wrap()
+                    .w_full(),
+                offer.into_iter().collect(),
+                vec![],
+            )
+            .role("status"),
         );
     }
     if let Some((imported, utxo)) = reconciliation(c.balance, app.wallets.detail.utxos.ready()) {
         let delta = imported - utxo;
         if delta.abs() > 1 {
-            out.push(reconcile_card(tk, imported, utxo, delta, hide));
+            out.cards
+                .push(reconcile_card(tk, imported, utxo, delta, hide));
         }
     }
     // The review queue count the Transactions page links to, and the unpriced count.
@@ -157,7 +149,10 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
             .and_then(Value::as_f64)
             .unwrap_or(0.0)
     };
-    let review = n("review") + n("pending") + n("failed");
+    // Pending (no confirmation time yet) is not a review item and blocks no report: it gets its
+    // own quiet row instead of counting as "needs review".
+    let review = n("review") + n("failed");
+    let pending = n("pending");
     let missing: f64 = ["incoming", "outgoing", "transfers", "swaps"]
         .iter()
         .map(|k| {
@@ -169,7 +164,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
         })
         .sum();
     if review > 0.0 || missing > 0.0 {
-        let (fill, border, ink) = amber(tk);
+        let (_, _, ink) = amber(tk);
         let mut parts = vec![];
         if review > 0.0 {
             parts.push(tc(
@@ -186,9 +181,9 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
             ));
         }
         let label = c.label.clone();
-        let mut actions = row().gap(tk.r(0.5)).flex_wrap();
+        let mut actions = vec![];
         let small = |key: &str, l: String, quick: &'static str, label: String| {
-            // Plain row actions: the notice's amber stays on its icon and text, not the buttons.
+            // Plain row actions: the row's amber stays on its icon and text, not the buttons.
             button(tk, key, Variant::Outline, Size::Xs, None, &l, true)
                 .role("link")
                 .on_press(move |a: &mut App| {
@@ -199,7 +194,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
                 })
         };
         if review > 0.0 {
-            actions = actions.child(small(
+            actions.push(small(
                 "wd-open-review",
                 t("connections:detail.attention.openReview"),
                 "review_queue",
@@ -207,41 +202,46 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
             ));
         }
         if missing > 0.0 {
-            actions = actions.child(small(
+            actions.push(small(
                 "wd-open-prices",
                 t("connections:detail.attention.openPrices"),
                 "missing_price",
                 label.clone(),
             ));
         }
-        out.push(
-            row()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.625))
-                .gap(tk.r(0.75))
-                .center_y()
-                .radius(tk.r(0.5))
-                .fill(fill)
-                .border(1.0, border)
-                .border_layout()
-                .role("status")
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.75))
-                        .center_y()
-                        .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink))
-                        .child(
-                            text(parts.join(" · "))
-                                .font(tk.tsm(400.0))
-                                .color(ink)
-                                .wrap(),
-                        ),
-                )
-                .child(actions),
+        out.attention_rows.push(
+            ui::status_row(
+                tk,
+                "wd-status-attention",
+                &I::TRIANGLE_ALERT,
+                ink,
+                text(parts.join(" · "))
+                    .font(tk.tsm(400.0))
+                    .color(ink)
+                    .wrap(),
+                vec![],
+                actions,
+            )
+            .role("status"),
         );
+    }
+    if pending > 0.0 {
+        out.attention_rows.push(ui::status_row(
+            tk,
+            "wd-status-pending",
+            &I::CLOCK,
+            tk.muted_fg,
+            text(tc(
+                "connections:detail.attention.pending",
+                pending as usize,
+                &[],
+            ))
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .wrap(),
+            vec![],
+            vec![],
+        ));
     }
     out
 }

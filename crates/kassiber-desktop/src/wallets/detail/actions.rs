@@ -311,7 +311,6 @@ pub fn open_edit(app: &mut App) {
             .unwrap_or_default(),
         gap: edit_text(&c.gap.map(|g| format!("{}", g as i64)).unwrap_or_default()),
         birthday: edit_text(&birthday_of(app, &c)),
-        deprecated: is_deprecated(app, &c),
         ..EditForm::default()
     };
     let d = &mut app.wallets.detail;
@@ -509,9 +508,6 @@ pub fn submit_edit(app: &mut App) {
         } else if next.len() != routes.len() {
             changes.insert("btcpay_provenance".into(), json!(next));
         }
-    }
-    if e.deprecated != is_deprecated(app, &c) {
-        changes.insert("deprecated".into(), json!(e.deprecated));
     }
     if !label_changed && changes.is_empty() && clear.is_empty() {
         return edit_error(app, t("connections:detail.edit.errorChangeNothing"));
