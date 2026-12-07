@@ -85,6 +85,35 @@ pub(super) const PAYMENT: &str = r#"CASE
               'silent-payment', 'ledgerlive'
             )
             THEN 'On-chain'
+          WHEN lower(w.kind) = 'custom' AND json_valid(t.raw_json)
+            AND json_extract(t.raw_json, '$.source') = 'btcpay_bark_wallet'
+            THEN CASE
+              WHEN lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) LIKE 'lightning%'
+                THEN 'Lightning'
+              WHEN lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) LIKE '%onchain%'
+                OR lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) IN ('offboard', 'board', 'exit')
+                THEN 'On-chain'
+              ELSE 'Ark'
+            END
+          WHEN lower(w.kind) = 'custom' AND json_valid(t.raw_json)
+            AND json_extract(t.raw_json, '$.source') = 'btcpay_payment_ledger'
+            THEN CASE
+              WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%-LN%'
+                OR upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%LIGHTNING%'
+                THEN 'Lightning'
+              WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%ARK%'
+                THEN 'Ark'
+              ELSE 'On-chain'
+            END
+          WHEN lower(w.kind) = 'custom' AND json_valid(w.config_json)
+            AND json_extract(w.config_json, '$.sync_source') = 'btcpay'
+            THEN CASE
+              WHEN upper(COALESCE(json_extract(w.config_json, '$.payment_method_id'), '')) LIKE '%ARK%'
+                THEN 'Ark'
+              WHEN upper(COALESCE(json_extract(w.config_json, '$.payment_method_id'), '')) LIKE '%-LN%'
+                THEN 'Lightning'
+              ELSE 'On-chain'
+            END
           WHEN lower(w.label) LIKE '%liquid%' OR lower(w.label) LIKE '%lbtc%'
             THEN 'Liquid'
           WHEN lower(w.label) LIKE '%lightning%' OR lower(w.label) LIKE '%phoenix%'
