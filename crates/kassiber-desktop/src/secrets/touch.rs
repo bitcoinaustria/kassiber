@@ -424,6 +424,15 @@ impl Keychain<'_> {
         self.bio
             .protected_set(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account, passphrase)
             .map_err(|e| e.for_user())?;
+        // An existing marker is kept as it is: rewriting one another build owns would ask for
+        // the login password, or fail and roll a working enrollment back.
+        if self
+            .store
+            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
         if let Err(error) = self
             .store
             .set(OPERATOR_BIOMETRIC_MARKER_SERVICE, account, b"1")
@@ -477,8 +486,27 @@ impl Keychain<'_> {
         if !self.macos {
             return Err(OPERATOR_DESKTOP_ONLY.to_string());
         }
-        self.store
-            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+        if !self
+            .store
+            .exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)?
+        {
+            return Ok(false);
+        }
+        // Still non-prompting: where the protected Keychain is visible the item itself decides,
+        // and a marker left without it (another build's, or a removed item's) is not an
+        // enrollment.
+        match self
+            .bio
+            .protected_exists(OPERATOR_BIOMETRIC_PASSPHRASE_SERVICE, account)
+        {
+            Ok(false) => {
+                let _ = self
+                    .store
+                    .delete(OPERATOR_BIOMETRIC_MARKER_SERVICE, account);
+                Ok(false)
+            }
+            Ok(true) | Err(_) => Ok(true),
+        }
     }
 }
 
@@ -1203,9 +1231,48 @@ mod tests {
         };
         let account = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         assert!(!kc.operator_configured(account).unwrap());
+        kc.operator_store(account, b"pass").unwrap();
+        assert!(kc.operator_configured(account).unwrap());
+        // A marker left without its item (another build's, a removed item's) is no enrollment
+        // where the item can be checked, and the leftover goes.
+        bio.items.lock().unwrap().clear();
+        assert!(!kc.operator_configured(account).unwrap());
+        assert!(
+            !s.exists(OPERATOR_BIOMETRIC_MARKER_SERVICE, account)
+                .unwrap()
+        );
+        // A build that cannot check trusts the marker.
         s.set(OPERATOR_BIOMETRIC_MARKER_SERVICE, account, b"1")
             .unwrap();
+        let preview = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &preview,
+            macos: true,
+        };
         assert!(kc.operator_configured(account).unwrap());
+    }
+
+    /// An operator marker another build owns cannot be rewritten: enrolling keeps it rather than
+    /// rolling the new item back.
+    #[test]
+    fn operator_enrollment_survives_a_marker_another_build_owns() {
+        let s = store();
+        let account = "b".repeat(64);
+        s.set(OPERATOR_BIOMETRIC_MARKER_SERVICE, &account, b"1")
+            .unwrap();
+        let foreign = ForeignOwned {
+            inner: &s,
+            services: &[OPERATOR_BIOMETRIC_MARKER_SERVICE],
+        };
+        let bio = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &foreign,
+            bio: &bio,
+            macos: true,
+        };
+        kc.operator_store(&account, b"pass").unwrap();
+        assert!(kc.operator_configured(&account).unwrap());
     }
 
     #[test]
