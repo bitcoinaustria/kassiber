@@ -949,8 +949,10 @@ of Refresh all and background refresh once it has synced (a wallet that never
 synced, and a forced-full sync of all wallets, still include it; see
 [backends](backends.md)); it opens no
 connection, changes no accounting and is undone the same way, so the desktop
-asks for one confirmation instead. Any other field beside `deprecated` makes it
-an ordinary update with the usual re-authentication.
+asks for one confirmation instead. Asking for the state the wallet is already in
+writes nothing (journal inputs stay as they are), so a repeated or retried request
+has no effect. Any other field beside `deprecated` makes it an ordinary update
+with the usual re-authentication.
 
 ## Desktop invoke contract
 

@@ -432,6 +432,7 @@ impl State {
             core_test_wallet: k.core_test_wallet,
             dialogs: k.dialogs,
             asked: k.asked,
+            archives: k.archives,
             tx_visible: txs::PAGE,
             utxo_visible: coins::PAGE,
             ..State::default()
@@ -488,6 +489,7 @@ fn load(app: &mut App, c: &Conn) {
         core_test_wallet: old.core_test_wallet,
         dialogs: old.dialogs,
         asked: old.asked,
+        archives: old.archives,
         ..State::default()
     };
     app.send("status", Value::Null, "wallets.detail.status");

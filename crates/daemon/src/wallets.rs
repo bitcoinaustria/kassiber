@@ -609,6 +609,21 @@ fn lifecycle(
             if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
                 return Ok((Some(required), false));
             }
+        } else if config.get("deprecated").and_then(Json::as_bool)
+            == match get(&current, "deprecated") {
+                Some(Value::Bool(b)) => Some(*b),
+                _ => None,
+            }
+        {
+            // Already in that state: answer without writing, so a repeated or retried
+            // request (which needs no re-authentication) leaves the journals' inputs alone.
+            return Ok((
+                Some(with_request_id(
+                    success(kind, dict([("wallet", current)])),
+                    request_id,
+                )),
+                false,
+            ));
         }
         if kind == "ui.wallets.delete" {
             Operation::Delete {

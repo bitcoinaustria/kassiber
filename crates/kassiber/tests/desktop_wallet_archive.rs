@@ -72,3 +72,39 @@ fn archiving_alone_skips_the_passphrase_on_an_encrypted_book() {
     assert_eq!(kind_of(&renamed), "auth_required", "{renamed:?}");
     assert_eq!(deprecated(&desk, "exchange"), Some(true));
 }
+
+fn journal_input_version(desk: &Desk) -> i64 {
+    desk.connection()
+        .query_row(
+            "SELECT journal_input_version FROM profiles \
+             WHERE id=(SELECT profile_id FROM wallets WHERE id='exchange')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// CodeRabbit on #999: archiving needs no re-authentication, so a repeated or retried
+/// request must not write: asking for the state the wallet is already in leaves the
+/// journals' inputs (and with them every report's readiness) alone.
+#[test]
+fn archiving_an_archived_wallet_again_changes_nothing() {
+    let desk = Desk::new("desktop_wallet_archive_unrecorded");
+    let archived = desk.ask(UPDATE, r#"{"wallet": "exchange", "deprecated": true}"#);
+    assert_eq!(kind_of(&archived), UPDATE, "{archived:?}");
+    let version = journal_input_version(&desk);
+    let again = desk.ask(UPDATE, r#"{"wallet": "exchange", "deprecated": true}"#);
+    assert_eq!(kind_of(&again), UPDATE, "{again:?}");
+    assert_eq!(deprecated(&desk, "exchange"), Some(true));
+    assert_eq!(
+        journal_input_version(&desk),
+        version,
+        "no write, no invalidation"
+    );
+    let restored = desk.ask(UPDATE, r#"{"wallet": "exchange", "deprecated": false}"#);
+    assert_eq!(kind_of(&restored), UPDATE, "{restored:?}");
+    assert!(
+        journal_input_version(&desk) > version,
+        "a real change still invalidates"
+    );
+}

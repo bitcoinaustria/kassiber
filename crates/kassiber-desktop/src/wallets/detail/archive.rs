@@ -361,6 +361,27 @@ mod tests {
         );
     }
 
+    /// CodeRabbit on #999: leaving the wallet's page keeps the request in flight, so its
+    /// answer still shows the toast and refreshes the screens.
+    #[test]
+    fn an_archive_answer_arrives_after_leaving_the_page() {
+        let mut app = page();
+        open(&mut app);
+        let id = sent(&mut app, submit);
+        app.wallets.detail.leave();
+        assert!(
+            app.wallets.detail.archive.is_none(),
+            "the dialog starts over"
+        );
+        let toasts = app.toasts.len();
+        app.deliver_as(TAG, &id, reply(None));
+        assert!(
+            app.wallets.detail.archives.is_empty(),
+            "its answer was taken"
+        );
+        assert_eq!(app.toasts.len(), toasts + 1, "the success toast shows");
+    }
+
     /// Restore sends at once, with no dialog; archive-only, so no re-authentication.
     #[test]
     fn restore_sends_deprecated_alone() {
