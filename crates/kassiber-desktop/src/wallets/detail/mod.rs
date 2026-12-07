@@ -223,6 +223,10 @@ pub static CERT_HOST: crate::settings::certtrust::Host = crate::settings::certtr
 pub struct State {
     /// Counts dialog openings (edit, delete, reveal), for `EditForm::serial` and the like.
     pub dialogs: u64,
+    /// A dialog the Wallets list's row menu asked for, opened once this wallet's details have
+    /// arrived (the Edit form is filled from them; opened earlier it would clear what it never
+    /// read).
+    pub open_when_loaded: Option<fn(&mut App)>,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -527,7 +531,22 @@ fn on_page(app: &mut App, id: &str, then: fn(&mut App)) {
     if app.wallets.detail.wallet != c.id {
         load(app, &c);
     }
-    then(app);
+    if wallet_detail(app, &c).is_some() {
+        then(app);
+    } else {
+        app.wallets.detail.open_when_loaded = Some(then);
+    }
+}
+
+/// Opens the dialog the row menu asked for once `c`'s details have arrived.
+fn open_when_loaded(app: &mut App, c: &Conn) -> bool {
+    if app.wallets.detail.open_when_loaded.is_none() || wallet_detail(app, c).is_none() {
+        return false;
+    }
+    if let Some(open) = app.wallets.detail.open_when_loaded.take() {
+        open(app);
+    }
+    true
 }
 
 /// The wallet's page with its Remove dialog.
@@ -561,6 +580,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     } else {
         changed |= follow_generation(app);
     }
+    changed |= open_when_loaded(app, &c);
     if let Some((_, until)) = app.wallets.detail.copied
         && app.clock >= until
     {
@@ -1272,6 +1292,36 @@ pub fn forget_pending_copy() {
 #[cfg(test)]
 mod transient_tests {
     use super::*;
+
+    /// Codex on #1002: Rename from the row menu opens the Edit form only once the wallet's
+    /// details have arrived, so the form starts from the stored birthday (opened earlier it
+    /// would clear it on save).
+    #[test]
+    fn rename_from_the_row_menu_waits_for_the_wallet_details() {
+        let mut app = crate::app::tests::quiet_app();
+        let snapshot = crate::app::Reply {
+            kind: "ui.overview.snapshot".into(),
+            data: serde_json::json!({"connections": [{"id": "w", "label": "Multi", "kind": "descriptor"}]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        app.reads.insert("ui.overview.snapshot".into(), snapshot);
+        // A book is open, so the shell does not redirect to onboarding.
+        app.onboarding.identity = Some(Default::default());
+        open_rename(&mut app, "w");
+        assert!(app.wallets.detail.edit.is_none(), "not before the details");
+        assert!(app.wallets.detail.open_when_loaded.is_some());
+        let c = current(&app).expect("the wallet's page");
+        assert!(!open_when_loaded(&mut app, &c));
+        app.wallets.detail.wallets = Read::Ready(vec![serde_json::json!({
+            "id": "w", "label": "Multi", "kind": "descriptor", "birthday": "2024-03-01"
+        })]);
+        assert!(open_when_loaded(&mut app, &c));
+        let form = app.wallets.detail.edit.as_ref().expect("the Edit form");
+        assert_eq!(form.birthday.text, "2024-03-01");
+        assert!(app.wallets.detail.open_when_loaded.is_none());
+    }
 
     /// Codex 4660315085: Sync now on an exchange wallet's Coverage card sends its exchange
     /// sync; the page's Refresh would return without a request for an exchange wallet.
