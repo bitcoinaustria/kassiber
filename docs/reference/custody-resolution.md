@@ -317,7 +317,8 @@ candidate pair when all of these hold:
   `transferType` other than 0 or a rail other than `BTC` or `SEGWITBTC`, or
   Coinbase move other than a send or receive or inside Coinbase
   (`network.status` `off_blockchain`, or a `user`, `account` or `email`
-  counterparty). A Coinbase deposit or withdrawal an earlier build stored
+  counterparty), or a Coinos row whose `type` is not `bitcoin` (a wallet
+  bound to Coinos too: a row without a `type` never pairs). A Coinbase deposit or withdrawal an earlier build stored
   unsettled or with its network fee inside its amount is held as
   `coinbase_movement_repair_required` instead
   ([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)). A
