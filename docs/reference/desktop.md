@@ -1142,7 +1142,7 @@ Hashing happens only during an explicit import or check, streamed, up to
 CLI or desktop, stores its outcome on the wallet it ran for, also when no
 `--wallet` named it (`config_json.exchange_sync`: time, status, counts, and for
 a failure only an error class: `auth`, `rate_limited`, `offline`, `network`,
-`protocol`, `validation`, `config`, or `other`). No provider message, hint, or
+`protocol`, `validation`, `config`, `plain_http`, or `other`). No provider message, hint, or
 response text is stored; the desktop explains the class in its own words.
 Books written before classes kept the provider's message and hint there: every
 open rewrites such a record to its class, with `secure_delete` on so the old
