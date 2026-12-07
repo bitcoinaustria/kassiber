@@ -378,10 +378,93 @@ fn core_fee_bump_prices_a_replacement_and_a_child_for_each_target() {
     assert_eq!(next["rbf_extra_sat"], 1600);
     assert_eq!(next["cpfp_child_fee_sat"], 10 * (200 + 110) - 400);
     let later = &answer["options"][1];
-    assert_eq!(later["already_enough"], true);
-    // A replacement still adds the 1 sat/vB increment.
+    // Core's 3 sat/vB mempool minimum floors the 1 sat/vB estimate: the 2 sat/vB
+    // transaction is not yet relayable, and both RBF and CPFP meet 3 sat/vB.
+    assert_eq!(later["sat_per_vb"], 3.0);
+    assert_eq!(later["already_enough"], false);
     assert_eq!(later["rbf_fee_sat"], 600);
-    assert_eq!(later["cpfp_child_fee_sat"], 110);
+    assert_eq!(later["cpfp_child_fee_sat"], 3 * (200 + 110) - 400);
+}
+
+#[test]
+fn core_fee_bump_marks_already_enough_only_above_estimate_and_mempool_min() {
+    let mut replies = vec![
+        rpc(
+            "getrawtransaction",
+            json!({"txid":GENESIS_HASH,"vsize":200,"weight":800,
+                   "vin":[{"sequence":4294967293u64}]}),
+        ),
+        rpc("getmempoolentry", json!({"fees":{"base":0.00001}})),
+    ];
+    replies.extend(
+        FEE_TARGETS
+            .iter()
+            .map(|t| rpc("estimatesmartfee", json!({"feerate":0.00002,"blocks":t}))),
+    );
+    replies.push(rpc("getmempoolinfo", json!({"mempoolminfee":0.00003})));
+    let server = FakeProvider::replies(replies).unwrap();
+    let out = ask(
+        &core(server.base()),
+        json!({"question":"fee_bump","txid":GENESIS_HASH}),
+    )
+    .unwrap();
+    let answer = &out["answer"];
+    // 1000 sat / 200 vB = 5 sat/vB >= max(2, 3).
+    assert_eq!(answer["below_mempool_min"], false);
+    let opt = &answer["options"][0];
+    assert_eq!(opt["sat_per_vb"], 3.0);
+    assert_eq!(opt["already_enough"], true);
+    // Child fee still respects the 3 sat/vB mempool minimum (330 sat for 110 vB).
+    assert_eq!(opt["cpfp_child_fee_sat"], 330);
+}
+
+#[test]
+fn core_sync_status_reports_known_blocks() {
+    let server = FakeProvider::replies(vec![rpc(
+        "getblockchaininfo",
+        json!({
+            "chain": "main",
+            "blocks": 850000,
+            "headers": 850010,
+            "verificationprogress": 0.9995,
+            "initialblockdownload": false,
+            "pruned": false,
+            "size_on_disk": 600000000000u64,
+            "warnings": ""
+        }),
+    )])
+    .unwrap();
+    let out = ask(&core(server.base()), json!({"question":"sync_status"})).unwrap();
+    let answer = &out["answer"];
+    assert_eq!(answer["blocks"], 850000);
+    assert_eq!(answer["known_blocks"], 850010);
+    assert!(answer.get("headers").is_none());
+    assert_eq!(answer["synced"], false);
+}
+
+#[test]
+fn esplora_tip_reads_height_from_tip_block_and_fails_closed_on_missing_endpoints() {
+    let server = FakeProvider::replies(vec![
+        (200, GENESIS_HASH.into()),
+        (
+            200,
+            json!({"id":GENESIS_HASH,"height":850123,"timestamp":1700000000,"mediantime":1699999000})
+                .to_string(),
+        ),
+        (404, "not found".into()),
+        (404, "not found".into()),
+    ])
+    .unwrap();
+    let backend = json!({"name":"e","kind":"esplora","url":format!("{}/api", server.base())});
+    let tip = ask(&backend, json!({"question":"tip"})).unwrap();
+    assert_eq!(tip["answer"]["height"], 850123);
+    assert_eq!(tip["answer"]["hash"], GENESIS_HASH);
+    assert!(ask(&backend, json!({"question":"fees"})).is_err());
+    assert!(ask(&backend, json!({"question":"mempool"})).is_err());
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 4);
+    assert!(reqs[0].starts_with("GET /api/blocks/tip/hash "));
+    assert!(reqs[1].starts_with(&format!("GET /api/block/{GENESIS_HASH} ")));
 }
 
 #[test]

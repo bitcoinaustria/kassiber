@@ -888,7 +888,7 @@ contacted. Kassiber never falls back to another backend.
 
 | Question | Bitcoin Core RPC | Esplora / mempool | Electrum |
 | --- | --- | --- | --- |
-| `tip` | `getblockchaininfo`, `getblockheader` | `blocks/tip/height`, `blocks/tip/hash`, `block/<hash>` | `blockchain.headers.subscribe` |
+| `tip` | `getblockchaininfo`, `getblockheader` | `blocks/tip/hash`, `block/<hash>` | `blockchain.headers.subscribe` |
 | `sync_status` | `getblockchaininfo` | unsupported | unsupported |
 | `fees` (1, 3, 6, 12, 24, 144 blocks) | `estimatesmartfee` per target, `getmempoolinfo` | `fee-estimates` | `blockchain.estimatefee` per target |
 | `mempool` | `getmempoolinfo` | `mempool` | `mempool.get_fee_histogram` |
@@ -914,10 +914,11 @@ signals replaceability (`signals_rbf`: an input sequence below 0xfffffffe).
 whose fee and size the backend reports (Core from the mempool, Esplora
 always, Electrum only for mempool entries its history lists), it gives the
 fee rate, whether it is below the node's mempool minimum (Core only), and for
-each fee target: whether the rate already suffices, what a replacement would
-pay (`rbf_fee_sat`: the target rate times its size, at least the old fee plus
+each fee target (floored at the node's mempool minimum when reported): whether the rate already suffices, what a replacement would
+pay (`rbf_fee_sat`: the effective rate times its size, at least the old fee plus
 1 sat/vB, and `rbf_extra_sat`), and what a child spending one of its outputs
-would pay (`cpfp_child_fee_sat`, assuming a 110 vB child). A confirmed or
+would pay (`cpfp_child_fee_sat`, assuming a 110 vB child, at least the mempool
+minimum for that child). A confirmed or
 unknown transaction, or one without a known fee, gets a `reason` instead.
 Kassiber is watch-only: it builds, signs and broadcasts nothing, so the user
 bumps the transaction in their own wallet.
@@ -927,9 +928,10 @@ page has an **Ask this backend** card: buttons for the latest block, fee
 estimates, the mempool and (Core only) sync progress. Each press sends one
 `ui.backends.query`; opening the page asks nothing.
 
-Asking is an explicit action. The assistant always asks before calling it,
-offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection, and
-each request is capped at 10 seconds within a 30-second budget. Asking about a
+Asking is an explicit action. The assistant always asks before calling it
+(only **Full access** skips the card), offline mode and `KASSIBER_NO_EGRESS`
+refuse it before any connection, and each socket read or write waits at most
+10 seconds within a 30-second request budget (hostname lookup has no deadline). Asking about a
 txid tells that server you are interested in it; ask your own node when that
 matters. See [privacy and security](privacy-and-security.md#external-requests-complete-list).
 

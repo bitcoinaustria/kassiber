@@ -160,3 +160,39 @@ fn only_the_chosen_backend_is_asked() {
     let shown = format!("{fees:?}{status:?}");
     assert!(!shown.contains("127.0.0.1"), "{shown}");
 }
+
+#[test]
+fn deleted_seeded_backend_is_refused_before_any_request() {
+    let (home, other) = (esplora(), esplora());
+    let mut desk = desk(&home, &other);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+
+    // Delete the built-in seeded `mempool` backend; querying it by name must
+    // fail closed instead of falling back to the unmerged runtime seed.
+    desk.setup_cli(&["backends", "delete", "mempool"]);
+    let code = error_code(
+        &desk,
+        "ui.backends.query",
+        r#"{"question": "fees", "backend": "mempool"}"#,
+    );
+    assert_ne!(code, "validation");
+    assert!(home.paths().is_empty());
+    assert!(other.paths().is_empty());
+}
+
+#[test]
+fn sync_status_known_blocks_survives_ai_redaction() {
+    let payload = kassiber_pytext::loads(
+        r#"{"question":"sync_status","supported":true,"answer":{"chain":"main","blocks":850000,"known_blocks":850010,"verification_progress":0.9999,"synced":false}}"#,
+    )
+    .unwrap();
+    let redacted = kassiber_ai::redact::redact_ai_tool_result(&payload);
+    assert_eq!(
+        path(&redacted, &["answer", "blocks"]),
+        Some(&Value::Int(850000.into()))
+    );
+    assert_eq!(
+        path(&redacted, &["answer", "known_blocks"]),
+        Some(&Value::Int(850010.into()))
+    );
+}
