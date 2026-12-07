@@ -28,7 +28,6 @@ pub mod operator;
 pub mod store;
 pub mod touch;
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -140,7 +139,12 @@ pub struct Ui {
     forget_all_errors: Option<Vec<String>>,
     /// What the status depends on, as last seen: status reads follow its changes.
     seen: Option<Seen>,
-    outbox: Arc<Mutex<Vec<Outcome>>>,
+    /// The book the daemon opened when it was started without a data root (the catalog's
+    /// selected project), from `ui.projects.list`: its data root names the Keychain account.
+    selected_root: Option<String>,
+    /// A status read waits for `ui.projects.list` to name the daemon's book.
+    awaiting_root: bool,
+    outbox: Arc<Mutex<Vec<Done>>>,
     running: usize,
 }
 
@@ -158,6 +162,8 @@ impl Default for Ui {
             credential_remains: Vec::new(),
             forget_all_errors: None,
             seen: None,
+            selected_root: None,
+            awaiting_root: false,
             outbox: Arc::default(),
             running: 0,
         }
@@ -179,17 +185,22 @@ fn seen_now(app: &App) -> Seen {
         locked: app.locked,
         settings_open: app.shell.settings_open,
         encrypted: encrypted(app),
-        root: status_root(app),
+        root: book_root(app),
     }
 }
 
-/// The data root the commands run for: a book waiting on the lock screen, else the daemon's.
-fn status_root(app: &App) -> Option<String> {
-    data_root(app).or_else(|| {
-        app.daemon
-            .data_root()
-            .map(|p| p.to_string_lossy().into_owned())
-    })
+/// The book the commands are for, by data root (`touchIdDataRoot`): a book waiting to open on
+/// the lock screen, else the root the daemon was started or switched to, else the catalog's
+/// selected book the daemon opened by itself. None only before the catalog answered (or when it
+/// cannot), and then the default project's root stands in.
+fn book_root(app: &App) -> Option<String> {
+    pending_root(app)
+        .or_else(|| {
+            app.daemon
+                .data_root()
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .or_else(|| app.secrets.selected_root.clone())
 }
 
 struct Inflight {
@@ -251,18 +262,23 @@ enum Job {
     },
 }
 
+/// A finished command and the book (data root) it ran for. A result for another book than the
+/// current one changes nothing on screen: it would describe, enroll or unlock the wrong books.
+struct Done {
+    root: Option<String>,
+    outcome: Outcome,
+}
+
 enum Outcome {
-    /// The data root it was read for, and the status.
-    Status(Option<String>, Result<TouchIdPassphraseStatus, String>),
+    Status(Result<TouchIdPassphraseStatus, String>),
     Store(StoreOrigin, Result<TouchIdPassphraseStatus, String>),
     Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, String>),
     Unlock(Result<desktop::UnlockFetch, String>),
     Migrate(Result<(), String>),
 }
 
-/// The data root the commands are for: a book waiting to open on the lock screen, else the
-/// daemon's (`touchIdDataRoot`).
-fn data_root(app: &App) -> Option<String> {
+/// The book waiting to open on the lock screen.
+fn pending_root(app: &App) -> Option<String> {
     app.lock
         .pending_project
         .as_ref()
@@ -272,22 +288,18 @@ fn data_root(app: &App) -> Option<String> {
 }
 
 fn spawn(app: &mut App, job: Job) {
-    spawn_for(app, data_root(app), job);
+    spawn_for(app, book_root(app), job);
 }
 
 fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
-    let active: Option<PathBuf> = app.daemon.data_root().map(|p| p.to_path_buf());
-    let for_root = root
-        .clone()
-        .or_else(|| active.as_deref().map(|p| p.to_string_lossy().into_owned()));
     let outbox = app.secrets.outbox.clone();
     app.secrets.running += 1;
     let work = move || {
         let b = backend();
         let kc = b.keychain();
-        let scope = desktop::scope_for_data_root(root.as_deref(), active.as_deref());
+        let scope = desktop::scope_for_data_root(root.as_deref(), None);
         let outcome = match job {
-            Job::Status => Outcome::Status(for_root, desktop::status_command(&kc, &scope)),
+            Job::Status => Outcome::Status(desktop::status_command(&kc, &scope)),
             Job::Store {
                 passphrase,
                 stale_generation,
@@ -311,7 +323,7 @@ fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
                 &passphrase,
             )),
         };
-        outbox.lock().expect("outbox").push(outcome);
+        outbox.lock().expect("outbox").push(Done { root, outcome });
     };
     if std::thread::Builder::new()
         .name("kassiber-secrets".into())
@@ -366,11 +378,15 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
 }
 
 fn apply_outcomes(app: &mut App) -> bool {
-    let done: Vec<Outcome> = std::mem::take(&mut *app.secrets.outbox.lock().expect("outbox"));
+    let done: Vec<Done> = std::mem::take(&mut *app.secrets.outbox.lock().expect("outbox"));
     let any = !done.is_empty();
-    for o in done {
+    for d in done {
         app.secrets.running = app.secrets.running.saturating_sub(1);
-        apply(app, o);
+        if d.root == book_root(app) {
+            apply(app, d.outcome);
+        } else {
+            superseded(app, d.outcome);
+        }
     }
     any
 }
@@ -386,14 +402,55 @@ pub fn settle(app: &mut App, timeout: Duration) {
     apply_outcomes(app);
 }
 
+/// A command that finished for another book than the current one (switched meanwhile): only
+/// what the screen waits on ends, and nothing is applied, sent or removed for the new book.
+fn superseded(app: &mut App, o: Outcome) {
+    let changed = t("settings:touchId.bookChanged");
+    match o {
+        // The switch started the read for the current book.
+        Outcome::Status(_) => {}
+        Outcome::Store(origin, _) => {
+            if matches!(origin, StoreOrigin::Enroll) {
+                app.secrets.enroll_pending = false;
+                app.settings.dialog.touch_error = Some(changed);
+            }
+        }
+        Outcome::Forget(origin, r) => match origin {
+            ForgetOrigin::ForgetAll => {
+                // The CLI's cleanup would run against the new book: it is not sent.
+                let mut errors = app.secrets.forget_all_errors.take().unwrap_or_default();
+                if let Err(e) = r {
+                    errors.push(e);
+                }
+                errors.push(changed);
+                app.settings.prefs.touch_id_unlock = false;
+                record_credential_remains(app, errors);
+            }
+            ForgetOrigin::Cleanup(Then::EnrollError(error)) => {
+                app.secrets.enroll_pending = false;
+                app.settings.dialog.touch_error = Some(error);
+            }
+            ForgetOrigin::Settings | ForgetOrigin::Cleanup(Then::Nothing) => {}
+        },
+        // The passphrase is for the other book: it is dropped, never sent to this one.
+        Outcome::Unlock(_) => {
+            if app.locked && app.lock.touch_submitting {
+                app.lock.touch_submitting = false;
+                app.lock.error = Some(t("chrome:lock.touchIdFailed"));
+                app.lock.passphrase.focused = true;
+            }
+        }
+        Outcome::Migrate(r) => {
+            if let Err(e) = r {
+                log_warning(app, e);
+            }
+        }
+    }
+}
+
 fn apply(app: &mut App, o: Outcome) {
     match o {
-        Outcome::Status(root, r) => {
-            // A read for another book (switched since it started) is dropped; the switch started
-            // the read for the current one.
-            if root != status_root(app) {
-                return;
-            }
+        Outcome::Status(r) => {
             app.secrets.status_pending = false;
             app.secrets.status = Some(r.unwrap_or_else(failed_status));
         }
@@ -431,7 +488,37 @@ pub fn refresh_status(app: &mut App) {
         return;
     }
     app.secrets.status_pending = true;
+    if book_root(app).is_none() && !app.secrets.awaiting_root {
+        // Which book the daemon opened is the catalog's answer (a local read that works while
+        // locked); the read starts with it (`on_reply`).
+        app.secrets.awaiting_root = true;
+        app.send("ui.projects.list", Value::Null, TAG_PROJECTS);
+        return;
+    }
+    if app.secrets.awaiting_root {
+        return;
+    }
     spawn(app, Job::Status);
+}
+
+const TAG_PROJECTS: &str = "secrets.projects";
+
+/// The catalog's selected book from a `ui.projects.list` answer (whoever asked).
+fn learn_selected_root(app: &mut App, r: &Reply) {
+    if r.kind != "ui.projects.list" || r.error.is_some() {
+        return;
+    }
+    let selected = r.data["projects"].as_array().and_then(|projects| {
+        projects
+            .iter()
+            .find(|p| p["selected"] == true)
+            .and_then(|p| p["data_root"].as_str())
+            .filter(|root| !root.trim().is_empty())
+            .map(str::to_owned)
+    });
+    if selected.is_some() {
+        app.secrets.selected_root = selected;
+    }
 }
 
 /// A native Touch ID or Keychain failure the screen words generically: its detail goes to the
@@ -699,7 +786,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                         if e.is_empty() {
                             t("settings:touchIdEnroll.errorGeneric")
                         } else {
-                            e
+                            store_error(e)
                         },
                     );
                 }
@@ -748,7 +835,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                 Err(e) => Some(if e.is_empty() {
                     t("settings:touchId.disabledBody")
                 } else {
-                    e
+                    store_error(e)
                 }),
             };
             if let Some(f) = failure {
@@ -788,12 +875,22 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                     if e.is_empty() {
                         t("chrome:lock.touchIdNotAcceptedKeychain")
                     } else {
-                        e
+                        store_error(e)
                     },
                 );
                 refresh_status(app);
             }
         },
+    }
+}
+
+/// A failed save's text for the screen: the one refusal this app words itself, else the
+/// Keychain's own message.
+fn store_error(e: String) -> String {
+    if e == touch::PROTECTED_ENROLLMENT_ELSEWHERE {
+        t("settings:touchIdEnroll.errorProtectedElsewhere")
+    } else {
+        e
     }
 }
 
@@ -935,7 +1032,7 @@ pub fn before_passphrase_unlock(app: &mut App) {
                 .status
                 .as_ref()
                 .and_then(|s| s.stale_generation.clone()),
-            data_root: data_root(app),
+            data_root: book_root(app),
         });
     }
 }
@@ -1030,8 +1127,18 @@ fn auto_prompt(app: &mut App) -> bool {
     false
 }
 
-/// Every reply; acts on the unlock and nothing else.
+/// Every reply; acts on the unlock and on the catalog's answer, nothing else.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    learn_selected_root(app, r);
+    if tag == TAG_PROJECTS {
+        // Answered (or refused: the default project's root stands in); the status read waits
+        // no longer.
+        app.secrets.awaiting_root = false;
+        if app.secrets.status_pending {
+            spawn(app, Job::Status);
+        }
+        return;
+    }
     if tag != "app.unlock" {
         return;
     }
@@ -1112,6 +1219,11 @@ fn fake(
     });
     let bio = biometric::Fake::new(available, entitled);
     let scope = desktop::scope_for_data_root(None, app.daemon.data_root());
+    // Scenes settle the Keychain worker, not the daemon: name the book instead of asking the
+    // catalog for it.
+    if book_root(app).is_none() {
+        app.secrets.selected_root = Some(scope.data_root.clone());
+    }
     // The scenes' saved passphrase is a placeholder; nothing unlocks with it. It sits where the
     // real stores keep that kind of enrollment.
     const PLACEHOLDER: &[u8] = b"scene-placeholder";
@@ -1357,25 +1469,116 @@ mod tests {
         assert!(offers_enrollment(true, Some(&stale)));
     }
 
+    /// What a worker hands back for `root`.
+    fn finish(app: &mut App, root: &str, outcome: Outcome) {
+        app.secrets.running += 1;
+        app.secrets.outbox.lock().unwrap().push(Done {
+            root: Some(root.into()),
+            outcome,
+        });
+        apply_outcomes(app);
+    }
+
+    fn waiting_book(app: &mut App, root: &str) {
+        app.lock.pending_project = Some(json!({"id": "b", "data_root": root}));
+    }
+
     #[test]
     fn a_status_read_for_another_book_is_dropped() {
         let mut app = App::new();
-        app.lock.pending_project = Some(json!({"id": "b", "data_root": "/books/b/data"}));
+        waiting_book(&mut app, "/books/b/data");
         app.secrets.status_pending = true;
-        apply(
+        finish(
             &mut app,
-            Outcome::Status(Some("/books/a/data".into()), Ok(status(true, true))),
+            "/books/a/data",
+            Outcome::Status(Ok(status(true, true))),
         );
         assert!(app.secrets.status.is_none() && app.secrets.status_pending);
-        apply(
+        finish(
             &mut app,
-            Outcome::Status(Some("/books/b/data".into()), Ok(status(true, false))),
+            "/books/b/data",
+            Outcome::Status(Ok(status(true, false))),
         );
         assert!(!app.secrets.status_pending);
         assert_eq!(
             app.secrets.status.as_ref().map(|s| s.configured),
             Some(false)
         );
+    }
+
+    /// A Touch ID unlock that fetched book A's passphrase while the lock screen moved to book B
+    /// must not send it to B (B's refusal would then remove B's own enrollment).
+    #[test]
+    fn a_passphrase_fetched_for_another_book_is_never_sent() {
+        let mut app = App::new();
+        app.locked = true;
+        waiting_book(&mut app, "/books/b/data");
+        app.lock.touch_submitting = true;
+        finish(
+            &mut app,
+            "/books/a/data",
+            Outcome::Unlock(Ok(desktop::UnlockFetch::Passphrase {
+                secret: Zeroizing::new("book-a-passphrase".into()),
+                migrated_legacy_account: None,
+                account: "/books/a/data".into(),
+                cli_owns_legacy: false,
+            })),
+        );
+        assert!(app.secrets.inflight.is_none());
+        assert!(!app.lock.touch_submitting);
+        assert_eq!(app.lock.error, Some(t("chrome:lock.touchIdFailed")));
+    }
+
+    #[test]
+    fn forget_all_does_not_clean_up_the_cli_of_a_book_switched_to() {
+        let mut app = App::new();
+        waiting_book(&mut app, "/books/b/data");
+        app.secrets.forget_all_errors = Some(Vec::new());
+        finish(
+            &mut app,
+            "/books/a/data",
+            Outcome::Forget(ForgetOrigin::ForgetAll, Ok(status(true, false))),
+        );
+        assert!(!app.settings.is_busy("settings.forget_cli"));
+        assert!(app.secrets.forget_all_errors.is_none());
+        assert!(
+            app.secrets
+                .credential_remains
+                .contains(&t("settings:touchId.bookChanged"))
+        );
+    }
+
+    #[test]
+    fn the_catalogs_selected_book_names_the_keychain_account() {
+        let mut app = App::new();
+        assert_eq!(book_root(&app), None);
+        let reply = Reply {
+            kind: "ui.projects.list".into(),
+            data: json!({"projects": [
+                {"id": "default", "data_root": "/state/projects/default/data", "selected": false},
+                {"id": "other", "data_root": "/state/projects/other/data", "selected": true},
+            ]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Duration::ZERO,
+        };
+        on_reply(&mut app, "app.projects", &reply);
+        assert_eq!(
+            book_root(&app).as_deref(),
+            Some("/state/projects/other/data")
+        );
+        // A book waiting on the lock screen comes first.
+        waiting_book(&mut app, "/books/b/data");
+        assert_eq!(book_root(&app).as_deref(), Some("/books/b/data"));
+    }
+
+    #[test]
+    fn the_preview_refusal_is_worded_by_the_app() {
+        assert_eq!(
+            store_error(touch::PROTECTED_ENROLLMENT_ELSEWHERE.into()),
+            t("settings:touchIdEnroll.errorProtectedElsewhere")
+        );
+        assert_eq!(store_error("Keychain said no".into()), "Keychain said no");
     }
 
     #[test]

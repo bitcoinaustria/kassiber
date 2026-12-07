@@ -187,6 +187,7 @@
     "errorPassphrase": "Gib die Datenbank-Passphrase ein.",
     "errorUnlock": "Diese Passphrase entsperrt diese Bücher nicht.",
     "errorNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
+    "errorProtectedElsewhere": "Ein signierter Kassiber-Build hat Touch ID für diese Bücher gespeichert; dieser Build kann das nicht ersetzen. Ändere es dort oder lösche den Eintrag „Kassiber Desktop Biometric Enrollment (Current Set)“ in der Schlüsselbundverwaltung.",
     "errorNotSetUp": "Der macOS-Schlüsselbund hat die gespeicherte Passphrase nicht bestätigt.",
     "errorGeneric": "Entsperren mit Touch ID konnte nicht eingerichtet werden.",
     "notifyTitle": "Touch-ID-Entsperrung aktiviert",
@@ -200,7 +201,8 @@
     "forgetAllConfirm": "Alle gespeicherten Entsperrmethoden für diese Bücher entfernen? Beim nächsten Mal ist die Datenbank-Passphrase erforderlich.",
     "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden.",
     "fallbackCopyRemains": "Touch ID ist eingerichtet, aber eine ältere Kopie der Passphrase von einem anderen Kassiber-Build liegt noch im macOS-Schlüsselbund, und dieser Build darf sie nicht entfernen.",
-    "keychainAccessHint": "Lösche den Eintrag „Kassiber Desktop Biometric Passphrase“ in der Schlüsselbundverwaltung."
+    "keychainAccessHint": "Lösche den Eintrag „Kassiber Desktop Biometric Passphrase“ in der Schlüsselbundverwaltung.",
+    "bookChanged": "Die Bücher haben gewechselt, während Touch ID gearbeitet hat; für die jetzt geöffneten Bücher wurde nichts übernommen. Versuche es erneut."
   },
   "resetWelcome": {
     "confirm": "Willkommensbildschirm erneut anzeigen?\n\nDas löscht nur den lokalen Setup-Status der App. Deine Bücher und Daten auf dem Datenträger bleiben unberührt."

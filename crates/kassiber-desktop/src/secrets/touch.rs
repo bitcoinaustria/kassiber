@@ -43,6 +43,11 @@ pub const DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE: &str =
 pub const DESKTOP_APPLICATION_GATE_MARKER_SERVICE: &str =
     "Kassiber Desktop Biometric Enrollment (Application Gate)";
 
+/// A build without the Keychain group found an entitled build's enrollment marker and will not
+/// add a second copy beside it. The app words it (with the Keychain Access way out, since the
+/// marker can outlive the item when another build owns it).
+pub const PROTECTED_ENROLLMENT_ELSEWHERE: &str = "This preview build cannot replace an existing protected Touch ID item; reopen a production-entitled build to update or remove it.";
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
 const OPERATOR_DESKTOP_ONLY: &str =
     "Touch ID operator unlock is only available in the macOS desktop app.";
@@ -172,7 +177,7 @@ impl Keychain<'_> {
             }
             Err(ProtectedError::MissingEntitlement) => {
                 if self.protected_marker(account)? {
-                    return Err("This preview build cannot replace an existing protected Touch ID item; reopen a production-entitled build to update or remove it.".to_string());
+                    return Err(PROTECTED_ENROLLMENT_ELSEWHERE.to_string());
                 }
                 self.store.set(
                     DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,

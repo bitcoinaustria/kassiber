@@ -790,7 +790,12 @@ builds without the Keychain access group that a protected enrollment exists.
 Login-Keychain items belong to the build that wrote them, so a leftover marker
 from another build (which this one may not delete) never counts as an enrollment
 and never blocks enrolling or forgetting. Forgetting reports any passphrase copy
-it could not remove.
+it could not remove. The Keychain account is the data root of the book the
+daemon actually serves (a book waiting on the lock screen, the root it was
+started or switched to, else the catalog's selected book from
+`ui.projects.list`), and a Touch ID result for another book than the one now
+open is discarded: a passphrase read for one book is never sent to another, and
+Forget all does not clean up the CLI unlock of a book switched to meanwhile.
 Managed-settings reads for this guard fail closed, and the desktop keeps the
 lexical data-root for the settings path even when the Keychain account uses a canonical
 path; a symlinked final `data` directory therefore cannot split the two sides of

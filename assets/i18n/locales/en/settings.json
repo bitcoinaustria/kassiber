@@ -187,6 +187,7 @@
     "errorPassphrase": "Enter the database passphrase.",
     "errorUnlock": "That passphrase did not unlock these books.",
     "errorNotSetUpReason": "Touch ID unlock is not set up: {{reason}}",
+    "errorProtectedElsewhere": "A signed Kassiber build saved Touch ID for these books, and this build cannot replace it. Change it there, or delete the “Kassiber Desktop Biometric Enrollment (Current Set)” entry in Keychain Access.",
     "errorNotSetUp": "The macOS Keychain did not confirm the saved passphrase.",
     "errorGeneric": "Could not set up Touch ID unlock.",
     "notifyTitle": "Touch ID unlock enabled",
@@ -200,7 +201,8 @@
     "forgetAllConfirm": "Remove every saved unlock method for these books? You will need the database passphrase next time.",
     "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed.",
     "fallbackCopyRemains": "Touch ID is set up, but an older copy of the passphrase from another Kassiber build is still in the macOS Keychain, and this build may not remove it.",
-    "keychainAccessHint": "Delete the “Kassiber Desktop Biometric Passphrase” entry in Keychain Access."
+    "keychainAccessHint": "Delete the “Kassiber Desktop Biometric Passphrase” entry in Keychain Access.",
+    "bookChanged": "The books changed while Touch ID was working; nothing was applied to the books now open. Try again."
   },
   "resetWelcome": {
     "confirm": "Show the Welcome screen again?\n\nThis clears only the app's local setup state. Your books and data on disk are not touched."
