@@ -1086,11 +1086,17 @@ impl App {
                     return;
                 }
                 let reply = make_reply(&kind, &rec_kind, &envelope, sent.elapsed());
-                if rec_kind == "auth_required"
-                    && self.on_auth_required(tag, &kind, &envelope, meta.session)
-                    && self.locked
-                    && !kept_tag(tag)
-                {
+                // Asked in this session (a challenge's lock below starts the next one).
+                let current = meta.session == self.session;
+                let challenged = rec_kind == "auth_required"
+                    && self.on_auth_required(tag, &kind, &envelope, meta.session);
+                // After the challenge's lock, which forgets the last book: the daemon names the
+                // book it serves in its status and in its unlock challenge (an answer from before
+                // a book reset names the book just left).
+                if current {
+                    crate::secrets::note_daemon_root(self, &rec_kind, &envelope);
+                }
+                if challenged && self.locked && !kept_tag(tag) {
                     // The challenge locked the app: every screen starts over behind the lock, so
                     // only a caller whose state survives a lock (Logs, Network monitor …) hears it.
                     self.release_parked(tag);
@@ -1346,6 +1352,8 @@ impl App {
         crate::art::begin_sunrise(self);
         // Whatever screens did behind the lock starts over now.
         self.reset_book_state();
+        // The unlock's own status names the book it opened (Touch ID's Keychain account).
+        crate::secrets::note_status_root(self, &status);
         if status.is_object() {
             self.reads.insert(
                 "status".into(),
