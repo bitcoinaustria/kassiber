@@ -85,7 +85,7 @@ fn bundle(lang: &str, namespaces: &[String]) -> BTreeSet<String> {
 fn resolves(keys: &BTreeSet<String>, key: &str) -> bool {
     let group = format!("{key}.");
     keys.contains(key)
-        || ["_one", "_other", "_zero"]
+        || crate::i18n::PluralCategory::ALL_SUFFIXES
             .iter()
             .any(|s| keys.contains(&format!("{key}{s}")))
         || keys

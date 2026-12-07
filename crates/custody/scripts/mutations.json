@@ -25676,8 +25676,8 @@
   {
     "id": "exchange-txid-split-sum",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        if all.iter().map(|o| o.amount_msat).sum::<i128>() != principal(source)\n",
-    "replace": "        if false\n",
+    "find": "        if split.iter().flatten().map(|o| o.amount_msat).sum::<i128>() != principal(source) {\n",
+    "replace": "        if false {\n",
     "expect_failing": [
       "split_payout_producer_refuses_inexact_amounts"
     ],
@@ -26339,6 +26339,56 @@
     "rule": "Stranded amounts are never summed across assets."
   },
   {
+    "id": "bark-deposit-promote",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        } else if exchange::deposit_shape(source, target) {",
+    "replace": "        } else if false {",
+    "expect_failing": [
+      "bark_onchain_receive_funded_exactly_by_an_owned_send_books_a_transfer"
+    ],
+    "rule": "An owned send paying exactly a synced Bark onchain-receive books as a transfer."
+  },
+  {
+    "id": "bark-deposit-receive-fee",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        \"inbound\" => kind == RECEIVE_KIND && raw[\"fee_msat\"].as_i64() == Some(0),",
+    "replace": "        \"inbound\" => kind == RECEIVE_KIND,",
+    "expect_failing": [
+      "bark_onchain_receive_funded_exactly_by_an_owned_send_books_a_transfer"
+    ],
+    "rule": "A Bark onchain-receive with a fee of its own is not an exact deposit and stays held."
+  },
+  {
+    "id": "bark-split-sends",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        graph::is_bark_onchain_row_ref,\n        |out_id, out, _|",
+    "replace": "        |_: &crate::snapshot::Record| false,\n        |out_id, out, _|",
+    "expect_failing": [
+      "bark_send_split_across_two_owned_wallets_books_two_moves"
+    ],
+    "rule": "One Bark send split exactly across several owned wallets books one move per wallet."
+  },
+  {
+    "id": "bark-split-without-row-match",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "if auto.is_empty() && !bark::applies(snapshot) {",
+    "replace": "if auto.is_empty() {",
+    "expect_failing": [
+      "bark_send_split_across_two_owned_wallets_books_two_moves"
+    ],
+    "rule": "A split Bark send forms no row match, so Bark books are searched without one."
+  },
+  {
+    "id": "bark-owner-decided",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "            || amount_time::decided(&pair[\"out\"])\n",
+    "replace": "",
+    "expect_failing": [
+      "bark_rows_the_owner_decided_about_never_link_automatically"
+    ],
+    "rule": "A Bark row the owner set a kind or taxability on is never linked automatically."
+  },
+  {
     "id": "btcpay-chain-hold",
     "file": "crates/custody/src/interpretation/safety.rs",
     "find": "        let mut unproven = btcpay_chain::hold(context, snapshot, &claimed)?;\n",
@@ -26529,5 +26579,65 @@
       "btcpay_row_without_sync_provenance_is_not_linked"
     ],
     "rule": "BTCPay sync provenance binds the row's raw object as the loader read it."
+  },
+  {
+    "id": "bark-recorded-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (bark::shaped(row) && amount_time::chain_event(observation)).then_some(Side::Bark);",
+    "replace": "        return None;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "A synced Bark on-chain row is the recorded counterpart of a platform row of its txid."
+  },
+  {
+    "id": "bark-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    let admitted = |id: &str, side: Side| side != Side::Bark || synced.contains(id);",
+    "replace": "    let admitted = |_: &str, _: Side| true;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "Only a Bark row the Bark sync wrote counts as a recorded counterpart."
+  },
+  {
+    "id": "bark-split-decided-receipt",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "            .any(|(_, row, _)| amount_time::decided(row))\n",
+    "replace": "            .any(|_| false)\n",
+    "expect_failing": [
+      "a_split_bark_send_with_a_decided_receipt_links_no_leg"
+    ],
+    "rule": "A split Bark send whose receipt the owner decided about links no leg automatically."
+  },
+  {
+    "id": "own-lightning-chain-kind",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    hash_source(row).contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_wrong_kind"
+    ],
+    "rule": "A node's chain record (a chain kind) never counts as a Lightning wallet row for a payment-hash link."
+  },
+  {
+    "id": "own-lightning-chain-source",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    kind.contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_chain_hash"
+    ],
+    "rule": "A hash a chain source wrote is no payment hash and never links two Lightning wallets."
+  },
+  {
+    "id": "own-lightning-known-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    matches!((resolved(out), resolved(incoming)), (Some(a), Some(b)) if a == b)\n",
+    "replace": "    resolved(out).unwrap_or_else(|| \"main\".into()) == resolved(incoming).unwrap_or_else(|| \"main\".into())\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_no_network"
+    ],
+    "rule": "Two own Lightning wallets link only on one known network; an unknown network never matches a default."
   }
 ]

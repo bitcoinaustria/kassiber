@@ -418,55 +418,19 @@ pub(crate) fn first_weekday(y: i32, m0: u32) -> u32 {
 /// The calendar's month names and Monday-first weekday initials (`Intl` in the web's UI
 /// locale: en-US, de-AT with `Jänner`).
 pub(crate) fn months(l: Lang) -> [&'static str; 12] {
-    match l {
-        Lang::En => [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ],
-        Lang::De => [
-            "Jänner",
-            "Februar",
-            "März",
-            "April",
-            "Mai",
-            "Juni",
-            "Juli",
-            "August",
-            "September",
-            "Oktober",
-            "November",
-            "Dezember",
-        ],
-    }
+    *crate::format::long_months_in(l)
 }
 
 /// The short month names `formatDisplay` uses (en-US `Dec`, de-AT `Dez.`).
 pub(crate) fn months_short(l: Lang) -> [&'static str; 12] {
-    match l {
-        Lang::En => [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ],
-        Lang::De => [
-            "Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.",
-            "Dez.",
-        ],
-    }
+    *crate::format::short_months_in(l)
 }
 
 pub(crate) fn weekdays(l: Lang) -> [&'static str; 7] {
-    match l {
-        Lang::En => ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
-        Lang::De => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+    if l.is_german() {
+        ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    } else {
+        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
     }
 }
 
@@ -477,9 +441,10 @@ pub fn format_display(v: &str, l: Lang) -> String {
         return t("overview:exitTax.pickDate");
     }
     let (y, m, d) = parse_iso(v);
-    match l {
-        Lang::En => format!("{} {d:02}, {y}", months_short(l)[m as usize]),
-        Lang::De => format!("{d:02}. {} {y}", months_short(l)[m as usize]),
+    if l.is_german() {
+        format!("{d:02}. {} {y}", months_short(l)[m as usize])
+    } else {
+        format!("{} {d:02}, {y}", months_short(l)[m as usize])
     }
 }
 
@@ -647,7 +612,8 @@ fn percent(rate: f64) -> String {
     let v = format!("{:.1}", rate * 100.0);
     match lang() {
         Lang::En => format!("{v}%"),
-        Lang::De => format!("{} %", v.replace('.', ",")),
+        Lang::DeCh => format!("{v} %"),
+        Lang::De | Lang::DeDe => format!("{} %", v.replace('.', ",")),
     }
 }
 

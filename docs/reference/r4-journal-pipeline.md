@@ -108,7 +108,7 @@ implementation measurements below record the compact and changed-row writers.
 
 ### Method
 
-- Python: [`scripts/benchmark-journals-phases.py`](../../scripts/benchmark-journals-phases.py)
+- Python: `scripts/benchmark-journals-phases.py` (tag `archive/python-backend`)
   runs the real CLI entry point (`kassiber --machine journals process`) in a
   fresh interpreter on a fresh copy of the book, with wall-clock wrappers
   around each phase. The custody stage spans come from the build observer.
@@ -137,7 +137,7 @@ The generic books were created with this branch's Python CLI from the
 `bench.py` generator's CSVs. The multi-wallet and barrier books are the
 performance checkpoint's bench books. Those generators lived in the local
 verification tooling; R4-1 commits the generic and multi-wallet ones as
-[`scripts/journals-bench-books.py`](../../scripts/journals-bench-books.py),
+`scripts/journals-bench-books.py` (tag `archive/python-backend`),
 which writes byte-identical CSVs:
 
 | Book | Shape |
@@ -1340,7 +1340,7 @@ above. The other lines are targets.
 
 Four tools time a step, and the step record keeps what they report.
 
-- **Bench books.** [`scripts/journals-bench-books.py`](../../scripts/journals-bench-books.py)
+- **Bench books.** `scripts/journals-bench-books.py` (tag `archive/python-backend`)
   builds a book with this checkout's CLI from a committed seed: `generic`
   (seed 1) or `multi-wallet` (seed 7), at any size. Its CSVs are
   byte-identical to the books the design measured. The multi-wallet book pairs
@@ -1348,7 +1348,7 @@ Four tools time a step, and the step record keeps what they report.
   components; at 20,000 transactions that takes about 15 minutes. The book
   ends processed, and `bench-book.json` records its shape, seed and CSV
   digests.
-- **Python profile.** [`scripts/benchmark-journals-phases.py`](../../scripts/benchmark-journals-phases.py)
+- **Python profile.** `scripts/benchmark-journals-phases.py` (tag `archive/python-backend`)
   times Python's phases on a fresh copy of the book and writes the raw
   snapshot. `--rust-runs 0` skips its binding comparison.
 - **Rust bench.** `crates/journals` holds `kassiber_journals::compute`:
@@ -1363,7 +1363,7 @@ Four tools time a step, and the step record keeps what they report.
   response text, which only the parity harness needs. `--check` compares the
   pipeline's fusion with `custody_with_fusion` over request files. Release
   builds never enable `timing`.
-- **Recorder.** [`scripts/journals-bench-record.py`](../../scripts/journals-bench-record.py)
+- **Recorder.** `scripts/journals-bench-record.py` (tag `archive/python-backend`)
   runs Python and Rust back to back on one book and appends a record.
   `--rust-before` adds the previous step's bench to every pair, so a step's
   before and after come from the same minutes; every Rust run must report

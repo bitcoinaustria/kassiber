@@ -18,7 +18,7 @@ if [ ! -f "$MANIFEST" ]; then
 fi
 
 manifest_get() {
-  python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' "$MANIFEST" "$1"
+  python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' "$MANIFEST" "$1"
 }
 
 PROJECT="$(manifest_get compose_project)"

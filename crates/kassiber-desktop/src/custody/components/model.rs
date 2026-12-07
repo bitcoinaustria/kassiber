@@ -168,10 +168,11 @@ pub fn format_exact_integer(v: &Value) -> String {
     match exact_nonneg(v) {
         Some(n) => {
             let digits = n.to_string();
-            let sep = if crate::i18n::lang() == crate::i18n::Lang::De {
-                '\u{a0}'
-            } else {
-                ','
+            let sep = match crate::i18n::lang() {
+                crate::i18n::Lang::En => ',',
+                crate::i18n::Lang::De => '\u{a0}',
+                crate::i18n::Lang::DeDe => '.',
+                crate::i18n::Lang::DeCh => '’',
             };
             let mut out = String::new();
             for (i, c) in digits.chars().enumerate() {

@@ -132,10 +132,13 @@ fn tick(p: &Point) -> String {
     const DE: [&str; 12] = [
         "Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
     ];
-    let names = if crate::i18n::lang() == crate::i18n::Lang::De {
-        DE
-    } else {
-        EN
+    const DE_STD: [&str; 12] = [
+        "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+    ];
+    let names = match crate::i18n::lang() {
+        crate::i18n::Lang::En => EN,
+        crate::i18n::Lang::De => DE,
+        crate::i18n::Lang::DeDe | crate::i18n::Lang::DeCh => DE_STD,
     };
     format!(
         "{} {:02}",

@@ -59,12 +59,15 @@ class RegtestExchangeApiTest(unittest.TestCase):
                     "SELECT COUNT(*) FROM transactions WHERE profile_id = ?", (main_profile["id"],),
                 ).fetchone()[0], 0)
                 rows = conn.execute(
-                    "SELECT external_id, direction, amount, fee FROM transactions WHERE profile_id = ?",
+                    "SELECT external_id, direction, amount, fee, raw_json FROM transactions WHERE profile_id = ?",
                     (report["profile_id"],),
                 ).fetchall()
                 amounts = {row["external_id"]: (row["direction"], row["amount"], row["fee"]) for row in rows}
-                self.assertEqual(amounts["ab" * 32], ("outbound", 600000000, 0))
-                self.assertEqual(amounts["cd" * 32], ("inbound", 200000000, 0))
+                raw = {row["external_id"]: json.loads(row["raw_json"]) for row in rows}
+                self.assertEqual(amounts["coinbase:fixture-withdrawal"], ("outbound", 600000000, 0))
+                self.assertEqual(amounts["coinbase:fixture-deposit"], ("inbound", 200000000, 0))
+                self.assertEqual(raw["coinbase:fixture-withdrawal"]["network"]["hash"], "ab" * 32)
+                self.assertEqual(raw["coinbase:fixture-deposit"]["network"]["hash"], "cd" * 32)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM chain_observation_provenance").fetchone()[0], 0)
                 backend = conn.execute("SELECT token, auth_header FROM backends WHERE kind = 'coinbase'").fetchone()
                 self.assertTrue(backend["token"] and backend["auth_header"])

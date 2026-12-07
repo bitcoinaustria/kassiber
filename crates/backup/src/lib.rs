@@ -3,6 +3,8 @@
 pub mod archive;
 pub mod desktop;
 mod encryption;
+#[cfg(feature = "test-hooks")]
+pub use encryption::with_test_work_factor;
 pub use encryption::{open_with_passphrase, seal_with_passphrase};
 pub mod service;
 
