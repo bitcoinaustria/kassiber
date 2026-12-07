@@ -1,5 +1,5 @@
 //! The page frame and widgets Journals and Exit tax share: `screenShellClassName`, shadcn
-//! `Tabs`, `Table`, `Badge`, `Button` and `Skeleton`, the review tones and `ScreenSkeleton`.
+//! `Tabs`, `Button` and `Skeleton`, table column sizing, the review tones and `ScreenSkeleton`.
 
 use rune::{Color, Cx, El, Icon, TextStyle, col, el, row, text};
 
@@ -39,60 +39,6 @@ pub enum Tone {
     Warning,
     Alert,
     Neutral,
-}
-
-fn hex(s: &str) -> Color {
-    rune::color::hex(s).unwrap_or(Color::WHITE)
-}
-
-/// Tailwind palette steps the banners use: (500, 600, 400, 700).
-pub struct Hue {
-    pub c500: Color,
-    pub c600: Color,
-    pub c400: Color,
-    pub c700: Color,
-}
-
-pub fn amber() -> Hue {
-    Hue {
-        c500: hex("#f59e0b"),
-        c600: hex("#d97706"),
-        c400: hex("#fbbf24"),
-        c700: hex("#b45309"),
-    }
-}
-pub fn sky() -> Hue {
-    Hue {
-        c500: hex("#0ea5e9"),
-        c600: hex("#0284c7"),
-        c400: hex("#38bdf8"),
-        c700: hex("#0369a1"),
-    }
-}
-pub fn emerald() -> Hue {
-    Hue {
-        c500: hex("#10b981"),
-        c600: hex("#059669"),
-        c400: hex("#34d399"),
-        c700: hex("#047857"),
-    }
-}
-
-/// `text-<hue>-600 dark:text-<hue>-400`.
-pub fn hue_ink(tk: &Tk, h: &Hue) -> Color {
-    if tk.dark { h.c400 } else { h.c600 }
-}
-
-/// A `rounded-lg border border-<hue>-500/30 bg-<hue>-500/10 p-4` banner.
-pub fn banner(tk: &Tk, h: &Hue) -> El {
-    row()
-        .w_full()
-        .gap(tk.r(0.75))
-        .padding(tk.r(1.0))
-        .radius(tk.r(0.5))
-        .fill(h.c500.alpha(0.1))
-        .border(1.0, h.c500.alpha(0.3))
-        .border_layout()
 }
 
 /// A table column's CSS width: `Auto(min-w)` (0 for none) or a fixed `w-[…px]`.
@@ -180,82 +126,6 @@ pub fn column_widths(cols: &[Col], content: &[f32], table_w: f32) -> Vec<f32> {
         .collect()
 }
 
-/// A laid-out table: widths per column.
-pub struct Table {
-    pub cols: Vec<Col>,
-    pub widths: Vec<f32>,
-    /// Wider than its box (`min-w-[…]` above the box's width): it scrolls sideways.
-    pub overflow: bool,
-}
-
-impl Table {
-    /// Lays out `cols` for `labels` (the header) and the widest body cell per column
-    /// (`content`, without padding) in a table of `w-full` with `min-w-[min]`.
-    pub fn auto(
-        tk: &Tk,
-        cols: &[Col],
-        labels: &[f32],
-        content: &[f32],
-        avail: f32,
-        min: f32,
-    ) -> Table {
-        let pad = tk.r(1.0);
-        let widest: Vec<f32> = labels
-            .iter()
-            .zip(content)
-            .map(|(l, c)| l.max(*c) + pad)
-            .collect();
-        let widths = column_widths(cols, &widest, avail.max(min));
-        let overflow = widths.iter().sum::<f32>() > avail + 0.5;
-        Table {
-            cols: cols.to_vec(),
-            widths,
-            overflow,
-        }
-    }
-
-    fn total(&self) -> f32 {
-        self.widths.iter().sum()
-    }
-
-    fn boxed(&self, i: usize) -> El {
-        let b = rune::col()
-            .w(self.widths[i])
-            .min_w(self.widths[i])
-            .px(0.0)
-            .justify_center();
-        if self.cols[i].right {
-            b.items_end()
-        } else {
-            b.items_start()
-        }
-    }
-
-    /// A header cell: the table kit's label (`text-sm font-medium text-muted-foreground`).
-    pub fn th(&self, tk: &Tk, i: usize, label: &str) -> El {
-        self.boxed(i)
-            .h(tk.r(crate::ui::table::HEAD_H))
-            .px(tk.r(crate::ui::table::PX))
-            .child(crate::ui::table::th_text(tk, label))
-    }
-
-    /// `TableCell` (`p-2 align-middle`).
-    pub fn td(&self, tk: &Tk, i: usize, content: El) -> El {
-        self.boxed(i).padding(tk.r(0.5)).child(content)
-    }
-
-    /// The table in its `overflow-x-auto` box (`key` names the box, whose width the next
-    /// layout reads back through [`avail`]), a scroll region named `label`.
-    pub fn view(&self, key: &str, label: String, header: El, rows: Vec<El>) -> El {
-        crate::ui::table::hscroll_if(
-            key,
-            label,
-            self.overflow,
-            col().w(self.total()).child(header).children(rows),
-        )
-    }
-}
-
 /// The width a table box had at the last layout, else `fallback`.
 pub fn avail(cx: &Cx<App>, key: &str, fallback: f32) -> f32 {
     cx.layout_size(key)
@@ -273,28 +143,6 @@ pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
         tk.r(16.0)
     };
     win_w(app, cx) - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad()
-}
-
-/// The header row (the table kit's band).
-pub fn thead(tk: &Tk, cells: Vec<El>) -> El {
-    crate::ui::table::head(tk).children(cells)
-}
-
-/// A body row (the table kit's: a rule under it but the last, `hover:bg-muted/35`).
-pub fn trow(tk: &Tk, last: bool, cells: Vec<El>) -> El {
-    crate::ui::table::tr(tk, last)
-        .items_stretch()
-        .children(cells)
-}
-
-/// A label in `ink` (`crate::ui::tag`; the fill and border are no longer drawn).
-pub fn badge(tk: &Tk, label: &str, ink: Color, _fill: Color, _border: Color) -> El {
-    crate::ui::tag(tk, ink, None, label)
-}
-
-/// A neutral label.
-pub fn outline_badge(tk: &Tk, label: &str, ink: Color) -> El {
-    crate::ui::tag(tk, ink, None, label)
 }
 
 /// `Skeleton`: `animate-pulse rounded-md bg-accent`.
@@ -438,14 +286,6 @@ pub fn screen_skeleton(tk: &Tk, title_w: f32, wide: bool) -> El {
 /// Text that blurs while amounts are hidden (`.sensitive`).
 pub fn sens(s: impl Into<String>, style: TextStyle, color: Color, hidden: bool) -> El {
     crate::ui::sensitive(s, style, color, hidden)
-}
-
-/// `underline underline-offset-2`: Rune text has no decoration, so a 1 px rule 2 px under it.
-pub fn underlined(tk: &Tk, t: El, color: Color) -> El {
-    let _ = tk;
-    col()
-        .child(t)
-        .child(el().h(1.0).w_full().mt(-1.0).fill(color))
 }
 
 // ---- Page kit -----------------------------------------------------------------------------

@@ -229,6 +229,12 @@ fn frozen_residuals(definition: &mut Value) {
         "custody_review_plan" | "custody_review_apply" => {
             drop_choice(properties, "classification", "network_fee")
         }
+        // The preview's what-if price (docs/reference/tax.md#exit-tax-what-if-price).
+        "reports_exit_tax_preview" => {
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("assumed_btc_price"));
+            }
+        }
         _ => (),
     }
 }

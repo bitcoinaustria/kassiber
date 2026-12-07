@@ -135,19 +135,23 @@ pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<V
                 .with_details(dict([("type", s(type_name(args)))])));
         }
         if kind == "ui.reports.exit_tax_preview" {
-            return book.reports(
-                kind,
-                &dict([
-                    (
-                        "departure_date",
-                        get(args, "departure_date").cloned().unwrap_or(Value::Null),
-                    ),
-                    (
-                        "destination",
-                        get(args, "destination").cloned().unwrap_or(Value::Null),
-                    ),
-                ]),
-            );
+            let mut forwarded = dict([
+                (
+                    "departure_date",
+                    get(args, "departure_date").cloned().unwrap_or(Value::Null),
+                ),
+                (
+                    "destination",
+                    get(args, "destination").cloned().unwrap_or(Value::Null),
+                ),
+            ]);
+            // The opt-in what-if price; absent, the read is the market-price preview.
+            if let Some(price) =
+                get(args, "assumed_btc_price").filter(|v| !matches!(v, Value::Null))
+            {
+                kassiber_envelope::set(&mut forwarded, "assumed_btc_price", price.clone());
+            }
+            return book.reports(kind, &forwarded);
         }
         return book.reports(kind, args);
     }

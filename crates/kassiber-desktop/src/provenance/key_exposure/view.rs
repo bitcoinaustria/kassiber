@@ -524,16 +524,18 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
         list = list.child(address_row(app, tk, a, i));
     }
     if shown < rows.len() {
-        let more = (rows.len() - shown).min(PAGE);
         let total = rows.len();
+        // The next addresses show as the list's end scrolls into view.
+        list = list.child(crate::ui::more::end("ke", shown, |a: &mut App| {
+            let s = &mut a.provenance.key_exposure;
+            s.shown = s.shown.max(PAGE) + PAGE;
+        }));
         list = list.child(
             row()
                 .w_full()
                 .px(tk.r(1.0))
                 .py(tk.r(0.5))
-                .gap(tk.r(0.75))
                 .center_y()
-                .justify_between()
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .border_layout()
                 .child(
@@ -543,21 +545,6 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
                     ))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg),
-                )
-                .child(
-                    w::button(
-                        tk,
-                        "ke-more",
-                        Variant::Ghost,
-                        w::Size::Xs,
-                        None,
-                        &tc("keyExposure:list.showMore", more, &[]),
-                        true,
-                    )
-                    .on_press(move |a: &mut App| {
-                        let s = &mut a.provenance.key_exposure;
-                        s.shown = (s.shown.max(PAGE) + PAGE).min(total);
-                    }),
                 ),
         );
     }

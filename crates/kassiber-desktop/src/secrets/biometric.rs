@@ -223,7 +223,13 @@ impl Biometric for Fake {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::Native;
+pub use macos::{Native, entitled};
+
+/// Not a Mac: no Keychain access group.
+#[cfg(not(target_os = "macos"))]
+pub fn entitled() -> bool {
+    false
+}
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -245,7 +251,7 @@ mod macos {
     /// build with its provisioning profile). Without one the data-protection Keychain answers
     /// queries with "not found" rather than errSecMissingEntitlement, so a lookup could not tell
     /// "nothing saved" from "cannot see it".
-    fn entitled() -> bool {
+    pub fn entitled() -> bool {
         use core_foundation::array::CFArray;
         use core_foundation::base::{CFRelease, CFType, CFTypeRef, TCFType};
         use core_foundation::string::{CFString, CFStringRef};
@@ -551,6 +557,14 @@ mod macos {
         #[test]
         #[ignore]
         fn entitled_bundle_protected_lifecycle() {
+            // The signed release knows it is one, from its own signature.
+            assert!(entitled());
+            assert_eq!(
+                crate::secrets::store::default_secret_store_availability(),
+                crate::secrets::store::SecretStoreAvailability::Available {
+                    identity_strength: crate::secrets::store::IdentityStrength::Production
+                }
+            );
             let service = "Kassiber Rune Desktop Test Only (Protected)";
             let account = "rune-protected-probe";
             let _ = Native.protected_delete(service, account);

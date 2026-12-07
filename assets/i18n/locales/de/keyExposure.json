@@ -40,8 +40,6 @@
     "title": "Adressen",
     "emptyFilter": "Keine Adressen dieser Art.",
     "shown": "{{shown}} von {{total}} angezeigt",
-    "showMore_one": "{{count}} weitere anzeigen",
-    "showMore_other": "{{count}} weitere anzeigen",
     "noneFunded": "Keine dieser Adressen hat derzeit Guthaben.",
     "showEmpty_one": "{{count}} leere Adresse anzeigen",
     "showEmpty_other": "{{count}} leere Adressen anzeigen",

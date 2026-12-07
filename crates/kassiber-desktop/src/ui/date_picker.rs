@@ -247,7 +247,9 @@ fn tnum(s: TextStyle) -> TextStyle {
 
 // ---- Actions ---------------------------------------------------------------------------------
 
-fn toggle_open(app: &mut App, access: Access, key: &'static str, current: &str) {
+/// Opens the picker `key` on `current`'s month (today's when empty), or closes it when it is
+/// the one open. For a host that draws its own trigger and mounts the popover with [`mount`].
+pub fn toggle_open(app: &mut App, access: Access, key: &'static str, current: &str) {
     let already = (access.get)(app).is_some_and(|p| p.key == key);
     if already {
         *(access.get_mut)(app) = None;
@@ -407,23 +409,55 @@ pub fn render(
         );
     }
 
-    if open && let Some(state) = (access.get)(app) {
-        let close = move |a: &mut App| *(access.get_mut)(a) = None;
-        layer.push(rune_kit::scrim(format!("{key}-scrim"), close));
-        let pop = popover(tk, access, key, label, state, trimmed, clearable, on_select)
-            .key(format!("{key}-popover"))
-            .modal(true, close)
-            .focus_return(key.to_owned());
-        layer.push(crate::shell::anchored(
-            tk,
-            pop,
-            key,
-            Placement::BottomStart,
-            4.0,
-        ));
+    if enabled {
+        mount(
+            app, tk, layer, access, key, label, trimmed, clearable, on_select,
+        );
     }
 
     frame
+}
+
+/// Mounts the calendar popover under the element `key` into `layer` while the picker `key` is
+/// open: the form field above, or a host's own trigger (a toolbar button) that opens it with
+/// [`toggle_open`].
+#[allow(clippy::too_many_arguments)]
+pub fn mount(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    access: Access,
+    key: &'static str,
+    label: &str,
+    value: &str,
+    clearable: bool,
+    on_select: fn(&mut App, String),
+) {
+    let Some(state) = (access.get)(app).filter(|p| p.key == key) else {
+        return;
+    };
+    let close = move |a: &mut App| *(access.get_mut)(a) = None;
+    layer.push(rune_kit::scrim(format!("{key}-scrim"), close));
+    let pop = popover(
+        tk,
+        access,
+        key,
+        label,
+        state,
+        value.trim(),
+        clearable,
+        on_select,
+    )
+    .key(format!("{key}-popover"))
+    .modal(true, close)
+    .focus_return(key.to_owned());
+    layer.push(crate::shell::anchored(
+        tk,
+        pop,
+        key,
+        Placement::BottomStart,
+        4.0,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
