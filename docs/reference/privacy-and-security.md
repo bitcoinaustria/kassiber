@@ -1095,10 +1095,12 @@ Export performs no network I/O.
   host) comes before any request, so the key never leaves. Use the
   server's `https://` address; a self-hosted server on your network needs
   a certificate the system trusts or a Tor address reached through a Tor
-  proxy on this computer (2026-12-07). The guard checks where the proxy
-  runs, not what it is: a local proxy that is not Tor cannot reach a
-  `.onion` address, and one that hands it to Tor sends it over Tor's
-  encrypted onion circuit.
+  proxy on this computer (2026-12-07). The guard checks where the
+  configured proxy runs, not what it is or where it forwards: Tor on this
+  computer carries an `.onion` request over its encrypted onion circuit,
+  but a local proxy you chain to a Tor proxy on another machine sends the
+  request in the clear on that hop, which the guard cannot see and does
+  not cover. Point `tor_proxy` at Tor on this computer.
 - **Fixed, identifying `User-Agent`.** Every outbound HTTP request
   advertises `kassiber/<version>`.
 - **Legacy data-root continuity.** Kassiber atomically renames safe modern
