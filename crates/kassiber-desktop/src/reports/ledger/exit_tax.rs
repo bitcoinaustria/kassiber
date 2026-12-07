@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 
 use super::common::{self as c, Col, sens, tnum};
 use crate::app::{App, Load, Reply, ToastTone};
-use crate::custody::model::is_bitcoin;
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -178,6 +177,15 @@ impl ExitUi {
     fn report(&self) -> Option<&Value> {
         self.cache.get(&self.preview_key()).and_then(Load::ready)
     }
+}
+
+/// Whether the core values `asset` as Bitcoin, at the what-if price: on-chain and Liquid BTC
+/// (`kassiber_store::assets::is_bitcoin`), narrower than custody's exchange spellings.
+fn is_bitcoin(asset: &str) -> bool {
+    matches!(
+        asset.trim().to_ascii_uppercase().as_str(),
+        "BTC" | "LBTC" | "L-BTC"
+    )
 }
 
 // ---- Loading ------------------------------------------------------------------------------
@@ -1003,8 +1011,11 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, f: &Facts) -> El {
             &[("price", &price_label(p, &f.ccy))],
         )
     });
+    // The tiles describe the figures they show: a what-if answer prices BTC itself, so only
+    // its own gaps make it provisional (a missing market quote stays in the readiness notice).
+    let shown_incomplete = Facts::of(r).incomplete();
     let provisional = |s: Stat, quiet: String| {
-        if f.incomplete() {
+        if shown_incomplete {
             s.line_with(
                 t("overview:exitTax.metrics.provisional"),
                 Some(tk.warn.solid),
@@ -2469,10 +2480,18 @@ mod tests {
                 .count()
         };
         let mut app = crate::app::tests::quiet_app();
-        step(&mut app);
+        app.route = crate::app::Route("/exit-tax".into());
+        crate::reports::ledger::poll(&mut app, &mut Tx::default());
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, _)| k == "ui.reports.exit_tax_preview"),
+            "{:?}",
+            app.sent
+        );
         app.reports.ledger.exit.date = "2025-11-10".into();
         set_assumed(&mut app, Some("150000".into()));
-        step(&mut app);
+        crate::reports::ledger::poll(&mut app, &mut Tx::default());
         assert!(
             app.sent
                 .iter()
