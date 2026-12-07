@@ -254,6 +254,23 @@ pub(crate) fn lightning_links(config: &Value) -> Vec<(String, String, String)> {
     out
 }
 
+/// The wallet a store's Lightning is linked to (`btcpay_lightning`), if any.
+pub(crate) fn lightning_link_owner(
+    conn: &Connection,
+    profile_id: &str,
+    backend: &str,
+    store: &str,
+) -> Result<Option<String>> {
+    Ok(existing_routes(conn, profile_id, &[backend.to_owned()])?
+        .into_iter()
+        .find(|r| {
+            field(r, "action") == &s("lightning_wallet")
+                && !truthy(field(r, "deprecated"))
+                && text(field(r, "store_id")) == store
+        })
+        .map(|r| text(field(&r, "wallet"))))
+}
+
 fn route(fields: Vec<(&str, Value)>) -> Value {
     dict(fields)
 }
@@ -358,8 +375,24 @@ pub fn existing_routes(
             ]));
         }
         // A Lightning wallet the store's Lightning settles in: the wallet syncs
-        // itself, so the store's invoices stay records and no ledger may book them.
+        // itself, so the store's invoices stay records and no ledger may book
+        // them. A ledger books its whole group (BTC-LN and BTC-LNURL alike), so
+        // a link to either method stands for both.
+        let mut linked: Vec<(String, String, String)> = Vec::new();
         for (backend, store, method) in lightning_links(&config) {
+            let group = if methods::ledger_group(&method).as_deref() == Some("lightning") {
+                vec!["BTC-LN".to_owned(), "BTC-LNURL".to_owned()]
+            } else {
+                vec![method]
+            };
+            for method in group {
+                let key = (backend.clone(), store.clone(), method);
+                if !linked.contains(&key) {
+                    linked.push(key);
+                }
+            }
+        }
+        for (backend, store, method) in linked {
             if !wanted.contains(&backend) {
                 continue;
             }

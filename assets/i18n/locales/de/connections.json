@@ -126,7 +126,7 @@
   },
   "storeMethods": {
     "title": "Zahlungsarten von {{store}}",
-    "desc": "Wohin das Geld jeder Zahlungsart geht. Trennen hebt nur eine von dir gesetzte Verknüpfung auf; eine aus BTCPay importierte Wallet archivierst oder entfernst du auf ihrer Seite, damit ihr Verlauf bleibt, wenn der Store auf ein anderes Plugin wechselt.",
+    "desc": "Wohin das Geld jeder Zahlungsart geht. Trennen hebt nur eine von dir gesetzte Verknüpfung auf; eine aus BTCPay importierte Wallet archivierst oder entfernst du auf ihrer Seite. Archiviere sie, wenn der Store auf ein anderes Plugin wechselt: Ihr Verlauf bleibt, Entfernen löscht dagegen ihre Transaktionen.",
     "unlink": "Trennen",
     "openWallet": "Wallet öffnen",
     "recordsOnly": "Nur Rechnungsdaten",
@@ -137,7 +137,8 @@
     "removeTitle": "{{store}} entfernen?",
     "removeDesc_one": "Kassiber verknüpft die Zahlungen dieses Stores nicht mehr: {{count}} verknüpfte Wallet wird getrennt, und seine Rechnungen werden nicht mehr als Rechnungsdaten geführt. Guthaben und Verlauf bleiben.",
     "removeDesc_other": "Kassiber verknüpft die Zahlungen dieses Stores nicht mehr: {{count}} verknüpfte Wallets werden getrennt, und seine Rechnungen werden nicht mehr als Rechnungsdaten geführt. Guthaben und Verlauf bleiben.",
-    "removeKeeps": "Aus BTCPay importierte Wallets bleiben: archiviere oder entferne sie auf ihren Seiten ({{wallets}}).",
+    "removeKeeps": "Aus BTCPay importierte Wallets bleiben ({{wallets}}): Archiviere eine, um ihren Verlauf zu behalten, oder entferne sie auf ihrer Seite, was ihre Transaktionen löscht.",
+    "removeNothing": "Dieser Store hat nur aus BTCPay importierte Wallets, es gibt also nichts zu trennen. Archiviere oder entferne sie auf ihren Seiten.",
     "removeConfirm": "Store entfernen",
     "removing": "Wird entfernt…",
     "removedTitle": "{{store}} entfernt"

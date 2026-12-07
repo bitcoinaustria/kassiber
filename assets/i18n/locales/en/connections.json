@@ -126,7 +126,7 @@
   },
   "storeMethods": {
     "title": "Payment methods of {{store}}",
-    "desc": "Where each payment method's money goes. Unlinking only undoes a link you made; a wallet imported from BTCPay is archived or removed on its own page, so its history stays when the store switches to another plugin.",
+    "desc": "Where each payment method's money goes. Unlinking only undoes a link you made; a wallet imported from BTCPay is archived or removed on its own page. Archive it when the store switches to another plugin: its history stays, while removing it deletes its transactions.",
     "unlink": "Unlink",
     "openWallet": "Open wallet",
     "recordsOnly": "Invoice records only",
@@ -137,7 +137,8 @@
     "removeTitle": "Remove {{store}}?",
     "removeDesc_one": "Kassiber stops linking this store's payments: {{count}} linked wallet is unlinked and its invoices stop being kept as records. Balances and history stay.",
     "removeDesc_other": "Kassiber stops linking this store's payments: {{count}} linked wallets are unlinked and its invoices stop being kept as records. Balances and history stay.",
-    "removeKeeps": "Wallets imported from BTCPay stay: archive or remove them on their pages ({{wallets}}).",
+    "removeKeeps": "Wallets imported from BTCPay stay ({{wallets}}): archive one to keep its history, or remove it on its page, which deletes its transactions.",
+    "removeNothing": "This store only has wallets imported from BTCPay, so there is nothing to unlink. Archive or remove them on their pages.",
     "removeConfirm": "Remove store",
     "removing": "Removing…",
     "removedTitle": "{{store}} removed"

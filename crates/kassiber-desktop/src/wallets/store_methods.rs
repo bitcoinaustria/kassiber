@@ -10,7 +10,7 @@ use rune::{El, col, row, text};
 
 use super::detail::ui::{dialog, dialog_footer, dialog_header};
 use super::groups::{self, Group, Member, Method};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -27,8 +27,8 @@ pub struct Dialog {
     pub kind: Kind,
     /// The store's group key.
     pub store: String,
-    /// Requests still out.
-    pub pending: usize,
+    /// Requests still out: only their answers reach this dialog.
+    pub out: Vec<Ticket>,
     pub error: Option<String>,
 }
 
@@ -50,7 +50,7 @@ pub fn open(a: &mut App, kind: Kind, store: String) {
     a.wallets.list.store_dialog = Some(Dialog {
         kind,
         store,
-        pending: 0,
+        out: Vec::new(),
         error: None,
     });
 }
@@ -60,7 +60,7 @@ pub fn close(a: &mut App) {
         .list
         .store_dialog
         .as_ref()
-        .is_some_and(|d| d.pending > 0)
+        .is_some_and(|d| !d.out.is_empty())
     {
         return;
     }
@@ -68,35 +68,39 @@ pub fn close(a: &mut App) {
 }
 
 /// Sends one unlink: from `wallet`, or the store's invoice records when `wallet` is none.
-fn detach(a: &mut App, g: &Group, method: &str, wallet: Option<&str>, if_present: bool) -> bool {
+/// `if_present` makes a link that is already gone a success (removing a store, or retrying).
+fn detach(a: &mut App, g: &Group, method: &str, wallet: Option<&str>, if_present: bool) -> Ticket {
     let mut args = serde_json::json!({
         "backend": g.backend,
         "store_id": g.store_id,
         "payment_method_id": method,
     });
-    match wallet {
-        Some(w) => args["wallet"] = w.into(),
-        None if if_present => args["if_present"] = true.into(),
-        None => {}
+    if let Some(w) = wallet {
+        args["wallet"] = w.into();
     }
-    a.send("ui.connections.btcpay.detach", args, TAG).is_some()
+    if if_present {
+        args["if_present"] = true.into();
+    }
+    a.send_ticket("ui.connections.btcpay.detach", args, TAG)
 }
 
-fn started(a: &mut App, sent: usize) {
+fn started(a: &mut App, out: Vec<Ticket>) {
     if let Some(d) = a.wallets.list.store_dialog.as_mut() {
-        d.pending += sent;
+        d.out.extend(out);
         d.error = None;
     }
 }
 
 fn unlink(a: &mut App, key: &str, method: String, wallet: Option<String>) {
     let Some(g) = store(a, key) else { return };
-    let sent = usize::from(detach(a, &g, &method, wallet.as_deref(), false));
-    started(a, sent);
+    let ticket = detach(a, &g, &method, wallet.as_deref(), false);
+    started(a, vec![ticket]);
 }
 
 /// Every link of the store: each wallet the user linked, then the invoice records of every
-/// method (a Lightning link keeps them after its wallet goes).
+/// method (a Lightning link keeps them after its wallet goes, and an on-chain method may have
+/// had them before a wallet was linked). Links already gone count as done, so a retry after a
+/// partial failure finishes the rest.
 fn remove_all(a: &mut App) {
     let Some(key) = a
         .wallets
@@ -108,30 +112,45 @@ fn remove_all(a: &mut App) {
         return;
     };
     let Some(g) = store(a, &key) else { return };
-    let mut sent = 0;
+    let mut out = Vec::new();
     for m in g.wallets.iter().filter(|m| m.role == "mapped") {
         for method in &m.methods {
-            sent += usize::from(detach(a, &g, &method.id, Some(&m.wallet_id), false));
+            out.push(detach(a, &g, &method.id, Some(&m.wallet_id), true));
         }
     }
     for method in g.all_methods() {
-        if matches!(method.settlement.as_str(), "lightning" | "lnurl")
-            || g.records_only.iter().any(|r| r.id == method.id)
-        {
-            sent += usize::from(detach(a, &g, &method.id, None, true));
-        }
+        out.push(detach(a, &g, &method.id, None, true));
     }
-    started(a, sent);
+    started(a, out);
+}
+
+/// Whether Remove store has anything to undo: a linked wallet, invoice records, or a Lightning
+/// method (whose link left records behind). Wallets imported from BTCPay are not undone here.
+fn removable(g: &Group) -> bool {
+    g.wallets.iter().any(|m| m.role == "mapped")
+        || !g.records_only.is_empty()
+        || g.all_methods()
+            .iter()
+            .any(|m| matches!(m.settlement.as_str(), "lightning" | "lnurl"))
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag != TAG {
         return;
     }
+    let Some(i) = app
+        .wallets
+        .list
+        .store_dialog
+        .as_ref()
+        .and_then(|d| d.out.iter().position(|t| t.answers(app)))
+    else {
+        return;
+    };
     let Some(d) = app.wallets.list.store_dialog.as_mut() else {
         return;
     };
-    d.pending = d.pending.saturating_sub(1);
+    d.out.remove(i);
     if let Some(e) = &r.error
         && d.error.is_none()
     {
@@ -141,7 +160,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             e.clone()
         });
     }
-    if d.pending > 0 {
+    if !d.out.is_empty() {
         return;
     }
     if d.error.is_none() && d.kind == Kind::Remove {
@@ -244,19 +263,23 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
             }
         } else {
             let w = m.wallet_id.clone();
-            button(
+            let b = button(
                 tk,
                 format!("store-methods-open-{}-{}", method.id, m.wallet_id),
                 Variant::Ghost,
                 Size::Xs,
                 None,
                 &t("connections:storeMethods.openWallet"),
-                true,
-            )
-            .on_press(move |a: &mut App| {
-                a.wallets.list.store_dialog = None;
-                a.navigate(&format!("/connections/{w}"));
-            })
+                !busy,
+            );
+            if busy {
+                b
+            } else {
+                b.on_press(move |a: &mut App| {
+                    a.wallets.list.store_dialog = None;
+                    a.navigate(&format!("/connections/{w}"));
+                })
+            }
         };
         block = block.child(holder(
             tk,
@@ -307,7 +330,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some(g) = store(app, &d.store) else {
         return;
     };
-    let busy = d.pending > 0;
+    let busy = !d.out.is_empty();
     let name = g.name();
     let mut items: Vec<El> = Vec::new();
     let title;
@@ -379,6 +402,17 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     .w_full(),
                 );
             }
+            // Only wallets imported from BTCPay: nothing here to undo.
+            let can = removable(&g);
+            if !can {
+                items.push(
+                    text(t("connections:storeMethods.removeNothing"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .w_full(),
+                );
+            }
             let mut ok = button(
                 tk,
                 "store-remove-confirm",
@@ -390,9 +424,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 } else {
                     "connections:storeMethods.removeConfirm"
                 }),
-                !busy,
+                !busy && can,
             );
-            if !busy {
+            if !busy && can {
                 ok = ok.on_press(remove_all);
             }
             vec![

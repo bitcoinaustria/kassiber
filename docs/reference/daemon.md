@@ -1430,12 +1430,20 @@ With `wallet` it removes that store method from the wallet's
 `btcpay_provenance` or `btcpay_lightning` (a Lightning store keeps its
 invoices as records); without, it deletes the store method's invoice-only
 route, and records already fetched stay. It refuses a link that does not exist
-(`if_present` turns a missing route into `records_removed: false`), and the
+unless `if_present` is set (then a missing route answers `records_removed:
+false` and a missing wallet link answers the unchanged wallet), and the
 backend name is taken as stored, so a link outlives a deleted backend. Wallets
 setup imported from BTCPay are not links: they are archived or removed as
 wallets. When a store switches its payment plugin (a Bark wallet to an LND
-node, say), the user archives the old payment ledger, whose history stays
-booked, and links the new wallet; the ledger guard skips archived wallets.
+node, say), the user syncs the old payment ledger once more, archives it,
+whose history stays booked, and links the new wallet; the attach guard skips
+archived ledgers and checks every saved key of the same server, a link to
+either Lightning method guards the whole `lightning` group, and a payment
+ledger refuses to sync (`conflict`, `lightning_linked_to_wallet`, before any
+request) while its store's Lightning is linked to a wallet. Attach and detach
+read and replace the link list under one write lock, and `btcpay provenance
+sync --all` fetches a store's invoices only through its invoice routes, not
+through a Lightning link alone.
 
 ## Backend certificate kinds
 
