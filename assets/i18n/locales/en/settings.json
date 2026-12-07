@@ -197,6 +197,8 @@
     "disabledBody": "The passphrase changed, but the macOS Keychain did not accept the new one for Touch ID. Set up Touch ID again.",
     "forgetAllTitle": "Saved unlock methods removed",
     "forgetAllBody": "Touch ID and the CLI's saved unlock were removed for these books.",
+    "notSaved": "Touch ID was not saved for these books. Set it up in Settings → Lock & encryption.",
+    "forgetAllBodyCli": "The CLI's saved unlock was removed for these books. Touch ID is managed in the signed Kassiber app.",
     "forgetAllConfirm": "Remove every saved unlock method for these books? You will need the database passphrase next time.",
     "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed.",
     "keychainAccessHint": "Delete the “{{entry}}” entry in Keychain Access.",

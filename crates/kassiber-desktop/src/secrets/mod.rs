@@ -587,10 +587,15 @@ fn dropped(app: &mut App, job: Job) {
                 app.secrets.enroll_pending = false;
                 app.settings.dialog.touch_error = Some(changed);
             }
-            _ => log_warning(
-                app,
-                "touch-id: a save was dropped, the books changed".into(),
-            ),
+            // Setup's, the lock screen's or a passphrase change's save: nobody waits on a
+            // screen for it, so the condition says it did not happen.
+            _ => {
+                log_warning(
+                    app,
+                    "touch-id: a save was dropped, the books changed".into(),
+                );
+                record_touch_off(app, t("settings:touchId.notSaved"));
+            }
         },
         Job::Forget { origin } => match origin {
             ForgetOrigin::ForgetAll => {
@@ -890,7 +895,13 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
     app.toast(
         ToastTone::Success,
         &t("settings:touchId.forgetAllTitle"),
-        Some(t("settings:touchId.forgetAllBody")),
+        // A build without Touch ID (development, unsigned) removed only the CLI's unlock; the
+        // signed app's Touch ID is that app's to remove.
+        Some(t(if touch_id_supported() {
+            "settings:touchId.forgetAllBody"
+        } else {
+            "settings:touchId.forgetAllBodyCli"
+        })),
         Some("touch-id.forget-all"),
     );
 }
@@ -1725,6 +1736,15 @@ mod tests {
             app.secrets.running, 0,
             "nothing ran for the books just left"
         );
+        // A save nobody waits on a screen for (Setup's) says it did not happen.
+        assert_eq!(app.secrets.touch_off, None);
+        app.secrets.deferred.push(Job::Store {
+            passphrase: Zeroizing::new("p".into()),
+            stale_generation: None,
+            origin: StoreOrigin::Setup,
+        });
+        app.reset_book_state();
+        assert_eq!(app.secrets.touch_off, Some(t("settings:touchId.notSaved")));
     }
 
     /// The catalog could not name the book: a passphrase is not saved under the default one.

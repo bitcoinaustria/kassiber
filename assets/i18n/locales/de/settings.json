@@ -197,6 +197,8 @@
     "disabledBody": "Die Passphrase wurde geändert, aber der macOS-Schlüsselbund hat die neue nicht für Touch ID übernommen. Richte Touch ID erneut ein.",
     "forgetAllTitle": "Gespeicherte Entsperrmethoden entfernt",
     "forgetAllBody": "Touch ID und die gespeicherte Entsperrmethode der CLI wurden für diese Bücher entfernt.",
+    "notSaved": "Touch ID wurde für diese Bücher nicht gespeichert. Richte es unter Einstellungen → Sperre & Verschlüsselung ein.",
+    "forgetAllBodyCli": "Das gespeicherte Entsperren der CLI wurde für diese Bücher entfernt. Touch ID wird in der signierten Kassiber-App verwaltet.",
     "forgetAllConfirm": "Alle gespeicherten Entsperrmethoden für diese Bücher entfernen? Beim nächsten Mal ist die Datenbank-Passphrase erforderlich.",
     "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden.",
     "keychainAccessHint": "Lösche den Eintrag „{{entry}}“ in der Schlüsselbundverwaltung.",
