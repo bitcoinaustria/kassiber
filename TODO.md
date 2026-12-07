@@ -2435,6 +2435,27 @@ See [tax countries](docs/reference/tax-countries.md) and
   `header_row` option; copying the statement file onto the accepted source;
   masking own non-IBAN account numbers inside bank free text; and network
   partitions of books holding statements.
+- [x] Balance checkpoints ([balance checkpoints](docs/reference/balance-checkpoints.md)):
+  the `balance_checkpoints` table, exact comparison with the wallet's journal
+  quantity postings (matches / differs / unknown), `api` checkpoints from the
+  balance the exchange contract already reads in a sync, chain and Core
+  Lightning node checkpoints derived from stored sync state, manual entries,
+  CSV import/export, `wallets checkpoints` and `ui.wallets.checkpoints.*`, the
+  desktop Balance checks card (wallet and Lightning node pages), the wallets
+  list mark, one Needs attention row, a readiness warning, and the assistant
+  tools `ui_wallets_checkpoints_list|add|remove`
+  ([AI](docs/reference/ai.md#balance-checkpoints)).
+- [ ] Balance checkpoints from imported files: the last row's running balance
+  as a `file` checkpoint at that row's time. Importers with such a column:
+  the Kraken ledger CSV (`balance`), Strike and Bull wallet statements, and a
+  generic ledger with a mapped balance column. Done when each importer stores
+  the checkpoint in its import savepoint, scoped by asset, with a fixture.
+- [ ] Desktop balance checks: mark differing checkpoints on the wallet's
+  balance history chart, offer the CSV import/export on the card, and attach
+  a newly uploaded statement to a manual checkpoint.
+- [ ] Kraken and Coinbase syncs read no balance, so they store no `api`
+  checkpoint. Reading one (Kraken `Balance` needs the Query funds key
+  permission) is new egress and needs its own consent review.
 - [ ] Other crypto assets per [plan 24](docs/plan/24-crypto-assets.md).
   Done: the foundation (`asset_scope`, the skip tally, exact units, swap
   pairing), Bitpanda, Kraken, Binance (without spot trades, which Binance
@@ -2746,6 +2767,14 @@ Remaining:
   (`shell.window_w` stays 0), so window-sized surfaces render at their
   fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
   network popover (`network`, `overflow-network`) at 2 pt.
+- [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
+  role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
+  a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
+  instead of the amber payment-ledger label; reuse
+  `btcpay::ledger::is_ledger`. A wallet shared by two expanded stores keeps
+  unscoped balance-control keys (`wallets-bal-{key}`, `wallets-bal2-{key}` in
+  `crates/kassiber-desktop/src/wallets/list.rs`), duplicate keys the scene
+  accessibility check refuses in `wallets-list-stores`; scope them by group.
 - [ ] Add `--draft` and `--privacy-mode` to the non-wealth CLI report exports
   (`crates/cli/src/spec_data.rs`, forwarded by `crates/cli/src/reports.rs`).
   The desktop and assistant exports already accept both, and the CLI has them
@@ -3016,17 +3045,15 @@ on the CLI, daemon and desktop.
 ## Privacy and security follow-ups
 
 - [ ] Key exposure ([key exposure](docs/reference/key-exposure.md)) follow-ups:
-  give the assistant and MCP a redacted `ui_reports_key_exposure` tool (status
-  counts, script types, amounts and wallet labels; no addresses, outpoints or
-  keys), which needs a reviewed re-record of the sessions that pin the tool
-  list; and an opt-in check of the other script types of a wallet's keys
+  an opt-in check of the other script types of a wallet's keys
   (Keyhole's cross-format scan), which needs consented lookups for addresses
-  the wallet does not watch. The desktop page asks the assistant under
-  Privacy Mirror's screen route until `/key-exposure` joins `SCREEN_ROUTES`
-  (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
+  the wallet does not watch.
   Still open from the #927/#928 external review: a replaced transaction is
   recognized only when the book stores the confirmed spender of the same
   input or retracted the replaced one (otherwise its change still counts);
+  when two stored unconfirmed transactions spend one output and a confirmed
+  third one wins, only the first is marked replaced (`Spend::record` keeps one
+  conflicting spender), so the second one's outputs still count;
   a bare P2PK key carried by an unwatched input's prevout does not join the
   key index yet (only keys an input's unlocking data revealed do);
   an inventory `spent_at` without a spender on a confirmed coin or in an

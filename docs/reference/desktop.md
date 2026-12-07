@@ -431,7 +431,13 @@ date span, last sync and backend) and its monthly booked balance from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
 months the wallet held nothing in show as zero, and the line stays in bitcoin
 for a range with an unpriced month). When the on-chain inventory and the books
-disagree, a card compares the two. A notice appears only when the wallet has
+disagree, a card compares the two. Below it, the Balance checks card lists the
+latest balance each source reported (exchange API, chain, Lightning node, your
+own entry) against the booked balance at that time, with an Add balance
+action and the history ([balance checkpoints](balance-checkpoints.md)); the
+wallets list marks a wallet whose latest reported balance differs, and such
+a wallet is a Needs attention condition until a later read shows it
+matching. A notice appears only when the wallet has
 transactions in the review queue or without a price, counted by the
 wallet-scoped `ui.transactions.dashboard` read the Transactions page uses, and
 links into that page filtered to the wallet. Tabs carry the rest. Transactions is
@@ -776,8 +782,8 @@ shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
 urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-other report pages: the title with an "Optional · Q-day prep" tag, the answer in
-one line by the report's state (a key revealed by a spend leads, then keys
+title bar, which names the page, so the header does not repeat the title: an
+"Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
 public by script type; never reassuring while coverage is incomplete), and
 coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
 by key exposure" shows per funded kind (revealed by a spend, public by script
@@ -794,13 +800,15 @@ address, kind and counts; "Show N empty addresses" adds the rest. A row opens to
 button for the outpoint (what a wallet's coin control selects), its full
 address, and its public key folded away. A folded "What this is about" explains
 Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden; addresses blur too (named "Hidden address"), the squares' labels then
-omit both, and with shares hidden the bar is left out. A kind holding an
+hidden; addresses, outpoints, scripts and public keys blur too (named "Hidden
+address"), the squares' labels then omit both, and with shares hidden the bar is left out. A kind holding an
 output of unknown amount shows "Amount unknown" and no bar. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
-mount and each book refresh cycle, retried before an error shows); nothing of
-it reaches the assistant, which sees the page as Privacy Mirror's privacy
-context.
+mount and each book refresh cycle, retried before an error shows). Nothing the
+page shows reaches the assistant: asked from this page, it gets the
+`/key-exposure` screen route with the privacy pack and reads the report's
+redacted counts through `ui_reports_key_exposure`
+([key exposure](key-exposure.md#assistant-and-mcp)).
 
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the
@@ -864,6 +872,10 @@ in three sections:
   each source's label and last error by cause. Sources that do not reach the
   previous calendar year's end get one row that opens the coverage view
   ([coverage](#sources-live-sync-and-file-snapshots)); it is a local read.
+  Wallets whose latest reported balance differs from the book, or waits for
+  the next sync to compare ([balance checkpoints](balance-checkpoints.md)),
+  get one row that names them (never an amount) and opens that connection
+  (the connections list when several differ); it is a local read too.
   Conditions about saved unlock methods open Settings → Security. Each row
   says what is wrong and what it means and offers one action from a closed
   list. Conditions are rebuilt from those reads, so a row clears when a later
@@ -1152,6 +1164,31 @@ finds none) opens the list with that filter and period.
 With a period the list reads that period's coverage; until the read answers its
 rows show none, and a failed read shows an alert with Retry instead of
 letting today's coverage stand in for the period.
+
+BTCPay stores ([`ui.sources.groups`](daemon.md#btcpay-store-groups), read
+when the list mounts and after each book refresh) come first, one foldable
+section per store over the wallets it pays into, then "Other wallets":
+
+```
+ ▾ [BTCPay] Cafe Wien                 On-chain Liquid Lightning LNURL   1.39270
+            BTCPay store · 3 wallets
+     Cafe multisig   [On-chain] Also in 1 other store                   1.28400
+     Cafe Liquid     [Liquid] Imported from BTCPay                      0.06750
+     Cafe LND node   [Lightning] [LNURL]                                0.04120
+     ▤ BTC-BOLTZ: invoice records only
+ ▸ [BTCPay] Event tickets             Lightning LNURL                   0.02210
+   Other wallets
+ Cold storage    On-chain    ● Live · synced 2 h ago                    2.50000
+```
+
+The header sums its wallets' balances; a wallet two stores share counts in
+both sums and is still one wallet in the total. Each member names the methods
+that pay into it, "Imported from BTCPay" for a wallet source, and an amber
+"Payment ledger" (it books BTCPay's payments and cannot see money leave). The
+server shows only when stores come from two or more BTCPay servers; a store
+setup could not name shows its shortened id. Sort and filters apply inside each
+store, and a filter hides a store none of whose wallets match. Until the read
+answers, or when it fails, the list stays flat.
 
 ### Connection detail: Coverage card
 

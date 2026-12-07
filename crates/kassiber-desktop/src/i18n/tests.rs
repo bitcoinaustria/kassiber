@@ -484,7 +484,9 @@ fn no_new_file_hardcodes_inline_german() {
         if CORE_I18N.contains(&rel.as_str()) || rel.ends_with("scenes.rs") {
             continue;
         }
-        let text = std::fs::read_to_string(src_dir.join(&rel)).unwrap();
+        let text = std::fs::read_to_string(src_dir.join(&rel))
+            .unwrap()
+            .replace("\r\n", "\n");
         let prod = text.split("#[cfg(test)]\nmod ").next().unwrap_or(&text);
         let prod = prod.split("#[cfg(all(test,").next().unwrap_or(prod);
         let has_inline = prod.lines().any(|line| {

@@ -2106,6 +2106,10 @@ source's covered end (`attestation_gap` names what a later date leaves open)
 and creates no transactions, balances or tax facts. Exports of a period whose
 sources lag carry the same provisional note. Both are local; see
 [source coverage](desktop.md#sources-live-sync-and-file-snapshots).
+`ui_sources_groups` reads which wallets each BTCPay store pays into, with each
+member's role and payment methods; a payment ledger books BTCPay's payments
+and cannot see money leave. A group is display structure, never ownership
+(see [BTCPay store groups](daemon.md#btcpay-store-groups)).
 
 Source-funds evidence writes are also consent-gated:
 `ui_source_funds_sources_create`,
@@ -2411,19 +2415,32 @@ The bundled skill references do not mention `ui_diagnostics_recent_failures`,
 references verbatim, so new text there waits for a reviewed re-record. Until
 then the tools' descriptions and the plan-failure hint carry the guidance.
 
+### Key exposure
+
+`ui_reports_key_exposure` (MCP `reports_key_exposure`; read, local, Rust
+only, appended last in the catalog) reads the [key-exposure
+report](key-exposure.md#assistant-and-mcp) with its optional `wallet` and
+`taproot_hidden` arguments. The projection keeps fields by name: `options`,
+the scope wallet's id and label, the summary counts and msat totals, the
+coverage counts, and per wallet the address counts by status and script type,
+exposed keys and funded msat. Addresses, scripts, outpoints, transaction ids,
+public keys and timestamps stay on the Key Exposure page. The tool is in the
+`privacy` and `reports` areas, and the page asks the assistant under its own
+screen route, `/key-exposure`.
+
 ### Network questions
 
 `ui_backends_query` asks one of the user's Bitcoin backends (Bitcoin Core RPC,
 Esplora or Electrum; the book's default unless the call names another) one
 fixed question: `tip`, `sync_status`, `fees`, `mempool`, `block` (by `height`
-or `hash`), `tx_status` (by `txid`), `mining` or `node_info`. It contacts that
-backend, so it always asks first (only **Full access** skips the card), and it
-is never an automatic context read. A question the backend kind cannot
-answer comes back as `supported: false` with a reason, contacting nothing,
-and the model is told to say so rather than guess. Answers name the backend
-and its kind, never its URL, and say they are network observations, not
-accounting evidence. Which question each kind answers, the reads behind
-them, and what is dropped are in [asking a backend](backends.md#asking-a-backend).
+or `hash`), `tx_status` (by `txid`), `fee_bump` (by `txid`), `mining` or
+`node_info`. It contacts that backend, so it always asks first (only **Full
+access** skips the card), and it is never an automatic context read. A question
+the backend kind cannot answer comes back as `supported: false` with a reason,
+contacting nothing, and the model is told to say so rather than guess. Answers
+name the backend and its kind, never its URL, and say they are network
+observations, not accounting evidence. Which question each kind answers, the
+reads behind them, and what is dropped are in [asking a backend](backends.md#asking-a-backend).
 Questions about the mempool, fee rates, block heights, difficulty or
 hashrate offer the wallets area, as questions naming a node already did.
 
