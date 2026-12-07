@@ -97,6 +97,7 @@ const fn sep(place: Place) -> Entry {
 }
 
 pub const CHECK_UPDATES: &str = "kassiber:check-updates";
+pub const VERIFY_DOWNLOAD: &str = "kassiber:verify-download";
 pub const OPEN_SETTINGS: &str = "kassiber:settings";
 pub const LOCK: &str = "kassiber:lock";
 pub const FULLSCREEN: &str = "kassiber:window:toggle-fullscreen";
@@ -121,11 +122,19 @@ use Gate::{Always, Assistant, Logs, Workspace};
 /// (the app menu, Edit, Window's Minimize and Close) and places these into them.
 #[cfg(target_os = "macos")]
 pub static ENTRIES: &[Entry] = &[
-    // Kassiber: About · Check for Updates… · — · Settings... · — · Services … Quit (Rune's).
+    // Kassiber: About · Check for Updates… · Verify Download… · — · Settings... · — · Services …
+    // Quit (Rune's).
     item(
         CHECK_UPDATES,
         Place::App,
         Text::Key("chrome:nativeMenu.checkUpdates"),
+        None,
+        Always,
+    ),
+    item(
+        VERIFY_DOWNLOAD,
+        Place::App,
+        Text::Key("chrome:nativeMenu.verifyDownload"),
         None,
         Always,
     ),
@@ -754,6 +763,7 @@ pub fn intent_for_id(id: &str) -> Option<Intent> {
     use Intent::*;
     Some(match id {
         CHECK_UPDATES => Action("check-for-updates"),
+        VERIFY_DOWNLOAD => Action("verify-download"),
         OPEN_SETTINGS | "kassiber:settings:general" => OpenSettings(None),
         "kassiber:settings:privacy" => OpenSettings(Some("privacy")),
         "kassiber:settings:display" => OpenSettings(Some("display")),

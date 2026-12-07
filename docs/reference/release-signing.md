@@ -177,7 +177,11 @@ download's folder (newest first) or the one the last update check kept, and
 matches the file by its SHA-256, so a browser's renamed copy
 (`kassiber-macos-arm64 (1).dmg`) still verifies and the output names the
 release file it is. The desktop's **Verify download…** runs the same check
-on a file you pick.
+on a file you pick or drop. For this platform's installer of a newer release
+it offers **Install…**: it checks the file once more and hands it to the
+system (on macOS and Windows Kassiber then quits so the installer can replace
+it). **Check it yourself** shows the commands below for macOS, Windows and
+Linux with the key and the expected answers filled in.
 
 To trust a key you obtained yourself instead, obtain `kassiber-release.pub`
 from this repository or the Kassiber website, and compare its fingerprint with

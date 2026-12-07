@@ -293,6 +293,19 @@ request can. The notifier never treats the response as permission to download
 or execute anything; it opens the release page only when the user presses the
 button.
 
+The desktop's **Verify download…** (the update dialog, Settings → Privacy, and
+on macOS the app menu) runs `kassiber verify-download` on a file the user picks
+or drops; it makes no request. For this platform's installer as the signed
+manifest names it (`.dmg` on macOS, `.msi`/`.exe` on Windows, `.deb`/`.rpm` on
+Linux), **Install…** asks first, checks the file once more and hands it to the
+system's default handler only if the second check found the same signed
+installer of a newer release. On macOS and Windows Kassiber then quits so the
+installer can replace it; on Linux it stays open, since the package manager
+replaces it while it runs. Any other verified file offers only its folder.
+**Check it yourself** shows the OpenSSH and SHA-256 commands for macOS,
+Windows and Linux, with the release key and the expected answers, so a user
+can check a download without trusting the app.
+
 The release workflow generates a Sparrow-style versioned SHA-256 manifest, and
 `kassiber verify-download` authenticates its detached OpenSSH signature before
 checking an artifact hash. Without `--public-key`/`--fingerprint` it uses the

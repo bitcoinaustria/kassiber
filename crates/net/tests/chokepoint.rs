@@ -1135,11 +1135,11 @@ fn cargo_override_configs_and_forwarded_features_fail_in_real_tree_walk() {
 #[test]
 fn reviewed_process_call_is_bound_to_function_file_line_and_occurrence() {
     let path = Path::new("crates/kassiber-desktop/src/native/update.rs");
-    let source = "fn run_cli_check() {\nlet mut cmd = Command::new(program);\n}";
+    let source = "fn run_cli_json() {\nlet mut cmd = Command::new(program);\n}";
     assert!(!bypass(&source_without_reviewed_children(path, source)));
     for (path, source) in [
         (Path::new("other.rs"), source.to_owned()),
-        (path, source.replace("run_cli_check", "unreviewed")),
+        (path, source.replace("run_cli_json", "unreviewed")),
         (path, source.replace("(program)", "(\"curl\")")),
         (path, source.to_owned() + "\nCommand::new(\"curl\");"),
         (path, source.to_owned() + source),

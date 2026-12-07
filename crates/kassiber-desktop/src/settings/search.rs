@@ -77,6 +77,11 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::PRIVACY, "updateChecks", "privacy.updatesLabel"),
     (
         super::PRIVACY,
+        "verifyDownload",
+        "privacy.verifyDownloadLabel",
+    ),
+    (
+        super::PRIVACY,
         "outgoingConnections",
         "privacy.leavesHeading",
     ),
