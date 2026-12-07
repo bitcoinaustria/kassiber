@@ -1512,6 +1512,8 @@
       "bitfinex": "Öffne in Bitfinex Konto → API Keys → Create New Key und wähle nur Leserechte. Bitfinex schickt einen Bestätigungslink per E-Mail; danach kopierst du den API-Key und das API-Key-Secret, das Bitfinex nur einmal anzeigt. Optional beschränkst du den Key auf deine IP-Adresse. Kassiber lehnt einen Key mit Schreibrechten ab.",
       "bitcoinde": "Öffne in Bitcoin.de mein Bitcoin.de → Trading-API und erstelle einen neuen Key. Hake nur die unten genannten Methoden an und lass alle Order-, Handels- und Auszahlungsmethoden aus; optional beschränkst du den Key auf deine IP-Adresse. Kopiere den API-Key und das API-Secret; Bitcoin.de zeigt das Secret nur einmal an. Kassiber lehnt einen Key ab, der mehr als lesen darf.",
       "coinos": "Melde dich auf coinos.io an und öffne coinos.io/docs. Kopiere den dort angezeigten Read-only-Token und füge ihn unten ein; er kann nur deine Zahlungen lesen. Füge nie deinen Haupt-Token ein: Er kann Geld ausgeben, und Kassiber lehnt ihn ab, bevor Coinos kontaktiert wird.",
+      "coinos_grant": "Read-only-Token",
+      "coinos_deny": "Haupt-Token (er kann Geld ausgeben)",
       "grant": "Nur einschalten",
       "deny": "Ausgeschaltet lassen",
       "open": "API-Key-Seite von {{provider}} öffnen"

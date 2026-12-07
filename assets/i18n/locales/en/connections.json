@@ -1512,6 +1512,8 @@
       "bitfinex": "In Bitfinex, open Account → API Keys → Create New Key and choose only read permissions. Bitfinex emails a confirmation link; after it, copy the API key and the API key secret, which Bitfinex shows only once. Optionally restrict the key to your IP address. Kassiber refuses a key with any write permission.",
       "bitcoinde": "In Bitcoin.de, open mein Bitcoin.de → Trading-API and create a new key. Tick only the methods below and leave every order, trade and withdrawal method off; optionally restrict the key to your IP address. Copy the API key and the API secret; Bitcoin.de shows the secret only once. Kassiber refuses a key that can do more than read.",
       "coinos": "Sign in at coinos.io and open coinos.io/docs. Copy the read-only token shown there and paste it below; it can only read your payments. Never paste your main token: it can spend, and Kassiber refuses it before contacting Coinos.",
+      "coinos_grant": "Read-only token",
+      "coinos_deny": "Main token (it can spend)",
       "grant": "Turn on only",
       "deny": "Leave off",
       "open": "Open the {{provider}} API key page"
