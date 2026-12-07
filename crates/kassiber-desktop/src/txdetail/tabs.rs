@@ -94,8 +94,8 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             .unwrap_or_default(),
         type_label(&source_type)
     );
-    let explorer: El = match super::dialogs::explorer_target(app, r) {
-        Some((label, _)) => crate::ui::button::button_trailing(
+    let explorer: Option<El> = super::dialogs::explorer_target(app, r).map(|(label, _)| {
+        crate::ui::button::button_trailing(
             tk,
             "txd-details-explorer",
             super::widgets::Variant::Link,
@@ -114,9 +114,8 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             if let Some(o) = a.detail.open.as_mut() {
                 o.explorer_open = true;
             }
-        }),
-        None => value(tk, t("transactions:sourceRecord.noExplorer")).color(tk.muted_fg),
-    };
+        })
+    });
     let tags: El = if o.draft.tags.is_empty() {
         value(tk, t("transactions:details.tagsNone")).color(tk.muted_fg)
     } else {
@@ -173,7 +172,9 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             .max_lines(2)
             .wrap_anywhere()
     };
-    let cells = vec![
+    // Facts that only state a default or an absence (no explorer, no tags, included, no note)
+    // are left out; one being edited stays, so the change shows.
+    let mut cells = vec![
         super::widgets::fact_with(
             tk,
             &t("transactions:details.transactionId"),
@@ -199,22 +200,35 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                 e.help_when_truncated(source)
             }
         }),
-        fact(
+    ];
+    if let Some(explorer) = explorer {
+        cells.push(fact(
             tk,
             &t("transactions:details.explorer"),
             None,
             false,
             explorer,
-        ),
-        fact(
+        ));
+    }
+    cells.push(fact(
+        tk,
+        &t("transactions:details.label"),
+        None,
+        dirt.label,
+        value(tk, o.draft.label.clone()),
+    ));
+    if !o.draft.tags.is_empty() || dirt.tags {
+        cells.push(fact(
             tk,
-            &t("transactions:details.label"),
+            &t("transactions:details.tags"),
             None,
-            dirt.label,
-            value(tk, o.draft.label.clone()),
-        ),
-        fact(tk, &t("transactions:details.tags"), None, dirt.tags, tags),
-        fact(
+            dirt.tags,
+            tags,
+        ));
+    }
+    // An excluded row has the banner at the top; the cell shows only an unsaved change.
+    if dirt.excluded {
+        cells.push(fact(
             tk,
             &t("transactions:details.included"),
             None,
@@ -227,21 +241,25 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                     t("transactions:details.includedYes")
                 },
             ),
-        ),
-        super::widgets::fact_with(tk, &ext_label, ext_hint, false, copy_ext, ext),
-    ];
+        ));
+    }
+    cells.push(super::widgets::fact_with(
+        tk, &ext_label, ext_hint, false, copy_ext, ext,
+    ));
     // `<dl kb-surface-inset grid grid-cols-2 gap-x-4 gap-y-3 p-3>`; Note spans both columns.
     let mut body = super::widgets::surface_inset(tk)
         .padding(tk.r(0.75))
         .gap(tk.r(0.75))
-        .child(grid2(tk, cells))
-        .child(fact(
+        .child(grid2(tk, cells));
+    if !o.draft.note.trim().is_empty() || dirt.note {
+        body = body.child(fact(
             tk,
             &t("transactions:details.note"),
             Some(t("transactions:details.noteHint")),
             dirt.note,
             note,
         ));
+    }
     body = body.key("txd-details-grid");
     let _ = layer;
     col()
@@ -391,22 +409,13 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     // Tags.
     // `rounded-md border bg-background p-2`: the chips (`mb-2 min-h-8 flex-wrap gap-1.5`), then
     // the input and its `+` button (`flex gap-2`).
+    // The chips only when there are tags; the input's placeholder says the rest.
     let mut chips = row()
         .w_full()
-        .min_h(tk.r(2.0))
         .mb(tk.r(0.5))
         .gap(tk.r(0.375))
         .flex_wrap()
         .items_start();
-    if o.draft.tags.is_empty() {
-        chips = chips.child(
-            text(t("transactions:classify.noTagsYet"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .px(tk.r(0.25))
-                .py(tk.r(0.25)),
-        );
-    }
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
         // `ui::filter_chip`'s look, built here because the privacy modes blur the tag's name.
@@ -471,13 +480,22 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         t("transactions:classify.addTagAria"),
     )
     .on_press(commit_tag_input);
+    // Suggestions as completions of what is typed (none while the input is empty, so the tab
+    // isn't a wall of "+ tag" buttons).
+    let typed = app.detail.tag.text.trim().to_lowercase();
     let mut sugg = row().gap(tk.r(0.375)).flex_wrap();
-    for (code, key) in draft::TAG_SUGGESTIONS
+    let mut suggested = 0;
+    for (code, name) in draft::TAG_SUGGESTIONS
         .iter()
         .filter(|(c, _)| !o.draft.tags.iter().any(|x| x.eq_ignore_ascii_case(c)))
+        .map(|(c, key)| (*c, key.map(t).unwrap_or_else(|| c.to_string())))
+        .filter(|(c, name)| {
+            !typed.is_empty()
+                && (c.to_lowercase().contains(&typed) || name.to_lowercase().contains(&typed))
+        })
         .take(7)
     {
-        let name = key.map(t).unwrap_or_else(|| code.to_string());
+        suggested += 1;
         let code = code.to_string();
         sugg = sugg.child(
             super::widgets::button(
@@ -489,44 +507,22 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 &tr("transactions:classify.suggestionPrefix", &[("tag", &name)]),
                 true,
             )
-            .on_press(move |a: &mut App| add_tag(a, &code)),
+            .on_press(move |a: &mut App| {
+                add_tag(a, &code);
+                a.detail.tag = rune::TextEdit::new("");
+                a.detail.tag.focused = true;
+            }),
         );
-    }
-    // "(press <kbd>t</kbd> anywhere to focus)" (`text-xs font-normal text-muted-foreground`).
-    let hint_src = t("transactions:classify.tagsFocusHint");
-    let mut hint = row().gap(tk.r(0.25)).center_y();
-    for (i, part) in hint_src.split("<0>").enumerate() {
-        let (k_part, rest) = if i > 0 {
-            part.split_once("</0>").unwrap_or(("", part))
-        } else {
-            ("", part)
-        };
-        if !k_part.is_empty() {
-            hint = hint.child(super::widgets::kbd(tk, k_part));
-        }
-        if !rest.trim().is_empty() {
-            hint = hint.child(
-                text(rest.trim().to_owned())
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            );
-        }
     }
     let tags = col()
         .w_full()
         .gap(tk.r(0.5))
-        .child(
-            row()
-                .gap(tk.r(0.375))
-                .center_y()
-                .child(field_label(
-                    tk,
-                    &t("transactions:classify.tags"),
-                    None,
-                    dirt.tags,
-                ))
-                .child(hint),
-        )
+        .child(field_label(
+            tk,
+            &t("transactions:classify.tags"),
+            None,
+            dirt.tags,
+        ))
         .child(
             col()
                 .w_full()
@@ -534,22 +530,21 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 .radius(tk.r(0.375))
                 .border(1.0, tk.border)
                 .fill(tk.background)
-                .child(chips)
+                .children((!o.draft.tags.is_empty()).then_some(chips))
                 .child(row().w_full().gap(tk.r(0.5)).child(input).child(add)),
         )
-        .child(sugg);
-    // Note.
-    // `Textarea min-h-28`.
+        .children((suggested > 0).then_some(sugg));
+    // Note: two lines to start with; it grows as it's written.
     let note = TextArea::new(&app.detail.note)
         .placeholder(t("transactions:classify.notePlaceholder"))
-        .rows(4)
+        .rows(2)
         .width(None)
         .on_edit(|a: &mut App| &mut a.detail.note)
         .on_change(|a: &mut App, _: &mut Tx| sync_text_fields(a))
         .build(&k)
         .key("txd-note");
     let note = if hide { note.blur(3.5) } else { note };
-    let note = super::widgets::field(tk, note.min_h(tk.r(7.0)));
+    let note = super::widgets::field(tk, note.min_h(tk.r(4.0)));
     let mut body = col()
         .key("txd-classify")
         .w_full()
@@ -804,9 +799,10 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 .key(format!("txd-pricing-{v}"))
                 .min_w(0.0)
                 .grow(1.0)
-                .padding(tk.r(0.75))
-                .gap(tk.r(0.625))
-                .items_start()
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
+                .gap(tk.r(0.5))
+                .center_y()
                 .radius(tk.r(0.375))
                 .border(1.0, if selected { tk.primary } else { tk.border })
                 .fill(if selected {
@@ -822,6 +818,8 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 .role("radio")
                 .checked(selected)
                 .label(t(&format!("transactions:pricingOption.{key}.label")))
+                // What the choice means is on hover, so the four fit in two short rows.
+                .help(t(&format!("transactions:pricingOption.{key}.description")))
                 .focusable(true)
                 .on_press(move |a: &mut App| {
                     if !selected {
@@ -831,7 +829,6 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 .child(
                     row()
                         .size(tk.r(1.0), tk.r(1.0))
-                        .mt(tk.r(0.125))
                         .radius(tk.r(0.5))
                         .center()
                         .border(
@@ -851,32 +848,22 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                         }),
                 )
                 .child(
-                    col()
-                        .min_w(0.0)
-                        .grow(1.0)
-                        .gap(tk.r(0.25))
-                        .child(
-                            text(t(&format!("transactions:pricingOption.{key}.label")))
-                                .font(tk.tsm(500.0))
-                                .color(tk.fg),
-                        )
-                        .child(
-                            text(t(&format!("transactions:pricingOption.{key}.description")))
-                                .font(tk.txs(400.0))
-                                .color(tk.muted_fg)
-                                .wrap(),
-                        ),
+                    text(t(&format!("transactions:pricingOption.{key}.label")))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .truncate()
+                        .min_w(0.0),
                 ),
         );
     }
     let mut cards = col()
         .w_full()
-        .gap(tk.r(0.75))
+        .gap(tk.r(0.5))
         .role("radiogroup")
         .label(t("transactions:pricing.sourceAria"));
     let mut it = cards_list.into_iter().peekable();
     while it.peek().is_some() {
-        let mut r = row().w_full().gap(tk.r(0.75)).items_stretch();
+        let mut r = row().w_full().gap(tk.r(0.5)).items_stretch();
         for _ in 0..per_row {
             r = r.child(it.next().unwrap_or_else(|| el().grow(1.0)));
         }
@@ -1041,7 +1028,13 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     .child(field_label(
                         tk,
                         &t("transactions:pricing.evidenceSource"),
-                        Some(t("transactions:pricing.evidenceHint")),
+                        Some(format!(
+                            "{}\n\n{}",
+                            t("transactions:pricing.evidenceHint"),
+                            t("transactions:pricing.attachHint")
+                                .replace("<0>", "")
+                                .replace("</0>", "")
+                        )),
                         false,
                     ))
                     .child(
@@ -1052,21 +1045,10 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                             Some(t("transactions:pricing.evidencePlaceholder")),
                         )
                         .blur(if hide { 3.5 } else { 0.0 }),
-                    )
-                    .child(
-                        text(
-                            t("transactions:pricing.attachHint")
-                                .replace("<0>", "")
-                                .replace("</0>", ""),
-                        )
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap(),
                     ),
             );
         body = body.child(editor);
     }
-    let now = app.snapshot().map(|s| s.rate()).filter(|x| *x > 0.0);
     let imported = f(r, "rate")
         .filter(|x| *x != 0.0)
         .map(|v| {
@@ -1079,62 +1061,36 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             )
         })
         .unwrap_or_else(|| t("transactions:pricing.importedPriceNone"));
-    let spot = now
-        .map(|v| {
-            tr(
-                "transactions:pricing.perBtc",
-                &[(
-                    "value",
-                    &format::fiat(
-                        v,
-                        &app.snapshot()
-                            .map(|s| s.fiat_currency())
-                            .unwrap_or_else(|| "EUR".into()),
-                    ),
-                )],
-            )
-        })
-        .unwrap_or_else(|| t("transactions:pricing.spotNowUnknown"));
-    // Two `DetailField`s (`rounded-md border bg-background p-3`; label row `mb-1`).
-    let detail_field = |label: String, hint_text: String, v: String| -> El {
-        col()
-            .min_w(0.0)
-            .grow(1.0)
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
-            .fill(tk.background)
-            .child(
-                row()
-                    .mb(tk.r(0.25))
-                    .gap(tk.r(0.375))
-                    .center_y()
-                    .child(
-                        text(label.to_uppercase())
-                            .font(tk.t2xs(500.0))
-                            .color(tk.muted_fg),
-                    )
-                    .child(hint(tk, &label, hint_text)),
-            )
-            .child({
-                let e = super::widgets::sens(tk, v.clone(), tk.tsm(500.0), tk.fg, hide).truncate();
-                if hide { e } else { e.help_when_truncated(v) }
-            })
-    };
+    // The price in use, on one line (today's price is the header's "marked now").
+    let label = t("transactions:pricing.importedPrice");
     body = body.child(
         row()
+            .key("txd-price-used")
             .w_full()
-            .gap(tk.r(0.75))
-            .child(detail_field(
-                t("transactions:pricing.importedPrice"),
+            .gap(tk.r(0.375))
+            .center_y()
+            .child(text(label.clone()).font(tk.txs(500.0)).color(tk.muted_fg))
+            .child(hint(
+                tk,
+                &label,
                 t("transactions:pricing.importedPriceHint"),
-                imported,
             ))
-            .child(detail_field(
-                t("transactions:pricing.spotNow"),
-                t("transactions:pricing.spotNowHint"),
-                spot,
-            )),
+            .child(el().grow(1.0))
+            .child({
+                let e = super::widgets::sens(
+                    tk,
+                    imported.clone(),
+                    tk.tsm(500.0).features("'tnum' 1"),
+                    tk.fg,
+                    hide,
+                )
+                .truncate();
+                if hide {
+                    e
+                } else {
+                    e.help_when_truncated(imported)
+                }
+            }),
     );
     let provider = opt_s(r, "pricingProvider");
     let pair = opt_s(r, "pricingPair");
@@ -1163,70 +1119,25 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         } else {
             rune::color::hex("#d97706").unwrap()
         };
-        // `rounded-md border bg-background p-3`, coarse `border-amber-500/40 bg-amber-500/10`.
-        let mut head_l = row().gap(tk.r(0.375)).center_y();
-        if coarse {
-            head_l = head_l.child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber_icon));
-        }
-        head_l = head_l.child(
-            text(title.to_uppercase())
-                .font(tk.t2xs(500.0))
-                .color(tk.muted_fg),
-        );
-        let cell = |label: String, v: String| {
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(text(label).font(tk.txs(500.0)).color(tk.fg))
-                .child(text(v).font(tk.txs(400.0)).color(tk.muted_fg))
-        };
-        let mut boxed = col()
-            .key("txd-provenance")
-            .w_full()
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.375))
-            .border(1.0, if coarse { amber.alpha(0.4) } else { tk.border })
-            .fill(if coarse {
-                amber.alpha(0.1)
-            } else {
-                tk.background
-            })
-            .child(
-                row()
-                    .w_full()
-                    .mb(tk.r(0.5))
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .justify_between()
-                    .child(head_l)
-                    .child(super::widgets::badge(
-                        tk,
-                        &draft::quality_label(&quality),
-                        tk.fg,
-                        Color::TRANSPARENT,
-                        tk.border,
-                    )),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .child(cell(
-                        t("transactions:pricing.provider"),
-                        draft::provider_label(provider.as_deref().unwrap_or("")),
-                    ))
-                    .child(cell(t("transactions:pricing.pairGranularity"), pair_g))
-                    .child(cell(moment_label, moment)),
-            );
+        // One line: where the price came from (provider · pair · day) and its quality; the
+        // labels, the method and what a fallback means are behind the info mark. A fallback
+        // keeps its way out (an exact manual price, the rate settings) below, in the same box.
+        let provider_name = draft::provider_label(provider.as_deref().unwrap_or(""));
+        let summary = [provider_name.clone(), pair_g.clone(), moment.clone()]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let mut details = vec![
+            format!("{}: {provider_name}", t("transactions:pricing.provider")),
+            format!("{}: {pair_g}", t("transactions:pricing.pairGranularity")),
+            format!("{moment_label}: {moment}"),
+        ];
         if let Some(m) = opt_s(r, "pricingMethod") {
-            boxed = boxed.child(
-                text(tr("transactions:pricing.method", &[("method", &m)]))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .mt(tk.r(0.5)),
-            );
+            details.push(tr("transactions:pricing.method", &[("method", &m)]));
         }
-        if coarse || quality == "provider_sample" {
+        let sampled = coarse || quality == "provider_sample";
+        if sampled {
             let (title, body_text) = if coarse {
                 (
                     t("transactions:pricing.fallbackOnly"),
@@ -1238,6 +1149,48 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     t("transactions:pricing.providerSampleBody"),
                 )
             };
+            details.push(String::new());
+            details.push(format!("{title}: {body_text}"));
+        }
+        let mut head = row().w_full().gap(tk.r(0.375)).center_y();
+        if coarse {
+            head = head.child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber_icon));
+        }
+        head = head
+            .child(
+                text(summary.clone())
+                    .font(tk.txs(500.0))
+                    .color(tk.fg)
+                    .truncate()
+                    .min_w(0.0)
+                    .shrink()
+                    .help_when_truncated(summary),
+            )
+            .child(hint(tk, &title, details.join("\n")))
+            .child(el().grow(1.0))
+            .child(super::widgets::badge(
+                tk,
+                &draft::quality_label(&quality),
+                tk.fg,
+                Color::TRANSPARENT,
+                tk.border,
+            ));
+        let mut boxed = col()
+            .key("txd-provenance")
+            .w_full()
+            .px(tk.r(0.75))
+            .py(tk.r(0.5))
+            .gap(tk.r(0.5))
+            .radius(tk.r(0.375))
+            .border(1.0, if coarse { amber.alpha(0.4) } else { tk.border })
+            .fill(if coarse {
+                amber.alpha(0.1)
+            } else {
+                tk.background
+            })
+            .label(title)
+            .child(head);
+        if sampled {
             let mut buttons = row().gap(tk.r(0.5)).flex_wrap().child(
                 super::widgets::button(
                     tk,
@@ -1264,36 +1217,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     .on_press(open_rate_settings),
                 );
             }
-            // `mt-3 flex-wrap justify-between gap-3 rounded-md border bg-background/70 p-3`.
-            boxed = boxed.child(
-                row()
-                    .w_full()
-                    .mt(tk.r(0.75))
-                    .padding(tk.r(0.75))
-                    .gap(tk.r(0.75))
-                    .center_y()
-                    .justify_between()
-                    .flex_wrap()
-                    .radius(tk.r(0.375))
-                    .border(1.0, tk.border)
-                    .fill(tk.background.alpha(0.7))
-                    // The text keeps its own width (`min-w-0`, no `flex-1`), so in a narrow
-                    // panel it fills the line and the buttons wrap below it.
-                    .child(
-                        col()
-                            .w_full()
-                            .min_w(0.0)
-                            .gap(tk.r(0.25))
-                            .child(text(title).font(tk.txs(500.0)).color(tk.fg))
-                            .child(
-                                text(body_text)
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .wrap_anywhere(),
-                            ),
-                    )
-                    .child(buttons),
-            );
+            boxed = boxed.child(buttons);
         }
         body = body.child(boxed);
     } else if quality == "exact" {
