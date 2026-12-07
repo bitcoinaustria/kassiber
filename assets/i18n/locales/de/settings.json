@@ -188,7 +188,6 @@
     "errorUnlock": "Diese Passphrase entsperrt diese Bücher nicht.",
     "errorNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
     "errorNotSetUp": "Der macOS-Schlüsselbund hat die gespeicherte Passphrase nicht bestätigt.",
-    "errorGeneric": "Entsperren mit Touch ID konnte nicht eingerichtet werden.",
     "notifyTitle": "Touch-ID-Entsperrung aktiviert",
     "notifyBody": "Deine Passphrase ist für Touch ID im macOS-Schlüsselbund gespeichert."
   },
@@ -202,15 +201,12 @@
     "noResult": "Touch ID hat nicht geantwortet. Versuche es erneut.",
     "unavailable": "Touch ID ist auf diesem Mac nicht verfügbar.",
     "notEnrolled": "Auf diesem Mac ist kein Fingerabdruck für Touch ID eingerichtet. Füge einen in den Systemeinstellungen hinzu.",
-    "keychainDenied": "Der macOS-Schlüsselbund hat den Zugriff verweigert. Der Eintrag gehört möglicherweise einem anderen Kassiber-Build.",
     "keychainFailed": "Der macOS-Schlüsselbund hat einen Fehler gemeldet. Details stehen in den Logs.",
     "stateChanged": "Die Passphrase wurde inzwischen geändert. Gib die aktuelle Passphrase ein und versuche es erneut.",
     "settingsUnreadable": "Kassiber konnte die Entsperr-Einstellungen dieser Bücher nicht lesen. Details stehen in den Logs.",
     "legacyRemains": "Die Passphrase, die eine ältere Version gespeichert hat, konnte nicht übernommen werden. Details stehen in den Logs."
   },
   "touchId": {
-    "removeFailedBody": "Der macOS-Schlüsselbund hat die gespeicherte Passphrase nicht entfernt.",
-    "disabledBody": "Die Passphrase wurde geändert, aber der macOS-Schlüsselbund hat die neue nicht für Touch ID übernommen. Richte Touch ID erneut ein.",
     "forgetAllTitle": "Gespeicherte Entsperrmethoden entfernt",
     "forgetAllBody": "Touch ID und die gespeicherte Entsperrmethode der CLI wurden für diese Bücher entfernt.",
     "notSaved": "Touch ID wurde für diese Bücher nicht gespeichert. Richte es unter Einstellungen → Sperre & Verschlüsselung ein.",
