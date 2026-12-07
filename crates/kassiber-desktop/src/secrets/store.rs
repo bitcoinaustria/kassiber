@@ -116,14 +116,13 @@ impl SecretStore for NativeSecretStore {
         }?;
         // apple-native-keyring-store 1.0.0's classic-Keychain backend drops
         // SecKeychainItemDelete's OSStatus. Verify absence so an ACL/signing failure cannot be
-        // reported as successful credential revocation.
-        match entry.get_secret() {
-            Err(KeyringError::NoEntry) => Ok(()),
-            Ok(mut left) => {
-                zero(&mut left);
-                Err("The credential remained in the native store after deletion.".to_string())
-            }
-            Err(error) => Err(keyring_error_for_user(error)),
+        // reported as successful credential revocation. By attributes only: reading the
+        // secret of an item another build owns (which is exactly what stays behind) would ask
+        // for the login password.
+        if self.exists(service, account)? {
+            Err("The credential remained in the native store after deletion.".to_string())
+        } else {
+            Ok(())
         }
     }
 
