@@ -373,15 +373,33 @@ fn set_key(
     }
 }
 
+/// The native store this machine has; the desktop's secret-store bridge refuses any other.
+fn this_platform_store() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("macos_keychain")
+    } else if cfg!(target_os = "windows") {
+        Some("windows_dpapi")
+    } else if cfg!(target_os = "linux") {
+        Some("linux_secret_service")
+    } else {
+        None
+    }
+}
+
 /// Where the provider's key is stored now: its native reference, else inline when it has one,
 /// else nowhere (None).
 fn current_store(conn: &Connection, name: &str) -> Result<Option<String>, AppError> {
     let provider = store::get(conn, name)?;
     let reference = field(&provider, "secret_ref");
     // A provider without a key still names `sqlcipher_inline` in its reference: only a native
-    // reference, or an inline key that is actually there, is a store the key is in.
+    // reference, or an inline key that is actually there, is a store the key is in. A native
+    // reference to another platform's store (a book restored from another machine's backup)
+    // holds nothing here, so a re-entered key goes where a new one would.
     let named = kassiber_envelope::py_str(field(reference, "store_id"));
-    if truthy(field(reference, "store_id")) && named != "sqlcipher_inline" {
+    if truthy(field(reference, "store_id"))
+        && named != "sqlcipher_inline"
+        && this_platform_store() == Some(named.as_str())
+    {
         return Ok(Some(named));
     }
     if truthy(field(&provider, "api_key")) {
@@ -1719,16 +1737,34 @@ mod tests {
         )
         .unwrap();
         // Re-entered under a Keychain default: stays inline, nothing reaches the Keychain.
-        call(&book.conn, &mut desk, "ai.providers.set_api_key", r#"{"name": "inline", "api_key": "sk-2", "_desktop_secret_store_default": "macos_keychain", "_desktop_secret_store_bridge": true}"#).unwrap();
+        let here = this_platform_store().unwrap_or("macos_keychain");
+        let with_default = |name: &str, key: &str, default: &str| {
+            format!(
+                r#"{{"name": "{name}", "api_key": "{key}", "_desktop_secret_store_default": "{default}", "_desktop_secret_store_bridge": true}}"#
+            )
+        };
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.set_api_key",
+            &with_default("inline", "sk-2", here),
+        )
+        .unwrap();
         assert_eq!(raw("inline").as_deref(), Some("sk-2"));
         assert!(desk.calls.is_empty());
         // A first key takes the default.
-        call(&book.conn, &mut desk, "ai.providers.set_api_key", r#"{"name": "native", "api_key": "sk-3", "_desktop_secret_store_default": "macos_keychain", "_desktop_secret_store_bridge": true}"#).unwrap();
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.set_api_key",
+            &with_default("native", "sk-3", here),
+        )
+        .unwrap();
         assert!(desk
             .calls
             .last()
             .unwrap()
-            .starts_with("set:native:macos_keychain:"));
+            .starts_with(&format!("set:native:{here}:")));
         // Replaced without a default: stays native.
         call(
             &book.conn,
@@ -1741,8 +1777,37 @@ mod tests {
             .calls
             .last()
             .unwrap()
-            .starts_with("set:native:macos_keychain:"));
+            .starts_with(&format!("set:native:{here}:")));
         assert_eq!(raw("native"), None);
+        // A reference to another platform's store (a book restored from another machine)
+        // holds nothing here: the re-entered key takes this desktop's default.
+        if this_platform_store().is_some() {
+            let foreign = if here == "macos_keychain" {
+                "linux_secret_service"
+            } else {
+                "macos_keychain"
+            };
+            let moved = book
+                .conn
+                .execute(
+                    "UPDATE ai_provider_secret_refs SET store_id = ?2 WHERE provider_name = 'native' AND store_id = ?1",
+                    [here, foreign],
+                )
+                .unwrap();
+            assert_eq!(moved, 1);
+            call(
+                &book.conn,
+                &mut desk,
+                "ai.providers.set_api_key",
+                &with_default("native", "sk-5", here),
+            )
+            .unwrap();
+            assert!(desk
+                .calls
+                .last()
+                .unwrap()
+                .starts_with(&format!("set:native:{here}:")));
+        }
     }
 
     #[test]

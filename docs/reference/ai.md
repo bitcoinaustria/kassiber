@@ -1322,7 +1322,9 @@ is the Keychain only in the signed release, which the app recognises at runtime
 by its own Keychain-group entitlement (only a build signed with the Developer
 ID provisioning profile carries it, and its Keychain items survive updates
 without access prompts); other builds default to `sqlcipher_inline`. Keys
-already stored stay where they are. Backup export records only ref metadata for
+already stored stay where they are; a key whose reference names another
+platform's store (a book restored from another machine) is re-entered where a
+new key would go. Backup export records only ref metadata for
 non-inline AI keys and refuses inconsistent rows where a non-inline ref still
 has an inline `api_key`; backup import surfaces a non-fatal
 `secret_ref_unavailable` warning so Settings can prompt for re-entry. Backend
