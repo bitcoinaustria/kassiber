@@ -1766,7 +1766,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             900.0
         });
     let inset = crate::shell::window_top_inset();
-    let top = crate::shell::dialog_top(tk, win_h) - inset;
+    let top = crate::shell::dialog_top_centered(tk, win_h, "txs-export-dialog") - inset;
     let mut popups: Vec<El> = Vec::new();
     // The header (`DialogHeader`, `text-lg` title, `text-sm` description) and the ghost ×.
     let header = col()

@@ -225,12 +225,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         1440.0
     };
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
+    let win_h = crate::shell::window_h(app);
+    let top = crate::shell::dialog_top_centered(tk, win_h, key);
     let width = (win_w - tk.r(2.0)).min(tk.r(42.0));
     let (border, shadows) = if tk.dark {
         (
@@ -343,7 +339,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     )
     .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None)
     .on_press(close);
-    let max_h = win_h - top - tk.r(1.0);
+    let max_h = crate::shell::dialog_max_h(tk, win_h);
     let body = col()
         .key(format!("{key}-scroll"))
         .w_full()

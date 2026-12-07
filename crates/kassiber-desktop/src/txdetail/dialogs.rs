@@ -67,7 +67,7 @@ fn dialog_capped(
             .on_press(close)
             .role("none"),
     );
-    let top = crate::shell::dialog_top(tk, WINDOW_H.with(|h| h.get()));
+    let top = crate::shell::dialog_top_centered(tk, WINDOW_H.with(|h| h.get()), key);
     let (border, shadows) = if tk.dark {
         (
             Color::WHITE.alpha(0.08),
@@ -151,9 +151,7 @@ fn desc(tk: &Tk, s: String) -> El {
 
 pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let Some(r) = &o.record else { return };
-    if app.shell.window_h > 0.0 {
-        WINDOW_H.with(|h| h.set(app.shell.window_h));
-    }
+    WINDOW_H.with(|h| h.set(crate::shell::window_h(app)));
     if app.shell.window_w > 0.0 {
         WINDOW_W.with(|w| w.set(app.shell.window_w));
     }

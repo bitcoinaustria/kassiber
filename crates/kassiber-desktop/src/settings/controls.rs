@@ -735,12 +735,8 @@ pub fn dialog(
             .on_press(close)
             .role("none"),
     );
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
+    let win_h = crate::shell::window_h(app);
+    let top = crate::shell::dialog_top_centered(tk, win_h, key);
     let close_btn = crate::txdetail::widgets::icon_button(
         tk,
         format!("{key}-close"),
@@ -756,7 +752,7 @@ pub fn dialog(
         .key(key.to_owned())
         .role("dialog")
         .w(width)
-        .max_h(win_h - top - tk.r(1.0) - 40.0);
+        .max_h(crate::shell::dialog_max_h(tk, win_h) - 40.0);
     if pad {
         surface = surface.padding(tk.r(1.25)).gap(tk.r(1.0));
     }
@@ -859,11 +855,7 @@ pub fn confirm_dialog(
 ) {
     let Ask { title, body } = msg.clone();
     let width = tk.r(28.0);
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
+    let win_h = crate::shell::window_h(app);
     let mut c = col()
         .w(width)
         .key(key.to_owned())
