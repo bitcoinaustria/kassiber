@@ -2,7 +2,7 @@
 //! `scripts/{release_manifest,render_aur,render_nix,render_homebrew,
 //! release_notes,write_build_info,macos_release,prepare_macos_release}.py`.
 //!
-//!     kassiber-release manifest generate|sign|verify-artifacts|verify-release|policy ...
+//!     kassiber-release manifest generate|sign|verify-artifacts|verify-release|policy|announce ...
 //!     kassiber-release render-aur desktop|cli --version V --sha256 H --output DIR
 //!     kassiber-release render-nix --version V --sha256-desktop H --sha256-cli H --output DIR
 //!     kassiber-release render-homebrew cask|cli-formula ...
@@ -86,9 +86,17 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
             flag("allow-subset"),
         ],
         "policy" => vec![required("policy"), flag("require-enabled")],
+        "announce" => vec![
+            required("manifest"),
+            required("signature"),
+            required("public-key"),
+            required("fingerprint"),
+            required("notes"),
+            required("output"),
+        ],
         other => {
             return Err(usage(format!(
-                "argument command: invalid choice: '{other}' (choose from 'generate', 'sign', 'verify-artifacts', 'verify-release', 'policy')"
+                "argument command: invalid choice: '{other}' (choose from 'generate', 'sign', 'verify-artifacts', 'verify-release', 'policy', 'announce')"
             )))
         }
     };
@@ -148,6 +156,14 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
                 &publish::user_path(args.req("public-key")),
                 args.req("fingerprint"),
                 !args.flag("allow-subset"),
+            ),
+            "announce" => publish::announce(
+                &publish::user_path(args.req("manifest")),
+                &publish::user_path(args.req("signature")),
+                &publish::user_path(args.req("public-key")),
+                args.req("fingerprint"),
+                &publish::user_path(args.req("notes")),
+                &publish::user_path(args.req("output")),
             ),
             _ => publish::load_policy(
                 &publish::user_path(args.req("policy")),

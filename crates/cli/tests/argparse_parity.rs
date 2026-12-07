@@ -175,11 +175,54 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
         out = collapse(&out).replace(",network_fee,", ",");
         changed = true;
     }
+    // `update --once` (docs/reference/privacy-and-security.md#update-checks).
+    if out.contains("--once") && !expected.contains("--once") {
+        let help = collapse(kassiber_cli::spec::UPDATE_ONCE_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --once {help}"), "")
+            .replace(" | --once]", "]");
+        changed = true;
+    }
+    // `verify-download`'s optional inputs, with the defaults in their help
+    // (docs/reference/release-signing.md#user-verification).
+    if out.contains("[--manifest MANIFEST]") && !expected.contains("[--manifest MANIFEST]") {
+        out = collapse(&out);
+        for (flag, python, rust) in kassiber_cli::spec::VERIFY_DOWNLOAD_DEFAULTS {
+            let metavar = flag
+                .trim_start_matches('-')
+                .replace('-', "_")
+                .to_uppercase();
+            out = out
+                .replace(&format!("[{flag} {metavar}]"), &format!("{flag} {metavar}"))
+                .replace(&collapse(rust), &collapse(python));
+        }
+        changed = true;
+    }
     if changed {
         (out, collapse(&expected))
     } else {
         (out, expected)
     }
+}
+
+/// `verify-download`'s four inputs are optional in Rust
+/// (`spec::VERIFY_DOWNLOAD_DEFAULTS`): Python's "required" refusal for parser
+/// 9 without them. `Some(None)`: Rust parses the line; `Some(Some(message))`:
+/// Rust refuses it with that message; `None`: not such a refusal.
+fn optional_verify_inputs(error: &Value) -> Option<Option<String>> {
+    const PREFIX: &str = "the following arguments are required: ";
+    if number(get(error, "parser")?) != 9 {
+        return None;
+    }
+    let names = text(get(error, "message")?)
+        .strip_prefix(PREFIX)?
+        .to_owned();
+    let flags: Vec<&str> = kassiber_cli::spec::VERIFY_DOWNLOAD_DEFAULTS
+        .iter()
+        .map(|(flag, _, _)| *flag)
+        .collect();
+    let rest: Vec<&str> = names.split(", ").filter(|n| !flags.contains(n)).collect();
+    Some((!rest.is_empty()).then(|| format!("{PREFIX}{}", rest.join(", "))))
 }
 
 /// `--cost-basis-pool-scope` has no parser default in Rust (the country
@@ -290,60 +333,86 @@ fn matches_python_argparse() {
                         version: VERSION,
                     },
                 );
-                let matched = match (&got, get(out, "ok"), get(out, "error"), get(out, "exit")) {
-                    (Ok(namespace), Some(ok), _, _) => {
-                        let dict = Value::Dict(
-                            namespace
-                                .items()
-                                .iter()
-                                .map(|(k, v)| (Key::Str(PyStr::from(k.as_str())), v.clone()))
-                                .collect(),
-                        );
-                        let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows`, `--parallel-wallets`
-                        // and `--amount-includes-fee` default to null, and
-                        // `mcp serve --desktop` to false.
-                        let mut got = got;
-                        for dest in ["changed_rows", "parallel_wallets", "amount_includes_fee"] {
-                            if !text(ok).contains(dest) {
-                                got = got.replace(&format!("\"{dest}\":null,"), "");
+                let relaxed = get(out, "error").and_then(optional_verify_inputs);
+                let matched = if let Some(rest) = relaxed {
+                    match (&got, rest) {
+                        (Ok(namespace), None) => {
+                            namespace.get("command").map(text).as_deref() == Some("verify-download")
+                        }
+                        (Err(Stop::Error { parser: 9, message }), Some(expected)) => {
+                            *message == expected
+                        }
+                        // With nothing left to require, the leftovers after `--`
+                        // are what the main parser refuses, as Python would.
+                        (Err(Stop::Error { parser: 0, message }), None) => {
+                            message.starts_with("unrecognized arguments: ")
+                        }
+                        _ => false,
+                    }
+                } else {
+                    match (&got, get(out, "ok"), get(out, "error"), get(out, "exit")) {
+                        (Ok(namespace), Some(ok), _, _) => {
+                            let dict = Value::Dict(
+                                namespace
+                                    .items()
+                                    .iter()
+                                    .map(|(k, v)| (Key::Str(PyStr::from(k.as_str())), v.clone()))
+                                    .collect(),
+                            );
+                            let got =
+                                dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
+                            // The Rust-only `--changed-rows`, `--parallel-wallets`
+                            // and `--amount-includes-fee` default to null, and
+                            // `mcp serve --desktop` to false.
+                            let mut got = got;
+                            for dest in ["changed_rows", "parallel_wallets", "amount_includes_fee"]
+                            {
+                                if !text(ok).contains(dest) {
+                                    got = got.replace(&format!("\"{dest}\":null,"), "");
+                                }
                             }
+                            let got = if text(ok).contains("\"desktop\"") {
+                                got
+                            } else {
+                                got.replace("\"desktop\":false,", "")
+                            };
+                            // `transfers pair|update --residual` defaults to null.
+                            let got = if text(ok).contains("\"residual\"") {
+                                got
+                            } else {
+                                got.replace(",\"residual\":null", "")
+                                    .replace("\"residual\":null,", "")
+                            };
+                            // `update --once` defaults to false.
+                            let got = if text(ok).contains("\"once\"") {
+                                got
+                            } else {
+                                got.replace("\"once\":false,", "")
+                            };
+                            if write && got != registry_default(&argv, &got, text(ok)) {
+                                replacement = Some((text(ok), got.clone()));
+                            }
+                            got == registry_default(&argv, &got, text(ok))
                         }
-                        let got = if text(ok).contains("\"desktop\"") {
-                            got
-                        } else {
-                            got.replace("\"desktop\":false,", "")
-                        };
-                        // `transfers pair|update --residual` defaults to null.
-                        let got = if text(ok).contains("\"residual\"") {
-                            got
-                        } else {
-                            got.replace(",\"residual\":null", "")
-                                .replace("\"residual\":null,", "")
-                        };
-                        if write && got != registry_default(&argv, &got, text(ok)) {
-                            replacement = Some((text(ok), got.clone()));
+                        (Err(Stop::Error { parser, message }), _, Some(error), _) => {
+                            let expected_text = text(get(error, "message").unwrap());
+                            let (got, expected) =
+                                cli_proxy_kind(message.clone(), expected_text.clone());
+                            let (got, expected) = rust_only(got, expected);
+                            let same_parser = *parser == number(get(error, "parser").unwrap());
+                            // A reviewed choice change rewrites the message only.
+                            if write && same_parser && got != expected {
+                                replacement = Some((expected_text, message.clone()));
+                            }
+                            same_parser && got == expected
                         }
-                        got == registry_default(&argv, &got, text(ok))
-                    }
-                    (Err(Stop::Error { parser, message }), _, Some(error), _) => {
-                        let expected_text = text(get(error, "message").unwrap());
-                        let (got, expected) =
-                            cli_proxy_kind(message.clone(), expected_text.clone());
-                        let (got, expected) = rust_only(got, expected);
-                        let same_parser = *parser == number(get(error, "parser").unwrap());
-                        // A reviewed choice change rewrites the message only.
-                        if write && same_parser && got != expected {
-                            replacement = Some((expected_text, message.clone()));
+                        (Err(Stop::Exit { stdout }), _, _, Some(exit)) => {
+                            let (stdout, expected) = cli_proxy_kind(stdout.clone(), text(exit));
+                            let (stdout, expected) = rust_only(stdout, expected);
+                            stdout == expected
                         }
-                        same_parser && got == expected
+                        _ => false,
                     }
-                    (Err(Stop::Exit { stdout }), _, _, Some(exit)) => {
-                        let (stdout, expected) = cli_proxy_kind(stdout.clone(), text(exit));
-                        let (stdout, expected) = rust_only(stdout, expected);
-                        stdout == expected
-                    }
-                    _ => false,
                 };
                 if !matched {
                     failures.push(format!("{at}: {argv:?}\n got: {got:?}\nwant: {out:?}"));

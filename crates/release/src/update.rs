@@ -1,5 +1,8 @@
 //! `kassiber update`: the persisted consent and the one explicit GitHub check.
-//! Nothing here runs in the background or downloads a release.
+//! Nothing here runs in the background or downloads a release. A newer release
+//! counts only when its notes carry a manifest the built-in release key signed
+//! (`crate::signed`); the check keeps that manifest so `verify-download` can
+//! check the download against it later.
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,6 +15,7 @@ use kassiber_net::{
 use kassiber_paths::Context;
 use kassiber_pyjson::Value;
 
+use crate::signed::{notes_status, SignedManifest};
 use crate::version::compare;
 pub use crate::version::{is_newer, parse_version, Version};
 use crate::{strip, Result};
@@ -22,6 +26,8 @@ const LATEST_URL: &str = "https://api.github.com/repos/bitcoinaustria/kassiber/r
 const RELEASES_PAGE: &str = "https://github.com/bitcoinaustria/kassiber/releases";
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PREFERENCE_BYTES: usize = 1024;
+/// The cache holds the signed manifest too (bounded by the manifest limits).
+const MAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const CASK_COMMAND: &str = "brew upgrade --cask bitcoinaustria/kassiber/kassiber";
 const FORMULA_COMMAND: &str = "brew upgrade bitcoinaustria/kassiber/kassiber-cli";
 
@@ -91,12 +97,16 @@ pub fn cache_path(context: &Context) -> Result<PathBuf> {
     state_file(context, "KASSIBER_UPDATE_CACHE_FILE", "update-check.json")
 }
 
+/// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
+fn env_disabled(context: &Context) -> bool {
+    env(context, "KASSIBER_DISABLE_UPDATE_CHECK")
+        .map(|v| v.to_string_lossy().trim().to_lowercase())
+        .is_some_and(|v| ["1", "true", "yes"].contains(&strip(&v)))
+}
+
 /// `update_checks_enabled(path)`: explicit consent, failing closed.
 pub fn enabled(context: &Context) -> Result<bool> {
-    let disabled = env(context, "KASSIBER_DISABLE_UPDATE_CHECK")
-        .map(|v| v.to_string_lossy().trim().to_lowercase())
-        .is_some_and(|v| ["1", "true", "yes"].contains(&strip(&v)));
-    if disabled {
+    if env_disabled(context) {
         return Ok(false);
     }
     let path = preference_path(context)?;
@@ -147,14 +157,20 @@ fn offline_enabled(context: &Context) -> Result<bool> {
     Ok(kassiber_setup::offline::enabled(&path))
 }
 
-/// `require_update_checks_enabled()`: offline mode first, then consent.
-fn require_enabled(context: &Context) -> Result<()> {
+/// `require_update_checks_enabled()`: offline mode first, then consent. A
+/// one-off check (`kassiber update --once`, the desktop's Check for Updates)
+/// is its own explicit trigger and needs no standing consent, but offline
+/// mode and `KASSIBER_DISABLE_UPDATE_CHECK` still stop it.
+fn require_enabled(context: &Context, once: bool) -> Result<()> {
     if offline_enabled(context)? {
         return Err(AppError::new(
             "network_egress_disabled",
             "GitHub update checks are disabled: Kassiber is in offline mode",
         )
         .with_hint("Turn off offline mode to connect."));
+    }
+    if once && !env_disabled(context) {
+        return Ok(());
     }
     if enabled(context)? {
         return Ok(());
@@ -284,8 +300,16 @@ fn install_method(context: &Context) -> &'static str {
     }
 }
 
-/// `_result_from_release(release, checked_at)`.
-fn result(context: &Context, build: &Build<'_>, release: &Value, at: String) -> Value {
+/// `_result_from_release(release, checked_at)`, plus whether the release notes
+/// carry a manifest the built-in key signed (`signature_status`): only a
+/// verified release is offered as an update.
+fn result(
+    context: &Context,
+    build: &Build<'_>,
+    release: &Value,
+    at: String,
+    signature_status: &str,
+) -> Value {
     let latest = py_str(get(release, "latest_version").unwrap_or(&Value::Null));
     let current = build.current();
     let method = install_method(context);
@@ -297,7 +321,10 @@ fn result(context: &Context, build: &Build<'_>, release: &Value, at: String) -> 
     dict([
         ("current_version", s(current.as_str())),
         ("latest_version", s(latest.as_str())),
-        ("update_available", Value::Bool(is_newer(&latest, &current))),
+        (
+            "update_available",
+            Value::Bool(signature_status == "verified" && is_newer(&latest, &current)),
+        ),
         (
             "prerelease",
             Value::Bool(get(release, "prerelease").is_some_and(truthy)),
@@ -309,12 +336,37 @@ fn result(context: &Context, build: &Build<'_>, release: &Value, at: String) -> 
         ("checked_at", s(at)),
         ("install_method", s(method)),
         ("update_command", command),
+        ("signature_status", s(signature_status)),
     ])
 }
 
-/// The GitHub GET, through the consent-bound gate and the process ledger.
-fn fetch(context: &Context, build: &Build<'_>) -> Result<Value> {
-    require_enabled(context)?;
+/// The selected release's notes: the first listed release with that tag, as
+/// `select_release` keeps the first of equal versions.
+fn release_notes(payload: &Value, tag: &str) -> String {
+    let Value::List(items) = payload else {
+        return String::new();
+    };
+    items
+        .iter()
+        .filter(|item| matches!(item, Value::Dict(_)) && !get(item, "draft").is_some_and(truthy))
+        .find(|item| {
+            get(item, "tag_name").is_some_and(|value| truthy(value) && strip(&py_str(value)) == tag)
+        })
+        .and_then(|item| match get(item, "body") {
+            Some(Value::Str(body)) => body.as_str().map(str::to_owned),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// The GitHub GET, through the consent-bound gate and the process ledger: the
+/// selected release, its signature status and, when verified, its manifest.
+fn fetch(
+    context: &Context,
+    build: &Build<'_>,
+    once: bool,
+) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+    require_enabled(context, once)?;
     let url = if build.stable() {
         LATEST_URL
     } else {
@@ -378,19 +430,24 @@ fn fetch(context: &Context, build: &Build<'_>) -> Result<Value> {
         .ok()
         .and_then(|text| kassiber_pytext::loads(text).ok())
         .ok_or_else(invalid)?;
-    select_release(&if build.stable() {
+    let releases = if build.stable() {
         Value::List(vec![payload])
     } else {
         payload
-    })
+    };
+    let release = select_release(&releases)?;
+    let tag = py_str(get(&release, "release_tag").unwrap_or(&Value::Null));
+    let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
+    let (status, signed) = notes_status(&release_notes(&releases, &tag), &version);
+    Ok((release, status, signed))
 }
 
-/// `check_for_update()`: consent, one fetch, then the local cache.
-pub fn check(context: &Context, build: &Build<'_>) -> Result<Value> {
-    require_enabled(context)?;
-    let release = fetch(context, build)?;
-    let checked = result(context, build, &release, checked_at());
-    let cache = dict([
+/// `check_for_update()`: consent (or `once`), one fetch, then the local cache.
+pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> {
+    require_enabled(context, once)?;
+    let (release, status, signed) = fetch(context, build, once)?;
+    let checked = result(context, build, &release, checked_at(), status);
+    let mut cache = dict([
         ("checked_at", get(&checked, "checked_at").cloned().unwrap()),
         (
             "latest_version",
@@ -403,6 +460,16 @@ pub fn check(context: &Context, build: &Build<'_>) -> Result<Value> {
         ),
         ("schema_version", Value::Int(1.into())),
     ]);
+    if let (Some(signed), Value::Dict(items)) = (signed, &mut cache) {
+        let text = |bytes: &[u8]| s(String::from_utf8_lossy(bytes).as_ref());
+        for (key, value) in [
+            ("manifest", text(&signed.manifest)),
+            ("manifest_name", s(signed.name.as_str())),
+            ("manifest_signature", text(&signed.signature)),
+        ] {
+            items.push((kassiber_pyjson::Key::Str(key.into()), value));
+        }
+    }
     let text = kassiber_pyjson::dumps(&cache, &Default::default())
         .map_err(|e| AppError::new("internal_error", e.to_string()))?;
     kassiber_store::layout::write_private_preference(
@@ -411,6 +478,22 @@ pub fn check(context: &Context, build: &Build<'_>) -> Result<Value> {
     )
     .map_err(|e| AppError::new("internal_error", e.to_string()))?;
     Ok(checked)
+}
+
+/// The signed manifest the last check kept, for `verify-download`. The
+/// signature is checked again where it is used; this only reads the file.
+pub fn cached_manifest(context: &Context) -> Option<SignedManifest> {
+    let raw = kassiber_paths::read_small_regular_file(&cache_path(context).ok()?, MAX_CACHE_BYTES)?;
+    let cache = kassiber_pytext::loads(std::str::from_utf8(&raw).ok()?).ok()?;
+    let field = |key| match get(&cache, key) {
+        Some(Value::Str(text)) => text.as_str().map(str::to_owned),
+        _ => None,
+    };
+    Some(SignedManifest {
+        name: field("manifest_name")?,
+        manifest: field("manifest")?.into_bytes(),
+        signature: field("manifest_signature")?.into_bytes(),
+    })
 }
 
 /// `render_update_status(result, color)`.
@@ -422,6 +505,14 @@ pub fn render(result: &Value, color: bool) -> String {
         field("release_url"),
     );
     if !get(result, "update_available").is_some_and(truthy) {
+        let unsigned = matches!(get(result, "signature_status"), Some(Value::Str(status)) if !status.is("verified"));
+        if unsigned && is_newer(&latest, &current) {
+            return format!(
+                "Kassiber {latest} is listed on GitHub, but its release notes carry no manifest \
+                 signed by the Kassiber release key.\n  Do not install it unless you can verify \
+                 it yourself: {url}\n"
+            );
+        }
         return format!("Kassiber {current} is current (latest: {latest}).\n");
     }
     let mut title = format!("✨ Update available: Kassiber {current} → {latest}");
@@ -459,6 +550,134 @@ mod tests {
         assert!(is_newer("10.0.0", "9.99.99"));
         assert!(!is_newer("1.2.3+b", "1.2.3"));
         assert_eq!(quote("v1.0.0/ä"), "v1.0.0%2F%C3%A4");
+    }
+
+    fn scratch(name: &str) -> (PathBuf, Context) {
+        let dir =
+            std::env::temp_dir().join(format!("kassiber-update-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut environ = std::collections::BTreeMap::new();
+        for (key, file) in [
+            ("KASSIBER_UPDATE_PREFERENCE_FILE", "update-checks.json"),
+            ("KASSIBER_UPDATE_CACHE_FILE", "update-check.json"),
+            ("KASSIBER_OFFLINE_PREFERENCE_FILE", "offline.json"),
+        ] {
+            environ.insert(key.into(), dir.join(file).into_os_string());
+        }
+        let context = Context {
+            platform: kassiber_paths::Platform::current(),
+            home: dir.clone(),
+            environ,
+        };
+        (dir, context)
+    }
+
+    #[test]
+    fn a_one_off_check_needs_no_consent_but_offline_mode_and_the_variable_still_stop_it() {
+        let (dir, mut context) = scratch("once");
+        let code = |c: &Context, once| require_enabled(c, once).err().map(|e| e.code);
+        assert_eq!(
+            code(&context, false).as_deref(),
+            Some("update_checks_disabled")
+        );
+        assert_eq!(code(&context, true), None);
+        std::fs::write(
+            dir.join("offline.json"),
+            "{\"enabled\": true, \"schema_version\": 1}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            code(&context, true).as_deref(),
+            Some("network_egress_disabled")
+        );
+        std::fs::remove_file(dir.join("offline.json")).unwrap();
+        context
+            .environ
+            .insert("KASSIBER_DISABLE_UPDATE_CHECK".into(), "yes".into());
+        assert_eq!(
+            code(&context, true).as_deref(),
+            Some("update_checks_disabled")
+        );
+        set_enabled(&context, true).unwrap();
+        assert_eq!(
+            code(&context, false).as_deref(),
+            Some("update_checks_disabled")
+        );
+        context
+            .environ
+            .remove(std::ffi::OsStr::new("KASSIBER_DISABLE_UPDATE_CHECK"));
+        assert_eq!(code(&context, false), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_signed_newer_release_is_offered_and_the_text_says_why() {
+        let (dir, context) = scratch("signed");
+        let build = Build {
+            version: "1.0.0-alpha.1",
+            channel: None,
+        };
+        let release =
+            select_release(&kassiber_pytext::loads(r#"[{"tag_name":"v1.0.0-alpha.2"}]"#).unwrap())
+                .unwrap();
+        let verified = result(&context, &build, &release, "t".into(), "verified");
+        assert_eq!(get(&verified, "update_available"), Some(&Value::Bool(true)));
+        for status in ["missing", "invalid"] {
+            let unsigned = result(&context, &build, &release, "t".into(), status);
+            assert_eq!(
+                get(&unsigned, "update_available"),
+                Some(&Value::Bool(false))
+            );
+            assert!(render(&unsigned, false)
+                .starts_with("Kassiber 1.0.0-alpha.2 is listed on GitHub, but"));
+        }
+        let current = Build {
+            version: "1.0.0-alpha.2",
+            channel: None,
+        };
+        let same = result(&context, &current, &release, "t".into(), "missing");
+        assert_eq!(
+            render(&same, false),
+            "Kassiber 1.0.0-alpha.2 is current (latest: 1.0.0-alpha.2).\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_selected_releases_notes_are_read_and_the_cache_keeps_its_manifest() {
+        let releases = kassiber_pytext::loads(
+            r#"[{"tag_name":"v2.0.0","draft":true,"body":"draft"},{"tag_name":" v2.0.0 ","body":"first"},{"tag_name":"v2.0.0","body":"second"}]"#,
+        )
+        .unwrap();
+        assert_eq!(release_notes(&releases, "v2.0.0"), "first");
+        assert_eq!(release_notes(&releases, "v3.0.0"), "");
+        let (dir, context) = scratch("cache");
+        assert_eq!(cached_manifest(&context), None);
+        let signed = SignedManifest {
+            name: "kassiber-1.0.0-alpha.2-manifest.txt".into(),
+            manifest: include_bytes!(
+                "../tests/data/real_release/kassiber-1.0.0-alpha.2-manifest.txt"
+            )
+            .to_vec(),
+            signature: include_bytes!(
+                "../tests/data/real_release/kassiber-1.0.0-alpha.2-manifest.txt.sig"
+            )
+            .to_vec(),
+        };
+        let text = |bytes: &[u8]| s(String::from_utf8_lossy(bytes).as_ref());
+        let cache = dict([
+            ("manifest", text(&signed.manifest)),
+            ("manifest_name", s(signed.name.as_str())),
+            ("manifest_signature", text(&signed.signature)),
+        ]);
+        std::fs::write(
+            dir.join("update-check.json"),
+            kassiber_pyjson::dumps(&cache, &Default::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cached_manifest(&context), Some(signed));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

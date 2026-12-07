@@ -119,6 +119,42 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
+    // `update --once` follows `--status`, described as it is
+    // (docs/reference/privacy-and-security.md#update-checks), and
+    // `verify-download`'s inputs are optional, their help naming the default
+    // (docs/reference/release-signing.md#user-verification).
+    for command in commands.iter_mut() {
+        let kind = match get(command, "kind") {
+            Some(Value::Str(kind)) => kind.as_str().unwrap().to_owned(),
+            _ => continue,
+        };
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        if kind == "update" {
+            let status = compact(arguments.last().expect("--status"));
+            let once = status
+                .replace("\"status\"", "\"once\"")
+                .replace("\"--status\"", "\"--once\"")
+                .replace(
+                    "Show the persisted update-check permission without contacting GitHub",
+                    kassiber_cli::spec::UPDATE_ONCE_HELP,
+                );
+            arguments.push(kassiber_pytext::loads(&once).unwrap());
+        } else if kind == "verify-download" {
+            for argument in arguments.iter_mut() {
+                let text = compact(argument);
+                for (flag, python, rust) in kassiber_cli::spec::VERIFY_DOWNLOAD_DEFAULTS {
+                    if text.contains(&format!("\"flags\":[\"{flag}\"]")) {
+                        let relaxed = text
+                            .replace("\"required\":true", "\"required\":false")
+                            .replace(python, rust);
+                        *argument = kassiber_pytext::loads(&relaxed).unwrap();
+                    }
+                }
+            }
+        }
+    }
     // So is `--amount-includes-fee`, after it on the generic imports
     // (docs/reference/imports.md#fees-on-sends).
     let fee_flag = kassiber_pytext::loads(&format!(

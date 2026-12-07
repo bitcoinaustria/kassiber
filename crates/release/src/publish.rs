@@ -325,6 +325,73 @@ fn signature_result(signer: String) -> [(&'static str, Value); 3] {
     ]
 }
 
+/// `manifest announce`: the release notes with the signed manifest block
+/// (`crate::signed`) the update check believes. The signature must verify
+/// with the policy's key first; the notes keep everything else and lose only
+/// an earlier block.
+pub fn announce(
+    manifest: &Path,
+    signature: &Path,
+    public_key: &Path,
+    expected: &str,
+    notes: &Path,
+    output: &Path,
+) -> Result<Vec<(&'static str, Value)>> {
+    let manifest_file = name(manifest);
+    if name(signature) != format!("{manifest_file}{SIGNATURE_SUFFIX}") {
+        return Err(AppError::new(
+            "release_artifact_set_mismatch",
+            "Release signature filename does not match the manifest",
+        ));
+    }
+    let signed = crate::signed::SignedManifest {
+        manifest: small_file(manifest, MAX_MANIFEST_BYTES, "release manifest")?,
+        signature: small_file(signature, MAX_SIGNATURE_BYTES, "release signature")?,
+        name: manifest_file.clone(),
+    };
+    let key = crate::signed::TrustedKey {
+        public_key: small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?,
+        fingerprint: expected.to_owned(),
+        built_in: false,
+    };
+    let entries = crate::signed::authenticate(&signed, &key)?;
+    let version = manifest_version(&manifest_file)?;
+    let current = std::fs::read(notes).map_err(|e| {
+        AppError::new(
+            "release_notes_unreadable",
+            format!("Could not read release notes: {e}"),
+        )
+    })?;
+    let current = String::from_utf8(current)
+        .map_err(|_| AppError::new("release_notes_unreadable", "Release notes are not UTF-8"))?;
+    let rendered = crate::signed::notes_with_block(&current, &signed);
+    // The block must read back as exactly what was signed.
+    if crate::signed::block_from_notes(&rendered, &version).as_ref() != Some(&signed)
+        || crate::signed::authenticate(
+            &crate::signed::block_from_notes(&rendered, &version).unwrap(),
+            &key,
+        )
+        .is_err()
+    {
+        return Err(AppError::new(
+            "release_notes_block_invalid",
+            "The signed manifest does not read back from the rendered release notes",
+        ));
+    }
+    std::fs::write(output, rendered.as_bytes()).map_err(|e| {
+        AppError::new(
+            "release_notes_unwritable",
+            format!("Could not write release notes: {e}"),
+        )
+    })?;
+    Ok(vec![
+        ("notes", s(output.to_string_lossy().as_ref())),
+        ("manifest", s(manifest_file)),
+        ("version", s(version)),
+        ("entries", Value::Int(entries.len().into())),
+    ])
+}
+
 /// `verify_release_directory(...)`: authenticate the manifest, then the set.
 pub fn verify_release(
     release_dir: &Path,
@@ -718,4 +785,44 @@ pub fn sign(
     let _ = std::fs::remove_file(&temporary);
     installed?;
     Ok(signature)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn announce_adds_only_a_block_the_release_key_signed() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/real_release");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = std::env::temp_dir().join(format!("kassiber-announce-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("kassiber-1.0.0-alpha.2-manifest.txt");
+        let signature = dir.join("kassiber-1.0.0-alpha.2-manifest.txt.sig");
+        std::fs::copy(data.join(name(&manifest)), &manifest).unwrap();
+        std::fs::copy(data.join(name(&signature)), &signature).unwrap();
+        let notes = dir.join("notes.md");
+        std::fs::write(&notes, "### Fixed\n\n- Something.\n").unwrap();
+        let output = dir.join("out.md");
+        let key = root.join("packaging/release/kassiber-release.pub");
+        let fingerprint = crate::signed::RELEASE_FINGERPRINT;
+        announce(&manifest, &signature, &key, fingerprint, &notes, &output).unwrap();
+        let written = std::fs::read_to_string(&output).unwrap();
+        assert!(written
+            .starts_with("### Fixed\n\n- Something.\n\n<!-- kassiber-signed-manifest:begin -->"));
+        assert_eq!(
+            crate::signed::notes_status(&written, "1.0.0-alpha.2").0,
+            "verified"
+        );
+        let mut forged = std::fs::read(&manifest).unwrap();
+        forged[100] ^= 1;
+        std::fs::write(&manifest, forged).unwrap();
+        std::fs::remove_file(&output).unwrap();
+        let error =
+            announce(&manifest, &signature, &key, fingerprint, &notes, &output).unwrap_err();
+        assert_eq!(error.code, "release_signature_verification_failed");
+        assert!(!output.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

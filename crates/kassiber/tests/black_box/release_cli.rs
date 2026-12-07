@@ -337,3 +337,149 @@ fn test_verify_download_matches_python_for_success_and_every_refusal() {
     assert_eq!(out.stdout, results[0].0.stdout);
     t.finish();
 }
+
+/// The real `v1.0.0-alpha.2` manifest and signature, signed with the release
+/// key every build carries (`kassiber_release::signed::RELEASE_PUBLIC_KEY`).
+fn real_release() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../release/tests/data/real_release")
+}
+const REAL_MANIFEST: &str = "kassiber-1.0.0-alpha.2-manifest.txt";
+
+/// An update check's cache that kept the real release's signed manifest.
+fn cached_real_manifest(prefs: &Path) {
+    let read = |name: &str| std::fs::read_to_string(real_release().join(name)).unwrap();
+    let quoted = |text: &str| serde_json::to_string(text).unwrap();
+    put(
+        prefs,
+        "update-check.json",
+        &format!(
+            "{{\"manifest\": {}, \"manifest_name\": {}, \"manifest_signature\": {}}}\n",
+            quoted(&read(REAL_MANIFEST)),
+            quoted(REAL_MANIFEST),
+            quoted(&read(&format!("{REAL_MANIFEST}.sig"))),
+        ),
+    );
+}
+
+#[test]
+fn test_verify_download_finds_signed_manifests_and_trusts_the_built_in_key() {
+    let mut sandbox = sandbox();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/black_box/release");
+    let d = sandbox.path("downloads");
+    for dir in ["test-signed", "real", "alone"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    for name in [
+        "kassiber-cli-linux-x64.tar.gz",
+        MANIFEST,
+        "kassiber-9.8.7-rc.1-manifest.txt.sig",
+    ] {
+        std::fs::copy(fixtures.join(name), d.join("test-signed").join(name)).unwrap();
+    }
+    // A browser's second download of the same file.
+    std::fs::copy(
+        fixtures.join("kassiber-cli-linux-x64.tar.gz"),
+        d.join("test-signed/kassiber-cli-linux-x64 (1).tar.gz"),
+    )
+    .unwrap();
+    std::fs::write(d.join("test-signed/notes.txt"), b"not a release file").unwrap();
+    for name in [REAL_MANIFEST.to_owned(), format!("{REAL_MANIFEST}.sig")] {
+        std::fs::copy(real_release().join(&name), d.join("real").join(&name)).unwrap();
+    }
+    // Not the published dmg: its hash cannot match the signed manifest.
+    std::fs::write(d.join("real/kassiber-macos-arm64.dmg"), b"not the release").unwrap();
+    std::fs::write(d.join("alone/kassiber-macos-arm64.dmg"), b"not the release").unwrap();
+    let key = fixtures.join("release.pub").to_string_lossy().into_owned();
+    let fingerprint = std::fs::read_to_string(fixtures.join("release.fingerprint")).unwrap();
+    let fp = fingerprint.trim().to_owned();
+    let path = |name: &str| d.join(name).to_string_lossy().into_owned();
+    let verify = |args: &[&str]| {
+        let mut argv = vec!["--format", "json", "verify-download"];
+        argv.extend_from_slice(args);
+        strings(&argv)
+    };
+    let artifact = path("test-signed/kassiber-cli-linux-x64.tar.gz");
+    let renamed = path("test-signed/kassiber-cli-linux-x64 (1).tar.gz");
+    let manifest = path(&format!("test-signed/{MANIFEST}"));
+    let real_dmg = path("real/kassiber-macos-arm64.dmg");
+    let alone_dmg = path("alone/kassiber-macos-arm64.dmg");
+    let keyed = |artifact: &str| verify(&[artifact, "--public-key", &key, "--fingerprint", &fp]);
+    let cases: Vec<Case<'_>> = vec![
+        // The manifest beside the download, checked with the key given.
+        (keyed(&artifact), vec![], nothing),
+        (keyed(&renamed), vec![], nothing),
+        (
+            verify(&[
+                &artifact,
+                "--manifest",
+                &manifest,
+                "--public-key",
+                &key,
+                "--fingerprint",
+                &fp,
+            ]),
+            vec![],
+            nothing,
+        ),
+        (keyed(&path("test-signed/notes.txt")), vec![], nothing),
+        // The built-in key does not trust a manifest another key signed.
+        (verify(&[&artifact]), vec![], nothing),
+        // It trusts the published one; this file is not what it lists.
+        (verify(&[&real_dmg]), vec![], nothing),
+        (
+            {
+                let mut argv = vec!["--format", "table", "verify-download"];
+                argv.push(&real_dmg);
+                strings(&argv)
+            },
+            vec![],
+            nothing,
+        ),
+        // Nothing beside the download: the manifest the last update check kept.
+        (verify(&[&alone_dmg]), vec![], nothing),
+        (verify(&[&alone_dmg]), vec![], cached_real_manifest),
+        (verify(&[&artifact, "--public-key", &key]), vec![], nothing),
+        (
+            verify(&[&artifact, "--signature", &manifest]),
+            vec![],
+            nothing,
+        ),
+        (verify(&[&path("test-signed/missing.dmg")]), vec![], nothing),
+        // `update --once` needs no consent, but offline mode and the variable stop it.
+        (
+            strings(&["--format", "json", "update", "--once"]),
+            vec![],
+            offline,
+        ),
+        (
+            strings(&["--format", "json", "update", "--once"]),
+            vec![("KASSIBER_DISABLE_UPDATE_CHECK", "1")],
+            nothing,
+        ),
+        (
+            strings(&["--format", "json", "update", "--once", "--status"]),
+            vec![],
+            nothing,
+        ),
+    ];
+    let mut t = Transcript::new("release_cli/verify_download_discovery");
+    let results = run_cases(&mut t, &mut sandbox, &cases);
+    let data = |i: usize| results[i].0.json()["data"].clone();
+    assert_eq!(data(0)["verified"], true);
+    assert_eq!(data(0)["manifest_source"], "files");
+    assert_eq!(data(0)["built_in_key"], false);
+    assert_eq!(data(1)["artifact"], "kassiber-cli-linux-x64.tar.gz");
+    assert_eq!(data(1)["file"], "kassiber-cli-linux-x64 (1).tar.gz");
+    let error = |i: usize| results[i].0.json()["error"]["code"].clone();
+    assert_eq!(error(4), "release_signature_verification_failed");
+    assert_eq!(error(5), "release_artifact_hash_mismatch");
+    assert_eq!(error(7), "release_manifest_not_found");
+    assert_eq!(error(8), "release_artifact_hash_mismatch");
+    assert_eq!(
+        results[8].0.json()["error"]["details"]["manifest"],
+        REAL_MANIFEST
+    );
+    assert_eq!(error(12), "network_egress_disabled");
+    assert_eq!(error(13), "update_checks_disabled");
+    t.finish();
+}

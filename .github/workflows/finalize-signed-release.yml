@@ -206,6 +206,39 @@ jobs:
           cmp release-assets.json current-assets.json
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG_NAME" --jq .sha)" = \
             "$(git rev-parse "refs/tags/$RELEASE_TAG_NAME^{commit}")"
+      - name: Attach the signed manifest to the release notes
+        # The update check reports a release only when its notes carry this
+        # manifest with a signature from the release key built into Kassiber
+        # (docs/reference/release-signing.md#signed-release-notes). Idempotent:
+        # an earlier block is replaced, the rest of the notes is kept.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
+          RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
+          RELEASE_SIGNATURE: ${{ steps.release.outputs.signature }}
+          RELEASE_PUBLIC_KEY_PATH: ${{ steps.release-signing.outputs.public_key_path }}
+          RELEASE_SIGNING_FINGERPRINT: ${{ steps.release-signing.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          announce() {
+            "$KASSIBER_RELEASE_TOOL" manifest announce \
+              --manifest "$RELEASE_MANIFEST" \
+              --signature "$RELEASE_SIGNATURE" \
+              --public-key "$RELEASE_PUBLIC_KEY_PATH" \
+              --fingerprint "$RELEASE_SIGNING_FINGERPRINT" \
+              --notes "$1" --output "$2"
+          }
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.body // ""' \
+            > "$RUNNER_TEMP/notes.md"
+          announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
+          gh release edit "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/notes-signed.md"
+          # Read the notes back as the update check will: the block must survive.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .body \
+            > "$RUNNER_TEMP/notes-published.md"
+          announce "$RUNNER_TEMP/notes-published.md" "$RUNNER_TEMP/notes-again.md"
+          cmp "$RUNNER_TEMP/notes-signed.md" "$RUNNER_TEMP/notes-again.md"
       - name: Publish the verified draft
         if: steps.release.outputs.draft == 'true'
         env:

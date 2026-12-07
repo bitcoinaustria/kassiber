@@ -1,0 +1,287 @@
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64.tar.gz --public-key <REPO>/crates/kassiber/tests/black_box/release/release.pub --fingerprint SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo
+exit 0
+--- stdout
+{
+  "kind": "verify-download",
+  "schema_version": 1,
+  "data": {
+    "verified": true,
+    "artifact": "kassiber-cli-linux-x64.tar.gz",
+    "file": "kassiber-cli-linux-x64.tar.gz",
+    "sha256": "9cf43d7a982a7daa9e1e6dcef4b4875a171c42fe631835c86202c38d7bbb4fd2",
+    "version": "9.8.7-rc.1",
+    "manifest": "kassiber-9.8.7-rc.1-manifest.txt",
+    "manifest_source": "files",
+    "signature": "kassiber-9.8.7-rc.1-manifest.txt.sig",
+    "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
+    "signer_principal": "release@kassiber",
+    "signature_namespace": "kassiber-release",
+    "built_in_key": false
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64 (1).tar.gz --public-key <REPO>/crates/kassiber/tests/black_box/release/release.pub --fingerprint SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo
+exit 0
+--- stdout
+{
+  "kind": "verify-download",
+  "schema_version": 1,
+  "data": {
+    "verified": true,
+    "artifact": "kassiber-cli-linux-x64.tar.gz",
+    "file": "kassiber-cli-linux-x64 (1).tar.gz",
+    "sha256": "9cf43d7a982a7daa9e1e6dcef4b4875a171c42fe631835c86202c38d7bbb4fd2",
+    "version": "9.8.7-rc.1",
+    "manifest": "kassiber-9.8.7-rc.1-manifest.txt",
+    "manifest_source": "files",
+    "signature": "kassiber-9.8.7-rc.1-manifest.txt.sig",
+    "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
+    "signer_principal": "release@kassiber",
+    "signature_namespace": "kassiber-release",
+    "built_in_key": false
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64.tar.gz --manifest <SANDBOX>/downloads/test-signed/kassiber-9.8.7-rc.1-manifest.txt --public-key <REPO>/crates/kassiber/tests/black_box/release/release.pub --fingerprint SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo
+exit 0
+--- stdout
+{
+  "kind": "verify-download",
+  "schema_version": 1,
+  "data": {
+    "verified": true,
+    "artifact": "kassiber-cli-linux-x64.tar.gz",
+    "file": "kassiber-cli-linux-x64.tar.gz",
+    "sha256": "9cf43d7a982a7daa9e1e6dcef4b4875a171c42fe631835c86202c38d7bbb4fd2",
+    "version": "9.8.7-rc.1",
+    "manifest": "kassiber-9.8.7-rc.1-manifest.txt",
+    "manifest_source": "files",
+    "signature": "kassiber-9.8.7-rc.1-manifest.txt.sig",
+    "signer_fingerprint": "SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo",
+    "signer_principal": "release@kassiber",
+    "signature_namespace": "kassiber-release",
+    "built_in_key": false
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/notes.txt --public-key <REPO>/crates/kassiber/tests/black_box/release/release.pub --fingerprint SHA256:fnuhHfujq6bNR0aDWfoOhoXY486ALLHUkAtXxk9SKwo
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "artifact_not_in_release_manifest",
+    "message": "No signed Kassiber release manifest lists notes.txt",
+    "hint": "Do not install or run this file unless you can verify it another way.",
+    "details": {
+      "artifact": "notes.txt",
+      "actual_sha256": "6f04f4adcca7d25978819199b055d907abc3ac9c2ad41d3590aea93ae0609258"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64.tar.gz
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "release_signature_verification_failed",
+    "message": "Release manifest has no valid signature from the expected Kassiber release key",
+    "hint": "Do not install or run the release artifact.",
+    "details": {
+      "expected_fingerprint": "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/real/kassiber-macos-arm64.dmg
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "release_artifact_hash_mismatch",
+    "message": "SHA-256 mismatch for kassiber-macos-arm64.dmg",
+    "hint": "Do not install or run this file. Delete it and download the release again.",
+    "details": {
+      "artifact": "kassiber-macos-arm64.dmg",
+      "manifest": "kassiber-1.0.0-alpha.2-manifest.txt",
+      "expected_sha256": "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786",
+      "actual_sha256": "7df2fd503649d891b89bc9740bad1b1139fdc690759813e07dd8781f5140ad07"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format table verify-download <SANDBOX>/downloads/real/kassiber-macos-arm64.dmg
+exit 1
+--- stderr
+error: SHA-256 mismatch for kassiber-macos-arm64.dmg
+hint: Do not install or run this file. Delete it and download the release again.
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/alone/kassiber-macos-arm64.dmg
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "release_manifest_not_found",
+    "message": "No signed Kassiber release manifest found for kassiber-macos-arm64.dmg",
+    "hint": "Download kassiber-<version>-manifest.txt and its .sig from the same release into the folder of the download, or check for updates first.",
+    "details": {
+      "artifact": "kassiber-macos-arm64.dmg"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/alone/kassiber-macos-arm64.dmg
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "release_artifact_hash_mismatch",
+    "message": "SHA-256 mismatch for kassiber-macos-arm64.dmg",
+    "hint": "Do not install or run this file. Delete it and download the release again.",
+    "details": {
+      "artifact": "kassiber-macos-arm64.dmg",
+      "manifest": "kassiber-1.0.0-alpha.2-manifest.txt",
+      "expected_sha256": "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786",
+      "actual_sha256": "7df2fd503649d891b89bc9740bad1b1139fdc690759813e07dd8781f5140ad07"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+update-check.json: "{\"manifest\": \"# Kassiber release manifest v1\\n# Version: 1.0.0-alpha.2\\nfefde770253e99e369a0a41643d87f4de90fc25b4c15e6c3224feaa2a5671ad9  kassiber-cli-linux-x64.deb\\n5c316c91d8bc342cb4c47f906c966b3f3a35a5574fd13385… [1654 bytes fnv128 35c21dbee3f9815d24573ded0c789f26]
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64.tar.gz --public-key <REPO>/crates/kassiber/tests/black_box/release/release.pub
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "validation",
+    "message": "--public-key and --fingerprint must be given together",
+    "hint": null,
+    "details": null,
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/kassiber-cli-linux-x64.tar.gz --signature <SANDBOX>/downloads/test-signed/kassiber-9.8.7-rc.1-manifest.txt
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "validation",
+    "message": "--signature needs --manifest",
+    "hint": null,
+    "details": null,
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json verify-download <SANDBOX>/downloads/test-signed/missing.dmg
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "release_verification_file_error",
+    "message": "Could not read release artifact: <SANDBOX>/downloads/test-signed/missing.dmg",
+    "hint": null,
+    "details": {
+      "path": "<SANDBOX>/downloads/test-signed/missing.dmg",
+      "label": "release artifact"
+    },
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json update --once
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "network_egress_disabled",
+    "message": "GitHub update checks are disabled: Kassiber is in offline mode",
+    "hint": "Turn off offline mode to connect.",
+    "details": null,
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+offline.json: "{\"enabled\": true, \"schema_version\": 1}\n"
+$ --format json update --once
+exit 1
+--- stdout
+{
+  "kind": "error",
+  "schema_version": 1,
+  "error": {
+    "code": "update_checks_disabled",
+    "message": "GitHub update checks are disabled",
+    "hint": "Enable them in Settings > Privacy or run `kassiber update --enable-checks`.",
+    "details": null,
+    "retryable": false,
+    "debug": null
+  }
+}
+=== preference files
+
+<no newline>
+$ --format json update --once --status
+exit 2
+--- stderr
+usage: kassiber update [-h]
+                       [--enable-checks | --disable-checks | --status | --once]
+kassiber update: error: argument --status: not allowed with argument --once
+=== preference files
+
+<no newline>
