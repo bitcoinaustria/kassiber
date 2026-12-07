@@ -928,7 +928,11 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
         }
         None => {}
     }
-    forgotten_for_this_book(app);
+    // A build without Touch ID removed only the CLI's unlock: the signed app's record of this
+    // book (which offers a broken Touch ID again) is not its to clear.
+    if touch_id_supported() {
+        forgotten_for_this_book(app);
+    }
     refresh_status(app);
     if !errors.is_empty() {
         record_credential_remains(app, errors);
@@ -1958,6 +1962,21 @@ mod tests {
         );
         assert!(app.secrets.unusable.is_none());
         assert!(app.lock.error.is_none());
+    }
+
+    /// Forget all in a build without Touch ID removes only the CLI's unlock: the book stays
+    /// marked saved for the signed app, which offers a broken Touch ID again.
+    #[test]
+    fn forget_all_without_touch_id_keeps_the_signed_apps_record() {
+        let mut app = App::new();
+        if touch_id_supported() {
+            return;
+        }
+        app.secrets.selected_root = Some("/books/a/data".into());
+        let k = book_key(&app).expect("a named book");
+        app.secrets.saved.insert(k.clone());
+        forget_all_done(&mut app, &ok_reply());
+        assert!(app.secrets.saved.contains(&k));
     }
 
     #[test]
