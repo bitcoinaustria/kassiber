@@ -1,3 +1,7 @@
 # Embedded byte for byte by the desktop app, whose logo bounds are keyed by a hash of the
 # file: no line-ending conversion on Windows checkouts.
 assets/logos/** -text
+# Signed bytes: the release-signing fixtures are checked against their signatures as they are,
+# and the release public key is compared with the copy built into the app.
+crates/release/tests/data/** -text
+packaging/release/kassiber-release.pub -text
