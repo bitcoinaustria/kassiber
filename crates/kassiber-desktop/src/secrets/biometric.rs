@@ -340,6 +340,11 @@ mod macos {
         }
 
         fn protected_get(&self, service: &str, account: &str) -> Result<Vec<u8>, ProtectedError> {
+            // Without the Keychain group a read answers "not found", which would read a signed
+            // build's enrollment as gone.
+            if !entitled() {
+                return Err(ProtectedError::MissingEntitlement);
+            }
             security_framework::passwords::generic_password(protected_password_options(
                 service, account,
             ))
