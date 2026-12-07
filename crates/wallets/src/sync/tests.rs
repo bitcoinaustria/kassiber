@@ -1162,6 +1162,10 @@ fn sync_service_resolves_saved_and_default_backends_and_rechecks_default_selecti
         AppError::new("backend_not_configured", "No sync backend is configured")
             .with_hint("Add a backend in Settings before refreshing this wallet.")
     );
+    assert!(
+        resolve_backend(&conn, &config, "mempool").is_err(),
+        "a tombstoned seeded backend must not resolve"
+    );
 }
 
 /// Python's direct `sync_wallet` answers a selection without sources with

@@ -238,8 +238,9 @@ source and writes nothing.
 | --- | --- | --- |
 | CLI | `wallets checkpoints list [--wallet W] [--history]`, `trace --wallet W [--asset] [--start] [--end] [--limit]` (read) | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]`, `check --wallet W [--backend B]` (contacts the backend) |
 | Daemon | `ui.wallets.checkpoints.list {wallet?, history?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}`, `.check {wallet, backend?, expected_input_version?}` (operator) |
+| Desktop | the **Balance checks** card on a connection's page (Lightning node pages included), a mismatch mark in the wallets list, one Needs attention row naming the wallets whose reported balance differs (or waits for the next sync) | **Add balance** on the card (LBTC on a Liquid connection, BTC elsewhere); **View history** lists every checkpoint with **Remove** for stored ones |
 | Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids; `ui_wallets_balance_trace` ([balance trace](#balance-trace)) | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`, `ui_wallets_checkpoints_check` (also egresses): consented, bound to `expected_input_version` from the read |
-| Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged | |
+| Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged. The desktop Reports page shows a "Reported balance differs" notice naming the wallets (masked as the privacy mode masks names), after the journal, quarantine and completeness notices | |
 
 `trace` has a CLI leaf and an assistant tool but no desktop kind. All six kinds and the seven leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
 `RUST_ONLY_KINDS`). The operator broker classifies each leaf by its own path
@@ -247,6 +248,11 @@ source and writes nothing.
 daemon never receives a path: a client sends CSV text it read itself, and
 `export` returns the CSV text. The CLI `export --file` writes a new file and
 refuses an existing one.
+The desktop sends list, add and remove; import and export stay CLI and
+daemon only. The Needs attention row names the wallets, never an amount, and
+opens the connection (the wallets list when several differ); it clears when a
+later read shows the wallet matching. Like every notification it lives in
+memory only.
 
 ## CSV
 

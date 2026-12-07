@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 
 use super::controls::{PressIf, muted};
 use super::model::{Backend, Net};
-use super::send;
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -19,11 +18,14 @@ const TAG: &str = "settings.backend_query";
 /// The card's state; it starts over each time the backend page opens.
 #[derive(Default)]
 pub struct Node {
-    /// The backend the last question went to, and which question.
+    /// The backend ID the last question went to, and which question.
     pub backend: String,
     pub question: Option<&'static str>,
     pub pending: bool,
     pub answer: Option<Result<Value, String>>,
+    /// The claim on the running query's answer ([`App::send_ticket`]): dropped when the
+    /// page switches backends or closes, or when a newer query is sent.
+    pub ticket: Option<Ticket>,
 }
 
 /// The questions the card offers for a backend kind; `None` for one it cannot ask.
@@ -45,26 +47,35 @@ fn questions(b: &Backend) -> Option<&'static [&'static str]> {
 }
 
 fn ask(app: &mut App, backend: &str, question: &'static str) {
+    let ticket = app.send_ticket(
+        "ui.backends.query",
+        json!({"question": question, "backend": backend}),
+        TAG,
+    );
     let n = &mut app.settings.backend.node;
     n.backend = backend.to_owned();
     n.question = Some(question);
     n.pending = true;
     n.answer = None;
-    if !send(
-        app,
-        "ui.backends.query",
-        json!({"question": question, "backend": backend}),
-        TAG,
-    ) {
-        app.settings.backend.node.pending = false;
-    }
+    n.ticket = Some(ticket);
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag != TAG {
         return;
     }
+    if !app
+        .settings
+        .backend
+        .node
+        .ticket
+        .as_ref()
+        .is_some_and(|t| t.answers(app))
+    {
+        return;
+    }
     let n = &mut app.settings.backend.node;
+    n.ticket = None;
     n.pending = false;
     n.answer = Some(match &r.error {
         Some(e) => Err(e.clone()),
@@ -101,7 +112,7 @@ fn lines(question: &str, data: &Value) -> Vec<String> {
             "settings:nodeCard.syncLine",
             &[
                 ("blocks", &num(&a["blocks"]).unwrap_or_else(dash)),
-                ("headers", &num(&a["headers"]).unwrap_or_else(dash)),
+                ("headers", &num(&a["known_blocks"]).unwrap_or_else(dash)),
                 (
                     "progress",
                     &a["verification_progress"]
@@ -149,13 +160,22 @@ fn lines(question: &str, data: &Value) -> Vec<String> {
     }
 }
 
+fn backend_id(b: &Backend) -> String {
+    if b.id.is_empty() {
+        b.name.clone()
+    } else {
+        b.id.clone()
+    }
+}
+
 /// The card for a saved backend, or `None` when its kind has no questions.
 pub fn card(app: &App, tk: &Tk, b: &Backend) -> Option<El> {
     let offered = questions(b)?;
     let n = &app.settings.backend.node;
+    let id = backend_id(b);
     let mut buttons = row().w_full().gap(tk.r(0.5)).flex_wrap();
     for &q in offered {
-        let name = b.name.clone();
+        let query_id = id.clone();
         let label = t(&format!("settings:nodeCard.ask.{q}"));
         buttons = buttons.child(
             button(
@@ -167,11 +187,11 @@ pub fn card(app: &App, tk: &Tk, b: &Backend) -> Option<El> {
                 &label,
                 !n.pending,
             )
-            .press_if(!n.pending, move |a| ask(a, &name, q)),
+            .press_if(!n.pending, move |a| ask(a, &query_id, q)),
         );
     }
     let mut children = vec![muted(tk, t("settings:nodeCard.explain")), buttons];
-    let current = n.backend == b.name;
+    let current = n.backend == id;
     if current && n.pending {
         children.push(muted(tk, t("settings:nodeCard.asking")));
     } else if let (true, Some(q), Some(answer)) = (current, n.question, &n.answer) {
@@ -222,5 +242,63 @@ mod tests {
     fn an_unsupported_answer_shows_its_reason() {
         let data = json!({"supported": false, "reason": "Not here."});
         assert_eq!(lines("sync_status", &data), vec!["Not here.".to_owned()]);
+    }
+
+    #[test]
+    fn sync_status_reads_known_blocks() {
+        let data = json!({
+            "supported": true,
+            "answer": {"blocks": 850000, "known_blocks": 850100, "verification_progress": 0.9999}
+        });
+        let rendered = lines("sync_status", &data);
+        assert_eq!(rendered.len(), 1);
+        assert!(rendered[0].contains("850000"), "{rendered:?}");
+        assert!(rendered[0].contains("850100"), "{rendered:?}");
+    }
+
+    #[test]
+    fn a_late_reply_from_another_backend_is_dropped() {
+        let mut app = crate::app::tests::quiet_app();
+        let (old_id, _old_ticket) =
+            crate::app::tests::inject_ticket(&mut app, "ui.backends.query", TAG);
+        let (new_id, new_ticket) =
+            crate::app::tests::inject_ticket(&mut app, "ui.backends.query", TAG);
+        app.settings.backend.node = Node {
+            backend: "node-b".into(),
+            question: Some("tip"),
+            pending: true,
+            answer: None,
+            ticket: Some(new_ticket),
+        };
+        crate::app::tests::answer(
+            &mut app,
+            &old_id,
+            "ui.backends.query",
+            json!({"supported": true, "answer": {"height": 1}}),
+        );
+        app.pump();
+        assert!(app.settings.backend.node.pending);
+        assert!(app.settings.backend.node.answer.is_none());
+
+        crate::app::tests::answer(
+            &mut app,
+            &new_id,
+            "ui.backends.query",
+            json!({"supported": true, "answer": {"height": 2}}),
+        );
+        app.pump();
+        assert!(!app.settings.backend.node.pending);
+        assert_eq!(
+            app.settings.backend.node.answer,
+            Some(Ok(json!({"supported": true, "answer": {"height": 2}})))
+        );
+    }
+
+    #[test]
+    fn a_renamed_backend_queries_by_id() {
+        let mut b = backend("bitcoinrpc", Net::Btc);
+        b.id = "core-home".into();
+        b.name = "Living room node".into();
+        assert_eq!(backend_id(&b), "core-home");
     }
 }

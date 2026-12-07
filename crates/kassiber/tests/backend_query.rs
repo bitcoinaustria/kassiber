@@ -277,3 +277,65 @@ fn a_holdings_check_stores_the_backends_total_and_lists_differences() {
     let listed = answer_of(&desk, "ui.wallets.checkpoints.list", r#"{"wallet": "hot"}"#);
     assert!(format!("{listed:?}").contains("known_scripts_unspent_at_tip"));
 }
+
+#[test]
+fn holdings_check_refuses_esplora_when_a_stored_coin_lacks_script_and_address() {
+    let (home, other) = (node(), esplora());
+    let mut desk = desk(&home, &other);
+    chain_wallet(&desk);
+    desk.change(&format!(
+        r#"INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,backend_name,backend_kind,chain,network,asset,amount,
+             txid,vout,outpoint,confirmation_status,script_pubkey,address,anon_history_json,first_seen_at,last_seen_at,raw_json) VALUES
+            ('c3','w','p','hot','home','esplora','bitcoin','regtest','BTC',25000000,'{c}',0,'{c}:0','confirmed','','','[]','2025','2025','{{}}');"#,
+        c = coin(9),
+    ));
+    desk.env.remove("KASSIBER_NO_EGRESS");
+
+    assert_eq!(
+        error_code(
+            &desk,
+            "ui.wallets.checkpoints.check",
+            r#"{"wallet": "hot", "backend": "home"}"#,
+        ),
+        "validation"
+    );
+    assert!(home.paths().is_empty(), "{:?}", home.paths());
+    let listed = answer_of(&desk, "ui.wallets.checkpoints.list", r#"{"wallet": "hot"}"#);
+    assert!(!format!("{listed:?}").contains("known_scripts_unspent_at_tip"));
+}
+
+#[test]
+fn deleted_seeded_backend_is_refused_before_any_request() {
+    let (home, other) = (esplora(), esplora());
+    let mut desk = desk(&home, &other);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+
+    // Delete the built-in seeded `mempool` backend; querying it by name must
+    // fail closed instead of falling back to the unmerged runtime seed.
+    desk.setup_cli(&["backends", "delete", "mempool"]);
+    let code = error_code(
+        &desk,
+        "ui.backends.query",
+        r#"{"question": "fees", "backend": "mempool"}"#,
+    );
+    assert_ne!(code, "validation");
+    assert!(home.paths().is_empty());
+    assert!(other.paths().is_empty());
+}
+
+#[test]
+fn sync_status_known_blocks_survives_ai_redaction() {
+    let payload = kassiber_pytext::loads(
+        r#"{"question":"sync_status","supported":true,"answer":{"chain":"main","blocks":850000,"known_blocks":850010,"verification_progress":0.9999,"synced":false}}"#,
+    )
+    .unwrap();
+    let redacted = kassiber_ai::redact::redact_ai_tool_result(&payload);
+    assert_eq!(
+        path(&redacted, &["answer", "blocks"]),
+        Some(&Value::Int(850000.into()))
+    );
+    assert_eq!(
+        path(&redacted, &["answer", "known_blocks"]),
+        Some(&Value::Int(850010.into()))
+    );
+}
