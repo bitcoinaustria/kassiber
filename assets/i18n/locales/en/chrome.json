@@ -72,9 +72,7 @@
       "updateDismiss": "Dismiss until next launch",
       "disabled": "Update checks are off. Turn them on in Settings → Privacy to let Kassiber contact GitHub.",
       "checkFailed": "Kassiber could not reach GitHub to check for updates. Try again later.",
-      "availablePrompt": "Kassiber v{{version}} is available. Open the release page on GitHub?",
       "current": "Kassiber v{{version}} is up to date.",
-      "openGitHub": "Open GitHub",
       "notNow": "Not now",
       "ok": "OK",
       "error": {
@@ -91,6 +89,102 @@
         "tooLarge": "The Kassiber CLI returned an unexpectedly large update response.",
         "runFailed": "Could not run the Kassiber CLI update check.",
         "headless": "Update checks don't run in headless mode."
+      },
+      "unverified": "Kassiber v{{version}} is listed on GitHub, but its release notes carry no manifest signed by the Kassiber release key. Don't install it unless you can verify it yourself.",
+      "availableTitle": "A new version of Kassiber is ready",
+      "signed": "Signed by the Kassiber team",
+      "stepDownload": "Download",
+      "stepVerify": "Check",
+      "stepInstall": "Install",
+      "currentTitle": "You're up to date",
+      "failedTitle": "Couldn't check for updates",
+      "unverifiedTitle": "This release isn't verified",
+      "disabledTitle": "Update checks are off",
+      "signedHelp": "Kassiber checked this announcement against the release key built into the app.",
+      "howItWorks": "You decide when to update. Download the installer, let Kassiber check it, then install. Nothing happens without you.",
+      "checkDownload": "Check a download…",
+      "download": "Download"
+    },
+    "verify": {
+      "title": "Verify download",
+      "open": "Verify download…",
+      "intro": "Check a Kassiber download before you install it. Kassiber compares the file with the release manifest signed by the Kassiber release key built into this app. The file stays on your computer; Kassiber opens it only when you press Install.",
+      "dropHint": "Drop the downloaded file here",
+      "choose": "Choose file…",
+      "chooseAnother": "Choose another file…",
+      "pickTitle": "Choose the Kassiber download to verify",
+      "running": "Checking the file…",
+      "signedBuiltIn": "Signed by the Kassiber release key",
+      "signedGiven": "Signed by the release key you gave",
+      "fromUpdateCheck": "Manifest from the last update check",
+      "fromFolder": "Manifest from the download's folder",
+      "matches": "Matches {{artifact}} of Kassiber v{{version}}",
+      "savedAs": "Saved as {{file}}",
+      "ready": "Ready to install",
+      "readyBody": "Install closes Kassiber and starts the installer. If your system warns about the file, stop and ask in the Kassiber channels.",
+      "showFolder": "Show in folder",
+      "close": "Close",
+      "refused": {
+        "mismatch": {
+          "title": "This file does not match the signed release",
+          "body": "Don't install or run it. Delete it and download the release again from the Kassiber release page."
+        },
+        "unknown": {
+          "title": "This file is not part of a signed Kassiber release",
+          "body": "Don't install or run it unless you can verify it another way."
+        },
+        "noManifest": {
+          "title": "No signed release manifest found",
+          "body": "Check for updates first, or save the kassiber-…-manifest.txt file and its .sig from the release page next to the download, then try again."
+        },
+        "badSignature": {
+          "title": "The release manifest is not signed by the Kassiber release key",
+          "body": "Don't install or run the file. Download the release again from the Kassiber release page."
+        },
+        "unreadable": {
+          "title": "Kassiber could not read this file",
+          "body": "Choose the downloaded file itself, not a link or a folder."
+        },
+        "headless": {
+          "title": "Not checked",
+          "body": "Downloads are not checked in headless mode."
+        },
+        "failed": {
+          "title": "The file could not be checked",
+          "body": "Try again. If it keeps failing, verify the file with kassiber verify-download in a terminal.",
+          "reason": "The check failed: {{reason}}"
+        },
+        "changed": {
+          "title": "The file changed after it was checked",
+          "body": "Don't install it. Choose the file again to check it once more."
+        }
+      },
+      "readyBodyManual": "Open it from its folder to install it. If your system warns about the file, stop and ask in the Kassiber channels.",
+      "install": "Install…",
+      "installing": "Checking the file once more before it opens…",
+      "installConfirmTitle": "Close Kassiber and install?",
+      "installConfirmBody": "Kassiber checks the file once more, opens the installer and closes. Your books are saved. Open Kassiber again when the installer is done.",
+      "installConfirm": "Close and install",
+      "cancel": "Cancel",
+      "manual": {
+        "open": "Check it yourself",
+        "title": "Check it yourself",
+        "intro": "You don't have to trust this app to check a download. These steps use your system's own tools: OpenSSH checks the signature, then the file's SHA-256 hash is compared with the signed manifest.",
+        "system": "Your system",
+        "saveTitle": "Save the signed manifest",
+        "saveBody": "From the release page, save {{manifest}} and {{manifest}}.sig in the same folder as your download. Run the commands below in that folder.",
+        "signatureTitle": "Check the signature",
+        "signatureBody": "Needs OpenSSH 8.1 or newer (ssh -V). It is part of macOS and most Linux systems.",
+        "signatureBodyWindows": "Needs the OpenSSH client 8.1 or newer: Settings → System → Optional features. Run this in PowerShell.",
+        "keyTitle": "Compare the key",
+        "keyBody": "The fingerprint in that answer must be {{fingerprint}}. Compare it with the Kassiber website or repository too, not only with this app.",
+        "hashTitle": "Check the file",
+        "hashBody": "If your browser renamed the download, rename it back to {{file}} first.",
+        "hashExpectWindows": "The same 64 characters in both lines",
+        "expect": "A good answer looks like this:",
+        "copy": "Copy commands",
+        "guide": "Full guide",
+        "back": "Back"
       }
     },
     "freshness": {
@@ -865,6 +959,7 @@
   },
   "nativeMenu": {
     "checkUpdates": "Check for Updates…",
+    "verifyDownload": "Verify Download…",
     "settings": "Settings...",
     "closeWindow": "Close Window",
     "quit": "Quit Kassiber",

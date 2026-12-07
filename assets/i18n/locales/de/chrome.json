@@ -72,9 +72,7 @@
       "updateDismiss": "Bis zum nächsten Start ausblenden",
       "disabled": "Update-Prüfungen sind aus. Schalte sie unter Einstellungen → Privatsphäre ein, damit Kassiber GitHub kontaktieren darf.",
       "checkFailed": "Kassiber konnte GitHub nicht erreichen, um nach Updates zu suchen. Versuche es später erneut.",
-      "availablePrompt": "Kassiber v{{version}} ist verfügbar. Release-Seite auf GitHub öffnen?",
       "current": "Kassiber v{{version}} ist aktuell.",
-      "openGitHub": "GitHub öffnen",
       "notNow": "Nicht jetzt",
       "ok": "OK",
       "error": {
@@ -91,6 +89,102 @@
         "tooLarge": "Die Kassiber-CLI hat eine unerwartet große Update-Antwort geliefert.",
         "runFailed": "Die Update-Prüfung der Kassiber-CLI konnte nicht ausgeführt werden.",
         "headless": "Update-Prüfungen laufen im Headless-Modus nicht."
+      },
+      "unverified": "Kassiber v{{version}} ist auf GitHub gelistet, aber die Release-Notizen enthalten kein Manifest, das mit dem Kassiber-Release-Schlüssel signiert ist. Installiere es nur, wenn du es selbst prüfen kannst.",
+      "availableTitle": "Eine neue Version von Kassiber ist da",
+      "signed": "Vom Kassiber-Team signiert",
+      "stepDownload": "Herunterladen",
+      "stepVerify": "Prüfen",
+      "stepInstall": "Installieren",
+      "currentTitle": "Du bist auf dem neuesten Stand",
+      "failedTitle": "Update-Prüfung fehlgeschlagen",
+      "unverifiedTitle": "Dieses Release ist nicht geprüft",
+      "disabledTitle": "Update-Prüfungen sind aus",
+      "signedHelp": "Kassiber hat diese Ankündigung mit dem in die App eingebauten Release-Schlüssel geprüft.",
+      "howItWorks": "Du entscheidest, wann du aktualisierst. Lade den Installer herunter, lass ihn von Kassiber prüfen und installiere ihn dann. Ohne dich passiert nichts.",
+      "checkDownload": "Download prüfen…",
+      "download": "Herunterladen"
+    },
+    "verify": {
+      "title": "Download prüfen",
+      "open": "Download prüfen…",
+      "intro": "Prüfe einen Kassiber-Download, bevor du ihn installierst. Kassiber vergleicht die Datei mit dem Release-Manifest, das mit dem in diese App eingebauten Kassiber-Release-Schlüssel signiert ist. Die Datei bleibt auf deinem Computer; Kassiber öffnet sie nur, wenn du auf Installieren drückst.",
+      "dropHint": "Heruntergeladene Datei hier ablegen",
+      "choose": "Datei auswählen…",
+      "chooseAnother": "Andere Datei auswählen…",
+      "pickTitle": "Kassiber-Download zum Prüfen auswählen",
+      "running": "Datei wird geprüft…",
+      "signedBuiltIn": "Signiert mit dem Kassiber-Release-Schlüssel",
+      "signedGiven": "Signiert mit dem angegebenen Release-Schlüssel",
+      "fromUpdateCheck": "Manifest aus der letzten Update-Prüfung",
+      "fromFolder": "Manifest aus dem Ordner des Downloads",
+      "matches": "Stimmt mit {{artifact}} von Kassiber v{{version}} überein",
+      "savedAs": "Gespeichert als {{file}}",
+      "ready": "Bereit zur Installation",
+      "readyBody": "Installieren schließt Kassiber und startet den Installer. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
+      "showFolder": "Im Ordner zeigen",
+      "close": "Schließen",
+      "refused": {
+        "mismatch": {
+          "title": "Diese Datei stimmt nicht mit dem signierten Release überein",
+          "body": "Nicht installieren oder ausführen. Lösch sie und lade das Release erneut von der Kassiber-Release-Seite herunter."
+        },
+        "unknown": {
+          "title": "Diese Datei gehört zu keinem signierten Kassiber-Release",
+          "body": "Nicht installieren oder ausführen, außer du kannst sie anders prüfen."
+        },
+        "noManifest": {
+          "title": "Kein signiertes Release-Manifest gefunden",
+          "body": "Such zuerst nach Updates oder speichere die Datei kassiber-…-manifest.txt und ihre .sig von der Release-Seite neben den Download und versuch es erneut."
+        },
+        "badSignature": {
+          "title": "Das Release-Manifest ist nicht mit dem Kassiber-Release-Schlüssel signiert",
+          "body": "Die Datei nicht installieren oder ausführen. Lade das Release erneut von der Kassiber-Release-Seite herunter."
+        },
+        "unreadable": {
+          "title": "Kassiber konnte diese Datei nicht lesen",
+          "body": "Wähl die heruntergeladene Datei selbst, keinen Link und keinen Ordner."
+        },
+        "headless": {
+          "title": "Nicht geprüft",
+          "body": "Im Headless-Modus werden Downloads nicht geprüft."
+        },
+        "failed": {
+          "title": "Die Datei konnte nicht geprüft werden",
+          "body": "Versuch es erneut. Schlägt es weiter fehl, prüf die Datei mit kassiber verify-download im Terminal.",
+          "reason": "Die Prüfung ist fehlgeschlagen: {{reason}}"
+        },
+        "changed": {
+          "title": "Die Datei hat sich nach der Prüfung geändert",
+          "body": "Nicht installieren. Wähl die Datei erneut, um sie noch einmal zu prüfen."
+        }
+      },
+      "readyBodyManual": "Öffne sie aus ihrem Ordner, um sie zu installieren. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
+      "install": "Installieren…",
+      "installing": "Datei wird vor dem Öffnen noch einmal geprüft…",
+      "installConfirmTitle": "Kassiber schließen und installieren?",
+      "installConfirmBody": "Kassiber prüft die Datei noch einmal, öffnet den Installer und schließt sich. Deine Bücher sind gespeichert. Öffne Kassiber wieder, wenn der Installer fertig ist.",
+      "installConfirm": "Schließen und installieren",
+      "cancel": "Abbrechen",
+      "manual": {
+        "open": "Selbst prüfen",
+        "title": "Selbst prüfen",
+        "intro": "Du musst dieser App nicht vertrauen, um einen Download zu prüfen. Diese Schritte nutzen die Werkzeuge deines Systems: OpenSSH prüft die Signatur, danach wird der SHA-256-Hash der Datei mit dem signierten Manifest verglichen.",
+        "system": "Dein System",
+        "saveTitle": "Signiertes Manifest speichern",
+        "saveBody": "Speichere {{manifest}} und {{manifest}}.sig von der Release-Seite im selben Ordner wie deinen Download. Führe die Befehle unten in diesem Ordner aus.",
+        "signatureTitle": "Signatur prüfen",
+        "signatureBody": "Braucht OpenSSH 8.1 oder neuer (ssh -V). Es ist Teil von macOS und den meisten Linux-Systemen.",
+        "signatureBodyWindows": "Braucht den OpenSSH-Client 8.1 oder neuer: Einstellungen → System → Optionale Features. Führe das in PowerShell aus.",
+        "keyTitle": "Schlüssel vergleichen",
+        "keyBody": "Der Fingerabdruck in dieser Antwort muss {{fingerprint}} sein. Vergleiche ihn auch mit der Kassiber-Website oder dem Repository, nicht nur mit dieser App.",
+        "hashTitle": "Datei prüfen",
+        "hashBody": "Hat dein Browser den Download umbenannt, benenne ihn zuerst zurück in {{file}}.",
+        "hashExpectWindows": "Dieselben 64 Zeichen in beiden Zeilen",
+        "expect": "Eine gute Antwort sieht so aus:",
+        "copy": "Befehle kopieren",
+        "guide": "Ganze Anleitung",
+        "back": "Zurück"
       }
     },
     "freshness": {
@@ -865,6 +959,7 @@
   },
   "nativeMenu": {
     "checkUpdates": "Nach Updates suchen…",
+    "verifyDownload": "Download prüfen…",
     "settings": "Einstellungen…",
     "closeWindow": "Fenster schließen",
     "quit": "Kassiber beenden",

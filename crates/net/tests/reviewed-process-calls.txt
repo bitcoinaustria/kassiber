@@ -128,7 +128,7 @@ crates/kassiber-desktop/src/daemon.rs|migrate_default_state_root|let mut c = Com
 crates/kassiber-desktop/src/daemon.rs|spawn|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/demo/mod.rs|run_create|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/native/cli.rs|run_cli|let mut process = Command::new(&cmd.program);
-crates/kassiber-desktop/src/native/update.rs|run_cli_check|let mut cmd = Command::new(program);
+crates/kassiber-desktop/src/native/update.rs|run_cli_json|let mut cmd = Command::new(program);
 crates/kassiber-desktop/src/fixtures.rs|build_book|let out = Command::new(&bin)
 # Fixed local OS programs: explicit file/browser opens and reveals (open, explorer, xdg-open,
 # dbus-send FileManager1), notifications for an unbundled build (osascript, gdbus,

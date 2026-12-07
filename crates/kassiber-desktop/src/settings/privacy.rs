@@ -253,6 +253,23 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 super::effects::set_update_checks,
             )],
             Some("updateChecks"),
+        ))
+        // Verify download: local only, so it sits beside the check it complements.
+        .row(srow_a(
+            app,
+            tk,
+            t("settings:privacy.verifyDownloadLabel"),
+            desc(tk, t("settings:privacy.verifyDownloadDescription")),
+            vec![
+                crate::ui::outline_button(
+                    tk,
+                    "open-verify-download",
+                    Some(&crate::icons::SHIELD_CHECK),
+                    &t("settings:privacy.verifyDownloadButton"),
+                )
+                .on_press(crate::native::verify::open),
+            ],
+            Some("verifyDownload"),
         ));
 
     // Outgoing connections: only enabled backends send traffic off the machine.
