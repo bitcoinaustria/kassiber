@@ -6672,8 +6672,8 @@
   {
     "id": "coinos-api-provenance-kind",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "                } else if kind.as_deref() == Some(\"coinos\") && coinos_sync_hash(raw.as_deref()) {\n",
-    "replace": "                } else if kind.is_some() && coinos_sync_hash(raw.as_deref()) {\n",
+    "find": "                } else if kind == \"coinos\" && coinos_sync_hash(&raw_json) {\n",
+    "replace": "                } else if !kind.is_empty() && coinos_sync_hash(&raw_json) {\n",
     "expect_failing": [
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
@@ -6682,8 +6682,8 @@
   {
     "id": "coinos-api-provenance-needs-mark",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "                } else if kind.as_deref() == Some(\"coinos\") && coinos_sync_hash(raw.as_deref()) {\n",
-    "replace": "                } else if kind.as_deref() == Some(\"coinos\") {\n",
+    "find": "                } else if kind == \"coinos\" && coinos_sync_hash(&raw_json) {\n",
+    "replace": "                } else if kind == \"coinos\" {\n",
     "expect_failing": [
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
@@ -6692,8 +6692,8 @@
   {
     "id": "coinos-api-provenance-mark-value",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "                == Some(\"coinos_api\")\n",
-    "replace": "                .is_some()\n",
+    "find": "            == Some(\"coinos_api\")\n",
+    "replace": "            .is_some()\n",
     "expect_failing": [
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
