@@ -643,9 +643,23 @@ fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &'a Value, sh: &Shown, sfx: &'stati
     } else {
         None
     };
+    // Left out only while the banner shows that same blocker: not for an excluded row (no
+    // banner), nor when the Review page's reason for the row differs from the row's own.
+    let open = app
+        .detail
+        .open
+        .as_ref()
+        .filter(|o| o.id() == record["id"].as_str());
     let quarantine = record["quarantineReason"]
         .as_str()
-        .filter(|r| sh.own && !r.is_empty());
+        .filter(|r| sh.own && !r.is_empty())
+        .filter(|r| {
+            open.is_some_and(|o| {
+                !o.draft.excluded
+                    && crate::txdetail::header::quarantine_reason(app, o, record)
+                        .is_some_and(|b| b.eq_ignore_ascii_case(r))
+            })
+        });
     Ctx {
         sfx,
         app,
@@ -710,6 +724,11 @@ pub fn section(
         sources::Lookup::Offer { .. } | sources::Lookup::Offline { .. }
     );
     let off = matches!(state, sources::Lookup::Offline { .. });
+    // A failed lookup keeps the empty state and the sources fold that explain it.
+    let lookup_failed = matches!(
+        state,
+        sources::Lookup::Failed(_) | sources::Lookup::WalletFailed(_)
+    );
     let lookup = || lookup_button(tk, "graph-lookup", record_id.clone(), off);
     // `KB_TXD_PLAIN=1` leaves out this round's additions (the notice and the sources fold), only
     // to measure the tabs' parity against the web on the same layout.
@@ -730,6 +749,7 @@ pub fn section(
             .filter(|_| sh.own && !loading && error.is_none())
             .and_then(|p| trade::kind(record, p))
             .is_none()
+        && !lookup_failed
         && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
     if let Some(route) = payload.as_ref().and_then(|p| p.swap_route.as_ref()) {
         let id = record_id.clone();
@@ -807,6 +827,7 @@ pub fn section(
                 .filter(|_| sh.own && !loading && error.is_none())
                 .and_then(|p| trade::kind(record, p).map(|k| (p.clone(), k)));
             let quiet = trade.is_none()
+                && !lookup_failed
                 && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
             if quiet {
                 // No graph, nothing to fix: no card, no "No graph for this source", no sources
