@@ -152,7 +152,12 @@ fn network_wallet_config(
     ]
     .iter()
     .any(|key| get(&config, key).is_some_and(truthy));
-    if !(material || matches!(kind, "coreln" | "lnd" | "lightning" | "nwc" | "phoenix")) {
+    if !(material
+        || matches!(
+            kind,
+            "coreln" | "lnd" | "lightning" | "nwc" | "phoenix" | "coinosv3"
+        ))
+    {
         return Ok(config);
     }
     let liquid = matches!(get(&config, "chain"), Some(Value::Str(c)) if matches!(c.as_str(), Some("liquid" | "lbtc" | "elements")))

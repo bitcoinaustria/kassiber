@@ -1443,16 +1443,19 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                 .child(body(app, tk, v, &format!("{key}-x"), true, true)),
         );
     layer.push(
-        crate::shell::window_backdrop(format!("{key}-scrim"), Color::BLACK.alpha(0.5))
+        crate::shell::window_backdrop(format!("{key}-scrim"), crate::shell::dialog_wash(tk))
             .on_press(close)
             .role("none"),
     );
     layer.push(
         row()
             .key(format!("{key}-dialog-layer"))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
+            .pin(
+                Some(0.0),
+                Some(crate::shell::window_top_inset()),
+                Some(0.0),
+                Some(0.0),
+            )
             .center()
             .padding(tk.r(1.0))
             .child(dialog),

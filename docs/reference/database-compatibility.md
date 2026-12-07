@@ -36,6 +36,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Tax-year readers of books whose year does not start on 1 January (every existing United Kingdom book) | Not applicable | Not applicable | Tested in `crates/reports` (`readers_cut_a_books_own_tax_year_and_keep_every_other_cut`, `snapshots_cover_the_books_own_tax_year`) and `crates/workspace` (`realized_tax_year_to_date_reads_instants_in_any_offset`) | No schema object and no migration: stored journals and snapshots keep their bytes, but what a UK book's year labels mean changes. Its readers cut the 6 April year the engine's `journal_tax_summary.year` already used, instead of the calendar year in London: tax summary, review figures and tax-year list, capital-gains CSV, year handoff (`tax_year` "2024" is 2024-04-06 to 2025-04-05), cross-check, export ranges, desktop gains view, Overview realized figure, and the period of a saved or filed report's summaries. A snapshot saved before keeps its calendar-year summaries, so an impact check of it compares those with its tax year's figures and reports the difference (`review_required` when filed); a new export records the tax-year figures. Calendar-year books are unchanged. See [tax years](tax.md#tax-years). |
 | Bank statement evidence (`bank_statement_imports`, `bank_statement_lines`, `bank_statement_line_decisions`) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and `crates/transactions/tests/bank_statements.rs` | Opt-in, not in the base schema: the first statement import creates the tables and indexes of `crates/store/fixtures/optional-schema.json` inside its own write transaction, so a book that never imports a statement keeps the manifest layout byte for byte and no upgrade touches it. Once one exists the whole set is expected exactly; a partial or drifted set fails the structural gate. The set was never released before its current form, so books written by intermediate development builds of this feature are not migrated. No audit or input-version bump. Only a statement import, its rollback, and accept/reject decisions write them; no journal, balance or report total reads them. Decisions name purchases by id without a foreign key, so after "Reset book data" a re-observed purchase that gets its old id back binds again; a decision naming a missing purchase is inert. See [bank statements](bank-statements.md). |
 | Bisq trade holds (`provider_trade_holds`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and the wallet import tests | Created only by the first Bisq import that holds a trade, inside its write transaction; books without a hold keep exactly the manifest's layout. No audit, input-version bump, or semantics bump: writing a hold invalidates the book's journals. Older Rust builds refuse a book with the table; the released Python app (v0.22.78) opens it and ignores the holds, like every correction since its release (see [opt-in schema groups](#opt-in-schema-groups)). |
+| Merchant evidence (`merchant_evidence_records`, `merchant_evidence_links`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs`, `crates/wallets/src/file_import/exchange_api/tests/coinos_invoices.rs` and `crates/setup/tests/networks.rs` | Created only by the first Coinos sync that reads an invoice, inside its write transaction; books without one keep exactly the manifest's layout. No audit, input-version or semantics bump and no journal invalidation: the records are evidence no journal, custody decision or report reads, and they name rows by external id, not transaction id. Kept by "Reset book data" like BTCPay provenance and deleted by "Wipe everything" ([book reset](book-reset.md)); deleting the wallet or the book deletes them through the foreign keys; a network partition refuses a book that has them. Older Rust builds refuse a book with the tables; the released Python app (v0.22.78) opens it and ignores them (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Testnet4 book bindings (`book_network_bindings` environment CHECK) | Not applicable | Not applicable | Tested in `crates/store/src/network_bindings.rs` and `crates/setup/tests/networks.rs` | Rebuilt only by the first `networks bind --environment testnet4` (or a partition into testnet4), inside its write transaction; every other book keeps exactly the manifest's table. No audit, input-version or semantics bump. Older Rust builds refuse a book with the wider table (see [testnet4 network bindings](#testnet4-network-bindings)). |
 | Balance checkpoints (`balance_checkpoints`, `idx_balance_checkpoints_wallet`) | Not applicable | Not applicable | Tested by `kassiber-store` creation and open tests and `crates/wallets/src/checkpoints/tests.rs` | Created empty by the base schema on every open, after the reset tables; no audit, no input-version bump, no journal invalidation. Rows are diagnostics only and never journal, custody or tax input, so a book without rows builds exactly as before. Amounts are integer msat (`CHECK(typeof(amount_msat) = 'integer' AND amount_msat >= 0)`). Deleting the wallet or the book deletes its rows through the foreign keys; nothing else removes them except an explicit `checkpoints remove`. A build without the table refuses a book that has it (`requires_python_migration`), as for any newer layout. See [balance checkpoints](balance-checkpoints.md). |
 | Import-run coverage metadata (`import_batches.first_row_at`, `last_row_at`, `rows_read`, `file_sha256`, `file_size`) | Not applicable | Not applicable | Tested by the store suite (fresh and upgraded books open under the structural gate), `crates/wallets/src/coverage/tests.rs`, and the upgraded frozen dumps (`crates/journals/tests/data`, `crates/transfers/tests/data/legacy_migrations`) | Added as nullable columns by the ordered pass (after the transaction page index); no backfill, audit, or input-version bump. Every successful file import records a run, also one that added no rows (no members, so nothing to roll back). Only the file's size is stored, never its time, inode or device, so stored bytes stay deterministic. Frozen dumps gain the NULL columns the way the removed `upgrade_schema_dumps.py` added columns. Older runs keep NULLs and [source coverage](desktop.md#sources-live-sync-and-file-snapshots) uses only the rows those runs created. An older binary sees unknown columns and is refused by its structural gate until upgraded. Exchange sync outcomes and coverage statements live in `wallets.config_json` (`exchange_sync`, `coverage_attestation`) and change no schema. A rollback clears the ranges of memberless runs of the same file and `profiles reset` clears every run's range, so coverage never outlives the rows it rests on. |
@@ -384,7 +385,7 @@ until the user excludes it.
 
 The [exchange links](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
 changed again on 2026-12-01: both rules share one platform registry (a
-platform row naming a valid txid of any of the 14 platform kinds links
+platform row naming a valid txid of any of the then 14 platform kinds links
 exactly, where earlier builds held one outside the six-kind txid list),
 exact links are gated by movement kind and typed rail, a counterpart
 contradicting the address a row names is refused (a payout a foreign output
@@ -580,6 +581,24 @@ rebuild it with the old figures, like every correction since its release.
 The calculation semantics version is not bumped, for the reason given for
 `binance-onchain-scope-v1` above.
 
+## Coinos platform kind
+
+On 2026-12-05 `coinos` joined custody's platform registry and the SQL list
+of the exchange invalidations above (15 kinds). No invalidation and no
+semantics bump: earlier builds refused the wallet kind and the platform
+binding `coinos`, so no stored book holds a row the wider registry decides
+differently, and a Coinos sync marks the journals stale like any import.
+An older build that reopens a book holding a `coinos` wallet reads it as an
+ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
+current binary for such books. If an older build has processed one, run
+`journals process` with the current binary afterwards: both builds share
+semantics version 10, so the current binary does not mark those journals
+stale on its own. The same holds for the Coinos Lightning
+payment hashes (2026-12-06, [Coinos](coinos.md#lightning-payment-hashes)):
+an older development build of the Coinos stack reads them as self-reported,
+so a book whose journals it rebuilds after a sync filled them loses the
+links; rebuild with the current binary.
+
 ## BTCPay Bark on-chain settlements
 
 [BTCPay Bark on-chain sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
@@ -687,6 +706,20 @@ opens it as usual:
 This is display only. Stored rows, pairs and journals are unaffected, and the
 current build reads them correctly again. Use the current build for any book
 with other assets.
+
+## coinos v3 wallets and older builds
+
+A [coinos v3](coinosv3.md) import stores its Spending rows in a `coinosv3`
+wallet and adds no schema, audit row or semantics bump. Its boards,
+offboards and exits name the Savings descriptor wallet's observed
+transaction, and the current build holds both legs for review (the coinos
+row as `recorded_transfer_authority_conflict`, the Savings send or receipt
+as `transfer_pair_dependency_blocked`; see
+[links to other wallets](coinosv3.md#links-to-other-wallets)). An older
+build that reopens such a book does not know the wallet kind's two-leg
+hold: it holds the coinos row alone and books the Savings send by itself,
+as a disposal, when it processes journals. Use the current build for any
+book that holds a `coinosv3` wallet.
 
 ## Fee-inclusive Ledger Live and Phoenix sends
 
@@ -923,6 +956,18 @@ The second group, `bank_statements`, holds the tables of the
 that has them in the same way; the released Python app opens it and ignores
 them. No journal reads them, so its journals are unaffected. Each group is
 expected on its own (`groups_are_expected_independently`).
+
+The third group, `merchant_evidence`, holds the source-neutral merchant
+records a sync reads ([Coinos invoices](coinos.md#merchant-invoices)): one
+row per invoice and the wallet rows it names by external id (a link
+resolves only to a unique included row, so rows `--changed-rows import`
+stored twice are named by none). Older Rust
+builds refuse a book that has them
+(`the_merchant_group_is_opt_in_exact_and_refused_by_older_builds`); the
+released Python app opens it and ignores them, and since no journal reads
+them its journals are unaffected. BTCPay's own provenance stays in
+`btcpay_provenance_records`; moving it into this group is a follow-up
+(TODO.md).
 
 ## Testnet4 network bindings
 

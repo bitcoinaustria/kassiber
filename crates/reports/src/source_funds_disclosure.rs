@@ -248,6 +248,7 @@ pub fn wallet_data_provenance(kind: &Value, config: &Value) -> String {
         "lnd",
         "nwc",
         "phoenix",
+        "coinosv3",
         "river",
         "bullbitcoin",
         "coinfinity",

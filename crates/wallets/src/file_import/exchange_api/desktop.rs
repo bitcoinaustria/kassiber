@@ -138,7 +138,7 @@ pub fn preview(
             let mapped = read(assets::Scope::Bitcoin)?;
             let mut preview = assets::Preview::from_tally(&mapped.tally);
             preview.crypto_refused = Some(error.message.clone());
-            let (_, normalized) = normalized_rows(mapped.records.clone())?;
+            let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
             let token = history_token(&book_id(conn)?, &kind, &normalized);
             let mut envelope = preview.envelope(source);
             kassiber_envelope::set(&mut envelope, "preview_token", s(token));
@@ -148,7 +148,7 @@ pub fn preview(
     };
     let mut preview = assets::Preview::from_tally(&mapped.tally);
     // The sync after the answer imports only this history (`check_history`).
-    let (_, normalized) = normalized_rows(mapped.records.clone())?;
+    let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
     let token = history_token(&book_id(conn)?, &kind, &normalized);
     let field = |record: &Py, key: &str| {
         kassiber_envelope::get(record, key)
@@ -171,6 +171,47 @@ pub fn preview(
     let mut envelope = preview.envelope(source);
     kassiber_envelope::set(&mut envelope, "preview_token", s(token));
     Ok(envelope)
+}
+
+/// Refuses, locally, anything but a current Coinos read-only token: the
+/// main token can spend and never leaves the machine.
+pub fn coinos_read_only(token: &str) -> Result<(), AppError> {
+    coinos::read_only_token(token, now()?.as_secs())
+}
+
+/// One explicit read of the whole history a pasted key reads, mapped as the
+/// sync maps it under the `bitcoin` scope, bound to `action`; nothing is
+/// written. The records and the exchange's own counts of what it left out.
+pub fn history(
+    conn: &Connection,
+    backend: &Json,
+    action: &str,
+    gate: &Gate,
+    version: &str,
+    consent: &mut dyn FnMut(&Route) -> Option<Consent>,
+) -> Result<(Vec<Py>, Option<Py>), AppError> {
+    let backend = to_py(backend)?;
+    let (name, kind) = backend_kind(&backend, "")?;
+    let exchange = exchange(&kind)?;
+    with_client(
+        conn,
+        &backend,
+        (&name, exchange),
+        action,
+        gate,
+        version,
+        consent,
+        BUDGET,
+        |client| {
+            let mut mapper = Mapper::new(exchange, assets::Scope::Bitcoin, "").previewing();
+            (exchange.fetch)(client, &mut mapper)?;
+            if client.http.echoed() {
+                return Err(echo_refusal(exchange.provider));
+            }
+            let mapped = mapper.finish();
+            Ok((mapped.records, mapped.skipped))
+        },
+    )
 }
 
 /// The provider wallet for a new connection: `label`, `kind` and
@@ -306,6 +347,12 @@ pub fn provider_name(kind: &str) -> &'static str {
 /// empty for a kind that is no exchange.
 pub fn default_api_url(kind: &str) -> &'static str {
     contract::registry::by_kind(kind).map_or("", |exchange| exchange.default_url)
+}
+
+/// Whether the exchange authenticates with the key alone (Bitpanda's key,
+/// Coinos's read-only token): it takes no secret.
+pub fn key_only(kind: &str) -> bool {
+    contract::registry::by_kind(kind).is_some_and(|exchange| exchange.key_only)
 }
 
 /// Attaches backend `backend` to an existing wallet of exchange `kind` that

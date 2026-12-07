@@ -85,6 +85,8 @@ fn create(f: &Fixture, c: &mut Config, name: &str, kind: &str, chain: &str) -> V
 const RUST_ONLY: [&str; 4] = ["bitfinex", "bitpanda", "bitstamp", "bitvavo"];
 /// The one that sorts right before `bitcoinrpc`.
 const RUST_ONLY_BEFORE: &str = "bitcoinde";
+/// The one that sorts right after `coinbase`.
+const RUST_ONLY_AFTER_COINBASE: &str = "coinos";
 
 fn with_rust_only_kinds(value: &mut Value) {
     match value {
@@ -97,6 +99,12 @@ fn with_rust_only_kinds(value: &mut Value) {
                     items.insert(at + 1 + offset, dict([("kind", s(*kind))]));
                 }
                 items.insert(at, dict([("kind", s(RUST_ONLY_BEFORE))]));
+            }
+            if let Some(at) = items
+                .iter()
+                .position(|item| get(item, "kind") == Some(&s("coinbase")))
+            {
+                items.insert(at + 1, dict([("kind", s(RUST_ONLY_AFTER_COINBASE))]));
             }
             items.iter_mut().for_each(with_rust_only_kinds);
         }
@@ -122,6 +130,10 @@ fn with_rust_only_kinds(value: &mut Value) {
                                 "binance, {RUST_ONLY_BEFORE}, bitcoinrpc, {}, btcpay",
                                 RUST_ONLY.join(", ")
                             ),
+                        )
+                        .replace(
+                            "coinbase, coreln",
+                            &format!("coinbase, {RUST_ONLY_AFTER_COINBASE}, coreln"),
                         )
                         .into();
                 }

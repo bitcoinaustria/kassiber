@@ -946,20 +946,19 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     }
     if sheet {
         layer.push(
-            el().key("txd-sheet-scrim")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .fill(Color::BLACK.alpha(0.5))
+            crate::shell::sheet_backdrop(tk, "txd-sheet-scrim")
                 .on_press(super::close)
                 .role("none"),
         );
         layer.push(
             row()
                 .key("txd-sheet-layer")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
+                .pin(
+                    Some(0.0),
+                    Some(crate::shell::window_top_inset()),
+                    Some(0.0),
+                    Some(0.0),
+                )
                 .pl(48.0)
                 .justify_end()
                 .child(

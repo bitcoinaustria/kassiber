@@ -986,6 +986,7 @@
     },
     "fileFilter": {
       "phoenixCsv": "Phoenix CSV",
+      "coinosv3Csv": "coinos v3 history CSV",
       "bisqCsv": "Bisq CSV",
       "riverCsv": "River CSV",
       "bullbitcoinCsv": "Bull Bitcoin CSV",
@@ -1542,6 +1543,9 @@
       "bitstamp": "In Bitstamp, open Settings → API access and create a new key. Turn on only the read permissions below, confirm with your two-factor code, copy the API key and the secret (Bitstamp shows the secret only once), then activate the key from the confirmation email. Bitstamp does not tell Kassiber what else a key may do, so leave every trading, withdrawal, deposit and transfer permission off.",
       "bitfinex": "In Bitfinex, open Account → API Keys → Create New Key and choose only read permissions. Bitfinex emails a confirmation link; after it, copy the API key and the API key secret, which Bitfinex shows only once. Optionally restrict the key to your IP address. Kassiber refuses a key with any write permission.",
       "bitcoinde": "In Bitcoin.de, open mein Bitcoin.de → Trading-API and create a new key. Tick only the methods below and leave every order, trade and withdrawal method off; optionally restrict the key to your IP address. Copy the API key and the API secret; Bitcoin.de shows the secret only once. Kassiber refuses a key that can do more than read.",
+      "coinos": "Sign in at coinos.io and open coinos.io/docs. Copy the read-only token shown there and paste it below; it can only read your payments. Never paste your main token: it can spend, and Kassiber refuses it before contacting Coinos.",
+      "coinos_grant": "Read-only token",
+      "coinos_deny": "Main token (it can spend)",
       "grant": "Turn on only",
       "deny": "Leave off",
       "open": "Open the {{provider}} API key page"
@@ -1586,6 +1590,7 @@
       "protocol": "{{provider}} answered in a way Kassiber cannot read safely. Nothing was imported.",
       "refused": "Nothing was imported: one entry could not be booked safely. If the details say a type is not recognised, please report it; meanwhile you can enter it with the Generic ledger import.",
       "config": "This connection's saved key is incomplete. Remove the connection and add the exchange again with a read-only key.",
+      "plainHttp": "Kassiber did not send the key: this connection's URL or its proxy would carry it in plain http:// to another machine. Use the server's https:// address, or a .onion address through a Tor proxy on this computer.",
       "timeout": "{{provider}} did not answer in time. Try again later.",
       "network": "Kassiber could not reach {{provider}}. Check the network connection and any proxy settings.",
       "http": "{{provider}} answered with an error.",
@@ -1617,6 +1622,68 @@
       "balanceMismatchNote": "The book and {{provider}} disagree. Check for excluded transactions, transactions added to this wallet from other sources, or {{provider}} history the API did not return.",
       "skipped_one": "{{count}} entry was skipped because it is not BTC or moves only fiat.",
       "skipped_other": "{{count}} entries were skipped because they are not BTC or move only fiat."
+    }
+  },
+  "coinos": {
+    "intro": "Paste the coinos.io read-only token, choose the coinos v3 history export, or both (for an account that moved to v3). Kassiber recognizes each one and shows what it will add before anything is saved.",
+    "syncAfter": "Import the history right after adding",
+    "submit": "Add Coinos",
+    "guide": {
+      "title": "Where to find what to paste",
+      "tokenTitle": "coinos.io account",
+      "token1": "Sign in at coinos.io and open the docs page.",
+      "token2": "Copy the read-only token shown there; it can only read payments.",
+      "token3": "Never paste the main token: it can spend, and Kassiber refuses it before contacting Coinos.",
+      "open": "Open the Coinos docs page",
+      "exportTitle": "coinos v3 app",
+      "export1": "Open Settings, then Wallet.",
+      "export2": "Export the history (coinos-history-YYYY-MM-DD.csv)."
+    },
+    "field": {
+      "token": "Read-only token",
+      "tokenHelper": "Kept in the book's encrypted settings once you add it; never shown again.",
+      "file": "coinos v3 history export",
+      "fileHelper": "Read on this computer only.",
+      "savingsKey": "Savings public key (optional)",
+      "savingsHelper": "coinos v3: Savings → Show public key (a zpub). coinos.io does not show it: it comes from the Savings seed words with your account password as the passphrase, so copy the account xpub from a wallet app you restore them in. Leave empty to skip; Savings stays unbooked until a wallet observes it."
+    },
+    "check": {
+      "button": "Check",
+      "pending": "Checking…",
+      "explain": "With a token, Check reads your Coinos payments once to count them; an export is read on this computer only. Nothing is saved yet."
+    },
+    "issue": {
+      "empty": "Paste a read-only token or choose a coinos v3 export.",
+      "checkFirst": "Check first, so Kassiber can show what it will add.",
+      "stale": "The export changed after Check and nothing was added. Check again to see what it holds now."
+    },
+    "plan": {
+      "account_one": "coinos.io: {{count}} payment to import",
+      "account_other": "coinos.io: {{count}} payments to import",
+      "unconfirmed_one": "{{count}} payment is still pending and comes with a later sync",
+      "unconfirmed_other": "{{count}} payments are still pending and come with a later sync",
+      "file_one": "coinos v3: {{count}} Spending row to import",
+      "file_other": "coinos v3: {{count}} Spending rows to import",
+      "held_one": "{{count}} row the app lists as spent elsewhere is held for review",
+      "held_other": "{{count}} rows the app lists as spent elsewhere are held for review",
+      "savingsRows_one": "{{count}} Savings row is left to the Savings wallet",
+      "savingsRows_other": "{{count}} Savings rows are left to the Savings wallet",
+      "optional": "{{label}} (with a public key)",
+      "creates": "Adds: {{list}}"
+    },
+    "counterparts": {
+      "title": "Wallets Kassiber does not track",
+      "body_one": "{{count}} on-chain or Liquid transaction went to or came from a wallet Kassiber does not track. Add that wallet to see both sides; Kassiber never assumes it is yours.",
+      "body_other": "{{count}} on-chain or Liquid transactions went to or came from wallets Kassiber does not track. Add those wallets to see both sides; Kassiber never assumes they are yours.",
+      "savings": "coinos v3 boards, offboards and exits usually move to or from Savings: add the Savings public key above and Kassiber observes that side itself.",
+      "to": "{{txid}}: {{amount}} BTC sent ({{network}})",
+      "from": "{{txid}}: {{amount}} BTC received ({{network}})"
+    },
+    "added": {
+      "title": "Coinos added",
+      "body_one": "{{count}} wallet added.",
+      "body_other": "{{count}} wallets added.",
+      "syncFailed": "The first sync failed: {{message}}"
     }
   },
   "coverage": {
@@ -1758,6 +1825,7 @@
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
       "binance": "In Binance: Orders → Export, for the months you need.",
       "phoenix": "In Phoenix: Settings → Export payments (CSV).",
+      "coinosv3": "In coinos v3: Settings → Wallet → export history (CSV).",
       "cointracking": "In CoinTracking: Transactions → Export → CSV, filters cleared.",
       "blockpit": "In Blockpit: Transactions → Export CSV, filters cleared.",
       "generic": "Export the newest history from the provider, covering everything since your last file."
@@ -1785,6 +1853,7 @@
       "greenfieldApi": "Greenfield API",
       "custodialPlatform": "Custodial platform",
       "apiImport": "API import",
+      "coinosSetup": "Account token, v3 export or both",
       "supplementalCsv": "Supplemental CSV",
       "evidenceArchive": "Evidence archive",
       "taxPlatformMigration": "Tax-platform migration",
@@ -1800,6 +1869,7 @@
       "samouraiDescriptors": "Samourai/Whirlpool descriptors",
       "storesInvoicesPayouts": "stores, invoices & payouts",
       "readOnlyApiKey": "read-only API key",
+      "coinosSources": "read-only token · history CSV · Savings key",
       "reportFile": "Report file",
       "coinTrackingCsv": "CoinTracking transaction CSV",
       "blockpitCsv": "Blockpit transaction CSV",
@@ -1978,6 +2048,14 @@
         "details": [
           "Signed msat amounts drive direction",
           "Phoenix type is preserved as a tag"
+        ]
+      },
+      "coinosv3": {
+        "description": "Spending (Ark) history CSV import from the self-custodial coinos v3 app.",
+        "details": [
+          "Imports Ark, Lightning, board, offboard and exit rows of Spending",
+          "Add Savings as a descriptor wallet from the zpub the app shows",
+          "Coins the app lists as spent elsewhere are held for review"
         ]
       },
       "bullbitcoin-wallet": {
@@ -2250,6 +2328,15 @@
           "BTC/EUR trades keep the exact euros that changed hands; deposits, payouts with their network fee and credits import too",
           "The statement lists bookings up to the previous day; today's bookings arrive with the next sync",
           "Kassiber contacts Bitcoin.de only when you test the key or press Sync now"
+        ]
+      },
+      "coinos": {
+        "description": "One setup for coinos.io and coinos v3: paste the read-only token, pick the v3 history export, or both.",
+        "details": [
+          "Kassiber recognizes what you give it: the coinos.io read-only token syncs the account, the v3 export imports Spending",
+          "The main token, which can spend, is refused before any request",
+          "Savings is an on-chain wallet: add its public key in the same setup, or skip it",
+          "Kassiber contacts Coinos only when you check a token, add it with Import the history right after adding ticked, or press Sync now"
         ]
       }
     }

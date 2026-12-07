@@ -79,7 +79,7 @@ pub(in crate::file_import) type AfterSync =
 pub(in crate::file_import) type AfterInsert =
     fn(&Connection, &str, &str, &[csv::Row], &mut Ids<'_>) -> Result<(), AppError>;
 
-pub(in crate::file_import) static EXCHANGES: [&Descriptor; 8] = [
+pub(in crate::file_import) static EXCHANGES: [&Descriptor; 9] = [
     &kraken::EXCHANGE,
     &coinbase::EXCHANGE,
     &binance::EXCHANGE,
@@ -88,6 +88,7 @@ pub(in crate::file_import) static EXCHANGES: [&Descriptor; 8] = [
     &bitstamp::EXCHANGE,
     &bitfinex::EXCHANGE,
     &bitcoinde::EXCHANGE,
+    &coinos::EXCHANGE,
 ];
 
 /// One file export of an exchange.

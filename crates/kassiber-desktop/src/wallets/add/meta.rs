@@ -16,6 +16,8 @@ pub enum SetupKind {
     PriorReport,
     Samourai,
     Btcpay,
+    /// The one Coinos setup (token, v3 export, Savings key).
+    Coinos,
     BullbitcoinWallet,
     Bip329,
     BackendSettings,
@@ -220,6 +222,18 @@ pub fn meta(id: &str) -> Meta {
         "bitstamp-api" => m(Some(ExchangeApi), None, Some("bitstamp"), None, None, None),
         "bitfinex" => m(Some(ExchangeApi), None, Some("bitfinex"), None, None, None),
         "bitcoinde-api" => m(Some(ExchangeApi), None, Some("bitcoinde"), None, None, None),
+        // One setup for both Coinos sources: the account API (wallet kind `coinos`), the v3
+        // export and the Savings key.
+        "coinos" => m(Some(Coinos), None, Some("coinos"), None, None, None),
+        // A newer export for an existing coinos v3 wallet (history mode only).
+        "coinosv3" => m(
+            Some(FileWallet),
+            Some("coinosv3"),
+            None,
+            Some("coinosv3_csv"),
+            None,
+            None,
+        ),
         "bitvavo" => m(
             Some(FileWallet),
             Some("bitvavo"),
@@ -307,6 +321,12 @@ pub fn meta(id: &str) -> Meta {
         "bip329" => m(Some(Bip329), None, None, None, None, None),
         _ => Meta::default(),
     }
+}
+
+/// Sources the picker and the import page offer only in history mode: they import a newer file
+/// into an existing wallet, while new wallets of that kind come from another setup.
+pub fn history_only(id: &str) -> bool {
+    id == "coinosv3"
 }
 
 impl Meta {
@@ -399,7 +419,7 @@ mod tests {
             use SetupKind::*;
             if !matches!(
                 m.setup,
-                None | Some(BackendSettings | Bip329 | Btcpay | PriorReport | ExchangeApi)
+                None | Some(BackendSettings | Bip329 | Btcpay | Coinos | PriorReport | ExchangeApi)
             ) {
                 assert!(m.wallet_kind.is_some(), "{} has no wallet kind", s.id);
                 checked += 1;
@@ -423,10 +443,14 @@ mod tests {
             .filter(|m| m.setup == Some(SetupKind::ExchangeApi))
             .filter_map(|m| m.exchange)
             .collect();
+        // Coinos keeps its exchange kind for the wallet page's sync card but is set up through
+        // its own flow (SetupKind::Coinos).
         let kinds: BTreeSet<&str> = crate::wallets::add::exchange::model::KINDS
             .into_iter()
+            .filter(|kind| *kind != "coinos")
             .collect();
         assert_eq!(exchanges, kinds);
+        assert_eq!(meta("coinos").setup, Some(SetupKind::Coinos));
     }
 
     #[test]
@@ -469,6 +493,7 @@ mod tests {
 pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "phoenix" => "phoenix",
+        "coinosv3" => "coinosv3",
         "river" => "river",
         "bullbitcoin" => "bullbitcoin",
         "pocket-bitcoin" => "pocketbitcoin",

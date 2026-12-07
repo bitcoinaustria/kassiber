@@ -535,6 +535,43 @@ fn exchange_sync_outcomes_persist_and_a_newer_failure_wins() {
     assert!(!kassiber_pyjson::dumps(&record, &Default::default())
         .unwrap()
         .contains("ABC"));
+    // A plain-http refusal is its own class through the stored record and
+    // the coverage projection (daemon status and the assistant read both).
+    record_exchange_sync(
+        &conn,
+        "kraken",
+        "2026-07-15T10:00:00Z",
+        &dict([
+            ("status", s("error")),
+            (
+                "error",
+                dict([
+                    ("code", s("plain_http_refused")),
+                    (
+                        "message",
+                        s("Kraken backend URL uses plain http:// to another machine"),
+                    ),
+                ]),
+            ),
+        ]),
+    )
+    .unwrap();
+    let refused = source(&conn, "kraken", None);
+    assert_eq!(refused.freshness_state, "sync_failed");
+    assert_eq!(refused.last_sync_error_code.as_deref(), Some("plain_http"));
+    let stored: String = conn
+        .query_row(
+            "SELECT config_json FROM wallets WHERE id='kraken'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let record = exchange_sync_record(Some(&stored)).unwrap();
+    let error = kassiber_envelope::get(&record, "error").unwrap();
+    assert_eq!(
+        kassiber_envelope::get(error, "code"),
+        Some(&s("plain_http_refused"))
+    );
 }
 
 /// Finding 2: a record written before error classes keeps no provider text

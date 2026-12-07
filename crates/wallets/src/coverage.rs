@@ -1106,6 +1106,10 @@ fn exchange_error_view(class: &str) -> (&'static str, &'static str) {
             "An entry could not be booked safely; nothing was imported.",
         ),
         "config" => ("config_error", "The saved key is incomplete."),
+        "plain_http" => (
+            "plain_http_refused",
+            "The key would have gone in plain http:// to another machine (the URL's server or its proxy), so it was not sent.",
+        ),
         _ => ("app_error", "The sync failed."),
     }
 }

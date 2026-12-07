@@ -200,7 +200,10 @@ fn exchange_connection_kinds_are_desktop_kinds() {
     let native = read("crates/daemon/src/connections.rs");
     let kinds = quoted_list(&native, "pub const KINDS: &[&str] = &[", "];");
     let (supported, desktop) = (supported(), desktop_allowlist());
-    let exchange: Vec<&String> = kinds.iter().filter(|k| k.contains("exchange")).collect();
+    let exchange: Vec<&String> = kinds
+        .iter()
+        .filter(|k| k.contains("exchange") || k.contains("coinos"))
+        .collect();
     assert!(!exchange.is_empty(), "no exchange connection kinds parsed");
     for kind in exchange {
         assert!(supported.contains(kind), "{kind}");
@@ -221,6 +224,7 @@ fn exchange_connection_kinds_are_desktop_kinds() {
             "bitstamp",
             "bitvavo",
             "coinbase",
+            "coinos",
             "kraken"
         ]
     );

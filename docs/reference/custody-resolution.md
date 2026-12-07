@@ -63,7 +63,7 @@ establish an external origin.
 | Situation | Result |
 | --- | --- |
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
-| A custodial platform's movement row (21bitcoin, Binance, Bitcoin.de, Bitfinex, Bitpanda, Bitstamp, Bitvavo, Bull Bitcoin, Coinbase, Coinfinity, Kraken, Pocket Bitcoin, River or Strike; never a trade or a row its typed data marks off chain) names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A custodial platform's movement row (21bitcoin, Binance, Bitcoin.de, Bitfinex, Bitpanda, Bitstamp, Bitvavo, Bull Bitcoin, Coinbase, Coinfinity, Coinos, Kraken, Pocket Bitcoin, River or Strike; never a trade or a row its typed data marks off chain) names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
@@ -109,6 +109,11 @@ trigger a rebuild.
 A custodial platform's withdrawal row is the platform's statement, not an
 observation, so on its own it never carries basis: a same-txid pair of that
 row and an observed receipt is held as `recorded_transfer_authority_conflict`.
+A board, offboard or exit the coinos v3 import stored (a file row naming the
+Savings wallet's txid, carrying the importer's reserved raw mark) is held
+the same way, and the observed leg with it as
+`transfer_pair_dependency_blocked`, so neither books alone until a review
+pairs them ([coinos v3](coinosv3.md#links-to-other-wallets)).
 The owner decided (D2, 2026-11-09) that one statement is exact enough to
 book without review, and (2026-11-30) that one payout paying two or more of
 the owner's wallets books as one transfer split across them when the owned
@@ -209,6 +214,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | River CSV | `Transaction ID` (Account Activity) | `Sent Amount` is what leaves on chain; `Fee Amount` is River's charge, and `Total Amount` is their sum. |
 | Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
+| Coinos API | an on-chain payment's 64-hex txid (a send's `hash`, a receipt's `ref`), lowercased into `raw_json.txid` (2026-12-05) | `-amount` is what leaves on chain; `fee` (network) plus `ourfee` (Coinos) is the fee apart. Lightning, Liquid, internal, fund, ecash and balance-correction payments carry `normalized_network` and never get a chain identity; a Liquid txid is kept as `liquid_txid` ([Coinos](coinos.md#mapping)). |
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows, and `onchain-receive` for [deposits](#exchange-deposits); never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. An `onchain-receive` credits its `amount` and links only without a fee. Ark-to-Ark payments between two of the owner's Bark stores (`ark-send` to `ark-receive`) carry no outpoint, txid or payment hash on the sending side, so no exact key exists and they are never linked. |
 | Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status was not read or is older than Kraken lists has no txid and [links by amount and time](#exchange-movements-without-a-txid); one the status lists as `Bitcoin Lightning` is marked `normalized_network: "lightning"` and never matches ([Kraken API](imports.md#kraken-api)). |
 | Binance API | `txId`, also stored as `raw_json.txid` beside Binance's movement id since 2026-12-01 (rail `network` `"BTC"` or `"SEGWITBTC"`, `transferType` 0; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on a bitcoin rail (`BTC`, `SEGWITBTC`, `LIGHTNING`) books on mainnet, a `LIGHTNING` row, or a row naming no rail, never with a chain identity; two Binance movements paid out in one transaction are not split between its outputs: both payouts and the owned receipt are held for review (`two_binance_withdrawals_sharing_a_txid_are_held`); transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
@@ -289,7 +295,7 @@ candidate pair when all of these hold:
 
 - the platform row is a BTC row of a custodial platform or broker wallet
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
-  `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
+  `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `coinos`, `kraken`,
   `pocketbitcoin`, `river`, `strike`), or of a generic or migration wallet
   [bound to one](#platform-bindings), that names no txid at all (no typed
   or txid-shaped external id, no `txid` or `txId` in its raw row, no
@@ -311,7 +317,8 @@ candidate pair when all of these hold:
   `transferType` other than 0 or a rail other than `BTC` or `SEGWITBTC`, or
   Coinbase move other than a send or receive or inside Coinbase
   (`network.status` `off_blockchain`, or a `user`, `account` or `email`
-  counterparty). A Coinbase deposit or withdrawal an earlier build stored
+  counterparty), or a Coinos row whose `type` is not `bitcoin` (a wallet
+  bound to Coinos too: a row without a `type` never pairs). A Coinbase deposit or withdrawal an earlier build stored
   unsettled or with its network fee inside its amount is held as
   `coinbase_movement_repair_required` instead
   ([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)). A
@@ -612,7 +619,7 @@ rows).
 ## Exchange Lightning payments
 
 A platform's Lightning payout or deposit (today Strike's and River's CSV
-imports, which keep the payment hash) names no txid, and its payment hash
+imports and the Coinos API sync, which keep the payment hash) names no txid, and its payment hash
 alone never linked to the owner's wallet: the recorded hash rule needs two
 stamped LND or Core Lightning records. The owner decided (2026-12-01) that
 a payment between a platform and the owner's own Lightning wallet links by
@@ -671,15 +678,18 @@ and identity alone prove nothing: a file import may copy both. A Bark
 Lightning row stored before the sync stamped these rows has no stamp and
 counts as self-reported until the next Bark sync of its wallet stamps it
 (that sync reads the wallet's whole history once, see
-[imports](imports.md)). An `importer` hash is an adapter's only when
-every import of its row was Strike's, River's, Phoenix's or the Bull
-Bitcoin wallet's own CSV format; an LND or Core Lightning record by the
-provenance its adapter stamps (which file imports strip). Every other hash,
-including a generic file claiming `importer` or `btcpay`, a `btcpay` row a
-pre-batch file import wrote into a BTCPay-synced wallet, rows imported
-before import batches were recorded, and Kraken or Binance rows (whose
-importers write no hash today), counts as self-reported: on one side only,
-so two such rows never link. A file import of any other format stores an `importer`,
+[imports](imports.md)). A row no file import created in a
+`coinos` wallet counts as `coinos_api` when its raw object carries the Coinos
+sync's own mark (`_kassiber_payment_hash_by`; every input has it stripped,
+and no file imports into a `coinos` wallet). An `importer` hash is an
+adapter's only when every import of its row was Strike's, River's,
+Phoenix's, the Bull Bitcoin wallet's or coinos v3's own CSV format; an LND
+or Core Lightning record by the provenance its adapter stamps (which file
+imports strip). Every other hash, including a generic file claiming
+`importer` or `btcpay`, a `btcpay` row a pre-batch file import wrote into a
+BTCPay-synced wallet, rows imported before import batches were recorded,
+and Kraken or Binance rows (whose importers write no hash today), counts as
+self-reported: on one side only, so two such rows never link. A file import of any other format stores an `importer`,
 `btcpay` or `btcpay_bark` label as `generic_ledger`, so a hash a generic
 file fills onto an existing adapter row (one it matches by id, direction,
 asset and amount) stays the file's own report. A hash a generic import of
