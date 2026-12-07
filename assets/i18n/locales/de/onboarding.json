@@ -9,7 +9,7 @@
     "errorReturnDefaultRoot": "Rückkehr zum Standard-Datenordner nicht möglich."
   },
   "books": {
-    "intro": "Jedes Buch hat eigene Steuer- und Währungseinstellungen. Nutze getrennte Bücher für private und geschäftliche Aktivität; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
+    "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
     "newBookSet": "Neues Bücher-Set",
     "meta": {
       "since": "seit {{date}}"
@@ -42,16 +42,16 @@
     },
     "create": {
       "title": "Neues Buch",
-      "descriptionFromSource": "Lege ein eigenes Buch in {{workspace}} aus den Steuereinstellungen von {{source}} an.",
-      "descriptionInWorkspace": "Lege ein eigenes Buch in {{workspace}} an und wähle seine Region und Buchhaltungsmethode.",
+      "descriptionFromSource": "Lege ein eigenes Buch in {{workspace}} mit den Steuereinstellungen von {{source}} an.",
+      "descriptionInWorkspace": "Lege ein eigenes Buch in {{workspace}} an und wähle Region und Bewertungsmethode.",
       "descriptionDefault": "Lege ein eigenes Buch mit Standardeinstellungen an.",
-      "startFrom": "Ausgehen von",
+      "startFrom": "Übernehmen von",
       "defaultSettings": "Standardeinstellungen",
-      "copyHint": "Übernimmt nur Steuerregeln, Währung, Behaltedauer und Tranchen-Auswahl. Wallets, Accounts und Transaktionen bleiben im ursprünglichen Buch.",
+      "copyHint": "Kopiert nur Steuerregelung, Währung, Behaltedauer und Tranchenauswahl. Wallets, Konten und Transaktionen bleiben im ursprünglichen Buch.",
       "nameLabel": "Buchname",
       "namePlaceholder": "Buchname",
       "regionLabel": "Region",
-      "methodLabel": "Buchhaltungsmethode",
+      "methodLabel": "Bewertungsmethode",
       "austrianMethodNote": "Österreichische Bücher nutzen standardmäßig den gleitenden Durchschnittspreis. Andere Methoden stehen zur Auswahl, sind für Österreich aber nicht der Standard.",
       "submit": "Buch erstellen",
       "errorEmptyName": "Gib einen Buchnamen ein.",
@@ -59,17 +59,17 @@
     },
     "renameProfile": {
       "title": "Bucheinstellungen",
-      "description": "Benenne das Buch um oder ändere Region, Buchhaltungsmethode und Pool-Bereich der Anschaffungskosten. Geänderte Steuereinstellungen verarbeiten die Journale neu, damit Berichte neu berechnet werden.",
+      "description": "Benenne das Buch um oder ändere Region, Bewertungsmethode und Pool der Anschaffungskosten. Bei geänderten Steuereinstellungen werden die Journale neu verarbeitet, damit Berichte neu berechnet werden.",
       "nameLabel": "Buchname",
       "regionLabel": "Region",
-      "methodLabel": "Buchhaltungsmethode",
-      "poolScopeLabel": "Kostenbasis-Pool",
-      "poolScopeNote": "Eine Änderung des Pools macht Journale veraltet, damit Berichte neu berechnet werden können.",
-      "poolScopeLockedNote": "Derzeit ist nur der durch das Steuerprofil geprüfte globale Pool verfügbar.",
+      "methodLabel": "Bewertungsmethode",
+      "poolScopeLabel": "Pool der Anschaffungskosten",
+      "poolScopeNote": "Eine Änderung des Pools setzt die Journale zurück, damit Berichte neu berechnet werden können.",
+      "poolScopeLockedNote": "Für diese Länderregelung ist derzeit nur der geprüfte buchweite Pool verfügbar.",
       "austrianMethodNote": "Österreichische Bücher nutzen standardmäßig den gleitenden Durchschnittspreis. Andere Methoden stehen zur Auswahl, sind für Österreich aber nicht der Standard.",
       "switchRegion": {
         "title": "Region wechseln?",
-        "body": "Ändere dieses Buch von {{from}} auf {{to}} und setze die Buchhaltungsmethode auf {{method}} zurück.",
+        "body": "Dieses Buch wird von {{from}} auf {{to}} umgestellt und die Bewertungsmethode auf {{method}} zurückgesetzt.",
         "warning": "Alle Journale werden neu verarbeitet, damit die Berichte neu berechnet werden.",
         "confirm": "Region wechseln und neu verarbeiten",
         "back": "Zurück"
@@ -88,18 +88,18 @@
     },
     "method": {
       "MOVING_AVERAGE_AT": "Gleitender Durchschnittspreis (österreichisch)",
-      "MOVING_AVERAGE": "Gleitender Durchschnittspreis (Durchschnittskosten)",
-      "MOVING_AVERAGE_FIFO_PERIOD": "Durchschnittsmethode je Wallet, Haltefrist nach FIFO",
+      "MOVING_AVERAGE": "Gleitender Durchschnittspreis (allgemein)",
+      "MOVING_AVERAGE_FIFO_PERIOD": "Durchschnittspreis pro Wallet, Behaltedauer nach FIFO",
       "FIFO": "FIFO (First In, First Out)",
       "LIFO": "LIFO (Last In, First Out)",
       "HIFO": "HIFO (Highest In, First Out)",
       "LOFO": "LOFO (Lowest In, First Out)",
-      "UK_SHARE_MATCHING": "Britische Zuordnung (gleicher Tag, 30 Tage, Pool)",
+      "UK_SHARE_MATCHING": "UK-Share-Matching (gleicher Tag, 30 Tage, Pool)",
       "JP_TOTAL_AVERAGE": "Gesamtdurchschnitt (Japan, 総平均法)",
-      "JP_MOVING_AVERAGE": "Gleitender Durchschnitt (Japan, 移動平均法)"
+      "JP_MOVING_AVERAGE": "Gleitender Durchschnittspreis (Japan, 移動平均法)"
     },
     "renameWorkspace": {
-      "title": "Bücher-Set-Namen bearbeiten",
+      "title": "Name des Bücher-Sets bearbeiten",
       "description": "Benenne dieses Bücher-Set um. Bücher, Wallets und Transaktionen bleiben unverändert.",
       "nameLabel": "Bücher-Set-Name",
       "submit": "Namen speichern",
@@ -145,7 +145,7 @@
         "country": "Land und Währung",
         "taxYear": "Steuerjahr",
         "costBasis": "Anschaffungskosten",
-        "holding": "Haltedauer",
+        "holding": "Behaltedauer",
         "review": "Prüfoptionen"
       },
       "currency": {
@@ -190,13 +190,13 @@
         "regionUnsupported": "In Büchern für {{country}} nicht verfügbar.",
         "default": "Standard",
         "only": "Bücher für {{country}} können nur diesen Pool verwenden.",
-        "perCoin": "Jeder Bitcoin-Layer hat seinen eigenen Pool: On-Chain-BTC und L-BTC teilen nie einen. Anschaffungskosten wandern zwischen den Layern nur so, wie unter Prüfoptionen eingestellt."
+        "perCoin": "Jeder Bitcoin-Layer hat seinen eigenen Pool: On-chain-BTC und L-BTC teilen sich nie einen Pool. Anschaffungskosten werden zwischen den Layern nur so übernommen, wie unter Prüfoptionen eingestellt."
       },
       "holding": {
         "note": "Coins, die länger gehalten werden, gelten als langfristig.",
         "invalid": "Gib eine ganze Zahl an Tagen ein, 0 oder mehr.",
         "oneYear": "{{country}}: Coins, die länger als ein Jahr gehalten werden, gelten als langfristig.",
-        "never": "Bücher für {{country}} verwenden keine langfristige Haltedauer.",
+        "never": "Bücher für {{country}} verwenden keine langfristige Behaltedauer.",
         "days_one": "{{count}} Tag",
         "days_other": "{{count}} Tage"
       },
@@ -204,10 +204,10 @@
         "label": "Name",
         "tax_country": "Region",
         "fiat_currency": "Währung",
-        "tax_long_term_days": "Langfristige Haltedauer",
+        "tax_long_term_days": "Langfristige Behaltedauer",
         "gains_algorithm": "Bewertungsmethode",
         "cost_basis_pool_scope": "Pool der Anschaffungskosten",
-        "require_coarse_review": "Tageskurs-Preise prüfen",
+        "require_coarse_review": "Tageskurse prüfen",
         "bitcoin_rail_carrying_value": "Anschaffungskosten zwischen Bitcoin-Layern übernehmen",
         "tax_year_start": "Steuerjahr beginnt am",
         "timezone": "Zeitzone",
@@ -217,13 +217,13 @@
         "title": "Änderungen prüfen",
         "description": "{{name}}: Erst mit „Übernehmen“ wird gespeichert.",
         "changesHeading": "Was sich ändert",
-        "changeA11y": "{{field}}: {{from}} zu {{to}}",
+        "changeA11y": "{{field}}: von {{from}} auf {{to}}",
         "consequencesHeading": "Was danach passiert",
         "nothingElse": "Sonst ändert sich nichts.",
         "reprocess_one": "Die Journale werden für {{count}} Transaktion neu verarbeitet, bevor die Berichte wieder aktuell sind.",
         "reprocess_other": "Die Journale werden für {{count}} Transaktionen neu verarbeitet, bevor die Berichte wieder aktuell sind.",
         "firstRun": "Die Journale verwenden die neuen Einstellungen, sobald sie zum ersten Mal verarbeitet werden.",
-        "regrouped": "Gewinne und Einkünfte werden in Steuerjahre ab {{start}} neu gruppiert.",
+        "regrouped": "Gewinne und Einkünfte werden den Steuerjahren ab {{start}} neu zugeordnet.",
         "held_one": "{{count}} Transaktion ist in {{from}} bewertet und wartet auf Prüfung, bis sie einen Preis in {{to}} hat.",
         "held_other": "{{count}} Transaktionen sind in {{from}} bewertet und warten auf Prüfung, bis sie einen Preis in {{to}} haben.",
         "filed_one": "{{count}} eingereichter Bericht stimmt danach eventuell nicht mehr. Er bleibt so, wie er eingereicht wurde.",
@@ -242,11 +242,11 @@
       "order": {
         "at": {
           "label": "Altbestand zuerst verwenden",
-          "description": "Hält eine Wallet beides, nimmt ein Verkauf zuerst ihren steuerfreien Altbestand (vor dem 1. März 2021 gekauft) und dann den Neubestand. Aus: Neubestand zuerst, der Altbestand bleibt für später steuerfrei."
+          "description": "Hält eine Wallet beides, verwendet ein Verkauf zuerst den steuerfreien Altbestand (vor dem 1. März 2021 angeschafft) und dann den Neubestand. Aus: Neubestand zuerst, der Altbestand bleibt für später steuerfrei."
         },
         "generic": {
           "label": "Steuerfreien Bestand zuerst verwenden",
-          "description": "Hält eine Wallet beides, nimmt ein Verkauf zuerst ihren steuerfreien Bestand und dann den steuerpflichtigen."
+          "description": "Hält eine Wallet beides, verwendet ein Verkauf zuerst den steuerfreien Bestand und dann den steuerpflichtigen."
         },
         "values": {
           "taxable_first": "Steuerpflichtiger Bestand zuerst",
@@ -264,7 +264,7 @@
     "stepFallback": "Schritt {{number}}",
     "summary": {
       "offline": "Offline",
-      "publicBackends": "Eingebaute Server",
+      "publicBackends": "Integrierte Server",
       "aiOff": "Aus",
       "aiLocal": "Lokal · {{name}}",
       "aiRemote": "Remote · {{name}}",
@@ -276,7 +276,7 @@
   "steps": {
     "essentials": "Deine Bücher",
     "sync": "Sync",
-    "ai": "KI",
+    "ai": "AI",
     "security": "Sicherheit",
     "review": "Prüfen"
   },
@@ -291,7 +291,7 @@
       "title": "Bestehende Bücher öffnen",
       "desktopOnly": "nur Desktop-App",
       "tooltipAvailable": "Bestehende lokale Kassiber-Bücher öffnen",
-      "tooltipUnavailable": "Bestehende Bücher öffnen ist in der Desktop-App verfügbar"
+      "tooltipUnavailable": "Das Öffnen bestehender Bücher ist nur in der Desktop-App verfügbar."
     },
     "regtest": {
       "titleOpening": "Regtest-Demo wird geöffnet…",
@@ -320,7 +320,7 @@
     "title": "Bestehende Bücher öffnen",
     "selectedBooks": "Ausgewählte lokale Bücher",
     "encrypted": "Verschlüsselt",
-    "plaintext": "Nicht verschlüsselt",
+    "plaintext": "Unverschlüsselt",
     "bookCount_one": "{{count}} Buch",
     "bookCount_other": "{{count}} Bücher",
     "passphraseLabel": "Passphrase",
@@ -329,7 +329,7 @@
     "rightBody": "Kassiber verwendet jetzt den gewählten Datenordner. Sobald ein Buch geöffnet ist, arbeitet die ganze App damit.",
     "loading": "Lokale Bücher werden geladen…",
     "empty": "In diesem Datenordner gibt es keine Bücher.",
-    "accountsWallets": "{{accounts}} Accounts · {{wallets}} Wallets",
+    "accountsWallets": "{{accounts}} Konten · {{wallets}} Wallets",
     "opening": "Wird geöffnet",
     "active": "Aktiv",
     "errorUnlock": "Diese Bücher konnten nicht entsperrt werden.",
@@ -338,7 +338,7 @@
   },
   "connections": {
     "default": {
-      "title": "Eingebaute Bitcoin-Server",
+      "title": "Integrierte Bitcoin-Server",
       "description": "Explorer API und Electrum / Fulcrum, betrieben von Bitcoin Austria.",
       "tradeoff": "Der Betreiber sieht, welche Adressen du abfragst.",
       "liquidLabel": "Auch Liquid-Server hinzufügen",
@@ -346,12 +346,12 @@
     },
     "custom": {
       "title": "Eigener Server",
-      "description": "Dein eigener Esplora-, Electrum / Fulcrum-, Bitcoin Core- oder Liquid-Server, über Clearnet oder Tor.",
+      "description": "Dein eigener Esplora-, Electrum-/Fulcrum-, Bitcoin-Core- oder Liquid-Server, über Clearnet oder Tor.",
       "tradeoff": "Nur dieser Server sieht deine Adressen."
     },
     "skip": {
       "title": "Offline",
-      "description": "Kein Sync, keine KI, keine Update-Prüfung. Importe und Berichte funktionieren weiter."
+      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin."
     },
     "protocolLabel": "Sync-Protokoll",
     "displayName": "Anzeigename",
@@ -390,7 +390,7 @@
       "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "offlineNote": "AI ist offline aus."
+    "offlineNote": "Im Offline-Modus ist AI deaktiviert."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -398,14 +398,14 @@
     "booksNamePlaceholder": "Meine Bücher",
     "booksNameDescription": "Wird in der Kopfzeile angezeigt.",
     "taxHeading": "Steuer-Standardwerte",
-    "taxJurisdiction": "Steuerjurisdiktion",
+    "taxJurisdiction": "Steuerregion",
     "jurisdictionAustria": "Österreich",
     "jurisdictionGeneric": "Andere / generisch",
     "fiatCurrency": "Fiat-Währung",
     "fiatSample": "Beispiel: {{sample}}",
     "accountingMethod": "Bewertungsmethode",
     "lotSelection": "Tranchen-Auswahl",
-    "longTermDays": "Tage für langfristige Behaltedauer",
+    "longTermDays": "Langfristige Behaltedauer (Tage)",
     "longTermDaysPlaceholder": "365"
   },
   "security": {
@@ -417,7 +417,7 @@
     },
     "plaintext": {
       "title": "Unverschlüsselt",
-      "description": "Jeder mit Zugriff auf die Festplatte kann sie lesen. Nur zum Testen."
+      "description": "Alle mit Zugriff auf die Festplatte können sie lesen. Nur zum Testen."
     },
     "passphrase": "Passphrase",
     "passphrasePlaceholder": "Mindestens 12 Zeichen",
@@ -451,7 +451,7 @@
     "updateChecksDescription": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit."
   },
   "aiStep": {
-    "title": "Assistent einrichten"
+    "title": "Assistenten einrichten"
   },
   "review": {
     "title": "Setup prüfen",
@@ -463,10 +463,10 @@
       "books": "Bücher",
       "tax": "Steuer",
       "sync": "Sync",
-      "ai": "KI",
+      "ai": "AI",
       "updates": "Updates",
       "storage": "Speicherung",
-      "secrets": "Geheimnisse",
+      "secrets": "Zugangsdaten",
       "others": "Alles andere"
     },
     "books": {
@@ -479,11 +479,11 @@
     },
     "sync": {
       "valueManual": "Offline — keine Sync-Backends",
-      "valueDefault": "Eingebaute Bitcoin-Server",
+      "valueDefault": "Integrierte Bitcoin-Server",
       "valueCustom": "{{name}} ({{detail}})",
       "customFallbackName": "Eigenes Backend",
       "noteDefaultLoading": "Backend-Adressen werden von Kassiber geladen.",
-      "noteCustomProxy": "Über seinen Proxy geleitet."
+      "noteCustomProxy": "Über eigenen Proxy geleitet."
     },
     "ai": {
       "valueDisabled": "Deaktiviert",
@@ -502,12 +502,12 @@
       "noteEncrypted": "Passphrase erforderlich. Touch ID {{touchId}}. Eine verlorene Passphrase lässt sich nicht wiederherstellen.",
       "touchIdEnabled": "aktiviert",
       "touchIdNotEnabled": "nicht aktiviert",
-      "notePlaintext": "Für jeden mit Zugriff auf die Festplatte lesbar."
+      "notePlaintext": "Für alle mit Zugriff auf die Festplatte lesbar."
     },
     "secrets": {
       "valueEncrypted": "Verschlüsselte Speicherung von Zugangsdaten",
       "valueNone": "Während des Setups keine Zugangsdaten erfasst",
-      "noteEncrypted": "Zugangsdaten aus backends.env wandern in die verschlüsselte Datenbank."
+      "noteEncrypted": "Zugangsdaten aus backends.env werden in die verschlüsselte Datenbank übernommen."
     },
     "group": {
       "local": {

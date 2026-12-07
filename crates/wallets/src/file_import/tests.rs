@@ -7769,6 +7769,55 @@ fn btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot() 
     assert_eq!(stored(&forged).get("_kassiber_provenance"), None);
 }
 
+/// A `BTC-ARK` payment ledger switched to the Bark wallet keeps its rows as
+/// the Bark records they booked, with the provenance a synced Bark on-chain
+/// row carries; without it custody could never link the kept send.
+#[test]
+fn bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows() {
+    let conn = fixture();
+    let txid = "c".repeat(64);
+    let ledger_raw = json!({"source": "btcpay_payment_ledger", "store_id": "shop"}).to_string();
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,kind,description,raw_json,excluded,created_at) \
+         VALUES('tx-ledger','ws','p','wallet','btcpay-bark:shop:send-2','fp-ledger','2026-11-11T10:00:00Z','2026-11-11T10:00:00Z','outbound','BTC',30000000,0,0,'withdrawal','Payout',?1,0,'2026-11-11T10:00:00Z')",
+        [&ledger_raw],
+    )
+    .unwrap();
+    let api_row = kassiber_pytext::loads(
+        &json!({
+            "id": "send-2",
+            "kind": "send-onchain",
+            "amount": "-0.00032802",
+            "fee": "0.00002802",
+            "timestamp": 1794391200,
+            "status": "Confirmed",
+            "transactionHash": txid,
+            "labels": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut records = crate::btcpay::bark::records(&api_row, "shop").unwrap();
+    records[0].set_identity("btcpay-bark:shop:send-2");
+    let kept = crate::btcpay::bark::migrate_payment_ledger(&conn, "p", "wallet", "Bark", &records)
+        .unwrap();
+    assert_eq!(kept, 1);
+    let raw: String = conn
+        .query_row(
+            "SELECT raw_json FROM transactions WHERE id='tx-ledger'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let parsed: Json = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        parsed["_kassiber_provenance"],
+        json!({"import_source": "btcpay-bark"})
+    );
+    assert_eq!(parsed["kind"], json!("send-onchain"));
+    assert_eq!(parsed["transaction_hash"], json!(txid));
+}
+
 #[rustfmt::skip]
 mod bitcoinde_csv;
 mod transfer_markers;

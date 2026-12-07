@@ -81,7 +81,9 @@ fn compose_impl(
         } else {
             exchange::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
-        let (auto, bark_proofs) = if auto.is_empty() {
+        // A split Bark send forms no row-matched pair, so a book with Bark
+        // sync rows is searched even without same-txid candidates.
+        let (auto, bark_proofs) = if auto.is_empty() && !bark::applies(snapshot) {
             (auto, exchange::Proofs::new())
         } else {
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
@@ -104,7 +106,10 @@ fn compose_impl(
         // Rows another rule pairs, holds or covers; the exchange and
         // payment-hash rules below take none of them. `outright` names the
         // rows other rules own outright: Samourai, channel and loan rows.
-        let platforms = amount_time::applies(snapshot);
+        // Bark rows the sync wrote take part in the recorded counterparts
+        // below even in a book without platform rows (a file-imported own
+        // wallet on the other side).
+        let platforms = amount_time::applies(snapshot) || bark::applies(snapshot);
         let mut outright: Ids = Ids::new();
         let mut taken: Ids = Ids::new();
         if platforms || has_hashes {

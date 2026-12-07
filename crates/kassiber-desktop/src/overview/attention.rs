@@ -19,7 +19,7 @@ use rune::{Color, El, col, row, text};
 use super::grid::frame::{self, Slot};
 use super::grid::model::WidgetId;
 use crate::app::App;
-use crate::i18n::{Lang, lang, t, tc};
+use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::model::Snapshot;
 use crate::theme::Tk;
@@ -187,28 +187,16 @@ pub fn title() -> String {
 }
 
 pub fn description() -> String {
-    l(
-        "Only what waits on you: review, failed sources, journals, blocked reports.",
-        "Nur was auf dich wartet: Prüfung, fehlgeschlagene Quellen, Journale, blockierte Berichte.",
-    )
-}
-
-fn l(en: &str, de: &str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        Lang::En => en.to_owned(),
-    }
+    t("overview:widgets.attention.description")
 }
 
 fn calm() -> String {
-    l("Nothing needs attention.", "Nichts braucht Aufmerksamkeit.")
+    t("overview:widgets.attention.calm")
 }
 
 fn more(n: usize) -> String {
-    match lang() {
-        Lang::De => format!("+{n} weitere"),
-        Lang::En => format!("+{n} more"),
-    }
+    let count = n.to_string();
+    crate::i18n::tr("overview:widgets.attention.more", &[("count", &count)])
 }
 
 fn tone(tk: &Tk, level: Level) -> Color {

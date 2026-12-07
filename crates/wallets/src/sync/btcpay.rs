@@ -435,9 +435,10 @@ pub(crate) fn sync_wallet(
 const BARK_ROW_PROVENANCE: &str = "bark_row_provenance";
 
 /// The checkpoint a Bark wallet read starts from, and whether it reads the
-/// whole history: once, when Lightning rows of the wallet outside every file
-/// import batch lack the sync's stamp, since known pages stop the read and
-/// would never stamp them.
+/// whole history: once, when Lightning rows (`file_import::BARK_SYNC`) or
+/// on-chain principal rows naming their transaction (`_kassiber_provenance`)
+/// of the wallet outside every file import batch lack the sync's stamp,
+/// since known pages stop the read and would never stamp them.
 fn bark_history_checkpoint(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -450,11 +451,15 @@ fn bark_history_checkpoint(
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM transactions t
                WHERE t.profile_id = ?1 AND t.wallet_id = ?2
-                 AND t.payment_hash IS NOT NULL AND t.payment_hash != ''
                  AND (CASE WHEN json_valid(t.raw_json) AND json_type(t.raw_json) = 'object'
                    THEN json_extract(t.raw_json, '$.source') = ?3
-                     AND json_extract(t.raw_json, '$.kind') IN ('lightning-send', 'lightning-receive')
-                     AND json_type(t.raw_json, '$.' || ?4) IS NULL
+                     AND ((t.payment_hash IS NOT NULL AND t.payment_hash != ''
+                         AND json_extract(t.raw_json, '$.kind') IN ('lightning-send', 'lightning-receive')
+                         AND json_type(t.raw_json, '$.' || ?4) IS NULL)
+                       OR (json_extract(t.raw_json, '$.part') = 'principal'
+                         AND json_extract(t.raw_json, '$.kind') IN ('send-onchain', 'offboard', 'onchain-send', 'onchain-receive')
+                         AND length(trim(coalesce(json_extract(t.raw_json, '$.transaction_hash'), ''))) = 64
+                         AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL))
                    ELSE 0 END)
                  AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b
                    WHERE b.transaction_id = t.id))",
@@ -1173,12 +1178,12 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
 mod tests {
     use super::*;
 
-    /// Bark Lightning rows the sync stored before it stamped them make the
-    /// next read take the whole history once; stamped, file-imported or
+    /// Bark Lightning or on-chain rows the sync stored before it stamped
+    /// them make the next read take the whole history once; stamped, file-imported or
     /// other Bark rows, or a checkpoint saying the history was read since,
     /// do not.
     #[test]
-    fn unstamped_bark_lightning_rows_make_one_full_read() {
+    fn unstamped_bark_rows_make_one_full_read() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE transactions(id TEXT, profile_id TEXT, wallet_id TEXT, payment_hash TEXT, raw_json TEXT);
@@ -1224,6 +1229,32 @@ mod tests {
             [],
         )
         .unwrap();
+        insert(
+            "onchain-stamped",
+            "",
+            &format!(
+                r#"{{"source": "btcpay_bark_wallet", "part": "principal", "kind": "onchain-receive", "transaction_hash": "{}", "_kassiber_provenance": {{"import_source": "btcpay-bark"}}}}"#,
+                "d".repeat(64)
+            ),
+        );
+        insert(
+            "onchain-pending",
+            "",
+            r#"{"source": "btcpay_bark_wallet", "part": "principal", "kind": "offboard", "transaction_hash": null}"#,
+        );
+        assert_eq!(read(&paged), (paged.clone(), false));
+        // An on-chain row an earlier sync stored without its stamp re-reads.
+        insert(
+            "onchain-old",
+            "",
+            &format!(
+                r#"{{"source": "btcpay_bark_wallet", "part": "principal", "kind": "onchain-receive", "transaction_hash": "{}"}}"#,
+                "d".repeat(64)
+            ),
+        );
+        assert!(read(&paged).1);
+        conn.execute("DELETE FROM transactions WHERE id = 'onchain-old'", [])
+            .unwrap();
         assert_eq!(read(&paged), (paged.clone(), false));
         insert(
             "old",

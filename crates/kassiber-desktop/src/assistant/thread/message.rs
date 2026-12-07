@@ -527,7 +527,7 @@ fn short_time(ts: &str) -> String {
     let hm = ts.get(11..16).unwrap_or("00:00");
     let h: u32 = hm.get(0..2).and_then(|s| s.parse().ok()).unwrap_or(0);
     let mm = hm.get(3..5).unwrap_or("00");
-    if crate::i18n::lang() == crate::i18n::Lang::De {
+    if crate::i18n::lang().is_german() {
         format!("{}, {h:02}:{mm}", d.month_day_ui())
     } else {
         let (h12, ap) = match h {

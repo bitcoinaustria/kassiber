@@ -48,7 +48,7 @@
     },
     "extras": {
       "title": "Extras",
-      "exitCalculator": "Exit-Calculator",
+      "exitCalculator": "Wegzugsrechner",
       "privacyMirror": "Privacy Mirror",
       "keyExposure": "Key Exposure",
       "egress": "Network Monitor",
@@ -64,7 +64,7 @@
     "version": {
       "devTitle": "Kassiber lokaler Dev-Build ({{commit}})",
       "releaseTitle": "Kassiber v{{version}} ({{commit}})",
-      "checkTitle": "{{build}} — klicken, um GitHub auf Updates zu prüfen",
+      "checkTitle": "{{build}} – klicken, um GitHub auf Updates zu prüfen",
       "devLabel": "Kassiber Dev",
       "releaseLabel": "Kassiber v{{version}}",
       "updateTitle": "Kassiber v{{current}} → v{{latest}} ist auf GitHub verfügbar",
@@ -78,7 +78,7 @@
       "notNow": "Nicht jetzt",
       "ok": "OK",
       "error": {
-        "disabled": "Update-Prüfungen über GitHub sind deaktiviert. Aktiviere sie unter Einstellungen > Privatsphäre.",
+        "disabled": "Update-Prüfungen über GitHub sind deaktiviert. Aktiviere sie unter Einstellungen → Privatsphäre.",
         "unreachable": "GitHub war nicht erreichbar, um nach Updates zu suchen.",
         "failed": "Die Suche nach Updates ist fehlgeschlagen: {{reason}}.",
         "invalidResponse": "Die Kassiber-CLI hat eine ungültige Update-Antwort geliefert.",
@@ -94,7 +94,7 @@
       }
     },
     "freshness": {
-      "label": "Status der Bücher",
+      "label": "Buchstatus",
       "syncing": "Sync läuft",
       "processing": "Journale werden verarbeitet",
       "loading": "Änderungen werden geladen",
@@ -153,7 +153,7 @@
       "placeholder": "Hosts, Subsysteme suchen…"
     },
     "logs": {
-      "label": "Protokoll durchsuchen",
+      "label": "Logs durchsuchen",
       "placeholder": "Logs und Fehler durchsuchen…"
     },
     "settings": {
@@ -166,7 +166,7 @@
     },
     "privacyMirror": {
       "label": "Privacy Mirror durchsuchen",
-      "placeholder": "Linkage, Gegner, Evidenz suchen…"
+      "placeholder": "Verknüpfungen, Beobachter, Nachweise suchen…"
     },
     "keyExposure": {
       "label": "Kassiber durchsuchen",
@@ -174,7 +174,7 @@
     },
     "exitTax": {
       "label": "Wegzugsbesteuerung durchsuchen",
-      "placeholder": "Wegzugsdatum, Zielort suchen…"
+      "placeholder": "Wegzugsdatum, Zielstaat suchen…"
     },
     "sourceOfFunds": {
       "title": "Mittelherkunft",
@@ -195,11 +195,11 @@
     },
     "transactions": {
       "label": "Transaktionen durchsuchen",
-      "placeholder": "Gegenpartei, Tag, Account suchen…"
+      "placeholder": "Gegenpartei, Tag, Konto suchen…"
     },
     "assistant": {
-      "label": "Assistent durchsuchen",
-      "placeholder": "Konversation durchsuchen…"
+      "label": "Assistenten durchsuchen",
+      "placeholder": "Unterhaltung durchsuchen…"
     },
     "overview": {
       "label": "Übersicht durchsuchen",
@@ -210,7 +210,7 @@
       "placeholder": "Transaktion, Outpoint, Adresse suchen…"
     },
     "review": {
-      "label": "Prüfen durchsuchen",
+      "label": "Prüfung durchsuchen",
       "placeholder": "Ursache, Wallet, Übertragung suchen…"
     }
   },
@@ -259,9 +259,9 @@
     "phrase": {
       "failed": "fehlgeschlagen",
       "cancelled": "abgebrochen",
-      "coolingDown": "wartet wegen Ratenlimit",
+      "coolingDown": "pausiert wegen Rate-Limit",
       "blocksReports": "blockiert Berichte",
-      "autoPairSkipped": "automatisches Pairing übersprungen"
+      "autoPairSkipped": "automatisches Verknüpfen übersprungen"
     },
     "condition": {
       "journalsStale": {
@@ -314,7 +314,7 @@
       },
       "btcpayProvenance": {
         "title": "Einige BTCPay-Rechnungen fehlen",
-        "body": "Zahlungen dieser Stores fehlen die Rechnungsdetails, bis ein Sync sie lädt."
+        "body": "Bei Zahlungen dieser Stores fehlen die Rechnungsdetails, bis ein Sync sie lädt."
       },
       "touchIdOff": {
         "title": "Touch-ID-Entsperrung ist aus",
@@ -323,7 +323,7 @@
       },
       "unlockCredentialRemains": {
         "title": "Eine gespeicherte Entsperrmethode ist noch vorhanden",
-        "body": "Der System-Schlüsselbund hat das Entfernen nicht bestätigt; sie kann diese Bücher eventuell noch entsperren."
+        "body": "Der System-Schlüsselbund hat das Entfernen nicht bestätigt; er kann diese Bücher eventuell noch entsperren."
       },
       "backupRestoreFailed": {
         "title": "Backup-Wiederherstellung nicht abgeschlossen",
@@ -340,8 +340,8 @@
         "body_other": "{{count}} Transaktionen wurden synchronisiert, bevor Kassiber erfasst hat, welche Inputs deine sind; ihre Mittelherkunft lässt sich daher nicht verfolgen. Scanne ihre Wallets neu."
       },
       "pricingRebuildFailed": {
-        "title": "Neuaufbau der Preise fehlgeschlagen",
-        "body": "Transaktionen behalten ihre bisherigen Preise, bis ein Neuaufbau gelingt."
+        "title": "Neuberechnung der Kurse fehlgeschlagen",
+        "body": "Transaktionen behalten ihre bisherigen Kurse, bis die Neuberechnung gelingt."
       },
       "workspaceRefreshFailed": {
         "title": "Aktualisierung aller Bücher fehlgeschlagen",
@@ -354,12 +354,12 @@
       },
       "watchChanged": {
         "title": "Lokale Belege geändert",
-        "body": "Eine Beobachtungsbedingung ist eingetreten. Die Änderung wartet unter Beobachtungen in der Kettenanalyse.",
+        "body": "Eine Beobachtungsbedingung ist eingetreten. Die Änderung wartet unter Beobachtungen in der Chain-Analyse.",
         "action": "Beobachtungen öffnen"
       },
       "sourcesBehind": {
-        "title_one": "{{count}} Quelle braucht Handlung für {{period}}",
-        "title_other": "{{count}} Quellen brauchen Handlung für {{period}}",
+        "title_one": "{{count}} Quelle erfordert deine Aktion für {{period}}",
+        "title_other": "{{count}} Quellen erfordern deine Aktion für {{period}}",
         "body": "Importiere einen neueren Export, starte einen Sync, prüfe einen fehlgeschlagenen Sync oder gib an, dass nach einem Datum nichts passiert ist.",
         "action": "Quellen anzeigen"
       }
@@ -386,8 +386,8 @@
         "entries_other": "{{count}} Einträge",
         "quarantined_one": "{{count}} in Quarantäne",
         "quarantined_other": "{{count}} in Quarantäne",
-        "autoPaired_one": "{{count}} Transfer-Paar angewendet",
-        "autoPaired_other": "{{count}} Transfer-Paare angewendet",
+        "autoPaired_one": "{{count}} Übertragungs-Verknüpfung angewendet",
+        "autoPaired_other": "{{count}} Übertragungs-Verknüpfungen angewendet",
         "warnings_one": "{{count}} Warnung",
         "warnings_other": "{{count}} Warnungen",
         "action": "Journale öffnen"
@@ -409,8 +409,8 @@
         "action": "Berichte öffnen"
       },
       "pricingRebuilt": {
-        "title": "Preise neu aufgebaut",
-        "journalsBody": "Die Journale wurden nicht mit den neuen Preisen verarbeitet; unter „Braucht Aufmerksamkeit“ steht, warum."
+        "title": "Kurse neu berechnet",
+        "journalsBody": "Die Journale wurden nicht mit den neuen Kursen verarbeitet; unter „Braucht Aufmerksamkeit“ steht, warum."
       },
       "workspaceRefreshed": {
         "title": "Alle Bücher aktualisiert",
@@ -442,12 +442,12 @@
       "connectionSync": "Wallet-Sync läuft",
       "connectionRescan": "Wallet-Rescan läuft",
       "reportExport": "Bericht wird exportiert",
-      "pricingRebuild": "Preise werden neu aufgebaut",
+      "pricingRebuild": "Kurse werden neu berechnet",
       "workspaceRefresh": "Alle Bücher werden aktualisiert"
     },
     "action": {
       "openTransaction": "Transaktion öffnen",
-      "openSecurity": "Sicherheit öffnen",
+      "openSecurity": "Sicherheitseinstellungen öffnen",
       "openMarketData": "Marktdaten öffnen",
       "openAllBooks": "Alle Bücher öffnen",
       "openTransactions": "Transaktionen öffnen",
@@ -458,16 +458,23 @@
       "showInFolder": "Im Ordner zeigen",
       "showInFinderLabel": "{{name}} im Finder zeigen",
       "showInExplorerLabel": "{{name}} im Explorer zeigen",
-      "showInFolderLabel": "{{name}} im Ordner zeigen"
+      "showInFolderLabel": "{{name}} im Ordner zeigen",
+      "savedFileNotFound": "Die gespeicherte Datei wurde nicht gefunden:",
+      "savedFileChanged": "Die gespeicherte Datei hat sich seit dem Export geändert.",
+      "fileTypeNotOpened": "Dieser Dateityp wird nicht aus Kassiber geöffnet.",
+      "noCommandOpened": "Kein Befehl konnte sie öffnen.",
+      "commandExitedStatus": "{{program}} endete mit Status {{code}}.",
+      "commandExitedSignal": "{{program}} endete mit einem Signal.",
+      "commandStartFailed": "{{program}} konnte nicht starten: {{error}}"
     },
     "feedback": {
       "reportSaveFailed": "Berichtsexport konnte nicht gespeichert werden",
       "reportExportBlocked": "Berichtsexport durch Quarantäne blockiert",
       "reportExportFailed": "Berichtsexport fehlgeschlagen",
       "reportOpenFailed": "Bericht konnte nicht geöffnet werden",
-      "btcPriceRefreshed": "BTC-Preis aktualisiert",
-      "btcPriceUnchanged": "Kein neuerer BTC-Preis; der gespeicherte bleibt",
-      "btcPriceFailed": "BTC-Preis konnte nicht aktualisiert werden",
+      "btcPriceRefreshed": "BTC-Kurs aktualisiert",
+      "btcPriceUnchanged": "Kein neuerer BTC-Kurs; der gespeicherte bleibt",
+      "btcPriceFailed": "BTC-Kurs konnte nicht aktualisiert werden",
       "fileOpenFailed": "Die Datei konnte nicht geöffnet werden",
       "fileRevealFailed": "Die Datei konnte nicht angezeigt werden"
     },
@@ -481,14 +488,14 @@
       "rateLimited": "Server begrenzt Anfragen; neuer Versuch später",
       "unavailable": "Server vorübergehend nicht verfügbar; neuer Versuch später",
       "certificate": "Sichere Verbindung fehlgeschlagen (Zertifikat)",
-      "certificateChanged": "Server-Zertifikat hat sich geändert; nicht vertraut",
+      "certificateChanged": "Server-Zertifikat hat sich geändert; nicht vertrauenswürdig",
       "credentials": "Server hat die Zugangsdaten abgelehnt",
       "noBackend": "Kein Server konfiguriert",
       "connection": "Verbindung zum Server fehlgeschlagen",
       "cancelled": "Abgebrochen"
     },
-    "askAssistant": "Assistent fragen",
-    "assistantPrompt": "Hilf mir, dieses Problem in Kassiber zu beheben: {{title}}\n{{seen}}\nPrüfe, was du mit deinen Werkzeugen prüfen kannst, erkläre die wahrscheinliche Ursache einfach und nenne mir den nächsten Schritt.",
+    "askAssistant": "Assistenten fragen",
+    "assistantPrompt": "Hilf mir, dieses Problem in Kassiber zu beheben: {{title}}\n{{seen}}\nPrüfe, was du mit deinen Tools prüfen kannst, erkläre die wahrscheinliche Ursache einfach und nenne mir den nächsten Schritt.",
     "assistantOtherError_one": "{{count}} weiterer Fehler (Text wird nicht geteilt)",
     "assistantOtherError_other": "{{count}} weitere Fehler (Text wird nicht geteilt)",
     "moreDetails_one": "+{{count}} weitere",
@@ -539,7 +546,7 @@
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
     "touchIdNotSetUp": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
     "useTouchIdNextTime": "Beim nächsten Mal Touch ID verwenden",
-    "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Das gespeicherte Entsperren der CLI ist davon getrennt.",
+    "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Die gespeicherte Entsperrmethode der CLI ist davon getrennt.",
     "waitingForTouchId": "Warten auf Touch ID…",
     "unlockWithTouchId": "Mit Touch ID entsperren",
     "unlocking": "Wird entsperrt…",
@@ -612,11 +619,11 @@
     "coreReachable": "Bitcoin Core erreichbar.",
     "coreWalletRpcUnavailable": "Bitcoin-Core-Wallet-RPC ist nicht verfügbar.",
     "coreInitialBlockDownload": "Bitcoin Core ist noch im Initial Block Download.",
-    "corePruned": "Bitcoin Core ist erreichbar, aber gepruned.",
+    "corePruned": "Bitcoin Core ist erreichbar, aber geprunt.",
     "offlineMode": {
       "label": "Online",
       "on": "Der Offline-Modus ist an. Kassiber verbindet sich mit nichts außerhalb dieses Geräts, bis du ihn ausschaltest.",
-      "environment": "Eine Umgebungsvariable (KASSIBER_NO_EGRESS) blockiert Wallet- und Backend-Verbindungen. Schalte den Offline-Modus ein, um auch KI-Anbieter und Update-Prüfungen zu blockieren.",
+      "environment": "Eine Umgebungsvariable (KASSIBER_NO_EGRESS) blockiert Wallet- und Backend-Verbindungen. Schalte den Offline-Modus ein, um auch AI-Provider und Update-Prüfungen zu blockieren.",
       "failed": "Der Offline-Modus konnte nicht geändert werden. Versuche es erneut."
     }
   },
@@ -654,8 +661,8 @@
     "btcEur": "BTC/EUR",
     "rateTitle": "Aktualisiert {{since}} · Quelle: Coinbase Exchange",
     "justNow": "gerade eben",
-    "secondsAgo": "vor {{seconds}}s",
-    "minutesAgo": "vor {{minutes}}m",
+    "secondsAgo": "vor {{seconds}} s",
+    "minutesAgo": "vor {{minutes}} min",
     "refreshRate": "Kurs aktualisieren",
     "refreshRateLabel": "BTC/EUR-Kurs aktualisieren",
     "mainnet": "MAINNET",
@@ -710,7 +717,7 @@
       "rows": "Zeilen durchsucht"
     },
     "gap": {
-      "unused": "Ungenutzte Lücke {{unused}} / {{gap}}",
+      "unused": "Ungenutzte Adressen {{unused}} / {{gap}}",
       "stopsAfter": "Stoppt nach {{gap}} ungenutzten Adressen in Folge"
     },
     "summary": {
@@ -718,7 +725,7 @@
       "queued_other": "{{count}} Quellen in der Warteschlange.",
       "completed": "{{count}} abgeschlossen",
       "coolingDown": "{{count}} pausiert wegen Rate Limit",
-      "needsAttention": "{{count}} braucht Aufmerksamkeit",
+      "needsAttention": "{{count}} mit Handlungsbedarf",
       "pairingSkipped": "automatisches Verknüpfen übersprungen",
       "pairsApplied_one": "{{count}} Verknüpfung angewendet",
       "pairsApplied_other": "{{count}} Verknüpfungen angewendet",
@@ -749,7 +756,7 @@
     "observed": {
       "fullRescan": "vollständiger Rescan",
       "compatibility": "Kompatibilitäts-Observer ({{reason}})",
-      "capabilityFallback": "Fallback mangels Fähigkeit",
+      "capabilityFallback": "Funktions-Fallback",
       "imported": "{{count}} importiert",
       "updated": "{{count}} aktualisiert",
       "unchanged": "{{count}} unverändert",
@@ -773,7 +780,7 @@
     "synced": "Aktuell",
     "syncing": "Wird aktualisiert",
     "idle": "Inaktiv",
-    "error": "Benötigt Aufmerksamkeit"
+    "error": "Braucht Aufmerksamkeit"
   },
   "connectionStatus": {
     "synced": "Synced",
@@ -832,16 +839,62 @@
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
     "opened": "Du bist im Demo-Buch: Beispieldaten, getrennt von deinen eigenen Büchern. Zum Verlassen auf den Buchnamen klicken.",
     "tryEntry": "Demo-Buch ausprobieren",
-    "mcpHint": "Deine MCP-Einrichtung bleibt für die Demo gleich. Erlaube den Zugriff unten, solange du in der Demo bist; sie nutzt die eigenen Einstellungen der Demo und endet automatisch, wenn du die Demo verlässt oder Kassiber schließt."
+    "mcpHint": "Dein MCP-Setup bleibt für die Demo gleich. Erlaube den Zugriff unten, solange du in der Demo bist; sie nutzt die eigenen Einstellungen der Demo und endet automatisch, wenn du die Demo verlässt oder Kassiber schließt."
   },
   "maintProgress": {
     "sourceOf": "Quelle {{index}} von {{total}}",
-    "rateLimited": "Rate-Limit — {{retry}}{{wait}}",
+    "rateLimited": "Rate-Limit – {{retry}}{{wait}}",
     "retry": "Versuch {{attempt}}/{{max}}",
     "retrying": "neuer Versuch",
     "waitIn": " in {{seconds}} s",
     "retained": "{{count}} Ziele bisher ausgewählt",
     "imported": "{{count}} importiert",
     "known": "{{count}} bereits im Buch"
+  },
+  "nativeMenu": {
+    "checkUpdates": "Nach Updates suchen…",
+    "settings": "Einstellungen…",
+    "closeWindow": "Fenster schließen",
+    "quit": "Kassiber beenden",
+    "walletsAndSources": "Wallets & Quellen",
+    "cyclePrivacy": "Privatsphäre-Modus wechseln",
+    "smallerUi": "Kleinere Oberfläche",
+    "largerUi": "Größere Oberfläche",
+    "defaultUiScale": "Standardgröße der Oberfläche",
+    "toggleFullscreen": "Vollbild ein/aus",
+    "addWalletConnection": "Wallet-Verbindung hinzufügen…",
+    "syncAllWallets": "Alle Wallets synchronisieren",
+    "processJournals": "Journale verarbeiten",
+    "reportsAndExport": "Berichte & Export…",
+    "walletsAndSourcesDots": "Wallets & Quellen…",
+    "localDataAndBackup": "Lokale Daten & Backup…",
+    "syncBackends": "Sync-Backends",
+    "localData": "Lokale Daten",
+    "minimize": "Minimieren",
+    "zoom": "Zoomen",
+    "bringToFront": "Hauptfenster nach vorne bringen",
+    "documentation": "Kassiber-Dokumentation",
+    "reportIssue": "Problem melden",
+    "topFile": "Ablage",
+    "topEdit": "Bearbeiten",
+    "topView": "Darstellung",
+    "topWorkflows": "Abläufe",
+    "topSettings": "Einstellungen",
+    "topWindow": "Fenster",
+    "topHelp": "Hilfe",
+    "undo": "Widerrufen",
+    "redo": "Wiederholen",
+    "cut": "Ausschneiden",
+    "copy": "Kopieren",
+    "paste": "Einsetzen",
+    "selectAll": "Alles auswählen",
+    "minimizeDock": "Im Dock ablegen",
+    "close": "Schließen",
+    "about": "Über {{name}}",
+    "services": "Dienste",
+    "hide": "{{name}} ausblenden",
+    "hideOthers": "Andere ausblenden",
+    "showAll": "Alle einblenden",
+    "quitApp": "{{name}} beenden"
   }
 }
