@@ -390,11 +390,12 @@ pub fn rail_logo(
     rail: crate::logos::RailLogo,
     title: &str,
 ) -> Node {
-    use crate::logos::{BITCOIN, LIGHTNING, LIQUID, Logo, RailLogo, fitted_at, role};
+    use crate::logos::{ARK, BITCOIN, LIGHTNING, LIQUID, Logo, RailLogo, fitted_at, role};
     let bytes = match rail {
         RailLogo::Onchain => BITCOIN,
         RailLogo::Lightning => LIGHTNING,
         RailLogo::Liquid => LIQUID,
+        RailLogo::Ark => ARK,
     };
     let (art, slot) = role::RAIL;
     fitted_at(app, 2.0, Logo::svg(bytes), tk.r(art), tk.r(slot)).help(title.to_owned())
@@ -408,6 +409,8 @@ pub fn rail_of(label: &str) -> Option<crate::logos::RailLogo> {
         Some(RailLogo::Lightning)
     } else if l.contains("liquid") || l.contains("lbtc") || l.contains("l-btc") {
         Some(RailLogo::Liquid)
+    } else if l == "ark" || l.contains("bark") {
+        Some(RailLogo::Ark)
     } else if l.contains("on-chain") || l.contains("onchain") || l.contains("bitcoin") || l == "btc"
     {
         Some(RailLogo::Onchain)
