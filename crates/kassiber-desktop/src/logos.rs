@@ -25,6 +25,8 @@ macro_rules! web_asset {
 pub static BITCOIN: &[u8] = web_asset!("bitcoin.svg");
 pub static LIQUID: &[u8] = web_asset!("liquid.svg");
 pub static LIGHTNING: &[u8] = web_asset!("lightning.svg");
+/// Kassiber's own Ark mark (a boat on a teal disc): no Ark project artwork ships here.
+pub static ARK: &[u8] = web_asset!("ark.svg");
 pub static CORE_LIGHTNING: &[u8] = web_asset!("core-lightning.svg");
 pub static LIGHTNING_LABS_SVG: &[u8] = web_asset!("lightning-labs.svg");
 pub static LIGHTNING_LABS_PNG: &[u8] = web_asset!("lightning-labs.png");
@@ -252,6 +254,8 @@ pub enum RailLogo {
     Onchain,
     Lightning,
     Liquid,
+    /// Ark (a Bark wallet's own movements).
+    Ark,
 }
 
 /// `RailIcon size="compact"`: the rail's logo on its own, no white disc or ring (the owner
@@ -263,6 +267,7 @@ pub fn rail(app: &App, cx: &Cx<App>, tk: &crate::theme::Tk, rail: RailLogo, titl
         RailLogo::Onchain => BITCOIN,
         RailLogo::Lightning => LIGHTNING,
         RailLogo::Liquid => LIQUID,
+        RailLogo::Ark => ARK,
     };
     let (art, slot) = role::RAIL;
     fitted(app, cx, Logo::svg(bytes), tk.r(art), tk.r(slot)).help(title.to_owned())
