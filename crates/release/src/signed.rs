@@ -505,4 +505,27 @@ mod tests {
         assert_eq!(code, "release_manifest_not_found");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A FIFO named as the download (or the manifest) is refused at once: no writer needed.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_by_the_user_is_refused_without_blocking() {
+        let dir = scratch("fifo-named");
+        let fifo = dir.join("kassiber-macos-arm64.dmg");
+        nix::unistd::mkfifo(
+            &fifo,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let path = fifo.to_string_lossy().into_owned();
+        std::thread::spawn(move || {
+            let _ = send.send(verify_download_auto(&path, inputs(None)).unwrap_err().code);
+        });
+        let code = recv
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("opening the FIFO must not block");
+        assert_eq!(code, "release_verification_file_error");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
