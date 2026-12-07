@@ -121,7 +121,7 @@ mod imp {
                     if output_fd <= 2 {
                         return Err("native auth output must be an inherited pipe".to_string());
                     }
-                    let Some(secret) = kc.operator_get(account)? else {
+                    let Some(secret) = kc.operator_get(account).map_err(|e| e.to_string())? else {
                         return Ok(4);
                     };
                     // The Zeroizing buffer clears itself when it goes out of scope.
@@ -133,18 +133,21 @@ mod imp {
                 "store" => {
                     let secret_fd = fd(&args, "--secret-fd")?;
                     let secret = read_secret(unsafe { File::from_raw_fd(secret_fd) })?;
-                    kc.operator_store(account, &secret)?;
+                    kc.operator_store(account, &secret)
+                        .map_err(|e| e.to_string())?;
                     Ok(0)
                 }
                 "delete" => {
-                    kc.operator_delete(account)?;
+                    kc.operator_delete(account).map_err(|e| e.to_string())?;
                     Ok(0)
                 }
-                "status" => Ok(if kc.operator_configured(account)? {
-                    0
-                } else {
-                    4
-                }),
+                "status" => Ok(
+                    if kc.operator_configured(account).map_err(|e| e.to_string())? {
+                        0
+                    } else {
+                        4
+                    },
+                ),
                 _ => Err("unsupported native auth action".to_string()),
             }
         })();

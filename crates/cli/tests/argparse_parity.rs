@@ -125,7 +125,8 @@ fn rust_only(got: String, expected: String) -> (String, String) {
 }
 
 /// Rust-only flags (`--changed-rows`, `--amount-includes-fee`, `mcp serve
-/// --desktop`, `backends create|update --parallel-wallets`): their usage and
+/// --desktop`, `backends create|update --parallel-wallets`, `reports exit-tax
+/// --assumed-btc-price`): their usage and
 /// help, and the `parallel-wallets` `--clear` choice, are dropped from the Rust
 /// text, whitespace collapsed, and the rest must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
@@ -152,6 +153,17 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
             .replace(&format!(" --parallel-wallets N {help}"), "")
             .replace(" [--parallel-wallets N]", "")
             .replace(",parallel-wallets,", ",");
+        changed = true;
+    }
+    // `reports exit-tax --assumed-btc-price` (docs/reference/tax.md#exit-tax-what-if-price).
+    if out.contains("--assumed-btc-price") && !expected.contains("--assumed-btc-price") {
+        let help = collapse(kassiber_cli::spec::ASSUMED_BTC_PRICE_HELP);
+        out = collapse(&out)
+            .replace(
+                &format!(" --assumed-btc-price ASSUMED_BTC_PRICE {help}"),
+                "",
+            )
+            .replace(" [--assumed-btc-price ASSUMED_BTC_PRICE]", "");
         changed = true;
     }
     if out.contains("--desktop") && !expected.contains("--desktop") {
@@ -300,11 +312,16 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows`, `--parallel-wallets`
-                        // and `--amount-includes-fee` default to null, and
-                        // `mcp serve --desktop` to false.
+                        // The Rust-only `--changed-rows`, `--parallel-wallets`,
+                        // `--amount-includes-fee` and `--assumed-btc-price`
+                        // default to null, and `mcp serve --desktop` to false.
                         let mut got = got;
-                        for dest in ["changed_rows", "parallel_wallets", "amount_includes_fee"] {
+                        for dest in [
+                            "changed_rows",
+                            "parallel_wallets",
+                            "amount_includes_fee",
+                            "assumed_btc_price",
+                        ] {
                             if !text(ok).contains(dest) {
                                 got = got.replace(&format!("\"{dest}\":null,"), "");
                             }

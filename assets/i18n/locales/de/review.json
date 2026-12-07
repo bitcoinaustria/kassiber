@@ -614,8 +614,7 @@
       "categorySelection": "Auswahl",
       "categoryNavigation": "Navigation",
       "categoryActions": "Aktionen"
-    },
-    "loadMore": "Mehr laden"
+    }
   },
   "reconcile": {
     "placeholder": "Füge eine Adresse oder Transaktions-ID pro Zeile ein, zum Beispiel:\nbc1qexampleaddress…\na1b2c3…  (64-stellige Transaktions-ID)",
@@ -798,7 +797,6 @@
       "openTransaction": "Öffnen",
       "nothingToReview": "Hier gibt es nichts zu prüfen.",
       "noRows": "Keine passenden Transaktionen.",
-      "showMore": "{{count}} weitere anzeigen",
       "export": "Abgleich exportieren",
       "saveTitle": "Abgleich speichern",
       "saved": "Abgleich gespeichert",
@@ -847,7 +845,6 @@
     "refreshing": "Wird aktualisiert…",
     "emptyLabel": "Keine Metadaten-Aktivität passt zu diesen Filtern",
     "loadingMore": "Wird geladen…",
-    "loadMore": "Mehr laden",
     "revert": {
       "reasonField": "{{label}} aus Aktivität zurückgesetzt",
       "reasonEvent": "Aktivitätsereignis zurückgesetzt",

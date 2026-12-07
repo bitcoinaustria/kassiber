@@ -423,7 +423,6 @@
     "targetReference": "Exact transaction reference",
     "targetReferenceHint": "Transaction ID or complete txid",
     "transactionsError": "Transactions could not be loaded.",
-    "loadMore": "Load more transactions",
     "loadedTransactions": "{{count}} transactions loaded",
     "useTarget": "Use selected target",
     "omitFlow": "Flow diagram data",

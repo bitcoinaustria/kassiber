@@ -998,6 +998,18 @@ it was asked in (see [AI](ai.md)).
 views should prefer it over persisted UI identity when deciding whether a
 local-auth action needs a passphrase or a plaintext acknowledgement.
 
+While the database is locked, any book-bound request (`status` included) is
+answered with the database's own challenge, which names the data root the
+passphrase would open:
+
+```json
+{"kind":"auth_required","schema_version":1,"data":{"scope":"unlock_database","label":"Enter the SQLCipher database passphrase to unlock Kassiber.","data_root":"/path/to/data"},"request_id":"status-1"}
+```
+
+`status.data.data_root` and this `data_root` are the daemon's word for which
+book it serves; the desktop keys its Touch ID Keychain item by it rather than
+inferring the book from its launch arguments or the project catalog.
+
 `status` with `args.storage: true` adds `storage: {database_bytes, wal_bytes}`,
 the on-disk size of the open book's database file and its write-ahead log
 (`null` when a file is absent). It stats local files only and is opt-in, so
@@ -1440,6 +1452,14 @@ request) while its store's Lightning is linked to a wallet. Attach and detach
 read and replace the link list under one write lock, and `btcpay provenance
 sync --all` fetches a store's invoices only through its invoice routes, not
 through a Lightning link alone.
+
+The Transactions list's `paymentMethod` (and its network filter) reads a
+BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark
+wallet's own movements are `Ark`, its Lightning sends and receipts
+`Lightning`, and its on-chain receipts, sends, boards, offboards, exits and
+their fees and claims (`exit-fee`, `exit-claim`) `On-chain`; a payment ledger's rows follow their payment method (`BTC-LN` and
+`BTC-LNURL` are `Lightning`); a BTCPay wallet source follows its stored payment
+method. This changes only the display: stored rows and journals are as before.
 
 ## Backend certificate kinds
 

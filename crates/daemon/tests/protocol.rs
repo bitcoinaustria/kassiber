@@ -179,7 +179,8 @@ fn encrypted_books_need_the_passphrase() {
     );
     let (code, lines, events) = run(config, input);
     assert_eq!(code, 0);
-    let locked = r#"{"kind":"auth_required","schema_version":1,"data":{"scope":"unlock_database","label":"Enter the SQLCipher database passphrase to unlock Kassiber."},"request_id":"1"}"#;
+    let locked = r#"{"kind":"auth_required","schema_version":1,"data":{"scope":"unlock_database","label":"Enter the SQLCipher database passphrase to unlock Kassiber.","data_root":"/fake/kassiber/data"},"request_id":"1"}"#;
+    // The challenge names the book the passphrase opens (the desktop keys Touch ID by it).
     assert_eq!(lines[1], locked);
     assert_eq!(lines[2], locked.replace("\"1\"", "\"2\""));
     assert_eq!(

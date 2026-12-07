@@ -33,6 +33,8 @@ pub struct State {
     pub view: &'static str,
     pub query: TextEdit,
     pub limit: usize,
+    /// The rows' scroll stands at its end (`crate::ui::more::watch`).
+    pub at_end: bool,
     /// Comparisons by their args (`staleTime: Infinity`).
     cache: HashMap<String, Value>,
     errors: HashMap<String, String>,
@@ -927,32 +929,8 @@ fn comparison(
         &s_(result, "book_currency"),
         tool_label,
         empty,
+        listed.len() > limit,
     ));
-    if listed.len() > limit {
-        main = main.child(
-            row()
-                .w_full()
-                .py(tk.r(0.75))
-                .justify_center()
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .child(
-                    btn::button(
-                        tk,
-                        "rc-tools-more",
-                        Variant::Ghost,
-                        Size::Sm,
-                        None,
-                        &tc(
-                            "review:reconcile.tools.showMore",
-                            PAGE.min(listed.len() - limit),
-                            &[],
-                        ),
-                        true,
-                    )
-                    .on_press(move |a: &mut App| st(a).limit = limit + PAGE),
-                ),
-        );
-    }
     if wide {
         row()
             .w_full()
@@ -1364,6 +1342,7 @@ fn short_txid(v: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_list(
     app: &App,
     cx: &mut Cx<App>,
@@ -1372,6 +1351,7 @@ fn row_list(
     currency: &str,
     tool: &str,
     empty: String,
+    more: bool,
 ) -> El {
     let width = cx
         .layout_size("rc-tools-rows")
@@ -1437,9 +1417,31 @@ fn row_list(
         }
         ul = ul.child(li);
     }
-    c.child(ul.scroll(rune::ScrollSpec {
+    if !more {
+        return c.child(ul.scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        }));
+    }
+    // The next rows show as the list's end scrolls into view.
+    ul = ul.child(crate::ui::more::end_in(
+        "rc-tools",
+        rows.len(),
+        at_end,
+        show_more,
+    ));
+    let ul = ul.scroll(rune::ScrollSpec {
         stick_bottom: false,
-    }))
+    });
+    c.child(crate::ui::more::watch(ul, at_end, show_more))
+}
+
+fn at_end(a: &mut App) -> &mut bool {
+    &mut st(a).at_end
+}
+
+fn show_more(a: &mut App) {
+    let s = st(a);
+    s.limit = (if s.limit == 0 { PAGE } else { s.limit }) + PAGE;
 }
 
 fn dot_color(tk: &Tk, status: &str) -> Color {

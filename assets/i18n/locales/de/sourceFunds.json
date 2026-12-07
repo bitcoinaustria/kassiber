@@ -423,7 +423,6 @@
     "targetReference": "Genaue Transaktionsreferenz",
     "targetReferenceHint": "Transaktions-ID oder vollständige Txid",
     "transactionsError": "Transaktionen konnten nicht geladen werden.",
-    "loadMore": "Weitere Transaktionen laden",
     "loadedTransactions": "{{count}} Transaktionen geladen",
     "useTarget": "Gewähltes Ziel verwenden",
     "omitFlow": "Daten des Verlaufsdiagramms",

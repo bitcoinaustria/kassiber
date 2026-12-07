@@ -34,6 +34,8 @@ pub struct State {
     pub loading: bool,
     pub fetching: bool,
     pub fetching_next: bool,
+    /// The list's scroll stands at its end (`crate::ui::more::watch`).
+    pub at_end: bool,
     pub error: bool,
     /// The args of the list on screen (a reply for other args is dropped).
     pub args_key: String,
@@ -115,6 +117,10 @@ fn refetch(app: &mut App) {
 
 fn retry(app: &mut App) {
     app.reports.diag.chg.args_key.clear();
+}
+
+fn at_end(app: &mut App) -> &mut bool {
+    &mut app.reports.diag.chg.at_end
 }
 
 fn load_more(app: &mut App) {
@@ -766,34 +772,33 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             list = list.child(change_row(tk, ev, &panel_ctx(app, s(ev, "id"))));
         }
         let mut c = col().w_full().child(list);
-        if st.next_cursor.is_some() {
-            let busy = st.fetching_next;
-            let mut b = button(
-                tk,
-                "chg-more",
-                Variant::Link,
-                Size::Xs,
-                None,
-                &t(if busy {
-                    "review:activity.loadingMore"
-                } else {
-                    "review:activity.loadMore"
-                }),
-                !busy,
-            );
-            if !busy {
-                b = b.on_press(load_more);
+        if st.next_cursor.is_none() {
+            scroll(c)
+        } else {
+            // The next changes load as the list's end scrolls into view.
+            c = c.child(crate::ui::more::end_in(
+                "chg",
+                st.events.len(),
+                at_end,
+                load_more,
+            ));
+            if st.fetching_next {
+                c = c.child(
+                    row()
+                        .w_full()
+                        .px(tk.r(0.75))
+                        .pb(tk.r(0.75))
+                        .justify_center()
+                        .role("status")
+                        .child(
+                            text(t("review:activity.loadingMore"))
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg),
+                        ),
+                );
             }
-            c = c.child(
-                row()
-                    .w_full()
-                    .px(tk.r(0.75))
-                    .pb(tk.r(0.75))
-                    .justify_center()
-                    .child(b),
-            );
+            crate::ui::more::watch(scroll(c), at_end, load_more)
         }
-        scroll(c)
     };
     mount_confirm(
         tk,
