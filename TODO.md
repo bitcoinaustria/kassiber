@@ -3293,8 +3293,13 @@ demo** ([demo book](docs/reference/demo.md)).
 ## Update checks follow-ups
 
 - [ ] Show the last update-check result (the CLI cache) at desktop launch,
-  without a request, so the sidebar pill appears before the first check.
+  without a request, so the sidebar pill appears before the first check. The
+  cache's `latest_version` alone is not enough: store and read the signature
+  status too, or an unsigned newer release would be announced.
 - [ ] Show a bundled "What's new" sheet once after an update (release notes
   shipped with the app, no request), as Cake Wallet does.
 - [ ] Loopback release-server test for a successful `update` check that
   exercises the signed release-notes block end to end.
+- [ ] `verify-download` opens a user-named path (the download, `--manifest`,
+  `--signature`) without `O_NONBLOCK`, so naming a FIFO blocks; folder
+  discovery already skips non-regular files.
