@@ -745,7 +745,7 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> El {
         }
     };
     if let Some(e) = &card.remove_error {
-        body = body.child(dui::error_line(tk, e).pb(tk.r(0.75)));
+        body = body.child(crate::ui::error_line(tk, e).pb(tk.r(0.75)));
     }
     dui::card(tk)
         .key("wd-checks")
@@ -827,14 +827,14 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         ),
     ];
     if let Some(e) = &f.error {
-        items.push(dui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     let ok = can_save(f);
-    let mut save = dui::btn(
+    let mut save = button(
         tk,
         "wd-checks-save",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         None,
         &t("connections:balanceChecks.add.save"),
         ok,
@@ -845,11 +845,11 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     items.push(dui::dialog_footer(
         tk,
         vec![
-            dui::btn(
+            button(
                 tk,
                 "wd-checks-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("connections:balanceChecks.add.cancel"),
                 true,
