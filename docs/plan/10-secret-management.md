@@ -150,10 +150,11 @@ descriptors, xpubs, blinding keys, passphrases, or reveal payloads.
 
 Desktop remember-unlock remains macOS-specific. It writes
 `Kassiber Desktop Biometric Passphrase`, scoped by normalized data-root path.
-Production-entitled builds use a protected-Keychain `biometryCurrentSet` item;
-unsigned/ad-hoc previews fall back to a desktop-only login-Keychain item and an
-explicit LocalAuthentication check. Status names the active protection mode so
-the UI does not overstate the preview fallback.
+Only the signed (entitled) app offers it: a protected-Keychain
+`biometryCurrentSet` item. Unsigned, ad-hoc and development builds offer no
+Touch ID and keep no fallback copy; saving and forgetting remove the
+login-Keychain items earlier previews wrote where this build may, and Forget
+reports a passphrase copy it could not remove.
 
 CLI `remember-unlock` is explicitly opt-in on macOS, Windows, and Linux. It
 verifies the database passphrase, stores `Kassiber CLI Database Passphrase`,
@@ -181,9 +182,9 @@ entry and re-enrollment instead of attempting a known-stale biometric item.
 
 Existing `Kassiber Database Passphrase` entries migrate conservatively. With a
 CLI marker, the CLI claims and removes the old shared entry; without that marker,
-the desktop claims it after a successful Touch ID unlock. Users who previously
-enabled both against the ambiguous shared entry may need to re-enroll the other
-surface once. Settings exposes **Saved unlock methods → Forget all** to delete
+the desktop no longer reads it but removes it when Touch ID is saved or
+forgotten. Users who previously relied on the shared entry set up the desktop's
+Touch ID again once. Settings exposes **Saved unlock methods → Forget all** to delete
 both current entries and any remaining legacy item.
 If deletion of a CLI-owned legacy item cannot be verified, managed settings
 atomically clear `cli_remembered_unlock` and set
