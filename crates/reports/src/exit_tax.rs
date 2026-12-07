@@ -282,6 +282,14 @@ pub(super) fn preview(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
     let assumed = assumed_price(args)?;
+    // CSV output is the lots table alone, a file that could not say its values are assumed.
+    if assumed.is_some() && truthy(value(args, "csv")) {
+        return Err(AppError::new(
+            "validation",
+            "CSV output uses market prices; the assumed BTC price is for the preview only",
+        )
+        .with_hint("Drop --assumed-btc-price, or use the JSON or plain output."));
+    }
     inventory(
         conn,
         workspace,
@@ -1135,6 +1143,7 @@ mod tests {
                     );
                 }
                 pdf_checked += 1;
+                check_assumed_price(conn, &args, &report, case["name"].as_str().unwrap());
             }
             conn.execute_batch("ROLLBACK TO exit_vector; RELEASE exit_vector")
                 .unwrap();
@@ -1170,73 +1179,59 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_assumed_price_values_bitcoin_in_the_preview_only() {
-        let mut cases: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/data/exit_tax.json")).unwrap();
-        normalize_numbers(&mut cases);
-        let root = tempfile::tempdir().unwrap();
-        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(include_str!("../tests/data/book.sql"))
-            .unwrap();
-        let mut checked = 0usize;
-        for case in cases.as_array().unwrap() {
-            if case["expected"].get("error").is_some() {
-                continue;
-            }
-            conn.execute_batch("SAVEPOINT exit_assumed").unwrap();
-            conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
-            let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
-            let market = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed).unwrap();
-            let mut what_if_args = args.clone();
-            kassiber_envelope::set(&mut what_if_args, "assumed_btc_price", s("150000"));
-            let what_if =
-                execute_with_sources(conn, "reports.exit-tax", &what_if_args, &Fixed).unwrap();
-            // The market answer never names an assumed price.
-            assert!(
-                kassiber_envelope::get(&market, "assumedBtcPrice").is_none(),
-                "{}",
-                case["name"]
-            );
+    /// The what-if price over one vector case (from the vector test's loop, whose savepoint
+    /// holds the case): Bitcoin at the assumed price in the preview only, every other quote,
+    /// CSV output and the export models untouched.
+    fn check_assumed_price(conn: &Connection, args: &Value, market: &Value, name: &str) {
+        let mut what_if_args = args.clone();
+        kassiber_envelope::set(&mut what_if_args, "assumed_btc_price", s("150000"));
+        let what_if =
+            execute_with_sources(conn, "reports.exit-tax", &what_if_args, &Fixed).unwrap();
+        // The market answer never names an assumed price.
+        assert!(
+            kassiber_envelope::get(market, "assumedBtcPrice").is_none(),
+            "{name}"
+        );
+        assert_eq!(
+            value(&what_if, "assumedBtcPrice"),
+            &float(&"150000".parse().unwrap()).unwrap()
+        );
+        for quote in artifact_csv::list(value(&what_if, "fmvSource")) {
+            let bitcoin = kassiber_store::assets::is_bitcoin(&text(quote, "asset"));
             assert_eq!(
-                value(&what_if, "assumedBtcPrice"),
-                &float(&"150000".parse().unwrap()).unwrap()
+                text(quote, "source") == "assumed",
+                bitcoin,
+                "{name} {}",
+                text(quote, "asset")
             );
-            for quote in artifact_csv::list(value(&what_if, "fmvSource")) {
-                let bitcoin = kassiber_store::assets::is_bitcoin(&text(quote, "asset"));
-                assert_eq!(
-                    text(quote, "source") == "assumed",
-                    bitcoin,
-                    "{} {}",
-                    case["name"],
-                    text(quote, "asset")
-                );
-                if bitcoin {
-                    assert_eq!(value(quote, "asOf"), &Value::Null);
-                }
+            if bitcoin {
+                assert_eq!(value(quote, "asOf"), &Value::Null);
             }
-            assert!(
-                artifact_csv::list(value(&what_if, "assumptions"))
-                    .iter()
-                    .any(|n| py_str(n).starts_with("EXIT-012")),
-                "{}",
-                case["name"]
-            );
-            // Exports and their models rest on market quotes whatever the args say.
-            let model = exit_pdf::model(conn, &what_if_args, &Fixed).unwrap();
-            let plain = exit_pdf::model(conn, &args, &Fixed).unwrap();
-            assert_eq!(
-                encoded(value(&model, "report")),
-                encoded(value(&plain, "report")),
-                "{} pdf model",
-                case["name"]
-            );
-            conn.execute_batch("ROLLBACK TO exit_assumed; RELEASE exit_assumed")
-                .unwrap();
-            checked += 1;
         }
-        assert!(checked > 0);
+        assert!(
+            artifact_csv::list(value(&what_if, "assumptions"))
+                .iter()
+                .any(|n| py_str(n).starts_with("EXIT-012")),
+            "{name}"
+        );
+        // CSV output is the bare lots table, so it refuses an assumed price.
+        let mut csv_args = what_if_args.clone();
+        kassiber_envelope::set(&mut csv_args, "csv", Value::Bool(true));
+        let refused =
+            execute_with_sources(conn, "reports.exit-tax", &csv_args, &Fixed).unwrap_err();
+        assert!(
+            refused.message.contains("CSV output"),
+            "{}",
+            refused.message
+        );
+        // Exports and their models rest on market quotes whatever the args say.
+        let model = exit_pdf::model(conn, &what_if_args, &Fixed).unwrap();
+        let plain = exit_pdf::model(conn, args, &Fixed).unwrap();
+        assert_eq!(
+            encoded(value(&model, "report")),
+            encoded(value(&plain, "report")),
+            "{name} pdf model"
+        );
     }
 
     #[test]

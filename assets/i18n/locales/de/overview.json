@@ -456,6 +456,7 @@
     },
     "price": "Kurs {{asset}}",
     "sourceAsOf": "{{source}} · Stand {{asOf}}",
+    "asOfUtc": "{{date}} · {{time}} UTC",
     "assumed": "Dein angenommener Kurs"
   },
   "exitTaxDepartureTimezone": "Zeitzone des Wegzugs: {{timezone}}",
@@ -476,6 +477,7 @@
   "exitTax": {
     "description": "Wegzugsbesteuerung für deine Bitcoin bei Aufgabe der österreichischen steuerlichen Ansässigkeit (§ 27 Abs 6 EStG). Schätzung zum Marktwert am gewählten Wegzugsdatum.",
     "departureDate": "Wegzugsdatum",
+    "departureDateValue": "Wegzugsdatum: {{date}}",
     "pickDate": "Datum wählen",
     "destination": {
       "label": "Zielstaat",

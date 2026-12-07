@@ -746,8 +746,10 @@ argument the preview and its shape are unchanged.
 
 The price is a planning figure only. The PDF and XLSX handoffs always rest on
 market quotes: their models ignore the argument, and
-`ui.reports.export_exit_tax_pdf`/`_xlsx` refuse it with a `validation` error,
-so a document for the Steuerberater never carries an assumed price.
+`ui.reports.export_exit_tax_pdf`/`_xlsx` refuse it with a `validation` error.
+CSV output (`--format csv`, the bare lots table, which could not say its
+values are assumed) refuses it too, so a file for the Steuerberater never
+carries an assumed price.
 
 ## Rates and tax input quality
 

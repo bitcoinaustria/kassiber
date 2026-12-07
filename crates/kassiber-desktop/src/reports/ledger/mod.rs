@@ -6,7 +6,7 @@
 //! - `reportable`: the Ledger entries tab (the `ReviewDataTable` "journal-events" worklist);
 //! - `exit_tax`: the Wegzugsbesteuerung estimate, its departure day and destination controls
 //!   and the PDF/XLSX handoff with the native Save As;
-//! - `common`: the page frame, tables, tabs, tones and skeleton both screens draw with.
+//! - `common`: the page frame, column widths, tabs, tones and skeleton both screens draw with.
 //!
 //! Reads (local only, on mount, as the web's `useDaemon` hooks): `ui.journals.snapshot`,
 //! `ui.journals.events.list {limit: 500}` (Ledger entries tab only) and

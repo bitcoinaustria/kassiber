@@ -817,18 +817,19 @@ and the destination as a segmented EU/EEA or third-country choice, then an "Esti
 whose hover says what the page is. Stat tiles show the estimated tax with its rate, the taxable
 (Neubestand) gain with the method, the Altbestand or excluded holdings at market value, and
 when the tax is collected. While the core reports unprocessed journals, quarantines or missing
-prices, a notice lists each cause with its one action (Journals, Review; for a missing price on
-the current day "Fetch current price", which asks `ui.rates.latest` only from that click and
-re-reads the estimate, and for an earlier day a link to Settings' market data) and the money
-tiles say "Provisional". A "Market value at departure" card splits the total into one bar: the
-tax-free Altbestand in emerald, the Neubestand cost basis neutral, its gain in bitcoin orange
+prices, a notice lists each cause with its one action (Journals, Review; for a missing BTC price on
+the current day "Fetch current price", which asks `ui.rates.latest` only from that click, never
+during a sync, and re-reads the estimate; otherwise a link to Settings' market data) and the
+money tiles say "Provisional". A "Market value at departure" card splits the total into one bar:
+the tax-free Altbestand in emerald, the Neubestand cost basis neutral, its gain in bitcoin orange
 with the estimated tax a deeper band at its end, and a legend with each amount (the bar goes
 when shares are hidden; it is left out while a total is unpriced). Under it a what-if row sets
 the preview's `assumed_btc_price`: "Market", a share of the day's market price (−25 %, +25 %,
-+50 %, ×2, rounded to a whole thousand) or a typed price (Enter applies it; `150.000`,
-`150,000` and `150000,50` all read). While one is set, a header tag, the tiles and a line under
-the row name the price, the Basis card shows it as "Your what-if price", and the handoff card
-says exports keep market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
++50 %, ×2, rounded to a whole thousand, a hundred below 10,000) or a typed price (Enter applies
+it; `150.000`, `150,000` and `150000,50` all read). While one is set, a header tag, the tiles
+and a line under the row name the price, the Basis card shows it as "Your what-if price",
+the readiness notice still names a missing market price, and the handoff card says exports keep
+market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
 page clears it. The lots and wallet holdings follow as tables, each asset led by its rail logo
 and each lot tagged by regime in the same orange (taxable) or emerald (tax-free). A lot row
 opens Transactions on the incoming rows of its regime's acquisition window in the departure

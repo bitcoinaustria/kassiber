@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::common::{self as c, Col, sens, tnum};
 use crate::app::{App, Load, Reply, ToastTone};
+use crate::custody::model::is_bitcoin;
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -168,7 +169,7 @@ impl ExitUi {
     fn market_price(&self) -> Option<f64> {
         let r = self.cache.get(&self.market_key()).and_then(Load::ready)?;
         r["fmvSource"].as_array()?.iter().find_map(|q| {
-            let bitcoin = matches!(q["asset"].as_str(), Some("BTC" | "LBTC" | "L-BTC"));
+            let bitcoin = q["asset"].as_str().is_some_and(is_bitcoin);
             let quoted = !matches!(q["source"].as_str(), Some("missing" | "assumed"));
             q["rate"].as_f64().filter(|_| bitcoin && quoted)
         })
@@ -242,6 +243,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "reports.ledger.exit.rates" => {
             app.reports.ledger.exit.fetching = false;
+            app.busy.rate_refresh = false;
             match &r.error {
                 Some(e) => app.toast(
                     ToastTone::Error,
@@ -423,17 +425,34 @@ fn departs_today(ui: &ExitUi) -> bool {
 }
 
 /// `ui.rates.latest` from the missing-price notice: a network read of the current BTC quote,
-/// only from this click (the daemon refuses it offline or without the live-rate opt-in).
+/// only from this click (the daemon refuses it offline or without the live-rate opt-in). It
+/// shares Overview's guards and busy flag, so the two never fetch at once or mid-sync.
 fn fetch_price(app: &mut App) {
-    if app.reports.ledger.exit.fetching || app.busy.rate_refresh {
+    if !can_fetch(app) {
         return;
     }
+    let args = match app
+        .snapshot()
+        .and_then(|s| s.market_rate.as_ref())
+        .and_then(|m| m.pair.clone())
+    {
+        Some(p) => json!({ "pair": p }),
+        None => json!({}),
+    };
     if app
-        .send("ui.rates.latest", json!({}), "reports.ledger.exit.rates")
+        .send("ui.rates.latest", args, "reports.ledger.exit.rates")
         .is_some()
     {
         app.reports.ledger.exit.fetching = true;
+        app.busy.rate_refresh = true;
     }
+}
+
+fn can_fetch(app: &App) -> bool {
+    !(app.reports.ledger.exit.fetching
+        || app.busy.rate_refresh
+        || app.busy.syncing
+        || app.busy.processing)
 }
 
 /// The what-if presets: (key, share of the market price).
@@ -717,6 +736,20 @@ impl Facts {
         }
     }
 
+    /// The shown answer's facts, with readiness from the market-quote preview: a what-if answer
+    /// prices BTC at the assumed figure, so it never misses a BTC quote, yet the notice, the
+    /// "Provisional" tiles and the handoff's draft warning speak for the export, which uses
+    /// market quotes.
+    fn of_page(ui: &ExitUi, r: &Value) -> Facts {
+        let mut f = Facts::of(r);
+        if ui.assumed.is_some()
+            && let Some(m) = ui.cache.get(&ui.market_key()).and_then(Load::ready)
+        {
+            f.missing_fmv = strings(&m["status"]["missingFmvAssets"]);
+        }
+        f
+    }
+
     fn incomplete(&self) -> bool {
         self.needs_journals || self.quarantines > 0 || !self.missing_fmv.is_empty()
     }
@@ -738,13 +771,13 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = ui.picker.is_some();
     let current = resolved.clone();
     let mut date = crate::ui::button::trigger(tk, "et-date", Some(&I::CALENDAR_DAYS), &shown, true)
-        .label(format!("{date_label}: {shown}"))
+        .label(tr(
+            "overview:exitTax.departureDateValue",
+            &[("date", &shown)],
+        ))
         .expanded(open)
         .on_press(move |a: &mut App| date_picker::toggle_open(a, PICKER, "et-date", &current));
-    date = date.help(match &timezone {
-        Some(tz) => format!("{date_label} · {tz}"),
-        None => date_label.clone(),
-    });
+    date = date.help(timezone.unwrap_or_else(|| date_label.clone()));
     date_picker::mount(
         app,
         tk,
@@ -903,7 +936,7 @@ fn skeleton(tk: &Tk) -> El {
 }
 
 fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value) -> El {
-    let f = Facts::of(r);
+    let f = Facts::of_page(&app.reports.ledger.exit, r);
     let mut out = col().w_full().gap(tk.card_gap());
     out = out.child(metrics(app, cx, tk, r, &f));
     if f.incomplete() {
@@ -1319,7 +1352,7 @@ fn what_if(app: &App, tk: &Tk, f: &Facts) -> El {
         .min_w(tk.r(8.0))
         .h(h)
         .center_y()
-        .radius(h / 2.0)
+        .radius(tk.r(0.375))
         .border(
             1.0,
             if ui.price_invalid {
@@ -1491,8 +1524,10 @@ fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
     }
     if !f.missing_fmv.is_empty() {
         let ui = &app.reports.ledger.exit;
-        // Today's quote is one fetch away; an earlier day's needs the price history.
-        let action = if departs_today(ui) {
+        // Today's BTC quote is one fetch away; an earlier day's, or another asset's, needs the
+        // price history.
+        let btc_missing = f.missing_fmv.iter().any(|a| is_bitcoin(a));
+        let action = if btc_missing && departs_today(ui) {
             let busy = ui.fetching;
             crate::ui::button::button_busy(
                 tk,
@@ -1502,7 +1537,7 @@ fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
                 busy,
                 Some(&I::REFRESH_CW),
                 &t("overview:exitTaxReadiness.fetchPrice"),
-                !busy && !app.busy.rate_refresh,
+                can_fetch(app),
             )
             .help(t("overview:exitTaxReadiness.fetchPriceHelp"))
             .on_press(fetch_price)
@@ -2163,10 +2198,12 @@ fn basis(app: &App, tk: &Tk, r: &Value, f: &Facts) -> El {
             .map(|ts| {
                 // `2025-11-10T12:04:00Z` → `Nov 10, 2025 · 12:04 UTC`.
                 let (day, time) = ts.split_once('T').unwrap_or((&ts, ""));
-                format!(
-                    "{} · {} UTC",
-                    format_display(day, lang()),
-                    time.get(0..5).unwrap_or("")
+                tr(
+                    "overview:exitTaxFmv.asOfUtc",
+                    &[
+                        ("date", &format_display(day, lang())),
+                        ("time", time.get(0..5).unwrap_or("")),
+                    ],
                 )
             })
             .unwrap_or_else(|| t("overview:exitTaxFmv.unavailable"));
@@ -2419,6 +2456,62 @@ mod tests {
         // Leaving the page drops the what-if price with the other inputs.
         ui.leave();
         assert!(ui.assumed.is_none());
+    }
+
+    /// Mounting the page and setting a what-if price read the local preview only; the rate
+    /// fetch goes out from the button alone, once, and never during a sync.
+    #[test]
+    fn only_the_fetch_button_asks_for_a_rate() {
+        let rates = |app: &App| {
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "ui.rates.latest")
+                .count()
+        };
+        let mut app = crate::app::tests::quiet_app();
+        step(&mut app);
+        app.reports.ledger.exit.date = "2025-11-10".into();
+        set_assumed(&mut app, Some("150000".into()));
+        step(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, a)| k == "ui.reports.exit_tax_preview"
+                    && a["assumed_btc_price"] == json!("150000")),
+            "{:?}",
+            app.sent
+        );
+        assert_eq!(rates(&app), 0);
+        app.busy.syncing = true;
+        fetch_price(&mut app);
+        assert_eq!(rates(&app), 0);
+        app.busy.syncing = false;
+        fetch_price(&mut app);
+        fetch_price(&mut app);
+        assert_eq!(rates(&app), 1);
+        assert!(app.busy.rate_refresh);
+    }
+
+    /// A what-if answer has no missing BTC quote, but readiness speaks for the export, which
+    /// uses market quotes: the market preview's missing price still shows.
+    #[test]
+    fn readiness_follows_market_quotes_under_a_what_if_price() {
+        let mut ui = ExitUi {
+            date: "2025-11-10".into(),
+            ..ExitUi::default()
+        };
+        let unpriced = json!({"status": {"missingFmvAssets": ["BTC"]}});
+        ui.cache
+            .insert(ui.market_key(), Load::Ready(unpriced.clone()));
+        assert!(Facts::of_page(&ui, &unpriced).incomplete());
+        ui.assumed = Some("150000".into());
+        let what_if = json!({"status": {"missingFmvAssets": []}, "assumedBtcPrice": 150000});
+        let f = Facts::of_page(&ui, &what_if);
+        assert_eq!(f.missing_fmv, vec!["BTC".to_owned()]);
+        assert!(f.incomplete());
+        // Without a what-if price the shown answer is the market one.
+        ui.assumed = None;
+        assert!(!Facts::of_page(&ui, &what_if).incomplete());
     }
 
     #[test]

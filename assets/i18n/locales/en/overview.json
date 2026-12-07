@@ -456,6 +456,7 @@
     },
     "price": "{{asset}} price",
     "sourceAsOf": "{{source}} · as of {{asOf}}",
+    "asOfUtc": "{{date}} · {{time}} UTC",
     "assumed": "Your what-if price"
   },
   "exitTaxDepartureTimezone": "Departure timezone: {{timezone}}",
@@ -476,6 +477,7 @@
   "exitTax": {
     "description": "Estimate the Austrian Wegzugsbesteuerung on your Bitcoin if you give up tax residence — a deemed disposal at fair market value. Hand the draft to your Steuerberater.",
     "departureDate": "Departure date",
+    "departureDateValue": "Departure date: {{date}}",
     "pickDate": "Pick a date",
     "destination": {
       "label": "Destination",
