@@ -3288,3 +3288,12 @@ demo** ([demo book](docs/reference/demo.md)).
 - [ ] `kassiber projects demo` leaves an older copy that is still open on
       Windows for the next start to remove; add a startup sweep if copies
       pile up.
+
+## Update checks follow-ups
+
+- [ ] Show the last update-check result (the CLI cache) at desktop launch,
+  without a request, so the sidebar pill appears before the first check.
+- [ ] Show a bundled "What's new" sheet once after an update (release notes
+  shipped with the app, no request), as Cake Wallet does.
+- [ ] Loopback release-server test for a successful `update` check that
+  exercises the signed release-notes block end to end.

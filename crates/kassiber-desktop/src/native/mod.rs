@@ -331,13 +331,6 @@ pub static SCENES: &[crate::app::Scene] = &[
             message: String::new(),
         });
     }),
-    ("native-update-disabled", |a| {
-        a.native.update.dialog = Some(update::Dialog::Message {
-            tone: update::Tone::Info,
-            title: crate::i18n::t("chrome:shell.version.disabledTitle"),
-            body: crate::i18n::t("chrome:shell.version.disabled"),
-        });
-    }),
 ];
 
 /// Consent as the scene's: effects' first-poll read of the consent file is skipped, so the
