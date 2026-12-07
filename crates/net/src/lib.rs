@@ -48,8 +48,8 @@ pub use broker::{
     BROKER_PROGRAM_ENV, BROKER_TMPDIR_ENV, PROVIDER_BROKER_FLAG,
 };
 pub use http::{
-    plain_http_host, Cancel, HttpOptions, HttpPool, HttpRequest, HttpResponse, HttpStream,
-    RedirectPolicy, Upgrade,
+    plain_http_hop, Cancel, HttpOptions, HttpPool, HttpRequest, HttpResponse, HttpStream,
+    PlainHttpHop, RedirectPolicy, Upgrade,
 };
 
 /// Whether a test build is recording or replaying a network tape.

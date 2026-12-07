@@ -1242,20 +1242,26 @@ fn prepare(backend: &Py, exchange: &Descriptor, name: &PyStr) -> Result<Prepared
     let base = base.trim_end_matches('/').to_owned();
     // The key and secret travel in every request, so they never go in the
     // clear to another machine: plain `http://` only to this computer or a
-    // `.onion` address (Tor encrypts that route).
-    if let Some(host) = kassiber_net::plain_http_host(&base) {
+    // `.onion` address (Tor encrypts that route), and only through a proxy on
+    // this computer. The error names no host (diagnostics keep messages).
+    let proxy = backend_value(backend, &["tor_proxy"]).map(|proxy| lossy(&proxy));
+    if let Some(hop) = kassiber_net::plain_http_hop(&base, proxy.as_deref()) {
+        let route = match hop {
+            kassiber_net::PlainHttpHop::Target => "to another machine",
+            kassiber_net::PlainHttpHop::Proxy => "through a proxy on another machine",
+        };
         return Err(AppError::new(
-            "config_error",
-            format!("{label} backend URL uses plain http:// to {host}; Kassiber sends exchange keys only over https://"),
+            "plain_http_refused",
+            format!("{label} backend URL uses plain http:// {route}; Kassiber sends exchange keys only over https://"),
         )
-        .with_hint("Use the server's https:// address, or reach it as a .onion address through tor_proxy. Plain http:// is accepted only for this computer (localhost)."));
+        .with_hint("Use the server's https:// address, or reach it as a .onion address through a Tor proxy on this computer. Plain http:// is accepted only for this computer (localhost)."));
     }
     let timeout = timeout(backend)?;
     // Python's opener uses system trust and only `tor_proxy`; chain-backend
     // trust overrides, certificates and batch sizes never apply here.
     let mut transport = json!({"name": lossy(name), "url": base, "timeout": timeout});
-    if let Some(proxy) = backend_value(backend, &["tor_proxy"]) {
-        transport["tor_proxy"] = json!(lossy(&proxy));
+    if let Some(proxy) = proxy {
+        transport["tor_proxy"] = json!(proxy);
     }
     Ok(Prepared {
         key,

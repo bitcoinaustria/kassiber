@@ -569,24 +569,50 @@ fn parse_url(raw: &str) -> Result<Url, Error> {
     Ok(url)
 }
 
-/// The host a plain `http://` URL would carry a request to when that host is
-/// another machine: not this computer (a loopback address or `localhost`) and
-/// not a `.onion` address, which only a Tor proxy reaches and Tor encrypts.
-/// `None` for `https://`, for local or onion hosts, and for a URL the request
-/// would refuse anyway. Credentials never go to such a host in the clear.
-pub fn plain_http_host(raw: &str) -> Option<String> {
+/// The hop that would carry a plain `http://` request off this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlainHttpHop {
+    /// The target is another machine.
+    Target,
+    /// The configured proxy is another machine: the request crosses to it
+    /// in the clear whatever the target.
+    Proxy,
+}
+
+/// Where a plain `http://` request to `raw` would travel in the clear to
+/// another machine, through `proxy` when one is configured. `None` for
+/// `https://`, for a target on this computer (a loopback address, an
+/// IPv4-mapped loopback address or `localhost`) or a `.onion` address
+/// (which only a Tor proxy reaches) when any proxy is on this computer too,
+/// and for a URL the request would refuse anyway. A proxy that does not
+/// parse counts as another machine. Credentials never go there in the clear.
+pub fn plain_http_hop(raw: &str, proxy: Option<&str>) -> Option<PlainHttpHop> {
     let url = parse_url(raw).ok()?;
     if url.scheme() != "http" {
         return None;
     }
-    let host = match url.host()? {
-        url::Host::Domain(name) => name.trim_end_matches('.').to_ascii_lowercase(),
-        url::Host::Ipv4(ip) => ip.to_string(),
-        url::Host::Ipv6(ip) => ip.to_string(),
+    if let Some(proxy) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
+        if !Url::parse(proxy).is_ok_and(|p| on_this_computer(&p)) {
+            return Some(PlainHttpHop::Proxy);
+        }
+    }
+    let onion = matches!(url.host(), Some(url::Host::Domain(name))
+        if name.trim_end_matches('.').to_ascii_lowercase().ends_with(".onion"));
+    (!on_this_computer(&url) && !onion).then_some(PlainHttpHop::Target)
+}
+
+fn on_this_computer(url: &Url) -> bool {
+    let host = match url.host() {
+        Some(url::Host::Domain(name)) => name.trim_end_matches('.').to_ascii_lowercase(),
+        Some(url::Host::Ipv4(ip)) => ip.to_string(),
+        Some(url::Host::Ipv6(ip)) => match ip.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => ip.to_string(),
+        },
+        None => return false,
     };
-    let local = Endpoint::new(&host, url.port_or_known_default().unwrap_or(80))
-        .is_ok_and(|endpoint| endpoint.loopback());
-    (!local && !host.ends_with(".onion")).then_some(host)
+    Endpoint::new(&host, url.port_or_known_default().unwrap_or(80))
+        .is_ok_and(|endpoint| endpoint.loopback())
 }
 
 fn validate_url(url: &Url) -> Result<(), Error> {

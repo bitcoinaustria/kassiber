@@ -256,6 +256,7 @@ pub fn error_kind(code: Option<&str>) -> &'static str {
         "protocol_error" => "protocol",
         "validation" => "refused",
         "config_error" => "config",
+        "plain_http_refused" => "plainHttp",
         "backend_timeout" => "timeout",
         "network_error" | "network_proxy_required" | "network_proxy_unsupported" => "network",
         "app_error" => "http",
@@ -453,6 +454,7 @@ mod tests {
         assert_eq!(error_kind(Some("auth_error")), "auth");
         assert_eq!(error_kind(Some("network_egress_disabled")), "offline");
         assert_eq!(error_kind(Some("unsupported_kind")), "needsRust");
+        assert_eq!(error_kind(Some("plain_http_refused")), "plainHttp");
         assert_eq!(error_kind(Some("network_proxy_required")), "network");
         assert_eq!(error_kind(Some("wallet_kind_mismatch")), "walletKind");
         assert_eq!(error_kind(None), "unknown");

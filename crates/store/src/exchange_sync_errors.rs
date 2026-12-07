@@ -15,7 +15,7 @@ use kassiber_pyjson::{dumps, Key, Options, Value};
 use rusqlite::{Connection, TransactionBehavior};
 
 /// The error classes a stored exchange sync may carry.
-pub const EXCHANGE_ERROR_CLASSES: [&str; 8] = [
+pub const EXCHANGE_ERROR_CLASSES: [&str; 9] = [
     "auth",
     "rate_limited",
     "offline",
@@ -23,6 +23,7 @@ pub const EXCHANGE_ERROR_CLASSES: [&str; 8] = [
     "protocol",
     "validation",
     "config",
+    "plain_http",
     "other",
 ];
 
@@ -36,6 +37,7 @@ pub fn exchange_error_class(code: &str) -> &'static str {
         "protocol_error" => "protocol",
         "validation" => "validation",
         "config_error" => "config",
+        "plain_http_refused" => "plain_http",
         _ => "other",
     }
 }

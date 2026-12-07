@@ -1088,11 +1088,14 @@ Export performs no network I/O.
 - **Exchange keys never go over plain HTTP to another machine.** An
   exchange backend (the API syncs and the desktop key check, Coinos
   included) refuses a `url` that is plain `http://` to any host but this
-  computer (a loopback address or `localhost`) or a `.onion` address, which
-  only a `tor_proxy` reaches. The refusal (`config_error`) comes before any
-  request, so the key never leaves. Use the server's `https://` address; a
-  self-hosted server on your network needs a certificate the system trusts
-  or a Tor address (2026-12-07).
+  computer (a loopback address, an IPv4-mapped loopback address or
+  `localhost`) or a `.onion` address, which only a `tor_proxy` reaches. A
+  `tor_proxy` on another machine is refused for plain `http://` too: the
+  hop to it is in the clear. The refusal (`plain_http_refused`, naming no
+  host) comes before any request, so the key never leaves. Use the
+  server's `https://` address; a self-hosted server on your network needs
+  a certificate the system trusts or a Tor address reached through a Tor
+  proxy on this computer (2026-12-07).
 - **Fixed, identifying `User-Agent`.** Every outbound HTTP request
   advertises `kassiber/<version>`.
 - **Legacy data-root continuity.** Kassiber atomically renames safe modern

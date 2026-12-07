@@ -123,6 +123,7 @@ code, then the daemon's own message and hint:
 | `protocol_error` | an answer Kassiber cannot read safely; nothing imported |
 | `validation` | an entry Kassiber cannot book safely, such as Bitpanda's unrecognised types, Bitvavo's stablecoin trades or Bitfinex's margin and unknown ledger entries; nothing imported, please report it |
 | `config_error` | the saved key is incomplete |
+| `plain_http_refused` | the URL is plain `http://` to another machine, or through a proxy on another machine; nothing was sent ([privacy and security](privacy-and-security.md)) |
 | `backend_timeout`, `network_error`, `app_error` | unreachable, slow, or an HTTP error |
 
 ### Other crypto assets
@@ -154,7 +155,7 @@ re-reads a file the user did not choose for that import.
 Every sync, CLI or desktop, stores its outcome on the wallet it ran for, also
 when no `--wallet` named it (`config_json.exchange_sync`: `status`, `at`, the
 counts, and for a failure only its error class: `auth`, `rate_limited`,
-`offline`, `network`, `protocol`, `validation`, `config`, or `other`). Provider
+`offline`, `network`, `protocol`, `validation`, `config`, `plain_http`, or `other`). Provider
 text (messages, hints, response bodies) is never stored: the status read
 reports a stored failure as the class's error code and Kassiber's own
 explanation. Older records that held text are rewritten to their class when

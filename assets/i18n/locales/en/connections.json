@@ -1590,6 +1590,7 @@
       "protocol": "{{provider}} answered in a way Kassiber cannot read safely. Nothing was imported.",
       "refused": "Nothing was imported: one entry could not be booked safely. If the details say a type is not recognised, please report it; meanwhile you can enter it with the Generic ledger import.",
       "config": "This connection's saved key is incomplete. Remove the connection and add the exchange again with a read-only key.",
+      "plainHttp": "This connection's URL is plain http:// to another machine, so Kassiber did not send the key. Use the server's https:// address, or a .onion address through a Tor proxy on this computer.",
       "timeout": "{{provider}} did not answer in time. Try again later.",
       "network": "Kassiber could not reach {{provider}}. Check the network connection and any proxy settings.",
       "http": "{{provider}} answered with an error.",
