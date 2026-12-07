@@ -220,11 +220,16 @@ pub fn readiness_text(diffs: &[WalletDiff]) -> Option<(String, String)> {
 
 /// A reported, booked or difference amount: `0.5 BTC`, signed for a difference.
 pub fn amount(value: Option<&str>, asset: &str, signed: bool, hidden: bool) -> String {
+    // The exact decimal string, with the UI language's decimal separator ("0,5 BTC").
+    let local = |v: &str| match crate::i18n::lang() {
+        crate::i18n::Lang::En => v.to_owned(),
+        _ => v.replace('.', ","),
+    };
     match value.filter(|v| !v.is_empty()) {
         None => "—".to_owned(),
         Some(_) if hidden => crate::ui::hidden_amount(),
-        Some(v) if signed && !v.starts_with('-') => format!("+{v} {asset}"),
-        Some(v) => format!("{v} {asset}"),
+        Some(v) if signed && !v.starts_with('-') => format!("+{} {asset}", local(v)),
+        Some(v) => format!("{} {asset}", local(v)),
     }
 }
 
@@ -831,21 +836,7 @@ pub fn notice(app: &App, tk: &Tk, c: &Conn, show: fn(&mut App)) -> Option<El> {
     let mut details = Vec::new();
     for r in &rows {
         let asset = str_of(r, "asset");
-        if waits(r) {
-            details.push(dui::status_detail(
-                tk,
-                format!(
-                    "{}, {}: {}",
-                    origin_label(r),
-                    as_of_text(r),
-                    t("connections:balanceChecks.reason.after_last_sync")
-                ),
-                tk.fg,
-            ));
-            continue;
-        }
-        details.push(dui::status_detail(
-            tk,
+        let figures = || {
             tr(
                 "connections:balanceChecks.notice.line",
                 &[
@@ -864,9 +855,19 @@ pub fn notice(app: &App, tk: &Tk, c: &Conn, show: fn(&mut App)) -> Option<El> {
                         &amount(r["difference_btc"].as_str(), asset, true, hidden),
                     ),
                 ],
-            ),
-            tk.fg,
-        ));
+            )
+        };
+        if waits(r) {
+            // The figures the snapshot compared, then why the comparison waits.
+            details.push(dui::status_detail(tk, figures(), tk.fg));
+            details.push(dui::status_detail(
+                tk,
+                t("connections:balanceChecks.reason.after_last_sync"),
+                tk.muted_fg,
+            ));
+            continue;
+        }
+        details.push(dui::status_detail(tk, figures(), tk.fg));
         details.push(dui::status_detail(tk, differs_hint(r), tk.muted_fg));
     }
     let show = button(
@@ -1190,7 +1191,17 @@ mod tests {
     }
 
     #[test]
+    fn amounts_use_the_ui_decimal_separator() {
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        assert_eq!(amount(Some("0.5"), "BTC", false, false), "0,5 BTC");
+        assert_eq!(amount(Some("0.1"), "BTC", true, false), "+0,1 BTC");
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        assert_eq!(amount(Some("0.5"), "BTC", false, false), "0.5 BTC");
+    }
+
+    #[test]
     fn amounts_stay_exact_and_hide() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(amount(Some("0.5"), "BTC", false, false), "0.5 BTC");
         assert_eq!(
             amount(Some("0.00000001"), "LBTC", true, false),

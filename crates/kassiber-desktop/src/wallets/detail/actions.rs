@@ -343,7 +343,7 @@ pub fn open_reveal(app: &mut App) {
 }
 
 /// Records a wallet write just sent from dialog opening `serial`.
-pub(super) fn asked(app: &mut App, tag: &'static str, c: &Conn, next_label: String, serial: u64) {
+fn asked(app: &mut App, tag: &'static str, c: &Conn, next_label: String, serial: u64) {
     app.wallets.detail.asked.push_back(super::Asked {
         tag,
         wallet: c.id.clone(),
@@ -354,7 +354,7 @@ pub(super) fn asked(app: &mut App, tag: &'static str, c: &Conn, next_label: Stri
 }
 
 /// The oldest write in flight with reply tag `tag`.
-pub(super) fn take_asked(app: &mut App, tag: &str) -> Option<super::Asked> {
+fn take_asked(app: &mut App, tag: &str) -> Option<super::Asked> {
     let q = &mut app.wallets.detail.asked;
     let i = q.iter().position(|a| a.tag == tag)?;
     q.remove(i)

@@ -8,7 +8,7 @@ use rune::{El, text};
 use serde_json::json;
 
 use super::ui;
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -18,10 +18,19 @@ use crate::wallets::conn::Conn;
 /// The Archive confirmation.
 #[derive(Default)]
 pub struct ArchiveForm {
-    /// Which opening of the dialog this is (`State::dialogs`).
-    pub serial: u64,
     pub error: Option<String>,
     pub pending: bool,
+    /// The request this dialog sent: only its answer closes or fails this dialog.
+    pub ticket: Option<Ticket>,
+}
+
+/// An archive or restore in flight. Kept apart from the dialog, which may close or reopen
+/// meanwhile, so its answer still names the wallet it changed.
+pub struct InFlight {
+    pub ticket: Ticket,
+    pub wallet: String,
+    pub label: String,
+    pub archive: bool,
 }
 
 const TAG: &str = "wallets.detail.archive";
@@ -35,15 +44,10 @@ pub fn open(app: &mut App) {
     app.wallets.detail.menu = false;
     let Some(c) = shown(app) else { return };
     if super::actions::is_deprecated(app, &c) {
-        send(app, &c, false, 0);
+        send(app, &c, false);
         return;
     }
-    let d = &mut app.wallets.detail;
-    d.dialogs += 1;
-    d.archive = Some(ArchiveForm {
-        serial: d.dialogs,
-        ..Default::default()
-    });
+    app.wallets.detail.archive = Some(ArchiveForm::default());
 }
 
 pub fn close(app: &mut App) {
@@ -58,43 +62,50 @@ fn submit(app: &mut App) {
     if f.pending {
         return;
     }
-    let serial = f.serial;
-    if send(app, &c, true, serial)
-        && let Some(f) = app.wallets.detail.archive.as_mut()
-    {
+    let ticket = send(app, &c, true);
+    if let Some(f) = app.wallets.detail.archive.as_mut() {
         f.pending = true;
         f.error = None;
+        f.ticket = Some(ticket);
     }
 }
 
-/// `ui.wallets.update` with `deprecated` alone (no re-authentication); `serial` is the dialog
-/// opening it came from (0 for a restore, which has none).
-fn send(app: &mut App, c: &Conn, archive: bool, serial: u64) -> bool {
+/// `ui.wallets.update` with `deprecated` alone (no re-authentication), with its own ticket.
+fn send(app: &mut App, c: &Conn, archive: bool) -> Ticket {
     let args = json!({
         "wallet": c.id,
         "deprecated": archive,
         "expected_scope": app.expected_scope(),
     });
-    if app.send("ui.wallets.update", args, TAG).is_none() {
-        return false;
-    }
-    let next = if archive { "archive" } else { "restore" };
-    super::actions::asked(app, TAG, c, next.to_owned(), serial);
-    true
+    let ticket = app.send_ticket("ui.wallets.update", args, TAG);
+    app.wallets.detail.archives.push(InFlight {
+        ticket: ticket.clone(),
+        wallet: c.id.clone(),
+        label: c.label.clone(),
+        archive,
+    });
+    ticket
 }
 
 pub fn on_reply(app: &mut App, r: &Reply) {
-    let Some(asked) = super::actions::take_asked(app, TAG) else {
+    let Some(at) = app
+        .wallets
+        .detail
+        .archives
+        .iter()
+        .position(|f| f.ticket.answers(app))
+    else {
         return;
     };
-    let archive = asked.next_label == "archive";
-    let mine = app.wallets.detail.wallet == asked.wallet
-        && app
-            .wallets
-            .detail
-            .archive
-            .as_ref()
-            .is_some_and(|f| f.serial == asked.serial);
+    let done = app.wallets.detail.archives.swap_remove(at);
+    // Only the dialog that sent this request takes its answer.
+    let mine = app
+        .wallets
+        .detail
+        .archive
+        .as_ref()
+        .and_then(|f| f.ticket.as_ref())
+        == Some(&done.ticket);
     if let Some(e) = &r.error {
         let msg = if e.is_empty() {
             t("connections:detail.archive.couldNotChange")
@@ -110,7 +121,7 @@ pub fn on_reply(app: &mut App, r: &Reply) {
         }
         return;
     }
-    let (title, body) = if archive {
+    let (title, body) = if done.archive {
         (
             "connections:detail.archive.doneTitle",
             "connections:detail.archive.doneBody",
@@ -123,7 +134,7 @@ pub fn on_reply(app: &mut App, r: &Reply) {
     };
     app.toast(
         ToastTone::Success,
-        &tr(title, &[("label", &asked.label)]),
+        &tr(title, &[("label", &done.label)]),
         Some(t(body)),
         Some("wallet-archive"),
     );
@@ -131,7 +142,7 @@ pub fn on_reply(app: &mut App, r: &Reply) {
         close(app);
     }
     // The flag changes the wallets list, Overview and Refresh all: every screen reads again.
-    if app.wallets.detail.wallet == asked.wallet {
+    if app.wallets.detail.wallet == done.wallet {
         super::reload(app);
     } else {
         app.refresh_reads();
@@ -256,4 +267,116 @@ pub fn status_rows(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
         );
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn reply(error: Option<&str>) -> Reply {
+        Reply {
+            kind: "ui.wallets.update".into(),
+            data: json!({}),
+            error: error.map(str::to_owned),
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        }
+    }
+
+    fn page() -> App {
+        let mut app = crate::app::tests::quiet_app();
+        let snapshot = Reply {
+            kind: "ui.overview.snapshot".into(),
+            data: json!({"connections": [{"id": "w1", "label": "Spending", "kind": "address"}]}),
+            ..reply(None)
+        };
+        app.reads.insert("ui.overview.snapshot".into(), snapshot);
+        app.wallets.detail.wallet = "w1".into();
+        app
+    }
+
+    fn sent(app: &mut App, send: fn(&mut App)) -> String {
+        let before: Vec<String> = app.pending.keys().cloned().collect();
+        send(app);
+        app.pending
+            .keys()
+            .find(|id| !before.contains(id))
+            .cloned()
+            .expect("a request")
+    }
+
+    /// Codex review on #999: an archive answered after its dialog was closed and reopened
+    /// neither fails nor closes the reopened dialog; that dialog's own answer does.
+    #[test]
+    fn an_archive_answer_reaches_only_the_dialog_that_sent_it() {
+        let mut app = page();
+        open(&mut app);
+        let first = sent(&mut app, submit);
+        close(&mut app);
+        open(&mut app);
+        let second = sent(&mut app, submit);
+        app.deliver_as(TAG, &first, reply(Some("refused")));
+        let f = app
+            .wallets
+            .detail
+            .archive
+            .as_ref()
+            .expect("the reopened dialog");
+        assert!(
+            f.pending && f.error.is_none(),
+            "the old failure is not this dialog's"
+        );
+        app.deliver_as(TAG, &second, reply(None));
+        assert!(
+            app.wallets.detail.archive.is_none(),
+            "its own answer closes it"
+        );
+        assert!(app.wallets.detail.archives.is_empty());
+    }
+
+    /// Answers out of order: the reopened dialog's failure lands on it even while the first
+    /// request is still outstanding (a queue matched by tag gave it to the first one).
+    #[test]
+    fn an_out_of_order_answer_still_finds_its_dialog() {
+        let mut app = page();
+        open(&mut app);
+        let first = sent(&mut app, submit);
+        close(&mut app);
+        open(&mut app);
+        let second = sent(&mut app, submit);
+        app.deliver_as(TAG, &second, reply(Some("refused")));
+        let f = app
+            .wallets
+            .detail
+            .archive
+            .as_ref()
+            .expect("the reopened dialog");
+        assert!(!f.pending, "its own answer ended it");
+        assert_eq!(f.error.as_deref(), Some("refused"));
+        app.deliver_as(TAG, &first, reply(None));
+        assert!(
+            app.wallets.detail.archive.is_some(),
+            "the first request's success does not close the reopened dialog"
+        );
+    }
+
+    /// Restore sends at once, with no dialog; archive-only, so no re-authentication.
+    #[test]
+    fn restore_sends_deprecated_alone() {
+        let mut app = page();
+        // An archived wallet: the page's wallet row says so.
+        app.wallets.detail.wallets = super::super::Read::Ready(vec![
+            json!({"id": "w1", "label": "Spending", "deprecated": true}),
+        ]);
+        let id = sent(&mut app, open);
+        assert!(
+            app.wallets.detail.archive.is_none(),
+            "no confirmation to restore"
+        );
+        let args = &app.sent_args[&id];
+        assert_eq!(args["deprecated"], false);
+        assert!(args.get("auth_response").is_none());
+        assert!(args.get("label").is_none());
+    }
 }

@@ -252,6 +252,8 @@ pub struct State {
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
     pub archive: Option<archive::ArchiveForm>,
+    /// Archive and restore requests in flight, each with its ticket.
+    pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
     /// `ui.wallets.sync` in flight (a user's Refresh / Full rescan).
     pub syncing: bool,
@@ -1301,11 +1303,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     // The Archive confirmation (More menu → Archive wallet…). Nothing is sent.
     ("wallets-detail-archive", |a| {
         open_by_label(a, SPENDING);
-        a.wallets.detail.dialogs += 1;
-        a.wallets.detail.archive = Some(archive::ArchiveForm {
-            serial: a.wallets.detail.dialogs,
-            ..Default::default()
-        });
+        a.wallets.detail.archive = Some(archive::ArchiveForm::default());
     }),
     ("wallets-detail-checks-details", |a| {
         open_by_label(a, SPENDING);

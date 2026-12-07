@@ -151,6 +151,22 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             false,
         );
     }
+    // And "Clear statement", which a current, otherwise quiet wallet shows nowhere else.
+    if crate::wallets::sources::attested(app, c) {
+        let l = t("connections:coverage.card.attestClear");
+        p.item(
+            menu_item(tk, "wd-menu-attest-clear", &I::X, &l, false, true).on_press(
+                |a: &mut App| {
+                    close_menu(a);
+                    crate::wallets::sources::open_clear(a);
+                },
+            ),
+            "wd-menu-attest-clear",
+            l,
+            true,
+            false,
+        );
+    }
     if !exchange {
         let l = t("connections:detail.fullRescan");
         let mut item = menu_item(tk, "wd-menu-rescan", &I::ROTATE_CCW, &l, false, !busy);

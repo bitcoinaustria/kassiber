@@ -331,9 +331,28 @@ pub fn needs_attention(app: &App, c: &Conn) -> bool {
     ) || cov["file"]["source_file_changed"] == true
         || st.import_result.is_some()
         || st.file_check.is_some()
+        // A current source can still start after its first funding (the backend's scan
+        // warnings are facts the card states, not ones it colours).
+        || cov["scan_warnings"]
+            .as_array()
+            .is_some_and(|w| !w.is_empty())
         || facts(cov, crate::format::now_secs())
             .iter()
             .any(|(_, warn)| *warn)
+}
+
+/// Whether the wallet's coverage carries a "No activity after…" statement, which the More menu
+/// can clear.
+pub fn attested(app: &App, c: &Conn) -> bool {
+    let st = &app.wallets.sources;
+    st.wallet == c.id
+        && coverage_of(st, &c.id)
+            .is_some_and(|cov| cov.get("attestation").is_some_and(Value::is_object))
+}
+
+/// The Clear statement confirmation.
+pub(crate) fn open_clear(a: &mut App) {
+    a.wallets.sources.clear = Some(ClearForm::default());
 }
 
 /// Whether the wallet's coverage can take "No activity after…" (every source but a manual one).
@@ -1054,6 +1073,29 @@ pub fn scene_sample(a: &mut App, attest: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CodeRabbit on #999: a current source the backend still warns about (history starting
+    /// after the first funding) keeps the Status card; a warning-free current one does not.
+    #[test]
+    fn a_current_source_with_scan_warnings_still_needs_attention() {
+        let mut app = crate::app::tests::quiet_app();
+        let c = Conn {
+            id: "w1".into(),
+            ..Default::default()
+        };
+        let set = |app: &mut App, warnings: Value| {
+            app.wallets.sources.wallet = "w1".into();
+            app.wallets.sources.read = Read::Ready(json!({"sources": [{
+                "wallet_id": "w1", "source_mode": "live", "freshness_state": "current",
+                "covered_from": "2020-01-01", "covered_through": "2026-12-01",
+                "scan_warnings": warnings,
+            }]}));
+        };
+        set(&mut app, json!([]));
+        assert!(!needs_attention(&app, &c));
+        set(&mut app, json!(["history_starts_after_first_funding"]));
+        assert!(needs_attention(&app, &c));
+    }
 
     /// Codex review B2: an existing coinos v3 wallet still finds its file source (a newer export,
     /// the refresh hint), while Add connection offers the Coinos setup for new ones.
