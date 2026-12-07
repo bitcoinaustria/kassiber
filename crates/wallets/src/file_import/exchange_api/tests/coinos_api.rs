@@ -45,13 +45,15 @@ fn secrets() -> Vec<String> {
 
 /// The owner's Coinos user id, kept apart from the account id `aid`.
 const OWNER: &str = "0wner-uid-5entinel";
+/// An owner whose main account id is their user id, as Coinos stores it.
+const MAIN: &str = "0e000000-0000-4000-8000-00000000beef";
 
-fn id(n: u32) -> String {
+pub(super) fn id(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
 }
 
 /// A record as the server stores it, with `extra` fields.
-fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
+pub(super) fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
     let mut row = json!({
         "id": id(n), "aid": AID, "uid": OWNER, "type": kind, "amount": amount,
         "confirmed": true, "created": created, "rate": 95000.5, "currency": "EUR",
@@ -64,7 +66,7 @@ fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
 
 /// One record of every type and direction, newest first as Coinos lists
 /// them, plus two unconfirmed ones.
-fn payments() -> Vec<J> {
+pub(super) fn payments() -> Vec<J> {
     let t = |minutes: i64| 1_733_400_000_000 + minutes * 60_000;
     let mut rows = vec![
         // A Lightning receipt with a tip: credit() stores amount - tip.
@@ -184,11 +186,18 @@ fn body(payments: &[J]) -> String {
         .to_string()
 }
 
-/// A fake answering `/payments` with `payments` and `/me` with `me`.
+/// A fake answering `/payments` with `payments`, `/invoices` with none and
+/// `/me` with `me`.
 fn fake(payments: Vec<J>, me: u16) -> loopback::Fake {
+    fake_with(payments, vec![], me)
+}
+
+/// [`fake`] answering `/invoices` with `invoices`.
+pub(super) fn fake_with(payments: Vec<J>, invoices: Vec<J>, me: u16) -> loopback::Fake {
     serve("coinos", move |_, _, target| {
         match target.split('?').next().unwrap() {
             "/payments" => (200, body(&payments)),
+            "/invoices" => (200, J::Array(invoices.clone()).to_string()),
             "/me" if me == 200 => (200, r#"{"id":"x","username":"me"}"#.into()),
             "/me" => (me, "Unauthorized".into()),
             _ => (404, "{}".into()),
@@ -196,7 +205,7 @@ fn fake(payments: Vec<J>, me: u16) -> loopback::Fake {
     })
 }
 
-fn targets(fake: &loopback::Fake) -> Vec<String> {
+pub(super) fn targets(fake: &loopback::Fake) -> Vec<String> {
     fake.seen
         .lock()
         .unwrap()
@@ -206,7 +215,7 @@ fn targets(fake: &loopback::Fake) -> Vec<String> {
 }
 
 /// Binds the book to `environment`, as the regtest invoices need.
-fn bind(conn: &Connection, environment: &str) {
+pub(super) fn bind(conn: &Connection, environment: &str) {
     conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
 }
 
@@ -225,7 +234,7 @@ fn sync_with(payments: Vec<J>) -> (loopback::Fake, loopback::Run) {
 }
 
 /// A stored cell as text (a `Text` or `Blob` cell's bytes, not their debug list).
-fn shown(cell: kassiber_store::rusqlite::types::ValueRef<'_>) -> String {
+pub(super) fn shown(cell: kassiber_store::rusqlite::types::ValueRef<'_>) -> String {
     use kassiber_store::rusqlite::types::ValueRef;
     match cell {
         ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
@@ -280,8 +289,9 @@ fn coinos_reads_its_payments_and_maps_every_type() {
     );
     // The read-only token cannot read a balance.
     assert_eq!(get(&result, "provider_balance"), None);
-    // One read, carrying the token as a bearer token.
-    assert_eq!(targets(&fake), ["/payments"]);
+    // The payments, then the invoices, each carrying the token as a bearer
+    // token.
+    assert_eq!(targets(&fake), ["/payments", "/invoices"]);
     assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
     let at = |minutes: i64| {
         let seconds = 1_733_400_000 + minutes * 60;
@@ -352,6 +362,8 @@ fn coinos_reads_its_payments_and_maps_every_type() {
     assert_eq!(liquid.get("txid"), None);
     assert_eq!(raw_of(&run.conn, 6)["liquid_txid"], json!(LIQUID_OUT));
     assert_eq!(raw_of(&run.conn, 1)["payment_hash"], json!(RECEIPT_HASH));
+    // Another account than the owner's main one keeps its id.
+    assert_eq!(raw_of(&run.conn, 1)["aid"], json!(AID));
     assert_eq!(raw_of(&run.conn, 9)["payment_hash"], json!(OFFER_HASH));
     // No row is priced: Coinos's rate is a display rate.
     assert_eq!(
@@ -376,7 +388,13 @@ fn coinos_reads_its_payments_and_maps_every_type() {
 /// never reach a stored row, in any column.
 #[test]
 fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
-    let (_, run) = sync_with(payments());
+    // The main account's id is the owner's user id (Coinos stores it so).
+    let mut rows = payments();
+    for row in &mut rows {
+        row["uid"] = json!(MAIN);
+        row["aid"] = json!(MAIN);
+    }
+    let (_, run) = sync_with(rows);
     run.result.unwrap();
     let mut statement = run.conn.prepare("SELECT * FROM transactions").unwrap();
     let width = statement.column_count();
@@ -404,13 +422,13 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
         "fund-id",
         "coffee",
         "/pay",
-        OWNER,
+        MAIN,
     ]) {
         assert!(!stored.contains(secret), "{secret} was stored");
     }
     for n in 1..=12 {
         let raw = raw_of(&run.conn, n);
-        for key in ["ref", "hash", "with", "memo", "path", "items", "uid"] {
+        for key in ["ref", "hash", "with", "memo", "path", "items", "uid", "aid"] {
             assert_eq!(raw.get(key), None, "payment {n} kept {key}");
         }
     }
@@ -643,12 +661,13 @@ fn base64url_reads_only_the_url_alphabet_without_leftover_bits() {
 /// `GET /payments` with the read-only token on the regtest stack (official
 /// coinos-server d1db874a, 2026-12-05; docs/exchanges/samples/coinos): one
 /// account's whole history, every type but ecash and funds.
-const REGTEST: &str = include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
+pub(super) const REGTEST: &str =
+    include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
 /// The same account while a Lightning payment was still in flight.
 const REGTEST_IN_FLIGHT: &str =
     include_str!("../../../../../../docs/exchanges/samples/coinos/payments-inflight.json");
 
-fn sample(text: &str) -> Vec<J> {
+pub(super) fn sample(text: &str) -> Vec<J> {
     serde_json::from_str::<J>(text).unwrap()["payments"]
         .as_array()
         .unwrap()
@@ -768,8 +787,10 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
         .collect::<Result<Vec<String>, _>>()
         .unwrap()
         .join("\n");
-    // The dump holds the stored text: a kept txid is in it.
+    // The dump holds the stored text: a kept txid is in it. The owner's user
+    // id, which is also the main account's `aid` on every send, is not.
     assert!(stored.contains("4ebf1cfe04873ee1417e9ee2dd2a5304f3a2e7280069563f39edfac250dacf4b"));
+    assert!(!stored.contains("a4c858da-0535-4381-ba2d-91301c4fde24"));
     let evidence: String = run
         .conn
         .prepare("SELECT raw_json FROM transactions")

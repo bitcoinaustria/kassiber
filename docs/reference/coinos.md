@@ -44,10 +44,14 @@ part of it is quoted.
 | Read | Request | Notes |
 | --- | --- | --- |
 | Sync | `GET /payments` | `Authorization: Bearer <token>`. No `limit`, `offset`, `start` or `end`: Coinos then returns the whole list plus its archive, newest first. Its paging is broken (a later page comes back empty and `count` is the page size), so the sync never pages; a `count` other than the list's length, or one payment listed twice, is a `protocol_error`. |
+| Sync, after the payments | `GET /invoices` | The account's invoices, stored as [merchant evidence](#merchant-invoices). Never in the key check. |
 | Key check | `GET /payments?limit=1`, then `GET /me` | `/me` must answer 401 or 403: a token that reads it can spend and is refused. Answers `read_only: true`. |
 
 A 401 or 403 is `auth_error` with the status only; Coinos's text is never
-shown. There is no provider balance: the read-only token cannot read `/me`.
+shown. Any other error answer of `/payments` or `/invoices` is reported by
+its status and route alone (`Coinos answered HTTP 500 for /invoices`),
+never by its body, which could name a webhook or other payment data; the
+shared transport still retries a 429 or 503 first. There is no provider balance: the read-only token cannot read `/me`.
 
 ## Mapping
 
@@ -93,7 +97,8 @@ by amount and time only for rows whose `type` is `bitcoin`.
 
 ### raw_json
 
-An allowlist: `id`, `aid`, `iid`, `currency`, `amount`, `fee`, `ourfee`,
+An allowlist: `id`, `aid` (only when it is not the owner's user id, which
+Coinos uses as the main account's id), `iid`, `currency`, `amount`, `fee`, `ourfee`,
 `tip`, `created`, `rate`, `confirmed`, `type`, the rail marker and the chain
 evidence above. Never stored: `ref` (a Lightning preimage, the counterparty's
 user id), `hash` on Lightning, BOLT12 and internal rows (the invoice), `hex`
@@ -152,6 +157,84 @@ candidate. A send that reached a coinos v3 wallet as an Ark `receive`
 (through the coinos name service) names no hash there; the review's
 amount-and-time heuristic offers that pair.
 
+## Merchant invoices
+
+The sync also reads the account's invoices (`GET /invoices`, which the
+read-only token may read) and stores each one as merchant evidence in the
+book's opt-in `merchant_evidence` tables, in the same write as the payments
+(`coinos/invoices.rs`, `kassiber_transactions::merchant_evidence`). Evidence
+only: an invoice never sets a row's price, basis, kind or ownership, and no
+journal, custody decision or report reads it. A book whose account has no
+invoice gets no such table.
+
+Per invoice: its id, the account (`aid`, only when it is not the owner's
+user id: Coinos uses the user id as the main account's id), the rail it is
+paid on (its
+`type`), when it was created, its amount and tip and what it received (and
+still has pending on chain) in msat, a status, its currency and rate, a
+plain-text memo, the POS items' name, unit price and quantity, and the
+stored payments whose `iid` is its id (by their `coinos:<payment id>`, so a
+book reset that re-imports the payments finds them again). A link names a
+payment only while exactly one included (not excluded) row of the wallet
+has that id: with `--changed-rows import` two rows can share it, and the
+sync then stores no link for it, counts it in
+`merchant_evidence.ambiguous_links` and warns; the reader likewise resolves
+a stored link only to a unique included row (`transaction_id` null,
+`ambiguous: true` otherwise), as after a reset re-imported a row twice. A
+payment not yet confirmed is linked on the sync that stores it. The status is
+`open` (nothing received), `pending` (an on-chain or Liquid receipt not yet
+confirmed), `partial` (less than amount plus tip received) or `paid`
+(amount plus tip received, or anything for an invoice that takes any
+amount). An invoice that takes any amount has no amount and no fiat price.
+
+Coinos stores no exact fiat amount: an invoice priced in fiat keeps the sats
+it converted to at that moment and the rate (fiat per BTC). The fiat price
+is therefore derived, amount × rate without the tip, kept at full precision
+and marked `derived` (5 EUR at 92,000 EUR/BTC became 5,435 sats, stored as
+5.0002 EUR). The rate is the invoice's own (its currency may differ from the
+payment's display currency).
+
+Never stored: the webhook `secret` (a credential) and `webhook` URL, the
+`preimage` a settled invoice exposes, the invoice strings `hash` and `text`
+(a bolt11, BOLT12 or BIP21 URI), `paymentHash`, `request_id`, `uid`, the
+`user` profile, an item's id or image, and a memo that is JSON (a Nostr zap
+request names pubkeys) or holds control characters. The memo is the
+merchant's own text and is treated as personal data: no AI tool reads these
+tables.
+
+`wallets merchant-evidence` lists the stored records, newest first, each
+with the rows it names (`--wallet`, `--transaction`, `--limit`); it reads the
+book only. The desktop and the assistant do not show them yet (TODO.md).
+
+An invoice Kassiber cannot read never stops the sync (owner, 2026-12-06):
+its evidence is skipped, counted in `merchant_evidence.skipped`, and named
+in `merchant_evidence.warnings`, and the payments are stored as usual. That
+is an invoice without a readable id; whose `type` is not one of
+`lightning`, `bolt12`, `bitcoin`, `liquid`, `internal` or `ecash`; whose
+`amount`, `received` or `pending` is not a JSON integer of zero or more
+(null included), or whose `tip` is neither null nor one; without a
+`created` time; whose currency is not three capital letters or whose rate
+is not a positive number; or whose items are not a list of objects with a
+name, a price of zero or more and a whole quantity above zero. An invoice
+listed twice (some older accounts list one repeatedly) is kept once; two
+different records under one id are both skipped and warned about. A
+failing `/invoices` never stops the sync either: an error answer (reported
+by its status, never its body), a rate limit, or an answer that is not a
+JSON list of invoices stores no evidence that sync, sets
+`merchant_evidence.unavailable` and warns; the payments are stored as
+usual. A refused token (401/403), refused consent, the offline gate or a
+transport failure still stops the sync.
+Invoices of a second account are not listed by Coinos and so not read.
+
+The sync's envelope reports `merchant_evidence`: `inserted`, `updated`,
+`unchanged`, `skipped`, `ambiguous_links`, `unavailable` and `warnings`.
+The warnings stay inside `merchant_evidence`: exchange syncs have no
+top-level warnings the desktop shows.
+
+"Wipe everything" deletes the book's merchant records and their links;
+"Reset book data" keeps them, like BTCPay provenance, so the resync names
+the re-imported payments again ([book reset](book-reset.md)).
+
 ## Refusals
 
 The whole sync stops, naming the payment, and nothing is stored:
@@ -174,9 +257,14 @@ A token echoed in a response refuses the sync (`credential_echo`).
 
 `crates/wallets/src/file_import/exchange_api/tests/coinos_api.rs` (the
 regtest recording, synthetic records of every type, every refusal, the
-token checks with zero requests), `desktop_api.rs`
+token checks with zero requests), `coinos_invoices.rs` (the regtest
+`/invoices` recording, every invoice status, the drop list against every
+stored column with the main account's id, re-syncs, pending-to-paid
+links, ambiguous links, skipped invoices, status-only errors),
+`crates/setup/tests/merchant_evidence_reset.rs` (both resets), `desktop_api.rs`
 (`coinos_check_reads_one_payment_and_proves_the_token_cannot_spend`), the
 custody rules in `crates/custody/tests/exchange_txid_rules.rs` and
 `crates/journals/tests/exchange_amount_time.rs`
-(`coinos_off_chain_payments_never_match`), and the `coinos-*` entries of
+(`coinos_off_chain_payments_never_match`), and the `coinos-*` and
+`merchant-evidence-*` entries of
 `crates/wallets/scripts/exchange_mutations.json`.

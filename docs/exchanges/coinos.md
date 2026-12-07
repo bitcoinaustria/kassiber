@@ -85,7 +85,9 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
 - **Files / location:** [samples/coinos/](samples/coinos/): `payments.json`,
   the read-only `GET /payments` answer of one regtest account after every
   scenario (17 payments; regtest values only), and `payments-inflight.json`,
-  the same account while a failing Lightning payment was in flight. The
+  the same account while a failing Lightning payment was in flight, and
+  `invoices.json`, its `GET /invoices` answer (11 invoices, read as
+  [merchant evidence](../reference/coinos.md#merchant-invoices)). The
   loopback tests read both and also build synthetic records for the types
   regtest did not reach.
 - **Row types covered:** Lightning receipts and payments, a BOLT12 receipt,

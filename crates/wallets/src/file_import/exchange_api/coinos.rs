@@ -14,6 +14,8 @@ use crate::file_import::markers;
 use contract::PaymentHash;
 use std::collections::BTreeSet;
 
+mod invoices;
+
 /// A token the server refuses (401) or a route it does not grant.
 const REFUSED: &[u16] = &[401, 403];
 const TOKEN_HINT: &str = "Sign in at coinos.io, open coinos.io/docs and copy the read-only token (its id ends in -ro); never paste the main token, which can spend.";
@@ -70,6 +72,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         }
     }
     let (mut seen, mut unconfirmed) = (BTreeSet::new(), 0i64);
+    let mut paid = invoices::Paid::new();
     // Coinos lists the newest first; records are stored oldest first.
     for row in rows.iter().rev() {
         if identifier(at(row, "id")).is_some_and(|id| !seen.insert(id)) {
@@ -78,12 +81,30 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         match payment(row)? {
             None => unconfirmed += 1,
             Some(event) => {
+                if let Some(invoice) = identifier(at(row, "iid")) {
+                    paid.entry(invoice)
+                        .or_default()
+                        .insert(lossy(&event.external_id));
+                }
                 mapper.admit(&["BTC"]);
                 mapper.push(event)?;
             }
         }
     }
     mapper.counted(dict([("unconfirmed_payments", Py::from(unconfirmed))]));
+    // The invoices are evidence the sync adds; the desktop's setup preview
+    // reads the payments only.
+    if mapper.enriches() {
+        mapper.merchant(match invoices::read_all(client, &paid) {
+            Ok(batch) => batch,
+            // An error answer or a broken list never blocks the payments
+            // (owner, 2026-12-06): no evidence this sync, said why. A refused
+            // token, consent, the offline gate or a transport failure still
+            // stops the sync.
+            Err(error) if invoices::unreadable(&error) => invoices::unavailable(&error),
+            Err(error) => return Err(error),
+        });
+    }
     Ok(None)
 }
 
@@ -192,11 +213,21 @@ fn headers(bearer: &str) -> [(&'static str, &str); 2] {
     [("Accept", "application/json"), ("Authorization", bearer)]
 }
 
-/// One authenticated GET of `path` (with its query), as JSON.
+/// One authenticated GET of `path` (with its query), as a JSON object.
 fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
+    match read_json(client, path)? {
+        payload @ Py::Dict(_) => Ok(payload),
+        _ => Err(protocol("Coinos response was not a JSON object")),
+    }
+}
+
+/// One authenticated GET of `path` (with its query), as JSON.
+fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     let bearer = format!("Bearer {}", client.key);
     let url = format!("{}{path}", client.base);
-    let response = client.response(&url, &headers(&bearer), REFUSED)?;
+    // Every status comes back here, so no part of an error body (which could
+    // name a webhook or other payment data) reaches an error: only the status.
+    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;
     if REFUSED.contains(&response.status) {
         // Coinos answers a refused token with its own text: never shown.
         return Err(AppError::new(
@@ -209,12 +240,34 @@ fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
             Py::from(i64::from(response.status)),
         )])));
     }
+    if !(200..300).contains(&response.status) {
+        let route = path.split('?').next().unwrap_or(path);
+        return Err(AppError::new(
+            "app_error",
+            format!("Coinos answered HTTP {} for {route}", response.status),
+        )
+        .with_details(dict([(
+            "http_status",
+            Py::from(i64::from(response.status)),
+        )])));
+    }
     std::str::from_utf8(&response.body)
         .ok()
         .and_then(|text| kassiber_pytext::loads(text).ok())
-        .filter(|payload| matches!(payload, Py::Dict(_)))
-        .ok_or_else(|| protocol("Coinos response was not a JSON object"))
+        .ok_or_else(|| protocol("Coinos response was not JSON"))
 }
+
+/// Every HTTP status, so the transport returns each to [`read_json`]
+/// instead of quoting the body (429 and 503 are still retried there).
+static ANY_STATUS: [u16; 500] = {
+    let mut statuses = [0u16; 500];
+    let mut at = 0;
+    while at < 500 {
+        statuses[at] = 100 + at as u16;
+        at += 1;
+    }
+    statuses
+};
 
 /// A JSON integer, exactly.
 fn integer(value: &Py) -> Option<i64> {
@@ -410,7 +463,8 @@ fn lightning_hash(
     }))
 }
 
-/// The payment's evidence, by allowlist: its own ids, amounts, flags, time
+/// The payment's evidence, by allowlist: its own ids (the account's only
+/// when it is not the owner's user id), amounts, flags, time
 /// and display rate, the rail, and what links it to a chain: an on-chain
 /// row's txid (and a receipt's output and address), a Liquid row's txid as
 /// `liquid_txid` (never `txid`, which custody reads as a Bitcoin
@@ -420,8 +474,17 @@ fn lightning_hash(
 /// names no txid.
 fn raw(row: &Py, kind: &str, rail: Option<&'static str>, inbound: bool) -> Option<Py> {
     let mut items: Vec<(&str, Py)> = vec![];
+    // The main account's id is the owner's user id: only another
+    // account's id is kept.
+    let owner = str_or_none(at(row, "uid")).map(|uid| lossy(&uid).to_ascii_lowercase());
     for key in ["id", "aid", "iid", "currency"] {
         if let Py::Str(value) = at(row, key) {
+            let own_id = owner
+                .as_deref()
+                .is_none_or(|uid| lossy(value).trim().to_ascii_lowercase() == uid);
+            if key == "aid" && own_id {
+                continue;
+            }
             items.push((key, Py::Str(value.clone())));
         }
     }

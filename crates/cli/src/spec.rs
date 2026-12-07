@@ -113,6 +113,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.sync-bitcoinde",
     "wallets.import-bitcoinde",
     "wallets.sync-coinos",
+    "wallets.merchant-evidence",
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",

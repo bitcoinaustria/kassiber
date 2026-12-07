@@ -15,7 +15,9 @@
 //! `docs/reference/bank-statements.md`; their tables hold personal financial
 //! data, so a book that never imported a statement carries none of them) and
 //! `provider_trade_holds` (provider trades an importer holds for review,
-//! [Bisq](../../../docs/exchanges/bisq.md)).
+//! [Bisq](../../../docs/exchanges/bisq.md)) and `merchant_evidence`
+//! (source-neutral merchant invoices a sync reads as evidence, never as
+//! accounting input; docs/reference/coinos.md#merchant-invoices).
 use crate::{map_sqlite_error, Result};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -27,10 +29,13 @@ const FIXTURE: &str = include_str!("../fixtures/optional-schema.json");
 pub const BANK_STATEMENTS: &str = "bank_statements";
 /// Provider trades held for review (`provider_trade_holds`).
 pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
+/// Merchant invoices and what they name (`merchant_evidence`).
+pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 /// Every group and the table whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
+    (MERCHANT_EVIDENCE, "merchant_evidence_records"),
 ];
 
 fn fixture() -> &'static Value {
@@ -247,6 +252,38 @@ mod tests {
                 .unwrap();
             assert_eq!(sql, object[3].as_str().unwrap());
         }
+    }
+
+    /// The merchant group: absent until first used, created idempotently
+    /// with the fixture's exact definitions, fails closed when drifted, and
+    /// refused by a Rust build that predates it.
+    #[test]
+    fn the_merchant_group_is_opt_in_exact_and_refused_by_older_builds() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        let manifest: Value = serde_json::from_str(crate::schema::MANIFEST).unwrap();
+        assert!(!present(conn, MERCHANT_EVIDENCE).unwrap());
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        ensure(conn, MERCHANT_EVIDENCE).unwrap();
+        ensure(conn, MERCHANT_EVIDENCE).unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+        assert!(present(conn, MERCHANT_EVIDENCE).unwrap());
+        assert!(!present(conn, PROVIDER_TRADE_HOLDS).unwrap());
+        crate::schema::verify(conn).unwrap();
+        for object in objects(MERCHANT_EVIDENCE) {
+            let sql: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type=? AND name=?",
+                    [object[0].as_str().unwrap(), object[1].as_str().unwrap()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(sql, object[3].as_str().unwrap());
+        }
+        assert!(crate::schema_structure::verify(conn, &manifest).is_err());
+        conn.execute_batch("DROP INDEX idx_merchant_evidence_links_transaction")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
     }
 
     #[test]

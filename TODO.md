@@ -942,8 +942,20 @@ projections stay Python. Progress and remaining work for this slice:
     BOLT12 send without a preimage still links and its network is checked.
   - B: the Coinos v3 history CSV (`coinos-history-YYYY-MM-DD.csv`, the Ark
     spending account; Savings rows stay with the descriptor wallet).
-  - C: merchant evidence (invoices, POS items, the invoice's fiat price) in
-    a source-neutral provenance table, not in the importer.
+  - [x] C: merchant evidence: Coinos invoices (amounts, tip, status, POS
+    items, the fiat price derived from the rate, plain-text memo and the
+    payments that paid them) in the opt-in, source-neutral
+    `merchant_evidence` tables, read by `wallets merchant-evidence`
+    ([merchant invoices](docs/reference/coinos.md#merchant-invoices)).
+  - Merchant evidence follow-ups: move BTCPay's invoices from
+    `btcpay_provenance_records` (and the `commercial_links` that point at
+    them) into `merchant_evidence` without a semantics bump; show the
+    records for a transaction in the desktop's transaction detail and the
+    daemon's `ui.transactions.commercial_context`, and give the assistant a
+    redacted read behind the usual plan/consent gates (memos are personal
+    data); let a network partition carry them instead of refusing; show
+    `merchant_evidence.warnings` (skipped invoices, ambiguous links, an
+    unreadable invoice list) on the desktop's exchange sync card.
   - D: a BTCPay-style Coinos onboarding in the desktop replacing the plain
     token dialog.
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records

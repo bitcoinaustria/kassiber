@@ -153,6 +153,25 @@ pub fn execute(
                 }
             }
         }
+        // Merchant evidence (opt-in; docs/reference/coinos.md#merchant-invoices)
+        // goes with the wipe; its links follow by cascade. The keep-decisions
+        // reset keeps it, like BTCPay provenance, for the resync to name
+        // the re-imported rows. Counted only when the book has the tables.
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::MERCHANT_EVIDENCE)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute(
+                    "DELETE FROM merchant_evidence_records WHERE profile_id = ?",
+                    [&pid],
+                )
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "merchant_evidence_records",
+                Value::Int((n as i64).into()),
+            );
+        }
     } else {
         rebind = crate::book_reset::park_profile(&tx, &wid, &pid, &sources.now(&tx)?)?;
         for sql in DERIVED_DELETES {
