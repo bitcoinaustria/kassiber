@@ -698,6 +698,11 @@ fn keys_never_travel_over_plain_http_to_another_machine() {
                 Some(lan_tor),
                 "through a proxy on another machine",
             ),
+            (
+                "http://exchangeabcdefghij.onion",
+                Some("192.168.1.5:9050"),
+                "through a proxy on another machine",
+            ),
         ];
         for (url, proxy, route) in refused {
             let mut stored = backend(kind, url);
@@ -725,6 +730,7 @@ fn keys_never_travel_over_plain_http_to_another_machine() {
             ("http://[::ffff:127.0.0.1]:9", None),
             ("http://localhost:9", None),
             ("http://exchangeabcdefghij.onion", Some(local_tor)),
+            ("http://exchangeabcdefghij.onion", Some("127.0.0.1:9050")),
             ("https://192.168.1.20:3000", Some(lan_tor)),
         ] {
             let mut stored = backend(kind, url);

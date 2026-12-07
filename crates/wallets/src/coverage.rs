@@ -1108,7 +1108,7 @@ fn exchange_error_view(class: &str) -> (&'static str, &'static str) {
         "config" => ("config_error", "The saved key is incomplete."),
         "plain_http" => (
             "plain_http_refused",
-            "The connection's URL is plain http:// to another machine; Kassiber sends keys only over https://.",
+            "The key would have gone in plain http:// to another machine (the URL's server or its proxy), so it was not sent.",
         ),
         _ => ("app_error", "The sync failed."),
     }

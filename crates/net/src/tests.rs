@@ -552,6 +552,14 @@ fn plain_http_hops_are_other_machines_only() {
         ("http://abcdefghij.onion/api", None, None),
         ("http://abcdefghij.onion/api", local_tor, None),
         ("http://127.0.0.1:3000", local_tor, None),
+        // The documented `HOST:PORT` shorthand is a SOCKS5h proxy.
+        ("http://abcdefghij.onion/api", Some("127.0.0.1:9050"), None),
+        ("http://abcdefghij.onion/api", Some("localhost:9050"), None),
+        (
+            "http://abcdefghij.onion/api",
+            Some("192.168.1.5:9050"),
+            Some(Proxy),
+        ),
         // The hop to a proxy on another machine is in the clear too.
         (
             "http://abcdefghij.onion/api",

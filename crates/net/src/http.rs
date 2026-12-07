@@ -592,7 +592,13 @@ pub fn plain_http_hop(raw: &str, proxy: Option<&str>) -> Option<PlainHttpHop> {
         return None;
     }
     if let Some(proxy) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
-        if !Url::parse(proxy).is_ok_and(|p| on_this_computer(&p)) {
+        // As the transport reads it: `HOST:PORT` is a SOCKS5h proxy.
+        let proxy = if proxy.contains("://") {
+            proxy.to_owned()
+        } else {
+            format!("socks5h://{proxy}")
+        };
+        if !Url::parse(&proxy).is_ok_and(|p| on_this_computer(&p)) {
             return Some(PlainHttpHop::Proxy);
         }
     }
