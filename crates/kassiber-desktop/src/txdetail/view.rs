@@ -860,7 +860,7 @@ fn body(
         col()
             .key("txd-graph-area")
             .w_full()
-            .child(super::graph::section(app, cx, tk, r, layer)),
+            .children(super::graph::section(app, cx, tk, r, layer)),
     );
     // Two columns once the detail container is at least 72 rem wide:
     // `grid-cols-[minmax(0,1fr)_minmax(400px,460px)]` (CSS px; the right column takes its 460).

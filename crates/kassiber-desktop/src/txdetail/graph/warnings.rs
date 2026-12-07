@@ -53,6 +53,18 @@ fn diagnostic(p: Option<&Payload>) -> Option<(&'static str, &'static str)> {
     None
 }
 
+/// A settled record with nothing to draw and nothing to do about it (an exchange trade, a manual
+/// entry, an asset the graph doesn't cover): the panel shows no empty state for it. A Liquid
+/// record that needs a backend, a failed read and the loading state keep theirs.
+pub fn nothing_to_show(p: Option<&Payload>, loading: bool, error: Option<&str>) -> bool {
+    !loading
+        && error.is_none()
+        && p.is_some_and(|p| {
+            p.unsupported_reason.as_deref() != Some("liquid_reference_graph_not_local")
+        })
+        && diagnostic(p).is_none()
+}
+
 fn action_button(c: &Ctx, target: &'static str, key: &'static str) -> El {
     crate::ui::button::button_trailing(
         c.tk,
@@ -90,6 +102,7 @@ pub fn warnings(c: &Ctx, p: Option<&Payload>) -> Option<El> {
         .warnings
         .iter()
         .filter(|w| matches!(w.level.as_deref(), Some("warning") | Some("error")))
+        .filter(|w| c.quarantine != Some(w.code.as_str()))
         .collect();
     if alerts.is_empty() {
         return None;
