@@ -2550,7 +2550,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   smaller receive rows in the earlier export) still books twice; a
   Lightning receive through a coinos name exports only its coin id, so it
   never links by payment hash (offer an amount-and-time suggestion in
-  review, or ask coinos to export the registrar's `lnHash`).
+  review, or ask coinos to export the registrar's `lnHash`); a folded
+  receipt whose replacement row moved its time (Ark `receive` at 10:00,
+  later `ln-receive` at 10:04) falls outside the new export's date range,
+  so the earlier receipt is kept beside the replacement and books twice
+  without a hold (Codex review on #969).
 - [ ] Coinbase API keys: Coinbase expired the legacy HMAC keys the sync
   signs with in February 2025 and accepts only CDP keys, which sign a
   short-lived JWT per request (ES256 or Ed25519), so `wallets sync-coinbase`
