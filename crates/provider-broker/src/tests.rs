@@ -4,8 +4,64 @@ use super::*;
 use crate::protocol::{provider_status, BrokerModel, ProviderState};
 use serde_json::json;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+/// A rendezvous barrier with a bounded wait, so a regression to sequential
+/// probing fails with an assertion instead of deadlocking.
+struct BoundedBarrier {
+    target: usize,
+    arrived: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl BoundedBarrier {
+    fn new(target: usize) -> Self {
+        Self {
+            target,
+            arrived: Mutex::new(0),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn wait(&self, timeout: Duration) -> bool {
+        let mut arrived = self.arrived.lock().unwrap();
+        *arrived += 1;
+        if *arrived >= self.target {
+            self.ready.notify_all();
+            return true;
+        }
+        let (guard, _) = self
+            .ready
+            .wait_timeout_while(arrived, timeout, |n| *n < self.target)
+            .unwrap();
+        *guard >= self.target
+    }
+}
+
+struct ParallelFake {
+    barrier: BoundedBarrier,
+}
+
+impl Adapter for ParallelFake {
+    fn status(&self, cwd: &Path) -> Result<ProviderStatus, BrokerFailure> {
+        assert!(
+            self.barrier.wait(Duration::from_secs(5)),
+            "status probes did not run in parallel"
+        );
+        FAKE.status(cwd)
+    }
+
+    fn chat(
+        &self,
+        request: &ChatRequest,
+        cwd: &Path,
+        bridge: Option<&ToolBridge>,
+        events: &EventSink,
+    ) -> Result<(), BrokerFailure> {
+        FAKE.chat(request, cwd, bridge, events)
+    }
+}
 
 /// Behaves by the request's model (chat) or provider (status).
 struct Fake;
@@ -15,8 +71,6 @@ static FAKE: Fake = Fake;
 impl Adapter for Fake {
     fn status(&self, cwd: &Path) -> Result<ProviderStatus, BrokerFailure> {
         assert!(cwd.is_dir());
-        // Slow enough that sequential probes would show in the timing test.
-        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(
             std::fs::read_dir(cwd).unwrap().count(),
             0,
@@ -127,16 +181,17 @@ fn run(input: &str) -> (Result<(), BrokerFailure>, Vec<serde_json::Value>) {
 
 #[test]
 fn status_probes_the_scope_in_parallel_in_fresh_directories() {
-    let started = Instant::now();
-    let (result, events) =
-        run("{\"command\":\"status\",\"providers\":[\"codex\",\"claude\",\"opencode\"]}\n");
-    result.unwrap();
-    // Three 300 ms probes, run together.
-    assert!(
-        started.elapsed() < Duration::from_millis(850),
-        "{:?}",
-        started.elapsed()
+    let adapter: &'static ParallelFake = Box::leak(Box::new(ParallelFake {
+        barrier: BoundedBarrier::new(3),
+    }));
+    let (events, captured) = EventSink::capture();
+    let result = dispatch(
+        input_from("{\"command\":\"status\",\"providers\":[\"codex\",\"claude\",\"opencode\"]}\n"),
+        &events,
+        &|_| adapter as &dyn Adapter,
     );
+    let events = captured.events();
+    result.unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["type"], "result");
     let providers: Vec<_> = events[0]["data"]

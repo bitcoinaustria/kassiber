@@ -207,13 +207,16 @@ Before push or PR, run the full gate:
 It refuses a toolchain other than the pinned one and checks the locked test
 data, then runs `cargo fmt` and clippy, the workspace tests, the mutation
 catalog check (`cargo run -p kassiber-mutation-check -- check`), the
-ledger-feature check, the egress observer and `kassiber` test-harness tests,
-the check that a product build carries no test hooks, the desktop app's
-format, clippy and unit-test checks (`crates/kassiber-desktop/packaging/ci/rune-checks.sh
---skip-scenes`), and the recorded-session replay (`scripts/replay-sessions.sh`).
-The CI lanes, including the regtest integration lanes, are
-explained in [Testing](docs/reference/testing.md#pull-request-ci). The full
-gate is required before calling work push-ready.
+ledger-feature and CLI-archive checks, the tooling tests, the egress observer
+(`--lib --test startup`) and `kassiber` test-harness tests, the check that a
+product build carries no test hooks, and the desktop app's format, clippy and
+unit-test checks (`crates/kassiber-desktop/packaging/ci/rune-checks.sh
+--skip-scenes`). Set `KASSIBER_QUALITY_GATE_SESSION_REPLAY=1` to also run the
+recorded-session replay (`scripts/replay-sessions.sh`), which runs nightly and
+on demand in `.github/workflows/integration.yml`. The CI lanes, including the
+regtest integration lanes, are explained in
+[Testing](docs/reference/testing.md#pull-request-ci). The full gate is required
+before calling work push-ready.
 
 A change that moves or rewrites tests reruns the affected mutation catalogs
 with `cargo run -p kassiber-mutation-check -- run <suite>`; it must not lose

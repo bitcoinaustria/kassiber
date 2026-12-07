@@ -591,7 +591,7 @@ fn page_header(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: &Snapshot) -> El {
                     }),
             ),
         ];
-        let w = tk.r(if crate::i18n::lang() == crate::i18n::Lang::De {
+        let w = tk.r(if crate::i18n::lang().is_german() {
             17.0
         } else {
             14.0

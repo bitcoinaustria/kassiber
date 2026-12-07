@@ -55,14 +55,22 @@ fn source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables(
     let cases: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("data/source_funds_report.json")).unwrap();
     assert!(cases.len() >= 200);
+    // Run the full 200+ corpus on plaintext and a representative slice on
+    // SQLCipher so both storage codecs are verified without doubling every case.
     for passphrase in [None, Some("synthetic-source-funds-report-passphrase")] {
         let root = tempfile::tempdir().unwrap();
         let book = Book::create(&root.path().join("data"), passphrase).unwrap();
         let conn = book.connection();
-        for case in &cases {
+        let slice = if passphrase.is_some() {
+            &cases[..cases.len().min(8)]
+        } else {
+            &cases[..]
+        };
+        let initial = dump(conn);
+        for case in slice {
             conn.execute_batch("SAVEPOINT report_case").unwrap();
             conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
-            let before = dump(conn);
+            let before_changes = conn.total_changes();
             let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
             let actual = outcome(kassiber_reports::execute(
                 conn,
@@ -89,10 +97,11 @@ fn source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables(
                     &expected[index.saturating_sub(80)..expected.len().min(index + 240)]
                 );
             }
-            assert_eq!(dump(conn), before, "{}", case["name"]);
+            assert_eq!(conn.total_changes(), before_changes, "{}", case["name"]);
             conn.execute_batch("ROLLBACK TO report_case;RELEASE report_case")
                 .unwrap();
         }
+        assert_eq!(dump(conn), initial);
     }
 }
 
@@ -100,34 +109,28 @@ fn source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables(
 fn source_funds_structural_lineage_preserves_ancestors_authority_and_all_tables() {
     let cases: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("data/source_funds_lineage.json")).unwrap();
-    for passphrase in [None, Some("synthetic-lineage-passphrase")] {
-        let root = tempfile::tempdir().unwrap();
-        let book = Book::create(&root.path().join("data"), passphrase).unwrap();
-        let before = dump(book.connection());
-        for case in &cases {
-            let rows = case["rows"].as_array().unwrap();
-            let owned = case["owned"].as_array().unwrap();
-            let actual = kassiber_custody::source_funds::structural_pairs(rows, owned);
-            let actual: Vec<_> = actual
-                .into_iter()
-                .map(|((from, to), (amount, gross))| serde_json::json!([from, to, amount, gross]))
-                .collect();
-            assert_eq!(
-                serde_json::to_string(&actual).unwrap(),
-                serde_json::to_string(&case["expected"]).unwrap(),
-                "{}",
-                case["name"]
-            );
-            assert_eq!(dump(book.connection()), before, "{}", case["name"]);
-        }
+    for case in &cases {
+        let rows = case["rows"].as_array().unwrap();
+        let owned = case["owned"].as_array().unwrap();
+        let actual = kassiber_custody::source_funds::structural_pairs(rows, owned);
+        let actual: Vec<_> = actual
+            .into_iter()
+            .map(|((from, to), (amount, gross))| serde_json::json!([from, to, amount, gross]))
+            .collect();
         assert_eq!(
-            kassiber_custody::source_funds::weighted(
-                &[i64::MAX as i128 * 1000, i64::MAX as i128 * 1000],
-                i64::MAX as i128
-            ),
-            vec![4611686018427387904, 4611686018427387903]
+            serde_json::to_string(&actual).unwrap(),
+            serde_json::to_string(&case["expected"]).unwrap(),
+            "{}",
+            case["name"]
         );
     }
+    assert_eq!(
+        kassiber_custody::source_funds::weighted(
+            &[i64::MAX as i128 * 1000, i64::MAX as i128 * 1000],
+            i64::MAX as i128
+        ),
+        vec![4611686018427387904, 4611686018427387903]
+    );
 }
 
 #[test]

@@ -26,21 +26,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use rune::{El, Tx, row};
 
 use crate::app::{App, ToastTone};
-use crate::i18n::{Lang, t, tr};
+use crate::i18n::{Lang, t, t_in, tr, tr_in};
 use crate::persist::file::Os;
 use crate::theme::Tk;
-
-/// This module's own messages (Rune's; the web has none): English or German.
-fn pick_in(lang: Lang, en: &str, de: &str) -> String {
-    match lang {
-        Lang::De => de.to_owned(),
-        Lang::En => en.to_owned(),
-    }
-}
-
-fn pick(en: &str, de: &str) -> String {
-    pick_in(crate::i18n::lang(), en, de)
-}
 
 /// How long a toast with actions stays (a plain toast stays 6 s), and how long it stays once
 /// the pointer or keyboard focus leaves it.
@@ -147,20 +135,11 @@ impl Saved {
             crate::reports::report::managed(app, &self.path)?
         } else {
             std::fs::canonicalize(&self.path).map_err(|e| {
-                format!(
-                    "{} {e}",
-                    pick(
-                        "The saved file could not be found:",
-                        "Die gespeicherte Datei wurde nicht gefunden:"
-                    )
-                )
+                format!("{} {e}", t("chrome:notifications.action.savedFileNotFound"))
             })?
         };
         if now != self.path || now.is_dir() != self.dir {
-            return Err(pick(
-                "The saved file changed since it was exported.",
-                "Die gespeicherte Datei hat sich seit dem Export geändert.",
-            ));
+            return Err(t("chrome:notifications.action.savedFileChanged"));
         }
         Ok(now)
     }
@@ -390,10 +369,7 @@ fn run(app: &mut App, saved: &Saved, act: Act) {
         app.toast(
             ToastTone::Error,
             &failed_title,
-            Some(pick(
-                "This file type is not opened from Kassiber.",
-                "Dieser Dateityp wird nicht aus Kassiber geöffnet.",
-            )),
+            Some(t("chrome:notifications.action.fileTypeNotOpened")),
             Some("file-open"),
         );
         return;
@@ -428,11 +404,7 @@ fn run(app: &mut App, saved: &Saved, act: Act) {
 
 /// Runs each command until one works; the last failure's message otherwise (in `lang`).
 fn run_chain(cmds: &[Cmd], lang: Lang) -> Result<(), String> {
-    let mut last = pick_in(
-        lang,
-        "No command could open it.",
-        "Kein Befehl konnte sie öffnen.",
-    );
+    let mut last = t_in("chrome:notifications.action.noCommandOpened", lang);
     for c in cmds {
         let out = std::process::Command::new(c.program)
             .args(&c.args)
@@ -453,22 +425,18 @@ fn run_chain(cmds: &[Cmd], lang: Lang) -> Result<(), String> {
                     .take(200)
                     .collect::<String>();
                 last = if line.is_empty() {
-                    format!(
-                        "{} {}{}",
-                        c.program,
-                        pick_in(lang, "exited with ", "endete mit "),
-                        status_text(&o.status, lang)
-                    )
+                    exit_message(c.program, &o.status, lang)
                 } else {
                     line
                 };
             }
             Err(e) => {
-                last = format!(
-                    "{} {} {e}",
-                    c.program,
-                    pick_in(lang, "could not start:", "konnte nicht starten:")
-                )
+                let err = e.to_string();
+                last = tr_in(
+                    "chrome:notifications.action.commandStartFailed",
+                    lang,
+                    &[("program", c.program), ("error", &err)],
+                );
             }
         }
     }
@@ -476,10 +444,21 @@ fn run_chain(cmds: &[Cmd], lang: Lang) -> Result<(), String> {
 }
 
 /// `exit status: 1` / `Exit-Status 1`, with the sentence's full stop.
-fn status_text(status: &std::process::ExitStatus, lang: Lang) -> String {
+fn exit_message(program: &str, status: &std::process::ExitStatus, lang: Lang) -> String {
     match status.code() {
-        Some(c) => pick_in(lang, &format!("status {c}."), &format!("Status {c}.")),
-        None => pick_in(lang, "a signal.", "einem Signal."),
+        Some(c) => {
+            let code = c.to_string();
+            tr_in(
+                "chrome:notifications.action.commandExitedStatus",
+                lang,
+                &[("program", program), ("code", &code)],
+            )
+        }
+        None => tr_in(
+            "chrome:notifications.action.commandExitedSignal",
+            lang,
+            &[("program", program)],
+        ),
     }
 }
 

@@ -1,38 +1,18 @@
-//! NEW STRINGS — not in the web i18n bundles.
-//!
-//! The picker overhaul (owner request) replaced the LOCAL / REMOTE pills with one quiet line
-//! under the provider's name saying where prompts go. Where the web already has the words
-//! (`assistant:modelPicker.postureHint.*`) they are reused; the lines that name the Mac, the
-//! network, a host or a vendor live here in English and German until the bundles gain keys.
+//! Model picker disclosure lines, backed by `assistant:modelPicker.*`.
 
-use crate::i18n::{Lang, lang, t};
+use crate::i18n::{t, tr};
 
 use super::data::Where;
-
-fn pick(en: &str, de: &str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        _ => en.to_owned(),
-    }
-}
 
 /// The disclosure line for a provider (or a model whose posture differs from its provider's).
 pub fn disclosure(w: &Where) -> String {
     match w {
-        Where::ThisDevice if cfg!(target_os = "macos") => {
-            pick("Runs on this Mac", "Läuft auf diesem Mac")
-        }
+        Where::ThisDevice if cfg!(target_os = "macos") => t("assistant:modelPicker.where.thisMac"),
         Where::ThisDevice => t("assistant:modelPicker.postureHint.local"),
-        Where::Network => pick("On your network", "In deinem Netzwerk"),
-        Where::Host(h) => pick(&format!("Runs on {h}"), &format!("Läuft auf {h}")),
-        Where::Vendor(v) => pick(
-            &format!("Sends prompts to {v}"),
-            &format!("Sendet Prompts an {v}"),
-        ),
-        Where::OpenCode => pick(
-            "Sends prompts to the model services OpenCode uses",
-            "Sendet Prompts an die Modelldienste, die OpenCode nutzt",
-        ),
+        Where::Network => t("assistant:modelPicker.where.network"),
+        Where::Host(h) => tr("assistant:modelPicker.where.host", &[("host", h)]),
+        Where::Vendor(v) => tr("assistant:modelPicker.where.vendor", &[("vendor", v)]),
+        Where::OpenCode => t("assistant:modelPicker.where.openCode"),
         Where::Tee => t("assistant:modelPicker.postureHint.tee"),
         Where::Remote => t("assistant:modelPicker.postureHint.remote"),
     }
@@ -40,7 +20,7 @@ pub fn disclosure(w: &Where) -> String {
 
 /// The rail's and the header's warning after a check of this provider failed.
 pub fn check_failed() -> String {
-    pick("Last check failed", "Letzte Prüfung fehlgeschlagen")
+    t("assistant:modelPicker.where.checkFailed")
 }
 
 #[cfg(test)]

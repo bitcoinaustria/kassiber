@@ -337,7 +337,10 @@ pub fn duration(secs: f64) -> String {
     }
     let v = if s < 10.0 {
         let v = format!("{:.1}", (s * 10.0).floor() / 10.0);
-        if crate::i18n::lang() == crate::i18n::Lang::De {
+        if matches!(
+            crate::i18n::lang(),
+            crate::i18n::Lang::De | crate::i18n::Lang::DeDe
+        ) {
             v.replace('.', ",")
         } else {
             v

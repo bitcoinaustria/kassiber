@@ -52,6 +52,8 @@ pub fn provider_name(kind: &str) -> &'static str {
 /// `ExchangeKeyGuide`.
 pub struct KeyGuide {
     pub key_page_url: &'static str,
+    /// Provider permission names, shown verbatim; an entry starting with
+    /// `connections:` is a locale key for an explanatory label instead.
     pub grant: &'static [&'static str],
     pub deny: &'static [&'static str],
 }
@@ -131,8 +133,8 @@ pub fn key_guide(kind: &str) -> KeyGuide {
         // refuses the main token, which can spend.
         "coinos" => KeyGuide {
             key_page_url: "https://coinos.io/docs",
-            grant: &["Read-only token"],
-            deny: &["Main token (it can spend)"],
+            grant: &["connections:exchange.guide.coinos_grant"],
+            deny: &["connections:exchange.guide.coinos_deny"],
         },
         _ => KeyGuide {
             key_page_url: "https://pro.kraken.com/app/settings/api",
@@ -323,6 +325,27 @@ mod tests {
         assert!(is_kind("coinos") && !needs_secret("coinos"));
         assert_eq!(provider_name("coinos"), "Coinos");
         assert_eq!(key_guide("coinos").key_page_url, "https://coinos.io/docs");
+        // Coinos's labels are prose, so they resolve through both locale bundles.
+        for item in key_guide("coinos")
+            .grant
+            .iter()
+            .chain(key_guide("coinos").deny)
+        {
+            let key = item.strip_prefix("connections:").expect("a locale key");
+            for lang in ["en", "de"] {
+                let path = format!(
+                    "{}/../../assets/i18n/locales/{lang}/connections.json",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                let bundle: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+                let pointer = format!("/{}", key.replace('.', "/"));
+                assert!(
+                    bundle.pointer(&pointer).and_then(|v| v.as_str()).is_some(),
+                    "{lang}: {key}"
+                );
+            }
+        }
         assert_eq!(provider_name("binance"), "Binance");
         assert_eq!(provider_name("bitcoinde"), "Bitcoin.de");
     }

@@ -42,7 +42,9 @@ run python3 -I -m unittest discover -s tests/integration -t . -p test_product_fr
 if [ -n "${KASSIBER_CUSTODY_REPLAY_DIR:-}" ]; then
   run cargo run --release --locked -p kassiber-custody --example custody-replay -- "$KASSIBER_CUSTODY_REPLAY_DIR"
 fi
-run cargo test -p kassiber-net --features test-observer --locked
+# Run only the `test-observer`-gated targets; `chokepoint` and `dependencies`
+# already ran in the workspace pass above.
+run cargo test -p kassiber-net --features test-observer --locked --lib --test startup
 run cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
 run cargo test -p kassiber --features test-harness --locked
 run cargo build -p kassiber --features test-harness --locked
@@ -51,8 +53,11 @@ run scripts/check-no-test-tape.sh --expect-tape target/debug/kassiber
 # and without Rune's agent tooling, and its unit tests (the scene check runs on demand).
 run crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes
 # The parity sessions recorded where Rust and Python agreed
-# (docs/reference/testing.md#replaying-the-recorded-sessions).
-run scripts/replay-sessions.sh
+# (docs/reference/testing.md#replaying-the-recorded-sessions) now run nightly
+# in integration.yml; opt in locally with KASSIBER_QUALITY_GATE_SESSION_REPLAY=1.
+if [ "${KASSIBER_QUALITY_GATE_SESSION_REPLAY:-0}" = 1 ]; then
+  run scripts/replay-sessions.sh
+fi
 
 echo
 echo "quality gate passed"

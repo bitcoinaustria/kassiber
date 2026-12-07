@@ -311,7 +311,10 @@ pub fn pct_label(v: f64, span: f64) -> String {
         2
     };
     let mut s = format!("{:.*}", decimals, v.abs());
-    if crate::i18n::lang() == crate::i18n::Lang::De {
+    if matches!(
+        crate::i18n::lang(),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe
+    ) {
         s = s.replace('.', ",");
     }
     let zero = s.chars().all(|c| matches!(c, '0' | '.' | ','));

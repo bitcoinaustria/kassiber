@@ -465,20 +465,19 @@ pub fn date_time(value: &str, lang: Lang, offset: impl Fn(f64) -> i64) -> String
     let day = Day::from_epoch_days(local.div_euclid(86_400));
     let r = local.rem_euclid(86_400);
     let (h, m) = (r / 3600, r / 60 % 60);
-    match lang {
-        Lang::En => {
-            let ap = if h < 12 { "AM" } else { "PM" };
-            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-            format!(
-                "{} {}, {}, {}:{:02}\u{202f}{ap}",
-                MONTHS[(day.m - 1) as usize],
-                day.d,
-                day.y,
-                h12,
-                m
-            )
-        }
-        Lang::De => format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, h, m),
+    if lang.is_german() {
+        format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, h, m)
+    } else {
+        let ap = if h < 12 { "AM" } else { "PM" };
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+        format!(
+            "{} {}, {}, {}:{:02}\u{202f}{ap}",
+            MONTHS[(day.m - 1) as usize],
+            day.d,
+            day.y,
+            h12,
+            m
+        )
     }
 }
 

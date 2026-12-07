@@ -8,14 +8,14 @@
     "totalBalance": "Gesamtguthaben",
     "walletBalance": "Wallet-Guthaben",
     "balanceChain": "Beobachteter On-chain-Bestand",
-    "balanceBooks": "Verarbeitetes Buchguthaben",
-    "balanceTransactions": "Vorläufiges Transaktionsguthaben",
-    "balanceMixed": "On-chain, wo verfügbar, sonst Buchguthaben",
+    "balanceBooks": "Verarbeiteter Buchsaldo",
+    "balanceTransactions": "Vorläufiger Transaktionssaldo",
+    "balanceMixed": "On-chain, wo verfügbar, sonst Buchsaldo",
     "balanceNeedsJournals": "Journale ausstehend · diese vorläufige Summe kann sich ändern",
-    "balanceQuarantines_one": "{{count}} Quarantäne · Buchsicht kann sich nach Prüfung ändern",
-    "balanceQuarantines_other": "{{count}} Quarantänen · Buchsicht kann sich nach Prüfung ändern",
+    "balanceQuarantines_one": "{{count}} in Quarantäne · Buchhaltungsansicht kann sich nach Prüfung ändern",
+    "balanceQuarantines_other": "{{count}} in Quarantäne · Buchhaltungsansicht kann sich nach Prüfung ändern",
     "totalTransactions": "Transaktionen gesamt",
-    "totalTransactionsDetail": "Über Wallets importiert",
+    "totalTransactionsDetail": "Aus allen Wallets importiert",
     "upToDateNotUpToDate": "{{count}} noch nicht aktuell",
     "openTransactions": "Alle Wallet-Transaktionen öffnen",
     "openReview": "Transaktionsprüfung öffnen",
@@ -23,14 +23,14 @@
     "taxFreeCurrent": "Aktuell",
     "taxFreeTaxable": "Steuerpflichtig {{taxable}}",
     "taxFreeNeedsJournals": "Journale nötig",
-    "taxFreeQuarantines_one": "{{count}} Quarantäne",
-    "taxFreeQuarantines_other": "{{count}} Quarantänen",
-    "taxFreeBlockedJournals": "Verarbeite Journale, bevor du dich auf dieses Guthaben verlässt",
-    "taxFreeBlockedQuarantines": "Prüfe Quarantänen, bevor du dich auf dieses Guthaben verlässt",
+    "taxFreeQuarantines_one": "{{count}} in Quarantäne",
+    "taxFreeQuarantines_other": "{{count}} in Quarantäne",
+    "taxFreeBlockedJournals": "Verarbeite die Journale, bevor du dich auf dieses Guthaben verlässt",
+    "taxFreeBlockedQuarantines": "Prüfe Einträge in Quarantäne, bevor du dich auf dieses Guthaben verlässt",
     "upToDate": "Aktuell",
     "upToDateAllSources": "Alle konfigurierten Quellen",
     "upToDateRefreshingNow": "{{count}} werden gerade aktualisiert",
-    "needsAttention": "Benötigt Aufmerksamkeit",
+    "needsAttention": "Braucht Aufmerksamkeit",
     "needsAttentionFailed": "Fehlgeschlagene Quelle(n)",
     "needsAttentionNoFailed": "Keine fehlgeschlagenen Quellen",
     "balanceNoMarketRate": "Kein Marktkurs · Fiat-Wert nicht verfügbar"
@@ -81,8 +81,8 @@
       "firstPartyInfra": "eigene Infrastruktur",
       "addresses_one": "{{count}} Adresse",
       "addresses_other": "{{count}} Adressen",
-      "channels_one": "{{count}} Kanal",
-      "channels_other": "{{count}} Kanäle",
+      "channels_one": "{{count}} Channel",
+      "channels_other": "{{count}} Channels",
       "gapLimit": "Gap Limit {{gap}}",
       "deprecated": "veraltet"
     },
@@ -105,7 +105,7 @@
     "fullRescan": "Vollständiger Rescan",
     "refresh": "Aktualisieren",
     "refreshing": "Wird aktualisiert",
-    "refreshAction": "{{action}} {{label}}",
+    "refreshAction": "{{action}}: {{label}}",
     "metric": {
       "balance": "Guthaben",
       "transactions": "Transaktionen",
@@ -127,9 +127,9 @@
     },
     "reconcile": {
       "onChainInventory": "On-chain-Bestand",
-      "watchOnlyTruth": "Watch-only-Quelle der Wahrheit",
+      "watchOnlyTruth": "Maßgebliche Watch-only-Quelle",
       "recordedInBooks": "Im Buch erfasst",
-      "feedsTaxReports": "Speist Steuer & Berichte",
+      "feedsTaxReports": "Grundlage für Steuer & Berichte",
       "onChainNotInBooks": "{{amount}} on-chain, nicht im Buch",
       "inBooksNotOnChain": "{{amount}} im Buch, nicht on-chain",
       "inboundExcluded": "Ein Eingang ist ausgeschlossen oder der Sync ist veraltet — aktualisiere oder blende ausgeschlossene Transaktionen wieder ein.",
@@ -158,7 +158,7 @@
       "importedConfidence": "importiert",
       "groupFallback": "Samourai-Gruppe",
       "toxicChange": "Toxic-Change-Ausgaben bleiben meldepflichtig und brauchen normale Bewertungsnachweise.",
-      "postmixNote": "Postmix-Zeilen ohne exakte Whirlpool-Metadaten werden mit mindestens einem Mix angezeigt; Kassiber beansprucht keine exakte Sat-Herkunft über andere Teilnehmer.",
+      "postmixNote": "Postmix-Zeilen ohne exakte Whirlpool-Metadaten werden mit mindestens einem Mix angezeigt; Kassiber behauptet keine exakte Sat-Herkunft über andere Teilnehmende.",
       "stale": "Die Samourai-Daten sind veraltet. Aktualisiere, bevor du dich auf Wallet-Details, Berichte oder Mittelherkunft verlässt.",
       "refreshSource": "Samourai-Quelle aktualisieren",
       "sectionLabel": {
@@ -263,7 +263,7 @@
       "description": "Gib die Datenbank-Passphrase erneut ein, um das für {{label}} gespeicherte Wallet-Export-Material zu kopieren.",
       "descriptionEncrypted": "Gib die Datenbank-Passphrase erneut ein, um das für {{label}} gespeicherte Wallet-Export-Material zu kopieren.",
       "descriptionPlaintext": "Dieses Buch ist nicht verschlüsselt. Bestätige das Kopieren des für {{label}} gespeicherten Wallet-Export-Materials.",
-      "descriptorWithChange": "Empfang + Wechsel",
+      "descriptorWithChange": "Empfangs- + Change-Material",
       "descriptorOnly": "Watch-only-Material",
       "includesChange": "Der Change-Descriptor wird in der nächsten Zeile mitkopiert.",
       "passphrase": "Datenbank-Passphrase",
@@ -302,7 +302,7 @@
       "keepCurrentBackendNamed": "Aktuelles Backend behalten ({{name}})",
       "useDefaultBitcoinBackend": "Standard-Bitcoin-Backend verwenden",
       "backendOptionDefault": " (Standard)",
-      "liquidBackendHelper": "Liquid-Wallet-Quellen benötigen ein ausdrückliches Liquid-Backend.",
+      "liquidBackendHelper": "Wähle ein explizit gewähltes Liquid-Backend für diese Wallet oder verwende das Standard-Backend.",
       "backendHelper": "Wähle ein Backend nur für diese Wallet-Quelle.",
       "descriptorOrXpub": "Wallet-Export oder xpub",
       "materialPlaceholder": "Füge einen neuen Descriptor oder einen Extended Public Key zum Überschreiben ein",
@@ -310,13 +310,13 @@
       "detectedWithHint": "Erkannt: {{label}} — {{hint}}",
       "materialHelper": "Lass das Feld leer, außer du musst das gespeicherte Wallet-Material ändern.",
       "scriptTypesLabel": "Zu beobachtende Adresstypen",
-      "scriptTypesHelper": "Kassiber beobachtet Empfangs- und Wechseladressen für jeden gewählten Typ. Ein neuer Typ scannt diese Wallet neu.",
+      "scriptTypesHelper": "Kassiber beobachtet Empfangs- und Wechselgeldadressen (Change) für jeden gewählten Typ. Ein neuer Typ scannt diese Wallet neu.",
       "errorSelectScriptType": "Wähle mindestens einen Adresstyp zum Beobachten.",
       "gapLimit": "Gap Limit",
       "gapLimitHelper": "Erhöhe das für Wallets mit langen Folgen ungenutzter Adressen, bis 5.000. Größere Werte brauchen länger zum Synchronisieren.",
       "birthday": "Wallet-Geburtstag",
       "birthdayHelper": "Das echte erste Nutzungsdatum der Wallet, wenn ein Backend historische Abdeckung benötigt.",
-      "birthdayCoreHelper": "Verwende das echte erste Nutzungsdatum. Eine geprunte Node kann nur die noch vorhandene Historie neu scannen.",
+      "birthdayCoreHelper": "Verwende das echte erste Nutzungsdatum. Ein geprunter Node kann nur die noch vorhandene Historie neu scannen.",
       "btcpayInstance": "BTCPay-Instanz",
       "keepCurrentInstance": "Aktuelle Instanz behalten",
       "btcpayStoreId": "BTCPay-Store-ID",
@@ -328,14 +328,14 @@
       "browse": "Durchsuchen…",
       "selectExportFileTitle": "Exportdatei von {{label}} auswählen",
       "provenanceRoutes": "BTCPay-Herkunftsrouten",
-      "provenanceRoutesHelper": "Entferne nur bei den Store-/Zahlungsmethode-Verknüpfungen das Häkchen, die diese Wallet nicht mehr anreichern soll.",
+      "provenanceRoutesHelper": "Entferne das Häkchen nur bei den Store-/Zahlungsmethoden-Verknüpfungen, mit denen diese Wallet nicht mehr angereichert werden soll.",
       "keepProvenanceRoute": "Route behalten",
       "clearProvenance": "BTCPay-Herkunftsrouten leeren",
       "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Wallet hinzufügen“ erneut hinzu.",
       "deprecated": "Veraltete Wallet",
       "deprecatedHelper": "Behält die Historie, überspringt diese Wallet aber bei „Alle aktualisieren“ und der Hintergrund-Aktualisierung. Manuell aktualisieren geht weiterhin.",
       "passphrase": "Passphrase",
-      "plaintextChallenge": "Challenge für Klartext-Änderung",
+      "plaintextChallenge": "Bestätigung für Änderung im Klartextmodus",
       "saving": "Wird gespeichert…",
       "errorEnterLabel": "Gib ein Verbindungslabel ein.",
       "errorChangeNothing": "Ändere das Label oder aktualisiere mindestens ein Feld.",
@@ -349,11 +349,11 @@
     },
     "delete": {
       "title": "Verbindung entfernen",
-      "description": "Entfernt {{label}} und die damit importierten Transaktionen. Tippe zur Bestätigung {{challenge}} und den genauen Namen der Verbindung.",
-      "challengePassphrase": "der Datenbank-Passphrase",
-      "challengePlaintext": "der Klartext-Challenge für lokales Löschen",
+      "description": "Entfernt {{label}} und die damit importierten Transaktionen. Gib zur Bestätigung {{challenge}} und den genauen Namen der Verbindung ein.",
+      "challengePassphrase": "die Datenbank-Passphrase",
+      "challengePlaintext": "die Klartext-Bestätigung für lokales Löschen",
       "passphrase": "Passphrase",
-      "plaintextChallenge": "Challenge für Klartext-Löschung",
+      "plaintextChallenge": "Bestätigung für Löschung im Klartextmodus",
       "connectionLabel": "Verbindungslabel",
       "removing": "Wird entfernt…",
       "errorConfirmLabel": "Tippe {{label}}, um das Entfernen zu bestätigen.",
@@ -372,8 +372,8 @@
       "backendRequiredBody": "Füge ein Backend hinzu, um diese Wallet zu synchronisieren. Kassiber fügt keines automatisch hinzu.",
       "addBackend": "Backend hinzufügen",
       "rescanCoverageFailed": "Es konnte nicht geprüft werden, ob Bitcoin Core diese Wallet erneut scannen kann.",
-      "rescanBirthdayRequired": "Gib das echte erste Nutzungsdatum der Wallet ein, bevor du mit dieser geprunten Node erneut scannst.",
-      "rescanPrunedBlocked": "Diese Wallet beginnt am {{birthday}}, aber die Node hat Blöcke nur ab etwa {{retained}}. Die normale Aktualisierung funktioniert; ein vollständiger Rescan braucht eine ungeprunte Node oder ein anderes Backend.",
+      "rescanBirthdayRequired": "Gib das echte erste Nutzungsdatum der Wallet ein, bevor du mit diesem geprunten Node erneut scannst.",
+      "rescanPrunedBlocked": "Diese Wallet beginnt am {{birthday}}, aber der Node hat Blöcke nur ab etwa {{retained}}. Die normale Aktualisierung funktioniert; ein vollständiger Rescan braucht einen ungeprunten Node oder ein anderes Backend.",
       "retainedDateUnknown": "einem unbekannten Datum"
     },
     "utxoTransaction": {
@@ -384,7 +384,7 @@
     },
     "imports": {
       "title": "Importe",
-      "description": "Datei-Importe, die in dieser Verbindung gelandet sind.",
+      "description": "Dateien, die in diese Verbindung importiert wurden.",
       "summary_one": "{{count}} Transaktion · {{date}}",
       "summary_other": "{{count}} Transaktionen · {{date}}",
       "mapped": "Spalten zugeordnet",
@@ -393,7 +393,7 @@
       "rolledBackBody_one": "{{count}} Transaktion aus {{file}} gelöscht.",
       "rolledBackBody_other": "{{count}} Transaktionen aus {{file}} gelöscht.",
       "confirmTitle": "Diesen Import zurücknehmen?",
-      "confirmBody_one": "Das löscht die {{count}} Transaktion, die {{file}} erstellt hat. Zeilen, die nur ergänzt wurden, bleiben erhalten — und die Verbindung selbst auch.",
+      "confirmBody_one": "Dadurch wird {{count}} Transaktion gelöscht, die durch {{file}} erstellt wurde.",
       "confirmBody_other": "Das löscht die {{count}} Transaktionen, die {{file}} erstellt hat. Zeilen, die nur ergänzt wurden, bleiben erhalten — und die Verbindung selbst auch.",
       "alsoRemoved": "Ebenfalls gelöscht: {{items}}.",
       "cancel": "Abbrechen",
@@ -406,7 +406,7 @@
       "backToWallets": "Zurück zu den Wallets",
       "refresh": "Aktualisieren",
       "refreshing": "Wird aktualisiert",
-      "refreshAction": "{{action}} {{label}}"
+      "refreshAction": "{{action}}: {{label}}"
     },
     "noSnapshot": {
       "title": "Noch kein Node-Snapshot",
@@ -418,7 +418,7 @@
       "description": "Kassiber ruft Channels, Liquidität und Routing-Aktivität von diesem Lightning-Node ab."
     },
     "tabs": {
-      "overview": "Überblick",
+      "overview": "Übersicht",
       "channels": "Channels",
       "activity": "Aktivität",
       "profitability": "Rentabilität",
@@ -430,7 +430,7 @@
       "canSend": "Sendbar",
       "canReceive": "Empfangbar",
       "onchainReserve": "On-chain-Reserve",
-      "netRouting": "30-Tage Routing netto",
+      "netRouting": "30-Tage-Routing netto",
       "remoteCapacity": "Remote-Channel-Guthaben",
       "localShare": "Sendeseite",
       "remoteShare": "Empfangsseite",
@@ -470,11 +470,11 @@
     },
     "accounting": {
       "title": "Buchhaltungsstatus",
-      "description": "Wie der Node-Snapshot in Kassibers Transaktions- und Journalflächen abgebildet ist.",
+      "description": "Wie der Node-Snapshot in Kassibers Transaktions- und Journalansichten abgebildet ist.",
       "imported": "Importiert",
       "transactions": "Transaktionen",
       "bookedInvoices": "Gebuchte Invoices",
-      "finalized": "settled und final",
+      "finalized": "abgewickelt und endgültig",
       "nodeEvents": "Node-Ereignisse",
       "auditTrail": "Aktivitätsnachweis",
       "viewTransactions": "Transaktionen ansehen",
@@ -495,7 +495,7 @@
       "unsupported": "Keine konfigurierte Lightning-Verbindung meldet Unterstützung für Routing-Rentabilität.",
       "connection": "Verbindung",
       "run": "Bericht ausführen",
-      "idle": "Noch nicht ausgeführt. Dies kontaktiert die Node.",
+      "idle": "Noch nicht ausgeführt. Dabei wird der Node kontaktiert.",
       "loading": "Routing-Rentabilität wird gelesen…",
       "errorFallback": "Routing-Rentabilität ist für diese Verbindung noch nicht verfügbar.",
       "empty": "Keine Routing-Daten verfügbar.",
@@ -507,7 +507,7 @@
       "netProfit": "Nettogewinn",
       "peer": "Peer",
       "capacity": "Kapazität",
-      "earnedRouting": "Verdientes Routing",
+      "earnedRouting": "Routing-Einnahmen",
       "openCost": "Öffnungskosten",
       "coversOpenCost": "Deckt Öffnungskosten",
       "noChannels": "Keine Channels gemeldet.",
@@ -515,8 +515,8 @@
       "notYet": "Noch nicht"
     },
     "channelEconomics": {
-      "title": "Channel-Ökonomie",
-      "description": "Verdientes Routing pro Channel verglichen mit der Standardannahme von {{cost}} sat Öffnungskosten.",
+      "title": "Channel-Wirtschaftlichkeit",
+      "description": "Routing-Einnahmen pro Channel verglichen mit der Standardannahme von {{cost}} sat Öffnungskosten.",
       "peer": "Peer",
       "forwards": "Forwards",
       "earned": "Verdient",
@@ -524,24 +524,24 @@
       "state": "Zustand",
       "covered": "Gedeckt",
       "notYet": "Noch nicht",
-      "empty": "Keine Channel-Ökonomie gemeldet."
+      "empty": "Keine Channel-Wirtschaftlichkeit gemeldet."
     },
     "channels": {
       "title": "Channels",
       "showClosed": "Geschlossene anzeigen ({{value}})",
       "hideClosed": "Geschlossene ausblenden ({{value}})",
-      "description": "Kapazität, lokales und entferntes Guthaben sowie Gebühren pro Channel. Wähle eine Zeile für Details.",
+      "description": "Kapazität, lokales und Remote-Guthaben sowie Gebühren pro Channel. Wähle eine Zeile für Details.",
       "empty": "Der Node meldet keine Channels.",
       "peer": "Peer",
       "balance": "Guthaben",
       "capacity": "Kapazität",
-      "feePolicy": "Gebührenpolitik",
+      "feePolicy": "Gebühreneinstellungen",
       "state": "Zustand",
       "openDetail": "Channel-Details für {{peer}} öffnen",
       "private": "Privat",
       "remoteOpened": "Remote geöffnet",
       "privatePeer": "privater Peer",
-      "unannouncedPeer": "unangekündigter Channel",
+      "unannouncedPeer": "nicht angekündigter Channel",
       "balanceAria": "{{local}} sat lokal von {{capacity}} sat Kapazität",
       "localLabel": "lokal",
       "remoteLabel": "remote",
@@ -593,7 +593,7 @@
       "baseFee": "Basisgebühr",
       "baseFeeValue": "{{value}} msat",
       "forwardsWindow": "Forwards (Zeitfenster)",
-      "earnedRouting": "Verdientes Routing"
+      "earnedRouting": "Routing-Einnahmen"
     },
     "identity": {
       "title": "Node-Identität",
@@ -611,7 +611,7 @@
       "description": "Read-only-Sync-Zustand für diese Lightning-Verbindung.",
       "status": "Status",
       "lastRefresh": "Letzte Aktualisierung",
-      "lastSyncAt": "Letzter Sync am",
+      "lastSyncAt": "Letzter Sync",
       "lastTransaction": "Letzte Transaktion",
       "importedTransactions": "Importierte Transaktionen"
     },
@@ -642,11 +642,11 @@
     "loading": "Coin-Bestand wird geladen…",
     "summary": {
       "allConfirmed": "{{count}} aktive Outputs · alle bestätigt",
-      "withPending": "{{count}} aktive Outputs · {{pending}} ausstehend"
+      "withPending": "{{count}} aktive Outputs · {{pending}} unbestätigt"
     },
     "couldNotLoadTitle": "UTXO-Bestand konnte nicht geladen werden",
     "unavailableTitle": "UTXO-Bestand nicht verfügbar",
-    "liquidNeedsUnblinding": "Liquid-UTXOs müssen unblinded werden",
+    "liquidNeedsUnblinding": "Liquid-UTXOs erfordern Unblinding",
     "unsupportedFallback": "Diese Wallet-Quelle stellt keinen Watch-only-UTXO-Bestand bereit.",
     "noneTitle": "Keine UTXOs bekannt",
     "noneBody": "Aktualisiere diese Quelle, um den UTXO-Bestand von Kassiber zu aktualisieren.",
@@ -657,7 +657,7 @@
       "amount": "Betrag",
       "status": "Status",
       "address": "Adresse",
-      "location": "Ort",
+      "location": "Ableitung",
       "confirmed": "Bestätigt"
     },
     "copyOutpoint": "Outpoint kopieren",
@@ -669,7 +669,7 @@
     "mempool": "Mempool",
     "openLocalTransaction": "Lokale Transaktionsdetails für {{outpoint}} öffnen",
     "openExplorer": "UTXO-Transaktion auf {{explorer}} öffnen",
-    "transportedRows": "{{returned}} übertragene Zeilen von insgesamt {{total}} aktiven UTXOs werden angezeigt.",
+    "transportedRows": "Es werden {{returned}} geladene von insgesamt {{total}} aktiven UTXOs angezeigt.",
     "loadedRows": "{{loaded}} von {{total}} aktiven UTXOs geladen.",
     "showMore_one": "{{count}} weitere anzeigen",
     "showMore_other": "{{count}} weitere anzeigen",
@@ -735,7 +735,7 @@
       "unsupportedEncoding": "Die BBQR-Kodierung {{encoding}} wird nicht unterstützt.",
       "notWalletMaterial": "BBQR-Typ {{type}} ist kein Wallet-Export und kein Descriptor.",
       "cameraNotFound": "Keine Kamera gefunden.",
-      "cameraDenied": "Der Kamerazugriff wurde verweigert. Erlaube Kassiber die Kamera in den Systemeinstellungen."
+      "cameraDenied": "Erlaube Kassiber in den Systemeinstellungen den Zugriff auf die Kamera."
     }
   },
   "add": {
@@ -769,7 +769,7 @@
       "archiveReport": "Bericht archivieren",
       "createAndScan": "Erstellen & scannen",
       "createConnection": "Verbindung erstellen",
-      "setupBtcpayAccount": "BTCPay-Account einrichten"
+      "setupBtcpayAccount": "BTCPay-Konto einrichten"
     },
     "field": {
       "connectionLabel": "Verbindungslabel",
@@ -794,7 +794,7 @@
       "gapLimitHelper": "Standard: 40 ungenutzte Adressen pro Branch. Erhöhe ihn für ältere oder stark genutzte Wallets, bis 5.000; größere Werte brauchen länger zum Scannen.",
       "birthday": "Wallet-Geburtstag",
       "birthdayHelper": "Optional. Speichert das erste Nutzungsdatum der Wallet für spätere Aktualisierungen.",
-      "birthdayHelperCore": "Bitcoin Core scannt ab diesem Datum statt ab dem ersten Block. Pflicht, wenn die Node geprunt ist.",
+      "birthdayHelperCore": "Bitcoin Core scannt ab diesem Datum statt ab dem ersten Block. Erforderlich, wenn der Node geprunt ist.",
       "scanAfter": "Wallet nach dem Setup scannen",
       "deriving": "Wird abgeleitet…",
       "previewAddresses": "Adressen-Vorschau",
@@ -811,7 +811,7 @@
       "autoDetectUnavailable": "Script-Typen konnten nicht automatisch erkannt werden: {{reason}}. Wähle einen Script-Typ manuell.",
       "autoDetectUnavailableReasonUnknown": "Backend-Prüfung wurde nicht ausgeführt",
       "scriptTypeLabel": "Script-Typ",
-      "scriptTypeHelperAuto": "Lass „Automatisch erkennen“ stehen, dann beobachtet Kassiber jeden Adresstyp mit On-Chain-Historie – oder leg dich auf einen fest.",
+      "scriptTypeHelperAuto": "Automatische Erkennung prüft alle Typen mit On-chain-Historie. Oder lege dich auf einen fest, wenn du weißt, welchen deine Wallet nutzt.",
       "scriptTypeDetect": "Automatisch erkennen",
       "scriptType": {
         "p2wpkh": "Native SegWit · P2WPKH (bc1q…)",
@@ -820,16 +820,16 @@
         "p2tr": "Taproot · P2TR (bc1p…)"
       },
       "bareXpubResolved": "{{label}} wird als {{scriptType}} abgeleitet.",
-      "bareXpubAutoDetect": "{{label}} — Kassiber erkennt automatisch, mit welchen Adresstypen dieser Schlüssel genutzt wurde, und beobachtet sie.",
+      "bareXpubAutoDetect": "{{label}} – Kassiber erkennt automatisch, mit welchen Adresstypen dieser Key genutzt wurde, und beobachtet sie.",
       "material": {
         "empty": "Leer",
         "descriptorJson": "Descriptor-JSON-Export",
         "bsms": "BSMS-Descriptor-Eintrag",
         "outputDescriptor": "Output-Descriptor",
-        "ypub": "P2SH-verpacktes SegWit (BIP49)",
-        "zpub": "Natives SegWit (BIP84)",
-        "upub": "Testnet, P2SH-verpacktes SegWit",
-        "vpub": "Testnet, natives SegWit",
+        "ypub": "P2SH-wrapped SegWit (BIP49)",
+        "zpub": "Native SegWit (BIP84)",
+        "upub": "Testnet · P2SH-wrapped SegWit",
+        "vpub": "Testnet · Native SegWit",
         "bareXpub": "Reiner {{head}}",
         "bareXpubHint": "Kassiber erkennt automatisch, welche Adresstypen dieser Key nutzt; wähle einen, um ihn festzulegen.",
         "unrecognized": "Unbekanntes Format",
@@ -837,10 +837,10 @@
       }
     },
     "core": {
-      "detect": "Meine Node erkennen",
-      "noneDetected": "Keine lokale Node erkannt.",
+      "detect": "Meinen Node erkennen",
+      "noneDetected": "Kein lokaler Node erkannt.",
       "detectedNodes": "Erkannte Nodes",
-      "detectFailed": "Lokale Node konnte nicht erkannt werden.",
+      "detectFailed": "Lokaler Node konnte nicht erkannt werden.",
       "url": "RPC-URL",
       "network": "Netzwerk",
       "networkMain": "Mainnet",
@@ -863,25 +863,25 @@
       "candidateMeta": "{{status}} · {{blocks}}/{{headers}} · {{peers}} Peers · {{auth}}",
       "credentialUnknown": "RPC-Zugangsdaten",
       "walletRpcUnavailable": "Wallet-RPC ist nicht verfügbar; Kassiber braucht es für Watch-only-Descriptor-Sync.",
-      "blockFiltersUnavailable": "Block-Filter (BIP158) sind auf dieser Node aus. Der Sync funktioniert auch ohne sie.",
-      "prunedWarning": "Diese Node ist gepruned; Wallet-Geburtstage müssen innerhalb des Prune-Horizonts liegen.",
-      "prunedWarningWithDate": "Diese Node ist gepruned und bewahrt Blöcke ungefähr ab {{retained}} auf. Die Wallet-spezifische Abdeckung wird vor dem Scan geprüft.",
+      "blockFiltersUnavailable": "Block-Filter (BIP158) sind auf diesem Node aus. Der Sync funktioniert auch ohne sie.",
+      "prunedWarning": "Dieser Node ist geprunt; Wallet-Birthdays müssen innerhalb des Prune-Horizonts liegen.",
+      "prunedWarningWithDate": "Dieser Node ist geprunt und hält Blöcke ungefähr ab {{retained}} vor. Die Wallet-spezifische Abdeckung wird vor dem Scan geprüft.",
       "coverageProbeFailed": "Die historische Abdeckung von Bitcoin Core konnte nicht geprüft werden.",
       "coverageChecking": "Es wird geprüft, ob Bitcoin Core die Historie dieser Wallet aufbewahrt…",
-      "coverageIdle": "Kassiber hat diese Node noch nicht kontaktiert.",
+      "coverageIdle": "Kassiber hat diesen Node noch nicht kontaktiert.",
       "coverageCheck": "Node-Abdeckung prüfen",
-      "birthdayRequiredForPruned": "Gib das echte erste Nutzungsdatum der Wallet ein; diese Bitcoin-Core-Node ist gepruned.",
-      "coverageBirthdayRequired": "Diese Node ist gepruned und bewahrt Blöcke ungefähr ab {{retained}} auf. Gib das echte erste Nutzungsdatum der Wallet ein, um die vollständige Historie zu prüfen.",
-      "coverageVerificationRequired": "Diese Node ist gepruned und bewahrt Blöcke ungefähr ab {{retained}} auf. Core prüft den Wallet-Geburtstag {{birthday}} während des Scans; Kassiber bestätigt die Abdeckung erst nach einem erfolgreichen Rescan.",
+      "birthdayRequiredForPruned": "Gib das echte erste Nutzungsdatum der Wallet ein; dieser Bitcoin-Core-Node ist geprunt.",
+      "coverageBirthdayRequired": "Dieser Node ist geprunt und hält Blöcke ungefähr ab {{retained}} vor. Gib das echte erste Nutzungsdatum der Wallet ein, um die vollständige Historie zu prüfen.",
+      "coverageVerificationRequired": "Dieser Node ist geprunt und hält Blöcke ungefähr ab {{retained}} vor. Core prüft den Wallet-Birthday {{birthday}} während des Scans; Kassiber bestätigt die Abdeckung erst nach einem erfolgreichen Rescan.",
       "coverageFullHistory": "Full Node: Die vollständige Wallet-Historie ist für einen Rescan verfügbar.",
-      "coverageAvailablePruned": "Geprunte Node, aber diese Wallet ist abgedeckt: Geburtstag {{birthday}}, Blöcke ungefähr ab {{retained}} vorhanden.",
-      "coverageBlocked": "Diese Wallet beginnt am {{birthday}}, aber die Node bewahrt Blöcke nur ungefähr ab {{retained}} auf. Erstelle sie ohne Scan oder wähle eine ungeprunte Core-Node bzw. ein Archiv-Backend.",
+      "coverageAvailablePruned": "Geprunter Node, aber diese Wallet ist abgedeckt: Wallet-Birthday {{birthday}}, Blöcke ungefähr ab {{retained}} vorhanden.",
+      "coverageBlocked": "Diese Wallet beginnt am {{birthday}}, aber der Node hält Blöcke nur ungefähr ab {{retained}} vor. Erstelle sie ohne Scan oder wähle einen ungeprunten Core-Node bzw. ein Archiv-Backend.",
       "retainedDateUnknown": "einem unbekannten Datum",
       "birthdayUnknown": "einem unbekannten Datum",
       "initialBlockDownloadWarning": "Core ist noch im Initial Block Download.",
       "status": {
         "synchronized": "synchronisiert",
-        "synchronizing": "noch synchronisierend",
+        "synchronizing": "synchronisiert gerade",
         "connecting": "beim Verbinden",
         "unresponsive": "nicht erreichbar",
         "unknown": "erreichbar"
@@ -904,10 +904,10 @@
       "summaryInvalid_one": "{{count}} übersprungen",
       "summaryInvalid_other": "{{count}} übersprungen",
       "invalidHint": "Einträge, die keine Mainnet-Adressen sind, werden übersprungen, z. B. {{samples}}.",
-      "privateKeysPurged_one": "{{count}} privaten Schlüssel entfernt – Kassiber ist Watch-only, füge niemals private Schlüssel ein.",
-      "privateKeysPurged_other": "{{count}} private Schlüssel entfernt – Kassiber ist Watch-only, füge niemals private Schlüssel ein.",
-      "publicKeysPurged_one": "{{count}} erweiterten/öffentlichen Schlüssel entfernt – nutze für xpubs die Quelle „Wallet export“.",
-      "publicKeysPurged_other": "{{count}} erweiterte/öffentliche Schlüssel entfernt – nutze für xpubs die Quelle „Wallet export“.",
+      "privateKeysPurged_one": "{{count}} Private Key entfernt – Kassiber ist Watch-only, füge niemals Private Keys ein.",
+      "privateKeysPurged_other": "{{count}} Private Keys entfernt – Kassiber ist Watch-only, füge niemals Private Keys ein.",
+      "publicKeysPurged_one": "{{count}} Extended/Public Key entfernt – nutze für xpubs die Quelle „Wallet-Export“.",
+      "publicKeysPurged_other": "{{count}} Extended/Public Keys entfernt – nutze für xpubs die Quelle „Wallet-Export“.",
       "scanAfter": "Adressen nach dem Setup scannen",
       "errorNeedAddress": "Füge mindestens eine Mainnet-Bitcoin-Adresse ein oder lade sie.",
       "fileReadFailed": "Die ausgewählte Datei konnte nicht gelesen werden.",
@@ -918,23 +918,23 @@
       "backend": "SP-fähiges Backend",
       "backendHelper": "Kassiber kann diese Unterstützung nicht erkennen. Wähle ein Backend nur, wenn sein Betreiber Silent-Payments-Scanning (BIP352) zusagt oder du in den Backend-Einstellungen einen lokalen Scanner dafür eingerichtet hast. Normale Esplora-, Electrum- und Bitcoin-Core-Backends können das nicht.",
       "material": "Silent-Payments-Material",
-      "materialHelper": "Füge watch-only BIP392-sp()-Material ein, z. B. sp(spscan1q...) oder Scan-Privatschlüssel plus öffentlichen Spend-Schlüssel. Spend-private-Formen werden abgelehnt.",
+      "materialHelper": "Füge Watch-only-BIP392-sp()-Material ein, z. B. sp(spscan1q...) oder Scan-Private-Key plus Public-Spend-Key. Spend-Private-Key-Formen werden abgelehnt.",
       "scanMode": "Scan-Modus",
       "scanModeHelper": "Lokale Scanner-Datei liest ein JSON-Ergebnis, das dein Scanner/Indexer auf diesem Gerät erzeugt hat; Kassiber speichert oder betreibt den Index nicht selbst. Serverunterstütztes Backend lässt das ausgewählte SP-fähige Backend scannen; das kann genug offenlegen, um diese Silent-Payments-Wallet zu korrelieren, und Zahlungen übersehen, wenn Scan-Kandidaten ausgelassen werden.",
       "scanModeLocal": "Lokale Scanner-Datei",
       "scanModeServer": "Serverunterstütztes Backend",
-      "startHeight": "Start-Height",
+      "startHeight": "Start-Blockhöhe",
       "startDate": "Startdatum",
       "startDateHelper": "Nutze Height oder Datum, wenn du den Wallet-Birthday kennst.",
       "fullHistory": "Stattdessen vollständige Historie scannen",
-      "fullHistoryAck": "Mir ist bewusst, dass ein Full-History-Scan lange dauern kann und Reports unvollständig bleiben, bis der Bereich fertig ist.",
-      "serverAck": "Mir ist bewusst, dass dieses ausgewählte Backend genug erfahren kann, um diese Silent-Payments-Wallet zu korrelieren, und dass unvollständige oder ausgelassene Scan-Kandidaten Reports unvollständig machen können. Nicht auf ein anderes Backend ausweichen.",
+      "fullHistoryAck": "Mir ist bewusst, dass ein Full-History-Scan lange dauern kann und Berichte unvollständig bleiben, bis der Bereich fertig ist.",
+      "serverAck": "Mir ist bewusst, dass dieses ausgewählte Backend genug erfahren kann, um diese Silent-Payments-Wallet zu korrelieren, und dass unvollständige oder ausgelassene Scan-Kandidaten Berichte unvollständig machen können. Nicht auf ein anderes Backend ausweichen.",
       "scanAfter": "Silent Payments nach dem Setup scannen",
       "addedBody": "{{label}} als watch-only Silent-Payments-Quelle erstellt.",
       "addedBodyScanning": "{{label}} als watch-only Silent-Payments-Quelle erstellt und Scan gestartet.",
       "errorMaterial": "Füge watch-only Silent-Payments-Material ein.",
-      "errorStartPoint": "Setze eine Start-Height/ein Startdatum oder wähle und bestätige Full-History-Scanning.",
-      "errorStartHeight": "Start-Height muss eine ganze Zahl sein.",
+      "errorStartPoint": "Setze eine Start-Blockhöhe oder ein Startdatum, oder wähle und bestätige Full-History-Scanning.",
+      "errorStartHeight": "Start-Blockhöhe muss eine ganze Zahl sein.",
       "errorStartDate": "Wähle ein gültiges Startdatum.",
       "errorFullHistoryAck": "Bestätige die Warnung zum Full-History-Scan.",
       "errorServerAck": "Bestätige die Datenschutzwarnung zum serverunterstützten Scan."
@@ -984,13 +984,13 @@
       "priorTaxReport": "Früherer Steuerbericht"
     },
     "priorReport": {
-      "provider": "Berichtsanbieter",
+      "provider": "Berichts-Provider",
       "providerPlaceholder": "CoinTracking oder Blockpit",
       "taxYear": "Steuerjahr",
       "taxYearHelper": "Optional. Das sind Nachweis-Metadaten, kein importiertes Steuerergebnis.",
       "fileLabel": "Pfad zur Steuerberichtsdatei",
       "fileHelper": "Kassiber legt eine Kopie als Anhang ab und übernimmt weder Summen noch Tranchenzuordnungen des Berichts.",
-      "errorProvider": "Gib den Berichtsanbieter ein.",
+      "errorProvider": "Gib den Berichts-Provider ein.",
       "errorFile": "Wähle die Datei des früheren Steuerberichts.",
       "errorYear": "Das Steuerjahr muss vierstellig sein.",
       "archivedTitle": "Früherer Bericht archiviert",
@@ -1019,7 +1019,7 @@
         "errorCount": "{{count}} brauchen Aufmerksamkeit",
         "more": "+{{count}} weitere",
         "colDate": "Datum",
-        "colKind": "Art",
+        "colKind": "Typ",
         "colAmount": "Betrag",
         "colValue": "Wert",
         "problemRow": "Zeile {{row}}: {{message}}",
@@ -1035,7 +1035,7 @@
     "samourai": {
       "intro": "Importiere nur öffentliches Samourai-Kontomaterial. Leere Konten werden übersprungen; nutze alle vier, wenn verfügbar, damit Kassiber die vollständige Whirlpool-Historie scannen kann. Hol dir diese aus Sparrow oder einem anderen Descriptor-Tool, nachdem es die Samourai-Konten wiederhergestellt hat; füge nur die öffentlichen Descriptors oder die Konto-xpub-Familien-Keys ein.",
       "depositLabel": "Deposit-Descriptor oder xpub",
-      "depositHelper": "Füge den Descriptor des Deposit-Kontos, einen ypub oder zpub ein. Ein nackter xpub ist für Deposit mehrdeutig; verwende im Zweifel einen Descriptor.",
+      "depositHelper": "Füge den Descriptor des Deposit-Kontos, einen ypub oder zpub ein. Ein reiner xpub ist für Deposit mehrdeutig; verwende im Zweifel einen Descriptor.",
       "badbankLabel": "Badbank-Descriptor oder xpub",
       "badbankHelper": "Füge den Descriptor des Badbank-/Toxic-Change-Kontos oder den Konto-xpub ein.",
       "premixLabel": "Premix-Descriptor oder xpub",
@@ -1084,7 +1084,7 @@
       "noWalletsYet": "Noch keine Nicht-BTCPay-Wallets",
       "errorChooseWallet": "Wähle die Wallet, die diesen BTCPay-CSV-Import erhalten soll.",
       "errorCreateWalletFirst": "Erstelle zuerst eine Settlement-Wallet oder wechsle zum Erstellen einer BTCPay-Wallet-Quelle.",
-      "importedTitle": "BTCPay CSV importiert",
+      "importedTitle": "BTCPay-CSV importiert",
       "importedBody": "BTCPay-CSV-Zeilen in {{wallet}} importiert."
     },
     "bullWallet": {
@@ -1092,7 +1092,7 @@
       "createBullWallets": "Bull-Wallets erstellen",
       "mapExistingWallets": "Vorhandene Wallets zuordnen",
       "networks": "Bull-Wallet-Netzwerke",
-      "networksHelperCreate": "Kassiber erstellt pro Netzwerk eine Quell-Wallet, damit Bitcoin- und Liquid-Swap-Legs sauber gepaart werden können.",
+      "networksHelperCreate": "Diese Netzwerke erhalten eigene Wallets, damit Übertragungen zwischen ihnen sauber verknüpft werden können.",
       "networksHelperMap": "Kassiber behält deinen Descriptor oder deine Wallet-Quelle als maßgeblich und reichert nur passende Zeilen aus Bull an.",
       "networkBitcoin": "Bitcoin",
       "networkBitcoinHelper": "BTC-on-chain- und Payjoin-Zeilen",
@@ -1159,11 +1159,11 @@
       "presets": {
         "read_only": {
           "title": "Nur lesen",
-          "body": "Rechnungen, Zahlungen, Rückerstattungen, Auszahlungen und Payment Requests. Reicht, um Lightning- und Plugin-Zahlungen zu verbuchen und Stores zu erklären, deren Wallet du schon führst. Ab BTCPay Server 2.4 importiert er auch den on-chain Wallet-Verlauf jedes Stores. Der Key kann deinen Store nicht ändern."
+          "body": "Für BTCPay Server 2.4 und neuer: importiert Invoices, Auszahlungen, Rückerstattungen und den On-chain-Wallet-Verlauf jedes Stores mit einem API-Key ohne Schreibrechte. Auch für ältere Versionen geeignet, um Lightning- und LNURL-Zahlungen zu erfassen und Zahlungen von Stores zu belegen, deren Wallet du schon führst."
         },
         "wallet_history": {
           "title": "Nur lesen plus BTCPay-Wallet-Verlauf",
-          "body": "Für BTCPay Server 2.3 und älter: importiert zusätzlich die on-chain Wallet jedes Stores so, wie BTCPay sie führt, mit Labels, Kommentaren und Auszahlungsgebühren. Diese Versionen bieten das nur mit der Berechtigung „Stores ändern“ an, die auch ändern könnte, wohin dein Store Zahlungen empfängt. Ab 2.4 wähle „Nur lesen“."
+          "body": "Für BTCPay Server 2.3 und älter: importiert zusätzlich die On-chain-Wallet jedes Stores so, wie BTCPay sie führt, mit Labels, Kommentaren und Auszahlungsgebühren. Diese Versionen bieten das nur mit der Berechtigung „Stores ändern“ an, die auch ändern könnte, wohin dein Store Zahlungen empfängt. Ab 2.4 wähle „Nur lesen“."
         }
       },
       "permissionsLabel": "Berechtigungen",
@@ -1290,10 +1290,10 @@
         "configured_via_other_key": "Bereits über einen anderen API-Key für diesen Server eingerichtet.",
         "non_bitcoin_asset": "Kassiber führt nur Bitcoin und Liquid Bitcoin.",
         "disabled": "Diese Zahlungsmethode ist in BTCPay deaktiviert.",
-        "lightning_settles_elsewhere": "Mit diesem Buch ist bereits ein Lightning-Node verbunden, daher behält Kassiber diese Rechnungen und verknüpft sie über den Payment Hash. Verbuche stattdessen die Zahlungen aus BTCPay, wenn dieser Node nicht zu diesem Store gehört.",
+        "lightning_settles_elsewhere": "Mit diesem Buch ist bereits ein Lightning-Node verbunden, daher behält Kassiber diese Rechnungen und verknüpft sie über den Payment-Hash. Verbuche stattdessen die Zahlungen aus BTCPay, wenn dieser Node nicht zu diesem Store gehört.",
         "lightning_payment_ledger": "Kassiber kann den Lightning-Node oder die Wallet dieses Stores nicht beobachten und verbucht daher die abgeschlossenen Zahlungen und Auszahlungen aus BTCPay als Guthaben.",
         "plugin_payment_ledger": "Plugin-Zahlungsmethode: Kassiber verbucht die abgeschlossenen Zahlungen und Auszahlungen aus BTCPay als Guthaben.",
-        "import_bark_wallet_history": "Importiert die ganze Bark-Wallet des Stores aus BTCPay: Zahlungen, Überweisungen, Refreshes und ihre Gebühren.",
+        "import_bark_wallet_history": "Importiert deinen Bark-Verlauf: Zahlungen, Ausgänge, Refreshes und ihre Gebühren.",
         "bark_payment_ledger": "Kassiber verbucht die abgeschlossenen Bark-Zahlungen und Auszahlungen aus BTCPay als Guthaben. Sobald das Bark-Plugin den Wallet-Verlauf bereitstellt (ab 0.10) und der Key die Wallet ansehen darf, wechselt die nächste Synchronisierung zur ganzen Bark-Wallet und behält die bereits verbuchten Zahlungen.",
         "bark_wallet_history_unavailable": "Das Bark-Plugin dieses Stores stellt keinen Wallet-Verlauf bereit: Dafür braucht es Plugin 0.10 oder neuer und eine für den Store eingerichtete Bark-Wallet.",
         "plugin_rail": "Plugin-Zahlungsmethode in einer Währung, die Kassiber nicht als Bitcoin bestätigen kann; die Rechnungen bleiben als Datensätze erhalten.",
@@ -1303,7 +1303,7 @@
         "shared_wallet_already_imported": "Ein anderer Store importiert bereits dieselbe Wallet.",
         "shared_wallet": "Ein anderer Store in diesem Setup zahlt in dieselbe Wallet ein; sie wird einmal importiert.",
         "import_btcpay_wallet_history": "Importiert den BTCPay-Wallet-Verlauf dieses Stores.",
-        "read_only_key_upgrade": "Dieser Key kann den BTCPay-Wallet-Verlauf nicht lesen. Erstelle einen Key, der das kann (ab BTCPay Server 2.4 den Nur-lesen-Key mit „Wallets ansehen“), um die Store-Wallet aus BTCPay zu importieren, oder ordne sie einer Wallet zu, die Kassiber schon führt.",
+        "read_only_key_upgrade": "Dieser Key kann den BTCPay-Wallet-Verlauf nicht lesen. Erstelle einen Key, der das kann (ab BTCPay Server 2.4 den Read-only-API-Key mit „Wallets ansehen“), um die Store-Wallet aus BTCPay zu importieren, oder ordne sie einer Wallet zu, die Kassiber schon führt.",
         "wallet_history_permission_missing": "Benötigt einen Key mit Zugriff auf den BTCPay-Wallet-Verlauf.",
         "invoices_permission_missing": "Der Key kann die Rechnungen dieses Stores nicht lesen.",
         "not_on_chain": "Nur on-chain Bitcoin und Liquid können als Wallet importiert werden.",
@@ -1317,7 +1317,7 @@
         "configuredVia": "Bereits mit dem Key {{names}} eingerichtet.",
         "lightningLinks": "Zahlungen werden über den Payment Hash mit {{wallets}} verknüpft.",
         "alreadyConfigured": "Eingerichtet",
-        "ledgerScope": "Verbucht, was über BTCPay läuft: abgeschlossene Zahlungen als Eingang, abgeschlossene Auszahlungen und Rückerstattungen als Ausgang. Abhebungen außerhalb von BTCPay, etwa geschlossene Channels oder Überträge vom Node, erfasst du gesondert.",
+        "ledgerScope": "Verbucht, was über BTCPay läuft: abgeschlossene Zahlungen als Eingang, abgeschlossene Auszahlungen und Rückerstattungen als Ausgang. Abhebungen außerhalb von BTCPay, etwa geschlossene Channels oder Übertragungen vom Node, erfasst du gesondert.",
         "ledgerShared": "{{methods}} werden für diesen Store in einem gemeinsamen Ledger verbucht.",
         "ledgerSameAs": "Wird im selben Ledger wie {{method}} verbucht."
       },
@@ -1374,7 +1374,7 @@
       "exportModeSynthesized": "Kassiber-Labels",
       "exportModeAll": "Gespeicherte + Kassiber-Labels",
       "exportWalletLabel": "Exportumfang",
-      "exportWalletProfile": "Gesamtes Profil",
+      "exportWalletProfile": "Gesamtes Buch",
       "exportButton": "Labels exportieren",
       "exporting": "Labels werden exportiert…",
       "exportSaveTitle": "BIP329-Labels speichern",
@@ -1407,7 +1407,7 @@
       "pasteWalletMaterial": "Füge einen Wallet-Export, einen Descriptor oder einen Extended Public Key ein.",
       "gapPositive": "Das Gap Limit muss eine positive Ganzzahl sein.",
       "gapMax": "Das Gap Limit muss {{max}} oder niedriger sein.",
-      "birthdayInvalid": "Wähle ein gültiges Geburtstagsdatum.",
+      "birthdayInvalid": "Wähle ein gültiges Datum für den Wallet-Birthday.",
       "chooseBackend": "Wähle ein Backend."
     },
     "added": {
@@ -1418,7 +1418,7 @@
       "bodyRefreshed": "{{label}} ist konfiguriert und aktualisiert."
     },
     "planned": {
-      "body": "{{title}} ist im Katalog erfasst, aber noch nicht verdrahtet."
+      "body": "{{title}} ist im Katalog erfasst, aber noch nicht angebunden."
     },
     "setupFailed": {
       "fallback": "Verbindungs-Setup fehlgeschlagen.",
@@ -1430,10 +1430,10 @@
       "matchedBook": "Mit diesem Buch abgeglichen",
       "matchedWallet": "Mit der ausgewählten Wallet abgeglichen",
       "changed": "{{value}} geändert",
-      "bisqHeld": "{{value}} Bisq-Handel zur Prüfung zurückgehalten (nichts gebucht; die Journale stellen ihre Transaktionen unter Quarantäne)",
+      "bisqHeld": "{{value}} Bisq-Trades zur Prüfung zurückgehalten (nichts gebucht; die Journale stellen ihre Transaktionen in Quarantäne)",
       "bisqHeldTrade": "Handel {{trade}} ({{status}}): {{reason}}",
       "bisqReason": {
-        "not_completed": "kein regulär abgeschlossener Handel (vermittelt, mediiert oder unbekannter Status)",
+        "not_completed": "kein regulär abgeschlossener Trade (Mediation, Schiedsverfahren oder unbekannter Status)",
         "missing_deposit_tx": "keine Zeile „Multisig deposit“ in Gelder → Transaktionen",
         "missing_payout_tx": "keine Zeile „Multisig payout“ in Gelder → Transaktionen",
         "conflicting_escrow_txs": "mehr als eine Einzahlungs- oder Auszahlungszeile",
@@ -1477,11 +1477,11 @@
     },
     "dismissed": {
       "scanStoppedTitle": "Verbindung gespeichert; Scan gestoppt",
-      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst sie später unter Wallets & Quellen synchronisieren.",
+      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst den Sync später unter Wallets & Quellen starten.",
       "savedScanSkippedTitle": "Verbindung gespeichert; Scan übersprungen",
-      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst sie unter Wallets & Quellen synchronisieren.",
-      "failedTitle": "Verbindungseinrichtung fehlgeschlagen",
-      "failedBody": "Einrichtung von {{label}} konnte nicht abgeschlossen werden: {{error}}",
+      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst den Sync später unter Wallets & Quellen starten.",
+      "failedTitle": "Verbindungs-Setup fehlgeschlagen",
+      "failedBody": "Das Setup von {{label}} konnte nicht abgeschlossen werden: {{error}}",
       "bisqHeldTitle": "Mit zurückgehaltenen Bisq-Trades importiert",
       "bisqHeldBody": "{{label}} wurde im Hintergrund importiert, aber einige Bisq-Trades wurden zur Prüfung zurückgehalten."
     }
@@ -1495,10 +1495,10 @@
     "disabled": "Die Journale wurden nicht aktualisiert, weil die Journal-Aktualisierung in den Aktualisierungseinstellungen ausgeschaltet ist.",
     "failed": "Die Journale konnten nicht aktualisiert werden: {{message}}",
     "cancelled": "Die Journal-Aktualisierung wurde abgebrochen.",
-    "autoPaired_one": "{{count}} eindeutiges Transfer-Paar zugeordnet.",
-    "autoPaired_other": "{{count}} eindeutige Transfer-Paare zugeordnet.",
+    "autoPaired_one": "{{count}} eindeutige Übertragung verknüpft.",
+    "autoPaired_other": "{{count}} eindeutige Übertragungen verknüpft.",
     "attentionTitle": "Journale brauchen Aufmerksamkeit",
-    "autoPairSkipped": "Die automatische Zuordnung wurde übersprungen: {{message}}"
+    "autoPairSkipped": "Die automatische Verknüpfung wurde übersprungen: {{message}}"
   },
   "exchange": {
     "intro": "Kassiber liest deinen {{provider}}-Verlauf über einen API-Key, der nur lesen darf. Kassiber handelt nie, hebt nie ab und bewegt kein Guthaben, und kontaktiert {{provider}} nur, wenn du den Key testest oder „Sync starten“ drückst.",
@@ -1509,10 +1509,12 @@
       "binance": "Öffne in Binance Konto → API-Verwaltung, erstelle einen systemgenerierten Key und bearbeite seine Beschränkungen. Kopiere den API-Key und den Secret Key; Binance zeigt das Secret nur einmal an. Kassiber lehnt einen Key ab, der mehr als lesen darf.",
       "bitpanda": "Öffne in Bitpanda Kontoeinstellungen → API-Keys → Neuer API-Key. Bitpanda zeigt den Key nur einmal an, und er läuft spätestens nach einem Jahr ab. Kassiber lehnt einen Key ab, der handeln darf.",
       "bitvavo": "Öffne in Bitvavo Einstellungen → API → Neuen API-Key hinzufügen. Aktiviere nur View access, trage bei Bedarf die IP-Adresse dieses Computers in die IP-Whitelist ein und bestätige mit deinem 2FA-Code. Kopiere den API-Key und das Secret; Bitvavo zeigt beide nur einmal an. Bitvavo verrät Kassiber nicht, was ein Key darf, also lass Handel und Auszahlungen selbst ausgeschaltet.",
-      "bitstamp": "Öffne in Bitstamp Einstellungen → API-Zugang und erstelle einen neuen Key. Schalte nur die unten genannten Leseberechtigungen ein, bestätige mit deinem Zwei-Faktor-Code, kopiere den API-Key und das Secret (Bitstamp zeigt das Secret nur einmal an) und aktiviere den Key über die Bestätigungs-E-Mail. Bitstamp verrät Kassiber nicht, was ein Key sonst noch darf, also lass alle Berechtigungen für Handel, Auszahlungen, Einzahlungen und Überträge ausgeschaltet.",
+      "bitstamp": "Öffne in Bitstamp Einstellungen → API-Zugang und erstelle einen neuen Key. Schalte nur die unten genannten Leseberechtigungen ein, bestätige mit deinem Zwei-Faktor-Code, kopiere den API-Key und das Secret (Bitstamp zeigt das Secret nur einmal an) und aktiviere den Key über die Bestätigungs-E-Mail. Bitstamp verrät Kassiber nicht, was ein Key sonst noch darf, also lass alle Berechtigungen für Handel, Auszahlungen, Einzahlungen und Übertragungen ausgeschaltet.",
       "bitfinex": "Öffne in Bitfinex Konto → API Keys → Create New Key und wähle nur Leserechte. Bitfinex schickt einen Bestätigungslink per E-Mail; danach kopierst du den API-Key und das API-Key-Secret, das Bitfinex nur einmal anzeigt. Optional beschränkst du den Key auf deine IP-Adresse. Kassiber lehnt einen Key mit Schreibrechten ab.",
       "bitcoinde": "Öffne in Bitcoin.de mein Bitcoin.de → Trading-API und erstelle einen neuen Key. Hake nur die unten genannten Methoden an und lass alle Order-, Handels- und Auszahlungsmethoden aus; optional beschränkst du den Key auf deine IP-Adresse. Kopiere den API-Key und das API-Secret; Bitcoin.de zeigt das Secret nur einmal an. Kassiber lehnt einen Key ab, der mehr als lesen darf.",
       "coinos": "Melde dich auf coinos.io an und öffne coinos.io/docs. Kopiere den dort angezeigten Read-only-Token und füge ihn unten ein; er kann nur deine Zahlungen lesen. Füge nie deinen Haupt-Token ein: Er kann Geld ausgeben, und Kassiber lehnt ihn ab, bevor Coinos kontaktiert wird.",
+      "coinos_grant": "Read-only-Token",
+      "coinos_deny": "Haupt-Token (er kann Geld ausgeben)",
       "grant": "Nur einschalten",
       "deny": "Ausgeschaltet lassen",
       "open": "API-Key-Seite von {{provider}} öffnen"
@@ -1545,7 +1547,7 @@
     "syncAfter": "{{provider}}-Verlauf gleich nach dem Hinzufügen importieren",
     "added": {
       "title": "{{provider}} verbunden",
-      "body": "{{label}} gespeichert. Drücke auf ihrer Seite „Sync starten“, um den Verlauf zu importieren.",
+      "body": "{{label}} wurde gespeichert. Klicke auf der Verbindungsseite auf „Sync starten“, um den Verlauf zu importieren.",
       "importedBody_one": "{{count}} Transaktion in {{label}} importiert.",
       "importedBody_other": "{{count}} Transaktionen in {{label}} importiert."
     },
@@ -1555,7 +1557,7 @@
       "offline": "Der Offline-Modus ist an, daher hat Kassiber {{provider}} nicht kontaktiert. Schalte den Offline-Modus aus, um zu testen oder zu synchronisieren.",
       "consent": "Kassiber hat für diese Anfrage keine Freigabe erhalten. Starte die Aktion erneut.",
       "protocol": "{{provider}} hat so geantwortet, dass Kassiber die Antwort nicht sicher lesen kann. Es wurde nichts importiert.",
-      "refused": "Nichts wurde importiert: Ein Eintrag ließ sich nicht sicher verbuchen. Wenn die Details sagen, dass ein Typ nicht erkannt wird, melde ihn bitte; bis dahin kannst du ihn über den Import „Generic ledger“ erfassen.",
+      "refused": "Nichts wurde importiert: Ein Eintrag ließ sich nicht sicher verbuchen. Wenn die Details sagen, dass ein Typ nicht erkannt wird, melde ihn bitte; bis dahin kannst du ihn über den Import „Allgemeines Journal“ erfassen.",
       "config": "Der gespeicherte Key dieser Verbindung ist unvollständig. Entferne die Verbindung und füge die Börse mit einem Key nur zum Lesen erneut hinzu.",
       "timeout": "{{provider}} hat nicht rechtzeitig geantwortet. Versuche es später erneut.",
       "network": "Kassiber konnte {{provider}} nicht erreichen. Prüfe die Netzwerkverbindung und etwaige Proxy-Einstellungen.",
@@ -1578,7 +1580,7 @@
       "keyMissing": "Fehlt — füge die Börse erneut hinzu",
       "lastSync": "Letzter Sync",
       "never": "Noch nie gesynct",
-      "ok": "{{time}} · {{imported}} neu von {{fetched}} gelesen",
+      "ok": "{{time}} · {{imported}} neu ({{fetched}} gelesen)",
       "failed": "{{time}} · fehlgeschlagen",
       "balance": "Saldo laut {{provider}}",
       "balanceMatches": "{{amount}} · stimmt mit dem Buch überein",
@@ -1655,7 +1657,7 @@
       "syncNow": "Sync starten",
       "importNewer": "Neueren Export importieren",
       "importOlder": "Ältere CSV importieren",
-      "attest": "Keine Aktivität nach …",
+      "attest": "Keine Aktivität nach…",
       "attestEdit": "Angabe bearbeiten",
       "attestClear": "Angabe entfernen",
       "reviewError": "Sync-Fehler ansehen",
@@ -1732,7 +1734,7 @@
       "coinosv3": "In coinos v3: Einstellungen → Wallet → Verlauf exportieren (CSV).",
       "cointracking": "In CoinTracking: Transaktionen → Export → CSV, Filter zurückgesetzt.",
       "blockpit": "In Blockpit: Transaktionen → CSV exportieren, Filter zurückgesetzt.",
-      "generic": "Exportiere den neuesten Verlauf beim Anbieter, ab deiner letzten Datei."
+      "generic": "Exportiere den neuesten Verlauf beim Provider, ab deiner letzten Datei."
     }
   },
   "catalog": {
@@ -1805,7 +1807,7 @@
         "details": [
           "Akzeptiert Watch-only-Scan-Material und öffentliches Spend-Material",
           "Braucht ein ausdrücklich gewähltes BIP352-fähiges Backend oder einen lokalen Scanner",
-          "Braucht eine Start-Height bzw. ein Startdatum für den Scan oder einen bestätigten Full-History-Scan",
+          "Braucht eine Start-Blockhöhe bzw. ein Startdatum für den Scan oder einen bestätigten Full-History-Scan",
           "Kein Ausgeben, kein Signieren, keine PSBTs und kein Absender-Adressbuch"
         ]
       },
@@ -1853,7 +1855,7 @@
       "esplora": {
         "description": "HTTP-REST-API im Stil von Esplora / mempool.space. Liefert Sync und anklickbare Transaktionslinks.",
         "details": [
-          "Kassiber bringt ein eingebautes Bitcoin-Backend mit Esplora/mempool-API mit",
+          "Kassiber bringt ein integriertes Bitcoin-Backend mit Esplora-/mempool-API mit",
           "Füge in den Einstellungen einen selbst gehosteten Esplora-Endpunkt hinzu"
         ]
       },
@@ -1936,7 +1938,7 @@
         "description": "Read-only-Rentabilitätsdaten aus dem Lightning Network Daemon.",
         "details": [
           "Speichert Host, TLS-Zertifikat und ob ein Read-only-Macaroon vorhanden ist",
-          "Liest Channels, Forwards, Zahlungen, Invoices und Gebühren-Snapshots; verwirft Preimages, kodierte bolt11-Strings, Route-Hops und Route-Hints schon an der Grenze"
+          "Liest Channels, Forwards, Zahlungen, Invoices und Gebühren-Snapshots; verwirft Preimages, kodierte bolt11-Strings, Route-Hops und Route-Hints direkt beim Einlesen"
         ]
       },
       "zeus": {
@@ -1964,7 +1966,7 @@
         "description": "CSV-Import aller Wallet-Transaktionen.",
         "details": [
           "Importiert Wallet-Zeilen für Bitcoin, Liquid, Lightning, Payjoin und Swaps",
-          "Nutze stattdessen Descriptor-Wallets, wenn sie deine Quelle der Wahrheit sind",
+          "Nutze stattdessen Descriptor-Wallets, wenn sie deine maßgebliche Quelle sind",
           "Die Bull-Order-CSV bleibt unter Börsen für exakte Fiat-Bewertung verfügbar"
         ]
       },
@@ -1973,7 +1975,7 @@
         "details": [
           "Erstelle mit einem Klick einen Key mit minimalen Rechten",
           "Prüfe Store für Store, was der Key lesen kann",
-          "Erkenne Wallets, die du schon verfolgst, und Stores, die sich eine teilen",
+          "Erkennt Wallets, die du schon führst, und Stores, die dieselbe Wallet nutzen",
           "Buche Lightning-, LNURL- und Plugin-Zahlungen aus BTCPay, wenn Kassiber sie nicht beobachten kann",
           "Nutze BTCPay CSV, wenn kein API-Zugriff verfügbar ist"
         ]
@@ -2033,8 +2035,8 @@
         "details": [
           "Braucht die Exporte aus Portfolio → Verlauf und Gelder → Transaktionen von Bisq 1",
           "Jeder abgeschlossene BTC/Fiat-Handel wird zu Einzahlungs-, Handels- und Auszahlungsbuchungen, die sich auf null ausgleichen",
-          "Die Buchungen paaren sich per txid mit der Watch-only-Bisq-Wallet; synchronisiere diese Wallet zuerst und gib die Zeitzone des Exports an",
-          "Vermittelte, per Schiedsverfahren entschiedene oder unvollständige Handel werden zur Prüfung zurückgehalten; Altcoin- und BSQ-Handel werden abgelehnt"
+          "Die Buchungen werden per txid mit der Watch-only-Bisq-Wallet verknüpft; synchronisiere diese Wallet zuerst und gib die Zeitzone des Exports an",
+          "Mediationen, per Schiedsverfahren entschiedene oder unvollständige Trades werden zur Prüfung zurückgehalten; Altcoin- und BSQ-Trades werden abgelehnt"
         ]
       },
       "21bitcoin": {
@@ -2042,7 +2044,7 @@
         "details": [
           "BTC-Handelszeilen werden zu aktiver Bewegung im verwahrten Guthaben",
           "Kauf- und Verkaufszeilen speichern den exakten Ausführungspreis von 21bitcoin aus der CSV",
-          "Ein- und Auszahlungen ohne txid werden zu geprüften Kandidaten für Verwahrungsübertragungen"
+          "Ein- und Auszahlungen ohne txid werden als zu prüfende Übertragungskandidaten vorgemerkt"
         ]
       },
       "coinfinity": {
@@ -2082,20 +2084,20 @@
         "details": [
           "Braucht einen Key nur mit Enable Reading; ein Key, der handeln, übertragen oder abheben kann, wird abgelehnt",
           "BTC-Käufe mit Fiat und Converts behalten ihren exakten Ausführungswert; Ein- und Auszahlungen sowie BTC-Einkünfte werden ebenfalls importiert",
-        "Die Binance-API listet keine Spot-Trades: Für ein vollständiges Konto importiere den CSV-Export des Transaktionsverlaufs",
+          "Die Binance-API listet keine Spot-Trades: Für ein vollständiges Konto importiere den CSV-Export des Transaktionsverlaufs",
           "Kassiber kontaktiert Binance nur, wenn du den Key testest oder auf „Sync starten“ drückst"
         ]
       },
       "binance-history": {
-      "title": "Binance-Transaktionsverlauf",
-      "description": "Das vollständige Binance-Konto, Spot-Trades eingeschlossen, aus dem Export des Transaktionsverlaufs.",
-      "details": [
-        "Exportiere unter Orders → Transaction History alle Kontoauszüge und importiere jede Datei unverändert",
-        "Spot-Trades, Converts, Ein- und Auszahlungen und Earn-Erträge werden importiert; andere Krypto-Assets folgen dem Asset-Umfang der Wallet",
-        "Nutze ihn statt der Binance-API-Verbindung, nicht daneben: Der Export hat keine IDs, die zu den Zeilen der API passen"
-      ]
-    },
-    "binance": {
+        "title": "Binance-Transaktionsverlauf",
+        "description": "Das vollständige Binance-Konto, Spot-Trades eingeschlossen, aus dem Export des Transaktionsverlaufs.",
+        "details": [
+          "Exportiere unter Orders → Transaction History alle Kontoauszüge und importiere jede Datei unverändert",
+          "Spot-Trades, Converts, Ein- und Auszahlungen und Earn-Erträge werden importiert; andere Krypto-Assets folgen dem Asset-Umfang der Wallet",
+          "Nutze ihn statt der Binance-API-Verbindung, nicht daneben: Der Export hat keine IDs, die zu den Zeilen der API passen"
+        ]
+      },
+      "binance": {
         "title": "Binance-CSV",
         "description": "Ergänzende BTC-Zeilen aus Binance-Exporten.",
         "details": [
@@ -2141,7 +2143,7 @@
         "title": "Andere Börse oder anderer Broker",
         "description": "Importiere einen Export von einer Plattform, die Kassiber noch nicht anführt.",
         "details": [
-          "Kassiber liest die Spaltennamen der Datei selbst – kein Umformen nötig",
+          "CSV oder JSON direkt vom Broker oder Exchange – kein Umformatieren nötig",
           "Unbekannte Spalten? Ordne sie selbst zu oder lass den Assistenten eine Zuordnung vorschlagen",
           "Jeder Import wird als Lauf gespeichert, den du rückgängig machen kannst, falls die Zuordnung falsch war"
         ]
@@ -2191,7 +2193,7 @@
         "description": "Bitstamp-Verlauf und BTC-Guthaben über einen API-Key, der nur lesen darf.",
         "details": [
           "Braucht einen Key nur mit Account balance und User transactions; Bitstamp kann Kassiber nicht sagen, ob ein Key handeln darf, also lass alle anderen Berechtigungen ausgeschaltet",
-          "BTC-Trades gegen Fiat behalten ihren exakten Wert; Ein- und Auszahlungen, Kontoüberträge und Empfehlungsprämien werden ebenfalls importiert",
+          "BTC-Trades gegen Fiat behalten ihren exakten Wert; Ein- und Auszahlungen, Kontoübertragungen und Empfehlungsprämien werden ebenfalls importiert",
           "Liest den gesamten Transaktionsverlauf, älteste Einträge zuerst; der CSV-Export lässt sich ohne Duplikate in dieselbe Wallet importieren",
           "Kassiber kontaktiert Bitstamp nur, wenn du den Key testest oder auf „Sync starten“ drückst"
         ]
@@ -2258,8 +2260,8 @@
     "unread_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "otherNetwork_one": "Nicht importiert: {{rows}} BTC-Ein- oder -Auszahlung über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie hat trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "otherNetwork_other": "Nicht importiert: {{rows}} BTC-Ein- und -Auszahlungen über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie haben trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
-    "swapPairs_one": "Krypto-zu-Krypto-Tausch: {{pairs}} Paar verknüpft",
-    "swapPairs_other": "Krypto-zu-Krypto-Tausch: {{pairs}} Paare verknüpft",
+    "swapPairs_one": "{{pairs}} Krypto-zu-Krypto-Tausch verknüpft",
+    "swapPairs_other": "{{pairs}} Krypto-zu-Krypto-Tauschvorgänge verknüpft",
     "confirm": {
       "trackTitle": "Andere Kryptowährungen für diese Wallet erfassen?",
       "trackBody": {
@@ -2308,7 +2310,7 @@
       "import": "Als neue Transaktionen importieren",
       "bodySync": "Es wurde nichts importiert. Kassiber entscheidet das nicht auf Verdacht. Um stattdessen die Werte der Börse zu übernehmen, nimm den früheren Sync auf der Seite der Verbindung zurück und synchronisiere erneut.",
       "syncToastTitle": "Sync angehalten",
-      "syncToastBody": "{{label}}: Einige Zeilen sehen aus wie Zeilen, die schon im Buch stehen. Antworte auf der Seite der Verbindung."
+      "syncToastBody": "{{label}}: Einige Zeilen sehen aus wie Einträge, die das Buch bereits enthält. Entscheide auf der Seite der Verbindung."
     },
     "choice": {
       "title": "Welche Assets soll diese Wallet erfassen?",
@@ -2326,7 +2328,7 @@
       "foundHistory_other": "Der Verlauf des Kontos enthält außerdem {{tickers}}: {{rows}} Einträge.",
       "checkingHistory": "Kassiber prüft, welche Assets das Konto enthält…",
       "cryptoRefused": "Diese Assets lassen sich aus diesem Export nicht erfassen, daher wird nur Bitcoin importiert: {{reason}}",
-      "stale": "Die Quelle hat sich nach der Prüfung geändert. Kassiber hat sie erneut geprüft; antworte für das, was sie jetzt enthält.",
+      "stale": "Die Quelle hat sich nach der Prüfung geändert. Kassiber hat sie erneut geprüft; triff deine Auswahl für den aktuellen Inhalt.",
       "staleImport": "Die Datei hat sich nach der Prüfung geändert und wurde nicht importiert. Wähle sie auf der Seite der Verbindung erneut, um sie zu importieren."
     }
   }

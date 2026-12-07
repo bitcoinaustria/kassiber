@@ -126,7 +126,7 @@ with zero errors, 39 optional Python skips and 50 existing lint warnings.
 Independent split reviews found no actionable code issue. Shared native tests
 pass 112 cases; the selected broker passes seven isolation tests; exact-source
 selected CLI and sidecar each pass three packaged smoke cases. Details and
-limits are in the [acceptance record](../reference/general-accounting-acceptance.md).
+limits are in the acceptance record (`docs/reference/general-accounting-acceptance.md` at tag `archive/general-ledger`).
 The historical reliability hold is superseded above; external CLI model review
 is not completed. Independent in-session review remains separate evidence.
 Older results below describe preserved candidates, not the new gate runs.
@@ -170,7 +170,7 @@ The external Claude review remains blocked by code-egress approval and is not
 represented as completed.
 
 Record exact final gate results and published PR links in the
-[acceptance record](../reference/general-accounting-acceptance.md). The real
+acceptance record (`docs/reference/general-accounting-acceptance.md` at tag `archive/general-ledger`). The real
 organization's confirmed facts, measured mixed-source user effort and full
 AF-1 through AF-5 product acceptance remain open independently of code merge.
 Passing current-cut technical/package checks does not establish a SQLCipher fix.
