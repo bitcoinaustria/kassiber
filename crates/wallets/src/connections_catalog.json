@@ -48,6 +48,12 @@
     "config_fields": "source_file, source_format"
   },
   {
+    "kind": "coinosv3",
+    "summary": "coinos v3 Spending (Ark) history CSV importer; add Savings as a descriptor wallet.",
+    "requires": "",
+    "config_fields": "source_file, source_format"
+  },
+  {
     "kind": "river",
     "summary": "River Bitcoin Activity or Account Activity CSV importer.",
     "requires": "",

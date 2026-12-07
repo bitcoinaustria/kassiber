@@ -401,6 +401,7 @@ fn file_filters(id: &str) -> Vec<(String, Vec<&'static str>)> {
         |k: &str, e: Vec<&'static str>| vec![(t(&format!("connections:add.fileFilter.{k}")), e)];
     match (m.source_format, m.kind()) {
         (Some("phoenix_csv"), _) => f("phoenixCsv", vec!["csv"]),
+        (Some("coinosv3_csv"), _) => f("coinosv3Csv", vec!["csv"]),
         (Some("river_csv"), _) => f("riverCsv", vec!["csv"]),
         (Some("bullbitcoin_csv"), _) => f("bullbitcoinCsv", vec!["csv"]),
         (Some("bullbitcoin_wallet_csv"), _) => f("bullbitcoinWalletCsv", vec!["csv"]),

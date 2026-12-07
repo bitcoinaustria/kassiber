@@ -102,6 +102,7 @@ pub const AI_PROVIDER_KIND_CHANGE_HELP: &str = "Change the privacy kind, or make
 pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.sync-bitpanda",
     "wallets.import-bisq",
+    "wallets.import-coinosv3",
     "wallets.import-binance-history",
     "wallets.sync-bitvavo",
     "wallets.import-bitvavo",

@@ -986,6 +986,7 @@
     },
     "fileFilter": {
       "phoenixCsv": "Phoenix CSV",
+      "coinosv3Csv": "coinos-v3-Verlauf (CSV)",
       "bisqCsv": "Bisq CSV",
       "riverCsv": "River CSV",
       "bullbitcoinCsv": "Bull Bitcoin CSV",
@@ -1761,6 +1762,7 @@
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
       "binance": "In Binance: Orders → Export, für die benötigten Monate.",
       "phoenix": "In Phoenix: Einstellungen → Zahlungen exportieren (CSV).",
+      "coinosv3": "In coinos v3: Einstellungen → Wallet → Verlauf exportieren (CSV).",
       "cointracking": "In CoinTracking: Transaktionen → Export → CSV, Filter zurückgesetzt.",
       "blockpit": "In Blockpit: Transaktionen → CSV exportieren, Filter zurückgesetzt.",
       "generic": "Exportiere den neuesten Verlauf beim Provider, ab deiner letzten Datei."
@@ -1981,6 +1983,14 @@
         "details": [
           "Vorzeichenbehaftete msat-Beträge bestimmen die Richtung",
           "Der Phoenix-Typ bleibt als Tag erhalten"
+        ]
+      },
+      "coinosv3": {
+        "description": "CSV-Import des Ausgaben-Verlaufs (Ark) aus der selbstverwahrten coinos-v3-App.",
+        "details": [
+          "Importiert Ark-, Lightning-, Board-, Offboard- und Exit-Zeilen der Ausgaben",
+          "Füge die Ersparnisse als Descriptor-Wallet aus dem zpub hinzu, den die App zeigt",
+          "Coins, die die App als anderswo ausgegeben anzeigt, werden zur Prüfung zurückgehalten"
         ]
       },
       "bullbitcoin-wallet": {

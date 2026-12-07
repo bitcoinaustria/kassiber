@@ -702,6 +702,20 @@ This is display only. Stored rows, pairs and journals are unaffected, and the
 current build reads them correctly again. Use the current build for any book
 with other assets.
 
+## coinos v3 wallets and older builds
+
+A [coinos v3](coinosv3.md) import stores its Spending rows in a `coinosv3`
+wallet and adds no schema, audit row or semantics bump. Its boards,
+offboards and exits name the Savings descriptor wallet's observed
+transaction, and the current build holds both legs for review (the coinos
+row as `recorded_transfer_authority_conflict`, the Savings send or receipt
+as `transfer_pair_dependency_blocked`; see
+[links to other wallets](coinosv3.md#links-to-other-wallets)). An older
+build that reopens such a book does not know the wallet kind's two-leg
+hold: it holds the coinos row alone and books the Savings send by itself,
+as a disposal, when it processes journals. Use the current build for any
+book that holds a `coinosv3` wallet.
+
 ## Fee-inclusive Ledger Live and Phoenix sends
 
 Ledger Live's Bitcoin `OUT` rows and Phoenix's payments out now store

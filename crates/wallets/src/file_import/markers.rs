@@ -172,7 +172,7 @@ pub(super) fn apply(
 
 /// The network an address must belong to: the book's bound environment,
 /// mainnet when the book has none. Read under the write lock.
-fn book_network(
+pub(super) fn book_network(
     lock: &kassiber_store::WriteLock<'_>,
     profile: &str,
 ) -> Result<bitcoin::Network, AppError> {

@@ -80,7 +80,7 @@ const CLI_OPERATOR_PATHS: &str = "
     backends.clear-default context.set workspaces.create profiles.create
     accounts.create wallets.create wallets.update
     wallets.import-json wallets.import-csv wallets.import-btcpay
-    wallets.import-phoenix wallets.import-wasabi wallets.import-river
+    wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
     wallets.import-strike wallets.import-bisq wallets.import-bitvavo
