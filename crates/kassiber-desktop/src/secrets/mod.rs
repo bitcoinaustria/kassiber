@@ -39,7 +39,7 @@ use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use biometric::Biometric;
 use store::SecretStore;
-use touch::{Keychain, TouchIdPassphraseStatus, TouchIdProtection};
+use touch::{Keychain, TouchIdPassphraseStatus};
 
 // ---- The platform ---------------------------------------------------------------------------
 
@@ -105,15 +105,18 @@ pub fn use_backend(b: Backend) {
         .expect("backend") = Some(Arc::new(b));
 }
 
-/// `canUseTouchIdPassphraseUnlock`: the desktop app on a Mac.
+/// `canUseTouchIdPassphraseUnlock`: the signed desktop app on a Mac (the protected Keychain
+/// needs the release's Keychain group; other builds offer no Touch ID).
 pub fn touch_id_supported() -> bool {
-    OVERRIDE
-        .get_or_init(Default::default)
-        .lock()
-        .expect("backend")
-        .as_ref()
-        .map(|b| b.macos)
-        .unwrap_or(cfg!(target_os = "macos"))
+    let b = backend();
+    b.macos && b.bio.entitled()
+}
+
+/// A Mac build without the release's Keychain group (unsigned, ad-hoc, development): Touch ID
+/// is there, but only in the signed app.
+pub fn touch_id_signed_only() -> bool {
+    let b = backend();
+    b.macos && !b.bio.entitled()
 }
 
 // ---- State ----------------------------------------------------------------------------------
@@ -544,12 +547,9 @@ fn failed_status(reason: String) -> TouchIdPassphraseStatus {
         available: false,
         configured: false,
         stale: false,
-        protection: None,
         reason: Some(reason),
         stale_generation: None,
-        retained_copy: None,
         held: false,
-        elsewhere: false,
     }
 }
 
@@ -947,17 +947,6 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
 }
 
 fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus, String>) {
-    // Enrolled, but an older login-Keychain copy another build owns could not be removed: the
-    // single-copy rule is surfaced rather than failing an enrollment that works.
-    if let Some(entry) = r.as_ref().ok().and_then(|s| s.retained_copy) {
-        record_credential_remains(
-            app,
-            vec![
-                t("settings:touchId.fallbackCopyRemains"),
-                keychain_access_hint(entry),
-            ],
-        );
-    }
     match origin {
         StoreOrigin::Enroll => {
             let status = match r {
@@ -1177,10 +1166,7 @@ fn offer(s: Option<&TouchIdPassphraseStatus>, asked: bool, saved: bool, unusable
     let Some(s) = s.filter(|s| s.available) else {
         return Offer::Nothing;
     };
-    if s.elsewhere {
-        // A signed build's item this build cannot read: the note says so.
-        Offer::Nothing
-    } else if s.configured && unusable {
+    if s.configured && unusable {
         Offer::Enroll { on: true }
     } else if s.configured {
         Offer::Use
@@ -1278,9 +1264,7 @@ pub fn lock_note(app: &App) -> Option<String> {
         return None;
     }
     let s = app.secrets.status.as_ref()?;
-    if s.configured && s.elsewhere {
-        Some(t("chrome:lock.touchIdElsewhere"))
-    } else if s.configured && !s.available {
+    if s.configured && !s.available {
         Some(match &s.reason {
             Some(r) => tr(
                 "chrome:lock.touchIdUnavailableReason",
@@ -1321,13 +1305,13 @@ pub fn before_passphrase_unlock(app: &mut App) {
         Offer::Enroll { on: repair } => book_key(app).map(|k| (k, repair)),
         _ => None,
     };
-    // A passphrase typed for a saved book refreshes the saved copy, only where this build can
-    // write it now (not while the sensor is unavailable, nor for a signed build's item).
+    // A passphrase typed for a saved book refreshes the saved copy, only while Touch ID can
+    // write it now (not while the sensor is unavailable).
     let configured = app
         .secrets
         .status
         .as_ref()
-        .is_some_and(|s| s.configured && s.available && !s.elsewhere);
+        .is_some_and(|s| s.configured && s.available);
     let store =
         touch_id_supported() && remember != Some(false) && (remember == Some(true) || configured);
     if store {
@@ -1532,14 +1516,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 // ---- Scenes ---------------------------------------------------------------------------------
 
-/// A scripted Touch ID: `available` (else the system's reason), `entitled` (a production
-/// build), an enrollment of `protection` already saved for the scene's data root.
-fn fake(
-    app: &mut App,
-    available: Result<(), String>,
-    entitled: bool,
-    protection: Option<TouchIdProtection>,
-) {
+/// A scripted Touch ID: `available` (else the system's reason), `entitled` (the signed app),
+/// and whether a passphrase is already saved for the scene's data root.
+fn fake(app: &mut App, available: Result<(), String>, entitled: bool, saved: bool) {
     let mem = store::MemoryStore::new(store::SecretStoreAvailability::Available {
         identity_strength: store::IdentityStrength::UnknownOrUnsigned,
     });
@@ -1550,32 +1529,15 @@ fn fake(
     if book_root(app).is_none() {
         app.secrets.selected_root = Some(scope.data_root.clone());
     }
-    // The scenes' saved passphrase is a placeholder; nothing unlocks with it. It sits where the
-    // real stores keep that kind of enrollment.
-    const PLACEHOLDER: &[u8] = b"scene-placeholder";
-    let account = scope.account.clone();
-    match protection {
-        Some(TouchIdProtection::BiometryCurrentSet) => {
-            bio.items.lock().expect("fake items").insert(
-                (touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE.into(), account),
-                PLACEHOLDER.to_vec(),
-            );
-        }
-        Some(TouchIdProtection::ApplicationLocalAuthentication) => {
-            let _ = mem.set(
-                touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
-                &account,
-                PLACEHOLDER,
-            );
-        }
-        Some(TouchIdProtection::LegacyShared) => {
-            let _ = mem.set(
-                touch::LEGACY_SHARED_PASSPHRASE_SERVICE,
-                &account,
-                PLACEHOLDER,
-            );
-        }
-        None => {}
+    // The scenes' saved passphrase is a placeholder; nothing unlocks with it.
+    if saved {
+        bio.items.lock().expect("fake items").insert(
+            (
+                touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE.into(),
+                scope.account.clone(),
+            ),
+            b"scene-placeholder".to_vec(),
+        );
     }
     use_backend(Backend {
         store: Arc::new(mem),
@@ -1648,42 +1610,32 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // A Mac with Touch ID, nothing saved: Set up.
     ("secrets-settings-available", |a| {
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         settings_scene(a);
     }),
     // Saved in a production build (biometry-bound item), offered on the lock screen.
     ("secrets-settings-enrolled", |a| {
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         settings_scene(a);
     }),
-    // Saved by a preview build (the app-gated login-Keychain copy).
-    ("secrets-settings-enrolled-preview", |a| {
-        fake(
-            a,
-            Ok(()),
-            false,
-            Some(TouchIdProtection::ApplicationLocalAuthentication),
-        );
+    // A development build (no Keychain group): Touch ID only in the signed app.
+    ("secrets-settings-unsigned", |a| {
+        fake(a, Ok(()), false, false);
         settings_scene(a);
     }),
     // Saved for these books, but the sensor is unavailable now: the reason, and Forget.
     ("secrets-settings-saved-unavailable", |a| {
-        fake(
-            a,
-            Err(NOT_ENROLLED_REASON.into()),
-            true,
-            Some(TouchIdProtection::BiometryCurrentSet),
-        );
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
         settings_scene(a);
     }),
     // Touch ID cannot be evaluated (no fingers enrolled): the system's reason.
     ("secrets-settings-failed", |a| {
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, None);
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
         settings_scene(a);
     }),
     // The enrollment page after the Keychain refused the passphrase.
     ("secrets-settings-enroll-failed", |a| {
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         settings_scene(a);
         crate::settings::dialogs::open_touch_id(a);
         a.settings.dialog.touch_error = Some(tr(
@@ -1698,12 +1650,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("secrets-settings-enrolled-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         settings_scene(a);
     }),
     ("secrets-settings-failed-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Err(NOT_ENROLLED_REASON.into()), true, None);
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, false);
         settings_scene(a);
     }),
     // Lock screen, not a Mac: the passphrase alone.
@@ -1713,48 +1665,30 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Lock screen, Touch ID available, nothing saved: "Use Touch ID next time".
     ("secrets-lock-available", |a| {
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         lock_scene(a);
     }),
     // Lock screen, enrolled: "Unlock with Touch ID".
     ("secrets-lock-enrolled", |a| {
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         lock_scene(a);
     }),
     // Lock screen, a book saved for Touch ID while the sensor is unavailable: the note says why.
     ("secrets-lock-failed", |a| {
-        fake(
-            a,
-            Err(NOT_ENROLLED_REASON.into()),
-            true,
-            Some(TouchIdProtection::BiometryCurrentSet),
-        );
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
         lock_scene(a);
     }),
     // Lock screen, the saved passphrase stopped working: offered again, already on.
     ("secrets-lock-repair", |a| {
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         if let Some(k) = book_key(a) {
             a.secrets.saved.insert(k);
         }
         lock_scene(a);
     }),
-    // Lock screen in a preview build, for a book a signed build saved: the note, no button.
-    ("secrets-lock-elsewhere", |a| {
-        fake(a, Ok(()), false, None);
-        let scope = desktop::scope_for_data_root(book_root(a).as_deref(), None);
-        if let Some(b) = OVERRIDE.get().and_then(|o| o.lock().ok()?.clone()) {
-            let _ = b.store.set(
-                touch::DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE,
-                &scope.account,
-                b"1",
-            );
-        }
-        lock_scene(a);
-    }),
     // Lock screen, a book that already answered the offer: the passphrase alone.
     ("secrets-lock-asked", |a| {
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         if let Some(k) = book_key(a) {
             a.secrets.asked.insert(k);
         }
@@ -1762,36 +1696,31 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Lock screen after a refused Touch ID attempt.
     ("secrets-lock-refused", |a| {
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         lock_scene(a);
         a.lock.attempt = 1;
         a.lock.error = Some(t("chrome:lock.touchIdFailed"));
     }),
     // Lock screen while the Touch ID sheet is up.
     ("secrets-lock-waiting", |a| {
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         lock_scene(a);
         a.lock.touch_submitting = true;
         a.lock.attempt = 1;
     }),
     ("secrets-lock-available-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Ok(()), true, None);
+        fake(a, Ok(()), true, false);
         lock_scene(a);
     }),
     ("secrets-lock-enrolled-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(a, Ok(()), true, Some(TouchIdProtection::BiometryCurrentSet));
+        fake(a, Ok(()), true, true);
         lock_scene(a);
     }),
     ("secrets-lock-failed-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        fake(
-            a,
-            Err(NOT_ENROLLED_REASON.into()),
-            true,
-            Some(TouchIdProtection::BiometryCurrentSet),
-        );
+        fake(a, Err(NOT_ENROLLED_REASON.into()), true, true);
         lock_scene(a);
     }),
     // The notification center with both Touch ID conditions raised.
@@ -1817,12 +1746,9 @@ mod tests {
             available,
             configured,
             stale: false,
-            protection: configured.then_some(TouchIdProtection::BiometryCurrentSet),
             reason: None,
             stale_generation: None,
-            retained_copy: None,
             held: configured,
-            elsewhere: false,
         }
     }
 
@@ -1871,10 +1797,6 @@ mod tests {
             offer(Some(&unreadable), false, false, false),
             Offer::Nothing
         );
-        // A signed build's item a preview build cannot read: no button, no offer (the note).
-        let mut elsewhere = status(true, true);
-        elsewhere.elsewhere = true;
-        assert_eq!(offer(Some(&elsewhere), true, true, false), Offer::Nothing);
     }
 
     fn ok_reply() -> Reply {
@@ -2243,8 +2165,11 @@ mod tests {
     fn app_written_failures_are_shown_translated_and_logged() {
         let mut app = App::new();
         assert_eq!(
-            shown(&mut app, touch::PROTECTED_ENROLLMENT_ELSEWHERE.into()),
-            t("settings:touchIdEnroll.errorProtectedElsewhere")
+            shown(
+                &mut app,
+                biometric::ProtectedError::MissingEntitlement.for_user()
+            ),
+            t("settings:touchIdErrors.missingEntitlement")
         );
         // macOS's own (localized) text is shown as it is, and nothing is logged for it.
         let before = app.reports.diag.logs.store.records.len();

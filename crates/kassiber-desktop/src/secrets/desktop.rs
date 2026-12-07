@@ -119,13 +119,13 @@ pub fn status_with_managed_guard(
     kc: &Keychain,
     scope: &TouchIdScope,
 ) -> Result<TouchIdPassphraseStatus, String> {
-    let (cli_owns_legacy, stale_generation) = managed_unlock_state(&scope.data_root)?;
-    let mut status = kc.status(&scope.account, cli_owns_legacy);
+    let (_, stale_generation) = managed_unlock_state(&scope.data_root)?;
+    let mut status = kc.status(&scope.account);
     if !status.configured
         && !status.stale
         && let Some(legacy) = scope.legacy_account.as_deref()
     {
-        let legacy_status = kc.status(legacy, cli_owns_legacy);
+        let legacy_status = kc.status(legacy);
         if legacy_status.configured {
             status = legacy_status;
         }
@@ -135,7 +135,6 @@ pub fn status_with_managed_guard(
     };
     status.configured = false;
     status.stale = true;
-    status.protection = None;
     status.stale_generation = Some(generation);
     Ok(status)
 }
@@ -363,10 +362,11 @@ pub fn store_command(
 ) -> Result<TouchIdPassphraseStatus, String> {
     let expected = stale_generation.filter(|v| !v.trim().is_empty());
     let _lifecycle = lifecycle_lock()?;
-    if managed_unlock_state(&scope.data_root)?.1.as_deref() != expected {
+    let (cli_owns_legacy, current) = managed_unlock_state(&scope.data_root)?;
+    if current.as_deref() != expected {
         return Err("Touch ID enrollment state changed; refresh status and verify the current passphrase again.".to_string());
     }
-    kc.store_passphrase(&scope.account, passphrase)?;
+    kc.store_passphrase(&scope.account, passphrase, cli_owns_legacy)?;
     clear_stale_guard_if_matches(&scope.data_root, expected)?;
     status_with_managed_guard(kc, scope)
 }
@@ -419,7 +419,7 @@ pub fn unlock_fetch(kc: &Keychain, scope: &TouchIdScope) -> Result<UnlockFetch, 
         message: "No Touch ID passphrase was found for these books.",
         hint: "Unlock once with the passphrase to save it again.",
     };
-    if let Some(secret) = kc.get_passphrase(&scope.account, cli_owns_legacy)? {
+    if let Some(secret) = kc.get_passphrase(&scope.account)? {
         return Ok(UnlockFetch::Passphrase {
             secret,
             migrated_legacy_account: None,
@@ -430,7 +430,7 @@ pub fn unlock_fetch(kc: &Keychain, scope: &TouchIdScope) -> Result<UnlockFetch, 
     let Some(legacy) = scope.legacy_account.as_deref() else {
         return Ok(not_found);
     };
-    let Some(secret) = kc.get_passphrase(legacy, cli_owns_legacy)? else {
+    let Some(secret) = kc.get_passphrase(legacy)? else {
         return Ok(not_found);
     };
     Ok(UnlockFetch::Passphrase {
@@ -451,7 +451,7 @@ pub fn unlock_follow_migration(
     cli_owns_legacy: bool,
     passphrase: &str,
 ) -> Result<(), String> {
-    kc.store_passphrase(account, passphrase)
+    kc.store_passphrase(account, passphrase, cli_owns_legacy)
         .map_err(|e| format!("Touch ID credential could not follow the migrated books: {e}"))?;
     kc.delete_passphrase(legacy_account, cli_owns_legacy)
         .map_err(|e| format!("migrated Touch ID credential cleanup failed: {e}"))

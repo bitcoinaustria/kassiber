@@ -7,17 +7,14 @@
 
 use crate::i18n::{t, tr};
 
-use super::biometric::{TOUCH_ID_CANCELLED, TOUCH_ID_DESKTOP_ONLY, TOUCH_ID_FAILED};
-use super::touch::PROTECTED_ENROLLMENT_ELSEWHERE;
+use super::biometric::{
+    TOUCH_ID_CANCELLED, TOUCH_ID_DESKTOP_ONLY, TOUCH_ID_FAILED, TOUCH_ID_SIGNED_ONLY,
+};
 
 /// (how the English failure begins, its translation key).
 const PREFIXES: &[(&str, &str)] = &[
     (
-        PROTECTED_ENROLLMENT_ELSEWHERE,
-        "settings:touchIdEnroll.errorProtectedElsewhere",
-    ),
-    (
-        "This build cannot access the protected Keychain item",
+        TOUCH_ID_SIGNED_ONLY,
         "settings:touchIdErrors.missingEntitlement",
     ),
     (
@@ -49,10 +46,6 @@ const PREFIXES: &[(&str, &str)] = &[
         "settings:touchId.removeFailedBody",
     ),
     (
-        "Desktop credential cleanup is incomplete",
-        "settings:touchIdErrors.cleanupIncomplete",
-    ),
-    (
         "Touch ID enrollment state changed",
         "settings:touchIdErrors.stateChanged",
     ),
@@ -63,10 +56,6 @@ const PREFIXES: &[(&str, &str)] = &[
     (
         "System clock could not",
         "settings:touchIdErrors.settingsUnreadable",
-    ),
-    (
-        "The legacy shared credential could not be removed",
-        "settings:touchIdErrors.legacyRemains",
     ),
     (
         "Touch ID credential could not follow the migrated books",
@@ -150,8 +139,8 @@ mod tests {
     fn app_written_failures_are_translated_and_system_text_passes() {
         set_lang(Lang::En);
         assert_eq!(
-            translated(PROTECTED_ENROLLMENT_ELSEWHERE),
-            Some(t("settings:touchIdEnroll.errorProtectedElsewhere"))
+            translated(TOUCH_ID_SIGNED_ONLY),
+            Some(t("settings:touchIdErrors.missingEntitlement"))
         );
         assert_eq!(
             translated("macOS protected Keychain rejected the operation (-25291)."),
@@ -169,12 +158,6 @@ mod tests {
         assert_eq!(
             translated("secret_store_locked_or_denied"),
             Some(t("settings:touchIdErrors.keychainDenied"))
-        );
-        assert_eq!(
-            translated(
-                "Desktop credential cleanup is incomplete (preview fallback: x). Enrollment markers were preserved; retry."
-            ),
-            Some(t("settings:touchIdErrors.cleanupIncomplete"))
         );
         assert!(is_cancel(
             "macOS protected Keychain rejected the operation (-128)."
@@ -209,7 +192,7 @@ mod tests {
             TOUCH_ID_CANCELLED,
             TOUCH_ID_FAILED,
             TOUCH_ID_DESKTOP_ONLY,
-            PROTECTED_ENROLLMENT_ELSEWHERE,
+            TOUCH_ID_SIGNED_ONLY,
         ] {
             assert!(translated(message).is_some(), "{message}");
         }

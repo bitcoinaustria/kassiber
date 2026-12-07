@@ -10,8 +10,8 @@
 //! `keychain-access-groups` entitlement, `6Q4R2C3GJK.at.bitcoinaustria.kassiber` in releases).
 //!
 //! Data-protection items need that entitlement, which only a build signed with the Developer ID
-//! provisioning profile has; any other build gets `errSecMissingEntitlement` (-34018), and the
-//! Touch ID logic then falls back to the app-gated login-Keychain copy (`touch`).
+//! provisioning profile has; any other build gets `errSecMissingEntitlement` (-34018) and offers
+//! no Touch ID (`touch`).
 
 /// Why a data-protection Keychain operation failed (`security_framework::base::Error` codes the
 /// Tauri shell tells apart).
@@ -45,9 +45,13 @@ impl ProtectedError {
     /// `security_framework_error_for_user`.
     pub fn for_user(&self) -> String {
         match self {
-            ProtectedError::MissingEntitlement => "This build cannot access the protected Keychain item; reopen a production-entitled build to manage it.".to_string(),
-            ProtectedError::NotFound => "No saved desktop biometric passphrase was found.".to_string(),
-            ProtectedError::Status(code) => format!("macOS protected Keychain rejected the operation ({code})."),
+            ProtectedError::MissingEntitlement => TOUCH_ID_SIGNED_ONLY.to_string(),
+            ProtectedError::NotFound => {
+                "No saved desktop biometric passphrase was found.".to_string()
+            }
+            ProtectedError::Status(code) => {
+                format!("macOS protected Keychain rejected the operation ({code}).")
+            }
             ProtectedError::Unsupported => TOUCH_ID_DESKTOP_ONLY.to_string(),
         }
     }
@@ -75,6 +79,8 @@ fn prompt() -> String {
 
 pub const TOUCH_ID_DESKTOP_ONLY: &str =
     "Touch ID passphrase unlock is only available in the macOS desktop app.";
+/// A build without the release's Keychain group (unsigned, ad-hoc, development).
+pub const TOUCH_ID_SIGNED_ONLY: &str = "Touch ID unlock needs the signed Kassiber app.";
 
 /// The user closed the Touch ID sheet (Cancel, "Enter Password", or the system took it away):
 /// nothing failed.
@@ -84,6 +90,8 @@ pub const TOUCH_ID_FAILED: &str = "Touch ID authentication failed.";
 
 /// LocalAuthentication and the protected Keychain.
 pub trait Biometric: Send + Sync {
+    /// The build carries the release's Keychain group, so the protected Keychain is there.
+    fn entitled(&self) -> bool;
     /// Touch ID can be evaluated now (`touch_id_biometrics_available`); the error is the system's
     /// localized reason.
     fn available(&self) -> Result<(), String>;
@@ -108,6 +116,9 @@ pub trait Biometric: Send + Sync {
 pub struct Unsupported;
 
 impl Biometric for Unsupported {
+    fn entitled(&self) -> bool {
+        false
+    }
     fn available(&self) -> Result<(), String> {
         Err(TOUCH_ID_DESKTOP_ONLY.to_string())
     }
@@ -154,6 +165,9 @@ impl Fake {
 }
 
 impl Biometric for Fake {
+    fn entitled(&self) -> bool {
+        self.entitled
+    }
     fn available(&self) -> Result<(), String> {
         self.available.clone()
     }
@@ -340,6 +354,10 @@ mod macos {
     }
 
     impl Biometric for Native {
+        fn entitled(&self) -> bool {
+            entitled()
+        }
+
         fn available(&self) -> Result<(), String> {
             context_if_available().map(|_| ())
         }
@@ -564,7 +582,7 @@ mod macos {
         }
 
         /// An unsigned build has no Keychain access group: a protected write under a test-only
-        /// service must fail with errSecMissingEntitlement (the trigger of the preview fallback)
+        /// service must fail with errSecMissingEntitlement (why such a build offers no Touch ID)
         /// and leave nothing behind.
         #[test]
         #[ignore]
@@ -577,6 +595,7 @@ mod macos {
                 let _ = Native.protected_delete(service, "rune-protected-probe");
             }
             assert_eq!(r, Err(ProtectedError::MissingEntitlement));
+            assert!(!Native.entitled());
             // Nor can it look: the existence check says so instead of "not found".
             assert_eq!(
                 Native.protected_exists(service, "rune-protected-probe"),

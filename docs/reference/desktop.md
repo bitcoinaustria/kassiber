@@ -174,10 +174,11 @@ that book again (Settings sets it up later). The app remembers which books were
 saved (hashed book keys, `touchIdSaved`), so a saved passphrase that stopped
 working (changed elsewhere, refused, or gone with a fingerprint change, even
 across launches) is offered again, already switched on; declining that removes
-the stale credential. A book a signed build saved shows a note instead of the
-button in a build that cannot read it. Nothing about Touch ID shows for a book
-never saved while the Mac cannot use it; a saved book says why it cannot be used
-now. Setup's "Use Touch ID" saves the new book's passphrase the same way.
+the stale credential. Only the signed app offers Touch ID (development and
+unsigned builds do not; see [privacy and security](privacy-and-security.md)).
+Nothing about Touch ID shows for a book never saved while the Mac cannot use
+it; a saved book says why it cannot be used now. Setup's "Use Touch ID" saves
+the new book's passphrase the same way.
 
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
