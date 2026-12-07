@@ -1404,7 +1404,9 @@ Wallets list. It reads the routes setup stored and writes nothing:
 
 - a BTCPay wallet source (`wallet_source`) or payment ledger
   (`payment_ledger`): a `custom` wallet whose config names the store;
-- a wallet the user tracks (`mapped`): its `btcpay_provenance` routes;
+- a wallet the user tracks (`mapped`): its `btcpay_provenance` routes, and a
+  Lightning wallet's `btcpay_lightning` links (a store's `BTC-LN` or
+  `BTC-LNURL` settles in it);
 - invoice-only methods (`records_only`): `provenance_only` account routes
   whose method no wallet in the group books.
 
@@ -1423,6 +1425,42 @@ generated for its wallets, `<connection> - <store> - <method>`
 (`"wallet_label"`); it is `null` once the user renamed those wallets. A group
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
+
+`ui.connections.btcpay.attach` (`{wallet, backend, store_id,
+payment_method_id}`; Rust only, desktop-invokable, `operator`, not an AI or
+MCP tool) is the Wallets list's "Add to store…": the desktop form of `wallets
+attach-btcpay`, one payment method per request, and it makes no network
+request. An on-chain method appends a `btcpay_provenance` route as before. A
+Lightning method (`BTC-LN`, `BTC-LNURL`) needs an LND, Core Lightning, NWC or
+Phoenix wallet: it appends a `btcpay_lightning` link to that wallet and keeps
+the store's invoices as records (a `provenance_only` route), linked to the
+wallet's payments by payment hash. It refuses with `conflict` (`reason:
+payment_ledger_books_lightning`) while a payment ledger books the same store's
+Lightning, which would count those payments twice, and BTCPay setup refuses a
+payment ledger for a store whose Lightning a wallet already takes
+(`mapped_to_wallet`). Like every wallet config change it marks journals for
+reprocessing.
+
+`ui.connections.btcpay.detach` (`{backend, store_id, payment_method_id,
+wallet?, if_present?}`; same authority as attach, no network) undoes one link.
+With `wallet` it removes that store method from the wallet's
+`btcpay_provenance` or `btcpay_lightning` (a Lightning store keeps its
+invoices as records); without, it deletes the store method's invoice-only
+route, and records already fetched stay. It refuses a link that does not exist
+unless `if_present` is set (then a missing route answers `records_removed:
+false` and a missing wallet link answers the unchanged wallet), and the
+backend name is taken as stored, so a link outlives a deleted backend. Wallets
+setup imported from BTCPay are not links: they are archived or removed as
+wallets. When a store switches its payment plugin (a Bark wallet to an LND
+node, say), the user syncs the old payment ledger once more, archives it,
+whose history stays booked, and links the new wallet; the attach guard skips
+archived ledgers and checks every saved key of the same server, a link to
+either Lightning method guards the whole `lightning` group, and a payment
+ledger refuses to sync (`conflict`, `lightning_linked_to_wallet`, before any
+request) while its store's Lightning is linked to a wallet. Attach and detach
+read and replace the link list under one write lock, and `btcpay provenance
+sync --all` fetches a store's invoices only through its invoice routes, not
+through a Lightning link alone.
 
 The Transactions list's `paymentMethod` (and its network filter) reads a
 BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark

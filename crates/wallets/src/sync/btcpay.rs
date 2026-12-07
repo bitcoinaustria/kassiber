@@ -715,6 +715,31 @@ fn payment_ledger(
         )
         .with_hint("Run `kassiber btcpay setup --backend NAME --route STORE:BTC-LN=payment_ledger` to rebuild it."));
     }
+    // A store whose Lightning now settles in a linked wallet (a payment plugin
+    // switch): that wallet books the payments, and this ledger keeps the
+    // history it already booked instead of fetching more. Checked before any
+    // request.
+    let lightning = ids
+        .iter()
+        .any(|id| methods::ledger_group(id).as_deref() == Some("lightning"));
+    if lightning {
+        if let Some(owner) = crate::btcpay::setup::lightning_link_owner(
+            env.conn,
+            scope.profile_id,
+            &name.to_lowercase(),
+            &store,
+        )? {
+            return Err(AppError::new(
+                "conflict",
+                format!("Store {store}'s Lightning settles in '{owner}' now, so '{label}' does not sync"),
+            )
+            .with_hint("The ledger keeps the history it booked. Unlink the store's Lightning from that wallet to sync this ledger again.")
+            .with_details(dict([
+                ("reason", s("lightning_linked_to_wallet")),
+                ("wallet", s(owner.as_str())),
+            ])));
+        }
+    }
     let mut bark_status = None;
     if bark::is_bark_ledger(config) {
         // Bark plugin 0.10 and later serve the whole wallet: switch to it and

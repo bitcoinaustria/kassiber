@@ -532,6 +532,16 @@ pub fn reload(app: &mut App) {
     app.refresh_reads();
 }
 
+/// Opens a wallet's page with its Remove dialog (the Wallets list's row menu).
+pub fn open_remove(app: &mut App, id: &str) {
+    app.navigate(&format!("/connections/{id}"));
+    let Some(c) = current(app) else { return };
+    if app.wallets.detail.wallet != c.id {
+        load(app, &c);
+    }
+    actions::open_delete(app);
+}
+
 /// Whether the current route shows a wallet page (not a node page).
 pub fn shows_wallet(app: &App) -> bool {
     current(app).is_some()

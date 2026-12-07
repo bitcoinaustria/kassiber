@@ -755,6 +755,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.reports.key_exposure",
     "ui.backends.query",
     "ui.wallets.checkpoints.check",
+    "ui.connections.btcpay.attach",
+    "ui.connections.btcpay.detach",
 ];
 
 /// Replayed daemon output without the Rust-only kinds in its `daemon.ready`

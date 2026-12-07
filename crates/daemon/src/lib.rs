@@ -146,6 +146,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.reports.key_exposure",
     "ui.backends.query",
     "ui.wallets.checkpoints.check",
+    "ui.connections.btcpay.attach",
+    "ui.connections.btcpay.detach",
 ];
 
 /// Every kind `daemon.ready` advertises.

@@ -198,3 +198,75 @@ fn the_report_lists_methods_with_their_rails() {
     );
     assert_eq!(json["groups"][1]["records_only"][0]["id"], "BTC-LNURL");
 }
+
+#[test]
+fn a_lightning_node_linked_to_a_store_is_its_member_not_records_only() {
+    let conn = book();
+    shop(&conn);
+    // The second store's LNURL, kept as invoice records, now settles in the
+    // user's own node.
+    wallet(
+        &conn,
+        "p",
+        "lnd",
+        "Cafe node",
+        "lnd",
+        r#"{"backend":"cafe-lnd","btcpay_lightning":[
+            {"backend":"Shop-BTCPay","store_id":"S2","payment_method_id":"BTC-LNURL"}]}"#,
+    );
+    let groups = groups(&conn, "p").unwrap();
+    let cafe = &groups[1];
+    let members: Vec<(&str, Role, Vec<&str>)> = cafe
+        .wallets
+        .iter()
+        .map(|m| {
+            (
+                m.wallet_id.as_str(),
+                m.role,
+                m.payment_methods.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        members,
+        vec![
+            ("ms", Role::Mapped, vec!["BTC-CHAIN"]),
+            ("lnd", Role::Mapped, vec!["BTC-LNURL"]),
+        ]
+    );
+    assert!(cafe.records_only.is_empty());
+    // The other store is unchanged.
+    assert_eq!(groups[0].wallets.len(), 3);
+}
+
+#[test]
+fn a_lightning_link_guards_the_whole_ledger_group_and_names_its_wallet() {
+    use crate::btcpay::setup;
+    let conn = book();
+    wallet(
+        &conn,
+        "p",
+        "lnd",
+        "Cafe node",
+        "lnd",
+        r#"{"backend":"cafe-lnd","btcpay_lightning":[
+            {"backend":"shop-btcpay","store_id":"S1","payment_method_id":"BTC-LN"}]}"#,
+    );
+    let routes = setup::existing_routes(&conn, "p", &["shop-btcpay".to_owned()]).unwrap();
+    let mut linked: Vec<String> = routes
+        .iter()
+        .filter(|r| setup::field(r, "action") == &kassiber_envelope::s("lightning_wallet"))
+        .map(|r| kassiber_envelope::py_str(setup::field(r, "payment_method_id")))
+        .collect();
+    linked.sort();
+    // A ledger books BTC-LN and BTC-LNURL together, so a link to one stands for both.
+    assert_eq!(linked, ["BTC-LN", "BTC-LNURL"]);
+    assert_eq!(
+        setup::lightning_link_owner(&conn, "p", "shop-btcpay", "S1").unwrap(),
+        Some("Cafe node".to_owned())
+    );
+    assert_eq!(
+        setup::lightning_link_owner(&conn, "p", "shop-btcpay", "S2").unwrap(),
+        None
+    );
+}

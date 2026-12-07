@@ -25,7 +25,7 @@ pub const ACTIONS: [&str; 5] = [
 const BALANCE_ACTIONS: [&str; 3] = ["wallet_source", "existing_wallet", "payment_ledger"];
 pub const FINGERPRINT_CONFIG_KEY: &str = "btcpay_wallet_fingerprint";
 const OWNERSHIP_SCAN_TO_INDEX: i64 = 25;
-const LIGHTNING_WALLET_KINDS: [&str; 4] = ["lnd", "coreln", "nwc", "phoenix"];
+use crate::config::BTCPAY_LIGHTNING_KINDS as LIGHTNING_WALLET_KINDS;
 const NULL: Value = Value::Null;
 
 pub fn reason(code: &str) -> Option<&'static str> {
@@ -221,6 +221,56 @@ fn provenance_routes(config: &Value) -> Result<Vec<(String, String, String)>> {
     Ok(out)
 }
 
+/// The stores whose Lightning settles in this wallet (`btcpay_lightning`, stored
+/// normalized by the wallet config): `(backend, store, method)`.
+pub(crate) fn lightning_links(config: &Value) -> Vec<(String, String, String)> {
+    let Value::List(items) = field(config, "btcpay_lightning") else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for item in items {
+        let stripped = |key: &str| {
+            let v = field(item, key);
+            (!matches!(v, Value::Null))
+                .then(|| kassiber_pytext::strip(&text(v)).to_owned())
+                .filter(|t| !t.is_empty())
+        };
+        let (Some(backend), Some(store), Some(method)) = (
+            stripped("backend"),
+            stripped("store_id"),
+            stripped("payment_method_id"),
+        ) else {
+            continue;
+        };
+        let route = (
+            kassiber_pytext::lower(&backend),
+            store,
+            methods::canonical(&method),
+        );
+        if !out.contains(&route) {
+            out.push(route);
+        }
+    }
+    out
+}
+
+/// The wallet a store's Lightning is linked to (`btcpay_lightning`), if any.
+pub(crate) fn lightning_link_owner(
+    conn: &Connection,
+    profile_id: &str,
+    backend: &str,
+    store: &str,
+) -> Result<Option<String>> {
+    Ok(existing_routes(conn, profile_id, &[backend.to_owned()])?
+        .into_iter()
+        .find(|r| {
+            field(r, "action") == &s("lightning_wallet")
+                && !truthy(field(r, "deprecated"))
+                && text(field(r, "store_id")) == store
+        })
+        .map(|r| text(field(&r, "wallet"))))
+}
+
 fn route(fields: Vec<(&str, Value)>) -> Value {
     dict(fields)
 }
@@ -321,6 +371,39 @@ pub fn existing_routes(
                     "wallet_fingerprint",
                     field(&config, FINGERPRINT_CONFIG_KEY).clone(),
                 ),
+                ("deprecated", Value::Bool(deprecated(&config)?)),
+            ]));
+        }
+        // A Lightning wallet the store's Lightning settles in: the wallet syncs
+        // itself, so the store's invoices stay records and no ledger may book
+        // them. A ledger books its whole group (BTC-LN and BTC-LNURL alike), so
+        // a link to either method stands for both.
+        let mut linked: Vec<(String, String, String)> = Vec::new();
+        for (backend, store, method) in lightning_links(&config) {
+            let group = if methods::ledger_group(&method).as_deref() == Some("lightning") {
+                vec!["BTC-LN".to_owned(), "BTC-LNURL".to_owned()]
+            } else {
+                vec![method]
+            };
+            for method in group {
+                let key = (backend.clone(), store.clone(), method);
+                if !linked.contains(&key) {
+                    linked.push(key);
+                }
+            }
+        }
+        for (backend, store, method) in linked {
+            if !wanted.contains(&backend) {
+                continue;
+            }
+            routes.push(route(vec![
+                ("action", s("lightning_wallet")),
+                ("backend", s(backend)),
+                ("wallet", field(row, "label").clone()),
+                ("wallet_id", field(row, "id").clone()),
+                ("store_id", s(store)),
+                ("payment_method_id", s(method)),
+                ("wallet_fingerprint", Value::Null),
                 ("deprecated", Value::Bool(deprecated(&config)?)),
             ]));
         }
@@ -644,6 +727,15 @@ fn balance_conflict(existing: &str, requested: &str, same_key: bool) -> Option<&
         if !same_key && BALANCE_ACTIONS.contains(&requested) {
             return Some("configured_via_other_key");
         }
+    }
+    // A store's Lightning that settles in a tracked Lightning wallet: a payment
+    // ledger would book the same payments a second time.
+    if existing == "lightning_wallet" && requested == "payment_ledger" {
+        return Some(if same_key {
+            "mapped_to_wallet"
+        } else {
+            "configured_via_other_key"
+        });
     }
     if existing == "existing_wallet" && ["wallet_source", "payment_ledger"].contains(&requested) {
         return Some(if same_key {
@@ -1444,13 +1536,13 @@ pub struct Scope<'a> {
 }
 
 /// `delete_btcpay_account_route` with its freshness source.
-fn delete_account_route(
+pub(crate) fn delete_account_route(
     conn: &Connection,
     profile_id: &str,
     backend: &str,
     store: &str,
     method: &str,
-) -> Result<()> {
+) -> Result<bool> {
     let removed: Option<String> = conn
         .query_row(
             "DELETE FROM btcpay_account_routes WHERE profile_id = ? AND backend_name = ? AND store_id = ? AND payment_method_id = ? AND action = 'provenance_only' RETURNING id",
@@ -1471,8 +1563,9 @@ fn delete_account_route(
             )
             .map_err(db)?;
         }
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn label_taken(conn: &Connection, profile_id: &str, label: &str) -> Result<bool> {

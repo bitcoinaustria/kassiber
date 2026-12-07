@@ -124,6 +124,53 @@
     "recordsOnlyHelp": "No wallet in this store books these payments. Add the node or wallet they settle in.",
     "other": "Other wallets"
   },
+  "storeMethods": {
+    "title": "Payment methods of {{store}}",
+    "desc": "Where each payment method's money goes. Unlinking only undoes a link you made; a wallet imported from BTCPay is archived or removed on its own page. Archive it when the store switches to another plugin: its history stays, while removing it deletes its transactions.",
+    "unlink": "Unlink",
+    "openWallet": "Open wallet",
+    "recordsOnly": "Invoice records only",
+    "stopRecords": "Stop records",
+    "nowhere": "No wallet takes these payments.",
+    "done": "Done",
+    "failed": "Could not change the store.",
+    "removeTitle": "Remove {{store}}?",
+    "removeDesc_one": "Kassiber stops linking this store's payments: {{count}} linked wallet is unlinked and its invoices stop being kept as records. Balances and history stay.",
+    "removeDesc_other": "Kassiber stops linking this store's payments: {{count}} linked wallets are unlinked and its invoices stop being kept as records. Balances and history stay.",
+    "removeKeeps": "Wallets imported from BTCPay stay ({{wallets}}): archive one to keep its history, or remove it on its page, which deletes its transactions.",
+    "removeNothing": "This store only has wallets imported from BTCPay, so there is nothing to unlink. Archive or remove them on their pages.",
+    "removeConfirm": "Remove store",
+    "removing": "Removing…",
+    "removedTitle": "{{store}} removed"
+  },
+  "storeLink": {
+    "title": "Add to a store",
+    "titleWallet": "Add {{wallet}} to a store",
+    "titleStore": "Add a wallet to {{store}}",
+    "desc": "The store's payments then show under this wallet. The wallet keeps its own sync and balance; Kassiber links the store's invoices to its payments.",
+    "store": "Store",
+    "wallet": "Wallet",
+    "methods": "Payment methods",
+    "noStores": "No BTCPay store is set up yet.",
+    "noWallets": "No wallet here can take this store's payments. Add an on-chain wallet or a Lightning node first.",
+    "alreadyLinked": "This wallet already takes every payment method it can from this store.",
+    "confirm": "Add to store",
+    "pending": "Adding…",
+    "cancel": "Cancel",
+    "failed": "Could not add the wallet to the store.",
+    "doneTitle": "Added to {{store}}",
+    "doneBody": "{{wallet}} now shows under {{store}}.",
+    "menu": {
+      "label": "Actions for {{name}}",
+      "open": "Open",
+      "addToStore": "Add to store…",
+      "addWallet": "Add wallet to store…",
+      "remove": "Remove wallet…",
+      "methods": "Payment methods…",
+      "removeStore": "Remove store…",
+      "rename": "Rename…"
+    }
+  },
   "detail": {
     "archive": {
       "menu": "Archive wallet…",

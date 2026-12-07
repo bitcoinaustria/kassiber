@@ -15,6 +15,8 @@ pub(super) const COMMANDS: &[&str] = &[
     "ui.connections.btcpay.create",
     "btcpay.setup",
     "wallets.attach-btcpay",
+    "ui.connections.btcpay.attach",
+    "ui.connections.btcpay.detach",
     "ui.connections.bullbitcoin_wallet.create",
     "wallets.attach-bullbitcoin-wallet",
     "wallets.sync-btcpay",
@@ -231,8 +233,11 @@ impl RealBook {
                     args,
                 )
             }
-            "wallets.attach-btcpay" => {
+            "wallets.attach-btcpay" | "ui.connections.btcpay.attach" => {
                 self.with_btcpay_book(|book| btcpay::create::attach(book, args))
+            }
+            "ui.connections.btcpay.detach" => {
+                self.with_btcpay_book(|book| btcpay::create::detach(book, args))
             }
             "ui.btcpay.provenance.sync" | "btcpay.provenance.sync" => {
                 self.provenance_sync(operation, args)

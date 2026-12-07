@@ -2857,6 +2857,25 @@ Remaining:
   (`shell.window_w` stays 0), so window-sized surfaces render at their
   fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
   network popover (`network`, `overflow-network`) at 2 pt.
+- [ ] Wallets list quick actions, after "Add to store…" and the row menu: a
+  store's own menu "Remove store…" (its routes, mapped links and the wallets
+  setup created, with a plan of what goes) and a member's "Remove from store";
+  "Archive…" in the row menu once the wallet archive dialog lands; a custom
+  manual order (Move up / Move down, kept in the desktop preferences). BTCPay
+  setup could offer a connected Lightning node as `existing_wallet` for
+  `BTC-LN` (today only `wallets attach-btcpay` / "Add to store…" link it).
+- [ ] BTCPay store links follow-ups (review of #1000): Payment methods could
+  offer Stop records for a method a wallet takes while its invoice route
+  remains (the groups read would need to expose route presence apart from
+  `records_only`); the row menu's Remove opens before the page's `status`
+  read, so an encrypted book first shows the plaintext challenge until it
+  answers (the daemon still refuses the wrong one).
+- [ ] BTCPay Lightning served by the Bark plugin with Ark checkout off: the
+  store lists only `BTC-LN`, so discovery cannot tell Bark is behind it and
+  setup offers a payment ledger (the 2026-11-27 double count). Probe the
+  store's Bark wallet during discovery, offer importing it, and show the Bark
+  mark on the store's Lightning; converting an existing payment ledger to a
+  linked wallet changes journals and needs a reviewed plan.
 - [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
   role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
   a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"

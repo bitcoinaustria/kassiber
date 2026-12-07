@@ -370,3 +370,224 @@ fn exchange_requests_for_another_book_are_refused() {
         );
     }
 }
+
+#[test]
+fn a_lightning_wallet_links_to_a_store_unless_a_ledger_books_it() {
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.setup(&[(
+        "ui.backends.create",
+        r#"{"name": "shop", "kind": "btcpay", "url": "https://pay.example", "token": "synthetic-api-key"}"#,
+    )]);
+    desk.change(
+        r#"INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+         ('node','w','p','Shop node','lnd','{"backend":"node"}','2025'),
+         ('ledger','w','p','Shop - Other - Lightning','custom','{"backend":"shop","store_id":"S2","payment_method_id":"BTC-LN","payment_method_ids":["BTC-LN","BTC-LNURL"],"source_mode":"payments","sync_source":"btcpay"}','2025');"#,
+    );
+    // An on-chain wallet cannot take a store's Lightning.
+    let refused = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "cold", "backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("validation")
+    );
+    let linked = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "Shop node", "backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    data(&linked);
+    let config: String = desk
+        .connection()
+        .query_row("SELECT config_json FROM wallets WHERE id='node'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(
+        config.contains(
+            r#""btcpay_lightning": [{"backend": "shop", "payment_method_id": "BTC-LN", "store_id": "S1"}]"#
+        ),
+        "{config}"
+    );
+    // The invoices stay records, linked by payment hash.
+    let routes: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM btcpay_account_routes WHERE store_id='S1' AND payment_method_id='BTC-LN' AND action='provenance_only'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(routes, 1);
+    let groups = desk.ask("ui.sources.groups", "{}");
+    let report = data(&groups);
+    let Some(Value::List(list)) = get(report, "groups") else {
+        panic!("{report:?}")
+    };
+    let s1 = list
+        .iter()
+        .find(|g| path(g, &["store_id"]).and_then(text) == Some("S1"))
+        .expect("S1");
+    assert_eq!(
+        path(s1, &["wallets"]).map(|w| match w {
+            Value::List(items) => items
+                .iter()
+                .map(|m| {
+                    (
+                        path(m, &["wallet_id"])
+                            .and_then(text)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        path(m, &["role"])
+                            .and_then(text)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        }),
+        Some(vec![("node".to_owned(), "mapped".to_owned())])
+    );
+    assert_eq!(path(s1, &["records_only"]), Some(&Value::List(vec![])));
+    // A payment ledger already books the other store's Lightning: linking the
+    // node too would count those payments twice.
+    let twice = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "Shop node", "backend": "shop", "store_id": "S2", "payment_method_id": "BTC-LNURL"}"#,
+    );
+    assert_eq!(
+        path(&twice, &["error", "code"]).and_then(text),
+        Some("conflict")
+    );
+    assert_eq!(
+        path(&twice, &["error", "details", "reason"]).and_then(text),
+        Some("payment_ledger_books_lightning")
+    );
+}
+
+#[test]
+fn detaching_unlinks_a_wallet_then_stops_the_records() {
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.setup(&[(
+        "ui.backends.create",
+        r#"{"name": "shop", "kind": "btcpay", "url": "https://pay.example", "token": "synthetic-api-key"}"#,
+    )]);
+    desk.change(
+        r#"INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+         ('node','w','p','Shop node','lnd','{"backend":"node"}','2025');"#,
+    );
+    let linked = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "node", "backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    data(&linked);
+    let store = |desk: &Desk| -> Option<Value> {
+        let groups = desk.ask("ui.sources.groups", "{}");
+        let Some(Value::List(list)) = get(data(&groups), "groups").cloned() else {
+            panic!()
+        };
+        list.into_iter()
+            .find(|g| path(g, &["store_id"]).and_then(text) == Some("S1"))
+    };
+    // A wallet that was never linked there refuses; so does a missing route.
+    let refused = desk.ask(
+        "ui.connections.btcpay.detach",
+        r#"{"wallet": "node", "backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LNURL"}"#,
+    );
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("validation")
+    );
+    let unlinked = desk.ask(
+        "ui.connections.btcpay.detach",
+        r#"{"wallet": "node", "backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    data(&unlinked);
+    let config: String = desk
+        .connection()
+        .query_row("SELECT config_json FROM wallets WHERE id='node'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(!config.contains("btcpay_lightning"), "{config}");
+    // The store keeps the invoices as records.
+    let s1 = store(&desk).expect("S1");
+    assert_eq!(path(&s1, &["wallets"]), Some(&Value::List(vec![])));
+    assert_eq!(
+        path(&s1, &["records_only"]).map(|r| matches!(r, Value::List(l) if l.len() == 1)),
+        Some(true)
+    );
+    let stopped = desk.ask(
+        "ui.connections.btcpay.detach",
+        r#"{"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    data(&stopped);
+    assert!(store(&desk).is_none());
+    let again = desk.ask(
+        "ui.connections.btcpay.detach",
+        r#"{"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"}"#,
+    );
+    assert_eq!(
+        path(&again, &["error", "code"]).and_then(text),
+        Some("validation")
+    );
+}
+
+#[test]
+fn a_store_switch_keeps_the_ledger_history_and_the_guards_hold() {
+    let desk = Desk::new("desktop_sources_unrecorded");
+    // Two saved keys for one BTCPay server.
+    desk.setup(&[
+        (
+            "ui.backends.create",
+            r#"{"name": "shop", "kind": "btcpay", "url": "https://pay.example", "token": "synthetic-api-key"}"#,
+        ),
+        (
+            "ui.backends.create",
+            r#"{"name": "shop2", "kind": "btcpay", "url": "https://pay.example", "token": "other-synthetic-key"}"#,
+        ),
+    ]);
+    desk.change(
+        r#"INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+         ('node','w','p','Shop node','lnd','{"backend":"node"}','2025'),
+         ('ledger','w','p','Shop - Main - Lightning','custom','{"backend":"shop","store_id":"S1","payment_method_id":"BTC-LN","payment_method_ids":["BTC-LN","BTC-LNURL"],"source_mode":"payments","sync_source":"btcpay"}','2025');
+         INSERT INTO btcpay_account_routes(id,workspace_id,profile_id,backend_name,store_id,payment_method_id,action,label,created_at,updated_at)
+         VALUES('r1','w','p','shop2','S1','BTC-LNURL','provenance_only','Cafe','2025','2025');"#,
+    );
+    // The ledger was set up through the other key: linking through this one
+    // still sees it.
+    let twice = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "node", "backend": "shop2", "store_id": "S1", "payment_method_id": "BTC-LNURL"}"#,
+    );
+    assert_eq!(
+        path(&twice, &["error", "details", "reason"]).and_then(text),
+        Some("payment_ledger_books_lightning")
+    );
+    // The store switched to the node: the ledger is archived and the node linked.
+    desk.change(
+        r#"UPDATE wallets SET config_json=json_set(config_json,'$.deprecated',json('true')) WHERE id='ledger';"#,
+    );
+    let linked = desk.ask(
+        "ui.connections.btcpay.attach",
+        r#"{"wallet": "node", "backend": "shop2", "store_id": "S1", "payment_method_id": "BTC-LNURL"}"#,
+    );
+    data(&linked);
+    // The invoice route keeps the store's name.
+    let label: Option<String> = desk
+        .connection()
+        .query_row(
+            "SELECT label FROM btcpay_account_routes WHERE id='r1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(label.as_deref(), Some("Cafe"));
+    // Unlinking what is already gone is a success with `if_present`.
+    let again = desk.ask(
+        "ui.connections.btcpay.detach",
+        r#"{"wallet": "node", "backend": "shop2", "store_id": "S1", "payment_method_id": "BTC-LN", "if_present": true}"#,
+    );
+    data(&again);
+}

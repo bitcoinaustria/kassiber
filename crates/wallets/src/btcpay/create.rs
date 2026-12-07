@@ -640,20 +640,228 @@ pub fn attach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         .filter(|v| !v.is_empty())
         .ok_or_else(|| validation("BTCPay payment method id cannot be empty"))?;
     let method = methods::canonical(&method);
-    methods::require_settlement(&method, &method)?;
-    let (_, profile, _) = scope(book.conn, args)?;
+    let lightning = methods::ledger_group(&method).as_deref() == Some("lightning");
+    if !lightning {
+        methods::require_settlement(&method, &method)?;
+    }
+    let (workspace, profile, _) = scope(book.conn, args)?;
     let wallet = crate::resolve(book.conn, &profile, &raw("wallet").unwrap_or_default())?;
     let backend = book
         .backends
         .resolve_configured(book.conn, raw("backend").as_deref())?;
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
     let kind = backend["kind"].as_str().unwrap_or_default().to_owned();
+    let server_url = backend["url"].as_str().map(str::to_owned);
     if provenance::backend_kind(&kind) != "btcpay" {
         return Err(validation(format!(
             "Backend '{name}' has kind '{kind}', expected 'btcpay'"
         ))
         .with_hint("Use a BTCPay backend for BTCPay provenance enrichment."));
     }
+    // The link list is read, checked and replaced under one write lock, so a
+    // concurrent attach cannot drop this one's route or slip past the guard.
+    let lock = kassiber_store::WriteLock::begin(book.conn, "btcpay_attach")
+        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let (kind, config): (String, serde_json::Value) = book
+        .conn
+        .query_row(
+            "SELECT kind, config_json FROM wallets WHERE id = ?",
+            [&wallet.id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .map_err(|e| AppError::new("internal_error", e.to_string()))
+        .map(|(kind, raw)| {
+            (
+                kind,
+                serde_json::from_str(raw.as_deref().unwrap_or("{}"))
+                    .unwrap_or(serde_json::json!({})),
+            )
+        })?;
+    if lightning {
+        let siblings = setup::same_server_backends(book.backends, server_url.as_deref())?;
+        let out = attach_lightning(
+            book, &workspace, &profile, &wallet, &kind, &config, &name, &siblings, &store, &method,
+        )?;
+        lock.commit()
+            .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+        return Ok(out);
+    }
+    let mut routes = crate::config::provenance(
+        config
+            .get("btcpay_provenance")
+            .unwrap_or(&serde_json::Value::Null),
+    )?;
+    let next = serde_json::json!({"backend": name.to_lowercase(), "store_id": store, "payment_method_id": method});
+    let list = routes.as_array_mut().expect("normalized routes");
+    if !list.contains(&next) {
+        list.push(next);
+    }
+    let out = crate::lifecycle::execute(
+        book.conn,
+        crate::Operation::Update {
+            profile_id: profile,
+            wallet: wallet.id,
+            label: None,
+            account: None,
+            config: serde_json::json!({"btcpay_provenance": routes}),
+            clear: Vec::new(),
+        },
+    )?;
+    lock.commit()
+        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    Ok(out)
+}
+
+/// `wallets attach-btcpay` for a Lightning method: the store's Lightning settles
+/// in this Lightning wallet (`btcpay_lightning`). The wallet keeps its own sync;
+/// the store's invoices stay provenance records (an invoice-only route), linked
+/// to the wallet's payments by payment hash. Refused while a payment ledger
+/// books the same store's Lightning, which would count every payment twice.
+#[allow(clippy::too_many_arguments)]
+fn attach_lightning(
+    book: &mut Book<'_>,
+    workspace: &str,
+    profile: &str,
+    wallet: &crate::Wallet,
+    kind: &str,
+    config: &serde_json::Value,
+    backend: &str,
+    siblings: &[String],
+    store: &str,
+    method: &str,
+) -> Result<Value> {
+    if !crate::config::BTCPAY_LIGHTNING_KINDS.contains(&kind) {
+        return Err(validation(format!(
+            "Wallet '{}' is not a Lightning wallet; BTCPay payment method '{method}' settles over Lightning",
+            wallet.label
+        ))
+        .with_hint("Link a store's Lightning to an LND, Core Lightning, NWC or Phoenix wallet. Map on-chain methods to an on-chain wallet."));
+    }
+    let backend = backend.to_lowercase();
+    // Every saved key for the same server: a ledger set up through another
+    // key books the same store's payments.
+    let mut names = vec![backend.clone()];
+    names.extend(siblings.iter().cloned());
+    for route in setup::existing_routes(book.conn, profile, &names)? {
+        let ledger = field(&route, "action") == &s("payment_ledger")
+            && !truthy(field(&route, "deprecated"))
+            && field(&route, "store_id") == &s(store)
+            && methods::ledger_group(&text(&py_text(field(&route, "payment_method_id"))))
+                .as_deref()
+                == Some("lightning");
+        if ledger {
+            let label = text(&py_text(field(&route, "wallet")));
+            return Err(AppError::new(
+                "conflict",
+                format!("Store {store} Lightning payments are already booked by payment ledger '{label}'"),
+            )
+            .with_hint("Linking a Lightning wallet as well would count these payments twice. When the store switched to this wallet, sync the payment ledger once more and archive it: its history stays, and it does not sync again while the store's Lightning is linked.")
+            .with_details(dict([
+                ("reason", s("payment_ledger_books_lightning")),
+                ("existing_wallet", s(label.as_str())),
+            ])));
+        }
+    }
+    let mut routes = crate::config::lightning_routes(
+        config
+            .get("btcpay_lightning")
+            .unwrap_or(&serde_json::Value::Null),
+    )?;
+    let next =
+        serde_json::json!({"backend": backend, "store_id": store, "payment_method_id": method});
+    let list = routes.as_array_mut().expect("normalized routes");
+    if !list.contains(&next) {
+        list.push(next);
+    }
+    // The invoices stay records; the core links them to the wallet by hash.
+    // An existing invoice route keeps its label (the store's name).
+    let label: Option<String> = book
+        .conn
+        .query_row(
+            "SELECT label FROM btcpay_account_routes WHERE profile_id = ? AND backend_name = ? AND store_id = ? AND payment_method_id = ? AND action = 'provenance_only'",
+            [profile, backend.as_str(), store, method],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .or_else(|e| match e {
+            kassiber_store::rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(AppError::new("internal_error", e.to_string())),
+        })?;
+    kassiber_transactions::btcpay_records::upsert_account_route(
+        book.conn,
+        &kassiber_transactions::Scope {
+            workspace_id: workspace,
+            profile_id: profile,
+        },
+        &backend,
+        store,
+        method,
+        label.as_deref(),
+    )?;
+    crate::lifecycle::execute(
+        book.conn,
+        crate::Operation::Update {
+            profile_id: profile.to_owned(),
+            wallet: wallet.id.clone(),
+            label: None,
+            account: None,
+            config: serde_json::json!({"btcpay_lightning": routes}),
+            clear: Vec::new(),
+        },
+    )
+}
+
+/// `ui.connections.btcpay.detach`: undoes one store link. With `wallet`, the
+/// store's payment method no longer pays into that wallet (its
+/// `btcpay_provenance` route or `btcpay_lightning` link goes); without, the
+/// store stops keeping that method's invoices as records (its invoice-only
+/// route goes; records already fetched stay). Wallets setup created from BTCPay
+/// are not links: they are archived or removed as wallets. Opens no connection.
+pub fn detach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
+    let raw = |key: &str| {
+        get(args, key)
+            .filter(|v| !matches!(v, Value::Null))
+            .map(kassiber_envelope::py_str)
+            .map(|v| kassiber_pytext::strip(&v).to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let store = raw("store_id").ok_or_else(|| validation("BTCPay store id cannot be empty"))?;
+    let method = methods::canonical(
+        &raw("payment_method_id")
+            .ok_or_else(|| validation("BTCPay payment method id cannot be empty"))?,
+    );
+    // The backend's stored name: a link outlives a deleted backend, so it is
+    // not resolved against the configured ones.
+    let backend = raw("backend")
+        .map(|b| b.to_lowercase())
+        .ok_or_else(|| validation("BTCPay backend name cannot be empty"))?;
+    let (_, profile, _) = scope(book.conn, args)?;
+    // `if_present`: removing a whole store, or retrying it, also undoes links
+    // that are already gone.
+    let tolerant = get(args, "if_present").is_some_and(truthy);
+    let lock = kassiber_store::WriteLock::begin(book.conn, "btcpay_detach")
+        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let Some(reference) = raw("wallet") else {
+        let removed = setup::delete_account_route(book.conn, &profile, &backend, &store, &method)?;
+        if !removed && !tolerant {
+            return Err(validation(format!(
+                "Store {store} keeps no invoice records for {method}"
+            )));
+        }
+        lock.commit()
+            .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+        return Ok(dict([
+            ("backend", s(backend.as_str())),
+            ("store_id", s(store.as_str())),
+            ("payment_method_id", s(method.as_str())),
+            ("records_removed", Value::Bool(removed)),
+        ]));
+    };
+    let wallet = crate::resolve(book.conn, &profile, &reference)?;
     let config: serde_json::Value = book
         .conn
         .query_row(
@@ -665,27 +873,58 @@ pub fn attach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         .map(|raw| {
             serde_json::from_str(raw.as_deref().unwrap_or("{}")).unwrap_or(serde_json::json!({}))
         })?;
-    let mut routes = crate::config::provenance(
-        config
-            .get("btcpay_provenance")
-            .unwrap_or(&serde_json::Value::Null),
-    )?;
-    let next = serde_json::json!({"backend": name.to_lowercase(), "store_id": store, "payment_method_id": method});
-    let list = routes.as_array_mut().expect("normalized routes");
-    if !list.contains(&next) {
-        list.push(next);
+    let lightning = methods::ledger_group(&method).as_deref() == Some("lightning");
+    let key = if lightning {
+        "btcpay_lightning"
+    } else {
+        "btcpay_provenance"
+    };
+    let current = config.get(key).unwrap_or(&serde_json::Value::Null);
+    let routes = if lightning {
+        crate::config::lightning_routes(current)?
+    } else {
+        crate::config::provenance(current)?
+    };
+    let gone =
+        serde_json::json!({"backend": backend, "store_id": store, "payment_method_id": method});
+    let all = routes.as_array().cloned().unwrap_or_default();
+    let kept: Vec<serde_json::Value> = all.iter().filter(|r| **r != gone).cloned().collect();
+    if kept.len() == all.len() {
+        if tolerant {
+            lock.commit()
+                .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+            return crate::lifecycle::execute(
+                book.conn,
+                crate::Operation::Get {
+                    profile_id: profile,
+                    wallet: wallet.id,
+                },
+            );
+        }
+        return Err(validation(format!(
+            "Store {store} {method} does not pay into wallet '{}'",
+            wallet.label
+        ))
+        .with_hint(
+            "A wallet imported from BTCPay is archived or removed as a wallet, not unlinked.",
+        ));
     }
-    crate::lifecycle::execute(
+    let out = crate::lifecycle::execute(
         book.conn,
         crate::Operation::Update {
             profile_id: profile,
             wallet: wallet.id,
             label: None,
             account: None,
-            config: serde_json::json!({"btcpay_provenance": routes}),
+            config: serde_json::json!({
+                key: if kept.is_empty() { serde_json::Value::Null } else { serde_json::Value::Array(kept) }
+            }),
             clear: Vec::new(),
         },
-    )
+    )?;
+    lock.commit()
+        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    Ok(out)
 }
 
 /// `btcpay provenance sync --all` (`sync_all_btcpay_commercial_provenance`).
@@ -720,6 +959,9 @@ pub fn sync_all(
     let mut stores: Vec<(String, String)> = routes
         .iter()
         .filter(|r| !truthy(field(r, "deprecated")))
+        // A Lightning link groups the wallet and guards against a ledger; the
+        // store's invoices are fetched through its invoice route, if any.
+        .filter(|r| field(r, "action") != &s("lightning_wallet"))
         .map(|r| {
             (
                 kassiber_envelope::py_str(field(r, "backend")),

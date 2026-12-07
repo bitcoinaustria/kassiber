@@ -14,11 +14,6 @@ use crate::theme::Tk;
 use crate::ui::ic;
 use crate::ui::table::{Tone, chip, tone};
 
-static BTCPAY_LOGO: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/logos/integrations/btcpay.svg"
-));
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Method {
     pub id: String,
@@ -198,18 +193,12 @@ pub fn header(
         meta.push(g.backend.clone());
     }
     meta.push(tc("connections:table.wallets", g.wallets.len(), &[]));
-    let logo = row()
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .child(crate::logos::fitted(
-            app,
-            cx,
-            crate::logos::Logo::svg(BTCPAY_LOGO),
-            tk.r(1.125),
-            tk.r(1.25),
-        ));
+    // The badge each member wallet's BTCPay logo gets below it, so the store lines up with them.
+    let store = super::conn::Conn {
+        kind: "btcpay".into(),
+        ..Default::default()
+    };
+    let logo = super::common::asset_badge(app, cx, tk, &store, None, false);
     let mut chips = row().gap(tk.r(0.375)).center_y().wrap();
     for m in g.all_methods() {
         chips = chips.child(pill(tk, method_label(m)));
@@ -237,6 +226,15 @@ pub fn header(
             let c = &mut a.wallets.list.collapsed;
             if !c.remove(&key) {
                 c.insert(key.clone());
+            }
+        })
+        .on_secondary_press({
+            let key = g.key.clone();
+            move |a: &mut App, p: rune::PointerPress, _: &mut rune::Tx| {
+                a.wallets.list.row_menu = Some(super::store_link::Menu {
+                    target: super::store_link::Target::Store(key.clone()),
+                    at: (p.x, p.y),
+                });
             }
         })
         .child(

@@ -57,6 +57,7 @@ const SAFE: &[&str] = &[
     "payment_method_ids",
     "btcpay_wallet_fingerprint",
     "btcpay_provenance",
+    "btcpay_lightning",
     "bullbitcoin_wallet_network",
     "bullbitcoin_wallet_exports",
     "source_file",
@@ -353,6 +354,87 @@ pub(crate) fn normalize_btcpay(config: &mut Value) -> Result<(), AppError> {
         json!(optional_text(config.get("payment_method_id")).unwrap_or_else(|| "BTC-CHAIN".into()));
     Ok(())
 }
+/// Wallet kinds that receive Lightning payments themselves, so a BTCPay store's
+/// Lightning methods can name one as the wallet they settle in.
+pub const BTCPAY_LIGHTNING_KINDS: [&str; 4] = ["lnd", "coreln", "nwc", "phoenix"];
+
+/// `btcpay_lightning`: the BTCPay stores whose Lightning (`BTC-LN`, `BTC-LNURL`)
+/// settles in this Lightning wallet. The user states it; it groups the wallet
+/// under the store and keeps a payment ledger from booking the same payments.
+/// Like `btcpay_provenance` it grants no ownership and moves no balance: the
+/// wallet keeps its own sync, and BTCPay invoices link to its payments by hash.
+pub fn lightning_routes(raw: &Value) -> Result<Value, AppError> {
+    if raw.is_null() {
+        return Ok(json!([]));
+    }
+    let routes = raw
+        .as_array()
+        .ok_or_else(|| AppError::new("validation", "BTCPay Lightning routes must be a list"))?;
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for route in routes {
+        if !route.is_object() {
+            return Err(AppError::new(
+                "validation",
+                "BTCPay Lightning routes must be objects",
+            ));
+        }
+        let backend = optional_text(route.get("backend"));
+        let store = optional_text(route.get("store_id"));
+        let (Some(backend), Some(store)) = (backend, store) else {
+            return Err(AppError::new(
+                "validation",
+                "BTCPay Lightning routes require backend and store_id",
+            ));
+        };
+        let raw_method =
+            optional_text(route.get("payment_method_id")).unwrap_or_else(|| "BTC-LN".into());
+        let method = kassiber_chain::btcpay::payment_methods::classify(&raw_method);
+        if method.ledger_group.as_deref() != Some("lightning") {
+            return Err(AppError::new(
+                "validation",
+                format!(
+                    "BTCPay payment method '{raw_method}' is not a Lightning method"
+                ),
+            )
+            .with_hint("A Lightning wallet takes BTC-LN or BTC-LNURL. Map on-chain methods to an on-chain wallet."));
+        }
+        let route = json!({
+            "backend": backend.to_lowercase(),
+            "store_id": store,
+            "payment_method_id": method.payment_method_id,
+        });
+        if seen.insert(route.to_string()) {
+            out.push(route);
+        }
+    }
+    Ok(json!(out))
+}
+
+/// Normalizes `btcpay_lightning` in place: only a Lightning wallet takes it,
+/// and an empty list removes it.
+fn normalize_btcpay_lightning(kind: &str, config: &mut Value) -> Result<(), AppError> {
+    let Some(raw) = config.get("btcpay_lightning").cloned() else {
+        return Ok(());
+    };
+    let routes = lightning_routes(&raw)?;
+    if routes.as_array().is_some_and(Vec::is_empty) {
+        config
+            .as_object_mut()
+            .expect("object")
+            .remove("btcpay_lightning");
+        return Ok(());
+    }
+    if !BTCPAY_LIGHTNING_KINDS.contains(&kind) {
+        return Err(AppError::new(
+            "validation",
+            format!("A {kind} wallet cannot be a BTCPay store's Lightning wallet"),
+        )
+        .with_hint("Link a store's Lightning to an LND, Core Lightning, NWC or Phoenix wallet."));
+    }
+    config["btcpay_lightning"] = routes;
+    Ok(())
+}
 pub fn provenance(raw: &Value) -> Result<Value, AppError> {
     if raw.is_null() {
         return Ok(json!([]));
@@ -548,6 +630,7 @@ pub fn validate(kind: &str, input: &Value) -> Result<Value, AppError> {
     if let Some(value) = config.get(BINDING) {
         config[BINDING] = json!(platform_binding(kind, value)?);
     }
+    normalize_btcpay_lightning(kind, &mut config)?;
     if kind == "silent-payment" {
         for key in ["descriptor", "change_descriptor"] {
             if let Some(material) = optional_text(config.get(key)) {
@@ -648,6 +731,55 @@ pub fn stored_json(config: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn btcpay_lightning_takes_lightning_methods_on_lightning_wallets_only() {
+        let config = validate(
+            "lnd",
+            &json!({"btcpay_lightning": [
+                {"backend": " Shop ", "store_id": "S1", "payment_method_id": "btc-LightningNetwork"},
+                {"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"},
+                {"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LNURLPAY"}
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(
+            config["btcpay_lightning"],
+            json!([
+                {"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LN"},
+                {"backend": "shop", "store_id": "S1", "payment_method_id": "BTC-LNURL"}
+            ])
+        );
+        assert!(SAFE.contains(&"btcpay_lightning"));
+        // An on-chain or plugin method is not Lightning.
+        for method in ["BTC-CHAIN", "BTC-ARK", "LBTC-CHAIN"] {
+            let error = validate(
+                "lnd",
+                &json!({"btcpay_lightning": [{"backend": "shop", "store_id": "S1", "payment_method_id": method}]}),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "validation", "{method}");
+        }
+        // Only a wallet that receives Lightning itself takes it.
+        for kind in ["descriptor", "custom", "silent-payment"] {
+            let error = validate(
+                kind,
+                &json!({"btcpay_lightning": [{"backend": "shop", "store_id": "S1"}]}),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("A {kind} wallet cannot be a BTCPay store's Lightning wallet")
+            );
+        }
+        // An empty list removes the key.
+        let config =
+            validate("coreln", &json!({"backend": "cln", "btcpay_lightning": []})).unwrap();
+        assert!(config.get("btcpay_lightning").is_none());
+        for bad in [json!("S1"), json!([1]), json!([{"store_id": "S1"}])] {
+            let error = validate("lnd", &json!({"btcpay_lightning": bad})).unwrap_err();
+            assert_eq!(error.code, "validation");
+        }
+    }
     #[test]
     fn malformed_address_containers_fail_closed() {
         for value in [json!(true), json!(false), json!(0), json!(1), json!(1.5)] {
