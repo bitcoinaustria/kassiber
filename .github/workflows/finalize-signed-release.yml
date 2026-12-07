@@ -232,7 +232,8 @@ jobs:
               --fingerprint "$RELEASE_SIGNING_FINGERPRINT" \
               --notes "$1" --output "$2"
           }
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.body // ""' \
+          # `jq -j`: the body exactly, without the newline `--jq` would add.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -j '.body // ""' \
             > "$RUNNER_TEMP/notes.md"
           announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
           if ! cmp -s "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"; then
@@ -254,10 +255,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
           RELEASE_IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        # Publishes the release whose assets and notes the steps above checked, by
+        # its ID, not a fresh tag lookup.
         run: |
-          gh release edit "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft=false --prerelease="$RELEASE_IS_PRERELEASE"
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)" = \
+            "$RELEASE_TAG_NAME"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease="$RELEASE_IS_PRERELEASE" > /dev/null
       - name: Commit Homebrew tap update
         if: inputs.publish_homebrew == true
         working-directory: homebrew-tap

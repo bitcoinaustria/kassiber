@@ -176,8 +176,8 @@ class LinuxChannelWorkflowTest(unittest.TestCase):
         self.assertNotIn("gnupg", workflow)
         self.assertNotIn(".asc", workflow)
         self.assertIn("gh release download", workflow)
-        self.assertIn("gh release edit", workflow)
-        self.assertIn("--draft=false", workflow)
+        self.assertIn('gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"', workflow)
+        self.assertIn("-F draft=false", workflow)
         self.assertIn("fetch-depth: 0", workflow)
         tag_guard = 'git merge-base --is-ancestor "refs/tags/$RELEASE_TAG_NAME^{commit}" origin/main'
         self.assertIn(tag_guard, workflow)
@@ -197,7 +197,7 @@ class LinuxChannelWorkflowTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertLess(
-            workflow.index('gh release edit "$RELEASE_TAG_NAME"'),
+            workflow.index("-F draft=false"),
             workflow.index('git push origin "HEAD:${HOMEBREW_TAP_BRANCH}"'),
         )
         self.assertIn("if: steps.release.outputs.draft == 'true'", workflow)
