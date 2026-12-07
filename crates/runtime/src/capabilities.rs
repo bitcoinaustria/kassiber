@@ -96,7 +96,7 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.sync-btcpay wallets.attach-btcpay wallets.attach-bullbitcoin-wallet
     wallets.sync wallets.derive transactions.export attachments.add
     wallets.checkpoints.add wallets.checkpoints.remove wallets.checkpoints.import
-    wallets.checkpoints.export
+    wallets.checkpoints.export wallets.checkpoints.check
     attachments.rename attachments.remove attachments.gc metadata.notes.set
     metadata.notes.clear metadata.tags.create metadata.tags.add
     metadata.tags.remove metadata.bip329.import metadata.bip329.export
@@ -223,7 +223,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.rates.latest ui.attachments.add ui.attachments.copy
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
-    ui.wallets.checkpoints.import ui.wallets.checkpoints.export
+    ui.wallets.checkpoints.import ui.wallets.checkpoints.export ui.wallets.checkpoints.check
     ui.wallets.identify_onchain.cancel
     ui.backends.create ui.backends.update ui.backends.set_default
     ui.backends.bitcoinrpc.test ui.backends.btcpay.test

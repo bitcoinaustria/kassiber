@@ -102,6 +102,8 @@ fn tables_match_python() {
         ("wallets.checkpoints.export", "transactions.export"),
         // The balance walk beside the checkpoints, a read like their list.
         ("wallets.checkpoints.trace", "wallets.list"),
+        // Asking a backend about the wallet's coins: operator, like a sync.
+        ("wallets.checkpoints.check", "wallets.sync"),
     ];
     for (leaf, sibling) in rust_only {
         assert_eq!(cli_capability(leaf), cli_capability(sibling), "{leaf}");
@@ -194,6 +196,8 @@ fn tables_match_python() {
             "ui.wallets.checkpoints.export",
             "ui.transactions.export_csv",
         ),
+        // Asking a backend about a wallet's coins: operator, like a sync.
+        ("ui.wallets.checkpoints.check", "ui.wallets.sync"),
     ];
     for (kind, sibling) in rust_only_kinds {
         assert!(daemon_capability(kind).is_some(), "{kind}");

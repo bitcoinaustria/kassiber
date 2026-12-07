@@ -2444,6 +2444,31 @@ reads behind them, and what is dropped are in [asking a backend](backends.md#ask
 Questions about the mempool, fee rates, block heights, difficulty or
 hashrate offer the wallets area, as questions naming a node already did.
 
+`ui_wallets_checkpoints_check` checks one chain-synced wallet's coins against
+a backend and stores the total as a `node` balance checkpoint
+([checking against a backend](balance-checkpoints.md#checking-against-a-backend)).
+It writes and egresses, so it always asks first, and it is bound to
+`expected_input_version` from `ui_wallets_checkpoints_list` like the manual
+add. Its answer lists differing outpoints and amounts, never scripts,
+addresses or the backend's URL.
+
+### Spending cost
+
+`ui_wallets_spend_cost` estimates what spending one chain-synced Bitcoin
+wallet's coins would cost at one to six fee rates the model passes (sat/vB;
+from a `fees` answer or from the user). It reads the coins the last sync
+stored, groups them by script type with typical input sizes (P2WPKH 68 vB,
+P2TR 57.5, P2SH assumed to wrap P2WPKH 91, P2PKH 148; P2WSH and other scripts
+are counted but not sized), and per rate gives the size and fee of
+consolidating every sized coin into one output of the wallet's most common
+type, what that output would receive, and how many coins cost more to spend
+than they hold. It also says that spending coins together links them as one
+owner. It is a local read: it contacts nothing, writes nothing, and lists no
+scripts or addresses. Like `fee_bump` answers, it is advice; Kassiber builds,
+signs and broadcasts nothing. It is an assistant and MCP tool (a read, like
+`ui.wallets.utxos`) with no desktop kind or CLI command. Questions about
+consolidating, stuck transactions, RBF or CPFP offer the wallets area.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own

@@ -3027,12 +3027,17 @@ on the CLI, daemon and desktop.
   ([asking a backend](docs/reference/backends.md#asking-a-backend)).
 - [x] `kassiber backends query QUESTION [--backend B] [--height N|--hash H]
   [--txid T]`: the same questions from the CLI.
-- [x] Stuck transactions for the assistant: the `fee_bump` question (advice
-  only).
+- [x] Check a chain-synced wallet's coins against a Bitcoin backend and store
+  the total as a `node` balance checkpoint: `wallets checkpoints check`,
+  `ui.wallets.checkpoints.check`, `ui_wallets_checkpoints_check`
+  ([checking against a backend](docs/reference/balance-checkpoints.md#checking-against-a-backend)).
+- [x] Stuck transactions and spending cost for the assistant: the
+  `fee_bump` question and `ui_wallets_spend_cost` (advice only).
 - [x] Desktop: an **Ask this backend** card on a saved Bitcoin backend's
   settings page (tip, fees, mempool, Core sync progress).
-- [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`
-  once recorded sessions are re-recorded.
+- [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`,
+  `ui_wallets_checkpoints_check` and `ui_wallets_spend_cost` once recorded
+  sessions are re-recorded.
 - [ ] Opt-in network watches ("tell me when this transaction confirms", "when
   fees drop below N") need an owner decision first: they are background
   requests, so each needs its own narrowly scoped switch under the egress

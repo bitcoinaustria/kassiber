@@ -242,6 +242,13 @@ tool, and the desktop sends it from the **Ask this backend** card of a saved
 Bitcoin backend's settings page, one request per press. See
 [asking a backend](backends.md#asking-a-backend).
 
+`ui.wallets.checkpoints.check` (operator, Rust only) asks one Bitcoin backend
+which of a chain-synced wallet's coins are unspent at its tip and stores the
+total as a `node` balance checkpoint. It accepts `wallet`, an optional
+`backend` and `expected_input_version`, holds no write lock while the backend
+answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
+[checking against a backend](balance-checkpoints.md#checking-against-a-backend).
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display

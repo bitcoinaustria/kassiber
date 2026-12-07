@@ -1125,5 +1125,7 @@ impl Electrum {
     }
 }
 
+pub mod holdings;
+
 #[cfg(test)]
 mod tests;

@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 426] = [
+pub(crate) static PARSERS: [Parser; 427] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -6334,7 +6334,7 @@ pub(crate) static PARSERS: [Parser; 426] = [
         description: Some("Balances a source reported for a wallet, compared with the book (diagnostics only)"),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421), ("trace", 424)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }, ChoiceHelp { dest: "trace", metavar: "trace", help: Help::Text("Walk a wallet's computed balance: which rows count, which are left out, and the checkpoints beside it") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421), ("trace", 424), ("check", 426)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }, ChoiceHelp { dest: "trace", metavar: "trace", help: Help::Text("Walk a wallet's computed balance: which rows count, which are left out, and the checkpoints beside it") }, ChoiceHelp { dest: "check", metavar: "check", help: Help::Text("Ask a Bitcoin backend which of the wallet's coins are unspent now") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6479,6 +6479,21 @@ pub(crate) static PARSERS: [Parser; 426] = [
         options: &[("-h", 0), ("--help", 0), ("--backend", 2), ("--height", 3), ("--hash", 4), ("--txid", 5)],
         mutex_groups: &[],
         sections: &[Section { title: "positional arguments", description: None, actions: &[1] }, Section { title: "options", description: None, actions: &[0, 2, 3, 4, 5] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets checkpoints check",
+        description: Some("Ask one Bitcoin backend (the named one, else the book's default) which of a chain-synced wallet's coins are unspent at its tip, and store the total as a node balance checkpoint compared with the book. Bitcoin Core is asked about each coin the book holds; Esplora and Electrum about each script the book knows. An explicit network request to that backend only; offline mode and KASSIBER_NO_EGRESS refuse it. A difference is a review item, never a correction."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--wallet"], dest: Some("wallet"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Wallet id or label"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--backend"], dest: Some("backend"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Backend name (default: the book's default backend)"), metavar: None, choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--backend", 4)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
         defaults: &[],
     },
 ];

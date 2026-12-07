@@ -351,7 +351,10 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "blockheight",
             "difficulty",
             "hashrate",
-            // Stuck transactions (`fee_bump`).
+            // Spending estimates (`ui.wallets.spend_cost`) and stuck
+            // transactions (`fee_bump`).
+            "consolidate",
+            "consolidation",
             "stuck",
             "rbf",
             "cpfp",
