@@ -155,6 +155,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     app.onboarding.identity = p.identity.clone();
     app.onboarding.first_sync_done = p.first_sync_done.clone();
     app.secrets.asked = p.touch_id_asked.clone();
+    app.secrets.saved = p.touch_id_saved.clone();
     let a = &mut app.prefs;
     a.lang = p.lang;
     a.currency = p.currency;
@@ -424,7 +425,13 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .secrets
             .asked
             .iter()
-            .rev()
+            .take(model::MAX_BOOKS)
+            .cloned()
+            .collect(),
+        touch_id_saved: app
+            .secrets
+            .saved
+            .iter()
             .take(model::MAX_BOOKS)
             .cloned()
             .collect(),

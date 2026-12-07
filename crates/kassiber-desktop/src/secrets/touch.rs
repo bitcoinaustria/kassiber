@@ -77,6 +77,14 @@ pub struct TouchIdPassphraseStatus {
     /// there (another build owns it, so this one could not remove it).
     #[serde(skip)]
     pub retained_copy: bool,
+    /// A credential is held for these books, even when `configured` is false because the
+    /// passphrase changed elsewhere (`stale`): Forget has something to remove.
+    #[serde(skip)]
+    pub held: bool,
+    /// Held by a signed build in the protected Keychain, which this build (without the Keychain
+    /// group) cannot read: Touch ID works only in that build.
+    #[serde(skip)]
+    pub elsewhere: bool,
 }
 
 impl TouchIdPassphraseStatus {
@@ -90,6 +98,8 @@ impl TouchIdPassphraseStatus {
             reason: None,
             stale_generation: None,
             retained_copy: false,
+            held: false,
+            elsewhere: false,
         }
     }
 }
@@ -130,7 +140,15 @@ impl Keychain<'_> {
         match self.enrollment(account, cli_remembered_unlock_enabled) {
             Ok(protection) => {
                 s.configured = protection.is_some();
+                s.held = protection.is_some();
                 s.protection = protection;
+                // Inferred from the signed build's marker: this build cannot read the item.
+                s.elsewhere = protection == Some(TouchIdProtection::BiometryCurrentSet)
+                    && matches!(
+                        self.bio
+                            .protected_exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account),
+                        Err(ProtectedError::MissingEntitlement)
+                    );
                 // Attributes only: no prompt, even for an item another build owns.
                 s.retained_copy = protection == Some(TouchIdProtection::BiometryCurrentSet)
                     && self
@@ -1004,6 +1022,20 @@ mod tests {
             kc.status(ACCOUNT, false).protection,
             Some(TouchIdProtection::BiometryCurrentSet)
         );
+        // ...but knows it cannot read it: the item belongs to the signed build.
+        let status = kc.status(ACCOUNT, false);
+        assert!(status.elsewhere && status.held);
+        // An entitled build reading its own item is not "elsewhere".
+        let s2 = store();
+        let bio2 = Fake::new(Ok(()), true);
+        let kc2 = Keychain {
+            store: &s2,
+            bio: &bio2,
+            macos: true,
+        };
+        kc2.store_passphrase(ACCOUNT, "p").unwrap();
+        let own = kc2.status(ACCOUNT, false);
+        assert!(own.held && !own.elsewhere);
     }
 
     #[test]

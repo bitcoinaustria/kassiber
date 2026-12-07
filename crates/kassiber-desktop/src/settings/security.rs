@@ -197,41 +197,70 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let actionable = enc && supported;
     let st = app.secrets.status.as_ref();
     let configured = st.is_some_and(|s| s.configured);
+    let held = st.is_some_and(|s| s.held);
+    let stale = st.is_some_and(|s| s.stale);
+    let elsewhere = st.is_some_and(|s| s.elsewhere);
     let available = st.is_some_and(|s| s.available);
-    let reason = st.and_then(|s| s.reason.as_deref());
+    let reason = st
+        .and_then(|s| s.reason.as_deref())
+        .map(crate::secrets::reason_text)
+        .unwrap_or_default();
     let pending = app.secrets.status_pending;
     use crate::secrets::touch::TouchIdProtection as P;
-    // Touch ID belongs to the open book: saved for it or not, and why not when it cannot be.
+    // Touch ID belongs to the open book: what is saved for it, or what stands in the way, the
+    // blocker first.
     let detail = if !enc {
         t("settings:security.biometricNeedsEncryption")
     } else if !supported {
         t("settings:security.biometricAvailableMacos")
-    } else if configured && !available {
+    } else if held && elsewhere {
+        t("chrome:lock.touchIdElsewhere")
+    } else if !available && held {
         crate::i18n::tr(
             "settings:security.biometricSavedUnavailable",
-            &[("reason", reason.unwrap_or_default())],
+            &[("reason", &reason)],
         )
+    } else if !available && st.is_some() {
+        crate::i18n::tr(
+            "settings:security.biometricUnavailable",
+            &[("reason", &reason)],
+        )
+    } else if stale {
+        t("settings:security.biometricStale")
     } else if configured {
         t(match st.and_then(|s| s.protection) {
             Some(P::BiometryCurrentSet) => "settings:security.biometricSavedProtected",
             Some(P::LegacyShared) => "settings:security.biometricSavedLegacy",
             _ => "settings:security.biometricSavedAppGated",
         })
-    } else if st.is_some_and(|s| s.stale) {
-        t("settings:security.biometricStale")
-    } else if let Some(reason) = reason {
+    } else if !reason.is_empty() {
         crate::i18n::tr(
             "settings:security.biometricNotSetUpReason",
-            &[("reason", reason)],
+            &[("reason", &reason)],
         )
     } else {
         t("settings:security.biometricVerifyHint")
     };
-    // One action: Forget what is saved (the sensor need not work for that), or Set up where
-    // Touch ID can be used. No standing "On": the description says what is saved.
-    let action = if !actionable || pending {
+    // One action: save again a passphrase that went stale, Forget what is saved (the sensor
+    // need not work for that), or Set up where Touch ID can be used. Nothing for a signed
+    // build's item this build cannot touch. No standing "On": the description says it.
+    let set_up = || {
+        button(
+            tk,
+            "set-touchid-setup",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("settings:security.setUp"),
+            true,
+        )
+        .on_press(super::dialogs::open_touch_id)
+    };
+    let action = if !actionable || pending || elsewhere {
         None
-    } else if configured {
+    } else if stale && available {
+        Some(set_up())
+    } else if held {
         Some(
             button(
                 tk,
@@ -245,18 +274,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .on_press(crate::secrets::settings_forget),
         )
     } else if available {
-        Some(
-            button(
-                tk,
-                "set-touchid-setup",
-                Variant::Outline,
-                Size::Sm,
-                None,
-                &t("settings:security.setUp"),
-                true,
-            )
-            .on_press(super::dialogs::open_touch_id),
-        )
+        Some(set_up())
     } else {
         None
     };

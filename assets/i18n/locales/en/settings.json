@@ -374,6 +374,7 @@
     "biometricHeading": "Biometric unlock",
     "biometricChecking": "Checking…",
     "biometricLabel": "Touch ID",
+    "biometricUnavailable": "Touch ID cannot be used on this Mac right now: {{reason}}",
     "biometricSavedUnavailable": "Saved for these books, but Touch ID cannot be used right now: {{reason}}",
     "biometricSavedProtected": "Tied to your current fingerprints. Adding or removing one means setting it up again.",
     "biometricSavedAppGated": "Preview build: Kassiber asks for Touch ID before reading the saved passphrase, but the Keychain entry itself is not bound to Touch ID.",

@@ -374,6 +374,7 @@
     "biometricHeading": "Biometrisches Entsperren",
     "biometricChecking": "Wird geprüft…",
     "biometricLabel": "Touch ID",
+    "biometricUnavailable": "Touch ID ist auf diesem Mac gerade nicht verfügbar: {{reason}}",
     "biometricSavedUnavailable": "Für diese Bücher gespeichert, aber Touch ID ist gerade nicht verfügbar: {{reason}}",
     "biometricSavedProtected": "An deine aktuellen Fingerabdrücke gebunden. Fügst du einen hinzu oder entfernst ihn, musst du Touch ID neu einrichten.",
     "biometricSavedAppGated": "Vorschau-Build: Kassiber verlangt Touch ID, bevor es die gespeicherte Passphrase liest, aber der Schlüsselbund-Eintrag selbst ist nicht an Touch ID gebunden.",

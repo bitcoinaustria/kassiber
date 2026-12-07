@@ -125,6 +125,9 @@ pub struct UiPrefs {
     /// Rune only (`touchIdAsked`): the books (`book_key`) whose lock screen already offered
     /// Touch ID once (`crate::secrets`). Hashes, so no path is stored.
     pub touch_id_asked: std::collections::BTreeSet<String>,
+    /// Rune only (`touchIdSaved`): the books saved for Touch ID as far as the app knows, so a
+    /// credential lost later (a fingerprint change) is offered as a repair.
+    pub touch_id_saved: std::collections::BTreeSet<String>,
     /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
     /// whether it was shown (`crate::star`).
     pub star_prompt: crate::star::Prompt,
@@ -180,6 +183,7 @@ impl Default for UiPrefs {
             identity: None,
             first_sync_done: BTreeMap::new(),
             touch_id_asked: Default::default(),
+            touch_id_saved: Default::default(),
             star_prompt: Default::default(),
         }
     }
@@ -419,15 +423,8 @@ impl UiPrefs {
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
-            touch_id_asked: ui["touchIdAsked"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter(|k| is_book_key(k))
-                .map(str::to_owned)
-                .take(MAX_BOOKS)
-                .collect(),
+            touch_id_asked: book_keys(&ui["touchIdAsked"]),
+            touch_id_saved: book_keys(&ui["touchIdSaved"]),
             star_prompt: crate::star::Prompt::from_json(&ui["githubStarPrompt"]),
         }
     }
@@ -557,6 +554,7 @@ impl UiPrefs {
         );
         ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
         ui.insert("touchIdAsked".into(), json!(self.touch_id_asked));
+        ui.insert("touchIdSaved".into(), json!(self.touch_id_saved));
         ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
         ui.insert("holdingsView".into(), self.holdings_view.to_json());
         ui.insert("overviewLayout".into(), self.overview_layout.to_json());
@@ -566,6 +564,18 @@ impl UiPrefs {
             None => doc.remove("lastRoute"),
         };
     }
+}
+
+/// A saved list of book keys: only well-formed ones, bounded.
+fn book_keys(v: &Value) -> std::collections::BTreeSet<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|k| is_book_key(k))
+        .map(str::to_owned)
+        .take(MAX_BOOKS)
+        .collect()
 }
 
 /// `db#<16 hex>`: the book key the per-book maps use (a hash, so no path is stored).
@@ -796,6 +806,7 @@ mod tests {
             }),
             first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
+            touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
                 days: 6,
                 last_day: Some(20_419),

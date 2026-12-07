@@ -166,15 +166,18 @@ the passphrase field and keyboard focus.
 Touch ID belongs to a book: each encrypted book has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened
-from the switcher; Forget in Settings → Security removes it. A book never saved
-offers "Use Touch ID next time" under the field once: the next passphrase unlock
-saves the passphrase if it is switched on, and either way the lock screen does
-not ask that book again (Settings → Security sets it up later). A saved
-passphrase that stopped working (changed elsewhere, refused, or gone with a
-fingerprint change) is offered again, already switched on. Nothing about Touch
-ID shows for a book never saved while the Mac cannot use it; a saved book says
-why it cannot be used now. Setup's "Use Touch ID" saves the new book's
-passphrase the same way.
+from the switcher; cancelling the prompt just returns to the field, and Forget
+in Settings → Lock & encryption removes it. A book never saved offers "Use
+Touch ID next time" under the field once: the next passphrase unlock saves the
+passphrase if it is switched on, and either way the lock screen does not ask
+that book again (Settings sets it up later). The app remembers which books were
+saved (hashed book keys, `touchIdSaved`), so a saved passphrase that stopped
+working (changed elsewhere, refused, or gone with a fingerprint change, even
+across launches) is offered again, already switched on; declining that removes
+the stale credential. A book a signed build saved shows a note instead of the
+button in a build that cannot read it. Nothing about Touch ID shows for a book
+never saved while the Mac cannot use it; a saved book says why it cannot be used
+now. Setup's "Use Touch ID" saves the new book's passphrase the same way.
 
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
