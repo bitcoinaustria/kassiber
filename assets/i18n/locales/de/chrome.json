@@ -554,6 +554,7 @@
     "passphrase": "Passphrase",
     "encrypted": "Verschlüsselt",
     "touchIdElsewhere": "Touch ID wurde für diese Bücher in einem signierten Kassiber-Build eingerichtet, den dieser Build nicht lesen kann. Entsperre hier mit der Passphrase oder dort mit Touch ID.",
+    "touchIdPrompt": "deine Bücher entsperren",
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",

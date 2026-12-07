@@ -76,7 +76,7 @@ pub struct TouchIdPassphraseStatus {
     /// Enrolled in the protected Keychain, but a login-Keychain copy of the passphrase is still
     /// there (another build owns it, so this one could not remove it).
     #[serde(skip)]
-    pub retained_copy: bool,
+    pub retained_copy: Option<&'static str>,
     /// A credential is held for these books, even when `configured` is false because the
     /// passphrase changed elsewhere (`stale`): Forget has something to remove.
     #[serde(skip)]
@@ -97,7 +97,7 @@ impl TouchIdPassphraseStatus {
             protection: None,
             reason: None,
             stale_generation: None,
-            retained_copy: false,
+            retained_copy: None,
             held: false,
             elsewhere: false,
         }
@@ -150,11 +150,9 @@ impl Keychain<'_> {
                         Err(ProtectedError::MissingEntitlement)
                     );
                 // Attributes only: no prompt, even for an item another build owns.
-                s.retained_copy = protection == Some(TouchIdProtection::BiometryCurrentSet)
-                    && self
-                        .store
-                        .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
-                        .unwrap_or(false);
+                s.retained_copy = (protection == Some(TouchIdProtection::BiometryCurrentSet))
+                    .then(|| self.retained_copy(account, cli_remembered_unlock_enabled))
+                    .flatten();
             }
             Err(reason) => s.reason = Some(reason),
         }
@@ -183,8 +181,10 @@ impl Keychain<'_> {
         };
         // An item the update path cannot reach (invalidated by a fingerprint change, say) is
         // replaced: removed, then written again once.
+        // Only for the answers such an item gives (authentication failed, interaction not
+        // allowed): a cancel or any other failure leaves the working item alone.
         let saved = match set() {
-            Err(ProtectedError::Status(_)) => {
+            Err(ProtectedError::Status(-25_293 | -25_308)) => {
                 let _ = self
                     .bio
                     .protected_delete(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account);
@@ -258,6 +258,10 @@ impl Keychain<'_> {
         cli_remembered_unlock_enabled: bool,
     ) -> Result<Option<TouchIdProtection>, String> {
         validate_touch_id_account(account)?;
+        // A build that can see the protected Keychain keeps Touch ID there only: a login copy
+        // (a preview build's, or one left beside a protected item) is never its enrollment, so
+        // losing the protected item never falls back to the weaker, app-gated copy.
+        let mut sees_protected = false;
         if self.macos {
             match self
                 .bio
@@ -268,6 +272,7 @@ impl Keychain<'_> {
                 // the protected Keychain, so it removes the leftover (when it may): otherwise
                 // every build without the group would keep reading it as a signed enrollment.
                 Ok(false) => {
+                    sees_protected = true;
                     if self.protected_marker(account).unwrap_or(false) {
                         let _ = self
                             .store
@@ -283,9 +288,10 @@ impl Keychain<'_> {
                 Err(error) => return Err(error.for_user()),
             }
         }
-        if self
-            .store
-            .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)?
+        if !sees_protected
+            && self
+                .store
+                .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)?
         {
             return Ok(Some(TouchIdProtection::ApplicationLocalAuthentication));
         }
@@ -297,6 +303,26 @@ impl Keychain<'_> {
             return Ok(Some(TouchIdProtection::LegacyShared));
         }
         Ok(None)
+    }
+
+    /// A copy of the passphrase left in the login Keychain beside a protected enrollment (one
+    /// another build owns, which this one may not delete): the entry's name, for the user to
+    /// remove it.
+    fn retained_copy(
+        &self,
+        account: &str,
+        cli_remembered_unlock_enabled: bool,
+    ) -> Option<&'static str> {
+        let exists = |service| self.store.exists(service, account).unwrap_or(false);
+        if exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE) {
+            Some(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE)
+        } else if legacy_shared_item_belongs_to_desktop(cli_remembered_unlock_enabled)
+            && exists(LEGACY_SHARED_PASSPHRASE_SERVICE)
+        {
+            Some(LEGACY_SHARED_PASSPHRASE_SERVICE)
+        } else {
+            None
+        }
     }
 
     /// An entitled build enrolled this account (the marker builds without the Keychain group
@@ -349,22 +375,10 @@ impl Keychain<'_> {
                 let decoded = utf8(secret.clone())?;
                 self.store_passphrase(account, &decoded)?;
                 drop(decoded);
-                if let Err(error) = self.store.delete(LEGACY_SHARED_PASSPHRASE_SERVICE, account) {
-                    // Do not let a new marker hide a retained shared credential. Roll the new
-                    // enrollment back so the next attempt can retry ownership transfer instead of
-                    // silently orphaning the legacy passphrase in Keychain.
-                    let mut secret = secret;
-                    zero(&mut secret);
-                    let rollback = self.delete_passphrase(account, true);
-                    return Err(match rollback {
-                        Ok(()) => format!(
-                            "The legacy shared credential could not be removed; the new desktop enrollment was rolled back: {error}"
-                        ),
-                        Err(rollback_error) => format!(
-                            "The legacy shared credential could not be removed ({error}), and the new desktop enrollment rollback was incomplete ({rollback_error})."
-                        ),
-                    });
-                }
+                // A legacy item this build may not delete (another build owns it) stays: the new
+                // enrollment takes precedence, and the status reports the copy left behind
+                // (`retained_copy`) rather than refusing every unlock until it is gone.
+                let _ = self.store.delete(LEGACY_SHARED_PASSPHRASE_SERVICE, account);
                 Ok(Some(secret))
             }
         }
@@ -890,7 +904,10 @@ mod tests {
             status.protection,
             Some(TouchIdProtection::BiometryCurrentSet)
         );
-        assert!(status.retained_copy);
+        assert_eq!(
+            status.retained_copy,
+            Some(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE)
+        );
         // The protected item is what unlocks.
         assert_eq!(
             kc.get_passphrase(ACCOUNT, false)
@@ -908,7 +925,7 @@ mod tests {
             macos: true,
         };
         kc.store_passphrase(ACCOUNT, "p").unwrap();
-        assert!(!kc.status(ACCOUNT, false).retained_copy);
+        assert_eq!(kc.status(ACCOUNT, false).retained_copy, None);
     }
 
     /// Items another build wrote: this one may read their attributes but not change them.
@@ -980,33 +997,103 @@ mod tests {
         );
     }
 
+    /// A legacy item this build may not delete no longer blocks the unlock or rolls the new
+    /// enrollment back: the protected item takes precedence and the copy is reported.
     #[test]
-    fn a_retained_legacy_item_rolls_the_migration_back() {
+    fn a_retained_legacy_item_keeps_the_new_enrollment_and_is_reported() {
         let s = store();
         s.set(LEGACY_SHARED_PASSPHRASE_SERVICE, ACCOUNT, b"shared")
             .unwrap();
+        let bio = Fake::new(Ok(()), true);
+        let failing = FailLegacyDelete { inner: &s };
+        let kc = Keychain {
+            store: &failing,
+            bio: &bio,
+            macos: true,
+        };
+        assert_eq!(
+            kc.get_passphrase(ACCOUNT, false)
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("shared")
+        );
+        assert!(s.exists(LEGACY_SHARED_PASSPHRASE_SERVICE, ACCOUNT).unwrap());
+        let status = kc.status(ACCOUNT, false);
+        assert_eq!(
+            status.protection,
+            Some(TouchIdProtection::BiometryCurrentSet)
+        );
+        assert_eq!(status.retained_copy, Some(LEGACY_SHARED_PASSPHRASE_SERVICE));
+    }
+
+    /// A build that can see the protected Keychain never uses a login copy: losing the
+    /// protected item does not fall back to the weaker, app-gated copy.
+    #[test]
+    fn a_signed_build_never_uses_a_login_copy() {
+        let s = store();
+        s.set(
+            DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+            ACCOUNT,
+            b"left behind",
+        )
+        .unwrap();
+        let signed = Fake::new(Ok(()), true);
+        let kc = Keychain {
+            store: &s,
+            bio: &signed,
+            macos: true,
+        };
+        assert!(!kc.status(ACCOUNT, false).configured);
+        assert_eq!(kc.get_passphrase(ACCOUNT, false).unwrap(), None);
+        // The preview build that wrote it still uses it.
+        let preview = Fake::new(Ok(()), false);
+        let kc = Keychain {
+            store: &s,
+            bio: &preview,
+            macos: true,
+        };
+        assert_eq!(
+            kc.status(ACCOUNT, false).protection,
+            Some(TouchIdProtection::ApplicationLocalAuthentication)
+        );
+    }
+
+    /// Only "authentication failed" or "interaction not allowed" (an item a fingerprint change
+    /// invalidated) replaces the existing item; a cancel leaves it alone.
+    #[test]
+    fn only_an_unreachable_item_is_replaced_on_save() {
+        let s = store();
         let bio = Fake::new(Ok(()), true);
         let kc = Keychain {
             store: &s,
             bio: &bio,
             macos: true,
         };
-        // The Keychain refuses to delete the legacy item.
-        let failing = FailLegacyDelete { inner: &s };
-        let kc2 = Keychain {
-            store: &failing,
-            bio: kc.bio,
-            macos: true,
-        };
-        let err = kc2.get_passphrase(ACCOUNT, false).unwrap_err();
-        assert!(
-            err.contains("legacy shared credential could not be removed"),
-            "{err}"
-        );
-        assert!(s.exists(LEGACY_SHARED_PASSPHRASE_SERVICE, ACCOUNT).unwrap());
-        assert!(
-            !s.exists(DESKTOP_BIOMETRY_CURRENT_SET_MARKER_SERVICE, ACCOUNT)
+        kc.store_passphrase(ACCOUNT, "first").unwrap();
+        bio.fail_set
+            .lock()
+            .unwrap()
+            .push(ProtectedError::Status(-128));
+        assert!(kc.store_passphrase(ACCOUNT, "second").is_err());
+        assert_eq!(
+            kc.get_passphrase(ACCOUNT, false)
                 .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("first")
+        );
+        bio.fail_set
+            .lock()
+            .unwrap()
+            .push(ProtectedError::Status(-25_293));
+        kc.store_passphrase(ACCOUNT, "third").unwrap();
+        assert_eq!(
+            kc.get_passphrase(ACCOUNT, false)
+                .unwrap()
+                .as_deref()
+                .map(String::as_str),
+            Some("third")
         );
     }
 
