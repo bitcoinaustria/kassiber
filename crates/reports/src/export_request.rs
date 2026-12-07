@@ -264,6 +264,17 @@ pub fn execute(
     if command == "reports.export-commercial-subledger-csv" {
         return commercial::export(conn, args);
     }
+    // A what-if price is the exit-tax preview's alone: a handoff rests on market quotes, so
+    // an export that names one is refused before anything is read or written.
+    if matches!(
+        command,
+        "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx"
+    ) && !matches!(value(args, "assumed_btc_price"), Value::Null)
+    {
+        return Err(validation(
+            "Exit-tax exports use market prices; assumed_btc_price is for the preview only",
+        ));
+    }
     export::admitted(conn, || {
         execute_admitted(conn, command, args, exports_root, sources)
     })
@@ -788,6 +799,31 @@ mod tests {
                     s(String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()),
                 ));
             }
+        }
+    }
+    #[test]
+    fn exit_tax_exports_refuse_an_assumed_price() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        for kind in [
+            "ui.reports.export_exit_tax_pdf",
+            "ui.reports.export_exit_tax_xlsx",
+        ] {
+            let args = kassiber_envelope::dict([("assumed_btc_price", s("150000"))]);
+            let err = execute(
+                book.connection(),
+                kind,
+                &args,
+                &root.path().join("exports"),
+                &Fixed,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "validation", "{kind}");
+            assert!(err.message.contains("assumed_btc_price"), "{kind}");
+            assert!(
+                !root.path().join("exports").exists(),
+                "{kind} wrote nothing"
+            );
         }
     }
     #[test]

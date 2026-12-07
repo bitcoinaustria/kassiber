@@ -124,7 +124,7 @@ configurable.
 | Explicit **Acquire observations** confirmation, CLI `chain-analysis acquire apply --plan …`, or once-only consent to the Assistant's acquisition tool (full agent access only) | only the backend and proxy bound into that plan | bounded, genesis-checked Esplora HTTP(S), Core RPC, or Electrum requests; HTTP redirects refused | selected transaction IDs and queried ancestors/spenders, query timing and IP; the plan itself, local graph queries, PSBT analysis and dataset imports make no network requests |
 | `wallets sync` for a `silent-payment` wallet with a local scanner file | local filesystem path configured by you | local file read | no network request by Kassiber; scanner output and detected Taproot outputs stay local; on POSIX the scanner file must be user-owned and `0600` |
 | `wallets sync` for a `silent-payment` wallet in server-assisted mode | your explicitly configured HTTP(S) SP-capable backend URL/path | HTTP(S) POST through that backend's proxy setting, if any | IP, User-Agent, scan request timing, scan birthday/range, the watch-only `sp()` scan material needed by that backend, and scan completeness depends on that backend not omitting candidates |
-| Explicit CLI `rates sync`; desktop **Refresh BTC price** / **Rebuild pricing cache** after **Settings → Market data → Allow live minute-rate lookups** is enabled; or background freshness after that same narrowly scoped setting enables it | configured provider (`mempool` backend, Coinbase Exchange, or CoinGecko) | unauthenticated HTTP(S) GET | IP, User-Agent, which fiat pair and window. Dashboard display, report generation, and cached-rate reads never fetch a rate |
+| Explicit CLI `rates sync`; desktop **Refresh BTC price** / **Rebuild pricing cache** / the Exit tax page's **Fetch current price** (shown only when today's BTC price is missing) after **Settings → Market data → Allow live minute-rate lookups** is enabled; or background freshness after that same narrowly scoped setting enables it | configured provider (`mempool` backend, Coinbase Exchange, or CoinGecko) | unauthenticated HTTP(S) GET | IP, User-Agent, which fiat pair and window. Dashboard display, report generation, and cached-rate reads never fetch a rate |
 | Explicit exchange API import/sync after configuring that exchange connection: CLI `wallets sync-<kind>`, desktop **Sync now** (also right after **Create connection** when its import box is ticked), or the title-bar refresh (button and menu, Cmd/Ctrl+R or the command palette's Refresh and Full rescan), which syncs every exchange wallet with a key after the book refresh (Rust backend) | the configured Kraken, Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de, or Coinos API | authenticated HTTPS (plain `http://` only to this computer, or to a `.onion` address through a proxy on this computer; see "Exchange keys never go over plain HTTP" below); read-only signed requests (Bitfinex: signed POSTs to its read-only `/v2/auth/r/` endpoints; Coinos: `GET /payments`, then `GET /invoices` (stored as [merchant evidence](coinos.md#merchant-invoices); never in the key check), with the read-only token as a bearer token, sent only after its decoded payload shows the read-only id, so the main token never leaves the machine; its error answers are reported by status alone, never by body), bounded in pages, rows and one hour. A Binance sync, in either asset scope, reads BTC's deposit, withdrawal and dividend history and the Convert history (`/sapi/v1/convert/tradeFlow`) in Binance's time windows, about 220 signed `GET`s from July 2017 to now, then the spot account (`/api/v3/account`). A Kraken sync whose ledger has a BTC deposit or withdrawal with a `refid` then reads Kraken's BTC funding status (`/0/private/WithdrawStatus` and `/0/private/DepositStatus`, each `asset=XBT` paged by cursor) for their on-chain txids and Lightning rail; a key without those permissions only leaves the rows without them ([Kraken API](imports.md#kraken-api)). A Bitstamp sync whose history has a BTC deposit or withdrawal then reads its crypto transactions (`/api/v2/crypto-transactions/`, paged by `offset`, 1,000 a page) for their on-chain txids and withdrawal destinations; a key Bitstamp refuses them only leaves the rows without them ([Bitstamp](bitstamp.md#crypto-transactions)). A Bitvavo sync (never the desktop's asset preview or key check) whose history has a BTC deposit (or withdrawal) then reads `/v2/depositHistory` (or `/v2/withdrawalHistory`) for BTC, paged by `end` in 1,000s, after the balance, for the chain txid and payout address of a uniquely correlated row; a history the sync refuses never reaches those reads ([Bitvavo](bitvavo.md#api-sync)) | IP, account/API-key identity, request timing, and the account-history range requested; Bitvavo's sync also reads the BTC spot balance (`/v2/balance?symbol=BTC`), Bitstamp's the account's BTC balance, Bitfinex's its wallets (`/v2/auth/r/wallets`), each once after the history, Bitcoin.de's the key's granted methods (`/v4/permissions`). Saving the connection, the wallet page, coverage reads, startup, timers, menu book refreshes, freshness and the assistant send nothing (the desktop's `refresh_book_from_title_bar` is the only path that syncs exchanges); see [exchange connections in the desktop](exchange-desktop.md) |
 | Desktop **Test connection** in an exchange API setup (Rust backend) | the chosen exchange's API | authenticated HTTPS (the same plain-`http://` exceptions as the sync): Kraken's first `TradesHistory` and `Ledgers` pages, Coinbase's first accounts page, Binance's `apiRestrictions`, Bitpanda's trading-limits check, currencies and one operations row, Bitvavo's BTC balance and one history row, Bitstamp's BTC balance and one user transaction, Bitfinex's permissions, one BTC ledger entry and its wallets, Bitcoin.de's permissions and one statement page, or Coinos's `GET /payments?limit=1` and `GET /me` (which the read-only token must be refused) | IP, the API key, request timing, and that the key was checked; nothing is stored, and offline mode refuses it before any request |
 | Desktop **Add connection → Coinos**: **Check** with a read-only token pasted (`ui.connections.coinos.discover`), and **Add Coinos** with **Import the history right after adding** ticked (`ui.connections.coinos.create` with `sync`, the account's first sync) (Rust backend) | the Coinos API (`https://coinos.io/api` or the self-hosted URL) | authenticated HTTPS with the read-only token as a bearer token, sent only after its decoded payload shows the read-only id: Check sends `GET /payments?limit=1`, `GET /me` (which must be refused) and one `GET /payments`; the first sync is the account's **Sync now**. A coinos v3 export and the Savings key are read locally; the guide (`key_guide`) and opening the setup send nothing | IP, the token, request timing, and the account's payment list; Check writes nothing and its consent ends with it, and offline mode refuses it before any request ([Coinos desktop setup](coinos.md#desktop-setup)) |
@@ -737,11 +737,12 @@ exports, or backups can touch that project.
 perimeter. Pick a long passphrase from a password manager and treat
 the loss of that passphrase as data loss — there is no recovery path.
 Desktop macOS builds can optionally remember the database passphrase in a
-desktop-only Keychain item for Touch ID unlock. Production-entitled builds use
-an item-level `biometryCurrentSet` policy, which invalidates access when enrolled
-fingerprints change. Unsigned/ad-hoc preview builds cannot use the protected
-Keychain and retain an explicit app-level LocalAuthentication check before
-reading their desktop-only item. The CLI separately opts into its own
+desktop-only Keychain item for Touch ID unlock. Only the signed app offers it:
+the item lives in the data-protection Keychain with an item-level
+`biometryCurrentSet` policy, which invalidates access when enrolled fingerprints
+change, and that Keychain needs the release's Keychain access group. Unsigned,
+ad-hoc and development builds have no such store and offer no Touch ID; there
+is no weaker app-gated copy. The CLI separately opts into its own
 per-data-root item on macOS, Windows user-scope Credential Manager, or an
 available unlocked Linux Secret Service. The CLI opt-in
 is a non-secret boolean in managed `config/settings.json`; desktop-only Touch ID
@@ -783,10 +784,22 @@ ambiguous, the guard stays armed on any rotation error and is compare-and-cleare
 only after the desktop app successfully refreshes its credential, or cleared
 after verified removal. The desktop therefore requires manual passphrase entry
 and re-enrollment rather than attempting a known-stale biometric copy, including
-after a process crash between rekey and Keychain refresh. A preview build cannot
-replace an existing protected enrollment, and credential removal does not clear
-enrollment markers until the applicable fallback and protected copies have been
-cleaned up successfully.
+after a process crash between rekey and Keychain refresh. The protected item
+itself decides whether desktop Touch ID is set up (looked up without a prompt).
+Earlier builds also kept login-Keychain items: an app-gated passphrase copy
+(preview builds), enrollment markers, and the shared legacy item. Nothing reads
+them now; saving and forgetting remove the ones this build may remove (the
+legacy item only while the CLI does not own it). Login-Keychain items belong to
+the build that wrote them, so another build's leftovers are refused without a
+prompt (absence is checked by attributes, never by reading the secret) and stay
+until deleted in Keychain Access; Forget reports a passphrase copy that stays.
+The Keychain account is the data root of the book the daemon actually serves (a
+book waiting on the lock screen, else the `data_root` the daemon names in its
+`status`, its unlock challenge or its unlock answer; Touch ID commands wait for
+that answer after a launch, a lock or a book switch, and run for no book when
+nobody names one), and a Touch ID result for another book than the one now
+open is discarded: a passphrase read for one book is never sent to another, and
+Forget all does not clean up the CLI unlock of a book switched to meanwhile.
 Managed-settings reads for this guard fail closed, and the desktop keeps the
 lexical data-root for the settings path even when the Keychain account uses a canonical
 path; a symlinked final `data` directory therefore cannot split the two sides of

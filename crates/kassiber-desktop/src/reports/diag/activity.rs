@@ -1084,25 +1084,24 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     card = card.child(body);
     if st.next_cursor.is_some() {
-        let busy = st.fetching_next;
-        let label = if busy {
-            t("review:activity.loadingMore")
-        } else {
-            t("review:activity.loadMore")
-        };
-        let mut b = button(tk, "act-more", Variant::Link, Size::Xs, None, &label, !busy);
-        if !busy {
-            b = b.on_press(load_more);
+        // The next changes load as the list's end scrolls into view.
+        card = card.child(crate::ui::more::end("act", st.events.len(), load_more));
+        if st.fetching_next {
+            card = card.child(
+                row()
+                    .w_full()
+                    .py(tk.r(0.75))
+                    .justify_center()
+                    .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+                    .border_layout()
+                    .role("status")
+                    .child(
+                        text(t("review:activity.loadingMore"))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg),
+                    ),
+            );
         }
-        card = card.child(
-            row()
-                .w_full()
-                .py(tk.r(0.75))
-                .justify_center()
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .child(b),
-        );
     }
     super::changes::mount_confirm(
         tk,

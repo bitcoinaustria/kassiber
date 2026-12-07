@@ -257,6 +257,22 @@ fn python_catalog() -> Value {
         }
         arguments.push(parallel.clone());
     }
+    // `--assumed-btc-price` is a Rust-only flag, the last argument of
+    // `reports exit-tax` (docs/reference/tax.md#exit-tax-what-if-price).
+    let assumed = kassiber_pytext::loads(&format!(
+        r#"{{"name":"assumed_btc_price","flags":["--assumed-btc-price"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::ASSUMED_BTC_PRICE_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        if get(command, "kind") != Some(&Value::Str("reports.exit-tax".into())) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        arguments.push(assumed.clone());
+    }
     // Rust-only leaves without a Python sibling are described by their own
     // reviewed entry (`data/rust_only_describe.jsonl`), placed after the last
     // Python leaf of their command group, where the grammar appends them.

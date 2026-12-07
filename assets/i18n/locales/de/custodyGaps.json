@@ -72,7 +72,6 @@
   },
   "pagination": {
     "loaded": "{{loaded}} von {{total}} bekannten Lückeneinträgen angezeigt",
-    "loadMore": "Weitere Verwahrungslücken laden",
     "loading": "Weitere Verwahrungslücken werden geladen…"
   },
   "card": {

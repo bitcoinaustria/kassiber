@@ -734,8 +734,17 @@ pub fn describe_wallet_sync(result: Option<&Value>, label: &str, journals: &Valu
         _ => describe_single(result, label),
     };
     match journal {
-        Some(j) => format!("{described} {j}"),
+        Some(j) => format!("{} {j}", end_sentence(described)),
         None => described,
+    }
+}
+
+/// Ends `text` as a sentence before another follows it. A failure's detail is the backend's own
+/// message, which carries no final stop ("refresh failed: connection refused").
+fn end_sentence(text: String) -> String {
+    match text.trim_end().chars().last() {
+        Some('.' | '!' | '?' | '…') | None => text,
+        Some(_) => format!("{}.", text.trim_end()),
     }
 }
 
@@ -1418,7 +1427,7 @@ mod tests {
                 "Cold",
                 &json!({"status": "failed", "error": {"code": "locked"}})
             ),
-            "Cold refresh failed: connection refused Journals could not be updated: locked"
+            "Cold refresh failed: connection refused. Journals could not be updated: locked"
         );
         assert_eq!(
             describe_wallet_sync(None, "Cold", &Value::Null),
@@ -1426,6 +1435,12 @@ mod tests {
                 "connections:detail.sync.missingResult",
                 &[("label", "Cold")]
             )
+        );
+        // The backend's failure detail has no final stop; the journal sentence starts a new one.
+        let offline = json!({"wallet": "Cold", "status": "error", "message": "Outbound chain observation is disabled by KASSIBER_NO_EGRESS"});
+        assert_eq!(
+            describe_wallet_sync(Some(&offline), "Cold", &json!({"status": "current"})),
+            "Cold refresh failed: Outbound chain observation is disabled by KASSIBER_NO_EGRESS. Journals were already current."
         );
         set_lang(Lang::De);
         let de = describe_journal_step(&json!({"status": "current"})).unwrap();

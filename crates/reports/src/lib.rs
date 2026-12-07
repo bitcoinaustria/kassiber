@@ -344,7 +344,7 @@ pub fn execute_with_sources(
                 }
             }
             "reports.exit-tax" | "ui.reports.exit_tax_preview" => {
-                let report = exit_tax::report(conn, &workspace, &profile, args, sources)?;
+                let report = exit_tax::preview(conn, &workspace, &profile, args, sources)?;
                 if truthy(value(args, "text")) {
                     Ok(s(exit_tax::render(&report)?))
                 } else if truthy(value(args, "csv")) {
