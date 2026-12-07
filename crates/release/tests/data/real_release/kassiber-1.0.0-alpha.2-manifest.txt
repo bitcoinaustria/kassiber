@@ -1,0 +1,14 @@
+# Kassiber release manifest v1
+# Version: 1.0.0-alpha.2
+fefde770253e99e369a0a41643d87f4de90fc25b4c15e6c3224feaa2a5671ad9  kassiber-cli-linux-x64.deb
+5c316c91d8bc342cb4c47f906c966b3f3a35a5574fd133855c7224d5836e74c3  kassiber-cli-linux-x64.rpm
+bc58e4561f3f74f388d96bea16c814836ffd1b4d40fa498973ce0493f74a2dd4  kassiber-cli-linux-x64.tar.gz
+04561e53d4fec96c7955bbbcb75683c14bd58e3d37bd2d1f87b1f0074faaf9bb  kassiber-cli-macos-arm64.tar.gz
+2e68b84fb28af7160dd0632a28f55857384ba102b0277327ece0fb7bec9e2124  kassiber-cli-windows-x64.zip
+19bd53886dcf4203bc7b2bd1c193f9dfd69c4ce81fc45bd304c9976d7ec5ba9b  kassiber-linux-x64.AppImage
+48c01fd1e991cda4d1eacc3e1398acc02b7c4b48ae15d1759a7808c6832c53b3  kassiber-linux-x64.deb
+659b8ad45722101a956499cdfa443fa1e69167690cc0b81367acb66702c05aad  kassiber-linux-x64.rpm
+586c34b9fdcc4b3e9e520efeaf3f5ffce93968bfb5aabad558a17e4902e0c597  kassiber-macos-arm64.app.zip
+b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786  kassiber-macos-arm64.dmg
+bfa31c3a41fc75f61d12ed54079e256d74b5480fa988502db5462251463c3160  kassiber-windows-x64.exe
+b18171f0b4b1a49f81475a212d8b0c92d73deb7d41796e3d03cdab5b81bffac1  kassiber-windows-x64.msi

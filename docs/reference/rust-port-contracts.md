@@ -124,6 +124,7 @@ are their own state roots. Prefer kassiber.sqlite3, then satbooks.sqlite3
 | File and scope | Shape, I/O and failure behavior |
 | --- | --- |
 | global `config/offline-mode.json` | `{schema_version:1, enabled:bool}`, 4096-byte cap; missing means online, existing unreadable/malformed/unknown schema/symlink means offline. `kassiber/egress_policy.py:46`. |
+| global `config/update-check.json` (Rust) | The last check's public result; since the signed update checks it also keeps the verified release's `manifest`, `manifest_name` and `manifest_signature` (read back by `verify-download`, re-authenticated there), so its cap is 2 MiB. `crates/release/src/update.rs`. |
 | global `config/update-checks.json` | Consent `{schema_version:1, enabled:bool}`, 1024-byte cap; exact integer schema (bool rejected), missing/unsafe/invalid means disabled. Environment disable wins. `kassiber/update_check.py:192`. |
 | global `config/update-check.json` | Cache schema 1: latest_version, release_url, prerelease, checked_at. 8192-byte cap, validates version/trusted release URL/current channel/timezone; invalid is no cached result. 20h cache interval is distinct from desktop's 24h scheduling. A cache is not consent. `kassiber/update_check.py:376`, `:395`, `:435`. |
 | global `config/agent-access.json` | Schema 1, mcp_enabled bool and ai_features_enabled bool/null; 1024-byte cap. Invalid/missing disables MCP. Both explicit MCP opt-in and absence of a false AI master switch are required. CLI-only installation may have null master decision. `kassiber/agent_access.py:37`, `:63`. |

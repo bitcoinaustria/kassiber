@@ -130,14 +130,61 @@ executing code from the tag, they reject release tags whose commits are not in
 with a repository ruleset restricted to the release maintainers. The ancestry
 check is a second boundary, not a substitute for protected tag administration.
 
+## Signed release notes
+
+Finalization appends the authenticated manifest and its signature to the
+release notes (`kassiber-release manifest announce`), between
+`<!-- kassiber-signed-manifest:begin -->` and `:end -->` markers, in two
+`text` code blocks inside a folded `<details>` section. The tool checks the
+signature with the policy key before writing and replaces an earlier block.
+The workflow writes to the release ID it verified (not a fresh tag lookup),
+skips the write when the notes already carry this block, so a rerun that only
+retries the Homebrew push leaves the public release alone, and reads the
+published notes back and authenticates their block for that version
+(`kassiber-release manifest check-notes`), as the update check will.
+No second signature is needed: the block is the manifest the owner already
+signed.
+
+Every build carries the release public key and its fingerprint
+(`crates/release/src/signed.rs`; a test keeps them equal to
+`packaging/release/` and the policy). The update check reads the block from
+the notes it already fetches, converts CRLF to LF, and believes a newer
+release only if the signature verifies with that key and the signed version
+matches the tag, as Sparrow believes only a version file signed by its
+pinned key. It keeps the verified manifest for `verify-download`. A key
+rotation therefore needs a release signed with the old key that ships the
+new one; builds older than the rotation report later releases as unverified
+and send users to the release page.
+
+`kassiber update` reports `signature_status` (`verified`, `missing` or
+`invalid`) and `newer_release_unverified`; `update_available` is true only for
+a verified newer release. `verify-download` without every input also reports
+`file` (the name on disk), `version`, `manifest_source` (`files` or
+`update_check`), `built_in_key` and `newer_than_running`. `update --once` is
+left out of `kassiber update --help`'s usage (recorded sessions pin that line).
+
 ## User verification
 
-Obtain `kassiber-release.pub` from this repository or the Kassiber website, and
-compare its fingerprint with a second independent channel. `kassiber
-verify-download` needs no external program; verifying without Kassiber needs
-OpenSSH 8.1 or newer (`ssh -V`).
+With Kassiber installed, put the manifest and its `.sig` from the release
+page next to the download (or check for updates first) and run:
 
-With Kassiber installed:
+```bash
+kassiber verify-download kassiber-macos-arm64.dmg
+```
+
+It uses the release key built into Kassiber, finds the signed manifests in the
+download's folder (newest first) or the one the last update check kept, and
+matches the file by its SHA-256, so a browser's renamed copy
+(`kassiber-macos-arm64 (1).dmg`) still verifies and the output names the
+release file it is. The desktop's **Verify download…** runs the same check
+on a file you pick.
+
+To trust a key you obtained yourself instead, obtain `kassiber-release.pub`
+from this repository or the Kassiber website, and compare its fingerprint with
+a second independent channel. `kassiber verify-download` needs no external
+program; verifying without Kassiber needs OpenSSH 8.1 or newer (`ssh -V`).
+
+With every input named, the check is the original one:
 
 ```bash
 kassiber verify-download kassiber-macos-arm64.dmg \
@@ -186,11 +233,10 @@ cmd /c "ssh-keygen -Y verify -f allowed_signers -I release@kassiber -n kassiber-
 Get-FileHash -Algorithm SHA256 kassiber-windows-x64.msi   # compare with the manifest line
 ```
 
-Packaged builds do not embed the release key yet. `verify-download` always
-requires an explicit key file and fingerprint. The key may be embedded, with an
-in-app verifier, only after reviewers have compared the independent
-publications of the fingerprint. That change keeps the manifest and signature
-format.
+Packaged builds embed the release key for the update check and for
+`verify-download` without `--public-key`; the manifest and signature format
+did not change. The owner approved embedding it on 2026-12-07 for a
+Sparrow-like update and download check.
 
 ## Key rotation and revocation
 
@@ -231,7 +277,8 @@ signature-format change. Verifying security-key signatures requires OpenSSH
 - The operator verifies the final artifacts with `kassiber verify-download`;
   use an independent second operator when one is available. Do not describe
   single-maintainer verification as independent human review.
-- Release notes identify the manifest, signature, and fingerprint locations.
+- Release notes identify the manifest, signature, and fingerprint locations,
+  and carry the signed manifest block (finalization adds it).
 - Draft is published only after all checks pass.
 - Homebrew and Linux channel hashes came from the authenticated manifest.
 - The SSH release key and the CI-held OpenPGP Linux archive key are distinct.

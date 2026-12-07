@@ -206,15 +206,65 @@ jobs:
           cmp release-assets.json current-assets.json
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG_NAME" --jq .sha)" = \
             "$(git rev-parse "refs/tags/$RELEASE_TAG_NAME^{commit}")"
+      - name: Attach the signed manifest to the release notes
+        # The update check reports a release only when its notes carry this
+        # manifest with a signature from the release key built into Kassiber
+        # (docs/reference/release-signing.md#signed-release-notes). Idempotent:
+        # an earlier block is replaced, the rest of the notes is kept, and notes
+        # that already carry this block are not written again (a rerun that only
+        # retries the tap push does not touch the public release). The write goes
+        # to the release ID read and checked above, not to a fresh tag lookup.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
+          RELEASE_SIGNATURE: ${{ steps.release.outputs.signature }}
+          RELEASE_PUBLIC_KEY_PATH: ${{ steps.release-signing.outputs.public_key_path }}
+          RELEASE_SIGNING_FINGERPRINT: ${{ steps.release-signing.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          announce() {
+            "$KASSIBER_RELEASE_TOOL" manifest announce \
+              --manifest "$RELEASE_MANIFEST" \
+              --signature "$RELEASE_SIGNATURE" \
+              --public-key "$RELEASE_PUBLIC_KEY_PATH" \
+              --fingerprint "$RELEASE_SIGNING_FINGERPRINT" \
+              --notes "$1" --output "$2"
+          }
+          # `jq -j`: the body exactly, without the newline `--jq` would add.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -j '.body // ""' \
+            > "$RUNNER_TEMP/notes.md"
+          announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
+          if ! cmp -s "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"; then
+            jq -n --rawfile body "$RUNNER_TEMP/notes-signed.md" '{body: $body}' \
+              | gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+                  --input - > /dev/null
+          fi
+          # Read the notes back as the update check will: the published block itself must
+          # authenticate for this version.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .body \
+            > "$RUNNER_TEMP/notes-published.md"
+          "$KASSIBER_RELEASE_TOOL" manifest check-notes \
+            --notes "$RUNNER_TEMP/notes-published.md" \
+            --version "$RELEASE_VERSION" \
+            --public-key "$RELEASE_PUBLIC_KEY_PATH" \
+            --fingerprint "$RELEASE_SIGNING_FINGERPRINT"
       - name: Publish the verified draft
         if: steps.release.outputs.draft == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
           RELEASE_IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        # Publishes the release whose assets and notes the steps above checked, by
+        # its ID, not a fresh tag lookup.
         run: |
-          gh release edit "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft=false --prerelease="$RELEASE_IS_PRERELEASE"
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)" = \
+            "$RELEASE_TAG_NAME"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease="$RELEASE_IS_PRERELEASE" > /dev/null
       - name: Commit Homebrew tap update
         if: inputs.publish_homebrew == true
         working-directory: homebrew-tap

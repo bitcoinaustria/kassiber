@@ -1,5 +1,6 @@
 //! `update` and `verify-download`: no book, no bootstrap. The update check
-//! contacts GitHub only for the explicit command, after consent.
+//! contacts GitHub only for the explicit command: after consent, or once with
+//! `--once`.
 use crate::argparse::Namespace;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
@@ -31,6 +32,8 @@ pub fn execute(
                 ("signature", field("signature")),
                 ("public_key", field("public_key")),
                 ("fingerprint", field("fingerprint")),
+                // Lets a found release say whether it is newer than this build.
+                ("running_version", s(build.version)),
             ]),
         )?;
         return Ok(Outcome::Emit("verify-download", payload));
@@ -58,7 +61,17 @@ pub fn execute(
             store.local_service("update.status", &build_args)?,
         ));
     }
-    let result = store.local_service("update.check", &build_args)?;
+    // `--once`: this one explicit check, whether or not automatic checks are on.
+    let check_args = if args.flag("once") {
+        dict([
+            ("version", s(build.version)),
+            ("channel", build.channel.map_or(Value::Null, s)),
+            ("once", Value::Bool(true)),
+        ])
+    } else {
+        build_args
+    };
+    let result = store.local_service("update.check", &check_args)?;
     Ok(if table_to_stdout {
         Outcome::Text(result)
     } else {

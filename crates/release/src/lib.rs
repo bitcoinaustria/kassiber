@@ -7,6 +7,7 @@
 //! does with one canonical allowed-signers entry, and then checks the
 //! artifact against the authenticated SHA-256 manifest.
 pub mod publish;
+pub mod signed;
 #[cfg(feature = "update")]
 pub mod update;
 pub mod verify;
