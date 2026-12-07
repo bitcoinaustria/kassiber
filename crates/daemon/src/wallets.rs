@@ -592,13 +592,15 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        // A new name alone opens no connection, changes no accounting and is undone the same
-        // way, so it needs no passphrase or typed acknowledgement; anything beside it does.
-        let name_only = kind == "ui.wallets.update"
-            && label.is_some()
-            && config.as_object().is_some_and(|o| o.is_empty())
+        // A new name and archiving (`deprecated`) open no connection, change no accounting and
+        // are undone the same way, so they need no passphrase or typed acknowledgement;
+        // anything beside them does, and deleting always does.
+        let housekeeping = kind == "ui.wallets.update"
+            && config
+                .as_object()
+                .is_some_and(|o| o.keys().all(|k| k == "deprecated"))
             && clear.is_empty();
-        if !name_only {
+        if !housekeeping {
             if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
                 return Ok((Some(required), false));
             }

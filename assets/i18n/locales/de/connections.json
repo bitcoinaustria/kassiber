@@ -368,7 +368,7 @@
       "title": "Verbindung bearbeiten",
       "descriptionEncrypted": "Bestätige diese Änderung mit der lokalen Datenbank-Passphrase.",
       "descriptionPlaintext": "Diese Bücher sind nicht verschlüsselt. Tippe unten CHANGE LOCAL DATA, um diese Änderung zu bestätigen.",
-      "descriptionName": "Ein neuer Name wird direkt gespeichert. Andere Änderungen musst du bestätigen.",
+      "descriptionName": "Umbenennen und Archivieren werden direkt gespeichert. Andere Änderungen musst du bestätigen.",
       "label": "Label",
       "syncBackend": "Sync-Backend",
       "keepCurrentBackend": "Aktuelles Backend behalten",

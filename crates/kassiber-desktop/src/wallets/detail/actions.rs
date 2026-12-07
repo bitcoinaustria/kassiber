@@ -388,13 +388,13 @@ pub fn submit_edit(app: &mut App) {
     if e.label.text.trim().is_empty() {
         return edit_error(app, t("connections:detail.edit.errorEnterLabel"));
     }
-    let (mut args, name_only) = match edit_request(app, &c, e) {
+    let (mut args, housekeeping) = match edit_request(app, &c, e) {
         Ok(request) => request,
         Err(message) => return edit_error(app, message),
     };
-    // A name alone needs no re-authentication: it opens no connection, changes no accounting
-    // and is undone the same way (docs/reference/daemon.md). Anything beside it still does.
-    if !name_only {
+    // Renaming and archiving need no re-authentication: they open no connection, change no
+    // accounting and are undone the same way (docs/reference/daemon.md). Anything else does.
+    if !housekeeping {
         if enc && e.passphrase.text.is_empty() {
             return edit_error(app, t("connections:detail.auth.enterPassphrase"));
         }
@@ -439,20 +439,20 @@ pub fn submit_edit(app: &mut App) {
     }
 }
 
-/// Whether the open Edit form changes more than the name, so it asks for the passphrase or the
-/// typed confirmation: not while nothing or only the name changed.
+/// Whether the open Edit form changes more than the name or the archived flag, so it asks for
+/// the passphrase or the typed confirmation: not while nothing, or only those, changed.
 pub fn edit_needs_confirm(app: &App, c: &Conn) -> bool {
     let Some(e) = app.wallets.detail.edit.as_ref() else {
         return false;
     };
     match edit_request(app, c, e) {
-        Ok((_, name_only)) => !name_only,
+        Ok((_, housekeeping)) => !housekeeping,
         Err(message) => message != t("connections:detail.edit.errorChangeNothing"),
     }
 }
 
 /// The `ui.wallets.update` arguments the Edit form asks for (without re-authentication), and
-/// whether they change only the name.
+/// whether they only rename or archive the wallet.
 fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>, bool), String> {
     let next_label = e.label.text.trim().to_owned();
     let kind = edit_kind(c);
@@ -567,7 +567,8 @@ fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>
     if !label_changed && changes.is_empty() && clear.is_empty() {
         return Err(t("connections:detail.edit.errorChangeNothing"));
     }
-    let name_only = changes.is_empty() && clear.is_empty();
+    // A name and archiving need no confirmation; any other change does.
+    let housekeeping = changes.keys().all(|k| k == "deprecated") && clear.is_empty();
     let mut args = Map::new();
     args.insert("wallet".into(), json!(c.id));
     if label_changed {
@@ -577,7 +578,7 @@ fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>
     if !clear.is_empty() {
         args.insert("clear".into(), json!(clear));
     }
-    Ok((args, name_only))
+    Ok((args, housekeeping))
 }
 
 fn same_set(a: &[String], b: &[String]) -> bool {

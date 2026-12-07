@@ -192,7 +192,7 @@ fn path_text(value: &Value, keys: &[&str]) -> String {
 }
 
 #[test]
-fn a_new_name_alone_needs_no_confirmation_but_anything_beside_it_does() {
+fn renaming_and_archiving_need_no_confirmation_but_other_changes_do() {
     let desk = Desk::new("desktop_asset_scope_unrecorded");
     let label = |desk: &Desk| -> String {
         desk.connection()
@@ -204,6 +204,19 @@ fn a_new_name_alone_needs_no_confirmation_but_anything_beside_it_does() {
     let renamed = desk.ask(UPDATE, r#"{"wallet": "Exchange", "label": "Kraken main"}"#);
     assert_eq!(kind_of(&renamed), UPDATE, "{renamed:?}");
     assert_eq!(label(&desk), "Kraken main");
+    // Archiving and restoring, alone or with a new name, need none either.
+    let archived = desk.ask(
+        UPDATE,
+        r#"{"wallet": "Kraken main", "label": "Kraken old", "deprecated": true}"#,
+    );
+    assert_eq!(kind_of(&archived), UPDATE, "{archived:?}");
+    assert_eq!(stored_config(&desk, "exchange")["deprecated"], true);
+    let restored = desk.ask(
+        UPDATE,
+        r#"{"wallet": "Kraken old", "label": "Kraken main", "deprecated": false}"#,
+    );
+    assert_eq!(kind_of(&restored), UPDATE, "{restored:?}");
+    assert_eq!(stored_config(&desk, "exchange")["deprecated"], false);
     // A name beside any other change still needs the acknowledgement, and
     // nothing is written without it.
     let refused = desk.ask(

@@ -368,7 +368,7 @@
       "title": "Edit connection",
       "descriptionEncrypted": "Confirm this change with the local database passphrase.",
       "descriptionPlaintext": "These books are not encrypted, so type CHANGE LOCAL DATA below to confirm this change.",
-      "descriptionName": "A new name is saved as it is. Other changes ask you to confirm them.",
+      "descriptionName": "Renaming and archiving are saved as they are. Other changes ask you to confirm them.",
       "label": "Label",
       "syncBackend": "Sync backend",
       "keepCurrentBackend": "Keep current backend",

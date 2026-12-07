@@ -943,10 +943,11 @@ Both kinds are sensitive local-state changes: encrypted databases require
 `args.auth_response.passphrase_secret`, verified with the same throwaway
 SQLCipher round-trip used by reveal requests; plaintext databases require an
 explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). An update that changes only `label` needs neither: a new name
-opens no connection, changes no accounting and is undone the same way. A name
-beside any config change or `clear` still asks, and the desktop's Edit dialog
-shows the passphrase or acknowledgement field only then.
+for deletes). An update that only renames (`label`) or archives or restores
+(`deprecated`) the wallet needs neither: it opens no connection, changes no
+accounting and is undone the same way. Any other config change or `clear`
+still asks, deleting always does, and the desktop's Edit dialog shows the
+passphrase or acknowledgement field only when it asks.
 
 ## Desktop invoke contract
 

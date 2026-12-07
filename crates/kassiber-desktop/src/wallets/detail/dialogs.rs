@@ -200,8 +200,8 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         .map(str::to_owned);
     let chain = super::wallet_chain(app, c);
     let mut items: Vec<El> = vec![];
-    // A new name alone is saved as it is; anything more asks for the passphrase or the typed
-    // confirmation, and only then shows its field.
+    // Renaming and archiving are saved as they are; anything more asks for the passphrase or
+    // the typed confirmation, and only then shows its field.
     let confirm = actions::edit_needs_confirm(app, c);
     items.push(ui::dialog_header(
         tk,
