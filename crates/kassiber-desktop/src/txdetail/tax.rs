@@ -19,18 +19,7 @@ const UNCLASSIFIED: &str = "__unclassified__";
 
 /// The "Plain English" sentence (TransactionDetailSheet.tsx:866-898).
 pub fn narrative(o: &Open, r: &Value) -> String {
-    let action = match draft::direction(r) {
-        Direction::Receive => t("transactions:tax.narrative.received"),
-        Direction::Send => t("transactions:tax.narrative.sent"),
-        Direction::Transfer => t("transactions:tax.narrative.moved"),
-    };
-    let dir = if draft::direction(r) == Direction::Send {
-        t("transactions:tax.narrative.to")
-    } else {
-        t("transactions:tax.narrative.from")
-    };
-    let counterparty =
-        opt_s(r, "counter").unwrap_or_else(|| t("transactions:tax.narrative.theCounterparty"));
+    let counterparty = opt_s(r, "counter").filter(|c| !c.trim().is_empty());
     let fiat = match f(r, "eur").filter(|x| *x != 0.0) {
         Some(v) => tr(
             "transactions:tax.narrative.worthAtTime",
@@ -49,18 +38,37 @@ pub fn narrative(o: &Open, r: &Value) -> String {
             )],
         )
     };
-    tr(
-        "transactions:tax.narrative.sentence",
-        &[
-            ("action", &action),
-            ("amount", &draft::btc_amount(draft::amount_btc(r))),
-            ("direction", &dir),
-            ("counterparty", &counterparty),
-            ("date", s(r, "date")),
-            ("fiat", &fiat),
-            ("treatment", &treatment),
-        ],
-    )
+    let amount = draft::btc_amount(draft::amount_btc(r));
+    let date = s(r, "date");
+    let key = match (draft::direction(r), counterparty.is_some()) {
+        (Direction::Receive, true) => "transactions:tax.narrative.receivedFrom",
+        (Direction::Receive, false) => "transactions:tax.narrative.receivedUnknown",
+        (Direction::Send, true) => "transactions:tax.narrative.sentTo",
+        (Direction::Send, false) => "transactions:tax.narrative.sentUnknown",
+        (Direction::Transfer, true) => "transactions:tax.narrative.movedTo",
+        (Direction::Transfer, false) => "transactions:tax.narrative.movedUnknown",
+    };
+    match counterparty.as_deref() {
+        Some(cp) => tr(
+            key,
+            &[
+                ("amount", &amount),
+                ("counterparty", cp),
+                ("date", date),
+                ("fiat", &fiat),
+                ("treatment", &treatment),
+            ],
+        ),
+        None => tr(
+            key,
+            &[
+                ("amount", &amount),
+                ("date", date),
+                ("fiat", &fiat),
+                ("treatment", &treatment),
+            ],
+        ),
+    }
 }
 
 /// `summarizeTransactionTaxEffect(events)`.

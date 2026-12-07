@@ -23,6 +23,7 @@ pub use fee_reading::{
 };
 pub mod exchange_api;
 mod generic_json;
+pub(crate) use generic_json::BARK_SYNC;
 pub mod ledger;
 mod ledgerlive;
 mod markers;
@@ -658,12 +659,12 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
-    /// A coinos v3 row held for review: stored excluded and tagged with
-    /// this reason (`coinosv3::SPENT_ELSEWHERE`), set only by that import.
-    hold: Option<&'static str>,
     /// True only for rows normalized inside BTCPay on-chain wallet sync
     /// (`import_records` with a `btcpay:` label).
     btcpay_sync: bool,
+    /// A coinos v3 row held for review: stored excluded and tagged with
+    /// this reason (`coinosv3::SPENT_ELSEWHERE`), set only by that import.
+    hold: Option<&'static str>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
     /// other input is stripped (`generic_json::REVERSED_BY`).
@@ -1163,8 +1164,8 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
-        hold: None,
         btcpay_sync: label.starts_with("btcpay:"),
+        hold: None,
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
         fee_stated: includes_fee.is_some(),
@@ -1746,11 +1747,14 @@ fn merge(
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay_bark_wallet"))
     };
+    // The Bark sync's stamps: an on-chain send's provenance or a Lightning
+    // row's `BARK_SYNC`; a row stored before takes it on a re-sync.
     let has_bark_provenance = |v: &Json| {
         v.get("_kassiber_provenance")
             .and_then(|p| p.get("import_source"))
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay-bark"))
+            || v.get(BARK_SYNC) == Some(&Json::Bool(true))
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
@@ -2718,8 +2722,8 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
-        hold: r.hold,
         btcpay_sync: r.btcpay_sync,
+        hold: r.hold,
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
         fee_stated: r.fee_stated,
@@ -3843,4 +3847,13 @@ pub(crate) fn btcpay_metadata(
         true,
     )?;
     Ok(result)
+}
+
+/// The Bark sync's provenance on a Bark on-chain principal payload
+/// (`generic_json::stamp_provenance` under the sync's label); any other
+/// payload stays as it is. Rows the sync writes some other way (a payment
+/// ledger switched to the Bark wallet) carry it like freshly synced ones.
+pub(crate) fn bark_sync_raw(raw_json: &str) -> Result<String, AppError> {
+    let raw: Json = serde_json::from_str(raw_json).unwrap_or(Json::Null);
+    generic_json::stamp_provenance("btcpay-bark:", raw_json.to_owned(), raw).map(|(raw, _)| raw)
 }

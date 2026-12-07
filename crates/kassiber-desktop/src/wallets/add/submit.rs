@@ -1274,13 +1274,14 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
 /// The browser's validation bubble for an empty `required` control (WebKit's wording, as the
 /// desktop webview shows it): the control takes focus and the bubble names what is missing.
 fn report_validity(app: &mut App, key: &'static str, is_select: bool) {
-    let de = app.prefs.lang == crate::i18n::Lang::De;
-    let message = match (is_select, de) {
-        (false, false) => "Fill out this field",
-        (false, true) => "Füllen Sie dieses Feld aus.",
-        (true, false) => "Select an item in the list",
-        (true, true) => "Wählen Sie ein Objekt in der Liste aus.",
-    };
+    let message = crate::i18n::t_in(
+        if is_select {
+            "common:validation.selectListItem"
+        } else {
+            "common:validation.fillOutField"
+        },
+        app.prefs.lang,
+    );
     let until = app.clock + super::REQUIRED_HINT_SECS;
     let s = stm(app);
     s.required_hint = Some(super::RequiredHint {

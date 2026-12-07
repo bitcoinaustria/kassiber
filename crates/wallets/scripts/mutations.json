@@ -10513,6 +10513,56 @@
     "rule": "A file wallet's saved fee reading applies to every import of its own source format."
   },
   {
+    "id": "W-bark-sync-lightning-stamp",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "    items.push((Key::from(BARK_SYNC), Py::Bool(true)));\n",
+    "replace": "",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "The Bark sync stamps each Lightning send and receipt it writes."
+  },
+  {
+    "id": "W-bark-sync-stamp-stripped",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "                || s.as_str() == Some(BARK_SYNC)\n",
+    "replace": "",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "A file import never carries the Bark sync's Lightning stamp."
+  },
+  {
+    "id": "W-bark-sync-stamp-upgrade",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            || v.get(BARK_SYNC) == Some(&Json::Bool(true))\n",
+    "replace": "",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "A Bark Lightning row stored without the stamp takes it when the sync reads it again."
+  },
+  {
+    "id": "W-bark-reread-kinds",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "IN ('lightning-send', 'lightning-receive')",
+    "replace": "IN ('lightning-send')",
+    "expect_failing": [
+      "unstamped_bark_rows_make_one_full_read"
+    ],
+    "rule": "An unstamped Bark Lightning send or receipt makes the next Bark read take the whole history."
+  },
+  {
+    "id": "W-bark-reread-once",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "    if truthy(&page_field(checkpoint, BARK_ROW_PROVENANCE)) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unstamped_bark_rows_make_one_full_read"
+    ],
+    "rule": "The whole Bark history is read for the stamp only once."
+  },
+  {
     "id": "W-coinosv3-account-shape",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
     "find": "    if savings_label != savings_shape {",
@@ -10813,5 +10863,15 @@
       "coinosv3_rows_carry_the_import_mark_a_generic_file_cannot"
     ],
     "rule": "No input but the coinos v3 import can supply its reserved mark."
+  },
+  {
+    "id": "W-bark-reread-onchain",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "                         AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL))\n",
+    "replace": "                         AND 0))\n",
+    "expect_failing": [
+      "unstamped_bark_rows_make_one_full_read"
+    ],
+    "rule": "An unstamped Bark on-chain principal row naming its transaction makes the next Bark read take the whole history once."
   }
 ]

@@ -102,12 +102,13 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
     let serialized = if let Py::Dict(items) = &mut parsed {
         // Reserved markers only Kassiber's own sync code sets: never from
         // the input (`stamp_provenance`; Kraken's reversal, re-applied by
-        // its API sync alone; the coinos v3 import's own rows, stamped by
-        // `coinosv3::stamp`; an exchange sync's payment hash, stamped by
-        // `exchange_api::normalized_rows`).
+        // its API sync alone; the Bark sync's Lightning stamp; the coinos v3
+        // import's own rows, stamped by `coinosv3::stamp`; an exchange sync's
+        // payment hash, stamped by `exchange_api::normalized_rows`).
         items.retain(|(key, _)| {
             !matches!(key, Key::Str(s) if s.as_str() == Some("_kassiber_provenance")
                 || s.as_str() == Some(REVERSED_BY)
+                || s.as_str() == Some(BARK_SYNC)
                 || s.as_str() == Some(kassiber_custody::evidence::COINOSV3_IMPORT_MARK)
                 || s.as_str() == Some(kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK))
         });
@@ -123,6 +124,13 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
 /// (`exchange_api::reversed`); every input's own is stripped.
 pub(super) const REVERSED_BY: &str = "_kassiber_reversed_by";
 
+/// The reserved raw marker the BTCPay Bark sync alone stamps on a Lightning
+/// send or receipt it writes (`stamp_provenance`), so custody's payment-hash
+/// provenance (`btcpay::synced::owns_payment_hash`) can tell it from a file
+/// import of the same shape; every input's own is stripped. Not
+/// `_kassiber_provenance`, whose `import_source` names the canonical event of
+/// a row without a txid (`kassiber_custody::evidence`).
+pub(crate) const BARK_SYNC: &str = "_kassiber_bark_sync";
 /// The `_kassiber_provenance.import_source` of a BTCPay on-chain
 /// wallet-history row the sync wrote.
 pub(crate) const BTCPAY_SYNC: &str = "btcpay";
@@ -138,7 +146,9 @@ pub(super) fn stamp_provenance(
 ) -> Result<(String, Json), AppError> {
     let label = kassiber_pytext::lower(kassiber_pytext::strip(label)).replace('_', "-");
     if label.starts_with("btcpay-bark:") {
-        let is_bark_onchain_send = raw
+        // The Bark on-chain principal rows custody can link by their txid:
+        // the sends and, since 2026-12-05, the on-chain receives.
+        let is_bark_onchain = raw
             .get("source")
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay_bark_wallet"))
@@ -149,11 +159,11 @@ pub(super) fn stamp_provenance(
             && raw.get("kind").and_then(Json::as_str).is_some_and(|s| {
                 matches!(
                     s.trim().to_ascii_lowercase().as_str(),
-                    "send-onchain" | "offboard" | "onchain-send"
+                    "send-onchain" | "offboard" | "onchain-send" | "onchain-receive"
                 )
             });
-        if !is_bark_onchain_send {
-            return Ok((raw_json, raw));
+        if !is_bark_onchain {
+            return stamp_bark_lightning(raw_json, raw);
         }
         let Ok(Py::Dict(mut items)) = kassiber_pytext::loads(&raw_json) else {
             return Ok((raw_json, raw));
@@ -192,6 +202,31 @@ pub(super) fn stamp_provenance(
         Key::from("_kassiber_provenance"),
         kassiber_envelope::dict([("import_source", Py::Str(label.as_str().into()))]),
     ));
+    let parsed = Py::Dict(items);
+    Ok((dump(&parsed)?, projection(&parsed)))
+}
+
+/// A Bark Lightning principal row of the Bark sync takes `BARK_SYNC`.
+fn stamp_bark_lightning(raw_json: String, raw: Json) -> Result<(String, Json), AppError> {
+    let text = |key: &str| {
+        raw.get(key)
+            .and_then(Json::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    if text("source") != crate::btcpay::bark::RAW_SOURCE
+        || text("part") != crate::btcpay::bark::PART_PRINCIPAL
+        || !matches!(
+            text("kind").as_str(),
+            "lightning-send" | "lightning-receive"
+        )
+    {
+        return Ok((raw_json, raw));
+    }
+    let Ok(Py::Dict(mut items)) = kassiber_pytext::loads(&raw_json) else {
+        return Ok((raw_json, raw));
+    };
+    items.push((Key::from(BARK_SYNC), Py::Bool(true)));
     let parsed = Py::Dict(items);
     Ok((dump(&parsed)?, projection(&parsed)))
 }

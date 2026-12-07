@@ -200,9 +200,42 @@ fn decrypt_capped(
     }
 }
 
+#[cfg(feature = "test-hooks")]
+std::thread_local! {
+    static TEST_WORK_FACTOR: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test-only override for the scrypt work factor used by [`seal_with_passphrase`]
+/// on the current thread. Compiled out of product builds (`test-hooks` only).
+#[cfg(feature = "test-hooks")]
+pub fn with_test_work_factor<R>(log_n: u8, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<u8>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_WORK_FACTOR.with(|slot| slot.set(self.0));
+        }
+    }
+    let previous = TEST_WORK_FACTOR.with(|slot| slot.replace(Some(log_n)));
+    let _guard = Reset(previous);
+    f()
+}
+
 /// Seal `plaintext` in the backups' age passphrase envelope, entirely in
 /// memory: no plaintext copy reaches a file.
 pub fn seal_with_passphrase(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(log_n) = TEST_WORK_FACTOR.with(std::cell::Cell::get) {
+        let mut recipient = age::scrypt::Recipient::new(passphrase.to_owned().into());
+        recipient.set_work_factor(log_n);
+        let encryptor =
+            age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+                .map_err(io_error)?;
+        let mut sealed = Vec::new();
+        let mut writer = encryptor.wrap_output(&mut sealed).map_err(io_error)?;
+        writer.write_all(plaintext).map_err(io_error)?;
+        writer.finish().map_err(io_error)?;
+        return Ok(sealed);
+    }
     let encryptor = age::Encryptor::with_user_passphrase(passphrase.to_owned().into());
     let mut sealed = Vec::new();
     let mut writer = encryptor.wrap_output(&mut sealed).map_err(io_error)?;

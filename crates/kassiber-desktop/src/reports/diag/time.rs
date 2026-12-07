@@ -1,4 +1,4 @@
-//! Local-time formatting as the web's `Intl` does it in en-US and de-AT: `formatHistoryDate`
+//! Local-time formatting as the web's `Intl` does it in English and German: `formatHistoryDate`
 //! (`dateStyle: medium, timeStyle: short`), `formatHistoryRelative` (`RelativeTimeFormat`,
 //! `numeric: auto`) and Egress's `toLocaleTimeString` with two-digit fields.
 //!
@@ -8,7 +8,7 @@
 use std::sync::OnceLock;
 
 use crate::format::{Day, parse_ts};
-use crate::i18n::{Lang, lang};
+use crate::i18n::{lang, t, tc};
 
 fn local_offset() -> f64 {
     static OFF: OnceLock<f64> = OnceLock::new();
@@ -66,29 +66,28 @@ pub fn history_date(ts: Option<&str>) -> String {
         return ts.to_owned();
     };
     let l = local(secs);
-    match lang() {
-        Lang::En => {
-            let (h, ap) = h12(l.h);
-            format!(
-                "{} {}, {}, {}:{:02}\u{202f}{ap}",
-                MONTHS[(l.day.m - 1) as usize],
-                l.day.d,
-                l.day.y,
-                h,
-                l.m
-            )
-        }
-        Lang::De => format!(
+    if lang().is_german() {
+        format!(
             "{:02}.{:02}.{}, {:02}:{:02}",
             l.day.d, l.day.m, l.day.y, l.h, l.m
-        ),
+        )
+    } else {
+        let (h, ap) = h12(l.h);
+        format!(
+            "{} {}, {}, {}:{:02}\u{202f}{ap}",
+            MONTHS[(l.day.m - 1) as usize],
+            l.day.d,
+            l.day.y,
+            h,
+            l.m
+        )
     }
 }
 
 /// `formatHistoryRelative`.
 pub fn history_relative(ts: Option<&str>, now: f64) -> String {
     let Some(ts) = ts.filter(|s| !s.is_empty()) else {
-        return "Unknown".into();
+        return t("common:relativeTime.unknown");
     };
     let Some(secs) = parse_ts(ts) else {
         return ts.to_owned();
@@ -104,59 +103,29 @@ pub fn history_relative(ts: Option<&str>, now: f64) -> String {
             return relative(unit, (delta / size).round() as i64);
         }
     }
-    "just now".into()
+    t("common:relativeTime.justNow")
 }
 
 fn relative(unit: &str, n: i64) -> String {
-    let a = n.abs();
-    match lang() {
-        Lang::En => {
-            match (unit, n) {
-                ("day", -1) => return "yesterday".into(),
-                ("day", 1) => return "tomorrow".into(),
-                ("day", 0) => return "today".into(),
-                ("hour", 0) => return "this hour".into(),
-                ("minute", 0) => return "this minute".into(),
-                _ => {}
-            }
-            let u = if a == 1 {
-                unit.to_owned()
-            } else {
-                format!("{unit}s")
-            };
-            if n < 0 {
-                format!("{a} {u} ago")
-            } else {
-                format!("in {a} {u}")
-            }
-        }
-        Lang::De => {
-            match (unit, n) {
-                ("day", -2) => return "vorgestern".into(),
-                ("day", -1) => return "gestern".into(),
-                ("day", 0) => return "heute".into(),
-                ("day", 1) => return "morgen".into(),
-                ("day", 2) => return "übermorgen".into(),
-                ("hour", 0) => return "in dieser Stunde".into(),
-                ("minute", 0) => return "in dieser Minute".into(),
-                _ => {}
-            }
-            let u = match (unit, a == 1, n < 0) {
-                ("day", true, _) => "Tag",
-                ("day", false, true) => "Tagen",
-                ("day", false, false) => "Tagen",
-                ("hour", true, _) => "Stunde",
-                ("hour", false, _) => "Stunden",
-                ("minute", true, _) => "Minute",
-                _ => "Minuten",
-            };
-            if n < 0 {
-                format!("vor {a} {u}")
-            } else {
-                format!("in {a} {u}")
-            }
-        }
+    match (unit, n) {
+        ("day", -2) => return t("common:relativeTime.twoDaysAgo"),
+        ("day", -1) => return t("common:relativeTime.yesterday"),
+        ("day", 0) => return t("common:relativeTime.today"),
+        ("day", 1) => return t("common:relativeTime.tomorrow"),
+        ("day", 2) => return t("common:relativeTime.inTwoDays"),
+        ("hour", 0) => return t("common:relativeTime.thisHour"),
+        ("minute", 0) => return t("common:relativeTime.thisMinute"),
+        _ => {}
     }
+    let key = match (unit, n < 0) {
+        ("day", true) => "common:relativeTime.daysAgo",
+        ("day", false) => "common:relativeTime.inDays",
+        ("hour", true) => "common:relativeTime.hoursAgo",
+        ("hour", false) => "common:relativeTime.inHours",
+        (_, true) => "common:relativeTime.minutesAgo",
+        (_, false) => "common:relativeTime.inMinutes",
+    };
+    tc(key, n.unsigned_abs() as usize, &[])
 }
 
 /// The local calendar day of a timestamp, as days since the epoch (the Activity page groups
@@ -171,15 +140,16 @@ pub fn local_day(ts: Option<&str>) -> Option<i64> {
 pub fn day_heading(day: i64, now: f64) -> String {
     let today = ((now + local_offset()) / 86_400.0).floor() as i64;
     if day == today {
-        return crate::i18n::t("sourceFunds:filters.date.today");
+        return t("sourceFunds:filters.date.today");
     }
     if day == today - 1 {
-        return crate::i18n::t("sourceFunds:filters.date.yesterday");
+        return t("sourceFunds:filters.date.yesterday");
     }
     let d = Day::from_epoch_days(day);
-    match lang() {
-        Lang::En => format!("{} {}, {}", MONTHS[(d.m - 1) as usize], d.d, d.y),
-        Lang::De => format!("{:02}.{:02}.{}", d.d, d.m, d.y),
+    if lang().is_german() {
+        format!("{:02}.{:02}.{}", d.d, d.m, d.y)
+    } else {
+        format!("{} {}, {}", MONTHS[(d.m - 1) as usize], d.d, d.y)
     }
 }
 
@@ -189,12 +159,11 @@ pub fn short_time(ts: Option<&str>) -> String {
         return "—".into();
     };
     let l = local(secs);
-    match lang() {
-        Lang::En => {
-            let (h, ap) = h12(l.h);
-            format!("{h}:{:02}\u{202f}{ap}", l.m)
-        }
-        Lang::De => format!("{:02}:{:02}", l.h, l.m),
+    if lang().is_german() {
+        format!("{:02}:{:02}", l.h, l.m)
+    } else {
+        let (h, ap) = h12(l.h);
+        format!("{h}:{:02}\u{202f}{ap}", l.m)
     }
 }
 
@@ -204,24 +173,22 @@ pub fn clock_time(ts: &str) -> String {
         return ts.to_owned();
     };
     let l = local(secs);
-    match lang() {
-        Lang::En => {
-            let (h, ap) = h12(l.h);
-            format!("{h:02}:{:02}:{:02}\u{202f}{ap}", l.m, l.s)
-        }
-        Lang::De => format!("{:02}:{:02}:{:02}", l.h, l.m, l.s),
+    if lang().is_german() {
+        format!("{:02}:{:02}:{:02}", l.h, l.m, l.s)
+    } else {
+        let (h, ap) = h12(l.h);
+        format!("{h:02}:{:02}:{:02}\u{202f}{ap}", l.m, l.s)
     }
 }
 
 /// `new Date(ms).toLocaleTimeString(locale)` (Logs' raw-view deadline).
 pub fn plain_time(secs: f64) -> String {
     let l = local(secs);
-    match lang() {
-        Lang::En => {
-            let (h, ap) = h12(l.h);
-            format!("{h}:{:02}:{:02}\u{202f}{ap}", l.m, l.s)
-        }
-        Lang::De => format!("{:02}:{:02}:{:02}", l.h, l.m, l.s),
+    if lang().is_german() {
+        format!("{:02}:{:02}:{:02}", l.h, l.m, l.s)
+    } else {
+        let (h, ap) = h12(l.h);
+        format!("{h}:{:02}:{:02}\u{202f}{ap}", l.m, l.s)
     }
 }
 

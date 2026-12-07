@@ -394,7 +394,7 @@ pub const REQUIRED_HINT_SECS: f64 = 5.0;
 #[derive(Clone, Debug)]
 pub struct RequiredHint {
     pub key: &'static str,
-    pub message: &'static str,
+    pub message: String,
     pub until: f64,
 }
 
@@ -977,10 +977,10 @@ fn required_bubble(tk: &Tk, h: &RequiredHint) -> El {
             ..Shadow::default()
         })
         .role("alert")
-        .label(h.message)
+        .label(h.message.clone())
         .on_press(|a: &mut App| stm(a).required_hint = None)
         .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), tk.warn.solid).a11y_hidden())
-        .child(text(h.message).font(tk.tsm(400.0)).color(tk.fg))
+        .child(text(h.message.clone()).font(tk.tsm(400.0)).color(tk.fg))
 }
 
 /// Every frame (any route): the BTCPay authorize URL, a pending export save, search focus,

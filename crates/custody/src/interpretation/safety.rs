@@ -81,7 +81,9 @@ fn compose_impl(
         } else {
             exchange::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
-        let (auto, bark_proofs) = if auto.is_empty() {
+        // A split Bark send forms no row-matched pair, so a book with Bark
+        // sync rows is searched even without same-txid candidates.
+        let (auto, bark_proofs) = if auto.is_empty() && !bark::applies(snapshot) {
             (auto, exchange::Proofs::new())
         } else {
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
@@ -101,13 +103,16 @@ fn compose_impl(
                 .filter(|&id| codec::truth(id))
                 .map(codec::pystr)
         };
-        // Rows another rule pairs, holds or covers; the exchange rules below
-        // take none of them. `outright` names the rows other rules own
-        // outright: Samourai, channel and loan rows.
-        let platforms = amount_time::applies(snapshot);
+        // Rows another rule pairs, holds or covers; the exchange and
+        // payment-hash rules below take none of them. `outright` names the
+        // rows other rules own outright: Samourai, channel and loan rows.
+        // Bark rows the sync wrote take part in the recorded counterparts
+        // below even in a book without platform rows (a file-imported own
+        // wallet on the other side).
+        let platforms = amount_time::applies(snapshot) || bark::applies(snapshot);
         let mut outright: Ids = Ids::new();
         let mut taken: Ids = Ids::new();
-        if platforms {
+        if platforms || has_hashes {
             outright.extend(ids(&samourai["touched_ids"]));
             outright.extend(channel_roles.keys().cloned());
             outright.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
@@ -116,9 +121,10 @@ fn compose_impl(
             taken.extend(outright.iter().cloned());
         }
         // A platform's Lightning payout or deposit and the owner's Lightning
-        // wallet naming one settled payment hash.
+        // wallet, or two of the owner's Lightning wallets, naming one settled
+        // payment hash.
         let mut lightning = exchange_lightning::Linked::default();
-        if platforms && has_hashes {
+        if has_hashes {
             lightning =
                 exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
             taken.extend(lightning.linked.iter().cloned());

@@ -334,7 +334,9 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
     ]))
 }
 
-#[cfg(test)]
+// Run once in the workspace test pass rather than duplicating the 19 MB
+// demo-book.sql.gz restore inside `cargo test -p kassiber --features test-harness`.
+#[cfg(all(test, not(feature = "test-harness")))]
 mod tests {
     use super::*;
 

@@ -5592,40 +5592,43 @@
   {
     "id": "exchange-lightning-principal",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "        && principal(platform) == principal(wallet)\n",
+    "find": "        && principal(out) == principal(incoming)\n",
     "replace": "\n",
     "expect_failing": [
-      "inexact_or_self_reported_hashes_stay_a_disposal"
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
-    "rule": "An exchange Lightning link needs exactly equal principals."
+    "rule": "A payment-hash link needs exactly equal principals."
   },
   {
     "id": "exchange-lightning-direction",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "        && platform[\"direction\"] != wallet[\"direction\"]\n",
+    "find": "        && incoming[\"direction\"] == \"inbound\"\n",
     "replace": "\n",
     "expect_failing": [
-      "inexact_or_self_reported_hashes_stay_a_disposal"
+      "two_payers_of_one_hash_each_name_only_the_receipt"
     ],
-    "rule": "An exchange Lightning link needs opposite directions."
+    "rule": "A payment-hash link needs the payer outbound and the recipient inbound."
   },
   {
     "id": "exchange-lightning-deposit-fee",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "        && (withdrawal || platform[\"fee_msat\"].as_i64() == Some(0))\n",
+    "find": "        && (platform_payer || incoming[\"fee_msat\"].as_i64() == Some(0))\n",
     "replace": "\n",
     "expect_failing": [
-      "inexact_or_self_reported_hashes_stay_a_disposal"
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
-    "rule": "A platform deposit row with a fee of its own never links by payment hash."
+    "rule": "A receipt with a fee of its own (a platform deposit, an own wallet paid by another) never links by payment hash."
   },
   {
     "id": "exchange-lightning-self-reported",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "                if (*a, *b) != (Origin::SelfReported, Origin::SelfReported)\n",
-    "replace": "                if true\n",
+    "find": "        && (out.1, incoming.1) != (Origin::SelfReported, Origin::SelfReported)\n",
+    "replace": "\n",
     "expect_failing": [
-      "inexact_or_self_reported_hashes_stay_a_disposal"
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
     "rule": "Two hashes generic imports report for themselves never link."
   },
@@ -5708,6 +5711,108 @@
       "a_hash_a_generic_file_fills_onto_an_adapter_row_stays_self_reported"
     ],
     "rule": "A generic file's adapter hash label is stored as its own report, so filling it onto an adapter's row never lends it authority."
+  },
+  {
+    "id": "own-lightning-wallet-pairs",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    (out.0, incoming.0) != (Role::Platform, Role::Platform)\n",
+    "replace": "    (out.0 == Role::Platform) != (incoming.0 == Role::Platform)\n",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers",
+      "own_lnd_paying_the_own_btcpay_ledger_invoice_is_a_transfer",
+      "own_nwc_paying_own_phoenix_is_a_transfer"
+    ],
+    "rule": "Two of the owner's Lightning wallets naming one payment hash link like a platform and a wallet."
+  },
+  {
+    "id": "own-lightning-books-without-platforms",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        if has_hashes {\n            lightning =",
+    "replace": "        if platforms && has_hashes {\n            lightning =",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers"
+    ],
+    "rule": "The payment-hash rule runs in a book without platform wallets."
+  },
+  {
+    "id": "own-lightning-taken-without-platforms",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        if platforms || has_hashes {\n",
+    "replace": "        if platforms {\n",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Rows another rule pairs are no payment-hash candidates in a book without platform wallets."
+  },
+  {
+    "id": "own-lightning-same-wallet",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && out[\"wallet_id\"] != incoming[\"wallet_id\"]\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "Both legs in one wallet never link by payment hash."
+  },
+  {
+    "id": "own-lightning-recheck-pair-id",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && pair[\"pair_id\"] == pair_id(&anchor(out), &anchor(incoming), b.0)\n",
+    "replace": "        && pair[\"pair_id\"] == pair_id(&anchor(incoming), &anchor(out), b.0)\n",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers"
+    ],
+    "rule": "The pair compiler rechecks the pair id naming the payer and the recipient."
+  },
+  {
+    "id": "btcpay-sync-hash-record",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "    let Some((kind, stored_hash)) = found else {\n        return Ok(false);\n    };\n",
+    "replace": "    let Some((kind, stored_hash)) = found else {\n        return Ok(true);\n    };\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger hash counts as the sync's only with the sync's stored provenance record."
+  },
+  {
+    "id": "btcpay-sync-hash-record-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                Some((record_type, hash)),\n",
+    "replace": "                None,\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger row's stored provenance record must name the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-bark-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !trimmed(raw.get(\"bark_payment_hash\")).eq_ignore_ascii_case(hash)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only when its Bark payload names the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-hash-row-bound",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                if synced {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "replace": "                if synced || config.get(\"sync_source\").is_some() {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay-synced wallet's configuration alone never makes a hash the sync's."
+  },
+  {
+    "id": "own-lightning-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::own_lightning_hash(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_an_own_shared_hash_until_rebuilt"
+    ],
+    "rule": "Opening a processed book whose own wallets share a payment hash invalidates it once."
   },
   {
     "id": "exchange-amount-time-replaced-alone",
@@ -5976,8 +6081,8 @@
   {
     "id": "exchange-recorded-platform-side",
     "file": "crates/custody/src/interpretation/counterpart.rs",
-    "find": "    (from == Side::Platform || to == Side::Platform)\n",
-    "replace": "    true\n",
+    "find": "        (Side::File, Side::File) => false,",
+    "replace": "        (Side::File, Side::File) => true,",
     "expect_failing": [
       "a_file_row_without_a_txid_or_exact_amount_never_counts"
     ],
@@ -6345,56 +6450,6 @@
     "rule": "An incomplete compile check keeps the refusal's own code."
   },
   {
-    "id": "coinos-bound-row-needs-bitcoin-type",
-    "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "        \"coinos\" => lower(&raw.field(\"type\")) != \"bitcoin\",\n",
-    "replace": "        \"coinos\" => false,\n",
-    "expect_failing": [
-      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
-    ],
-    "rule": "A wallet bound to Coinos links by amount and time only when its row's type is bitcoin."
-  },
-  {
-    "id": "coinosv3-lightning-importer",
-    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "    \"coinosv3_csv\",\n",
-    "replace": "    \"coinosv3_csv_disabled\",\n",
-    "expect_failing": [
-      "strike_lightning_withdrawal_to_coinosv3_books_a_transfer"
-    ],
-    "rule": "A coinos v3 import's payment hash counts as an adapter's, as Phoenix's does."
-  },
-  {
-    "id": "coinosv3-board-blocks-observed-leg",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "                || coinosv3_row(row)\n",
-    "replace": "",
-    "expect_failing": [
-      "a_board_meets_the_savings_send_by_txid_and_is_held_for_review"
-    ],
-    "rule": "A coinos v3 board, offboard or exit holds the observed leg too, so neither books alone."
-  },
-  {
-    "id": "coinosv3-board-needs-import-mark",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "        && *raw.field(crate::evidence::COINOSV3_IMPORT_MARK) == \"coinosv3_csv\"\n",
-    "replace": "",
-    "expect_failing": [
-      "a_generic_row_in_a_coinosv3_wallet_never_holds_the_savings_send"
-    ],
-    "rule": "Only a row the coinos v3 import stored holds the observed leg; the wallet kind alone is no evidence."
-  },
-  {
-    "id": "coinosv3-board-needs-onchain-type",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "            Some(\"board\" | \"offboard\" | \"exit\")\n",
-    "replace": "            Some(_)\n",
-    "expect_failing": [
-      "a_marked_row_of_another_type_never_holds_the_savings_send"
-    ],
-    "rule": "Only a coinos v3 board, offboard or exit holds the observed leg."
-  },
-  {
     "id": "btcpay-wallet-source-fact",
     "file": "crates/journals/src/loader.rs",
     "find": "                let wallet_source = mapping && btcpay_wallet_source(&value);\n",
@@ -6493,6 +6548,96 @@
       "the_loader_proves_only_rows_the_btcpay_sync_stamped"
     ],
     "rule": "BTCPay on-chain sync provenance reaches custody."
+  },
+  {
+    "id": "own-lightning-book-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "recorded::network_domain(row).or_else(|| imports.book.clone());",
+    "replace": "recorded::network_domain(row);",
+    "expect_failing": [
+      "own_payments_need_one_known_network"
+    ],
+    "rule": "A wallet that names no network takes the network the book is bound to."
+  },
+  {
+    "id": "own-lightning-recorded-competitor-held",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "            if !reserved\n",
+    "replace": "            if true || !reserved\n",
+    "expect_failing": [
+      "a_receipt_competing_with_a_recorded_node_pair_is_held"
+    ],
+    "rule": "A row as exact against a pair another rule made is held as a second candidate, never booked apart."
+  },
+  {
+    "id": "own-lightning-rivals-only-recorded",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "taken.contains(&anchor(&rows[**i])) && recorded::lightning_row(&rows[**i])",
+    "replace": "taken.contains(&anchor(&rows[**i]))",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Only the recorded node rule's stamped records can make a leftover row a rival; loan, channel and Samourai legs never do."
+  },
+  {
+    "id": "btcpay-sync-bark-stamp",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !bark::sync_stamped(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only with the stamp only the Bark sync writes, not by shape and identity."
+  },
+  {
+    "id": "coinos-bound-row-needs-bitcoin-type",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        \"coinos\" => lower(&raw.field(\"type\")) != \"bitcoin\",\n",
+    "replace": "        \"coinos\" => false,\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A wallet bound to Coinos links by amount and time only when its row's type is bitcoin."
+  },
+  {
+    "id": "coinosv3-lightning-importer",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    \"coinosv3_csv\",\n",
+    "replace": "    \"coinosv3_csv_disabled\",\n",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_coinosv3_books_a_transfer"
+    ],
+    "rule": "A coinos v3 import's payment hash counts as an adapter's, as Phoenix's does."
+  },
+  {
+    "id": "coinosv3-board-blocks-observed-leg",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "                || coinosv3_row(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_board_meets_the_savings_send_by_txid_and_is_held_for_review"
+    ],
+    "rule": "A coinos v3 board, offboard or exit holds the observed leg too, so neither books alone."
+  },
+  {
+    "id": "coinosv3-board-needs-import-mark",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "        && *raw.field(crate::evidence::COINOSV3_IMPORT_MARK) == \"coinosv3_csv\"\n",
+    "replace": "",
+    "expect_failing": [
+      "a_generic_row_in_a_coinosv3_wallet_never_holds_the_savings_send"
+    ],
+    "rule": "Only a row the coinos v3 import stored holds the observed leg; the wallet kind alone is no evidence."
+  },
+  {
+    "id": "coinosv3-board-needs-onchain-type",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            Some(\"board\" | \"offboard\" | \"exit\")\n",
+    "replace": "            Some(_)\n",
+    "expect_failing": [
+      "a_marked_row_of_another_type_never_holds_the_savings_send"
+    ],
+    "rule": "Only a coinos v3 board, offboard or exit holds the observed leg."
   },
   {
     "id": "coinos-api-importer-authority",
