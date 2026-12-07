@@ -51,6 +51,8 @@ pub struct Job {
     pub pitch: f32,
     /// Aspect-adjusted frame half extents (scene units), as the picking camera uses.
     pub half: (f64, f64),
+    /// The frame's vertical centre (scene units, view space), drawn at the slot's middle.
+    pub cy: f64,
     pub highlight: Option<String>,
     pub dark: bool,
     /// The surface colour behind the glass (opaque, as the web's scene background).
@@ -260,7 +262,7 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
             col([1.0, 0.0, 0.0]),
             col([0.0, 1.0, 0.0]),
             col([0.0, 0.0, 1.0]),
-            [0.0, 0.0, 0.0, 1.0],
+            [0.0, -job.cy as f32, 0.0, 1.0],
         ],
         half: [
             job.half.0 as f32,
@@ -661,7 +663,16 @@ fn texture(
 }
 
 /// What a target holds: (pose, highlight, theme, background, size, meshes).
-type Drawn = (u32, u32, u32, bool, [u32; 4], (u32, u32), usize, (u32, u32));
+type Drawn = (
+    u32,
+    u32,
+    u32,
+    bool,
+    [u32; 4],
+    (u32, u32),
+    usize,
+    (u32, u32, i64),
+);
 
 struct ViewGpu {
     meshes: usize,
@@ -831,7 +842,11 @@ impl ViewGpu {
             .map(|x| job.meshes.part_id(x))
             .unwrap_or(0);
         let bg = [job.bg.r, job.bg.g, job.bg.b, job.bg.a].map(|v| (v * 1000.0) as u32);
-        let half = ((job.half.0 * 1e4) as u32, (job.half.1 * 1e4) as u32);
+        let half = (
+            (job.half.0 * 1e4) as u32,
+            (job.half.1 * 1e4) as u32,
+            (job.cy * 1e4) as i64,
+        );
         let key = (
             job.yaw.to_bits(),
             job.pitch.to_bits(),

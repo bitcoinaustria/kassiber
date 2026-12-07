@@ -84,6 +84,6 @@ pub fn dev_page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                     record["account"].as_str().map(str::to_owned),
                 ))
         } else {
-            super::section(app, cx, tk, &record, layer)
+            super::section(app, cx, tk, &record, layer).unwrap_or_else(rune::col)
         })
 }

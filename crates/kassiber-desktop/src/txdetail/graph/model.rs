@@ -503,6 +503,11 @@ pub fn route_kind(r: &SwapRoute) -> RouteKind {
 }
 
 /// Custody of a wallet kind (ExchangeTransferModel.ts over the connection catalog).
+/// Whether a wallet kind is an exchange or custodial platform account.
+pub fn is_exchange(kind: Option<&str>) -> bool {
+    custody(kind) == Some("exchange")
+}
+
 fn custody(kind: Option<&str>) -> Option<&'static str> {
     let k = kind?.trim().to_lowercase();
     const EXCHANGES: &[&str] = &[

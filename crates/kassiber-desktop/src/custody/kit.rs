@@ -298,10 +298,11 @@ pub fn wallet_name_fit(name: &str, style: TextStyle, color: Color, hidden: bool,
             .max_w(avail)
             .help_when_truncated(name.to_owned())
             .child(
+                // Cut in the middle, so a name without a usable break keeps its end.
                 text(head)
                     .font(style)
                     .color(color)
-                    .truncate()
+                    .truncate_middle()
                     .max_w(avail)
                     .min_w(0.0)
                     .shrink(),

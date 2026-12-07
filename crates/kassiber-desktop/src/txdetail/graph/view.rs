@@ -36,13 +36,27 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
     let app = c.app;
     let key = format!("graph-3d-{}", v as usize);
     let w = canvas_width(cx, &key, if v == View::Expanded { 1120.0 } else { 900.0 });
+    let scene = glass::layout_cached(p, c.hide);
+    let frame = scene.frame();
+    // Inline, the camera frames the content's own height (not the web's minimum), so the canvas
+    // fitted to it and the camera's scale agree and a flat scene is drawn at full width.
+    let frame = match v {
+        View::Compact => glass::Frame {
+            hh: frame.span.max(0.25),
+            ..frame
+        },
+        View::Expanded => frame,
+    };
     let h = match v {
+        // Inline: as tall as the content at full width, between a floor (a hover card fits) and
+        // the old fixed height, so a flat piece does not sit in an empty band.
         View::Compact => {
-            if app.shell.window_w >= 1280.0 {
+            let cap = if app.shell.window_w >= 1280.0 {
                 440.0
             } else {
                 380.0
-            }
+            };
+            frame.fit_height(w, tk.r(1.5)).clamp(tk.r(14.0), cap)
         }
         // Graph focus: the body's height less the legend and a peek of the inputs/outputs below.
         View::Expanded => match cx
@@ -61,9 +75,8 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
             None => (0.64 * app.shell.window_h.max(600.0)).min(560.0),
         },
     };
-    let scene = glass::layout_cached(p, c.hide);
     let vs = app.graph.view(v);
-    let cam = Cam::new(scene.frame(), REST.0, REST.1, w, h);
+    let cam = Cam::new(frame, REST.0, REST.1, w, h);
     // A row lit in the list whose leg is folded lights its side's "+N more" strand.
     let lit = vs
         .hover
@@ -97,6 +110,7 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
                 yaw: REST.0,
                 pitch: REST.1,
                 half,
+                cy: cam.cy,
                 highlight: lit.clone(),
                 dark: tk.dark,
                 bg: surface,
