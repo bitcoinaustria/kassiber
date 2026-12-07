@@ -28,14 +28,19 @@ pub enum TouchError {
     /// Any other OSStatus from the protected Keychain (`errSecUserCanceled` is a cancel).
     Protected(i32),
     /// The Touch ID sheet was closed (Cancel, "Enter Password", or the system took it away).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // LocalAuthentication only
     Cancelled,
     /// The sheet ended without a match.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // LocalAuthentication only
     Failed,
     /// The sheet's callback never came.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // LocalAuthentication only
     NoResult,
     /// LocalAuthentication is missing on this Mac.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // LocalAuthentication only
     Unavailable,
     /// Touch ID cannot be evaluated, and macOS gave no reason.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // LocalAuthentication only
     NotEnrolled,
     /// LocalAuthentication's own reason, already in the user's language.
     System(String),
