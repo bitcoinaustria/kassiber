@@ -194,6 +194,7 @@
         "keyBody": "The fingerprint in that answer must be {{fingerprint}}. Compare it with the Kassiber website or repository too, not only with this app.",
         "hashTitle": "Check the file",
         "hashBody": "If your browser renamed the download, rename it back to {{file}} first.",
+        "hashBodyWindows": "Compare the hash of your download with the line for {{file}} in the manifest.",
         "hashExpectWindows": "The same 64 characters in both lines",
         "expect": "A good answer looks like this:",
         "copy": "Copy commands",

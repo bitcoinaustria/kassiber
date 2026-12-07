@@ -194,6 +194,7 @@
         "keyBody": "Der Fingerabdruck in dieser Antwort muss {{fingerprint}} sein. Vergleiche ihn auch mit der Kassiber-Website oder dem Repository, nicht nur mit dieser App.",
         "hashTitle": "Datei prüfen",
         "hashBody": "Hat dein Browser den Download umbenannt, benenne ihn zuerst zurück in {{file}}.",
+        "hashBodyWindows": "Vergleiche den Hash deines Downloads mit der Zeile für {{file}} im Manifest.",
         "hashExpectWindows": "Dieselben 64 Zeichen in beiden Zeilen",
         "expect": "Eine gute Antwort sieht so aus:",
         "copy": "Befehle kopieren",
