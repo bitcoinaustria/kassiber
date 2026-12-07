@@ -1689,7 +1689,7 @@ kassiber wallets attach-btcpay \
 
 The next `wallets sync` keeps the descriptor/file source as the authoritative balance, then walks the stored BTCPay route and applies comments/labels to matching transactions. Repeated `attach-btcpay` invocations dedupe identical routes and append new (store, payment method) pairs.
 
-A Lightning method (`--payment-method-id BTC-LN` or `BTC-LNURL`) takes an LND, Core Lightning, NWC or Phoenix wallet instead: the store's Lightning settles there. Kassiber records the link in the wallet's `btcpay_lightning` config, keeps the store's invoices as records linked to the wallet's payments by payment hash, and lists the wallet under the store. It refuses while a payment ledger books the same store's Lightning, which would count those payments twice.
+A Lightning method (`--payment-method-id BTC-LN` or `BTC-LNURL`) takes an LND, Core Lightning, NWC or Phoenix wallet instead: the store's Lightning settles there. Kassiber records the link in the wallet's `btcpay_lightning` config, keeps the store's invoices as records (a later provenance sync suggests links to the wallet's payments where exactly one transaction matches, for review), and lists the wallet under the store. It refuses while a payment ledger books the same store's Lightning, which would count those payments twice.
 
 Current BTCPay modeling:
 

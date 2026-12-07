@@ -390,6 +390,38 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 );
             }
             if !c.is_node() && !c.is_backend() {
+                let l = t("connections:storeLink.menu.rename");
+                let target = id.clone();
+                p.item(
+                    menu_row(tk, "wallets-ctx-rename", &I::PENCIL, &l, false).on_press(
+                        move |a: &mut App| {
+                            close_menu(a);
+                            super::detail::open_rename(a, &target);
+                        },
+                    ),
+                    "wallets-ctx-rename",
+                    l,
+                    true,
+                    false,
+                );
+                let l = t(if c.deprecated {
+                    "connections:storeLink.menu.restore"
+                } else {
+                    "connections:storeLink.menu.archive"
+                });
+                let target = id.clone();
+                p.item(
+                    menu_row(tk, "wallets-ctx-archive", &I::FILE_ARCHIVE, &l, false).on_press(
+                        move |a: &mut App| {
+                            close_menu(a);
+                            super::detail::open_archive(a, &target);
+                        },
+                    ),
+                    "wallets-ctx-archive",
+                    l,
+                    true,
+                    false,
+                );
                 p.add(
                     el().h(1.0)
                         .mx(-tk.r(0.25))

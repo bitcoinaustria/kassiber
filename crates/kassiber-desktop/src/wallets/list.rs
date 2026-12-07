@@ -2317,6 +2317,13 @@ pub const SCENES: &[crate::app::Scene] = &[
             at: (520.0, 600.0),
         });
     }),
+    ("wallets-list-store-row-menu-wallet", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked);
+        a.wallets.list.row_menu = Some(super::store_link::Menu {
+            target: super::store_link::Target::Wallet("ms".into()),
+            at: (520.0, 335.0),
+        });
+    }),
     ("wallets-list-store-header-menu", |a| {
         scene_store_lightning(a, StoreLn::Unlinked);
         a.wallets.list.row_menu = Some(super::store_link::Menu {

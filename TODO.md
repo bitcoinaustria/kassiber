@@ -2869,7 +2869,15 @@ Remaining:
   remains (the groups read would need to expose route presence apart from
   `records_only`); the row menu's Remove opens before the page's `status`
   read, so an encrypted book first shows the plaintext challenge until it
-  answers (the daemon still refuses the wrong one).
+  answers (the daemon still refuses the wrong one). Later review of #1000
+  (Codex P2, CodeRabbit minor): the ledger sync guard checks only the
+  ledger's own backend, not every saved key of the same server, and runs
+  before the import's write lock (a link committed in between is not seen);
+  Stop records for one method leaves `btcpay provenance sync --all`
+  fetching every invoice of a store that keeps another invoice route;
+  Remove store stays enabled when the store's only Lightning method belongs
+  to an imported wallet; `wallets update --config` can write
+  `btcpay_lightning` without the attach checks or its invoice route.
 - [ ] BTCPay Lightning served by the Bark plugin with Ark checkout off: the
   store lists only `BTC-LN`, so discovery cannot tell Bark is behind it and
   setup offers a payment ledger (the 2026-11-27 double count). Probe the

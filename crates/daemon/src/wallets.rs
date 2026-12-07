@@ -602,8 +602,17 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
-            return Ok((Some(required), false));
+        // A new name alone opens no connection and changes no accounting, so it needs no
+        // passphrase or typed acknowledgement. Anything beside it does, archiving included
+        // (`deprecated` decides custody's owner), and deleting always does.
+        let name_only = kind == "ui.wallets.update"
+            && label.is_some()
+            && config.as_object().is_some_and(|o| o.is_empty())
+            && clear.is_empty();
+        if !name_only {
+            if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
+                return Ok((Some(required), false));
+            }
         }
         // Archiving or restoring (`deprecated` alone) a wallet that is already in that state
         // writes nothing, so a repeated or retried request leaves the journals' inputs alone.

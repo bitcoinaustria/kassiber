@@ -168,7 +168,9 @@
       "remove": "Remove wallet…",
       "methods": "Payment methods…",
       "removeStore": "Remove store…",
-      "rename": "Rename…"
+      "rename": "Rename…",
+      "archive": "Archive…",
+      "restore": "Restore"
     }
   },
   "detail": {
@@ -390,7 +392,8 @@
     "edit": {
       "title": "Edit connection",
       "descriptionEncrypted": "Confirm this change with the local database passphrase.",
-      "descriptionPlaintext": "These books are not encrypted, so type the confirmation word to continue.",
+      "descriptionPlaintext": "These books are not encrypted, so type CHANGE LOCAL DATA below to confirm this change.",
+      "descriptionName": "A new name is saved as it is. Other changes ask you to confirm them.",
       "label": "Label",
       "syncBackend": "Sync backend",
       "keepCurrentBackend": "Keep current backend",
@@ -428,7 +431,7 @@
       "clearProvenance": "Clear BTCPay provenance routes",
       "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add wallet.",
       "passphrase": "Passphrase",
-      "plaintextChallenge": "Plaintext change challenge",
+      "plaintextChallenge": "Type CHANGE LOCAL DATA to confirm",
       "saving": "Saving…",
       "errorEnterLabel": "Enter a connection label.",
       "errorChangeNothing": "Change the label or update at least one field.",
