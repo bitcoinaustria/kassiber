@@ -66,13 +66,17 @@ Daemon kinds (Rust only, never AI tools; desktop allowlist only):
   payment list is read once (`GET /payments`, the sync's read and mapping);
   each under a consent minted for this press. It answers `account` (`rows`,
   `skipped.unconfirmed_payments`) or null, `file` (`rows`, `held`,
-  `savings_rows`, `skipped`) or null, `wallets` (role, kind and a free label
+  `savings_rows`, `skipped`, and the `preview_token` binding the plan to the
+  export's bytes) or null, `wallets` (role, kind and a free label
   each; Savings `optional`), `counterparts` and `prompts` (`savings_key`,
   `held_rows`, `counterparts`, each with an English `message`). Nothing is
   written.
-- `ui.connections.coinos.create` (`token?`, `url?`, `file?`, `savings_key?`,
-  `labels?` by role, `sync?`): checks every input and label first (`conflict`
-  for a taken label), then creates the wallets (the account through
+- `ui.connections.coinos.create` (`token?`, `url?`, `file?`, `preview_token`
+  with `file`, `savings_key?`, `labels?` by role, `sync?`): checks every input
+  and label first (`conflict` for a taken label; `import_preview_stale` for an
+  export that changed since `discover` planned it, as a
+  [file wallet's asset preview](imports.md#choosing-the-assets-before-the-first-import)
+  refuses one), then creates the wallets (the account through
   `ui.connections.exchange.create`, the others through the wallet lifecycle).
   A failure removes the wallets and backend it created. `sync: true` runs the
   account's first sync (`ui.connections.exchange.sync`, its one request

@@ -9,7 +9,7 @@
 use super::*;
 use kassiber_envelope::get;
 use kassiber_wallets::coinos_setup::{self as setup, ChainRef};
-use kassiber_wallets::file_import::{self, exchange_api::desktop, CoinosV3Plan};
+use kassiber_wallets::file_import::{self, exchange_api::desktop, CoinosV3Plan, Format};
 
 pub(super) const COMMANDS: &[&str] = &[
     "ui.connections.coinos.key_guide",
@@ -31,7 +31,15 @@ fn allowed(operation: &str) -> &'static [&'static str] {
         "ui.connections.coinos.key_guide" => &["url"],
         "ui.connections.coinos.test" => &["token", "url"],
         "ui.connections.coinos.discover" => &["token", "url", "file"],
-        _ => &["token", "url", "file", "savings_key", "labels", "sync"],
+        _ => &[
+            "token",
+            "url",
+            "file",
+            "preview_token",
+            "savings_key",
+            "labels",
+            "sync",
+        ],
     }
 }
 
@@ -241,7 +249,16 @@ impl RealBook {
                 dict(wallet)
             })
             .collect();
-        let file = plan.as_ref().map_or(Value::Null, file_summary);
+        let file = match (&plan, &input.file) {
+            (Some(plan), Some(path)) => {
+                let mut summary = file_summary(plan);
+                // The create carries it back and refuses an export that changed since.
+                let token = file_import::file_preview_token(&profile, Format::CoinosV3, path)?;
+                kassiber_envelope::set(&mut summary, "preview_token", s(token));
+                summary
+            }
+            _ => Value::Null,
+        };
         Ok(dict([
             ("account", account),
             ("file", file),
@@ -256,8 +273,16 @@ impl RealBook {
             return Err(need_source());
         }
         let (workspace, profile) = self.coinos_scope()?;
-        // Everything is checked before the first write.
+        // Everything is checked before the first write, and the export must
+        // still be the one Check planned (docs/reference/coinos.md#desktop-setup).
         if let Some(file) = &input.file {
+            let token = text(args, "preview_token")?.ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "preview_token is required with file: check the export first",
+                )
+            })?;
+            file_import::check_file_preview(&profile, Format::CoinosV3, file, &token)?;
             file_import::coinosv3_plan(self.conn()?, &profile, file)?;
         }
         let savings = text(args, "savings_key")?

@@ -56,6 +56,18 @@ fn export(desk: &Desk) -> String {
     file.to_string_lossy().into_owned()
 }
 
+/// The preview token Check hands out for `file`; `create` must carry it.
+fn checked(desk: &Desk, file: &str) -> String {
+    let plan = desk.ask(
+        "ui.connections.coinos.discover",
+        &format!(r#"{{"file": "{file}"}}"#),
+    );
+    path(data(&plan), &["file", "preview_token"])
+        .and_then(text)
+        .unwrap()
+        .to_owned()
+}
+
 fn wallets(desk: &Desk) -> Vec<(String, String, String)> {
     let conn = desk.connection();
     let mut statement = conn
@@ -196,22 +208,37 @@ fn create_makes_the_spending_and_savings_wallets() {
     desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
     let file = export(&desk);
     let before = wallets(&desk);
+    // The export must still be the one Check planned (Codex review P1).
+    let unchecked = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}"}}"#),
+    );
+    assert_eq!(error_code(&unchecked), "validation");
+    let checked = checked(&desk, &file);
+    std::fs::write(&file, format!("{SAMPLE}\r\n")).unwrap();
+    let changed = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "preview_token": "{checked}"}}"#),
+    );
+    assert_eq!(error_code(&changed), "import_preview_stale");
+    assert_eq!(wallets(&desk), before);
+    std::fs::write(&file, SAMPLE).unwrap();
     let bad_key = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"file": "{file}", "savings_key": "ypub-not-a-zpub"}}"#),
+        &format!(r#"{{"file": "{file}", "preview_token": "{checked}", "savings_key": "ypub-not-a-zpub"}}"#),
     );
     assert_eq!(error_code(&bad_key), "validation");
     let taken = desk.ask(
         "ui.connections.coinos.create",
         &format!(
-            r#"{{"file": "{file}", "savings_key": "{ZPUB}", "labels": {{"savings": "Cold"}}}}"#
+            r#"{{"file": "{file}", "preview_token": "{checked}", "savings_key": "{ZPUB}", "labels": {{"savings": "Cold"}}}}"#
         ),
     );
     assert_eq!(error_code(&taken), "conflict");
     assert_eq!(wallets(&desk), before);
     let created = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}", "sync": true}}"#),
+        &format!(r#"{{"file": "{file}", "preview_token": "{checked}", "savings_key": "{ZPUB}", "sync": true}}"#),
     );
     let created = data(&created);
     let made: Vec<(String, String)> = list(created, "wallets")
@@ -287,10 +314,11 @@ fn a_savings_key_of_another_network_writes_nothing() {
     )
     .unwrap();
     let file = file.to_string_lossy().into_owned();
+    let checked = checked(&desk, &file);
     let before = wallets(&desk);
     let refused = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}"}}"#),
+        &format!(r#"{{"file": "{file}", "preview_token": "{checked}", "savings_key": "{ZPUB}"}}"#),
     );
     assert_eq!(error_code(&refused), "validation");
     assert!(format!("{refused:?}").contains("regtest"), "{refused:?}");
@@ -298,7 +326,7 @@ fn a_savings_key_of_another_network_writes_nothing() {
     assert_eq!(backends(&desk), 0);
     let created = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"file": "{file}", "savings_key": "{VPUB}"}}"#),
+        &format!(r#"{{"file": "{file}", "preview_token": "{checked}", "savings_key": "{VPUB}"}}"#),
     );
     assert_eq!(list(data(&created), "wallets").len(), 2);
     let after = wallets(&desk);
@@ -317,6 +345,7 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     let mut desk = Desk::new("desktop_coinos_unrecorded");
     treasury(&desk);
     let file = export(&desk);
+    let checked = checked(&desk, &file);
     let token = jwt(r#"{"id":"0wner-ro"}"#);
     let before = wallets(&desk);
     for after in ["coinosv3", "savings"] {
@@ -324,7 +353,7 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
             .insert("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER".into(), after.into());
         let failed = desk.ask(
             "ui.connections.coinos.create",
-            &format!(r#"{{"token": "{token}", "file": "{file}", "savings_key": "{ZPUB}"}}"#),
+            &format!(r#"{{"token": "{token}", "file": "{file}", "preview_token": "{checked}", "savings_key": "{ZPUB}"}}"#),
         );
         assert_eq!(error_code(&failed), "internal_error", "{after}");
         assert!(
@@ -337,7 +366,7 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     desk.env.remove("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER");
     let created = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"token": "{token}", "file": "{file}", "savings_key": "{ZPUB}"}}"#),
+        &format!(r#"{{"token": "{token}", "file": "{file}", "preview_token": "{checked}", "savings_key": "{ZPUB}"}}"#),
     );
     assert_eq!(list(data(&created), "wallets").len(), 3);
     assert_eq!(backends(&desk), 1);

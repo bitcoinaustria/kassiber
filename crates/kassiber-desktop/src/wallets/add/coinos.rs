@@ -36,10 +36,9 @@ pub struct State {
     /// The last plan and the inputs (token, file) it was made for.
     pub plan: Option<(Value, (String, String))>,
     pub error: Option<ErrorInfo>,
-    /// Each check in flight: the form it was sent from and its inputs. Kept across a reset, so
-    /// a closed form's answer is recognized.
-    pub checks: std::collections::VecDeque<(u64, (String, String))>,
-    pub form: u64,
+    /// The check in flight and the inputs it was sent for. A reset drops the ticket, so a
+    /// closed form's answer reaches nobody and a reopened form can check at once.
+    pub check: Option<(crate::app::Ticket, (String, String))>,
     pub show_errors: bool,
     pub link_error: Option<String>,
 }
@@ -68,14 +67,7 @@ fn plan(s: &State) -> Option<&Value> {
 }
 
 pub fn reset(app: &mut App) {
-    let s = stm(app);
-    let checks = std::mem::take(&mut s.checks);
-    let form = s.form + 1;
-    *s = State {
-        checks,
-        form,
-        ..State::default()
-    };
+    *stm(app) = State::default();
     // Local: the guide names the server's docs page; nothing leaves the machine.
     app.send(
         "ui.connections.coinos.key_guide",
@@ -97,21 +89,17 @@ fn args(inputs: &(String, String)) -> Map<String, Value> {
 
 fn run_check(a: &mut App) {
     let at = inputs(st(a));
-    if (at.0.is_empty() && at.1.is_empty()) || !st(a).checks.is_empty() {
+    if (at.0.is_empty() && at.1.is_empty()) || st(a).check.is_some() {
         return;
     }
-    if a.send(
+    let ticket = a.send_ticket(
         "ui.connections.coinos.discover",
         Value::Object(args(&at)),
         "wallets.coinos.discover",
-    )
-    .is_some()
-    {
-        let s = stm(a);
-        s.error = None;
-        let form = s.form;
-        s.checks.push_back((form, at));
-    }
+    );
+    let s = stm(a);
+    s.error = None;
+    s.check = Some((ticket, at));
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -120,13 +108,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             stm(app).docs_url = r.data["docs_url"].as_str().map(str::to_owned);
         }
         "wallets.coinos.discover" => {
-            let s = stm(app);
-            let Some((form, at)) = s.checks.pop_front() else {
-                return;
-            };
-            if form != s.form {
+            if !st(app)
+                .check
+                .as_ref()
+                .is_some_and(|(ticket, _)| ticket.answers(app))
+            {
                 return;
             }
+            let s = stm(app);
+            let Some((_, at)) = s.check.take() else {
+                return;
+            };
             match &r.error {
                 None => s.plan = Some((r.data.clone(), at)),
                 Some(m) => {
@@ -150,6 +142,10 @@ pub fn submit(app: &mut App, sync: bool) -> Result<Value, String> {
         return Err(t("connections:coinos.issue.checkFirst"));
     };
     let mut args = args(&at);
+    // The create refuses an export that changed since Check planned it.
+    if let Some(token) = plan["file"]["preview_token"].as_str() {
+        args.insert("preview_token".into(), json!(token));
+    }
     let key = s.savings_key.text.trim();
     let mut labels = Map::new();
     for w in plan["wallets"].as_array().into_iter().flatten() {
@@ -390,7 +386,7 @@ fn plan_view(app: &App, tk: &Tk, plan: &Value) -> El {
 pub fn panel(app: &App, _cx: &mut Cx<App>, tk: &Tk, browse: El, footer: El) -> El {
     let s = st(app);
     let at = inputs(s);
-    let pending = !s.checks.is_empty();
+    let pending = s.check.is_some();
     let empty = at.0.is_empty() && at.1.is_empty();
     let mut check = button_busy(
         tk,
@@ -535,7 +531,7 @@ mod tests {
         assert!(submit(&mut app, false).is_err());
         stm(&mut app).file = TextEdit::new("/tmp/coinos-history.csv");
         assert!(submit(&mut app, false).is_err());
-        let plan = json!({"wallets": [
+        let plan = json!({"file": {"rows": 1, "preview_token": "tok"}, "wallets": [
             {"role": "coinosv3", "kind": "coinosv3", "label": "coinos v3 Spending"},
             {"role": "savings", "kind": "descriptor", "label": "coinos Savings", "optional": true},
         ]});
@@ -543,7 +539,7 @@ mod tests {
         let args = submit(&mut app, true).unwrap();
         assert_eq!(
             args,
-            json!({"file": "/tmp/coinos-history.csv", "labels": {"coinosv3": "coinos v3 Spending"}, "sync": true})
+            json!({"file": "/tmp/coinos-history.csv", "preview_token": "tok", "labels": {"coinosv3": "coinos v3 Spending"}, "sync": true})
         );
         stm(&mut app).savings_key = TextEdit::new(" zpub6r ");
         let args = submit(&mut app, false).unwrap();
@@ -562,5 +558,29 @@ mod tests {
         reset(&mut app);
         let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(kinds, ["ui.connections.coinos.key_guide"]);
+    }
+
+    /// Reopening the setup while a check is in flight releases Check at once: the old ticket
+    /// is dropped with the form, so its late answer reaches nobody (Codex review P1).
+    #[test]
+    fn reopening_drops_the_pending_check() {
+        let mut app = crate::app::tests::quiet_app();
+        reset(&mut app);
+        stm(&mut app).file = TextEdit::new("/tmp/coinos-history.csv");
+        run_check(&mut app);
+        assert!(st(&app).check.is_some());
+        run_check(&mut app);
+        let discovers = |app: &App| {
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "ui.connections.coinos.discover")
+                .count()
+        };
+        assert_eq!(discovers(&app), 1);
+        reset(&mut app);
+        assert!(st(&app).check.is_none());
+        stm(&mut app).file = TextEdit::new("/tmp/other.csv");
+        run_check(&mut app);
+        assert_eq!(discovers(&app), 2);
     }
 }
