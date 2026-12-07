@@ -11,6 +11,10 @@ pub const KINDS: &[&str] = &[
     "ui.btcpay.provenance.sync",
     "ui.connections.btcpay.discover",
     "ui.connections.btcpay.create",
+    // Rust only: links an existing wallet to a BTCPay store (`wallets
+    // attach-btcpay`); not an AI tool.
+    "ui.connections.btcpay.attach",
+    "ui.connections.btcpay.detach",
     "ui.connections.bullbitcoin_wallet.create",
     // Rust only (docs/reference/exchange-desktop.md); never AI tools.
     "ui.connections.exchange.status",

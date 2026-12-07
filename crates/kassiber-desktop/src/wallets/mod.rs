@@ -35,6 +35,8 @@ pub mod list;
 pub mod node;
 pub mod reimport;
 pub mod sources;
+pub mod store_link;
+pub mod store_methods;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -157,6 +159,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     list::on_reply(app, tag, r);
+    store_link::on_reply(app, tag, r);
+    store_methods::on_reply(app, tag, r);
     imports::on_reply(app, tag, r);
     detail::on_reply(app, tag, r);
     node::on_reply(app, tag, r);

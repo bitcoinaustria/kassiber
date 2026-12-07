@@ -157,6 +157,15 @@ fn tables_match_python() {
         ),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
+        // Linking an existing wallet to a BTCPay store: operator, like its setup.
+        (
+            "ui.connections.btcpay.attach",
+            "ui.connections.btcpay.create",
+        ),
+        (
+            "ui.connections.btcpay.detach",
+            "ui.connections.btcpay.create",
+        ),
         ("ui.sources.attest_coverage", "ui.loans.mark"),
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):

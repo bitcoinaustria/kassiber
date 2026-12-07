@@ -1197,6 +1197,22 @@ setup could not name shows its shortened id. Sort and filters apply inside each
 store, and a filter hides a store none of whose wallets match. Until the read
 answers, or when it fails, the list stays flat.
 
+The store's header carries the same BTCPay badge as its wallets. A right-click
+on a wallet row opens Open, "Add to store…" (for an on-chain wallet or a
+Lightning node, when a store exists) and "Remove wallet…" (the wallet page's
+Remove dialog); on a store header it opens "Payment methods…", "Add wallet to store…" and
+"Remove store…". Payment methods lists, per method, the wallets it pays into
+(Unlink for a link the user made, Open wallet for a wallet imported from
+BTCPay, which is archived or removed on its own page) and its invoice records
+(Stop records); Remove store unlinks every linked wallet and stops the
+records, keeping balances, history and imported wallets
+([`ui.connections.btcpay.detach`](daemon.md#btcpay-store-groups)). The Add dialog
+picks the store (or the wallet) and the payment methods that wallet can take,
+on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one
+[`ui.connections.btcpay.attach`](daemon.md#btcpay-store-groups) per method.
+A refusal, such as a payment ledger already booking the store's Lightning,
+stays in the dialog.
+
 ### Connection detail: Coverage card
 
 The card sits under the balance panel, above an exchange's sync card, in its own

@@ -102,6 +102,8 @@ const DESKTOP_KINDS: &[&str] = &[
     "ui.workspace.rename",
     "ui.connections.sources",
     "ui.connections.btcpay.create",
+    "ui.connections.btcpay.attach",
+    "ui.connections.btcpay.detach",
     "ui.connections.btcpay.discover",
     "ui.connections.btcpay.test",
     "ui.connections.bullbitcoin_wallet.create",

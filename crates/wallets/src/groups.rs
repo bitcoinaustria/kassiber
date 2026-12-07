@@ -4,7 +4,8 @@
 //!
 //! A group is display structure. It reads the routes setup already stored
 //! (BTCPay wallet sources and payment ledgers, `btcpay_provenance` mappings on
-//! wallets the user tracks, and walletless invoice-only routes) and changes
+//! wallets the user tracks, `btcpay_lightning` links from a store's Lightning to
+//! a Lightning wallet, and walletless invoice-only routes) and changes
 //! nothing: membership never grants ownership, moves a balance, or decides a
 //! tax fact, and each wallet keeps its own sync and pairing rules. A wallet
 //! two stores pay into belongs to both groups and is still one wallet.
@@ -294,6 +295,28 @@ pub fn groups(conn: &Connection, profile: &str) -> Result<Vec<Group>, AppError> 
                 continue;
             };
             let method = text(route, "payment_method_id").unwrap_or_else(|| "BTC-CHAIN".into());
+            add(
+                &mut drafts,
+                backend.to_lowercase(),
+                store,
+                Role::Mapped,
+                canonical(&method).into_iter().collect(),
+            );
+        }
+        // A Lightning wallet the user tracks, which a store's Lightning settles in.
+        for route in config
+            .get("btcpay_lightning")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(backend), Some(store), Some(method)) = (
+                text(route, "backend"),
+                text(route, "store_id"),
+                text(route, "payment_method_id"),
+            ) else {
+                continue;
+            };
             add(
                 &mut drafts,
                 backend.to_lowercase(),

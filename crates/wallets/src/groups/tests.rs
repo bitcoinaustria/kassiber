@@ -198,3 +198,43 @@ fn the_report_lists_methods_with_their_rails() {
     );
     assert_eq!(json["groups"][1]["records_only"][0]["id"], "BTC-LNURL");
 }
+
+#[test]
+fn a_lightning_node_linked_to_a_store_is_its_member_not_records_only() {
+    let conn = book();
+    shop(&conn);
+    // The second store's LNURL, kept as invoice records, now settles in the
+    // user's own node.
+    wallet(
+        &conn,
+        "p",
+        "lnd",
+        "Cafe node",
+        "lnd",
+        r#"{"backend":"cafe-lnd","btcpay_lightning":[
+            {"backend":"Shop-BTCPay","store_id":"S2","payment_method_id":"BTC-LNURL"}]}"#,
+    );
+    let groups = groups(&conn, "p").unwrap();
+    let cafe = &groups[1];
+    let members: Vec<(&str, Role, Vec<&str>)> = cafe
+        .wallets
+        .iter()
+        .map(|m| {
+            (
+                m.wallet_id.as_str(),
+                m.role,
+                m.payment_methods.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        members,
+        vec![
+            ("ms", Role::Mapped, vec!["BTC-CHAIN"]),
+            ("lnd", Role::Mapped, vec!["BTC-LNURL"]),
+        ]
+    );
+    assert!(cafe.records_only.is_empty());
+    // The other store is unchanged.
+    assert_eq!(groups[0].wallets.len(), 3);
+}

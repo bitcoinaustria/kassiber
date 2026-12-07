@@ -239,6 +239,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.identify_onchain.cancel",
     "ui.connections.sources",
     "ui.connections.btcpay.create",
+    // "Add to store…": link an existing wallet to a BTCPay store.
+    "ui.connections.btcpay.attach",
+    // A store's "Payment methods…" and "Remove store…": undo a link.
+    "ui.connections.btcpay.detach",
     "ui.connections.btcpay.discover",
     "ui.connections.btcpay.key_guide",
     "ui.connections.btcpay.test",

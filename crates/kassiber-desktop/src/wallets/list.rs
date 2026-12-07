@@ -66,6 +66,12 @@ pub struct State {
     pub groups_ticket: Option<crate::app::Ticket>,
     /// Store groups the user folded (`Group::key`).
     pub collapsed: std::collections::BTreeSet<String>,
+    /// The right-click menu on a wallet row or a store header.
+    pub row_menu: Option<super::store_link::Menu>,
+    /// The open "Add to store…" dialog.
+    pub attach: Option<super::store_link::Form>,
+    /// A store's open "Payment methods…" or "Remove store…" dialog.
+    pub store_dialog: Option<super::store_methods::Dialog>,
 }
 
 /// A chosen period's coverage read. Until it answers (or when it fails) rows show no coverage:
@@ -91,6 +97,9 @@ impl Default for State {
             groups_generation: None,
             groups_ticket: None,
             collapsed: Default::default(),
+            row_menu: None,
+            attach: None,
+            store_dialog: None,
         }
     }
 }
@@ -357,6 +366,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let conns = all(app);
     let shown = filtered(app, &conns);
     let total = total_btc(app, &conns);
+    super::store_link::mount_menu(app, tk, layer);
+    super::store_link::mount_dialog(app, cx, tk, layer);
+    super::store_methods::mount(app, tk, layer);
     page.child(header(app, tk))
         .child(metrics(app, cx, tk, &conns, total))
         .children(period_failure(app, tk))
@@ -1775,6 +1787,13 @@ fn wallet_row(
     }
     let id = c.id.clone();
     r = r.on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}")));
+    let id = c.id.clone();
+    r = r.on_secondary_press(move |a: &mut App, p: rune::PointerPress, _: &mut Tx| {
+        a.wallets.list.row_menu = Some(super::store_link::Menu {
+            target: super::store_link::Target::Wallet(id.clone()),
+            at: (p.x, p.y),
+        });
+    });
     let lead = if member.is_some() {
         tk.r(2.25)
     } else {
@@ -2048,6 +2067,17 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return false;
     }
     if matches!(ev.key, Key::Escape) {
+        if app.wallets.list.row_menu.take().is_some() {
+            return true;
+        }
+        if app.wallets.list.attach.is_some() {
+            super::store_link::close_form(app);
+            return true;
+        }
+        if app.wallets.list.store_dialog.is_some() {
+            super::store_methods::close(app);
+            return true;
+        }
         match app.wallets.list.popup {
             Some(Popup::FiltersSub(_)) => {
                 app.wallets.list.popup = Some(Popup::Filters);
@@ -2178,8 +2208,165 @@ fn scene_stores(a: &mut App) {
     a.wallets.list.collapsed.insert("btcpay:events:tix".into());
 }
 
+/// How the synthetic store's Lightning reaches the books.
+#[derive(Clone, Copy, PartialEq)]
+enum StoreLn {
+    /// A BTCPay payment ledger books it.
+    Ledger,
+    /// The user's node is outside the store; the store keeps Lightning as invoice records.
+    Unlinked,
+    /// The user's node is linked to the store.
+    Linked,
+}
+
+/// SYNTHETIC: one BTCPay store paying into an on-chain multisig and, over Lightning, a payment
+/// ledger, the user's own node outside the store, or that node linked to it. The read and the
+/// snapshot rows are made up; the book is untouched.
+fn scene_store_lightning(a: &mut App, mode: StoreLn) {
+    let linked = mode != StoreLn::Ledger;
+    super::scene_route(a, "/connections");
+    super::common::settle(a);
+    let Some(snap) = a.reads.get_mut("ui.overview.snapshot") else {
+        return;
+    };
+    let template = snap.data["connections"]
+        .as_array()
+        .and_then(|c| c.first())
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let conn = |id: &str, label: &str, kind: &str, btc: f64, txs: u32| {
+        let mut c = template.clone();
+        c["id"] = id.into();
+        c["label"] = label.into();
+        c["kind"] = kind.into();
+        c["chain"] = "bitcoin".into();
+        c["balance"] = btc.into();
+        c["transactionCount"] = txs.into();
+        c["status"] = "synced".into();
+        for k in [
+            "asset",
+            "paymentMethodId",
+            "sourceFormat",
+            "syncMode",
+            "syncSource",
+            "addresses",
+            "gap",
+            "coverage",
+        ] {
+            c[k] = Value::Null;
+        }
+        c
+    };
+    let mut ln = if linked {
+        conn("ln", "Zitadelle LND", "lnd", 0.0213, 486)
+    } else {
+        conn("ln", "Zitadelle Lightning", "custom", 0.0213, 486)
+    };
+    if !linked {
+        ln["syncSource"] = "btcpay".into();
+        ln["paymentMethodId"] = "BTC-LN".into();
+    }
+    snap.data["connections"] = serde_json::json!([
+        conn("ms", "Onchain-Multi", "descriptor", 0.4120, 58),
+        ln,
+        conn("cold", "Cold storage", "descriptor", 2.5, 14),
+    ]);
+    snap.data["balanceSummary"]["totalBtc"] = 2.9333.into();
+    snap.data["balanceSummary"]["duplicateOutpointAdjustmentBtc"] = 0.0.into();
+    let m = |id: &str, s: &str| serde_json::json!({"id": id, "settlement": s});
+    let ln_methods = serde_json::json!([m("BTC-LN", "lightning"), m("BTC-LNURL", "lnurl")]);
+    let mut wallets = vec![
+        serde_json::json!({"wallet_id": "ms", "role": "mapped", "payment_methods": [m("BTC-CHAIN", "btc_onchain")], "store_count": 1}),
+    ];
+    let mut records_only = serde_json::json!([]);
+    match mode {
+        StoreLn::Ledger => wallets.push(serde_json::json!({"wallet_id": "ln", "role": "payment_ledger", "payment_methods": ln_methods, "store_count": 1})),
+        StoreLn::Linked => wallets.push(serde_json::json!({"wallet_id": "ln", "role": "mapped", "payment_methods": ln_methods, "store_count": 1})),
+        StoreLn::Unlinked => records_only = ln_methods,
+    }
+    a.wallets.list.groups = Some(serde_json::json!({
+        "summary": {"groups": 1, "backends": 1, "wallets": wallets.len()},
+        "groups": [
+            {"key": "btcpay:zit:AcFRxUTS", "backend": "zitadelle", "store_id": "AcFRxUTSq3vXbE", "label": "Zitadelle",
+             "wallets": wallets,
+             "records_only": records_only}
+        ]
+    }));
+    a.wallets.list.groups_generation = Some(a.book_generation);
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-list-stores", scene_stores),
+    ("wallets-list-store-ledger", |a| {
+        scene_store_lightning(a, StoreLn::Ledger)
+    }),
+    ("wallets-list-store-unlinked", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked)
+    }),
+    ("wallets-list-store-linked", |a| {
+        scene_store_lightning(a, StoreLn::Linked)
+    }),
+    // The right-click menus and "Add to store…" on the unlinked store.
+    ("wallets-list-store-row-menu", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked);
+        a.wallets.list.row_menu = Some(super::store_link::Menu {
+            target: super::store_link::Target::Wallet("ln".into()),
+            at: (520.0, 600.0),
+        });
+    }),
+    ("wallets-list-store-header-menu", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked);
+        a.wallets.list.row_menu = Some(super::store_link::Menu {
+            target: super::store_link::Target::Store("btcpay:zit:AcFRxUTS".into()),
+            at: (520.0, 420.0),
+        });
+    }),
+    ("wallets-list-store-add-dialog", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked);
+        super::store_link::open(a, Some("ln".into()), None);
+    }),
+    ("wallets-list-store-add-dialog-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_store_lightning(a, StoreLn::Unlinked);
+        super::store_link::open(a, Some("ln".into()), None);
+    }),
+    ("wallets-list-store-methods", |a| {
+        scene_store_lightning(a, StoreLn::Ledger);
+        super::store_methods::open(
+            a,
+            super::store_methods::Kind::Methods,
+            "btcpay:zit:AcFRxUTS".into(),
+        );
+    }),
+    ("wallets-list-store-methods-linked", |a| {
+        scene_store_lightning(a, StoreLn::Linked);
+        super::store_methods::open(
+            a,
+            super::store_methods::Kind::Methods,
+            "btcpay:zit:AcFRxUTS".into(),
+        );
+    }),
+    ("wallets-list-store-methods-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_store_lightning(a, StoreLn::Unlinked);
+        super::store_methods::open(
+            a,
+            super::store_methods::Kind::Methods,
+            "btcpay:zit:AcFRxUTS".into(),
+        );
+    }),
+    ("wallets-list-store-remove", |a| {
+        scene_store_lightning(a, StoreLn::Ledger);
+        super::store_methods::open(
+            a,
+            super::store_methods::Kind::Remove,
+            "btcpay:zit:AcFRxUTS".into(),
+        );
+    }),
+    ("wallets-list-store-add-wallet-dialog", |a| {
+        scene_store_lightning(a, StoreLn::Unlinked);
+        super::store_link::open(a, None, Some("btcpay:zit:AcFRxUTS".into()));
+    }),
     ("wallets-list-stores-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_stores(a);
