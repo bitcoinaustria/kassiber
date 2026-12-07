@@ -164,6 +164,9 @@ fn read_coverage(app: &mut App) {
 
 /// `fetchNextPage`.
 fn load_more(app: &mut App) {
+    if st(app).loading_more {
+        return;
+    }
     let Some(c) = st(app).cursor.clone() else {
         return;
     };

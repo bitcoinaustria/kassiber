@@ -1291,6 +1291,16 @@ because the previous year's figures under the new heading would be wrong.
 Filter and period changes on Transactions keep the previous rows dimmed while
 the new ones load.
 
+Long lists load more as their end scrolls into view, with no Show more or
+Load more button: rows already read show first, then the daemon's next page.
+A list shorter than the window keeps filling until the window can scroll.
+Transactions, a wallet's Transactions and Coins tabs, custody gaps, linked
+transfers, swap components, Key Exposure, Activity, Changes, the
+source-of-funds target picker and the reconcile tool rows work this way
+(`src/ui/more.rs`; a list inside its own scroll area loads only at that
+area's end). Short previews that expand in place, such as a quarantine
+cause's rows, keep their button.
+
 A sync, a journal run, a market-rate refresh, a background freshness event,
 or a mutation that changes the book starts a book refresh cycle
 (`refresh_reads` in `src/app.rs`). Every screen keeps the data it showed while
