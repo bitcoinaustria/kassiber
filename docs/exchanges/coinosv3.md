@@ -4,8 +4,9 @@
 - **Slug:** `coinosv3` (`coinosv3_csv`, wallet kind `coinosv3`,
   `wallets import-coinosv3`). No pricing provider: the export's fiat column is
   dropped.
-- **Logo:** the coinos mark, `assets/logos/integrations/coinosv3.svg`,
-  identifying the import source only.
+- **Logo:** the Coinos mark, `assets/logos/integrations/coinos.svg` (shared
+  with coinos.io: one Coinos setup in the desktop), identifying the import
+  source only.
 - **Spec status:** implemented from the v3 app's source
   (git.coinos.io `coinos/v3` at `8249966`, 2026-12-03); no real export seen
   yet. Synthetic sample: [`samples/coinosv3/`](samples/coinosv3/).

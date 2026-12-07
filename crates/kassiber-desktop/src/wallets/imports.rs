@@ -30,6 +30,7 @@ fn items(app: &App) -> Vec<&'static Source> {
     SOURCES
         .iter()
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
+        .filter(|s| !crate::wallets::add::meta::history_only(s.id))
         .collect()
 }
 

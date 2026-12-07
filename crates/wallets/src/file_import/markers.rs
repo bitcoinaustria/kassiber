@@ -171,12 +171,10 @@ pub(super) fn apply(
 }
 
 /// The network an address must belong to: the book's bound environment,
-/// mainnet when the book has none. Read under the write lock.
-pub(super) fn book_network(
-    lock: &kassiber_store::WriteLock<'_>,
-    profile: &str,
-) -> Result<bitcoin::Network, AppError> {
-    let environment: Option<String> = lock
+/// mainnet when the book has none. An import reads it under its write lock;
+/// the Coinos setup plan reads it without one (a check before any write).
+pub(super) fn book_network(conn: &Connection, profile: &str) -> Result<bitcoin::Network, AppError> {
+    let environment: Option<String> = conn
         .query_row(
             "SELECT environment FROM book_network_bindings WHERE profile_id=?",
             [profile],

@@ -563,6 +563,8 @@ pub static SOURCES: &[Source] = &[
         frame: Frame::Default,
         docs_href: None,
     },
+    // History mode only (`meta::history_only`): newer exports for existing coinos v3 wallets;
+    // new ones are set up through the Coinos card.
     Source {
         id: "coinosv3",
         title: Label::Name("coinos v3"),
@@ -576,7 +578,7 @@ pub static SOURCES: &[Source] = &[
         art: Art::File(
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/logos/integrations/coinosv3.svg"
+                "/../../assets/logos/integrations/coinos.svg"
             )),
             "svg",
             false,
@@ -630,6 +632,28 @@ pub static SOURCES: &[Source] = &[
         size: Size::Height(2.25),
         frame: Frame::Default,
         docs_href: Some("https://docs.btcpayserver.org/Development/GreenFieldExample/"),
+    },
+    Source {
+        id: "coinos",
+        title: Label::Name("Coinos"),
+        description: "connections:catalog.sources.coinos.description",
+        category: "merchant",
+        planned: false,
+        dev_only: false,
+        path_label: Some("connections:catalog.paths.coinosSetup"),
+        format_label: Some(Label::Key("connections:catalog.formats.coinosSources")),
+        details: "connections:catalog.sources.coinos.details",
+        art: Art::File(
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/logos/integrations/coinos.svg"
+            )),
+            "svg",
+            false,
+        ),
+        size: Size::Square(2.25),
+        frame: Frame::Default,
+        docs_href: Some("https://coinos.io/docs"),
     },
     Source {
         id: "btcpay-csv",
@@ -921,28 +945,6 @@ pub static SOURCES: &[Source] = &[
         size: Size::Height(2.25),
         frame: Frame::Fill("#103e36"),
         docs_href: Some("https://docs.public.bitpanda.com/api-key-generation"),
-    },
-    Source {
-        id: "coinos",
-        title: Label::Name("Coinos"),
-        description: "connections:catalog.sources.coinos.description",
-        category: "exchanges",
-        planned: false,
-        dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
-        details: "connections:catalog.sources.coinos.details",
-        art: Art::File(
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/logos/integrations/coinos.svg"
-            )),
-            "svg",
-            false,
-        ),
-        size: Size::Square(2.25),
-        frame: Frame::Default,
-        docs_href: Some("https://coinos.io/docs"),
     },
     Source {
         id: "bitvavo-api",

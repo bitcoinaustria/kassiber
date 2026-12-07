@@ -173,6 +173,47 @@ pub fn preview(
     Ok(envelope)
 }
 
+/// Refuses, locally, anything but a current Coinos read-only token: the
+/// main token can spend and never leaves the machine.
+pub fn coinos_read_only(token: &str) -> Result<(), AppError> {
+    coinos::read_only_token(token, now()?.as_secs())
+}
+
+/// One explicit read of the whole history a pasted key reads, mapped as the
+/// sync maps it under the `bitcoin` scope, bound to `action`; nothing is
+/// written. The records and the exchange's own counts of what it left out.
+pub fn history(
+    conn: &Connection,
+    backend: &Json,
+    action: &str,
+    gate: &Gate,
+    version: &str,
+    consent: &mut dyn FnMut(&Route) -> Option<Consent>,
+) -> Result<(Vec<Py>, Option<Py>), AppError> {
+    let backend = to_py(backend)?;
+    let (name, kind) = backend_kind(&backend, "")?;
+    let exchange = exchange(&kind)?;
+    with_client(
+        conn,
+        &backend,
+        (&name, exchange),
+        action,
+        gate,
+        version,
+        consent,
+        BUDGET,
+        |client| {
+            let mut mapper = Mapper::new(exchange, assets::Scope::Bitcoin, "").previewing();
+            (exchange.fetch)(client, &mut mapper)?;
+            if client.http.echoed() {
+                return Err(echo_refusal(exchange.provider));
+            }
+            let mapped = mapper.finish();
+            Ok((mapped.records, mapped.skipped))
+        },
+    )
+}
+
 /// The provider wallet for a new connection: `label`, `kind` and
 /// `{"backend": name}`, exactly as `wallets sync-<kind>` creates it.
 pub fn create_wallet(

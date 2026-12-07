@@ -2173,6 +2173,18 @@ pub fn preview_assets(file: &str, format: Format, label: &str) -> Result<Py, App
     Ok(preview.envelope(source))
 }
 
+pub use coinosv3::Plan as CoinosV3Plan;
+
+/// A coinos v3 history export read locally, as an import would read it into
+/// `profile` (rows, holds, rows left out, on-chain txids); nothing is written.
+pub fn coinosv3_plan(
+    conn: &Connection,
+    profile: &str,
+    file: &str,
+) -> Result<CoinosV3Plan, AppError> {
+    coinosv3::plan(conn, profile, file)
+}
+
 /// The refusal for a source that changed after its asset preview.
 pub const PREVIEW_STALE: &str = "import_preview_stale";
 

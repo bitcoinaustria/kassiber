@@ -717,3 +717,43 @@ fn coinosv3_rows_carry_the_import_mark_a_generic_file_cannot() {
     assert_eq!(stored["type"], "board");
     assert!(stored.get("_kassiber_coinosv3").is_none(), "{stored}");
 }
+
+/// The desktop's Coinos setup plan reads the export as the import would,
+/// writes nothing, and names the on-chain rows a descriptor wallet could
+/// explain (docs/reference/coinos.md#desktop-setup).
+#[test]
+fn coinosv3_plan_counts_the_import_and_names_its_onchain_rows() {
+    let conn = book();
+    let file =
+        std::env::temp_dir().join(format!("kassiber-coinosv3-plan-{}.csv", std::process::id()));
+    std::fs::write(&file, SAMPLE).unwrap();
+    let path = file.to_string_lossy().into_owned();
+    let plan = crate::file_import::coinosv3_plan(&conn, "p", &path).unwrap();
+    assert_eq!((plan.rows, plan.held, plan.savings), (11, 1, 5));
+    assert_eq!(
+        get(&dict([("s", plan.skipped.clone())]), "s"),
+        r#"{"pending": 1, "savings": 5}"#
+    );
+    let txids: Vec<(&str, &str)> = plan
+        .chain
+        .iter()
+        .map(|[txid, direction, ..]| (&txid[..8], direction.as_str()))
+        .collect();
+    assert_eq!(
+        txids,
+        [
+            ("e268b9b4", "inbound"),
+            ("732991d3", "outbound"),
+            ("4787030a", "outbound")
+        ]
+    );
+    assert_eq!(plan.chain[0][3], "0.000995");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    // The book's network is checked as the import checks it.
+    bind(&conn, "regtest");
+    let error = crate::file_import::coinosv3_plan(&conn, "p", &path)
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "book_network_mismatch");
+    std::fs::remove_file(&file).unwrap();
+}

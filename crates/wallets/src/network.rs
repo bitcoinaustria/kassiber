@@ -12,7 +12,11 @@ fn error(message: &str, operation: Option<&str>) -> AppError {
         )
         .with_details(operation.map_or_else(|| dict::<&str>([]), |v| dict([("operation", s(v))])))
 }
-fn binding(conn: &Connection, profile: &str) -> Result<Option<(String, Option<String>)>, AppError> {
+/// The book's network binding: its environment and local chain instance.
+pub(crate) fn binding(
+    conn: &Connection,
+    profile: &str,
+) -> Result<Option<(String, Option<String>)>, AppError> {
     conn.query_row(
         "SELECT environment,chain_instance_id FROM book_network_bindings WHERE profile_id=?",
         [profile],

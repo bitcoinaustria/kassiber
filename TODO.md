@@ -940,8 +940,6 @@ projections stay Python. Progress and remaining work for this slice:
     automatically like platform-to-wallet ones.
   - Decode BOLT12 invoices (`lni1…`) for their payment hash and chain, so a
     BOLT12 send without a preimage still links and its network is checked.
-  - B: the Coinos v3 history CSV (`coinos-history-YYYY-MM-DD.csv`, the Ark
-    spending account; Savings rows stay with the descriptor wallet).
   - [x] C: merchant evidence: Coinos invoices (amounts, tip, status, POS
     items, the fiat price derived from the rate, plain-text memo and the
     payments that paid them) in the opt-in, source-neutral
@@ -956,11 +954,36 @@ projections stay Python. Progress and remaining work for this slice:
     data); let a network partition carry them instead of refusing; show
     `merchant_evidence.warnings` (skipped invoices, ambiguous links, an
     unreadable invoice list) on the desktop's exchange sync card.
-  - D: a BTCPay-style Coinos onboarding in the desktop replacing the plain
-    token dialog.
+  - [x] D: one BTCPay-style Coinos setup in the desktop (token, v3 export,
+    Savings key, counterparts; `ui.connections.coinos.*`) replacing the two
+    minimal catalog entries ([desktop setup](docs/reference/coinos.md#desktop-setup)).
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records
     (regtest covered every other type); decide whether an on-chain send
     Coinos lists before it confirms needs a later check for replacement.
+  - A replay bundle pseudonymizes a Coinos row's `raw_json.type`
+    (`bitcoin` is not a platform type `platform_type` keeps), so a bound
+    Coinos withdrawal that links by amount and time on the book stops
+    linking on the projection and the export refuses as
+    `replay_bundle_unfaithful`; keep Coinos's discriminator and add
+    projection coverage (CodeRabbit on #968).
+  - Desktop: the create's re-read of a checked coinos v3 export is bound to
+    its preview token, but the import after it reads the file again, as a
+    file wallet's first import does after its asset preview; bind that
+    import too if file wallets ever carry the token into `ui.wallets.sync`.
+  - Payment method: the transaction lists' payment-method projections
+    (`transactions/src/listing.rs`, `transactions/src/desktop/sql.rs`) do
+    not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
+    show as On-chain and the Exchange filter misses them; classify Coinos
+    rows by their `raw_json.type` (Codex on #968).
+- [ ] Exchange keys over plain HTTP: the shared transport sends an exchange
+  API key or token on an `http://` route to any host (a self-hosted Coinos
+  URL included); refuse credentials on plain HTTP except to loopback or an
+  onion route, with a regression per exchange kind (CodeRabbit on #968).
+- [ ] Exchange connection create: the shared desktop create commits the
+  backend (with its key or token) before it creates or attaches the wallet,
+  and a failed wallet step only tries to delete the backend; an interrupted
+  create can leave the backend without its wallet, and a retry picks a new
+  backend name. Write both in one transaction (CodeRabbit on #968).
 - [ ] Exchange HTTP errors: the shared client quotes up to 200 characters of
   a non-2xx body (credentials withheld) for every exchange; decide whether
   exchange errors should show only the status, since a self-hosted server's
@@ -2558,7 +2581,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   smaller receive rows in the earlier export) still books twice; a
   Lightning receive through a coinos name exports only its coin id, so it
   never links by payment hash (offer an amount-and-time suggestion in
-  review, or ask coinos to export the registrar's `lnHash`).
+  review, or ask coinos to export the registrar's `lnHash`); a folded
+  receipt whose replacement row moved its time (Ark `receive` at 10:00,
+  later `ln-receive` at 10:04) falls outside the new export's date range,
+  so the earlier receipt is kept beside the replacement and books twice
+  without a hold (Codex review on #969).
 - [ ] Coinbase API keys: Coinbase expired the legacy HMAC keys the sync
   signs with in February 2025 and accepts only CDP keys, which sign a
   short-lived JWT per request (ES256 or Ed25519), so `wallets sync-coinbase`
