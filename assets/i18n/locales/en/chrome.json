@@ -408,7 +408,8 @@
         "title": "Wallet synced",
         "rescanTitle": "Wallet rescanned",
         "imported_one": "{{count}} new transaction",
-        "imported_other": "{{count}} new transactions"
+        "imported_other": "{{count}} new transactions",
+        "mergedInto": "added to {{wallet}}"
       },
       "backupRestored": {
         "title": "Backup restored"

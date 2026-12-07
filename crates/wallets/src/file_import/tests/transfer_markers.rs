@@ -414,3 +414,45 @@ fn json_day_only_shapes_are_marked_or_refused() {
         0
     );
 }
+
+/// An import sent to the wallet holding the Bitcoin.de account
+/// (`exchange_api::account_wallet`) marks its rows for that wallet, not for
+/// the platform-less wallet it named: a payout address of another network
+/// than the book's is not kept.
+#[test]
+fn a_redirected_import_marks_rows_for_the_wallet_that_holds_the_account() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('plain','ws','p','Plain','custom','{}','2025-01-01');").unwrap();
+    let content = super::bitcoinde_csv::BITCOINDE_CSV
+        .replace("bc1qsyntheticpayoutaddress000000000000000", REGTEST)
+        .replace("bc1qsyntheticdepositaddress00000000000000", MAIN);
+    // The statement up to the day before the payout (newest first), then
+    // the one that adds the payout and its network fee.
+    let lines: Vec<&str> = content.lines().collect();
+    let earlier = |from: usize| format!("{}\n{}\n", lines[0], lines[from..].join("\n"));
+    import_into(&conn, &earlier(5), Format::Bitcoinde, "").unwrap();
+    let result = import_into(&conn, &earlier(3), Format::Bitcoinde, "Plain").unwrap();
+    let merged = kassiber_envelope::get(&result, "merged_into").unwrap();
+    assert_eq!(
+        kassiber_envelope::get(merged, "wallet"),
+        Some(&s("Bitcoin.de")),
+        "{result:?}"
+    );
+    let (wallet, raw): (String, String) = conn
+        .query_row(
+            "SELECT w.label, t.raw_json FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.kind='withdrawal'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(wallet, "Bitcoin.de");
+    let raw: Json = serde_json::from_str(&raw).unwrap();
+    assert_eq!(raw.get(markers::ADDRESS), None, "{raw}");
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE wallet_id='plain'"
+        ),
+        0
+    );
+}

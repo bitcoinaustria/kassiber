@@ -3793,19 +3793,23 @@ fn import_summary(app: &App, tk: &Tk, r: &Value) -> El {
         .child(grid)
         .children(bisq_held_block(tk, r))
         .children(
-            [
-                crate::wallets::reimport::changed_line(r),
-                crate::wallets::reimport::corrections_line(r),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|line| {
-                text(line)
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap()
-                    .role("status")
-            }),
+            crate::wallets::reimport::merged_lines(r)
+                .into_iter()
+                .chain(
+                    [
+                        crate::wallets::reimport::changed_line(r),
+                        crate::wallets::reimport::corrections_line(r),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                )
+                .map(|line| {
+                    text(line)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .role("status")
+                }),
         )
         .children(crate::wallets::assets::import_view(app, tk, r))
         .child(records)

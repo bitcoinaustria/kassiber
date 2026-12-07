@@ -55,8 +55,12 @@ on request. Each setup and sync runs the
    gains `backend` in its config and becomes a hybrid source whose API keeps
    recent activity current while its CSV runs cover older history
    ([sources](desktop.md#sources-live-sync-and-file-snapshots)). Rows
-   deduplicate within that one wallet by external ID and fingerprint, so CSV
-   and API rows only match where both carry the same transaction ID scheme. The key lives in the book's `backends` row, inside SQLCipher when
+   deduplicate by external ID and fingerprint, so CSV and API rows only match
+   where both carry the same transaction ID scheme; for exchanges with shared
+   provider IDs (all except Binance, and excluding content-derived IDs such as
+   Bitcoin.de statement rows), rows another wallet of the same account already
+   holds are filled in there
+   ([imports](imports.md#import-runs-and-rolling-one-back)). The key lives in the book's `backends` row, inside SQLCipher when
    the book is encrypted, and no kind returns it.
    When the user asks to import the history right away, the dialog's submit
    first reads it once (`ui.connections.exchange.preview`, the same signed
