@@ -563,14 +563,22 @@ pub fn refresh_status(app: &mut App) {
     spawn(app, Job::Status);
 }
 
-/// Asks the daemon which book it serves (`status`, answered locked or not), unless that is
-/// known or already asked. True while the answer is outstanding (the caller waits for it).
+/// Asks the daemon which book it serves, unless that is known or already asked: `status` while
+/// the app is open; behind the lock (where nothing may read the book) a `daemon.unlock` without
+/// a passphrase, whose challenge names the book and opens nothing. Only an encrypted book is
+/// asked behind the lock: a plaintext one would open on that unlock. True while the answer is
+/// outstanding (the caller waits for it).
 fn ask_for_root(app: &mut App) -> bool {
-    if book_root(app).is_some() {
+    if book_root(app).is_some() || (app.locked && !app.encrypted) {
         return false;
     }
     if !app.secrets.awaiting_root {
-        let Some(id) = app.send("status", Value::Null, TAG_ROOT) else {
+        let kind = if app.locked {
+            "daemon.unlock"
+        } else {
+            "status"
+        };
+        let Some(id) = app.send(kind, Value::Null, TAG_ROOT) else {
             // Not sent: nothing would answer, so the caller goes on without it.
             return false;
         };
@@ -596,28 +604,32 @@ fn recover_orphaned_lookup(app: &mut App) -> bool {
     app.secrets.awaiting_root = false;
     app.secrets.root_request = None;
     if !ask_for_root(app) {
-        root_answered(app, false);
+        root_answered(app);
     }
     true
 }
 
-/// The daemon named its book (`answered`), or could not: the status read and the deferred
-/// commands run for that book. When nobody named one, only the status read goes on (for the
-/// default project's root): a passphrase is never saved, read or removed for a book nobody
-/// named.
-fn root_answered(app: &mut App, answered: bool) {
+/// The daemon named its book, or could not: the status read and the deferred commands run for
+/// that book. When nobody named one, nothing runs: a passphrase is never saved, read or removed,
+/// and no book's Touch ID state is shown, for a book nobody named.
+fn root_answered(app: &mut App) {
     app.secrets.awaiting_root = false;
     app.secrets.root_request = None;
     let root = book_root(app);
     for job in std::mem::take(&mut app.secrets.deferred) {
-        if answered || root.is_some() {
+        if root.is_some() {
             spawn_now(app, root.clone(), job);
         } else {
             dropped(app, job);
         }
     }
     if app.secrets.status_pending {
-        spawn_now(app, root, Job::Status);
+        if root.is_some() {
+            spawn_now(app, root, Job::Status);
+        } else {
+            app.secrets.status_pending = false;
+            app.secrets.status = None;
+        }
     }
 }
 
@@ -689,16 +701,21 @@ pub const TAG_ROOT: &str = "secrets.root";
 
 /// Every terminal answer, whoever asked: the daemon's `status` and its unlock challenge
 /// (`auth_required` with scope `unlock_database`) name the data root of the book it serves.
-pub fn heard(app: &mut App, rec_kind: &str, envelope: &Value) {
+pub fn note_daemon_root(app: &mut App, rec_kind: &str, envelope: &Value) {
     let data = &envelope["data"];
-    let named = match rec_kind {
-        "status" => true,
-        "auth_required" => data["scope"] == "unlock_database",
-        _ => false,
-    };
-    if let Some(root) = data["data_root"]
+    match rec_kind {
+        "status" => note_status_root(app, data),
+        "auth_required" if data["scope"] == "unlock_database" => note_status_root(app, data),
+        _ => {}
+    }
+}
+
+/// A status payload's `data_root` (also the one `daemon.unlock` answers with, after the
+/// unlock's reset).
+pub fn note_status_root(app: &mut App, status: &Value) {
+    if let Some(root) = status["data_root"]
         .as_str()
-        .filter(|root| named && !root.trim().is_empty())
+        .filter(|root| !root.trim().is_empty())
     {
         app.secrets.daemon_root = Some(root.to_owned());
     }
@@ -929,7 +946,11 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
         }
         None => {}
     }
-    forgotten_for_this_book(app);
+    // A build without Touch ID removed only the CLI's unlock: the signed app's record of this
+    // book (which offers a broken Touch ID again) is not its to clear.
+    if touch_id_supported() {
+        forgotten_for_this_book(app);
+    }
     refresh_status(app);
     if !errors.is_empty() {
         record_credential_remains(app, errors);
@@ -1407,8 +1428,7 @@ fn auto_prompt(app: &mut App) -> bool {
 /// Every reply; acts on the unlock and on the root lookup's answer, nothing else.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == TAG_ROOT {
-        let answered = book_root(app).is_some();
-        root_answered(app, answered);
+        root_answered(app);
         return;
     }
     if tag != "app.unlock" {
@@ -1953,6 +1973,21 @@ mod tests {
         assert!(app.lock.error.is_none());
     }
 
+    /// Forget all in a build without Touch ID removes only the CLI's unlock: the book stays
+    /// marked saved for the signed app, which offers a broken Touch ID again.
+    #[test]
+    fn forget_all_without_touch_id_keeps_the_signed_apps_record() {
+        let mut app = App::new();
+        if touch_id_supported() {
+            return;
+        }
+        app.secrets.daemon_root = Some("/books/a/data".into());
+        let k = book_key(&app).expect("a named book");
+        app.secrets.saved.insert(k.clone());
+        forget_all_done(&mut app, &ok_reply());
+        assert!(app.secrets.saved.contains(&k));
+    }
+
     #[test]
     fn forgetting_ends_the_set_up_again_condition() {
         let mut app = App::new();
@@ -2091,7 +2126,7 @@ mod tests {
     fn daemon_names(app: &mut App, root: &str) {
         let challenge = json!({"kind": "auth_required", "data": {
             "scope": "unlock_database", "label": "Enter it.", "data_root": root}});
-        heard(app, "auth_required", &challenge);
+        note_daemon_root(app, "auth_required", &challenge);
         let reply = Reply {
             kind: "status".into(),
             data: Value::Null,
@@ -2159,6 +2194,66 @@ mod tests {
         assert!(!app.secrets.awaiting_root);
     }
 
+    /// Behind the lock nothing may read the book, so the lookup is a passphrase-less
+    /// `daemon.unlock` (its challenge names the book and opens nothing), and only for an
+    /// encrypted book: a plaintext one would open on it.
+    #[test]
+    fn behind_the_lock_the_lookup_is_an_unlock_challenge() {
+        use crate::app::tests::quiet_app;
+        let mut app = quiet_app();
+        app.locked = true;
+        app.encrypted = false;
+        assert!(!ask_for_root(&mut app));
+        app.encrypted = true;
+        assert!(ask_for_root(&mut app));
+        let id = app.secrets.root_request.clone().expect("asked");
+        assert_eq!(
+            app.pending.get(&id).map(|p| p.1.as_str()),
+            Some("daemon.unlock")
+        );
+        assert!(crate::kinds::ALLOWED_WHILE_LOCKED.contains(&"daemon.unlock"));
+        // Open again: `status`.
+        let mut app = quiet_app();
+        assert!(ask_for_root(&mut app));
+        let id = app.secrets.root_request.clone().expect("asked");
+        assert_eq!(app.pending.get(&id).map(|p| p.1.as_str()), Some("status"));
+    }
+
+    /// A passphrase unlock resets the screens (and the known book); its answer's own status
+    /// names the book again, so a save that finishes before the next status read is applied,
+    /// not dropped as another book's.
+    #[test]
+    fn the_unlock_answer_names_the_book() {
+        use crate::app::tests::{answer, inject, quiet_app};
+        let mut app = quiet_app();
+        app.locked = true;
+        app.secrets.daemon_root = Some("/books/old/data".into());
+        let id = inject(&mut app, "daemon.unlock", "app.unlock");
+        answer(
+            &mut app,
+            &id,
+            "daemon.unlock",
+            json!({"unlocked": true, "status": {"database_encrypted": true,
+                   "data_root": "/books/u/data"}}),
+        );
+        app.pump();
+        assert!(!app.locked);
+        assert_eq!(book_root(&app).as_deref(), Some("/books/u/data"));
+    }
+
+    /// When nobody names the book, nothing runs for it, not even the status read: the default
+    /// book's Touch ID state is never shown for another book.
+    #[test]
+    fn an_unnamed_book_shows_no_touch_id_state() {
+        let mut app = App::new();
+        app.secrets.status_pending = true;
+        app.secrets.awaiting_root = true;
+        root_answered(&mut app);
+        assert!(!app.secrets.status_pending);
+        assert_eq!(app.secrets.status, None);
+        assert_eq!(app.secrets.running, 0);
+    }
+
     /// The daemon's own word names the Keychain account: its status, or its unlock challenge.
     /// Another challenge (a sensitive action's) names nothing, and a book reset forgets it.
     #[test]
@@ -2166,14 +2261,14 @@ mod tests {
         let mut app = App::new();
         assert_eq!(book_root(&app), None);
         let status = json!({"kind": "status", "data": {"data_root": "/state/projects/other/data"}});
-        heard(&mut app, "status", &status);
+        note_daemon_root(&mut app, "status", &status);
         assert_eq!(
             book_root(&app).as_deref(),
             Some("/state/projects/other/data")
         );
         let reveal = json!({"kind": "auth_required", "data": {
             "scope": "reveal_token", "label": "Re-enter it", "data_root": "/elsewhere"}});
-        heard(&mut app, "auth_required", &reveal);
+        note_daemon_root(&mut app, "auth_required", &reveal);
         assert_eq!(
             book_root(&app).as_deref(),
             Some("/state/projects/other/data")
@@ -2182,7 +2277,7 @@ mod tests {
         assert_eq!(book_root(&app), None);
         let challenge = json!({"kind": "auth_required", "data": {
             "scope": "unlock_database", "label": "Enter it.", "data_root": "/books/a/data"}});
-        heard(&mut app, "auth_required", &challenge);
+        note_daemon_root(&mut app, "auth_required", &challenge);
         assert_eq!(book_root(&app).as_deref(), Some("/books/a/data"));
         // A book waiting on the lock screen comes first.
         waiting_book(&mut app, "/books/b/data");
@@ -2250,7 +2345,7 @@ mod tests {
         app.secrets.deferred.push(Job::Forget {
             origin: ForgetOrigin::Settings,
         });
-        root_answered(&mut app, false);
+        root_answered(&mut app);
         assert!(app.secrets.deferred.is_empty());
         assert_eq!(app.secrets.running, 0);
         assert!(

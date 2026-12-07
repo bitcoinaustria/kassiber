@@ -790,10 +790,13 @@ Earlier builds also kept login-Keychain items: an app-gated passphrase copy
 them now; saving and forgetting remove the ones this build may remove (the
 legacy item only while the CLI does not own it). Login-Keychain items belong to
 the build that wrote them, so another build's leftovers are refused without a
-prompt and stay until deleted in Keychain Access. The Keychain account is the data root of the book the
-daemon actually serves (a book waiting on the lock screen, else the
-`data_root` the daemon names in its `status` or its unlock challenge; Touch ID
-commands wait for that answer after a launch or a book switch), and a Touch ID result for another book than the one now
+prompt (absence is checked by attributes, never by reading the secret) and stay
+until deleted in Keychain Access; Forget reports a passphrase copy that stays.
+The Keychain account is the data root of the book the daemon actually serves (a
+book waiting on the lock screen, else the `data_root` the daemon names in its
+`status`, its unlock challenge or its unlock answer; Touch ID commands wait for
+that answer after a launch, a lock or a book switch, and run for no book when
+nobody names one), and a Touch ID result for another book than the one now
 open is discarded: a passphrase read for one book is never sent to another, and
 Forget all does not clean up the CLI unlock of a book switched to meanwhile.
 Managed-settings reads for this guard fail closed, and the desktop keeps the

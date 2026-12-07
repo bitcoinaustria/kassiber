@@ -52,6 +52,9 @@ pub enum TouchError {
     /// current one, or the old one could not be removed.
     FollowMigration(Box<TouchError>),
     MigrationCleanup(Box<TouchError>),
+    /// An earlier build's login-Keychain copy of the passphrase stayed after Forget (another
+    /// build owns it).
+    CopyRemains,
     /// The operator helper off a Mac.
     OperatorDesktopOnly,
     /// The broker named the operator item by something other than a SHA-256 digest.
@@ -104,6 +107,9 @@ impl fmt::Display for TouchError {
                 f.write_str("Touch ID operator unlock is only available in the macOS desktop app.")
             }
             TouchError::OperatorAccount => f.write_str("Touch ID operator account is invalid."),
+            TouchError::CopyRemains => {
+                f.write_str("The credential remained in the native store after deletion.")
+            }
         }
     }
 }
@@ -127,6 +133,7 @@ impl TouchError {
                 "settings:touchIdErrors.desktopOnly"
             }
             TouchError::SignedOnly => "settings:touchIdErrors.missingEntitlement",
+            TouchError::CopyRemains => "settings:touchId.removeFailedBody",
             TouchError::NotFound => "settings:touchIdErrors.notFound",
             TouchError::Cancelled => "settings:touchIdErrors.cancelled",
             TouchError::Failed => "settings:touchIdErrors.failed",
@@ -193,6 +200,7 @@ mod tests {
             E::MigrationCleanup(Box::new(E::Failed)),
             E::OperatorDesktopOnly,
             E::OperatorAccount,
+            E::CopyRemains,
         ]
     }
 

@@ -207,9 +207,10 @@
     "legacyRemains": "The passphrase an older version saved could not be moved. The details are in Logs."
   },
   "touchId": {
+    "removeFailedBody": "An older Kassiber build's copy of the passphrase is still in the login Keychain, and this build may not remove it.",
     "forgetAllTitle": "Saved unlock methods removed",
     "forgetAllBody": "Touch ID and the CLI's saved unlock were removed for these books.",
-    "notSaved": "Touch ID was not saved for these books. Set it up in Settings → Lock & encryption.",
+    "notSaved": "Touch ID was not saved: the books changed or locked before it finished. Set it up in Settings → Lock & encryption.",
     "forgetAllBodyCli": "The CLI's saved unlock was removed for these books. Touch ID is managed in the signed Kassiber app.",
     "forgetAllConfirm": "Remove every saved unlock method for these books? You will need the database passphrase next time.",
     "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed.",

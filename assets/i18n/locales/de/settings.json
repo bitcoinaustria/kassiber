@@ -207,9 +207,10 @@
     "legacyRemains": "Die Passphrase, die eine ältere Version gespeichert hat, konnte nicht übernommen werden. Details stehen in den Logs."
   },
   "touchId": {
+    "removeFailedBody": "Eine Kopie der Passphrase von einem älteren Kassiber-Build liegt noch im Schlüsselbund „Anmeldung“, und dieser Build darf sie nicht entfernen.",
     "forgetAllTitle": "Gespeicherte Entsperrmethoden entfernt",
     "forgetAllBody": "Touch ID und die gespeicherte Entsperrmethode der CLI wurden für diese Bücher entfernt.",
-    "notSaved": "Touch ID wurde für diese Bücher nicht gespeichert. Richte es unter Einstellungen → Sperre & Verschlüsselung ein.",
+    "notSaved": "Touch ID wurde nicht gespeichert: Die Bücher wurden gewechselt oder gesperrt, bevor es fertig war. Richte es unter Einstellungen → Sperre & Verschlüsselung ein.",
     "forgetAllBodyCli": "Das gespeicherte Entsperren der CLI wurde für diese Bücher entfernt. Touch ID wird in der signierten Kassiber-App verwaltet.",
     "forgetAllConfirm": "Alle gespeicherten Entsperrmethoden für diese Bücher entfernen? Beim nächsten Mal ist die Datenbank-Passphrase erforderlich.",
     "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden.",

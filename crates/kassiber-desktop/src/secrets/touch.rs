@@ -174,7 +174,9 @@ impl Keychain<'_> {
     }
 
     /// `touch_id_delete_passphrase`. A build without Touch ID has no item to remove; it still
-    /// clears the login-Keychain leftovers it owns.
+    /// clears the login-Keychain leftovers it owns. Forgetting promises the passphrase is gone,
+    /// so an earlier build's login-Keychain copy that stays (another build owns it) is an error:
+    /// the caller tells the user which entry to delete in Keychain Access.
     pub fn delete_passphrase(
         &self,
         account: &str,
@@ -194,6 +196,13 @@ impl Keychain<'_> {
             }
         }
         self.remove_leftovers(account, cli_owns_legacy);
+        if self
+            .store
+            .exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, account)
+            .unwrap_or(false)
+        {
+            return Err(TouchError::CopyRemains);
+        }
         Ok(())
     }
 
@@ -552,7 +561,13 @@ mod tests {
                 assert_eq!(s.exists(service, ACCOUNT).unwrap(), foreign, "{service}");
             }
 
-            kc.delete_passphrase(ACCOUNT, false).unwrap();
+            // Forgetting promises the passphrase is gone: a copy another build owns is reported
+            // (the markers it leaves are harmless and are not).
+            assert_eq!(
+                kc.delete_passphrase(ACCOUNT, false).is_err(),
+                foreign,
+                "a remaining copy is an error"
+            );
             assert!(!kc.status(ACCOUNT).configured);
             assert!(bio.items.lock().unwrap().is_empty());
         }

@@ -1094,7 +1094,7 @@ impl App {
                 // book it serves in its status and in its unlock challenge (an answer from before
                 // a book reset names the book just left).
                 if current {
-                    crate::secrets::heard(self, &rec_kind, &envelope);
+                    crate::secrets::note_daemon_root(self, &rec_kind, &envelope);
                 }
                 if challenged && self.locked && !kept_tag(tag) {
                     // The challenge locked the app: every screen starts over behind the lock, so
@@ -1352,6 +1352,8 @@ impl App {
         crate::art::begin_sunrise(self);
         // Whatever screens did behind the lock starts over now.
         self.reset_book_state();
+        // The unlock's own status names the book it opened (Touch ID's Keychain account).
+        crate::secrets::note_status_root(self, &status);
         if status.is_object() {
             self.reads.insert(
                 "status".into(),
