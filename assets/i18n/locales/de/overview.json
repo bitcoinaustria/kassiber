@@ -6,7 +6,7 @@
   },
   "birdsEye": {
     "badge": "Bücher-Set",
-    "mixedFiatBadge": "Gemischte Fiat",
+    "mixedFiatBadge": "Gemischte Fiatwährungen",
     "refresh": "Bücher-Set aktualisieren",
     "booksLink": "Bücher",
     "readonlyNote": "Schreibgeschützte Ansicht über alle Bücher. Beim Öffnen eines Buchs oder einer Transaktion wird zuerst zu diesem Buch gewechselt.",
@@ -16,12 +16,12 @@
       "btcTotal": "BTC gesamt",
       "books_one": "{{count}} Buch",
       "books_other": "{{count}} Bücher",
-      "fiatRollup": "Fiat-Zusammenführung",
+      "fiatRollup": "Fiat-Summierung",
       "fiatTotal": "Fiat gesamt",
       "mixed": "Gemischt",
       "perBookFiatOnly": "Nur Fiat-Zeilen pro Buch",
       "noFiatCurrency": "Keine Fiat-Währung",
-      "readiness": "Bereitschaft",
+      "readiness": "Berichtsstatus",
       "booksNeedAttention_one": "{{count}} Buch braucht Aufmerksamkeit",
       "booksNeedAttention_other": "{{count}} Bücher brauchen Aufmerksamkeit",
       "allBooksReady": "Alle Bücher bereit",
@@ -43,19 +43,19 @@
     },
     "bookRow": {
       "ready": "Bereit",
-      "attention": "Aufmerksamkeit",
+      "attention": "Handlungsbedarf",
       "wallets_one": "{{count}} Wallet",
       "wallets_other": "{{count}} Wallets",
       "txs_one": "{{count}} Tx",
       "txs_other": "{{count}} Tx",
       "journalRows_one": "{{count}} Journalzeile",
       "journalRows_other": "{{count}} Journalzeilen",
-      "quarantines_one": "{{count}} Quarantäne",
-      "quarantines_other": "{{count}} Quarantänen"
+      "quarantines_one": "{{count}} in Quarantäne",
+      "quarantines_other": "{{count}} in Quarantäne"
     },
     "refreshPanel": {
       "title": "Bücher-Set-Aktualisierung",
-      "waiting": "Warten auf Aktualisierungsfortschritt.",
+      "waiting": "Wartet auf Aktualisierungsfortschritt…",
       "fallbackBook": "Buch",
       "booksRefreshed": "{{synced}}/{{total}} Bücher aktualisiert",
       "summaryDetail": "{{blocked}} Berichte blockiert · {{rateLimited}} gedrosselte Quellen",
@@ -81,15 +81,15 @@
     "refreshStartedBody": "Kassiber aktualisiert konfigurierte Quellen und Journale.",
     "rescanStartedBody": "Kassiber scannt konfigurierte Quellen und Journale neu.",
     "configuredSourcesQueued": "Konfigurierte Quellen eingereiht",
-    "journalsIncluded": "Journale eingeschlossen",
-    "autoPairIncluded": "Sicheres Auto-Pairing eingeschlossen",
+    "journalsIncluded": "Journale einbezogen",
+    "autoPairIncluded": "Sicheres automatisches Verknüpfen einbezogen",
     "needsAttentionTitle": "Buch-Aktualisierung braucht Aufmerksamkeit",
     "pendingTitle": "Buch-Aktualisierung hat noch ausstehende Quellen",
     "backendRequiredTitle": "Backend hinzufügen, um Wallets zu synchronisieren",
     "quarantineTitle_one": "{{count}} Transaktion in Quarantäne prüfen",
     "quarantineTitle_other": "{{count}} Transaktionen in Quarantäne prüfen",
-    "transferReviewTitle_one": "{{count}} Swap-/Transfer-Kandidat prüfen",
-    "transferReviewTitle_other": "{{count}} Swap-/Transfer-Kandidaten prüfen",
+    "transferReviewTitle_one": "{{count}} Swap-/Übertragungs-Kandidaten prüfen",
+    "transferReviewTitle_other": "{{count}} Swap-/Übertragungs-Kandidaten prüfen",
     "finishedTitle": "Buch-Aktualisierung abgeschlossen",
     "failedTitle": "Buch-Aktualisierung fehlgeschlagen",
     "failedBody": "Buch-Aktualisierung fehlgeschlagen",
@@ -116,11 +116,11 @@
     "status": {
       "clear": "Leer",
       "estimate": "Schätzung",
-      "needsJournals": "Journale nötig",
-      "reviewQuarantines_one": "{{count}} Quarantäne",
-      "reviewQuarantines_other": "{{count}} Quarantänen"
+      "needsJournals": "Journale verarbeiten",
+      "reviewQuarantines_one": "{{count}} in Quarantäne",
+      "reviewQuarantines_other": "{{count}} in Quarantäne"
     },
-    "heldIn_zero": "Noch keine Wallet hält Bitcoin",
+    "heldIn_zero": "Noch kein Bitcoin-Bestand in den Wallets",
     "heldIn_one": "in {{count}} Wallet",
     "heldIn_other": "in {{count}} Wallets"
   },
@@ -143,12 +143,12 @@
     },
     "reprocessJournals": {
       "title": "Journale neu verarbeiten",
-      "detail": "Berichte brauchen einen frischen Journalstand"
+      "detail": "Berichte brauchen einen aktuellen Journalstand"
     },
     "reviewQueueOpen": {
-      "title": "Prüfwarteschlange offen",
-      "detail_one": "{{count}} Eintrag vor den Berichten",
-      "detail_other": "{{count}} Einträge vor den Berichten"
+      "title": "Prüfliste offen",
+      "detail_one": "{{count}} offener Eintrag vor den Berichten",
+      "detail_other": "{{count}} offene Einträge vor den Berichten"
     },
     "syncInProgress": {
       "title": "Sync läuft"
@@ -180,9 +180,9 @@
     "vsCostBasis": "vs. Anschaffungskosten",
     "viewConnections": "Wallets anzeigen",
     "otherSources": "Sonstige Quellen",
-    "empty": "Noch keine Wallet hält Bitcoin.",
-    "lastSynced": "synced {{time}}",
-    "lastSyncedAt": "Zuletzt synced {{date}}",
+    "empty": "Noch kein Bitcoin-Bestand in den Wallets",
+    "lastSynced": "synchronisiert {{time}}",
+    "lastSyncedAt": "Zuletzt synchronisiert {{date}}",
     "settingsAria": "Einstellungen für Bestände",
     "sortLabel": "Sortieren nach",
     "sort": {
@@ -255,7 +255,7 @@
   "txFlow": {
     "incoming": "Eingehend",
     "outgoing": "Ausgehend",
-    "transfer": "Transfer",
+    "transfer": "Übertragung",
     "swap": "Swap"
   },
   "activityFlow": {
@@ -270,14 +270,14 @@
     "1year": "1 Jahr",
     "4years": "4 Jahre",
     "10years": "10 Jahre",
-    "all": "Gesamte Zeit",
+    "all": "Gesamter Zeitraum",
     "short": {
       "auto": "Auto",
       "30days": "30T",
       "1year": "1J",
       "4years": "4J",
       "10years": "10J",
-      "all": "Alle"
+      "all": "Max"
     }
   },
   "marketRate": {
@@ -286,8 +286,8 @@
     "noSource": "Keine Quelle",
     "manual": "Manuell",
     "sample": "Beispielkurse",
-    "synced": "Synced {{date}}",
-    "notSynced": "Nicht synced",
+    "synced": "Synchronisiert {{date}}",
+    "notSynced": "Nicht synchronisiert",
     "justNow": "gerade eben",
     "minutesAgo": "vor {{count}} Min.",
     "hoursAgo": "vor {{count}} Std.",
@@ -313,7 +313,7 @@
       "bitcoinBalance": "Bitcoin-Guthaben",
       "portfolioValue": "Portfoliowert",
       "btcPrice": "BTC-Kurs",
-      "avgBasis": "Ø Kosten / BTC",
+      "avgBasis": "Ø Anschaffungskosten / BTC",
       "activity": "Aktivität"
     },
     "chartLabel": "BTC-Aktivitätsdiagramm",
@@ -324,7 +324,7 @@
     },
     "title": "BTC-Aktivität",
     "asOf": "Stand {{date}}",
-    "currentSnapshot": "Aktueller Snapshot",
+    "currentSnapshot": "Aktueller Stand",
     "priced": "bewertet {{time}}",
     "events_one": "{{count}} Ereignis",
     "events_other": "{{count}} Ereignisse",
@@ -338,9 +338,9 @@
     "expandChart": "BTC-Aktivitätsdiagramm vergrößern",
     "closeChart": "BTC-Aktivitätsdiagramm schließen",
     "expandedTitle": "Vergrößertes BTC-Aktivitätsdiagramm",
-    "seriesToggle": "{{label}} {{action}}",
+    "seriesToggle": "{{label}}: {{action}}",
     "btcPriceAxis": "BTC-Kurs ({{currency}})",
-    "dragHint": "Ziehe das Zeitfenster oder die Griffe, um den Zeitraum anzupassen; Doppelklick zum Zurücksetzen",
+    "dragHint": "Ziehe das Zeitfenster oder die Ränder, um den Zeitraum anzupassen; Doppelklick zum Zurücksetzen",
     "empty": {
       "title": "Noch nichts zum Darstellen",
       "body": "Verbinde eine Wallet oder importiere Transaktionen und aktualisiere dann, um hier dein Bitcoin-Guthaben und deine Aktivität zu sehen."
@@ -353,14 +353,14 @@
     "fiatVolume": "Fiat-Volumen",
     "btcPrice": "BTC-Kurs",
     "fee": "Gebühr",
-    "positionAfter": "Position danach",
-    "avgBasisAfter": "Ø Kosten / BTC danach",
+    "positionAfter": "Bestand danach",
+    "avgBasisAfter": "Ø Anschaffungskosten / BTC danach",
     "status": "Status",
     "confirmations_one": "{{count}} Bestätigung",
     "confirmations_other": "{{count}} Bestätigungen",
     "unknown": "Unbekannt",
     "btcBalance": "BTC-Guthaben",
-    "avgBasis": "Ø Kosten / BTC",
+    "avgBasis": "Ø Anschaffungskosten / BTC",
     "unrealized": "Unrealisiert",
     "volume": "{{value}} Volumen",
     "mergedEvents_one": "{{count}} Ereignis",
@@ -373,35 +373,35 @@
   "controls": {
     "title": "Aktivitätspunkte",
     "dotsVisible": "{{visible}} von {{total}} Aktivitätspunkten sichtbar",
-    "dotsShownOfTotal": "{{visible}} von {{total}} Punkten gezeigt",
+    "dotsShownOfTotal": "{{visible}} von {{total}} angezeigt",
     "close": "Aktivitätspunkte-Panel schließen",
     "timeRange": "Zeitraum",
     "scale": "Skala",
     "lastValueLabel": "Letzten Wert an der Achse anzeigen",
     "logChip": "log",
-    "autoChip": "fit",
+    "autoChip": "auto",
     "moreSettings": "Weitere Einstellungen…",
     "scaleMenuAria": "Skaleneinstellungen",
     "logScaleTitle": "Logarithmische Skala umschalten",
     "logTimeTitle": "Logarithmische Zeitachse (Power Law)",
     "autoFitTitle": "Werteachse an die sichtbaren Daten anpassen",
-    "activityFlows": "Aktivitätsflüsse",
+    "activityFlows": "Bewegungsarten",
     "markerSize": "Mindestgröße der Punkte",
     "minBtcSize": "Mindestgröße in BTC für Aktivitätspunkte",
     "groupDotsLabel": "Überlappende Punkte gruppieren",
-    "powerLawLabel": "Power-Law-Ansicht (log Zeit und Kurs)",
+    "powerLawLabel": "Power Law (log. Zeit und Kurs)",
     "allDots": "Alle Punkte",
     "resetMarkerMinimums": "Mindestgrößen zurücksetzen",
     "incomingPayments": "Eingehende Zahlungen",
     "outgoingActivity": "Ausgehende Aktivität",
     "incomingSliderAria": "Mindestgröße eingehender Zahlungspunkte in BTC",
     "outgoingSliderAria": "Mindestgröße ausgehender Aktivitätspunkte in BTC",
-    "mergedMarkersHint": "Punkte, die sich überlappen würden, werden zu einem zusammengefasst und mit der Anzahl beschriftet. Aus: Nur Ereignisse in derselben Spalte teilen sich einen Punkt. Zoome hinein, um sie aufzuteilen, oder fahr über einen zusammengefassten Punkt, um sie aufzulisten.",
+    "mergedMarkersHint": "Zoome hinein, um jede Transaktion einzeln zu sehen, oder fahre über einen zusammengefassten Punkt, um sie aufzulisten.",
     "customMinTitle": "Klicke, um eine eigene BTC-Mindestgröße einzugeben",
     "customMinAria": "Eigene Marker-Mindestgröße in BTC"
   },
   "inspector": {
-    "position": "Position",
+    "position": "Bestand",
     "noDateSelected": "Kein Datum ausgewählt",
     "value": "Wert",
     "btc": "BTC",
@@ -411,7 +411,7 @@
     "expandAria": "Panel ausklappen"
   },
   "balanceChart": {
-    "noHistory": "Noch kein Saldoverlauf – synchronisiere oder importiere eine Wallet, um dieses Diagramm aufzubauen.",
+    "noHistory": "Noch kein Guthabenverlauf – synchronisiere oder importiere eine Wallet, um den Verlauf hier zu sehen.",
     "title": "Guthaben & Performance",
     "fullscreen": "Vollbild",
     "srDescription": "Vergrößerte Ansicht des Guthabens über die Zeit, mit Hover-Scrubber und optionalem Modus nach Verbindung.",
@@ -426,7 +426,7 @@
     "spot": "Spot · BTC/EUR",
     "spotChange": "+ 1,42 % · 24h",
     "totalBalance": "Gesamtguthaben",
-    "pointsSynthesized": "{{count}} Punkte · für die Demo synthetisiert",
+    "pointsSynthesized": "{{count}} Punkte · Demodaten",
     "hoverFooter": "Für Details darüberfahren · Esc zum Schließen"
   },
   "completeness": {
@@ -441,7 +441,7 @@
     "basisStale": "Anschaffungskosten aus veraltetem Journalstand",
     "valueUnavailable": "Kein Marktkurs für einen aktuellen Wert",
     "hint": {
-      "incomplete": "Die Anschaffungskosten sind hier unvollständig: Transaktionen in Quarantäne, ohne Kurs oder mit offener Verwahrungslücke fehlen noch im Journal. Löse sie auf, um exakte Werte zu sehen.",
+      "incomplete": "Ein Teil deines Guthabens hat noch keine Anschaffungskosten – meist ein fehlender Kurs oder eine offene Übertragung. Kläre diese Punkte, um exakte Werte zu sehen.",
       "stale": "Der Journalstand ist veraltet. Verarbeite die Journale neu, um aktuelle Anschaffungskosten zu sehen.",
       "unavailable": "Es gibt keinen Marktkurs, daher zeigt Kassiber keinen aktuellen Wert an."
     }
@@ -455,7 +455,7 @@
       "transaction": "Transaktion",
       "missing": "Fehlend"
     },
-    "incomplete": "Schätzung unvollständig: kein verwendbarer Marktwertkurs für {{assets}}."
+    "incomplete": "Schätzung unvollständig: kein verwendbarer Marktkurs für {{assets}}."
   },
   "exitTaxDepartureTimezone": "Zeitzone des Wegzugs: {{timezone}}",
   "exitTaxReadiness": {
@@ -466,7 +466,7 @@
     "exportDraft": "Unvollständiger Entwurf — Exporte bleiben zur Prüfung verfügbar."
   },
   "exitTax": {
-    "description": "Schätze die österreichische Wegzugsbesteuerung auf deine Bitcoin, falls du deine steuerliche Ansässigkeit aufgibst — eine fiktive Veräußerung zum Marktwert. Gib den Entwurf deiner Steuerberaterin oder deinem Steuerberater.",
+    "description": "Wegzugsbesteuerung für deine Bitcoin bei Aufgabe der österreichischen steuerlichen Ansässigkeit (§ 27 Abs 6 EStG). Schätzung zum Marktwert am gewählten Wegzugsdatum.",
     "departureDate": "Wegzugsdatum",
     "pickDate": "Datum wählen",
     "calendar": {
@@ -491,17 +491,17 @@
       "altExcluded": "Altbestand (ausgenommen)",
       "excludedHoldings": "Ausgenommene Bestände",
       "method": "Methode",
-      "jurisdiction": "Steuerjurisdiktion"
+      "jurisdiction": "Steuergebiet"
     },
     "timing": {
       "deferredTitle": "Ermittelt, aber bis zur Veräußerung aufgeschoben",
-      "deferredBody": "Bei einem Wegzug in einen EU-/EWR-Staat wird die Steuer ermittelt, auf Antrag aber erst erhoben, wenn du die Wirtschaftsgüter tatsächlich veräußerst (Nichtfestsetzung, § 27 Abs 6 Z 1 lit a).",
+      "deferredBody": "Bei einem Wegzug in einen EU-/EWR-Staat wird die Steuer ermittelt, auf Antrag aber erst festgesetzt und erhoben, wenn du die Wirtschaftsgüter tatsächlich veräußerst (Nichtfestsetzung, § 27 Abs 6 Z 1 lit a EStG).",
       "dueTitle": "Sofort mit dem Wegzug fällig",
       "dueBody": "Bei einem Wegzug in einen Drittstaat (nicht EU/EWR) wird die Steuer auf die fiktive Veräußerung mit dem Wegzug fällig."
     },
     "columns": {
       "asset": "Asset",
-      "regime": "Regime",
+      "regime": "Bestandsart",
       "quantity": "Menge",
       "costBasis": "Anschaffungskosten",
       "marketValue": "Marktwert",
@@ -518,7 +518,7 @@
       "excluded": "ausgenommen"
     },
     "holdings": {
-      "title": "Wallet-Bestände (Kontext)"
+      "title": "Wallet-Bestände (Übersicht)"
     },
     "handoff": {
       "title": "Übergabe an die Steuerberatung",
@@ -543,9 +543,9 @@
       "taxFree": "Steuerfrei (Altbestand)",
       "taxable": "Steuerpflichtig (Neubestand)",
       "basisIncomplete": "Die Anschaffungskosten sind unvollständig; Gewinne erscheinen erst, wenn das geklärt ist.",
-      "taxFreeNeedsJournals": "Verarbeite Journale, bevor du dich auf die steuerfreie Aufteilung verlässt.",
-      "taxFreeQuarantines_one": "Prüfe {{count}} Quarantäne, bevor du dich auf die steuerfreie Aufteilung verlässt.",
-      "taxFreeQuarantines_other": "Prüfe {{count}} Quarantänen, bevor du dich auf die steuerfreie Aufteilung verlässt."
+      "taxFreeNeedsJournals": "Verarbeite die Journale, bevor du dich auf die Aufteilung in steuerfrei und steuerpflichtig verlässt.",
+      "taxFreeQuarantines_one": "Kläre {{count}} Eintrag in Quarantäne, bevor du dich auf die Aufteilung in steuerfrei und steuerpflichtig verlässt.",
+      "taxFreeQuarantines_other": "Kläre {{count}} Einträge in Quarantäne, bevor du dich auf die Aufteilung in steuerfrei und steuerpflichtig verlässt."
     },
     "flows": {
       "title": "Ein- und Ausgänge, letzte 12 Monate",
@@ -553,7 +553,138 @@
       "received": "Erhalten",
       "spent": "Ausgegeben",
       "fees": "Gebühren",
-      "fiatIncomplete": "Einige davon sind nicht in {{currency}} bewertet, daher sind die Summen in Bitcoin."
+      "fiatIncomplete": "Einige Transaktionen sind nicht in {{currency}} bewertet, daher werden die Summen in Bitcoin angezeigt."
+    },
+    "age": {
+      "title": "Bestand nach Behaltedauer",
+      "description": "Wie lange der Bestand gehalten wird, in vier Altersstufen.",
+      "band0": "Unter 1 Jahr",
+      "band1": "1–2 Jahre",
+      "band2": "2–4 Jahre",
+      "band3": "4 Jahre und mehr",
+      "olderThanYear": "1 Jahr oder länger gehalten",
+      "noneHeld": "Noch keine Bitcoin im Bestand.",
+      "ruleDays": "Langfristig nach {{days}} Tagen laut Buchregel · je Tranche im Gewinnbericht",
+      "ruleOverOneYear": "Langfristig nach mehr als 1 Jahr laut Buchregel · je Tranche im Gewinnbericht"
+    },
+    "attention": {
+      "description": "Nur was auf dich wartet: Prüfung, fehlgeschlagene Quellen, Journale, blockierte Berichte.",
+      "calm": "Nichts braucht Aufmerksamkeit.",
+      "more": "+{{count}} weitere"
+    },
+    "goal": {
+      "title": "Bestandsziel",
+      "description": "Fortschritt zu einem selbst gesetzten Bestandsziel und das Tempo dorthin.",
+      "editGoal": "Ziel bearbeiten…",
+      "setGoal": "Ziel festlegen…",
+      "noGoal": "Lege ein Ziel für deinen Bestand fest.",
+      "ofGoal": "von {{goal}}",
+      "toGo": "noch {{amount}}",
+      "reached": "Ziel erreicht",
+      "paceLine": "{{amount}} in den letzten 12 Monaten",
+      "etaMonths_one": "≈ {{count}} Monat in diesem Tempo",
+      "etaMonths_other": "≈ {{count}} Monate in diesem Tempo",
+      "etaYears_one": "≈ {{count}} Jahr in diesem Tempo",
+      "etaYears_other": "≈ {{count}} Jahre in diesem Tempo",
+      "etaYearsMonths": "≈ {{years}} J. {{months}} M. in diesem Tempo",
+      "noPace": "Keine Nettozukäufe in den letzten 12 Monaten",
+      "progressAria": "Fortschritt {{percent}}",
+      "sheetHint": "Die angestrebte Bestandsgröße in Bitcoin. Wird auf diesem Gerät gespeichert.",
+      "fieldLabel": "Ziel (BTC)",
+      "removeGoal": "Ziel entfernen",
+      "error": {
+        "empty": "Gib ein Ziel ein.",
+        "notANumber": "Gib einen Betrag wie 1 oder 0,5 ein.",
+        "tooPrecise": "Höchstens acht Nachkommastellen (1 Sat).",
+        "zero": "Das Ziel muss größer als null sein.",
+        "tooLarge": "Das Ziel kann 21 Millionen BTC nicht übersteigen."
+      },
+      "saved": "Bestandsziel gespeichert.",
+      "removed": "Bestandsziel entfernt."
+    },
+    "grid": {
+      "statsTitle": "Kennzahlen",
+      "gridAria": "Widgets der Übersicht",
+      "edit": "Bearbeiten",
+      "editHome": "Übersicht bearbeiten",
+      "editing": "Widgets werden bearbeitet. Widget ziehen, um es zu verschieben.",
+      "editDone": "Bearbeiten der Widgets beendet.",
+      "addWidget": "Widget hinzufügen",
+      "addWidgetMore": "Widget hinzufügen…",
+      "changeSize": "Größe ändern",
+      "reset": "Standard wiederherstellen",
+      "resetDone": "Widgets auf den Standard zurückgesetzt.",
+      "sizeLabel": "Größe",
+      "size": {
+        "small": "Klein",
+        "medium": "Mittel",
+        "large": "Groß",
+        "xlarge": "Sehr groß"
+      },
+      "remove": "Widget entfernen",
+      "removeNamed": "{{name}} entfernen",
+      "removed": "{{name}} entfernt.",
+      "added": "{{name}} hinzugefügt, {{size}}.",
+      "moved": "{{name}} verschoben, Position {{pos}} von {{of}}.",
+      "sized": "{{name}}: Größe {{size}}.",
+      "oneSize": "{{name}} hat nur diese Größe.",
+      "edge": "{{name}} lässt sich nicht weiter verschieben.",
+      "tile": "{{name}}, {{size}}, Position {{pos}} von {{of}}",
+      "keys": "Pfeiltasten verschieben, S ändert die Größe, Entf entfernt, Esc beendet.",
+      "sizeOf": "Größe von {{name}} ändern: {{size}}",
+      "galleryTitle": "Widgets",
+      "galleryHint": "Widget und Größe wählen.",
+      "onHome": "Hinzugefügt",
+      "previewOf": "Vorschau: {{name}}, {{size}}",
+      "emptyHome": "Keine Widgets in der Übersicht.",
+      "flowsEmpty": "In den letzten zwölf Monaten wurde kein Geld bewegt.",
+      "clearGoal": "Ziel entfernen",
+      "desc": {
+        "stats": "Bitcoin-Bestand, Kurs und Portfoliowert auf einen Blick.",
+        "chart": "Bestand und Aktivität im Zeitverlauf, mit Zoom und Zeitraum.",
+        "recent": "Die neuesten Transaktionen.",
+        "holdings": "Wo die Bitcoin liegen, nach Wallet und Quelle.",
+        "taxYear": "Realisierte und unrealisierte Gewinne in diesem Jahr.",
+        "flows": "Erhalten und ausgegeben, Monat für Monat.",
+        "assets": "Was das Buch hält, nach Asset und Layer."
+      }
+    }
+  },
+  "chartTools": {
+    "resetZoom": "Zoom zurücksetzen",
+    "toolsGroup": "Zoom und Werkzeuge",
+    "crosshair": "Fadenkreuz",
+    "measure": "Messen",
+    "measureShortcut": "⇧ ziehen",
+    "percentTitle": "Prozentuale Veränderung seit Beginn des sichtbaren Bereichs",
+    "plotLabel": "Diagrammfläche",
+    "plotKeys": "Ziehen zoomt in einen Zeitraum, Umschalt+Ziehen misst, Option+Ziehen (Alt+Ziehen) oder die Pfeiltasten verschieben. Plus und Minus zoomen, 0 setzt den Zoom zurück, Esc bricht ab.",
+    "days_one": "{{count}} Tag",
+    "days_other": "{{count}} Tage",
+    "measureBalance": "Bestand",
+    "measureValue": "Wert",
+    "measureHint": "Zum Messen über das Diagramm ziehen",
+    "brushStart": "Beginn des Zeitfensters",
+    "brushEnd": "Ende des Zeitfensters",
+    "brushWindow": "Zeitfenster"
+  },
+  "holdingsByAsset": {
+    "title": "Bestände nach Asset",
+    "aria": "Bestände nach Asset",
+    "empty": "Noch keine Bestände in einer Wallet.",
+    "noPrice": "Kein Preis",
+    "noPriceHint": "Für dieses Asset gibt es keinen Marktpreis; Kassiber zeigt daher keinen Wert an, statt zu schätzen.",
+    "synthetic": "Synthetisches Beispiel",
+    "group": {
+      "bitcoin": "Bitcoin",
+      "fiat": "Fiat · {{code}}",
+      "other": "Sonstige Assets"
+    },
+    "row": {
+      "onchain": "On-chain",
+      "lightning": "Lightning",
+      "liquid": "Liquid",
+      "cash": "Fiat-Guthaben"
     }
   }
 }

@@ -101,16 +101,21 @@ fn ui_number(q: f64) -> String {
         .split_once('.')
         .map(|(a, b)| (a.to_owned(), Some(b.to_owned())))
         .unwrap_or((txt.clone(), None));
-    let de = crate::i18n::lang() == crate::i18n::Lang::De;
+    let (sep, dec) = match crate::i18n::lang() {
+        crate::i18n::Lang::En => (',', '.'),
+        crate::i18n::Lang::De => ('\u{a0}', ','),
+        crate::i18n::Lang::DeDe => ('.', ','),
+        crate::i18n::Lang::DeCh => ('’', '.'),
+    };
     let mut g = String::new();
     for (i, ch) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
-            g.push(if de { '\u{a0}' } else { ',' });
+            g.push(sep);
         }
         g.push(ch);
     }
     match frac {
-        Some(f) => format!("{g}{}{f}", if de { ',' } else { '.' }),
+        Some(f) => format!("{g}{dec}{f}"),
         None => g,
     }
 }

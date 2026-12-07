@@ -143,11 +143,12 @@ pub fn can_show_clear(summary: &Value, review_count: usize) -> bool {
         && summary["canonical_issue_count"].as_i64().unwrap_or(0) == 0
 }
 
-pub const RESIDUAL_CLASSIFICATIONS: [&str; 6] = [
+pub const RESIDUAL_CLASSIFICATIONS: [&str; 7] = [
     "external_payment",
     "external_disposal",
     "external_gift",
     "external_loss",
+    "network_fee",
     "retained_custody",
     "suspense_continuation",
 ];
@@ -174,14 +175,6 @@ pub fn fmt_msat(v: &Value, asset: &str) -> String {
     }
 }
 
-const MONTHS_EN: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-/// `Intl.DateTimeFormat("de", {month: "short"})`.
-const MONTHS_DE: [&str; 12] = [
-    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.",
-];
-
 /// `formatDate(value, i18n.language)`: `Aug 30, 2022` / `30. Aug. 2022`, or a dash.
 pub fn fmt_date(v: Option<&str>) -> String {
     let Some(s) = v.filter(|s| !s.is_empty()) else {
@@ -190,10 +183,7 @@ pub fn fmt_date(v: Option<&str>) -> String {
     let Some(d) = crate::format::Day::parse(s) else {
         return s.to_owned();
     };
-    match crate::i18n::lang() {
-        crate::i18n::Lang::En => format!("{} {}, {}", MONTHS_EN[d.m as usize - 1], d.d, d.y),
-        crate::i18n::Lang::De => format!("{}. {} {}", d.d, MONTHS_DE[d.m as usize - 1], d.y),
-    }
+    d.long_ui()
 }
 
 /// The plan request for an action (`bridgePreviewArgs`, `reopenPreviewArgs`, …).

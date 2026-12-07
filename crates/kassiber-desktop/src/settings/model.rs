@@ -1089,64 +1089,39 @@ pub fn effort_options(provider: &Value, models: &[Value]) -> Vec<&'static str> {
     if out.is_empty() { ALL.to_vec() } else { out }
 }
 
-/// `checkedAgo` (English/German relative time, `numeric: "auto"`).
+/// `checkedAgo` (relative time, `numeric: "auto"`).
 pub fn checked_ago(checked_at: Option<&str>, now: f64) -> Option<String> {
+    use crate::i18n::{t, tc};
     let at = crate::format::parse_ts(checked_at?)?;
     let secs = (at - now).round();
-    let de = crate::i18n::lang() == crate::i18n::Lang::De;
     let abs = secs.abs();
-    let (n, unit) = if abs < 45.0 {
-        return Some(if de { "jetzt".into() } else { "now".into() });
-    } else if abs < 45.0 * 60.0 {
-        (
-            (secs / 60.0).round(),
-            if de {
-                ("Minute", "Minuten")
-            } else {
-                ("minute", "minutes")
-            },
-        )
+    if abs < 45.0 {
+        return Some(t("common:relativeTime.now"));
+    }
+    let (n, unit) = if abs < 45.0 * 60.0 {
+        ((secs / 60.0).round(), "Minutes")
     } else if abs < 22.0 * 3600.0 {
-        (
-            (secs / 3600.0).round(),
-            if de {
-                ("Stunde", "Stunden")
-            } else {
-                ("hour", "hours")
-            },
-        )
+        ((secs / 3600.0).round(), "Hours")
     } else {
-        (
-            (secs / 86400.0).round(),
-            if de {
-                ("Tag", "Tagen")
-            } else {
-                ("day", "days")
-            },
-        )
+        ((secs / 86400.0).round(), "Days")
     };
-    let k = n.abs() as i64;
-    if de {
-        let word = if k == 1 { unit.0 } else { unit.1 };
-        return Some(if n < 0.0 {
-            format!("vor {k} {word}")
+    let k = n.abs() as usize;
+    if k == 1 && unit == "Days" {
+        return Some(t(if n < 0.0 {
+            "common:relativeTime.yesterday"
         } else {
-            format!("in {k} {word}")
-        });
+            "common:relativeTime.tomorrow"
+        }));
     }
-    if k == 1 && unit.0 == "day" {
-        return Some(if n < 0.0 {
-            "yesterday".into()
-        } else {
-            "tomorrow".into()
-        });
-    }
-    let word = if k == 1 { unit.0 } else { unit.1 };
-    Some(if n < 0.0 {
-        format!("{k} {word} ago")
-    } else {
-        format!("in {k} {word}")
-    })
+    let key = match (unit, n < 0.0) {
+        ("Minutes", true) => "common:relativeTime.minutesAgo",
+        ("Minutes", false) => "common:relativeTime.inMinutes",
+        ("Hours", true) => "common:relativeTime.hoursAgo",
+        ("Hours", false) => "common:relativeTime.inHours",
+        (_, true) => "common:relativeTime.daysAgo",
+        (_, false) => "common:relativeTime.inDays",
+    };
+    Some(tc(key, k, &[]))
 }
 
 /// Shell-quotes like `agentAccess.ts`.

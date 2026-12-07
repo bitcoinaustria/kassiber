@@ -580,16 +580,26 @@ pub(super) fn priced_pairs(conn: &Connection, scope: &Scope<'_>) -> Result<Value
                 .entry((side, text(&leg, "transaction_id")))
                 .or_default() += crate::pair_spec::n(&value(&leg, "amount_msat"));
         }
+        // A shortfall the owner attested as network fees is booked: it is
+        // not principal left to link.
+        if let Some(fee) = crate::pair_spec::attested_fee(row) {
+            *linked
+                .entry(("out", text(&value(row, "out"), "transaction_id")))
+                .or_default() += fee;
+        }
     }
     for row in &mut list {
         let out = value(row, "out");
         // Only such a pair lets its transactions take further pairs.
-        let shares_legs = crate::pair_authoring::reusable(&dict([
-            ("out_asset", value(&out, "asset")),
-            ("in_asset", value(&value(row, "in"), "asset")),
-            ("policy", value(row, "policy")),
-            ("kind", value(row, "kind")),
-        ]));
+        // A pair whose own term fixes its fee is never grouped.
+        let shares_legs = !crate::pair_spec::fixed_fee(row)
+            && crate::pair_authoring::reusable(&dict([
+                ("out_asset", value(&out, "asset")),
+                ("in_asset", value(&value(row, "in"), "asset")),
+                ("policy", value(row, "policy")),
+                ("kind", value(row, "kind")),
+                ("pair_source", value(row, "pair_source")),
+            ]));
         let (_, fee) = priced(&out, &value(row, "swap_fee_msat"));
         let Value::Dict(fields) = row else { continue };
         for (name, leg) in fields.iter_mut() {

@@ -537,6 +537,21 @@ fn stored_transfer_audit(conn: &Connection, profile_id: &str) -> Result<[Py; 5]>
         ORDER BY d.occurred_at ASC, d.decision_id ASC",
         &[text_param(profile_id)],
     )?;
+    // A shortfall the owner attested as network fees is booked from the
+    // source debit like its observed fee; the pair's relation keeps it.
+    let mut attested = std::collections::HashMap::new();
+    for row in query(
+        conn,
+        "SELECT out_transaction_id, swap_fee_msat FROM journal_custody_projection_relations
+         WHERE profile_id = ? AND relation_kind = 'move'
+           AND swap_fee_kind = 'owner_attested_network_fee'",
+        &[text_param(profile_id)],
+    )? {
+        let fee = int_or_zero(row.get("swap_fee_msat"))?;
+        *attested
+            .entry(py_str(&py(row.get("out_transaction_id"))))
+            .or_insert_with(|| BigInt::from(0)) += fee;
+    }
     let mut fee_emitted = std::collections::HashSet::new();
     let mut same_asset = Vec::new();
     let mut custody = Vec::new();
@@ -546,6 +561,9 @@ fn stored_transfer_audit(conn: &Connection, profile_id: &str) -> Result<[Py; 5]>
         let mut fee = BigInt::from(0);
         if fee_emitted.insert(source_id.clone()) {
             fee = int_or_zero(row.get("source_fee_msat"))?;
+            if let Some(extra) = attested.get(&source_id) {
+                fee += extra.clone();
+            }
         }
         if row.get("source_asset") == row.get("target_asset") {
             let sent = amount.clone() + fee.clone();

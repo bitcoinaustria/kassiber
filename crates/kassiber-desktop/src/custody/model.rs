@@ -68,11 +68,16 @@ pub fn msat_btc(msat: i128) -> String {
 pub fn msat_sats(msat: i128) -> String {
     let neg = msat < 0;
     let a = msat.unsigned_abs();
-    let de = crate::i18n::lang() == crate::i18n::Lang::De;
-    let mut txt = group(&(a / 1000).to_string(), if de { '\u{a0}' } else { ',' });
+    let (sep, dec) = match crate::i18n::lang() {
+        crate::i18n::Lang::En => (',', '.'),
+        crate::i18n::Lang::De => ('\u{a0}', ','),
+        crate::i18n::Lang::DeDe => ('.', ','),
+        crate::i18n::Lang::DeCh => ('’', '.'),
+    };
+    let mut txt = group(&(a / 1000).to_string(), sep);
     let rem = a % 1000;
     if rem != 0 {
-        txt.push(if de { ',' } else { '.' });
+        txt.push(dec);
         txt.push_str(format!("{rem:03}").trim_end_matches('0'));
     }
     format!("{}{txt} sats", if neg { "−" } else { "" })
@@ -392,6 +397,7 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
                 | "exchange_lightning_hash"
                 | "exchange_recorded_counterpart"
                 | "bark_txid_exact"
+                | "btcpay_txid_exact"
         )
 }
 
@@ -612,7 +618,17 @@ pub fn build_linked_moves(
             listed.source = Source::Reviewed;
             listed.pair_id = Some(p.id.clone());
             listed.pair_kind = Some(p.kind.clone());
-            if p.swap_fee_msat.is_some_and(|f| f != 0) {
+            let attested = p.raw["swap_fee_kind"].as_str() == Some("owner_attested_network_fee");
+            let observed = listed.fee_msat.filter(|f| *f != 0);
+            if attested && observed.is_some() {
+                // The term keeps only the shortfall the owner attested; the move also paid the
+                // fee its send states.
+                listed.fee_msat = observed.zip(p.swap_fee_msat).map(|(o, a)| o + a);
+                listed.fee_fiat = listed
+                    .fee_fiat
+                    .zip(p.swap_fee_fiat_value)
+                    .map(|(o, a)| o + a);
+            } else if p.swap_fee_msat.is_some_and(|f| f != 0) {
                 listed.fee_msat = p.swap_fee_msat;
                 listed.fee_fiat = p.swap_fee_fiat_value;
             }
@@ -969,6 +985,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "exchange_lightning_hash" => "exchangeLightning",
         "exchange_recorded_counterpart" => "exchangeRecorded",
         "bark_txid_exact" => "bark",
+        "btcpay_txid_exact" => "btcpay",
         _ => "chain",
     }
 }
@@ -976,9 +993,8 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 /// `fixedLinkKind`.
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
-        "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark" => {
-            "chain"
-        }
+        "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark"
+        | "btcpay" => "chain",
         k => k,
     }
 }
@@ -1006,6 +1022,7 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "exchange_lightning_hash" => "custodyGaps:lineage.evidence.exchangeLightning",
         "exchange_recorded_counterpart" => "custodyGaps:lineage.evidence.exchangeRecorded",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
+        "btcpay_txid_exact" => "custodyGaps:lineage.evidence.btcpayTxid",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
         }
@@ -1061,6 +1078,18 @@ mod tests {
         assert_eq!(moves.len(), 1);
         assert_eq!(moves[0].source, Source::Reviewed);
         assert_eq!(moves[0].pair_id.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn an_attested_fee_adds_to_the_observed_fee() {
+        let lin = Lineage::parse(
+            &json!({"out_transaction_id":"a","in_transaction_id":"b","occurred_at":"2024-01-01T00:00:00Z","asset":"BTC","amount_msat":"1000","custody_state":"internal_reviewed","evidence_reason":"reviewed_custody_component","rail":"bitcoin","basis_state":"eligible","from_wallet_label":"A","to_wallet_label":"B","fee_msat":"100000"}),
+        );
+        let pair = Pair::parse(
+            &json!({"id":"p","out_transaction_id":"a","in_transaction_id":"b","kind":"manual","policy":"carrying-value","swap_fee_msat":359000,"swap_fee_kind":"owner_attested_network_fee","out":{"transaction_id":"a","wallet":"A","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000},"in":{"transaction_id":"b","wallet":"B","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000}}),
+        );
+        let moves = build_linked_moves(&[lin], &[pair], &[]);
+        assert_eq!(moves[0].fee_msat, Some(459_000));
     }
 
     #[test]

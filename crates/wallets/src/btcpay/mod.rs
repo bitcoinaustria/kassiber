@@ -8,6 +8,7 @@ pub mod create;
 pub(crate) mod ledger;
 pub mod provenance;
 pub mod setup;
+pub mod synced;
 
 use args::{opt_str, py_text};
 use kassiber_chain::btcpay::{permissions, url};

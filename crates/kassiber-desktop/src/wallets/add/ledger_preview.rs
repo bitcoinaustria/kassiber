@@ -155,6 +155,8 @@ fn format_number(v: f64, lang: Lang) -> String {
     let (group, dec) = match lang {
         Lang::En => (',', '.'),
         Lang::De => ('\u{a0}', ','),
+        Lang::DeDe => ('.', ','),
+        Lang::DeCh => ('’', '.'),
     };
     let mut g = String::new();
     // de-AT groups plain numbers only from five digits (`1234`, `12 345`).

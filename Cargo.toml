@@ -83,3 +83,9 @@ opt-level = 3
 # test run. Assertions and overflow checks stay on.
 [profile.dev.package.kassiber-envelope]
 opt-level = 3
+
+# Pure-Rust DEFLATE backs PDF/XLSX/ZIP rendering, demo-book.sql.gz restore,
+# and gzipped golden fixtures across the workspace; optimizing this one leaf
+# crate removes tens of seconds from debug tests with negligible build cost.
+[profile.dev.package.miniz_oxide]
+opt-level = 3

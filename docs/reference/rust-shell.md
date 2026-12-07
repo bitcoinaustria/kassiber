@@ -2324,7 +2324,7 @@ journals when the reimport had no pricing or metadata update. A withdrawal-only
 reproduction returned `reactivated=1`, `journal_invalidated=false` and an
 unchanged input version. The committed regression was run before the fix and
 failed specifically for the unpriced/excluded case; it lives in
-[`tests/test_twentyonebitcoin_import.py`](../../tests/test_twentyonebitcoin_import.py).
+`tests/test_twentyonebitcoin_import.py` (tag `archive/python-backend`).
 
 Both coordinators now invalidate once when cleanup reactivates a row and the
 ordinary import has not already invalidated. Priced updates still invalidate
@@ -6916,7 +6916,7 @@ extra schema is refused by native process startup and is not counted as
 process parity. Partial statement failures, busy/deferred commits and late
 response-projection failures roll back the entire native batch on both stores.
 
-The [batch reproduction](../../crates/reports/scripts/repro_python_source_funds_batch_projection_commit.py)
+The batch reproduction (`crates/reports/scripts/repro_python_source_funds_batch_projection_commit.py`, tag `archive/python-backend`)
 records Python's post-commit response-projection failure on SQLite and SQLCipher.
 Both links remain reviewed after Python fails to render a corrupt stored amount.
 Native admission deliberately keeps projection before commit and rolls back
@@ -13486,7 +13486,7 @@ all tables, hashes and zero fallbacks. Generated UUIDs are mapped only after
 matching their link endpoints/type/method and proving v4 identities. Process
 fixtures retain the account HOME and use disposable roots under this worktree.
 
-The [Python projection reproduction](../../crates/reports/scripts/repro_python_source_funds_pass_projection.py)
+The Python projection reproduction (`crates/reports/scripts/repro_python_source_funds_pass_projection.py`, tag `archive/python-backend`)
 confirms that outermost suggestion savepoint release or bulk-review commit can
 persist corrupt allocation rows before response projection fails on both
 bindings. Rust keeps the current stage's write and projection atomic, retaining
@@ -17334,7 +17334,7 @@ it checks.
 
 A Developer-ID-signed copy of the Rust app (no provisioning profile, so no
 Keychain entitlements) on a throwaway book:
-[macOS validation](macos-validation.md#b-touch-id-r6-4) records the steps.
+[macOS validation](macos-validation.md#b-notes-touch-id-hardware-run) records the steps.
 The helper accepted the Rust sidecar as its parent and refused an ad-hoc,
 a wrongly identified and an out-of-bundle sidecar; the CLI refused a shell
 parent. Enrollment reached the helper's protected-keychain store and failed
@@ -18490,6 +18490,8 @@ else byte for byte.
 | `ui.connections.exchange.status`, `.test`, `.create` and `.sync` set up and sync exchange API connections in the desktop ([exchange connections in the desktop](exchange-desktop.md)); Python does not advertise them and answers each with `daemon_unavailable` without writing; the Rust daemon advertises them after Python's kinds | the desktop flow is new in Rust | `exchange_api/tests/desktop_api.rs`, `tests/test_rust_exchange_desktop.py`, `tests/test_python_rust_only_exchange_desktop.py`, `crates/runtime/tests/capabilities.rs`, `tests/test_connection_catalog_drift.py` |
 | `wallets coverage [--wallet W] [--period-end D] [--check-file]` and `wallets attest-coverage --wallet W (--kind K --date D [--note N] \| --clear)`, and the daemon kinds `ui.sources.coverage` and `ui.sources.attest_coverage` ([source coverage](desktop.md#sources-live-sync-and-file-snapshots)); they follow `sync-bitpanda` in usage, are described from the in-tree `crates/cli/tests/data/rust_only_describe.json`, carry `read` and `accounting_decisions`, are AI and MCP tools appended after Python's catalog so every Python tool keeps its index, and the daemon lists the kinds in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave them out of `daemon.ready` | coverage is new in Rust | `crates/cli/tests/describe_drift.rs`, `argparse_parity.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`), `crates/kassiber/tests/desktop_sources.rs` |
 | `wallets checkpoints list\|add\|remove\|import\|export` and `ui.wallets.checkpoints.{list,add,remove,import,export}` ([balance checkpoints](balance-checkpoints.md)); `wallets` usage lists `checkpoints` after `identify`, `commands describe` adds the five leaves (list read, the rest operator), and the daemon advertises the kinds after Python's. Recorded sessions and frozen books predate them: their replays leave the kinds (`kassiber_daemon::RUST_ONLY_KINDS`) and the empty `balance_checkpoints` table (`routing_ports/replay.rs`, `privacy_transport/mod.rs`, `black_box/legacy_ledger.rs`) out of the comparison. The assistant and MCP get `ui_wallets_checkpoints_list|add|remove` ([AI](ai.md#balance-checkpoints)), appended last to the tool catalog | new in Rust | `crates/kassiber/tests/black_box/balance_checkpoints.rs`, `crates/cli/tests/describe_drift.rs`, `crates/cli/tests/argparse_parity.rs`, `crates/cli/src/operator.rs` (`wallets_checkpoints_leaves_classify_under_their_own_capability`), `crates/runtime/tests/capabilities.rs` |
+| `wallets checkpoints trace` and the assistant's `ui.wallets.balance_trace` ([balance trace](balance-checkpoints.md#balance-trace)); a sixth `wallets checkpoints` leaf (capability `read`, described from the Rust tree as the other checkpoint leaves are); the AI tool is appended last to the catalog and MCP classifies it like `ui.wallets.checkpoints.list`; no daemon kind | new in Rust | `crates/workspace/src/balance_trace.rs`, `crates/cli/src/operator.rs`, `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/black_box/ai_tools.rs`, `crates/kassiber/tests/black_box/balance_checkpoints.rs` |
+| `journals quarantine explain` and the assistant's `ui.journals.quarantine_explain` ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)); `journals quarantine` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed before `journals verify` (capability `read`, like `quarantine show`); the AI tool is appended last to the catalog, and MCP classifies it like `ui.journals.quarantine` | new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/journals/src/quarantine/explain.rs`, `crates/kassiber/tests/black_box/ai_tools.rs` |
 | `journals verify` ([journal reproducibility](replay-bundle.md#reproducibility-check)); `journals` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed after the group's last Python leaf (capability `read`) | the check is new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs` |
 | `profiles settings` (read) and `profiles configure` (an accounting decision, `--dry-run`) ([book settings](tax.md#book-settings)); `profiles` usage lists them after Python's choices; `commands describe` adds them from their own reviewed entries (capabilities as `profiles get` and `profiles set`) | every setting of any book, with a preview, and the book's own tax calendar are new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
 | `ui.profiles.settings` (read) | the desktop's book settings for any book; not an AI tool yet | `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |

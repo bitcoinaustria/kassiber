@@ -225,7 +225,7 @@ Important behavior:
 - cost basis is currently pooled per asset across all wallets in one set of
   books; narrower scopes fail closed unless that country policy explicitly
   advertises and implements them
-- self-transfers between user-owned wallets become same-asset moves (`transfer_out`/`transfer_in` journal legs, and a `transfer_fee` entry for a fee) when Kassiber can prove the relationship
+- self-transfers between user-owned wallets become same-asset moves (`transfer_out`/`transfer_in` journal legs, and a `transfer_fee` entry for a fee) when Kassiber can prove the relationship; a shortfall the owner attested as network fees on a reviewed pair (a channel close the source row states without its fee) is the same `transfer_fee` as an observed fee ([custody components](custody-components.md#a-channel-close-to-your-own-wallet))
 - explicit inbound `kind` values such as `income`, `interest`, `staking`, `mining`, `airdrop`, `hardfork`, `lending_interest`, and `routing_income` are promoted into earn-like receipts; valued `wages` preserve their source provenance but process as an ordinary `BUY` acquisition with the reviewed EUR value as basis, while wage-tax reporting remains outside Kassiber; unlabeled inbound rows stay conservative and process as `BUY`
 - missing or ambiguous tax inputs quarantine instead of being silently guessed
 
@@ -353,7 +353,8 @@ and only the owner's exclusion clears a gross-fee hold or a movement
 Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
 A platform's Lightning payout or deposit and one of the owner's Lightning
 wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
-Bark) naming the same settled payment hash book as a transfer at carrying
+Bark), or two of the owner's Lightning wallets on one known network,
+naming the same settled payment hash book as a transfer at carrying
 value when the recipient's principal equals the payer's exactly, the
 hash names no other row, and at least one side's hash comes from one of
 Kassiber's own adapters rather than a generic file (`exchange_lightning_hash`); the payer's fee stays
@@ -539,7 +540,13 @@ Inspect quarantined transactions:
 ```bash
 kassiber journals quarantined
 kassiber journals quarantine show --transaction <TRANSACTION_ID>
+kassiber journals quarantine explain --transaction <TRANSACTION_ID>
 ```
+
+`explain` adds the causal chain: the row's msat effect left out of its wallet's
+book balance, its pair and components, unresolved msat and any component
+compile failure, the rows waiting on it, and the review steps that would
+resolve it ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)).
 
 Typed resolution paths:
 

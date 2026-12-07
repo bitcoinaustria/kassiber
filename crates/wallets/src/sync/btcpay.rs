@@ -223,6 +223,47 @@ fn page_field_or(meta: &Value, key: &str, default: Value) -> Value {
     get(meta, key).cloned().unwrap_or(default)
 }
 
+/// The checkpoint key saying this wallet's history was read in full once
+/// because rows lacked the sync's stamp
+/// (`file_import::generic_json::BTCPAY_SYNC`); a row the full read could not
+/// stamp (one BTCPay no longer lists) never forces another.
+const ROW_PROVENANCE: &str = "btcpay_row_provenance";
+
+/// The checkpoint a wallet-history read starts from, and whether it reads
+/// the whole history: once, when rows the sync stored before it stamped
+/// them (outside file import batches) lack the marker, since unchanged
+/// pages return no rows and would never stamp them.
+fn history_checkpoint(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    checkpoint: &Value,
+) -> Result<(Value, bool)> {
+    if truthy(&page_field(checkpoint, ROW_PROVENANCE)) {
+        return Ok((checkpoint.clone(), false));
+    }
+    let unstamped: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM transactions t
+               WHERE t.profile_id = ?1 AND t.wallet_id = ?2
+                 AND (CASE WHEN json_valid(t.raw_json) AND json_type(t.raw_json) = 'object'
+                   THEN json_type(t.raw_json, '$.TransactionId') IS NOT NULL
+                     AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL
+                   ELSE 0 END)
+                 AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b
+                   WHERE b.transaction_id = t.id))",
+            [scope.profile_id, scope.wallet_id().as_str()],
+            |row| row.get(0),
+        )
+        .map_err(crate::database_error)?;
+    if !unstamped {
+        return Ok((checkpoint.clone(), false));
+    }
+    let mut from = checkpoint.clone();
+    pop(&mut from, "btcpay_pages");
+    pop(&mut from, "btcpay_pagination");
+    Ok((from, true))
+}
+
 /// `_sync_btcpay_wallet` for a wallet whose `sync_source` is BTCPay.
 pub(crate) fn sync_wallet(
     conn: &Connection,
@@ -279,14 +320,9 @@ pub(crate) fn sync_wallet(
     // Payouts first: they tell the wallet import how much of a send was fee.
     let (mut provenance, provenance_checkpoint) =
         store_provenance(&env, scope, &name, &store_id, false, &previous_provenance)?;
+    let (read_from, reread) = history_checkpoint(conn, scope, &checkpoint)?;
     let (rows, meta) = wallet_history(
-        &env,
-        scope,
-        &backend,
-        &store_id,
-        &method,
-        page_size,
-        &checkpoint,
+        &env, scope, &backend, &store_id, &method, page_size, &read_from,
     )?;
     // The store's provenance is already written; the import stands alone.
     nested(conn, || {
@@ -371,6 +407,14 @@ pub(crate) fn sync_wallet(
             ] {
                 set(&mut checkpoint, key, value);
             }
+            // Recorded only once a full read happened, so a wallet whose
+            // rows were stamped from the start keeps Python's checkpoint.
+            if reread {
+                set(&mut checkpoint, ROW_PROVENANCE, Value::Int(1.into()));
+            }
+        }
+        if reread {
+            set(&mut outcome, "provenance_reread", Value::Bool(true));
         }
         for (key, value) in fields {
             set(&mut outcome, key, value);
@@ -383,6 +427,58 @@ pub(crate) fn sync_wallet(
         }
         Ok(outcome)
     })
+}
+
+/// The checkpoint key saying this Bark wallet's history was read once to
+/// stamp Lightning rows the sync stored before it stamped them
+/// (`file_import::BARK_SYNC`).
+const BARK_ROW_PROVENANCE: &str = "bark_row_provenance";
+
+/// The checkpoint a Bark wallet read starts from, and whether it reads the
+/// whole history: once, when Lightning rows (`file_import::BARK_SYNC`) or
+/// on-chain principal rows naming their transaction (`_kassiber_provenance`)
+/// of the wallet outside every file import batch lack the sync's stamp,
+/// since known pages stop the read and would never stamp them.
+fn bark_history_checkpoint(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    checkpoint: &Value,
+) -> Result<(Value, bool)> {
+    if truthy(&page_field(checkpoint, BARK_ROW_PROVENANCE)) {
+        return Ok((checkpoint.clone(), false));
+    }
+    let unstamped: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM transactions t
+               WHERE t.profile_id = ?1 AND t.wallet_id = ?2
+                 AND (CASE WHEN json_valid(t.raw_json) AND json_type(t.raw_json) = 'object'
+                   THEN json_extract(t.raw_json, '$.source') = ?3
+                     AND ((t.payment_hash IS NOT NULL AND t.payment_hash != ''
+                         AND json_extract(t.raw_json, '$.kind') IN ('lightning-send', 'lightning-receive')
+                         AND json_type(t.raw_json, '$.' || ?4) IS NULL)
+                       OR (json_extract(t.raw_json, '$.part') = 'principal'
+                         AND json_extract(t.raw_json, '$.kind') IN ('send-onchain', 'offboard', 'onchain-send', 'onchain-receive')
+                         AND length(trim(coalesce(json_extract(t.raw_json, '$.transaction_hash'), ''))) = 64
+                         AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL))
+                   ELSE 0 END)
+                 AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b
+                   WHERE b.transaction_id = t.id))",
+            [
+                scope.profile_id,
+                scope.wallet_id().as_str(),
+                bark::RAW_SOURCE,
+                file_import::BARK_SYNC,
+            ],
+            |row| row.get(0),
+        )
+        .map_err(crate::database_error)?;
+    if !unstamped {
+        return Ok((checkpoint.clone(), false));
+    }
+    let mut from = checkpoint.clone();
+    pop(&mut from, "btcpay_pages");
+    pop(&mut from, "btcpay_pagination");
+    Ok((from, true))
 }
 
 /// `_sync_bark_wallet`: a store's whole Bark wallet (Bark plugin 0.10 and
@@ -414,10 +510,10 @@ fn bark_wallet(
         deadline: deadline(),
         progress: env.progress,
     };
-    let from = if migrated.is_some() {
-        dict::<&str>([])
+    let (from, reread) = if migrated.is_some() {
+        (dict::<&str>([]), false)
     } else {
-        checkpoint.clone()
+        bark_history_checkpoint(env.conn, scope, &checkpoint)?
     };
     let (rows, meta) = fetch::bark_wallet_rows(reads, store_id, page_size, &from, &mut |row| {
         bark::records(row, &store).map(|_| ())
@@ -546,6 +642,10 @@ fn bark_wallet(
             let mut next = checkpoint.clone();
             pop(&mut next, "btcpay_pages");
             pop(&mut next, "btcpay_pagination");
+            if reread {
+                set(&mut outcome, "provenance_reread", Value::Bool(true));
+                set(&mut next, BARK_ROW_PROVENANCE, Value::Int(1.into()));
+            }
             for (key, value) in [
                 (
                     "backend",
@@ -1078,6 +1178,97 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
 mod tests {
     use super::*;
 
+    /// Bark Lightning or on-chain rows the sync stored before it stamped
+    /// them make the next read take the whole history once; stamped, file-imported or
+    /// other Bark rows, or a checkpoint saying the history was read since,
+    /// do not.
+    #[test]
+    fn unstamped_bark_rows_make_one_full_read() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions(id TEXT, profile_id TEXT, wallet_id TEXT, payment_hash TEXT, raw_json TEXT);
+             CREATE TABLE import_batch_transactions(batch_id TEXT, transaction_id TEXT);",
+        )
+        .unwrap();
+        let wallet = dict([("id", s("w"))]);
+        let scope = Scope {
+            workspace_id: "ws",
+            profile_id: "p",
+            wallet: &wallet,
+        };
+        let paged = dict([
+            ("btcpay_pages", dict([("0", s("x"))])),
+            ("btcpay_pagination", dict::<&str>([])),
+            ("store_id", s("shop")),
+        ]);
+        let read = |checkpoint: &Value| bark_history_checkpoint(&conn, &scope, checkpoint).unwrap();
+        let insert = |id: &str, hash: &str, raw: &str| {
+            conn.execute(
+                "INSERT INTO transactions VALUES(?1, 'p', 'w', ?2, ?3)",
+                [id, hash, raw],
+            )
+            .unwrap();
+        };
+        insert(
+            "stamped",
+            "h",
+            r#"{"source": "btcpay_bark_wallet", "kind": "lightning-send", "_kassiber_bark_sync": true}"#,
+        );
+        insert(
+            "ark",
+            "h",
+            r#"{"source": "btcpay_bark_wallet", "kind": "ark-send"}"#,
+        );
+        insert(
+            "file",
+            "h",
+            r#"{"source": "btcpay_bark_wallet", "kind": "lightning-receive"}"#,
+        );
+        conn.execute(
+            "INSERT INTO import_batch_transactions VALUES('b', 'file')",
+            [],
+        )
+        .unwrap();
+        insert(
+            "onchain-stamped",
+            "",
+            &format!(
+                r#"{{"source": "btcpay_bark_wallet", "part": "principal", "kind": "onchain-receive", "transaction_hash": "{}", "_kassiber_provenance": {{"import_source": "btcpay-bark"}}}}"#,
+                "d".repeat(64)
+            ),
+        );
+        insert(
+            "onchain-pending",
+            "",
+            r#"{"source": "btcpay_bark_wallet", "part": "principal", "kind": "offboard", "transaction_hash": null}"#,
+        );
+        assert_eq!(read(&paged), (paged.clone(), false));
+        // An on-chain row an earlier sync stored without its stamp re-reads.
+        insert(
+            "onchain-old",
+            "",
+            &format!(
+                r#"{{"source": "btcpay_bark_wallet", "part": "principal", "kind": "onchain-receive", "transaction_hash": "{}"}}"#,
+                "d".repeat(64)
+            ),
+        );
+        assert!(read(&paged).1);
+        conn.execute("DELETE FROM transactions WHERE id = 'onchain-old'", [])
+            .unwrap();
+        assert_eq!(read(&paged), (paged.clone(), false));
+        insert(
+            "old",
+            "h",
+            r#"{"source": "btcpay_bark_wallet", "kind": "lightning-receive"}"#,
+        );
+        let (from, reread) = read(&paged);
+        assert!(reread);
+        assert_eq!(from, dict([("store_id", s("shop"))]));
+        let mut done = paged.clone();
+        set(&mut done, BARK_ROW_PROVENANCE, Value::Int(1.into()));
+        assert_eq!(read(&done), (done.clone(), false));
+    }
+
     #[test]
     fn the_bark_import_savepoint_waits_for_another_writer() {
         // `bark_wallet` books, and switches a BTC-ARK ledger, inside `nested`:
@@ -1136,6 +1327,61 @@ mod tests {
         assert_eq!(booked, 2);
         drop(conn);
         clean();
+    }
+
+    /// Rows the sync stored before it stamped them make the next read take
+    /// the whole history once; stamped or file-imported rows, or a
+    /// checkpoint saying the history was read since, do not.
+    #[test]
+    fn unstamped_history_rows_make_one_full_read() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions(id TEXT, profile_id TEXT, wallet_id TEXT, raw_json TEXT);
+             CREATE TABLE import_batch_transactions(batch_id TEXT, transaction_id TEXT);",
+        )
+        .unwrap();
+        let wallet = dict([("id", s("w"))]);
+        let scope = Scope {
+            workspace_id: "ws",
+            profile_id: "p",
+            wallet: &wallet,
+        };
+        let paged = dict([
+            ("btcpay_pages", dict([("0", s("x"))])),
+            (
+                "btcpay_pagination",
+                dict([("legacy_wallet_paths", Value::Bool(true))]),
+            ),
+            ("store_id", s("shop")),
+        ]);
+        let read = |checkpoint: &Value| history_checkpoint(&conn, &scope, checkpoint).unwrap();
+        assert_eq!(read(&paged), (paged.clone(), false));
+        let insert = |id: &str, raw: &str| {
+            conn.execute(
+                "INSERT INTO transactions VALUES(?1, 'p', 'w', ?2)",
+                [id, raw],
+            )
+            .unwrap();
+        };
+        insert(
+            "stamped",
+            r#"{"TransactionId": "t", "_kassiber_provenance": {"import_source": "btcpay"}}"#,
+        );
+        insert("other", r#"{"txid": "t"}"#);
+        insert("file", r#"{"TransactionId": "t"}"#);
+        conn.execute(
+            "INSERT INTO import_batch_transactions VALUES('b', 'file')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(read(&paged), (paged.clone(), false));
+        insert("old", r#"{"TransactionId": "t"}"#);
+        let (from, reread) = read(&paged);
+        assert!(reread);
+        assert_eq!(from, dict([("store_id", s("shop"))]));
+        let mut done = paged.clone();
+        set(&mut done, ROW_PROVENANCE, Value::Int(1.into()));
+        assert_eq!(read(&done), (done.clone(), false));
     }
 
     fn error(code: &str, details: &str) -> AppError {

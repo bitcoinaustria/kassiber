@@ -25676,8 +25676,8 @@
   {
     "id": "exchange-txid-split-sum",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        if all.iter().map(|o| o.amount_msat).sum::<i128>() != principal(source)\n",
-    "replace": "        if false\n",
+    "find": "        if split.iter().flatten().map(|o| o.amount_msat).sum::<i128>() != principal(source) {\n",
+    "replace": "        if false {\n",
     "expect_failing": [
       "split_payout_producer_refuses_inexact_amounts"
     ],
@@ -25889,8 +25889,8 @@
   {
     "id": "graph-coinbase-internal-transfer",
     "file": "crates/custody/src/graph.rs",
-    "find": "        || evidence::coinbase_internal(&kind, &raw)\n    {",
-    "replace": "    {",
+    "find": "        || evidence::coinbase_internal(&kind, &raw)\n",
+    "replace": "",
     "expect_failing": [
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
@@ -25899,12 +25899,82 @@
   {
     "id": "evidence-coinbase-internal-event-key",
     "file": "crates/custody/src/evidence.rs",
-    "find": "        || coinbase_internal(&wallet_kind, raw())\n    {",
-    "replace": "    {",
+    "find": "        || coinbase_internal(&wallet_kind, raw())\n",
+    "replace": "",
     "expect_failing": [
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
     "rule": "A Coinbase move inside Coinbase takes no chain event key from a txid-shaped id."
+  },
+  {
+    "id": "graph-strike-lightning-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::strike_lightning(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A Strike Lightning row's Transaction Hash (a payment hash) gives it no physical scope."
+  },
+  {
+    "id": "evidence-strike-lightning-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || strike_lightning(raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A Strike Lightning row's Transaction Hash (a payment hash) gives it no chain event key."
+  },
+  {
+    "id": "graph-off-chain-rail-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::off_chain_rail(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A row an importer marks with an off-chain normalized_network takes no physical scope."
+  },
+  {
+    "id": "evidence-off-chain-rail-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || off_chain_rail(raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A row an importer marks with an off-chain normalized_network takes no chain event key."
+  },
+  {
+    "id": "evidence-off-chain-rail-typed-txid",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    strip(&text(&raw.field(\"txid\"))).is_empty()\n        && matches!(",
+    "replace": "    true && matches!(",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A typed txid keeps naming its transaction on a row marked off chain, so a contradicting row stays in conflict."
+  },
+  {
+    "id": "graph-river-lightning-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::river_lightning(row, &raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A River Lightning row's Transaction ID gives it no physical scope."
+  },
+  {
+    "id": "evidence-river-lightning-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || river_lightning(row, raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A River Lightning row's Transaction ID gives it no chain event key."
   },
   {
     "id": "evidence-coinbase-object-unscoped",
@@ -26267,5 +26337,307 @@
       "a_stranded_route_reports_its_total_without_locations"
     ],
     "rule": "Stranded amounts are never summed across assets."
+  },
+  {
+    "id": "bark-deposit-promote",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        } else if exchange::deposit_shape(source, target) {",
+    "replace": "        } else if false {",
+    "expect_failing": [
+      "bark_onchain_receive_funded_exactly_by_an_owned_send_books_a_transfer"
+    ],
+    "rule": "An owned send paying exactly a synced Bark onchain-receive books as a transfer."
+  },
+  {
+    "id": "bark-deposit-receive-fee",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        \"inbound\" => kind == RECEIVE_KIND && raw[\"fee_msat\"].as_i64() == Some(0),",
+    "replace": "        \"inbound\" => kind == RECEIVE_KIND,",
+    "expect_failing": [
+      "bark_onchain_receive_funded_exactly_by_an_owned_send_books_a_transfer"
+    ],
+    "rule": "A Bark onchain-receive with a fee of its own is not an exact deposit and stays held."
+  },
+  {
+    "id": "bark-split-sends",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "        graph::is_bark_onchain_row_ref,\n        |out_id, out, _|",
+    "replace": "        |_: &crate::snapshot::Record| false,\n        |out_id, out, _|",
+    "expect_failing": [
+      "bark_send_split_across_two_owned_wallets_books_two_moves"
+    ],
+    "rule": "One Bark send split exactly across several owned wallets books one move per wallet."
+  },
+  {
+    "id": "bark-split-without-row-match",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "if auto.is_empty() && !bark::applies(snapshot) {",
+    "replace": "if auto.is_empty() {",
+    "expect_failing": [
+      "bark_send_split_across_two_owned_wallets_books_two_moves"
+    ],
+    "rule": "A split Bark send forms no row match, so Bark books are searched without one."
+  },
+  {
+    "id": "bark-owner-decided",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "            || amount_time::decided(&pair[\"out\"])\n",
+    "replace": "",
+    "expect_failing": [
+      "bark_rows_the_owner_decided_about_never_link_automatically"
+    ],
+    "rule": "A Bark row the owner set a kind or taxability on is never linked automatically."
+  },
+  {
+    "id": "btcpay-chain-hold",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        let mut unproven = btcpay_chain::hold(context, snapshot, &claimed)?;\n",
+    "replace": "        let mut unproven = btcpay_chain::Held::default();\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_without_provenance_is_held",
+      "btcpay_batch_payout_with_a_known_fee_is_held"
+    ],
+    "rule": "A BTCPay wallet-source send no rule links, naming a transaction another wallet names, is held, never a silent disposal."
+  },
+  {
+    "id": "btcpay-chain-hold-needs-counterpart",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "        if others.is_empty() {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "btcpay_send_without_a_counterpart_is_not_held"
+    ],
+    "rule": "A BTCPay send naming a transaction no other wallet names stays a payment."
+  },
+  {
+    "id": "btcpay-chain-hold-decided",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "                && !amount_time::decided(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "btcpay_send_the_owner_classified_is_not_held"
+    ],
+    "rule": "A BTCPay send the owner classified is not held."
+  },
+  {
+    "id": "btcpay-chain-hold-dependents",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            if free(other) {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_without_provenance_is_held"
+    ],
+    "rule": "The rows naming a held BTCPay send's transaction wait on it instead of booking as acquisitions."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-fact",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    *config.field(WALLET_SOURCE) == Value::Bool(true)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held"
+    ],
+    "rule": "Only a wallet the journal loader marks as a BTCPay on-chain wallet source is one."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-custom",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    if text(row.at(\"wallet_kind\")).py_strip().py_lower() != \"custom\" {\n        return false;\n    }\n    let config",
+    "replace": "    let config",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held"
+    ],
+    "rule": "A BTCPay on-chain wallet source is a custom wallet."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-fact-refused",
+    "file": "crates/custody/src/snapshot/book.rs",
+    "find": "                .is_some_and(|b| *b != Value::Bool(true))\n",
+    "replace": "                .is_some_and(|_| false)\n",
+    "expect_failing": [
+      "a_btcpay_wallet_source_fact_other_than_true_is_refused"
+    ],
+    "rule": "The BTCPay wallet-source fact crosses into custody only as true."
+  },
+  {
+    "id": "btcpay-chain-hold-inert-row-match",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "                pairs::source_name(pair) != \"row_matched\"\n",
+    "replace": "                true\n",
+    "expect_failing": [
+      "btcpay_sweep_to_an_exchange_deposit_is_held"
+    ],
+    "rule": "A same-txid row match between two unobserved rows claims nothing, so a BTCPay send to an exchange deposit is held."
+  },
+  {
+    "id": "btcpay-chain-promote",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "            btcpay_chain::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?;\n",
+    "replace": "            (auto, exchange::Proofs::new());\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_moves_to_both_wallets_with_its_fee"
+    ],
+    "rule": "A BTCPay wallet-source send the sync wrote, proven by owned observed receipts, moves automatically."
+  },
+  {
+    "id": "btcpay-chain-synced-hashes",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    if evidence::observed_hash(row).map_err(|e| e.to_string())?.0 != *observed\n",
+    "replace": "    if false && evidence::observed_hash(row).map_err(|e| e.to_string())?.0 != *observed\n",
+    "expect_failing": [
+      "btcpay_row_without_sync_provenance_is_not_linked"
+    ],
+    "rule": "BTCPay sync provenance binds the row's quantities and raw object as the loader read them."
+  },
+  {
+    "id": "btcpay-chain-synced-marker",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "        text(&raw[\"_kassiber_provenance\"][\"import_source\"]) == SYNC_MARKER\n",
+    "replace": "        true\n",
+    "expect_failing": [
+      "btcpay_row_without_sync_provenance_is_not_linked"
+    ],
+    "rule": "Only a raw object carrying the BTCPay sync's marker links."
+  },
+  {
+    "id": "btcpay-chain-gross-exact",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    if gross != Some(paid + fee) || !(stated == Some(0) || stated == Some(fee)) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "btcpay_send_not_exactly_the_owned_outputs_and_fee_is_held"
+    ],
+    "rule": "BTCPay's gross is exactly the owned outputs plus the graph's miner fee; a third-party output or a sat off holds."
+  },
+  {
+    "id": "btcpay-chain-fee-claimed",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            if n == 0 && fee > 0 {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_moves_to_both_wallets_with_its_fee",
+      "btcpay_sweep_to_one_wallet_moves_with_its_fee"
+    ],
+    "rule": "The miner fee inside a BTCPay send of unknown fee books once as the transfer fee."
+  },
+  {
+    "id": "btcpay-chain-row-match-gives-way",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            || (!linked.contains(&anchor(&pair[\"out\"])) && !linked.contains(&anchor(&pair[\"in\"])))\n",
+    "replace": "            || true\n",
+    "expect_failing": [
+      "btcpay_sweep_to_one_wallet_moves_with_its_fee"
+    ],
+    "rule": "A linked BTCPay row's same-txid row match gives way, so it is not also held."
+  },
+  {
+    "id": "btcpay-chain-receipt",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "                Some(leg) => (vec![leg], 0),\n",
+    "replace": "                Some(_) => continue,\n",
+    "expect_failing": [
+      "btcpay_receipt_from_an_owned_send_moves"
+    ],
+    "rule": "An owned send whose external outputs are exactly a BTCPay receipt moves to it."
+  },
+  {
+    "id": "btcpay-chain-dismissed",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "                    || dismissed.contains(&if outbound {\n",
+    "replace": "                    || false && dismissed.contains(&if outbound {\n",
+    "expect_failing": [
+      "btcpay_dismissed_leg_undoes_the_move"
+    ],
+    "rule": "Dismissing any leg of a BTCPay move undoes it."
+  },
+  {
+    "id": "btcpay-chain-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_btcpay\n",
+    "replace": "",
+    "expect_failing": [
+      "btcpay_batch_sweep_moves_to_both_wallets_with_its_fee"
+    ],
+    "rule": "Only a revalidated BTCPay proof books the move."
+  },
+  {
+    "id": "btcpay-chain-proof-pair-id",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "            ProofSource::BtcpayChain => super::btcpay_chain::pair_id(&self.txid, &self.outputs),\n",
+    "replace": "            ProofSource::BtcpayChain => String::new(),\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_moves_to_both_wallets_with_its_fee"
+    ],
+    "rule": "A BTCPay proof is bound to its pair id (txid and outputs)."
+  },
+  {
+    "id": "btcpay-chain-synced-graph-hash",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            != *graph_hash\n",
+    "replace": "            != *graph_hash && false\n",
+    "expect_failing": [
+      "btcpay_row_without_sync_provenance_is_not_linked"
+    ],
+    "rule": "BTCPay sync provenance binds the row's raw object as the loader read it."
+  },
+  {
+    "id": "bark-recorded-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (bark::shaped(row) && amount_time::chain_event(observation)).then_some(Side::Bark);",
+    "replace": "        return None;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "A synced Bark on-chain row is the recorded counterpart of a platform row of its txid."
+  },
+  {
+    "id": "bark-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    let admitted = |id: &str, side: Side| side != Side::Bark || synced.contains(id);",
+    "replace": "    let admitted = |_: &str, _: Side| true;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "Only a Bark row the Bark sync wrote counts as a recorded counterpart."
+  },
+  {
+    "id": "bark-split-decided-receipt",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "            .any(|(_, row, _)| amount_time::decided(row))\n",
+    "replace": "            .any(|_| false)\n",
+    "expect_failing": [
+      "a_split_bark_send_with_a_decided_receipt_links_no_leg"
+    ],
+    "rule": "A split Bark send whose receipt the owner decided about links no leg automatically."
+  },
+  {
+    "id": "own-lightning-chain-kind",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    hash_source(row).contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_wrong_kind"
+    ],
+    "rule": "A node's chain record (a chain kind) never counts as a Lightning wallet row for a payment-hash link."
+  },
+  {
+    "id": "own-lightning-chain-source",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    kind.contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_chain_hash"
+    ],
+    "rule": "A hash a chain source wrote is no payment hash and never links two Lightning wallets."
+  },
+  {
+    "id": "own-lightning-known-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    matches!((resolved(out), resolved(incoming)), (Some(a), Some(b)) if a == b)\n",
+    "replace": "    resolved(out).unwrap_or_else(|| \"main\".into()) == resolved(incoming).unwrap_or_else(|| \"main\".into())\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_no_network"
+    ],
+    "rule": "Two own Lightning wallets link only on one known network; an unknown network never matches a default."
   }
 ]

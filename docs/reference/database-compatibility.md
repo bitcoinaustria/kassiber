@@ -24,7 +24,9 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Platform rows without a txid booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row without a txid beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid); no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
 | Exchange links before the hardening (txid rows of platforms outside the txid list held, notes deciding the rail, no named-address veto) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-link-hardening-v1` invalidates, once, every processed book with an active platform BTC row beside an observed BTC row of another wallet, also one `exchange-amount-time-v1` already rebuilt; no audit row in other books and no semantics bump ([exchange link hardening](#exchange-link-hardening)). |
 | Platform rows beside a file-imported own-wallet row or a second platform account booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and by opening a processed book in `crates/journals/tests/exchange_recorded_counterpart.rs` | `exchange-recorded-counterpart-v1` invalidates, once, every processed book with an active platform BTC movement row beside another wallet's active BTC row that no backend observed, so the next rebuild applies the [recorded counterparts](custody-resolution.md#recorded-counterparts); no audit row in other books and no semantics bump ([recorded exchange counterparts](#recorded-exchange-counterparts)). |
+| BTCPay Bark on-chain rows held under the exchange rules' exact cases (own-wallet funding, split sends, platform and file-imported counterparts) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/bark_parity.rs` | `bark-custody-parity-v1` invalidates, once, every processed book with an active Bark on-chain principal row, so the next rebuild applies the [Bark links](custody-resolution.md#exchange-withdrawals-that-name-their-txid); no audit row in other books and no semantics bump ([BTCPay Bark on-chain settlements](#btcpay-bark-on-chain-settlements)). |
 | Platform Lightning payouts or deposits booked as a disposal and a new acquisition beside the owner's Lightning wallet row naming the same payment hash | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `exchange-lightning-hash-v1` invalidates, once, every processed book with an active platform BTC row naming a 64-character payment hash that an active row of another wallet names too, so the next rebuild applies the [exchange Lightning links](custody-resolution.md#exchange-lightning-payments); no audit row in other books and no semantics bump ([exchange Lightning payments](#exchange-lightning-payments)). |
+| Payments between two of the owner's own Lightning wallets (Bark, BTCPay Lightning ledger, LND, Core Lightning, Phoenix, NWC) booked as a disposal and a new acquisition, and BTCPay ledger or Bark hashes trusted from the wallet's configuration alone | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `own-lightning-hash-v1` invalidates, once, every processed book with active BTC rows of two wallets naming one 64-character payment hash, so the next rebuild applies the [own-wallet payment-hash links](custody-resolution.md#exchange-lightning-payments) and the row-bound BTCPay provenance; no audit row in other books and no semantics bump ([own Lightning payments](#own-lightning-payments)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
 | Credentials repeated in stored error text | Not applicable | Not applicable | Tested in `test_credential_echo.py` and `test_rust_store_migrations.py` | `stored-error-credentials-v1` withholds, once, every credential the book holds from the freshness, BTCPay store-sync, Lightning-sync and AI provider-check error columns; JSON columns are rewritten compactly. Python and the Rust store's migrating open produce the same bytes and audit. A credential no longer in the book cannot be recognized ([credential echoes](credential-echo.md)). |
@@ -472,6 +474,112 @@ before amount-and-time links. No released build carried amount-and-time
 links, so no stored journal needs that ordering repaired; a book a
 development build of them processed is covered by rebuilding it.
 
+## BTCPay on-chain wallet-source sends
+
+Before 2026-12-05 a BTCPay on-chain wallet source's row and an own wallet's
+observed row of the same transaction were at best held as
+`recorded_transfer_authority_conflict`, and a send (BTCPay states only
+its net debit, a manual send with the fee inside) booked as a disposal when its
+transaction paid two of the owner's wallets or an exchange deposit, beside
+new acquisitions, and those journals passed freshness checks. This build
+books a row the sync wrote that the observed graph proves exactly as a move
+(`btcpay_txid_exact`) and holds any other such send as
+`btcpay_send_unproven`
+([BTCPay on-chain wallet history](custody-resolution.md#btcpay-on-chain-wallet-history)).
+
+Opening a processed book runs the one-time `btcpay-chain-links-v1`
+invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`,
+after `exchange-lightning-hash-v1`) when it holds an active BTC row of a
+`custom` wallet whose config names `sync_source = btcpay` (not the Bark
+wallet `BTC-ARK`) with a 64-character external id that an active row of
+another wallet names too, as its external id or anywhere in its raw object
+(compared case-insensitively). The selection is wider than the rule (either
+direction, any fee), so some books merely rebuild to the same figures. Its
+audit row and cleared processing markers block reports until `journals
+process` rebuilds; a book this build processes records the audit itself
+(`mark_btcpay_chain_links_current`), so reopening it changes nothing, and
+other books get no audit row. Older Rust builds refuse a book with the audit
+row (`schema::verify`); the released Python app (v0.22.78) opens it and
+would rebuild it with the old figures, like every correction since its
+release. The calculation semantics version is not bumped, for the reason
+given for `binance-onchain-scope-v1` above
+(`btcpay_chain_links_invalidates_books_sharing_a_btcpay_txid_once`).
+
+The same build stamps BTCPay wallet-history rows with
+`_kassiber_provenance: {"import_source": "btcpay"}`. Stored rows are never
+rewritten on upgrade: the store cannot tell a sync's row from one a file
+import wrote before import batches existed. Instead the next BTCPay sync of
+each wallet source reads its whole history once (the freshness checkpoint
+then records `btcpay_row_provenance`) and stamps the rows it reads again in
+place; until then they cannot be linked and stay held as above. Older
+builds keep the marker in the raw object and ignore it.
+
+## Platform Lightning rows off chain
+
+Before 2026-12-06 a Strike or River Lightning row, and a platform row on a
+`lightning` or `internal` network without a typed txid, took a chain
+identity from its hash column, so it could match or contradict an on-chain
+transaction, and the released `exchange-lightning-hash-v1` audit kept such
+books from rebuilding. This build keeps those rows off chain
+([exchange Lightning payments](custody-resolution.md)).
+
+Opening a processed book runs the one-time
+`platform-lightning-off-chain-v1` invalidation (`crates/store/src/semantics.rs`,
+via `Book::open_migrating`, after `btcpay-chain-links-v1`) when it holds an
+active BTC row of a platform wallet or a `custom` wallet (an exchange
+binding can make it River) whose raw object mentions Lightning or an
+internal move, or that names a payment hash. The selection is wider than the
+rule, so some books merely rebuild to the same figures. Audit, report block,
+self-recording (`mark_platform_lightning_off_chain_current`), older builds
+and the unchanged semantics version work as for `btcpay-chain-links-v1`
+above (`platform_lightning_off_chain_invalidates_books_with_lightning_platform_rows_once`).
+
+## Own Lightning payments
+
+Before 2026-12-05 a Lightning payment between two of the owner's own
+wallets (a Bark Lightning send paying the owner's Core Lightning node, LND
+paying the owner's BTCPay store invoice, NWC paying Phoenix) never linked
+unless both rows were stamped LND or Core Lightning records: the payer
+booked a presumed disposal and the recipient a new acquisition, and those
+journals passed freshness checks. The payment-hash rule now links one
+exact payment between two own wallets as `exchange_lightning_hash` and
+holds a hash naming more rows ([exchange Lightning
+payments](custody-resolution.md#exchange-lightning-payments)). The same
+build binds a BTCPay ledger or Bark hash to the sync's own records before
+it counts as an adapter's; earlier builds trusted any hashed row of a
+BTCPay-synced wallet that no file import created, so a stored link may now
+fall back to a disposal and acquisition where the other side's hash is
+self-reported too.
+
+A Bark Lightning row counts only with the `_kassiber_bark_sync: true` stamp
+the Bark sync now writes on each Lightning send and receipt (file imports
+strip the key). Stored rows are never rewritten on upgrade: the store cannot
+tell a sync's row from one a file import wrote before import batches
+existed. Instead the next Bark sync of a wallet holding unstamped Lightning
+rows outside every import batch reads its whole history once (the freshness
+checkpoint then records `bark_row_provenance`) and stamps the rows it reads
+again in place; until then their hashes are self-reported. A row a custody
+review already anchors keeps its stored evidence, so it stays unstamped. The stamp is a separate key, not `_kassiber_provenance`,
+because that marker's `import_source` names the canonical event of a row
+without a txid. Older builds keep the key in the raw object and ignore it.
+
+Opening a processed book runs the one-time `own-lightning-hash-v1`
+invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`,
+after `platform-lightning-off-chain-v1`) when it holds active BTC rows of two
+wallets naming one 64-character `payment_hash` (compared
+case-insensitively, one grouped read per book). The selection is wider
+than the rows the rule links (wallet kinds, hash sources, directions and
+amounts are not compared), so some books, such as those whose LND and Core
+Lightning records the recorded hash rule already pairs, merely rebuild to
+the same figures. Its audit row and cleared processing markers block
+reports until `journals process` rebuilds; a book this build processes
+records the audit itself, so reopening it changes nothing, and other books
+get no audit row. Older Rust builds refuse a book with the audit row
+(`schema::verify`); the released Python app (v0.22.78) opens it and would
+rebuild it with the old figures, like every correction since its release.
+The calculation semantics version is not bumped, for the reason given for
+`binance-onchain-scope-v1` above.
+
 ## BTCPay Bark on-chain settlements
 
 [BTCPay Bark on-chain sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
@@ -493,6 +601,24 @@ sync-written `_kassiber_provenance` commitment and stay held as
 sync (which upgrades them in place) or reviewed manually. Books without
 affected processed Bark rows or retained `exchange_txid_exact` decisions are
 untouched and receive no audit row.
+
+Since 2026-12-05 Bark on-chain rows link under the exchange rules
+([exchange withdrawals and Bark sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
+an own wallet funding the Bark wallet's `onchain-receive`, one Bark send split
+across own wallets or paying several outputs of one, and a Bark send or
+receive against a platform row or a file-imported own wallet row naming the
+same txid (a [recorded counterpart](custody-resolution.md#recorded-counterparts)).
+Earlier builds held all of them. Opening a processed book holding an active
+Bark on-chain principal row (the selection above) runs the one-time
+`bark-custody-parity-v1` invalidation the same way, also in a book
+`bark-onchain-settlement-v1` already rebuilt; some books merely rebuild to the
+same holds. A book this build processes records the audit itself, so
+reopening it changes nothing; other books get no audit row. Older Rust builds
+refuse a book with the audit row (`schema::verify`); the released Python app
+(v0.22.78) opens it and would rebuild it with the old holds, like every
+correction since its release. The calculation semantics version is not
+bumped. Bark `onchain-receive` rows stored before carry no sync provenance and
+stay held until the next Bark sync adds it in place, as for the sends above.
 
 ## Custody authoring transaction compatibility
 
