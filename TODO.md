@@ -2782,6 +2782,14 @@ Remaining:
   (`shell.window_w` stays 0), so window-sized surfaces render at their
   fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
   network popover (`network`, `overflow-network`) at 2 pt.
+- [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
+  role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
+  a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
+  instead of the amber payment-ledger label; reuse
+  `btcpay::ledger::is_ledger`. A wallet shared by two expanded stores keeps
+  unscoped balance-control keys (`wallets-bal-{key}`, `wallets-bal2-{key}` in
+  `crates/kassiber-desktop/src/wallets/list.rs`), duplicate keys the scene
+  accessibility check refuses in `wallets-list-stores`; scope them by group.
 - [ ] Add `--draft` and `--privacy-mode` to the non-wealth CLI report exports
   (`crates/cli/src/spec_data.rs`, forwarded by `crates/cli/src/reports.rs`).
   The desktop and assistant exports already accept both, and the CLI has them
