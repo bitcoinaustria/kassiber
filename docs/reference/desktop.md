@@ -431,7 +431,13 @@ date span, last sync and backend) and its monthly booked balance from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
 months the wallet held nothing in show as zero, and the line stays in bitcoin
 for a range with an unpriced month). When the on-chain inventory and the books
-disagree, a card compares the two. A notice appears only when the wallet has
+disagree, a card compares the two. Below it, the Balance checks card lists the
+latest balance each source reported (exchange API, chain, Lightning node, your
+own entry) against the booked balance at that time, with an Add balance
+action and the history ([balance checkpoints](balance-checkpoints.md)); the
+wallets list marks a wallet whose latest reported balance differs, and such
+a wallet is a Needs attention condition until a later read shows it
+matching. A notice appears only when the wallet has
 transactions in the review queue or without a price, counted by the
 wallet-scoped `ui.transactions.dashboard` read the Transactions page uses, and
 links into that page filtered to the wallet. Tabs carry the rest. Transactions is
@@ -776,8 +782,8 @@ shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
 urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-other report pages: the title with an "Optional · Q-day prep" tag, the answer in
-one line by the report's state (a key revealed by a spend leads, then keys
+title bar, which names the page, so the header does not repeat the title: an
+"Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
 public by script type; never reassuring while coverage is incomplete), and
 coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
 by key exposure" shows per funded kind (revealed by a spend, public by script
@@ -794,13 +800,15 @@ address, kind and counts; "Show N empty addresses" adds the rest. A row opens to
 button for the outpoint (what a wallet's coin control selects), its full
 address, and its public key folded away. A folded "What this is about" explains
 Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden; addresses blur too (named "Hidden address"), the squares' labels then
-omit both, and with shares hidden the bar is left out. A kind holding an
+hidden; addresses, outpoints, scripts and public keys blur too (named "Hidden
+address"), the squares' labels then omit both, and with shares hidden the bar is left out. A kind holding an
 output of unknown amount shows "Amount unknown" and no bar. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
-mount and each book refresh cycle, retried before an error shows); nothing of
-it reaches the assistant, which sees the page as Privacy Mirror's privacy
-context.
+mount and each book refresh cycle, retried before an error shows). Nothing the
+page shows reaches the assistant: asked from this page, it gets the
+`/key-exposure` screen route with the privacy pack and reads the report's
+redacted counts through `ui_reports_key_exposure`
+([key exposure](key-exposure.md#assistant-and-mcp)).
 
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the
@@ -864,6 +872,10 @@ in three sections:
   each source's label and last error by cause. Sources that do not reach the
   previous calendar year's end get one row that opens the coverage view
   ([coverage](#sources-live-sync-and-file-snapshots)); it is a local read.
+  Wallets whose latest reported balance differs from the book, or waits for
+  the next sync to compare ([balance checkpoints](balance-checkpoints.md)),
+  get one row that names them (never an amount) and opens that connection
+  (the connections list when several differ); it is a local read too.
   Conditions about saved unlock methods open Settings → Security. Each row
   says what is wrong and what it means and offers one action from a closed
   list. Conditions are rebuilt from those reads, so a row clears when a later
@@ -1226,7 +1238,12 @@ the same exchange already exists, adding a key offers to attach it to that
 wallet (`ui.connections.exchange.create` with `wallet`), which makes it a
 hybrid source. Rows deduplicate within one wallet by external ID and
 fingerprint, so CSV and API rows match only where both carry the same
-transaction ID scheme.
+transaction ID scheme; for exchanges with shared provider IDs (all except
+Binance, and excluding content-derived IDs such as Bitcoin.de statement rows),
+an import or sync fills in the rows another wallet of the same exchange
+account already holds there, new rows go to the wallet holding most of the
+account, and the import summary and the sync notification say so
+([imports](imports.md#import-runs-and-rolling-one-back)).
 
 ### Refresh all and reports
 

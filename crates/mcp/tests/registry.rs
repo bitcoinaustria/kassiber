@@ -35,7 +35,7 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 7] = [
+const RUST_ONLY: [(&str, &str); 8] = [
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
@@ -43,14 +43,33 @@ const RUST_ONLY: [(&str, &str); 7] = [
     ("ui.journals.quarantine_explain", "read"),
     ("ui.wallets.balance_trace", "read"),
     ("ui.sources.groups", "read"),
+    ("ui.reports.key_exposure", "read"),
 ];
 
 /// The reproducibility check, also Rust only (`docs/reference/rust-shell.md#rust-only-commands`),
 /// is checked on its own in `the_journal_check_is_a_read_for_every_grant`.
 const JOURNAL_CHECK: &str = "ui.journals.verify";
 
+/// Network questions for one backend (docs/reference/backends.md#asking-a-backend),
+/// also Rust only: it contacts the backend, so only from the operator grant.
+const BACKEND_QUERY: &str = "ui.backends.query";
+
+#[test]
+fn the_backend_question_tool_egresses_from_the_operator_grant() {
+    let tool = mcp_tools()
+        .iter()
+        .find(|tool| tool.entry.name == BACKEND_QUERY)
+        .expect("backends_query exposed");
+    assert_eq!(tool.name, "backends_query");
+    assert_eq!(tool.required.as_str(), "operator");
+    assert!(tool.egress && !tool.destructive && tool.idempotent);
+}
+
 fn rust_only(entry: &str) -> bool {
     entry == JOURNAL_CHECK
+        || entry == BACKEND_QUERY
+        || entry == "ui.wallets.checkpoints.check"
+        || entry == "ui.wallets.spend_cost"
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
         || bank_statement_tool(entry)
@@ -87,6 +106,17 @@ const CHECKPOINT_TOOLS: [(&str, &str, bool, bool); 3] = [
     ("ui.wallets.checkpoints.add", "operator", false, false),
     ("ui.wallets.checkpoints.remove", "operator", true, true),
 ];
+
+/// The holdings check asks a backend, so it is an egressing operator tool.
+#[test]
+fn the_holdings_check_egresses_from_the_operator_grant() {
+    let tool = mcp_tools()
+        .iter()
+        .find(|tool| tool.entry.name == "ui.wallets.checkpoints.check")
+        .expect("wallets_checkpoints_check exposed");
+    assert_eq!(tool.required.as_str(), "operator");
+    assert!(tool.egress && !tool.destructive);
+}
 
 #[test]
 fn balance_checkpoint_tools_are_exposed_at_their_grant() {

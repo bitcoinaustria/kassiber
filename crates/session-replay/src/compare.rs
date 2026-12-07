@@ -749,6 +749,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.import",
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
+    "ui.backends.query",
+    "ui.wallets.checkpoints.check",
 ];
 
 /// Replayed daemon output without the Rust-only kinds in its `daemon.ready`

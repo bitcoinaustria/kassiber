@@ -1,8 +1,9 @@
 //! Key exposure (`/key-exposure`): the book's own Bitcoin addresses flagged for address reuse
 //! and for public keys already on chain, after [Keyhole](https://github.com/callebtc/keyhole).
 //! It renders `ui.reports.key_exposure` (docs/reference/key-exposure.md), a local read of the
-//! history wallet sync already stored: nothing here derives addresses or contacts a server. The
-//! report is not an assistant tool, so none of it reaches the assistant.
+//! history wallet sync already stored: nothing here derives addresses or contacts a server. None
+//! of what this page shows reaches the assistant; it reads the report's redacted counts through
+//! its own tool (`ui_reports_key_exposure`) and sees the page as `/key-exposure`.
 //!
 //! The read follows Privacy Mirror's (`super::mirror`): it carries the book's `expected_scope`,
 //! reads again on every mount and book refresh cycle, retries a failed read before it shows an

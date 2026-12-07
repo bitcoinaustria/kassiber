@@ -67,6 +67,8 @@ fn tables_match_python() {
         ("journals.quarantine.explain", "journals.quarantine.show"),
         // Pinning a certificate is a trust decision, admin like revealing a token.
         ("backends.trust-certificate", "backends.reveal-token"),
+        // One fixed network question to one backend: operator, like a sync.
+        ("backends.query", "wallets.sync"),
         // A disposable demo book outside the catalog: admin like creating a project.
         ("projects.demo", "projects.create"),
         // Book settings (docs/reference/tax.md#book-settings): a read beside
@@ -104,6 +106,8 @@ fn tables_match_python() {
         ("wallets.checkpoints.export", "transactions.export"),
         // The balance walk beside the checkpoints, a read like their list.
         ("wallets.checkpoints.trace", "wallets.list"),
+        // Asking a backend about the wallet's coins: operator, like a sync.
+        ("wallets.checkpoints.check", "wallets.sync"),
     ];
     for (leaf, sibling) in rust_only {
         assert_eq!(cli_capability(leaf), cli_capability(sibling), "{leaf}");
@@ -186,6 +190,8 @@ fn tables_match_python() {
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
+        // A backend's network answers: an explicit probe like a connection test.
+        ("ui.backends.query", "ui.backends.electrum.test"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),
@@ -194,6 +200,8 @@ fn tables_match_python() {
             "ui.wallets.checkpoints.export",
             "ui.transactions.export_csv",
         ),
+        // Asking a backend about a wallet's coins: operator, like a sync.
+        ("ui.wallets.checkpoints.check", "ui.wallets.sync"),
     ];
     for (kind, sibling) in rust_only_kinds {
         assert!(daemon_capability(kind).is_some(), "{kind}");
