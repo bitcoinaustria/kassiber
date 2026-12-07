@@ -2687,6 +2687,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   describe `bark_txid_exact` deposits and splits in the AI reference with a
   reviewed re-record.
 
+- [ ] BTCPay setup of a store without an on-chain method (Lightning and Bark
+  only) creates its Bark wallet and payment ledger on `main` in a book with no
+  bound network, even when the backend says `--network regtest`: no store
+  address proves the network (2026-12-07, found by the `btcpay-bark` lane's
+  Ark-checkout-off step, which binds its books to regtest first). Journals then
+  stop with `book_network_review_required`, so nothing books wrongly; decide
+  whether the backend's declared network may stand in.
+
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
   `ui.wallets.update` only. The root rule puts new book functionality in
