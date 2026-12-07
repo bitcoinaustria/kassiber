@@ -60,9 +60,10 @@ impl Backend {
     }
 
     fn native() -> Backend {
-        // Headless runs (snapshots, scripts, the eval tools) never reach the OS Keychain or
-        // LocalAuthentication: without a scene's fake they see an empty store and no Touch ID.
-        if rune::tooling::headless_run().is_some() {
+        // Headless runs (snapshots, scripts, the eval tools) and unit tests never reach the OS
+        // Keychain or LocalAuthentication: without a scene's fake they see an empty store and no
+        // Touch ID. (A test once read the developer's real enrollment and started an unlock.)
+        if cfg!(test) || rune::tooling::headless_run().is_some() {
             let mem = store::MemoryStore::new(store::SecretStoreAvailability::Unavailable {
                 reason: "headless".into(),
             });
