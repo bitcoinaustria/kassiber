@@ -5126,10 +5126,11 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--departure-date"], dest: Some("departure_date"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Departure date (YYYY-MM-DD) or date-time with an offset; timed inputs without an offset are rejected. Defaults to today in Europe/Vienna for Austrian books, UTC otherwise"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--destination"], dest: Some("destination"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("eu_eea"), value_type: ValueType::Str, required: false, help: Help::Text("Destination jurisdiction class \u{2014} eu_eea defers collection until sale, third_country is due immediately"), metavar: None, choices: Some(&["eu_eea", "third_country"]), subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--assumed-btc-price"], dest: Some("assumed_btc_price"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(ASSUMED_BTC_PRICE_HELP), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--departure-date", 3), ("--destination", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--departure-date", 3), ("--destination", 4), ("--assumed-btc-price", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {

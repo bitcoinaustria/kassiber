@@ -1111,13 +1111,19 @@ fn table(
         overflow,
         grid,
     ));
+    // The next coins show as the table's end scrolls into view.
+    if shown < sorted_rows.len() {
+        c = c.child(crate::ui::more::end("wd-utxo", shown, |a: &mut App| {
+            a.wallets.detail.utxo_visible += PAGE
+        }));
+    }
     if shown < sorted_rows.len() || truncated {
         let (loaded, tot) = if truncated {
             (returned, total)
         } else {
             (shown as f64, sorted_rows.len() as f64)
         };
-        let mut foot = row()
+        let foot = row()
             .w_full()
             .px(tk.r(1.0))
             .py(tk.r(0.5))
@@ -1134,24 +1140,6 @@ fn table(
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
             );
-        if shown < sorted_rows.len() {
-            let more = (sorted_rows.len() - shown).min(PAGE);
-            let len = sorted_rows.len();
-            foot = foot.child(
-                crate::ui::button::button(
-                    tk,
-                    "wd-utxo-more",
-                    crate::ui::button::Variant::Link,
-                    crate::ui::button::Size::Xs,
-                    None,
-                    &tc("connections:utxos.showMore", more, &[]),
-                    true,
-                )
-                .on_press(move |a: &mut App| {
-                    a.wallets.detail.utxo_visible = (a.wallets.detail.utxo_visible + PAGE).min(len)
-                }),
-            );
-        }
         c = c.child(foot);
     }
     c

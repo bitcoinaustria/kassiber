@@ -72,7 +72,6 @@
   },
   "pagination": {
     "loaded": "Showing {{loaded}} of {{total}} known gap records",
-    "loadMore": "Load more custody gaps",
     "loading": "Loading more custody gaps…"
   },
   "card": {
