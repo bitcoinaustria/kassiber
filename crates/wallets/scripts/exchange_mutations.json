@@ -3487,5 +3487,15 @@
       "a_file_row_cannot_mark_itself_or_a_stored_row_reversed"
     ],
     "rule": "A file import's own _kassiber_reversed_by is stripped; only the Kraken API sync sets it."
+  },
+  {
+    "id": "bark-ledger-switch-provenance",
+    "file": "crates/wallets/src/btcpay/bark.rs",
+    "find": "            file_import::bark_sync_raw(&py_str(field(&record.record, \"raw_json\")))?,",
+    "replace": "            py_str(field(&record.record, \"raw_json\")),",
+    "expect_failing": [
+      "bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows"
+    ],
+    "rule": "A BTC-ARK ledger row kept by the switch to the Bark wallet carries the Bark sync's provenance."
   }
 ]

@@ -1338,19 +1338,18 @@ fn fmt_time(v: &str) -> String {
     if t.len() != 5 {
         return String::new();
     }
-    match crate::i18n::lang() {
-        crate::i18n::Lang::De => t.to_owned(),
-        crate::i18n::Lang::En => {
-            let h: u32 = t[..2].parse().unwrap_or(0);
-            let m = &t[3..];
-            let (h12, ap) = match h {
-                0 => (12, "AM"),
-                1..=11 => (h, "AM"),
-                12 => (12, "PM"),
-                _ => (h - 12, "PM"),
-            };
-            format!("{h12}:{m}\u{202f}{ap}")
-        }
+    if crate::i18n::lang().is_german() {
+        t.to_owned()
+    } else {
+        let h: u32 = t[..2].parse().unwrap_or(0);
+        let m = &t[3..];
+        let (h12, ap) = match h {
+            0 => (12, "AM"),
+            1..=11 => (h, "AM"),
+            12 => (12, "PM"),
+            _ => (h - 12, "PM"),
+        };
+        format!("{h12}:{m}\u{202f}{ap}")
     }
 }
 

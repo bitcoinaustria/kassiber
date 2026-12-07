@@ -349,7 +349,7 @@ fn gear(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> El {
         ),
     ];
     // German labels run ~30 % longer than English; widen so items don't truncate.
-    let min_width = tk.r(if crate::i18n::lang() == crate::i18n::Lang::De {
+    let min_width = tk.r(if crate::i18n::lang().is_german() {
         24.0
     } else {
         18.5

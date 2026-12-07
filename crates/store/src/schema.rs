@@ -93,6 +93,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "btcpay-chain-links-v1",
                     "platform-lightning-off-chain-v1",
                     crate::semantics::OWN_LIGHTNING_HASH,
+                    "bark-custody-parity-v1",
                     crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]
                 .contains(&id.as_str()))

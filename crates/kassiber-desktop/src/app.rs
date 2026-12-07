@@ -599,10 +599,11 @@ impl App {
         };
         // What the last launch left (preferences, page); launch flags and scenes override it.
         crate::persist::restore(&mut app);
-        match flag(args, "--lang").as_deref() {
-            Some("de") => app.prefs.lang = crate::i18n::Lang::De,
-            Some("en") => app.prefs.lang = crate::i18n::Lang::En,
-            _ => {}
+        if let Some(lang) = flag(args, "--lang")
+            .as_deref()
+            .and_then(crate::i18n::Lang::parse)
+        {
+            app.prefs.lang = lang;
         }
         if let Some(theme) = flag(args, "--theme") {
             app.prefs.theme = if theme == "light" {
