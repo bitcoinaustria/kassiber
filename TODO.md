@@ -970,6 +970,11 @@ projections stay Python. Progress and remaining work for this slice:
     its preview token, but the import after it reads the file again, as a
     file wallet's first import does after its asset preview; bind that
     import too if file wallets ever carry the token into `ui.wallets.sync`.
+  - Payment method: the transaction lists' payment-method projections
+    (`transactions/src/listing.rs`, `transactions/src/desktop/sql.rs`) do
+    not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
+    show as On-chain and the Exchange filter misses them; classify Coinos
+    rows by their `raw_json.type` (Codex on #968).
 - [ ] Exchange keys over plain HTTP: the shared transport sends an exchange
   API key or token on an `http://` route to any host (a self-hosted Coinos
   URL included); refuse credentials on plain HTTP except to loopback or an
