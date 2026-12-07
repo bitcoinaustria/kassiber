@@ -3312,3 +3312,7 @@ demo** ([demo book](docs/reference/demo.md)).
 - [ ] `verify-download` opens a user-named path (the download, `--manifest`,
   `--signature`) without `O_NONBLOCK`, so naming a FIFO blocks; folder
   discovery already skips non-regular files.
+- [ ] Linux Install reports "installer opened" once `xdg-open` starts, even
+  when no program handles the `.deb`/`.rpm` and `xdg-open` then fails. Wait
+  for its exit status off the UI thread and show `open_failed` when it is not
+  zero (Codex review on #996).
