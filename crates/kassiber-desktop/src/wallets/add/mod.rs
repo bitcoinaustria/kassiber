@@ -727,22 +727,18 @@ pub fn choose_source_mode(app: &mut App, id: &'static str) {
 }
 
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
-    // `--kb-dialog-top: max(1rem, 8vh)`, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
+    // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
     let win_w = if app.shell.window_w > 0.0 {
         app.shell.window_w
     } else {
         1440.0
     };
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
+    let win_h = crate::shell::window_h(app);
+    let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
     let width = max_w.min(win_w - tk.r(2.0));
-    let height = 740.0f32.min(win_h - top - tk.r(1.0));
+    let height = 740.0f32.min(crate::shell::dialog_max_h(tk, win_h));
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;
@@ -933,7 +929,12 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .child(footer)
         .child(close_btn);
     // `.kb-glass-backdrop`: black at 22 % in dark, the foreground at 6 % in light.
-    layer.push(crate::shell::window_backdrop("add-scrim", tk.glass_backdrop).a11y_hidden());
+    // A press outside closes it, as it closes every other dialog.
+    layer.push(
+        crate::shell::window_backdrop("add-scrim", tk.glass_backdrop)
+            .on_press(close)
+            .role("none"),
+    );
     layer.push(crate::shell::centered(panel, win_w, width, top));
     layer.extend(popups);
     setup::selects(app, tk, layer);

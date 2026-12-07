@@ -1,7 +1,7 @@
 //! Pieces every Wallets screen draws: `ConnectionStatusPill`, `ConnectionAssetBadge`, and the
 //! headless pump helper.
 
-use rune::{Color, Cx, El, Shadow, el, row};
+use rune::{Color, Cx, El, el, row};
 
 use super::conn::{Conn, status_dot, status_style};
 use crate::app::App;
@@ -68,8 +68,9 @@ pub fn provider(c: &Conn) -> Option<&'static crate::overview::add_connection::So
     })
 }
 
-/// `ConnectionAssetBadge`: the rail logo in a bordered muted tile (`size-8`, `md` = `size-9`),
-/// Lightning kinds on their brand tint, with an optional status dot. A wallet from a known
+/// `ConnectionAssetBadge`: the rail logo on its own in a `size-8` slot (`md` = `size-9`), with
+/// no frame (the owner removed the web's bordered muted tile), Core Lightning on its dark brand
+/// tile, with an optional status dot. A wallet from a known
 /// provider shows that provider's logo instead, with its rail as a small mark in the corner
 /// when it is Lightning or Liquid. Hidden from AT.
 pub fn asset_badge(
@@ -87,32 +88,8 @@ pub fn asset_badge(
     let lightning = core_ln || lnd || c.kind == "nwc" || c.kind == "phoenix";
     let liquid = asset == "LBTC";
     let side = tk.r(if md { 2.25 } else { 2.0 });
-    let (fill, border) = if core_ln {
-        (
-            h("#09090b"),
-            if tk.dark {
-                h("#3f3f46")
-            } else {
-                h("#09090b").alpha(0.8)
-            },
-        )
-    } else if lnd {
-        if tk.dark {
-            (h("#6f4cff").alpha(0.2), h("#8b72ff").alpha(0.4))
-        } else {
-            (h("#6f4cff").alpha(0.1), h("#6f4cff").alpha(0.3))
-        }
-    } else if lightning {
-        if tk.dark {
-            (h("#792EE5").alpha(0.2), h("#9f6af0").alpha(0.35))
-        } else {
-            (h("#792EE5").alpha(0.1), h("#792EE5").alpha(0.25))
-        }
-    } else if tk.dark {
-        (tk.muted.alpha(0.55), tk.border.alpha(tk.border.a * 0.8))
-    } else {
-        (tk.muted.alpha(0.6), tk.border.alpha(tk.border.a * 0.7))
-    };
+    // Only Core Lightning's light artwork needs its brand's dark tile behind it.
+    let fill: Option<Color> = core_ln.then(|| h("#09090b"));
     // The web pads and zooms each asset differently (`p-0.5 scale-115`, `p-0 scale-115`,
     // core-ln `scale-150`), so its Liquid disc and Lightning hexagon outgrow the bitcoin coin;
     // every asset's artwork is the bitcoin coin's size here.
@@ -137,7 +114,7 @@ pub fn asset_badge(
         Some(src) => (
             crate::wallets::add::picker::art(app, cx, tk, src, art, side - 2.0, tk.r(1.0)),
             match src.frame {
-                crate::overview::add_connection::Frame::Fill(c) => h(c),
+                crate::overview::add_connection::Frame::Fill(c) => Some(h(c)),
                 crate::overview::add_connection::Frame::Default => fill,
             },
         ),
@@ -152,25 +129,17 @@ pub fn asset_badge(
         "LBTC" => Some(logos::LIQUID),
         _ => None,
     });
+    // No frame of its own: the logo stands alone; a brand tile (Lightning kinds, a provider's
+    // own colour) keeps its fill so a light logo stays legible.
     let mut b = row()
         .size(side, side)
         .center()
         .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, border)
-        .border_layout()
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: if tk.dark {
-                Color::BLACK.alpha(0.2)
-            } else {
-                h("#09090b").alpha(0.05)
-            },
-            ..Shadow::default()
-        })
         .a11y_hidden()
         .child(img);
+    if let Some(fill) = fill {
+        b = b.fill(fill);
+    }
     if let Some(mark) = rail_mark {
         // Bottom right, or top right when the status dot takes the bottom.
         let d = tk.r(if md { 1.0 } else { 0.875 });
