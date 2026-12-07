@@ -790,7 +790,8 @@ Earlier builds also kept login-Keychain items: an app-gated passphrase copy
 them now; saving and forgetting remove the ones this build may remove (the
 legacy item only while the CLI does not own it). Login-Keychain items belong to
 the build that wrote them, so another build's leftovers are refused without a
-prompt and stay until deleted in Keychain Access. The Keychain account is the data root of the book the
+prompt (absence is checked by attributes, never by reading the secret) and stay
+until deleted in Keychain Access; Forget reports a passphrase copy that stays. The Keychain account is the data root of the book the
 daemon actually serves (a book waiting on the lock screen, the root it was
 started or switched to, else the catalog's selected book from
 `ui.projects.list`), and a Touch ID result for another book than the one now
