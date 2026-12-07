@@ -210,10 +210,12 @@ jobs:
         # The update check reports a release only when its notes carry this
         # manifest with a signature from the release key built into Kassiber
         # (docs/reference/release-signing.md#signed-release-notes). Idempotent:
-        # an earlier block is replaced, the rest of the notes is kept.
+        # an earlier block is replaced, the rest of the notes is kept, and notes
+        # that already carry this block are not written again (a rerun that only
+        # retries the tap push does not touch the public release). The write goes
+        # to the release ID read and checked above, not to a fresh tag lookup.
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
           RELEASE_ID: ${{ steps.release.outputs.release_id }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
@@ -233,8 +235,11 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.body // ""' \
             > "$RUNNER_TEMP/notes.md"
           announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
-          gh release edit "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" \
-            --notes-file "$RUNNER_TEMP/notes-signed.md"
+          if ! cmp -s "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"; then
+            jq -n --rawfile body "$RUNNER_TEMP/notes-signed.md" '{body: $body}' \
+              | gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+                  --input - > /dev/null
+          fi
           # Read the notes back as the update check will: the published block itself must
           # authenticate for this version.
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .body \

@@ -136,10 +136,12 @@ Finalization appends the authenticated manifest and its signature to the
 release notes (`kassiber-release manifest announce`), between
 `<!-- kassiber-signed-manifest:begin -->` and `:end -->` markers, in two
 `text` code blocks inside a folded `<details>` section. The tool checks the
-signature with the policy key before writing, replaces an earlier block, and
-the workflow reads the published notes back and authenticates their block for
-that version (`kassiber-release manifest check-notes`), as the update check
-will.
+signature with the policy key before writing and replaces an earlier block.
+The workflow writes to the release ID it verified (not a fresh tag lookup),
+skips the write when the notes already carry this block, so a rerun that only
+retries the Homebrew push leaves the public release alone, and reads the
+published notes back and authenticates their block for that version
+(`kassiber-release manifest check-notes`), as the update check will.
 No second signature is needed: the block is the manifest the owner already
 signed.
 
