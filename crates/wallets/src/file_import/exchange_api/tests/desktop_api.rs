@@ -372,10 +372,12 @@ fn checks_withhold_an_echoed_key_and_secret() {
         "coinos",
     ] {
         let stored = backend(kind, "http://127.0.0.1:9");
-        // The secret as the backend stores it (Kraken's is base64).
-        // Bitpanda has none: it authenticates with the key alone.
+        // The secret as the backend stores it (Kraken's is base64; Coinos's
+        // is its read-only token). Bitpanda has none: it authenticates with
+        // the key alone.
         let secret = stored["auth_header"]
             .as_str()
+            .or_else(|| stored["token"].as_str().filter(|_| kind == "coinos"))
             .unwrap_or(loopback::KEY)
             .to_owned();
         let echoed = secret.clone();

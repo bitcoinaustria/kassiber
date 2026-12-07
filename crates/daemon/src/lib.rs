@@ -133,6 +133,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.connections.coinos.create",
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
+    "ui.sources.groups",
     "ui.reports.wealth_preview",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",

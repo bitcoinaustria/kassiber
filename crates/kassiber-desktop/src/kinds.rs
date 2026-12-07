@@ -250,6 +250,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.connections.coinos.create",
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
+    "ui.sources.groups",
     "ui.connections.node.snapshot",
     "ui.reports.lightning_profitability",
     "ui.metadata.bip329.preview",
