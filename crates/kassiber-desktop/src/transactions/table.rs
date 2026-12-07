@@ -1804,11 +1804,14 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         row()
             .key("txs-confirm-wrap")
             .label(t("common:actions.cancel"))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
+            .pin(
+                Some(0.0),
+                Some(crate::shell::window_top_inset()),
+                Some(0.0),
+                Some(0.0),
+            )
             .center()
-            .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+            .fill(crate::shell::dialog_wash(tk))
             .on_press(close)
             .child(dialog),
     );

@@ -13,6 +13,7 @@ use kassiber_chain::{Backend, HttpClient};
 use kassiber_envelope::{get, truthy};
 use kassiber_net::{Consent, Gate, HttpRequest};
 use kassiber_pyjson::{Key, PyStr};
+use kassiber_transactions::merchant_evidence;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +25,7 @@ pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
 pub(super) use coinbase::settled_since as coinbase_settled_since;
+mod coinos;
 mod contract;
 pub mod desktop;
 mod kraken;
@@ -42,9 +44,9 @@ const MAX_ROWS: usize = 1_000_000;
 /// Python has no overall budget; each read still has the backend timeout.
 const BUDGET: Duration = Duration::from_secs(3600);
 
-/// Bitpanda, Bitvavo, Bitstamp, Bitfinex and Bitcoin.de are Rust only; Python
-/// knows the first three.
-pub const KINDS: [&str; 8] = [
+/// Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Coinos are Rust
+/// only; Python knows the first three.
+pub const KINDS: [&str; 9] = [
     "kraken",
     "coinbase",
     "binance",
@@ -53,6 +55,7 @@ pub const KINDS: [&str; 8] = [
     "bitstamp",
     "bitfinex",
     "bitcoinde",
+    "coinos",
 ];
 
 /// The resolved backend as Python's `runtime_config["backends"][name]`.
@@ -189,12 +192,14 @@ pub fn execute_recording(
         tally,
         skipped,
         voided,
+        networks,
+        merchant,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (mut rows, mut normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records, exchange.kind)?;
     if exchange.kind == "kraken" {
         reversed(&rows, &mut normalized)?;
     }
@@ -260,6 +265,15 @@ pub fn execute_recording(
             Ok(Some(_)) => guard_voided(conn, &requested, &voided),
             _ => Ok(()),
         })
+        .and_then(|()| guard_networks(conn, profile, label, &networks))
+        .and_then(|()| {
+            // A Coinos wallet an earlier build created without the book's
+            // network; no other exchange kind's configuration changes.
+            if kind == "coinos" && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {
+                invalidate_journals(conn, profile)?;
+            }
+            Ok(())
+        })
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
             Some(settle) => {
@@ -299,6 +313,23 @@ pub fn execute_recording(
             }
             if let Some(after_insert) = exchange.after_insert {
                 after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
+            }
+            Ok(result)
+        })
+        // Merchant evidence (Coinos invoices) in the same write: evidence
+        // only, it changes no row (docs/reference/coinos.md#merchant-invoices).
+        .and_then(|mut result| {
+            if let Some(batch) = &merchant {
+                let now = ids.time(conn)?;
+                let stored = merchant_evidence::store(
+                    conn,
+                    profile,
+                    &wallet.id,
+                    batch,
+                    &mut || ids.next(conn),
+                    &now,
+                )?;
+                kassiber_envelope::set(&mut result, "merchant_evidence", stored.envelope());
             }
             Ok(result)
         })
@@ -441,6 +472,14 @@ pub(super) fn load_file(
     let mut mapper = Mapper::reading(exchange, export.reads, scope, wallet);
     (export.load)(file, &mut mapper)?;
     let mapped = mapper.finish();
+    // Only the API sync checks an invoice's network against the book's
+    // (`guard_networks`); an export that reads invoices must add that first.
+    if !mapped.networks.is_empty() {
+        return Err(AppError::new(
+            "internal_error",
+            "An exchange export read a Lightning invoice whose network is not checked",
+        ));
+    }
     let rows = mapped
         .records
         .into_iter()
@@ -973,6 +1012,50 @@ pub(super) fn guard_voided(
     )])))
 }
 
+/// Refuses a sync whose payment hash was read from an invoice of another
+/// network than the book's (mainnet in a book without a network binding),
+/// naming the payment. Callers hold the writer, so the binding cannot change
+/// before the records are stored.
+fn guard_networks(
+    conn: &Connection,
+    profile: &str,
+    provider: &str,
+    networks: &[(PyStr, &'static str)],
+) -> Result<(), AppError> {
+    if networks.is_empty() {
+        return Ok(());
+    }
+    let environment: Option<String> = conn
+        .query_row(
+            "SELECT environment FROM book_network_bindings WHERE profile_id=?",
+            [profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    // The invoice prefixes `decode_invoice` reads: testnet3 and testnet4
+    // share `lntb`.
+    let book = match environment.as_deref() {
+        Some("test" | "testnet4") => "test",
+        Some("signet") => "signet",
+        Some("regtest") => "regtest",
+        _ => "main",
+    };
+    match networks.iter().find(|(_, network)| *network != book) {
+        None => Ok(()),
+        Some((id, network)) => Err(AppError::new(
+            "book_network_mismatch",
+            format!(
+                "{provider} payment '{}' pays a {network} Lightning invoice, but the book is {book}",
+                lossy(id)
+            ),
+        )
+        .with_hint(format!(
+            "Sync this {provider} account into a book of the network it runs on. Existing history cannot be relabeled."
+        ))),
+    }
+}
+
 /// Refuses an API sync into a wallet that holds an exchange file export's
 /// rows when the two sources give a transaction different identities.
 fn guard_api_wallet(
@@ -1157,12 +1240,28 @@ fn prepare(backend: &Py, exchange: &Descriptor, name: &PyStr) -> Result<Prepared
         .map(|url| lossy(&url))
         .unwrap_or_else(|| exchange.default_url.to_owned());
     let base = base.trim_end_matches('/').to_owned();
+    // The key and secret travel in every request, so they never go in the
+    // clear to another machine: plain `http://` only to this computer or a
+    // `.onion` address (Tor encrypts that route), and only through a proxy on
+    // this computer. The error names no host (diagnostics keep messages).
+    let proxy = backend_value(backend, &["tor_proxy"]).map(|proxy| lossy(&proxy));
+    if let Some(hop) = kassiber_net::plain_http_hop(&base, proxy.as_deref()) {
+        let route = match hop {
+            kassiber_net::PlainHttpHop::Target => "to another machine",
+            kassiber_net::PlainHttpHop::Proxy => "through a proxy on another machine",
+        };
+        return Err(AppError::new(
+            "plain_http_refused",
+            format!("{label} backend URL uses plain http:// {route}; Kassiber did not send the key"),
+        )
+        .with_hint("Use the server's https:// address. Plain http:// is accepted only to this computer (localhost) or to a .onion address, and only through a proxy on this computer."));
+    }
     let timeout = timeout(backend)?;
     // Python's opener uses system trust and only `tor_proxy`; chain-backend
     // trust overrides, certificates and batch sizes never apply here.
     let mut transport = json!({"name": lossy(name), "url": base, "timeout": timeout});
-    if let Some(proxy) = backend_value(backend, &["tor_proxy"]) {
-        transport["tor_proxy"] = json!(lossy(&proxy));
+    if let Some(proxy) = proxy {
+        transport["tor_proxy"] = json!(proxy);
     }
     Ok(Prepared {
         key,
@@ -1246,7 +1345,7 @@ fn stored_ids(
         .map(|row| row.original.clone().unwrap_or(Py::Null))
         .collect();
     if binance::stored_ids(conn, wallet, &mut records)? {
-        (*rows, *normalized) = normalized_rows(records)?;
+        (*rows, *normalized) = normalized_rows(records, exchange.kind)?;
     }
     Ok(())
 }
@@ -1276,8 +1375,12 @@ fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError
     Ok(())
 }
 
-/// Fetched records as import rows and normalized records.
-fn normalized_rows(records: Vec<Py>) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
+/// Fetched records of exchange `kind` as import rows and normalized
+/// records. A record whose payment hash the sync wrote is marked with the
+/// writer (`SYNC_PAYMENT_HASH_MARK`, `<kind>_api`), which `normalize` strips
+/// from every input.
+fn normalized_rows(records: Vec<Py>, kind: &str) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
+    use kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK;
     let rows: Vec<csv::Row> = records
         .into_iter()
         .map(|record| csv::Row {
@@ -1287,7 +1390,19 @@ fn normalized_rows(records: Vec<Py>) -> Result<(Vec<csv::Row>, Vec<Record>), App
             original: Some(record),
         })
         .collect();
-    let normalized = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    let mut normalized = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    let writer = json!({ SYNC_PAYMENT_HASH_MARK: format!("{kind}_api") });
+    for record in &mut normalized {
+        if matches!(record.fields.get("payment_hash"), Some(Sql::Text(_))) {
+            let raw = with_learned(
+                &string(&record.fields, "raw_json"),
+                &writer,
+                &[SYNC_PAYMENT_HASH_MARK],
+                &[],
+            )?;
+            record.fields.insert("raw_json".into(), Sql::Text(raw));
+        }
+    }
     Ok((rows, normalized))
 }
 

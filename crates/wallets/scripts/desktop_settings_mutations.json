@@ -488,5 +488,25 @@
       "lightning_cln_snapshot_matches_bytes_and_commands"
     ],
     "rule": "The CLN peer count comes from getinfo."
+  },
+  {
+    "id": "coinos-create-undoes-written-wallets",
+    "file": "crates/kassiber/src/real_store/coinos.rs",
+    "find": "                let undone = self.coinos_undo(&created);\n",
+    "replace": "                let undone: Result<(), AppError> = Ok(());\n",
+    "expect_failing": [
+      "a_failure_after_a_write_leaves_nothing_behind"
+    ],
+    "rule": "A Coinos setup step that fails after earlier writes removes the wallets and backend it created."
+  },
+  {
+    "id": "coinos-create-checks-savings-network-first",
+    "file": "crates/kassiber/src/real_store/coinos.rs",
+    "find": ".map(|key| setup::savings_config(self.conn()?, &profile, &key))",
+    "replace": ".map(|key| setup::savings_config(self.conn()?, \"no-such-profile\", &key))",
+    "expect_failing": [
+      "a_savings_key_of_another_network_writes_nothing"
+    ],
+    "rule": "The Coinos setup checks the Savings key against the active book's network before its first write."
   }
 ]

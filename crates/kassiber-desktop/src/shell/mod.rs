@@ -532,6 +532,84 @@ pub(crate) fn dialog_top(tk: &Tk, win_h: f32) -> f32 {
     window_top_inset() + tk.r(1.0).max(0.08 * win_h)
 }
 
+thread_local! {
+    /// Each open dialog's top (by surface key) and the window height it was placed for: a
+    /// dialog keeps where it opened while its content changes, growing downward.
+    static DIALOG_TOPS: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> =
+        Default::default();
+}
+
+/// The window's height as the root was last laid out (inside the same commit, so a dialog's
+/// first frame already has it), else the size the root reported, else 900.
+pub(crate) fn window_h(app: &App) -> f32 {
+    rune::memo::layout_size("sh-root")
+        .map(|[_, h]| h)
+        .filter(|h| *h > 0.0)
+        .unwrap_or(if app.shell.window_h > 0.0 {
+            app.shell.window_h
+        } else {
+            900.0
+        })
+}
+
+/// The wash behind a dialog (and a confirm): the window dimmed a little, the same everywhere.
+pub(crate) fn dialog_wash(tk: &Tk) -> Color {
+    if tk.dark {
+        Color::BLACK.alpha(0.22)
+    } else {
+        tk.fg.alpha(0.06)
+    }
+}
+
+/// The backdrop blur of a dialog's glass (`glass_surface`).
+pub(crate) fn dialog_blur(tk: &Tk) -> f32 {
+    if tk.dark { 16.0 } else { 12.0 }
+}
+
+/// The backdrop behind a side sheet (`bg-background/60 backdrop-blur-sm`), below the title bar,
+/// the same for every sheet. Add the press handler / a11y role at the call site.
+pub(crate) fn sheet_backdrop(tk: &Tk, key: impl Into<String>) -> El {
+    window_backdrop(key, tk.background.alpha(0.6)).backdrop_blur(4.0)
+}
+
+/// The highest a dialog sits: 1 rem under the title bar.
+pub(crate) fn dialog_floor(tk: &Tk) -> f32 {
+    window_top_inset() + tk.r(1.0)
+}
+
+/// Where an ordinary dialog's surface (`key`) sits: vertically centred in the window below the
+/// title bar by the height it was laid out at (Rune re-runs the view inside the same commit
+/// once it is measured, so the dialog opens centred). While it stays open it keeps that top and
+/// grows downward, moving up only as far as it must to stay 1 rem above the bottom, never above
+/// `dialog_floor`. Before its first layout (and outside a view build) it sits at
+/// `dialog_top`. Give it a `max_h` of `dialog_max_h`, which does not depend on this top.
+pub(crate) fn dialog_top_centered(tk: &Tk, win_h: f32, key: &str) -> f32 {
+    let floor = dialog_floor(tk);
+    let Some([_, h]) = rune::memo::layout_size(key) else {
+        DIALOG_TOPS.with(|m| m.borrow_mut().remove(key));
+        return dialog_top(tk, win_h);
+    };
+    let bottom = win_h - tk.r(1.0);
+    let centred = (window_top_inset() + (win_h - window_top_inset() - h) * 0.5).max(floor);
+    DIALOG_TOPS.with(|m| {
+        let mut m = m.borrow_mut();
+        let top = match m.get(key) {
+            // The same window: keep the opening top unless the grown dialog would run past the
+            // bottom.
+            Some(&(top, at)) if (at - win_h).abs() < 0.5 => top.min(bottom - h).max(floor),
+            _ => centred,
+        };
+        m.insert(key.to_owned(), (top, win_h));
+        top
+    })
+}
+
+/// The tallest an ordinary dialog grows (it scrolls inside beyond): the window less the title
+/// bar and 1 rem above and below.
+pub(crate) fn dialog_max_h(tk: &Tk, win_h: f32) -> f32 {
+    win_h - dialog_floor(tk) - tk.r(1.0)
+}
+
 /// A wrapper that holds glass and must stay one (see above): no entrance of its own, so the
 /// glass inside enters by its own transition with its blur from the first frame. It still fades
 /// out as before when it goes, without the blur for those 0.2 s.
@@ -616,7 +694,7 @@ pub(crate) fn glass_surface(tk: &Tk, content: El) -> El {
     let el = content
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(if tk.dark { 16.0 } else { 12.0 })
+        .backdrop_blur(dialog_blur(tk))
         .clip_rounded(tk.r(1.0));
     if tk.dark {
         el.border(1.0, Color::WHITE.alpha(0.08))

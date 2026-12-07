@@ -1488,42 +1488,25 @@ fn posture_color(tk: &Tk, p: Posture) -> Color {
     }
 }
 
-/// `NetworkMark`: the network's logo in a `size-9` bordered tile (white `brandLogoFrame` for
-/// Bitcoin and Liquid, the brand's dark tile for Core-LN and LND), every logo's artwork at the
-/// bitcoin coin's `size-6`. The form has no `Cx`, so logos rasterise at 2× (mips keep 1× crisp).
+/// `NetworkMark`: the network's logo in a `size-9` slot with no frame (the owner removed the
+/// web's bordered tile); Core-LN and LND keep the brand's dark tile behind their light artwork.
+/// Every logo's artwork is the bitcoin coin's `size-6`. The form has no `Cx`, so logos
+/// rasterise at 2× (mips keep 1× crisp).
 fn mark(app: &App, tk: &Tk, tp: &Type) -> El {
     use crate::logos::{self, Logo};
     let hx = |s: &str| rune::color::hex(s).unwrap_or(Color::WHITE);
-    let (logo, fill, border) = match tp.id {
-        "coreln" => (
-            Logo::svg(logos::CORE_LIGHTNING),
-            hx("#494120"),
-            hx("#525252"),
-        ),
-        "lnd" => (
-            Logo::raster(logos::LIGHTNING_LABS_PNG),
-            hx("#0a0a0a"),
-            hx("#404040"),
-        ),
-        "liquid" => (
-            Logo::svg(logos::LIQUID),
-            Color::WHITE,
-            hx(if tk.dark { "#404040" } else { "#e5e5e5" }),
-        ),
-        _ => (
-            Logo::svg(logos::BITCOIN),
-            Color::WHITE,
-            hx(if tk.dark { "#404040" } else { "#e5e5e5" }),
-        ),
+    let (logo, fill) = match tp.id {
+        "coreln" => (Logo::svg(logos::CORE_LIGHTNING), Some(hx("#494120"))),
+        "lnd" => (Logo::raster(logos::LIGHTNING_LABS_PNG), Some(hx("#0a0a0a"))),
+        "liquid" => (Logo::svg(logos::LIQUID), None),
+        _ => (Logo::svg(logos::BITCOIN), None),
     };
     let side = tk.r(2.25);
     row()
         .size(side, side)
         .center()
         .radius(tk.r(0.375))
-        .border(1.0, border)
-        .border_layout()
-        .fill(fill)
+        .fill(fill.unwrap_or(Color::TRANSPARENT))
         .a11y_hidden()
         .child(logos::fitted_at(
             app,

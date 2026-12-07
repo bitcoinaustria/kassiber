@@ -32,7 +32,7 @@ fn close_button(tk: &Tk, key: &str) -> El {
 
 /// `DialogContent className="sm:max-w-md"`: a faint `kb-glass-backdrop`, then the
 /// `kb-glass-dialog` surface (`background` at 80 % over a 12 px blur, 1 rem radius, hairline,
-/// deep shadow), `p-(--kb-card-padding)` and `gap-4`, centred at `top: inset + max(1rem, 8vh)`,
+/// deep shadow), `p-(--kb-card-padding)` and `gap-4`, centred in the window (`shell::dialog_top_centered`),
 /// with the `absolute top-3 right-3 size-7` close ×. `content` is the form (`space-y-4`).
 #[allow(clippy::too_many_arguments)]
 pub fn dialog(
@@ -50,24 +50,12 @@ pub fn dialog(
     } else {
         1440.0
     };
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    // `top: max(1rem, 8vh)` below the window's top inset.
-    let top = crate::shell::dialog_top(tk, win_h);
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let win_h = crate::shell::window_h(app);
+    // Vertically centred below the title bar.
+    let top = crate::shell::dialog_top_centered(tk, win_h, key);
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
-        el().key(format!("{key}-scrim"))
-            .absolute(0.0, crate::shell::window_top_inset())
-            .w_full()
-            .h_full()
-            .fill(wash)
+        crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
             .a11y_hidden(),
     );
@@ -114,23 +102,11 @@ pub fn dialog_scroll(
     } else {
         1440.0
     };
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    let top = crate::shell::dialog_top(tk, win_h);
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let win_h = crate::shell::window_h(app);
+    let top = crate::shell::dialog_top_centered(tk, win_h, key);
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
-        el().key(format!("{key}-scrim"))
-            .absolute(0.0, crate::shell::window_top_inset())
-            .w_full()
-            .h_full()
-            .fill(wash)
+        crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
             .a11y_hidden(),
     );
@@ -139,7 +115,7 @@ pub fn dialog_scroll(
             .on_press(close)
             .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let width = (win_w - tk.r(2.0)).min(width);
-    let max_h = (win_h - top - tk.r(1.0)).max(tk.r(12.0));
+    let max_h = (crate::shell::dialog_max_h(tk, win_h)).max(tk.r(12.0));
     let body = col()
         .key(format!("{key}-scroll"))
         .w_full()

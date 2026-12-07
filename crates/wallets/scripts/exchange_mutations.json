@@ -3471,8 +3471,8 @@
   {
     "id": "reversed-funding-stored-excluded",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "            if review.is_some() || booked_back {",
-    "replace": "            if review.is_some() {",
+    "find": "            if review.is_some() || r.hold.is_some() || booked_back {",
+    "replace": "            if review.is_some() || r.hold.is_some() {",
     "expect_failing": [
       "kraken_reversed_funding_books_neither_row"
     ],
@@ -3489,6 +3489,152 @@
     "rule": "A file import's own _kassiber_reversed_by is stripped; only the Kraken API sync sets it."
   },
   {
+    "id": "coinos-token-checked-before-sync",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    read_only_token(client.key, now()?.as_secs())?;\n",
+    "replace": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A token that is not a current read-only token is refused before the sync's first request."
+  },
+  {
+    "id": "coinos-main-token-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !id.ends_with(\"-ro\") {",
+    "replace": "    if id.is_empty() {",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request",
+      "coinos_check_reads_one_payment_and_proves_the_token_cannot_spend"
+    ],
+    "rule": "The main token (payload id without -ro) can spend and is refused locally."
+  },
+  {
+    "id": "coinos-expired-token-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "Some(exp) if exp > now as f64 => Ok(()),",
+    "replace": "Some(_) => Ok(()),",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A token whose exp claim has passed is refused."
+  },
+  {
+    "id": "coinos-check-me-must-refuse",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !REFUSED.contains(&me.status) {",
+    "replace": "    if REFUSED.is_empty() {",
+    "expect_failing": [
+      "coinos_check_reads_one_payment_and_proves_the_token_cannot_spend"
+    ],
+    "rule": "A token that reads /me can spend: the key check refuses it."
+  },
+  {
+    "id": "coinos-unconfirmed-left-out",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        Py::Bool(false) => return Ok(None),",
+    "replace": "        Py::Bool(false) => {}",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_in_flight_payment_is_left_out"
+    ],
+    "rule": "An unconfirmed payment (pending deposit, in-flight Lightning payment) is counted and not stored."
+  },
+  {
+    "id": "coinos-unknown-type-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"reconcile\" => (Some(\"internal\"), \"balance correction\"),\n        _ => return None,",
+    "replace": "        \"reconcile\" => (Some(\"internal\"), \"balance correction\"),\n        _ => (Some(\"internal\"), \"other\"),",
+    "expect_failing": [
+      "unknown_types_and_inexact_amounts_refuse_the_sync"
+    ],
+    "rule": "An unknown payment type refuses the sync instead of booking a guessed movement."
+  },
+  {
+    "id": "coinos-receipt-includes-tip",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "(amount.checked_add(tip), Some(0))",
+    "replace": "(Some(amount), Some(0))",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A receipt stores its amount plus the tip Coinos keeps apart."
+  },
+  {
+    "id": "coinos-send-fee-includes-ourfee",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "fee.checked_add(ourfee).and_then(|f| f.checked_add(tip))",
+    "replace": "fee.checked_add(tip)",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A send's fee is the network or routing fee plus Coinos's own fee."
+  },
+  {
+    "id": "coinos-liquid-txid-apart",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            } else {\n                \"liquid_txid\"\n            };",
+    "replace": "            } else {\n                \"txid\"\n            };",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A Liquid txid is never stored as txid, which custody reads as a Bitcoin transaction."
+  },
+  {
+    "id": "coinos-lightning-rail-marked",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"lightning\" => (Some(\"lightning\"), \"Lightning\"),",
+    "replace": "        \"lightning\" => (None, \"Lightning\"),",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type"
+    ],
+    "rule": "A Lightning payment carries the lightning rail marker, so it never links to an on-chain row by amount and time."
+  },
+  {
+    "id": "coinos-raw-allowlist",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    for key in [\"id\", \"aid\", \"iid\", \"currency\"] {",
+    "replace": "    for key in [\"id\", \"aid\", \"iid\", \"currency\", \"ref\", \"hash\"] {",
+    "expect_failing": [
+      "coinos_never_stores_a_preimage_invoice_or_counterparty",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "raw_json keeps only the allowlist: never the preimage or counterparty (ref) or an invoice (hash)."
+  },
+  {
+    "id": "coinos-jwt-header",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || object(header).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose header is no base64url JSON object is refused before any request."
+  },
+  {
+    "id": "coinos-jwt-signature",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || base64url(signature).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose signature is not base64url is refused before any request."
+  },
+  {
+    "id": "coinos-unclamped-receipt-tip",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if amount < 0 && tip > 0 && kind != \"internal\" {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unknown_types_and_inexact_amounts_refuse_the_sync"
+    ],
+    "rule": "A negative non-internal Coinos row with a tip (an old send or unclamped receipt, direction unknown) is refused."
+  },
+  {
     "id": "bark-ledger-switch-provenance",
     "file": "crates/wallets/src/btcpay/bark.rs",
     "find": "            file_import::bark_sync_raw(&py_str(field(&record.record, \"raw_json\")))?,",
@@ -3497,5 +3643,451 @@
       "bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows"
     ],
     "rule": "A BTC-ARK ledger row kept by the switch to the Bark wallet carries the Bark sync's provenance."
+  },
+  {
+    "id": "exchange-payment-hash-stored",
+    "file": "crates/wallets/src/file_import/exchange_api/contract.rs",
+    "find": "            kassiber_envelope::set(&mut record, \"payment_hash\", s(hash));\n",
+    "replace": "            let _ = hash;\n",
+    "expect_failing": [
+      "lightning_payments_store_their_payment_hash"
+    ],
+    "rule": "An event's payment hash is stored in the record's typed payment_hash."
+  },
+  {
+    "id": "exchange-payment-hash-network-guard",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        .and_then(|()| guard_networks(conn, profile, label, &networks))\n",
+    "replace": "",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A sync refuses a payment hash read from an invoice of another network than the book's."
+  },
+  {
+    "id": "exchange-payment-hash-network-testnet",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        Some(\"test\" | \"testnet4\") => \"test\",\n",
+    "replace": "        Some(\"test\" | \"testnet4\") => \"regtest\",\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A testnet book reads a regtest invoice as another network."
+  },
+  {
+    "id": "coinos-internal-no-payment-hash",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"lightning\" | \"bolt12\" => lightning_hash(row, &kind, &id, inbound)?,\n",
+    "replace": "        \"lightning\" | \"bolt12\" | \"internal\" => lightning_hash(row, &kind, &id, inbound)?,\n",
+    "expect_failing": [
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "An internal Coinos payment never takes the payment hash of the bolt11 Coinos minted for it."
+  },
+  {
+    "id": "coinos-undecodable-invoice-refuses",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || hex64(invoice).is_some()\n    {\n",
+    "replace": "        || hex64(invoice).is_some()\n        || crate::identify::decode_invoice(invoice).is_none()\n    {\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Coinos Lightning payment whose bolt11 Kassiber cannot read refuses the sync."
+  },
+  {
+    "id": "coinos-bolt12-send-not-decoded",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || folded.starts_with(\"lni1\")\n",
+    "replace": "",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 send's invoice is not read as a bolt11."
+  },
+  {
+    "id": "coinos-keysend-not-decoded",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || hex64(invoice).is_some()\n    {\n",
+    "replace": "    {\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A keysend's 64-hex label is not read as a bolt11."
+  },
+  {
+    "id": "coinos-send-hash-from-invoice",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        decoded.as_ref().map(|invoice| invoice.payment_hash.clone()),\n",
+    "replace": "        None,\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Lightning send's payment hash is the one its bolt11 names."
+  },
+  {
+    "id": "coinos-preimage-proves-hash",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        proven,\n    ];\n",
+    "replace": "        None,\n    ];\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 or keysend send takes the payment hash its preimage proves."
+  },
+  {
+    "id": "coinos-payment-hashes-agree",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if hashes.any(|other| other != hash) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "Every payment hash a Coinos record names must agree."
+  },
+  {
+    "id": "coinos-stated-hash-shape",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            hex64(&lossy(&text)).ok_or_else(|| bad(\"a payment hash that is not 64 hex digits\"))?,\n",
+    "replace": "            hex64(&lossy(&text)).unwrap_or_default(),\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A stated payment hash that is not 64 hex digits refuses the sync."
+  },
+  {
+    "id": "coinos-wallet-refuses-file-imports",
+    "file": "crates/wallets/src/file_import/exchange.rs",
+    "find": "    if !API_ONLY_KINDS.contains(&actual.as_str()) {\n",
+    "replace": "    if true {\n",
+    "expect_failing": [
+      "no_file_imports_into_a_coinos_wallet"
+    ],
+    "rule": "No file imports into a coinos wallet, which only its API sync writes."
+  },
+  {
+    "id": "coinos-wallet-file-import-guard-runs",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        exchange::refuse_api_only(conn, wallet)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "no_file_imports_into_a_coinos_wallet"
+    ],
+    "rule": "Every file import checks its wallet is not API-only before reading rows into it."
+  },
+  {
+    "id": "sync-payment-hash-mark-stripped",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "\n                || s.as_str() == Some(kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK))",
+    "replace": ")",
+    "expect_failing": [
+      "the_sync_marks_the_hashes_it_wrote_and_no_file_can"
+    ],
+    "rule": "No input but an exchange sync can supply its payment-hash mark."
+  },
+  {
+    "id": "sync-payment-hash-mark-stamped",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        if matches!(record.fields.get(\"payment_hash\"), Some(Sql::Text(_))) {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "the_sync_marks_the_hashes_it_wrote_and_no_file_can"
+    ],
+    "rule": "An exchange sync marks every row whose payment hash it wrote."
+  },
+  {
+    "id": "coinos-wallet-takes-book-network",
+    "file": "crates/wallets/src/network.rs",
+    "find": "                \"coinosv3\",\n                \"coinos\",\n",
+    "replace": "                \"coinosv3\",\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "A new coinos wallet takes the book's chain and network, as a Phoenix wallet does."
+  },
+  {
+    "id": "coinos-sync-fills-wallet-network",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "            if kind == \"coinos\" && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "replace": "            if false && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "A sync gives a wallet an earlier build created without the book's network that network."
+  },
+  {
+    "id": "coinos-sync-refuses-unreadable-config",
+    "file": "crates/wallets/src/network.rs",
+    "find": "    let config: Value = serde_json::from_str(&stored)\n        .ok()\n",
+    "replace": "    let config: Value = serde_json::from_str(&stored)\n        .or_else(|_| serde_json::from_str(\"{}\"))\n        .ok()\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "The network fill refuses a wallet configuration it cannot read instead of replacing it."
+  },
+  {
+    "id": "coinos-ref-must-be-a-preimage",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "                .ok_or_else(|| bad(\"a preimage that is not 64 hex digits\"))?,\n",
+    "replace": "                .unwrap_or_default(),\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Coinos Lightning payment whose ref is not a 64-hex preimage refuses the sync."
+  },
+  {
+    "id": "coinos-undecoded-send-needs-preimage",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !inbound && decoded.is_none() && proven.is_none() {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 or keysend send takes a payment hash only from its preimage, never from a stated one alone."
+  },
+  {
+    "id": "coinos-invoice-zap-memo-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "    (!memo.is_empty() && !structured && !control).then(|| memo.to_owned())",
+    "replace": "    (!memo.is_empty() && !control).then(|| memo.to_owned())",
+    "expect_failing": [
+      "coinos_never_stores_an_invoice_secret_webhook_preimage_or_invoice_string",
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments"
+    ],
+    "rule": "A Coinos invoice memo that is JSON (a zap request naming pubkeys) is never stored."
+  },
+  {
+    "id": "coinos-invoice-fiat-derived",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Some((value, Basis::Derived))",
+    "replace": "            Some((value, Basis::Exact))",
+    "expect_failing": [
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice's fiat price is amount x rate, marked derived: Coinos stores no exact fiat amount."
+  },
+  {
+    "id": "coinos-invoice-unknown-type-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "        \"ecash\" => \"ecash\",\n        _ => return None,",
+    "replace": "        \"ecash\" => \"ecash\",\n        _ => \"lightning\",",
+    "expect_failing": [
+      "malformed_invoices_are_skipped_and_the_payments_stored"
+    ],
+    "rule": "A Coinos invoice of a type Kassiber does not read is skipped and named in a warning, never stored."
+  },
+  {
+    "id": "coinos-invoice-links-its-payments",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "                if let Some(invoice) = identifier(at(row, \"iid\")) {",
+    "replace": "                if let Some(invoice) = identifier(at(row, \"iid\")).filter(|_| false) {",
+    "expect_failing": [
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice names the stored payments whose iid is its id."
+  },
+  {
+    "id": "merchant-evidence-unchanged-kept",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "                if current == values && linked(conn, &id)? == links {",
+    "replace": "                if false {",
+    "expect_failing": [
+      "a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones"
+    ],
+    "rule": "A re-sync leaves an unchanged merchant record (and its updated_at) as it is."
+  },
+  {
+    "id": "merchant-evidence-tables-opt-in",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "    if batch.records.is_empty() {\n        return Ok(stored);\n    }",
+    "replace": "",
+    "expect_failing": [
+      "an_account_without_invoices_gets_no_merchant_table"
+    ],
+    "rule": "A sync with no merchant record creates no merchant tables."
+  },
+  {
+    "id": "coinos-invoice-main-account-id-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "        .filter(|aid| identifier(at(row, \"uid\")).is_some_and(|uid| uid != *aid));",
+    "replace": ";",
+    "expect_failing": [
+      "coinos_never_stores_an_invoice_secret_webhook_preimage_or_invoice_string",
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice keeps its account id only when it is not the owner's user id (the main account's id)."
+  },
+  {
+    "id": "coinos-payment-main-account-id-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            if key == \"aid\" && own_id {",
+    "replace": "            if key == \"aid\" && own_id && false {",
+    "expect_failing": [
+      "coinos_never_stores_a_preimage_invoice_or_counterparty",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A Coinos payment's raw_json keeps its account id only when it is not the owner's user id."
+  },
+  {
+    "id": "coinos-errors-status-only",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;",
+    "replace": "    let response = client.response(&url, &headers(&bearer), REFUSED)?;",
+    "expect_failing": [
+      "coinos_errors_quote_no_part_of_the_body"
+    ],
+    "rule": "A Coinos error answer on /payments or /invoices is reported by its status only, never by its body."
+  },
+  {
+    "id": "coinos-malformed-invoice-skipped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Err(error) => {\n                batch.skipped += 1;",
+    "replace": "            Err(error) if error.code.is_empty() => return Err(error),\n            Err(error) => {\n                return Err(error);\n            }\n            #[allow(unreachable_patterns)]\n            Err(error) => {\n                batch.skipped += 1;",
+    "expect_failing": [
+      "malformed_invoices_are_skipped_and_the_payments_stored"
+    ],
+    "rule": "A malformed Coinos invoice is skipped, counted and warned about; it never stops the payments."
+  },
+  {
+    "id": "coinos-conflicting-invoices-both-skipped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Some(Some(at)) if kept[at] == record => {}",
+    "replace": "            Some(Some(_)) => {}",
+    "expect_failing": [
+      "malformed_invoices_are_skipped_and_the_payments_stored"
+    ],
+    "rule": "Two different Coinos records under one invoice id are both skipped and warned about."
+  },
+  {
+    "id": "merchant-evidence-ambiguous-link-left-out",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "            if matches > 1 {",
+    "replace": "            if matches > 99 {",
+    "expect_failing": [
+      "an_external_id_two_rows_share_is_never_linked"
+    ],
+    "rule": "A merchant record links a row only when exactly one included row of the wallet has its external id."
+  },
+  {
+    "id": "merchant-evidence-ambiguous-link-unresolved",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "CASE WHEN matches=1 THEN only_id END AS transaction_id",
+    "replace": "only_id AS transaction_id",
+    "expect_failing": [
+      "an_external_id_two_rows_share_is_never_linked"
+    ],
+    "rule": "The merchant reader resolves a link only to the one included row with its external id, never one of several."
+  },
+  {
+    "id": "coinos-failing-invoice-list-skips-evidence",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            Err(error) if invoices::unreadable(&error) => invoices::unavailable(&error),",
+    "replace": "            Err(error) if false => invoices::unavailable(&error),",
+    "expect_failing": [
+      "a_failing_invoice_list_skips_the_evidence_and_keeps_the_payments"
+    ],
+    "rule": "An error answer or a non-list answer on Coinos /invoices skips the evidence for that sync; the payments are stored."
+  },
+  {
+    "id": "coinos-setup-main-token-refused-locally",
+    "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
+    "find": "    coinos::read_only_token(token, now()?.as_secs())\n",
+    "replace": "    let _ = (token, now()?);\n    Ok(())\n",
+    "expect_failing": [
+      "coinos_history_reads_the_list_once_and_never_with_the_main_token"
+    ],
+    "rule": "The Coinos setup refuses anything but a current read-only token locally, before any request."
+  },
+  {
+    "id": "coinos-setup-owned-txid-explains",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "        if !owned.contains(&txid) && !kept",
+    "replace": "        if !kept",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A txid an owned wallet observes is no counterpart prompt."
+  },
+  {
+    "id": "coinos-setup-coinos-rows-explain-nothing",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "NOT IN ('coinos','coinosv3')",
+    "replace": "NOT IN ('coinos')",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A Coinos import's own row never explains its counterpart."
+  },
+  {
+    "id": "coinos-setup-savings-bip84-only",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "        \"xpub\" | \"tpub\" => json!({\"script_type\": \"p2wpkh\"}),\n",
+    "replace": "        \"xpub\" | \"tpub\" | \"ypub\" => json!({\"script_type\": \"p2wpkh\"}),\n",
+    "expect_failing": [
+      "a_savings_key_is_a_bip84_descriptor_wallet"
+    ],
+    "rule": "A Savings key is BIP84: a zpub/vpub, or an xpub/tpub read as BIP84; any other key is refused."
+  },
+  {
+    "id": "coinos-setup-liquid-network",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "                (None, Some(txid)) => (txid, \"liquid\"),\n",
+    "replace": "                (None, Some(txid)) => (txid, \"bitcoin\"),\n",
+    "expect_failing": [
+      "api_records_name_their_chain_transactions"
+    ],
+    "rule": "A Coinos Liquid payment's counterpart is named on Liquid, never as a Bitcoin transaction."
+  },
+  {
+    "id": "coinos-setup-plan-checks-network",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    check_networks(markers::book_network(conn, profile)?, &rows)?;\n    let text =",
+    "replace": "    let _ = markers::book_network(conn, profile)?;\n    let text =",
+    "expect_failing": [
+      "coinosv3_plan_counts_the_import_and_names_its_onchain_rows"
+    ],
+    "rule": "The Coinos setup plan checks an export against the book's network as the import does."
+  },
+  {
+    "id": "coinos-setup-plan-counts-holds",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "        held: rows.iter().filter(|row| hold(&row.data).is_some()).count() as i64,\n",
+    "replace": "        held: 0,\n",
+    "expect_failing": [
+      "coinosv3_plan_counts_the_import_and_names_its_onchain_rows"
+    ],
+    "rule": "The Coinos setup plan counts the rows an import would hold for review."
+  },
+  {
+    "id": "coinos-setup-savings-network-family",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "            if family != key_family {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "a_savings_key_must_match_the_books_network"
+    ],
+    "rule": "A Savings key of another network family than the book's is refused before any wallet is written."
+  },
+  {
+    "id": "coinos-setup-savings-book-network",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "            book.to_owned()\n",
+    "replace": "            key_family.to_owned()\n",
+    "expect_failing": [
+      "a_savings_key_must_match_the_books_network"
+    ],
+    "rule": "The Savings wallet takes the book's own network (regtest, signet, ...), not the key's family."
+  },
+  {
+    "id": "coinos-setup-counterpart-case",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "AND lower(t.external_id) IN ({marks})",
+    "replace": "AND t.external_id IN ({marks})",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A txid stored in upper case by an import still explains a Coinos counterpart."
   }
 ]

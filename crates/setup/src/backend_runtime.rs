@@ -35,7 +35,7 @@ pub(super) const RESERVED: [&str; 17] = [
     "is_default",
     "source",
 ];
-pub(super) const KINDS: [&str; 17] = [
+pub(super) const KINDS: [&str; 18] = [
     "binance",
     "bitcoinde",
     "bitcoinrpc",
@@ -45,6 +45,7 @@ pub(super) const KINDS: [&str; 17] = [
     "bitvavo",
     "btcpay",
     "coinbase",
+    "coinos",
     "coreln",
     "custom",
     "electrum",

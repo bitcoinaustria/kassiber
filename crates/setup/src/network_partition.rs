@@ -160,6 +160,24 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         )
         .with_hint("Keep the book whole, or partition a backup from before the Bisq import."));
     }
+    // Merchant evidence (Coinos invoices) is not split by network yet:
+    // refused, never dropped (docs/reference/coinos.md#merchant-invoices).
+    let merchant = kassiber_store::optional::MERCHANT_EVIDENCE;
+    if kassiber_store::optional::present(conn, merchant)
+        .map_err(|e| AppError::new(e.code, e.message))?
+        && !rows(
+            conn,
+            "SELECT 1 FROM merchant_evidence_records WHERE profile_id=? LIMIT 1",
+            [profile],
+        )?
+        .is_empty()
+    {
+        return Err(error(
+            "validation",
+            "This book holds merchant invoices, which a network partition cannot carry yet",
+        )
+        .with_hint("Keep the book whole, or partition a backup from before the merchant sync."));
+    }
     let mut tables = scopes::SCOPES
         .iter()
         .map(|&(table, sql)| rows(conn, sql, [profile]).map(|rows| (table, rows)))

@@ -112,6 +112,7 @@ pub enum Stage {
     PriorReport,
     BullCreate,
     BtcpayCreate,
+    CoinosCreate,
     ExchangeCreate,
     ExchangeSync,
     Bip329Preview,
@@ -477,6 +478,8 @@ pub fn submit_label(app: &App) -> String {
         "add.submit.saving"
     } else if k == SetupKind::Btcpay {
         "add.submit.setupBtcpayAccount"
+    } else if k == SetupKind::Coinos {
+        "coinos.submit"
     } else if k == SetupKind::Descriptor && f.sync_after {
         "add.submit.createAndScan"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_mode == "existing_wallets" {
@@ -821,6 +824,12 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                 e.push(("backend", msg));
             }
         }
+        SetupKind::Coinos => {
+            let sync = form(app).sync_after;
+            if let Err(msg) = super::coinos::submit(app, sync) {
+                e.push(("backend", msg));
+            }
+        }
         SetupKind::Bip329 if txt(&f.bip329_file).is_empty() => {
             e.push(("bip329File", t("connections:add.bip329.errorPickFile")));
         }
@@ -1088,6 +1097,18 @@ pub fn submit(app: &mut App) {
                 "ui.connections.bullbitcoin_wallet.create",
                 args,
             );
+        }
+        SetupKind::Coinos => {
+            let sync = form(app).sync_after;
+            if let Ok(args) = super::coinos::submit(app, sync) {
+                start(app, &label);
+                send_job(
+                    app,
+                    Stage::CoinosCreate,
+                    "ui.connections.coinos.create",
+                    args,
+                );
+            }
         }
         SetupKind::Btcpay => {
             if let Ok(args) = super::btcpay::submit(app, &label) {
@@ -1948,6 +1969,12 @@ fn on_job(app: &mut App, r: &Reply) {
             if stage == Stage::ImportFile {
                 return fail_job(app, job, t("connections:reimport.choice.staleImport"));
             }
+            // The coinos v3 export changed after Check: its plan is void, so the user checks
+            // again; resubmitting would send the same refused token.
+            if stage == Stage::CoinosCreate {
+                app.wallets.add.coinos.plan = None;
+                return fail_job(app, job, t("connections:coinos.issue.stale"));
+            }
             fail_job(app, job, String::new());
             let s = stm(app);
             s.setup_error = None;
@@ -2227,6 +2254,14 @@ fn on_job(app: &mut App, r: &Reply) {
                 job.syncs.extend(labels);
             }
             job.done = Some((title, tc(key, n, &[]), ToastTone::Success));
+            next_sync_job(app, job);
+        }
+        Stage::CoinosCreate => {
+            let (refresh, title, body, tone) = super::coinos::created(d);
+            if job.form.sync_after {
+                job.syncs.extend(refresh);
+            }
+            job.done = Some((title, body, tone));
             next_sync_job(app, job);
         }
         Stage::BtcpayCreate => {
@@ -3854,6 +3889,46 @@ mod tests {
             )
         );
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// A coinos v3 export changed after Check: the create is refused once and the user checks
+    /// again; the same refused request is not sent again.
+    #[test]
+    fn a_changed_coinos_export_asks_for_another_check() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::select_source_for_setup(&mut app, "coinos");
+        let path = "/tmp/coinos-history.csv";
+        app.wallets.add.coinos.file = rune::TextEdit::new(path);
+        let plan = json!({"file": {"rows": 1, "preview_token": "tok"}, "wallets": [
+            {"role": "coinosv3", "kind": "coinosv3", "label": "coinos v3 Spending"},
+        ]});
+        app.wallets.add.coinos.plan = Some((plan, (String::new(), path.to_owned())));
+        submit(&mut app);
+        let (stage, kind, args) = sent(&app);
+        assert_eq!(
+            (stage, kind.as_str()),
+            (Stage::CoinosCreate, "ui.connections.coinos.create")
+        );
+        assert_eq!(args["preview_token"], "tok");
+        let before = app.sent.len();
+        on_job(
+            &mut app,
+            &reply(
+                Value::Null,
+                Some(json!({"code": "import_preview_stale", "message": "changed"})),
+            ),
+        );
+        let kinds: Vec<&str> = app.sent[before..].iter().map(|(k, _)| k.as_str()).collect();
+        // Only the dialog's own refreshes follow; the refused create is not sent again.
+        assert_eq!(kinds, ["status", "ui.wallets.list"]);
+        assert!(st(&app).job.is_none());
+        assert!(app.wallets.add.coinos.plan.is_none());
+        assert_eq!(
+            st(&app).setup_error.as_deref(),
+            Some(
+                "The export changed after Check and nothing was added. Check again to see what it holds now."
+            )
+        );
     }
 
     #[test]

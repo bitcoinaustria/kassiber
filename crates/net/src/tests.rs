@@ -528,3 +528,58 @@ fn cached_offline_keeps_revocation_and_generation_checks_current() {
     assert!(matches!(route.check(), Err(Error::Offline)));
     assert!(gate.attempts().records.is_empty());
 }
+
+#[test]
+fn plain_http_hops_are_other_machines_only() {
+    use crate::{plain_http_hop, PlainHttpHop::*};
+    let local_tor = Some("socks5h://127.0.0.1:9050");
+    for (url, proxy, hop) in [
+        ("http://192.168.1.20:3000/api", None, Some(Target)),
+        ("http://Coinos.Example./api", None, Some(Target)),
+        ("http://[fd00::1]:8080", None, Some(Target)),
+        ("http://10.0.0.5", None, Some(Target)),
+        ("https://192.168.1.20/api", None, None),
+        (
+            "https://192.168.1.20/api",
+            Some("socks5h://192.168.1.5:9050"),
+            None,
+        ),
+        ("http://127.0.0.1:23119/api", None, None),
+        ("http://127.8.9.10", None, None),
+        ("http://localhost:3000", None, None),
+        ("http://[::1]:3000", None, None),
+        ("http://[::ffff:127.0.0.1]:3000", None, None),
+        ("http://abcdefghij.onion/api", None, None),
+        ("http://abcdefghij.onion/api", local_tor, None),
+        ("http://127.0.0.1:3000", local_tor, None),
+        // The documented `HOST:PORT` shorthand is a SOCKS5h proxy.
+        ("http://abcdefghij.onion/api", Some("127.0.0.1:9050"), None),
+        ("http://abcdefghij.onion/api", Some("localhost:9050"), None),
+        (
+            "http://abcdefghij.onion/api",
+            Some("192.168.1.5:9050"),
+            Some(Proxy),
+        ),
+        // The hop to a proxy on another machine is in the clear too.
+        (
+            "http://abcdefghij.onion/api",
+            Some("socks5h://192.168.1.5:9050"),
+            Some(Proxy),
+        ),
+        (
+            "http://127.0.0.1:3000",
+            Some("http://proxy.example:8080"),
+            Some(Proxy),
+        ),
+        (
+            "http://abcdefghij.onion/api",
+            Some("not a proxy"),
+            Some(Proxy),
+        ),
+        ("http://192.168.1.20", local_tor, Some(Target)),
+        ("http://user:pw@example.com/", None, None),
+        ("not a url", None, None),
+    ] {
+        assert_eq!(plain_http_hop(url, proxy), hop, "{url} {proxy:?}");
+    }
+}

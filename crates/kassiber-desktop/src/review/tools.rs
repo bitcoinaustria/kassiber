@@ -328,7 +328,6 @@ fn mark(app: &App, cx: &Cx<App>, tk: &Tk, tool: &str, side: f32, pad: f32) -> El
         .center()
         .radius(tk.r(0.375))
         .fill(Color::WHITE)
-        .border(1.0, tk.border)
         .clip_rounded(tk.r(0.375))
         .a11y_hidden()
         .child(crate::logos::fitted(app, cx, logo, inner, inner))

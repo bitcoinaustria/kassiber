@@ -18,6 +18,12 @@ pub const KINDS: &[&str] = &[
     "ui.connections.exchange.preview",
     "ui.connections.exchange.create",
     "ui.connections.exchange.sync",
+    // The one Coinos setup (docs/reference/coinos.md#desktop-setup); Rust
+    // only, never AI tools.
+    "ui.connections.coinos.key_guide",
+    "ui.connections.coinos.test",
+    "ui.connections.coinos.discover",
+    "ui.connections.coinos.create",
 ];
 
 pub fn execute(book: &mut dyn Book, kind: &str, args: &Value) -> Result<Value, AppError> {
