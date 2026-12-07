@@ -1085,6 +1085,14 @@ Export performs no network I/O.
 - **Plain HTTP to Bitcoin Core is only safe on localhost.** Kassiber
   will send RPC credentials over `http://` to whatever URL you
   configure. Tunnel remote nodes over SSH / VPN / TLS proxy.
+- **Exchange keys never go over plain HTTP to another machine.** An
+  exchange backend (the API syncs and the desktop key check, Coinos
+  included) refuses a `url` that is plain `http://` to any host but this
+  computer (a loopback address or `localhost`) or a `.onion` address, which
+  only a `tor_proxy` reaches. The refusal (`config_error`) comes before any
+  request, so the key never leaves. Use the server's `https://` address; a
+  self-hosted server on your network needs a certificate the system trusts
+  or a Tor address (2026-12-07).
 - **Fixed, identifying `User-Agent`.** Every outbound HTTP request
   advertises `kassiber/<version>`.
 - **Legacy data-root continuity.** Kassiber atomically renames safe modern

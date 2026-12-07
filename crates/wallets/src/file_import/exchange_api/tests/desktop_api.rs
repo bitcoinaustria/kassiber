@@ -667,3 +667,48 @@ fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
     assert_eq!(offline.code, "network_egress_disabled");
     assert!(fake.seen.lock().unwrap().is_empty());
 }
+
+/// No exchange key or token leaves in the clear for another machine: plain
+/// `http://` to a LAN or internet host is refused, by the sync and by the
+/// desktop check, before any request; this computer and `.onion` stay open.
+#[test]
+fn keys_never_travel_over_plain_http_to_another_machine() {
+    for exchange in contract::registry::EXCHANGES {
+        let kind = exchange.kind;
+        for url in [
+            "http://192.168.1.20:3000",
+            "http://Exchange.Example/api",
+            "http://[fd00::1]:8080",
+        ] {
+            let sync = run(&backend(kind, url), kind, "Source", true, Arc::default());
+            let error = sync.result.unwrap_err();
+            assert_eq!(error.code, "config_error", "{kind} {url}");
+            assert!(
+                error.message.contains("plain http://"),
+                "{kind} {url}: {}",
+                error.message
+            );
+            let error = check(&backend(kind, url), true, false).0.unwrap_err();
+            assert_eq!(error.code, "config_error", "{kind} {url}");
+            assert!(
+                error.message.contains("plain http://"),
+                "{kind} {url}: {}",
+                error.message
+            );
+        }
+        // A .onion address needs a Tor proxy, which the transport asks for;
+        // the plain-http refusal does not apply to it.
+        let error = check(
+            &backend(kind, "http://exchangeabcdefghij.onion"),
+            true,
+            false,
+        )
+        .0
+        .unwrap_err();
+        assert!(
+            !error.message.contains("plain http://"),
+            "{kind}: {}",
+            error.message
+        );
+    }
+}

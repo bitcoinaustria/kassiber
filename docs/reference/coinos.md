@@ -28,6 +28,10 @@ kassiber wallets sync-coinos --backend coinos
 ```
 
 A self-hosted Coinos server keeps its own URL (`--url https://host/api`).
+The token never goes over plain `http://` to another machine: such a URL is
+refused before any request; plain `http://` works only on this computer or
+as a `.onion` address through `tor_proxy`
+([privacy and security](privacy-and-security.md)).
 
 ## Desktop setup
 

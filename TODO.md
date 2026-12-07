@@ -975,10 +975,10 @@ projections stay Python. Progress and remaining work for this slice:
     not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
     show as On-chain and the Exchange filter misses them; classify Coinos
     rows by their `raw_json.type` (Codex on #968).
-- [ ] Exchange keys over plain HTTP: the shared transport sends an exchange
-  API key or token on an `http://` route to any host (a self-hosted Coinos
-  URL included); refuse credentials on plain HTTP except to loopback or an
-  onion route, with a regression per exchange kind (CodeRabbit on #968).
+- [ ] Exchange backends: pin a self-signed certificate (the chain backends'
+  confirmed trust-on-first-use `certificate`) for a self-hosted server such
+  as Coinos; until then plain `http://` to another machine is refused and
+  `https://` needs system trust ([privacy and security](docs/reference/privacy-and-security.md)).
 - [ ] Exchange connection create: the shared desktop create commits the
   backend (with its key or token) before it creates or attaches the wallet,
   and a failed wallet step only tries to delete the backend; an interrupted

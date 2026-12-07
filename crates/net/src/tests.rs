@@ -528,3 +528,24 @@ fn cached_offline_keeps_revocation_and_generation_checks_current() {
     assert!(matches!(route.check(), Err(Error::Offline)));
     assert!(gate.attempts().records.is_empty());
 }
+
+#[test]
+fn plain_http_hosts_are_other_machines_only() {
+    use crate::plain_http_host;
+    for (url, host) in [
+        ("http://192.168.1.20:3000/api", Some("192.168.1.20")),
+        ("http://Coinos.Example./api", Some("coinos.example")),
+        ("http://[fd00::1]:8080", Some("fd00::1")),
+        ("http://10.0.0.5", Some("10.0.0.5")),
+        ("https://192.168.1.20/api", None),
+        ("http://127.0.0.1:23119/api", None),
+        ("http://127.8.9.10", None),
+        ("http://localhost:3000", None),
+        ("http://[::1]:3000", None),
+        ("http://abcdefghij.onion/api", None),
+        ("http://user:pw@example.com/", None),
+        ("not a url", None),
+    ] {
+        assert_eq!(plain_http_host(url).as_deref(), host, "{url}");
+    }
+}

@@ -1240,6 +1240,16 @@ fn prepare(backend: &Py, exchange: &Descriptor, name: &PyStr) -> Result<Prepared
         .map(|url| lossy(&url))
         .unwrap_or_else(|| exchange.default_url.to_owned());
     let base = base.trim_end_matches('/').to_owned();
+    // The key and secret travel in every request, so they never go in the
+    // clear to another machine: plain `http://` only to this computer or a
+    // `.onion` address (Tor encrypts that route).
+    if let Some(host) = kassiber_net::plain_http_host(&base) {
+        return Err(AppError::new(
+            "config_error",
+            format!("{label} backend URL uses plain http:// to {host}; Kassiber sends exchange keys only over https://"),
+        )
+        .with_hint("Use the server's https:// address, or reach it as a .onion address through tor_proxy. Plain http:// is accepted only for this computer (localhost)."));
+    }
     let timeout = timeout(backend)?;
     // Python's opener uses system trust and only `tor_proxy`; chain-backend
     // trust overrides, certificates and batch sizes never apply here.

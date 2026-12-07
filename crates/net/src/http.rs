@@ -569,6 +569,26 @@ fn parse_url(raw: &str) -> Result<Url, Error> {
     Ok(url)
 }
 
+/// The host a plain `http://` URL would carry a request to when that host is
+/// another machine: not this computer (a loopback address or `localhost`) and
+/// not a `.onion` address, which only a Tor proxy reaches and Tor encrypts.
+/// `None` for `https://`, for local or onion hosts, and for a URL the request
+/// would refuse anyway. Credentials never go to such a host in the clear.
+pub fn plain_http_host(raw: &str) -> Option<String> {
+    let url = parse_url(raw).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    let host = match url.host()? {
+        url::Host::Domain(name) => name.trim_end_matches('.').to_ascii_lowercase(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    };
+    let local = Endpoint::new(&host, url.port_or_known_default().unwrap_or(80))
+        .is_ok_and(|endpoint| endpoint.loopback());
+    (!local && !host.ends_with(".onion")).then_some(host)
+}
+
 fn validate_url(url: &Url) -> Result<(), Error> {
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
