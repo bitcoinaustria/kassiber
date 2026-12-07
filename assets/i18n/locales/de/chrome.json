@@ -157,6 +157,18 @@
         "changed": {
           "title": "Die Datei hat sich nach der Prüfung geändert",
           "body": "Nicht installieren. Wähl die Datei erneut, um sie noch einmal zu prüfen."
+        },
+        "timedOut": {
+          "title": "Die Prüfung hat zu lange gedauert",
+          "body": "Kassiber konnte die Datei nicht fertig prüfen. Versuch es erneut oder prüf sie selbst."
+        },
+        "startFailed": {
+          "title": "Die Prüfung konnte nicht starten",
+          "body": "Kassiber konnte seine Download-Prüfung nicht starten. Installiere Kassiber neu oder prüf die Datei selbst."
+        },
+        "openFailed": {
+          "title": "Der Installer konnte nicht geöffnet werden",
+          "body": "Öffne die Datei aus ihrem Ordner oder prüf sie zuerst selbst."
         }
       },
       "readyBodyManual": "Öffne sie aus ihrem Ordner, um sie zu installieren. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
@@ -186,7 +198,13 @@
         "copy": "Befehle kopieren",
         "guide": "Ganze Anleitung",
         "back": "Zurück"
-      }
+      },
+      "verified": "Geprüft",
+      "installerOpened": "Installer geöffnet",
+      "installerOpenedBody": "Folge dem Installer deines Systems. Starte Kassiber neu, wenn er fertig ist.",
+      "installConfirmTitleLinux": "Installer öffnen?",
+      "installConfirmBodyLinux": "Kassiber prüft die Datei noch einmal und öffnet sie mit dem Paket-Installer deines Systems. Starte Kassiber neu, wenn der Installer fertig ist.",
+      "installConfirmLinux": "Installer öffnen"
     },
     "freshness": {
       "label": "Buchstatus",

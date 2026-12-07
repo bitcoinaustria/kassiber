@@ -157,6 +157,18 @@
         "changed": {
           "title": "The file changed after it was checked",
           "body": "Don't install it. Choose the file again to check it once more."
+        },
+        "timedOut": {
+          "title": "The check took too long",
+          "body": "Kassiber could not finish checking the file. Try again, or check it yourself."
+        },
+        "startFailed": {
+          "title": "The checker could not start",
+          "body": "Kassiber could not start its download checker. Reinstall Kassiber, or check the file yourself."
+        },
+        "openFailed": {
+          "title": "The installer could not be opened",
+          "body": "Open the file from its folder, or check it yourself first."
         }
       },
       "readyBodyManual": "Open it from its folder to install it. If your system warns about the file, stop and ask in the Kassiber channels.",
@@ -186,7 +198,13 @@
         "copy": "Copy commands",
         "guide": "Full guide",
         "back": "Back"
-      }
+      },
+      "verified": "Verified",
+      "installerOpened": "Installer opened",
+      "installerOpenedBody": "Follow your system's installer. Restart Kassiber when it is done.",
+      "installConfirmTitleLinux": "Open the installer?",
+      "installConfirmBodyLinux": "Kassiber checks the file once more and opens it with your system's package installer. Restart Kassiber when the installer is done.",
+      "installConfirmLinux": "Open installer"
     },
     "freshness": {
       "label": "Book status",
