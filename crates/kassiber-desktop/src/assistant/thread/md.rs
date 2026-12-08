@@ -524,10 +524,14 @@ pub fn reasoning_line(tk: &Tk) -> f32 {
 }
 
 /// Styles for one look.
+#[derive(Clone, Copy)]
 struct Styles {
     body: TextStyle,
     ink: Color,
     headings: [TextStyle; 4],
+    /// Newlines a copy puts around a block's text: a blank line between blocks, one between
+    /// a list's items.
+    breaks: u8,
 }
 
 fn styles(tk: &Tk, look: Look) -> Styles {
@@ -537,11 +541,13 @@ fn styles(tk: &Tk, look: Look) -> Styles {
             body: tk.tsm(400.0).lh(tk.r(0.875) * 1.625),
             ink: tk.fg.alpha(0.85),
             headings: [heading(1.125), heading(1.0), heading(0.875), heading(0.875)],
+            breaks: 2,
         },
         Look::Reasoning => Styles {
             body: tk.txs(400.0).lh(reasoning_line(tk)),
             ink: tk.muted_fg,
             headings: [heading(0.875), heading(0.875), heading(0.75), heading(0.75)],
+            breaks: 2,
         },
     }
 }
@@ -588,7 +594,20 @@ fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
 /// Renders `content`. `key` scopes the copy feedback of its code blocks.
 pub fn view(app: &App, tk: &Tk, key: &str, content: &str, look: Look) -> El {
     let st = styles(tk, look);
-    blocks(app, tk, key, &parse(content), &st, &mut 0)
+    blocks(app, tk, key, &parse(content), &st, &mut 0, Item::default())
+        // The blocks are one selection, as a web page's paragraphs: a drag or Cmd+A takes
+        // the whole answer, not the paragraph under the pointer.
+        .selection_group(true)
+}
+
+/// How a list item's blocks copy.
+#[derive(Clone, Copy, Default)]
+struct Item<'a> {
+    /// What a copy puts before the first block's text: the item's marker.
+    prefix: Option<&'a str>,
+    /// The newlines a copy asks for before the first block and after the last: a list's first
+    /// and last items keep the blank line around the list.
+    outer: [u8; 2],
 }
 
 fn blocks(
@@ -598,6 +617,7 @@ fn blocks(
     list: &[Block],
     st: &Styles,
     code_index: &mut usize,
+    item: Item,
 ) -> El {
     let mut c = col().w_full().min_w(0.0);
     for (i, b) in list.iter().enumerate() {
@@ -618,7 +638,22 @@ fn blocks(
                 },
             }
         };
-        c = c.child(block(app, tk, key, b, st, code_index).mt(gap));
+        let mut e = block(app, tk, key, b, st, code_index);
+        if i == 0
+            && let Some(p) = item.prefix
+        {
+            e = e.copy_prefix(p);
+        }
+        let before = if i == 0 { item.outer[0] } else { 0 };
+        let after = if i + 1 == list.len() {
+            item.outer[1]
+        } else {
+            0
+        };
+        if before.max(after) > st.breaks {
+            e = e.copy_breaks(before.max(st.breaks), after.max(st.breaks));
+        }
+        c = c.child(e.mt(gap));
     }
     c
 }
@@ -628,9 +663,14 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
         Block::Heading(level, s) => {
             let style = st.headings[(*level as usize).clamp(1, 4) - 1];
             let ink = if *level >= 4 { tk.muted_fg } else { st.ink };
-            inline_el(tk, s, style, ink).role("heading").w_full()
+            inline_el(tk, s, style, ink)
+                .copy_breaks(st.breaks, st.breaks)
+                .role("heading")
+                .w_full()
         }
-        Block::Para(s) => inline_el(tk, s, st.body, st.ink).w_full(),
+        Block::Para(s) => inline_el(tk, s, st.body, st.ink)
+            .copy_breaks(st.breaks, st.breaks)
+            .w_full(),
         Block::Rule => el().w_full().h(1.0).fill(tk.border).a11y_hidden(),
         Block::Quote(inner) => col()
             .w_full()
@@ -642,11 +682,11 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                 key,
                 inner,
                 &Styles {
-                    body: st.body,
                     ink: tk.muted_fg,
-                    headings: st.headings,
+                    ..*st
                 },
                 code_index,
+                Item::default(),
             )),
         Block::List {
             ordered,
@@ -654,12 +694,14 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
             items,
         } => {
             let mut l = col().w_full().gap(tk.r(0.375)).role("list");
+            let item_st = Styles { breaks: 1, ..*st };
             for (n, item) in items.iter().enumerate() {
                 let marker = if *ordered {
                     format!("{}.", start + n as u64)
                 } else {
                     "•".to_owned()
                 };
+                let copy_marker = format!("{marker} ");
                 l = l.child(
                     row()
                         .w_full()
@@ -672,13 +714,21 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                                     .a11y_hidden(),
                             ),
                         )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .pl(tk.r(0.25))
-                                .child(blocks(app, tk, key, item, st, code_index)),
-                        ),
+                        .child(col().grow(1.0).min_w(0.0).pl(tk.r(0.25)).child(blocks(
+                            app,
+                            tk,
+                            key,
+                            item,
+                            &item_st,
+                            code_index,
+                            Item {
+                                prefix: Some(if *ordered { copy_marker.as_str() } else { "- " }),
+                                outer: [
+                                    if n == 0 { st.breaks } else { 0 },
+                                    if n + 1 == items.len() { st.breaks } else { 0 },
+                                ],
+                            },
+                        ))),
                 );
             }
             l
@@ -832,7 +882,8 @@ fn code_block(app: &App, tk: &Tk, copy_key: &str, lang: Option<&str>, code: &str
                 text(code.to_owned())
                     .font(tk.txs(400.0).mono().lh(tk.r(0.75) * 1.625))
                     .color(tk.fg)
-                    .selectable(true),
+                    .selectable(true)
+                    .copy_breaks(2, 2),
             ),
         )
 }
@@ -925,6 +976,42 @@ mod tests {
                 lang: None,
                 text: "still streaming".into()
             }]
+        );
+    }
+
+    /// An answer's blocks are one selection: Cmd+A takes all of it, and the copy keeps its
+    /// paragraphs apart and its list markers.
+    #[test]
+    fn an_answer_selects_and_copies_as_a_whole() {
+        fn answer(app: &App, _cx: &mut rune::Cx<App>) -> El {
+            let tk = app.tk();
+            rune::col().size(600.0, 400.0).child(view(
+                app,
+                &tk,
+                "m",
+                "First paragraph.\n\nSecond **one**.\n\n- alpha\n- beta\n\n1. one\n2. two\n\nLast.",
+                Look::Answer,
+            ))
+        }
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "answer",
+            (600.0, 400.0),
+            crate::app::tests::quiet_app,
+            answer,
+        ))
+        .headless_runtime((600.0, 400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..rune::Mods::default()
+            },
+        });
+        rt.frame(0.0);
+        assert_eq!(
+            rt.selected_text().as_deref(),
+            Some("First paragraph.\n\nSecond one.\n\n- alpha\n- beta\n\n1. one\n2. two\n\nLast.")
         );
     }
 }
