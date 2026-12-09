@@ -314,8 +314,8 @@ pub fn enter_welcome(app: &mut App) {
 
 pub fn enter_welcome_with(app: &mut App, probe: bool) {
     let keep_identity = app.onboarding.identity.take();
-    let ui = std::mem::take(&mut app.onboarding);
-    app.onboarding = Ui {
+    let ui = std::mem::take(&mut *app.onboarding);
+    *app.onboarding = Ui {
         identity: keep_identity,
         first_sync_done: ui.first_sync_done,
         approved: ui.approved,
