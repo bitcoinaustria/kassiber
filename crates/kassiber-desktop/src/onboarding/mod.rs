@@ -564,13 +564,17 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         return None;
     }
     let c = app.onboarding.form.ai_choice()?;
-    Some(json!({
+    let mut args = json!({
         "name": c.name,
         "display_name": c.display_name,
         "base_url": c.base_url,
         "kind": c.kind,
         "acknowledged": c.acknowledged,
-    }))
+    });
+    if let Some(fmt) = c.api_format {
+        args["api_format"] = json!(fmt);
+    }
+    Some(args)
 }
 
 /// After the provider is saved: its API key (to the daemon's keychain store), then the default.

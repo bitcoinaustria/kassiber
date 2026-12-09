@@ -270,6 +270,15 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
+/// Whether a way offers this preset: its own way, or (Maple, a plan reached with a key) the
+/// subscription way too.
+pub fn offered_in(id: &str, route: Option<&str>) -> bool {
+    let Some(route) = route else {
+        return false;
+    };
+    route_for(id) == Some(route) || (id == "maple" && route == "app")
+}
+
 pub fn route_for(id: &str) -> Option<&'static str> {
     ROUTES
         .iter()
@@ -489,7 +498,7 @@ pub fn choose_route(app: &mut App, slot: Slot, route: &'static str) {
         return;
     }
     f.route = Some(route);
-    if f.preset.is_some_and(|p| route_for(p) != Some(route)) {
+    if f.preset.is_some_and(|p| !offered_in(p, Some(route))) {
         f.preset = None;
     }
     if route != "app" {
@@ -1120,7 +1129,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
     let busy = f.saving.is_some();
     let needs_ack = ack_needed(f, effective_kind(f));
     // A subscription agent is set up by its own Use; the footer saves a form.
-    let form_way = f.edit || f.preset.is_some_and(|p| route_for(p) == f.route);
+    let form_way = f.edit || f.preset.is_some_and(|p| offered_in(p, f.route));
     let can_submit = form_way && !busy && (!needs_ack || f.remote_ack);
     let actions = vec![
         super::subpage::cancel_button(tk, "set-aif-cancel", !busy),
@@ -1218,6 +1227,36 @@ mod test_reply_tests {
 #[cfg(test)]
 mod save_run_tests {
     use super::*;
+
+    /// Maple chosen under "Through your subscription" is the same preset: Settings' footer
+    /// saves it as it would under "With an API key".
+    #[test]
+    fn maple_from_the_subscription_way_saves_from_settings() {
+        assert!(offered_in("maple", Some("app")));
+        assert!(offered_in("maple", Some("api")));
+        assert!(!offered_in("openai", Some("app")));
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app);
+        scene_pick(&mut app, Slot::Settings, "api", "maple");
+        let f = form_mut(&mut app, Slot::Settings);
+        f.route = Some("app");
+        f.api_key = te("maple-key");
+        f.remote_ack = true;
+        choose_route(&mut app, Slot::Settings, "api");
+        choose_route(&mut app, Slot::Settings, "app");
+        assert_eq!(
+            form(&app, Slot::Settings).preset,
+            Some("maple"),
+            "reopening the subscription way keeps Maple"
+        );
+        submit(&mut app, Slot::Settings);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, a)| k == "ai.providers.create" && a["kind"] == "tee"),
+            "the footer saves it"
+        );
+    }
 
     /// Maple's Local API: an off-device (`tee`) provider on a loopback address that speaks
     /// Chat Completions only and refuses a save without its key or the acknowledgement.

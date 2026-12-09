@@ -1144,7 +1144,7 @@ fn form_way(app: &App, tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> 
     if let Some(p) = f
         .preset
         .and_then(preset)
-        .filter(|p| af::route_for(p.id) == Some(route))
+        .filter(|p| af::offered_in(p.id, Some(route)))
     {
         c = c.child(details(app, tk, host, f, p));
     }
