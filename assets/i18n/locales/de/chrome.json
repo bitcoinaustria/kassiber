@@ -963,6 +963,7 @@
     "startFailed": "Das Demo-Buch konnte nicht gestartet werden.",
     "leaveFailed": "Die Demo konnte nicht verlassen werden.",
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
+    "providersLost": "Die in der vorherigen Demo eingerichteten Assistenten-Provider konnten nicht übernommen werden. Richte sie unter Einstellungen → Assistent erneut ein.",
     "opened": "Du bist im Demo-Buch: Beispieldaten, getrennt von deinen eigenen Büchern. Zum Verlassen auf den Buchnamen klicken.",
     "tryEntry": "Demo-Buch ausprobieren",
     "mcpHint": "Dein MCP-Setup bleibt für die Demo gleich. Erlaube den Zugriff unten, solange du in der Demo bist; sie nutzt die eigenen Einstellungen der Demo und endet automatisch, wenn du die Demo verlässt oder Kassiber schließt."

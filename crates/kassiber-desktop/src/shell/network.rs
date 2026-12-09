@@ -770,6 +770,7 @@ mod demo_tests {
             data_root: "/d/data".into(),
             state_root: "/d".into(),
             env: Vec::new(),
+            providers_lost: false,
         });
         assert!(!app.demo.preview);
         assert_eq!(listed(&app).len(), 3);

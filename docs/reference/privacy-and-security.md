@@ -548,7 +548,12 @@ until that process stops. `kassiber status` reports the effective root.
   `kassiber projects demo`, outside the project catalog. Each carries its own
   `config/offline-mode.json` and `config/agent-access.json`, seeded from the
   user's and used only by the demo. The book has no sync backend, so creating
-  and opening it contacts nothing. **Leave demo** deletes the copy.
+  and opening it contacts nothing. **Leave demo** keeps the newest copy until
+  the next **Try the demo**, which carries its AI providers (rows, key
+  references, checks) into the new copy and then deletes it. Demo provider
+  keys the desktop keeps in the OS keychain use one namespace for the whole
+  `demo/` directory, never a real book's; a key stored in the row itself (CLI,
+  or no OS credential store) carries with its row.
 - `<state-root>/.state-root-migration.json` — owner-only migration marker. It is
   prepared inside the legacy root and travels with the atomic rename; its
   location under the native root proves cutover completed. It contains only a
