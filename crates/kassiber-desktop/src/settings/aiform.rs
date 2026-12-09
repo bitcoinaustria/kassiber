@@ -32,6 +32,11 @@ pub struct Preset {
     pub key_required: bool,
     pub custom: bool,
     pub url_placeholder: Option<&'static str>,
+    /// The wire format a server is known to speak only (else `auto`, which detects it).
+    pub api_format: Option<&'static str>,
+    /// The key stays required at another address too (Maple's Local API on another port);
+    /// otherwise only the preset's own address requires it.
+    pub key_at_any_address: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -57,10 +62,12 @@ const fn pr(
         key_required: false,
         custom: false,
         url_placeholder: None,
+        api_format: None,
+        key_at_any_address: false,
     }
 }
 
-pub static PRESETS: [Preset; 14] = [
+pub static PRESETS: [Preset; 15] = [
     pr(
         "ollama",
         "Ollama",
@@ -111,6 +118,24 @@ pub static PRESETS: [Preset; 14] = [
         "omlx",
         Some("omlx start"),
     ),
+    // Maple's Local API (Maple Work's Settings → API, or the Maple app's Local Proxy) speaks
+    // Chat Completions only, needs a key made there on every request, and forwards prompts to
+    // Maple's attested enclave: an off-device `tee` provider on a loopback address.
+    Preset {
+        key_required: true,
+        key_at_any_address: true,
+        api_format: Some("chat_completions"),
+        ..pr(
+            "maple",
+            "Maple",
+            "Maple",
+            "http://127.0.0.1:8080/v1",
+            "tee",
+            "",
+            "maple",
+            None,
+        )
+    },
     Preset {
         key_required: true,
         ..pr(
@@ -240,11 +265,23 @@ pub const ROUTES: [(&str, &[&str]); 3] = [
             "cli-proxy",
         ],
     ),
-    ("api", &["openai", "openrouter", "openai-compatible-api"]),
+    (
+        "api",
+        &["maple", "openai", "openrouter", "openai-compatible-api"],
+    ),
 ];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
+}
+
+/// Whether a way offers this preset: its own way, or (Maple, a plan reached with a key) the
+/// subscription way too.
+pub fn offered_in(id: &str, route: Option<&str>) -> bool {
+    let Some(route) = route else {
+        return false;
+    };
+    route_for(id) == Some(route) || (id == "maple" && route == "app")
 }
 
 pub fn route_for(id: &str) -> Option<&'static str> {
@@ -410,6 +447,18 @@ fn fill_from(f: &mut AiForm, p: &Value) {
     f.initial = Some(p.clone());
 }
 
+/// The preset a saved provider row stands for: same address and kind (Maple and llama.cpp share
+/// `127.0.0.1:8080`, one off-device, one local), or, for a preset whose rules hold at any
+/// address (Maple on another port), its own name and kind.
+fn saved_preset(row: &Value, url: &str, kind: &str) -> Option<&'static str> {
+    let name = row["name"].as_str().unwrap_or("");
+    PRESETS
+        .iter()
+        .filter(|pr| !pr.custom && !pr.base_url.is_empty() && pr.kind == kind)
+        .find(|pr| pr.base_url == url || (pr.key_at_any_address && pr.id == name))
+        .map(|pr| pr.id)
+}
+
 pub fn open_edit(app: &mut App, name: &str) {
     let Some(p) = super::ai::providers(app)
         .into_iter()
@@ -422,10 +471,7 @@ pub fn open_edit(app: &mut App, name: &str) {
     f.model = te(p["default_model"].as_str().unwrap_or(""));
     f.edit = true;
     let url = f.base_url.text.trim().to_owned();
-    f.preset = PRESETS
-        .iter()
-        .find(|pr| !pr.custom && !pr.base_url.is_empty() && pr.base_url == url)
-        .map(|pr| pr.id);
+    f.preset = saved_preset(&p, &url, &f.kind);
     f.route = Some(match f.kind.as_str() {
         "local" => "local",
         "cli_proxy" => "app",
@@ -466,7 +512,7 @@ pub fn choose_route(app: &mut App, slot: Slot, route: &'static str) {
         return;
     }
     f.route = Some(route);
-    if f.preset.is_some_and(|p| route_for(p) != Some(route)) {
+    if f.preset.is_some_and(|p| !offered_in(p, Some(route))) {
         f.preset = None;
     }
     if route != "app" {
@@ -532,7 +578,7 @@ pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
     f.api_key = te("");
     f.key_origin = None;
     f.key_cleared = false;
-    f.api_format = "auto";
+    f.api_format = p.api_format.unwrap_or("auto");
     f.omit_store = false;
     f.advanced_open = false;
     f.test = idle();
@@ -582,14 +628,17 @@ fn sync_endpoint(f: &mut AiForm) -> bool {
     }
     f.settings_url = current.clone();
     f.test = idle();
+    // A preset's fixed format describes the server, not its address (Maple on another port
+    // still speaks Chat Completions only), so it survives the change; a chosen one does not.
+    let fixed = f.preset.and_then(preset).and_then(|p| p.api_format);
     let lost = if f.omit_store {
         Some("exemption")
-    } else if f.api_format != "auto" {
+    } else if f.api_format != "auto" && Some(f.api_format) != fixed {
         Some("format")
     } else {
         None
     };
-    f.api_format = "auto";
+    f.api_format = fixed.unwrap_or("auto");
     f.omit_store = false;
     let shown = lost.filter(|_| !is_native_locator(&current));
     f.endpoint_reset = shown;
@@ -683,9 +732,9 @@ pub fn listing_fingerprint(f: &AiForm) -> String {
 }
 
 pub fn key_required(f: &AiForm) -> bool {
-    f.preset
-        .and_then(preset)
-        .is_some_and(|p| p.key_required && f.base_url.text.trim() == p.base_url)
+    f.preset.and_then(preset).is_some_and(|p| {
+        p.key_required && (p.key_at_any_address || f.base_url.text.trim() == p.base_url)
+    })
 }
 
 /// The models the last test listed for the address and key as they are now, usable ones only.
@@ -1097,7 +1146,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
     let busy = f.saving.is_some();
     let needs_ack = ack_needed(f, effective_kind(f));
     // A subscription agent is set up by its own Use; the footer saves a form.
-    let form_way = f.edit || f.preset.is_some_and(|p| route_for(p) == f.route);
+    let form_way = f.edit || f.preset.is_some_and(|p| offered_in(p, f.route));
     let can_submit = form_way && !busy && (!needs_ack || f.remote_ack);
     let actions = vec![
         super::subpage::cancel_button(tk, "set-aif-cancel", !busy),
@@ -1195,6 +1244,131 @@ mod test_reply_tests {
 #[cfg(test)]
 mod save_run_tests {
     use super::*;
+
+    /// Edit finds a saved row's preset by address and kind, not address alone: Maple and
+    /// llama.cpp share 127.0.0.1:8080, and a Maple row on another port is still Maple, so its
+    /// format survives Edit → change port → Save.
+    #[test]
+    fn edit_tells_maple_from_llama_cpp() {
+        let row = |name: &str, url: &str, kind: &str| {
+            json!({"name": name, "display_name": name, "base_url": url, "kind": kind,
+                "enabled": true, "api_format": if kind == "tee" { "chat_completions" } else { "auto" }})
+        };
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ai.providers.list".into(),
+            Reply {
+                kind: "ai.providers.list".into(),
+                data: json!({"providers": [
+                    row("llama", "http://127.0.0.1:8080/v1", "local"),
+                    row("maple", "http://127.0.0.1:8081/v1", "tee"),
+                ]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        open_edit(&mut app, "llama");
+        assert_eq!(form(&app, Slot::Settings).preset, Some("llamacpp"));
+        open_edit(&mut app, "maple");
+        assert_eq!(form(&app, Slot::Settings).preset, Some("maple"));
+        let f = form_mut(&mut app, Slot::Settings);
+        f.base_url = te("http://127.0.0.1:8082/v1");
+        assert!(!sync_endpoint(f), "nothing chosen was lost");
+        assert_eq!(f.api_format, "chat_completions");
+        assert!(key_required(f));
+        // The default address with the TEE kind is Maple, not llama.cpp.
+        assert_eq!(
+            saved_preset(
+                &row("mine", "http://127.0.0.1:8080/v1", "tee"),
+                "http://127.0.0.1:8080/v1",
+                "tee"
+            ),
+            Some("maple")
+        );
+    }
+
+    /// Maple chosen under "Through your subscription" is the same preset: Settings' footer
+    /// saves it as it would under "With an API key".
+    #[test]
+    fn maple_from_the_subscription_way_saves_from_settings() {
+        assert!(offered_in("maple", Some("app")));
+        assert!(offered_in("maple", Some("api")));
+        assert!(!offered_in("openai", Some("app")));
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app);
+        scene_pick(&mut app, Slot::Settings, "api", "maple");
+        let f = form_mut(&mut app, Slot::Settings);
+        f.route = Some("app");
+        f.api_key = te("maple-key");
+        f.remote_ack = true;
+        choose_route(&mut app, Slot::Settings, "api");
+        choose_route(&mut app, Slot::Settings, "app");
+        assert_eq!(
+            form(&app, Slot::Settings).preset,
+            Some("maple"),
+            "reopening the subscription way keeps Maple"
+        );
+        submit(&mut app, Slot::Settings);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, a)| k == "ai.providers.create" && a["kind"] == "tee"),
+            "the footer saves it"
+        );
+    }
+
+    /// Maple's Local API: an off-device (`tee`) provider on a loopback address that speaks
+    /// Chat Completions only and refuses a save without its key or the acknowledgement.
+    #[test]
+    fn the_maple_preset_saves_an_acknowledged_tee_provider_with_its_key() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app);
+        scene_pick(&mut app, Slot::Settings, "api", "maple");
+        let f = form(&app, Slot::Settings);
+        assert_eq!(f.kind, "tee");
+        assert_eq!(f.base_url.text, "http://127.0.0.1:8080/v1");
+        assert_eq!(f.api_format, "chat_completions");
+        assert!(key_required(f));
+        assert_eq!(effective_kind(f), "tee", "a loopback TEE stays TEE");
+        let mut moved = f.clone();
+        moved.base_url = te("http://127.0.0.1:8081/v1");
+        assert!(
+            key_required(&moved),
+            "Maple on another port still needs its key"
+        );
+        moved.settings_url = "http://127.0.0.1:8080/v1".into();
+        assert!(!sync_endpoint(&mut moved), "nothing chosen was lost");
+        assert_eq!(
+            moved.api_format, "chat_completions",
+            "Maple keeps its format on another port"
+        );
+        let saves = |app: &App| {
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "ai.providers.create" || k == "ai.providers.update")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        submit(&mut app, Slot::Settings);
+        assert!(saves(&app).is_empty(), "no save without the key");
+        form_mut(&mut app, Slot::Settings).api_key = te("maple-key");
+        submit(&mut app, Slot::Settings);
+        assert!(
+            saves(&app).is_empty(),
+            "no save without the acknowledgement"
+        );
+        form_mut(&mut app, Slot::Settings).remote_ack = true;
+        submit(&mut app, Slot::Settings);
+        let (kind, args) = saves(&app).pop().expect("a provider save");
+        assert_eq!(kind, "ai.providers.create");
+        assert_eq!(args["kind"], "tee");
+        assert_eq!(args["api_format"], "chat_completions");
+        assert!(
+            !args.to_string().contains("maple-key"),
+            "the key goes to the keychain write, never with the row"
+        );
+    }
 
     /// Onboarding saved "My Server" with no model, so the assistant still asks for setup there.
     /// Adding it again from that setup updates the saved provider instead of failing to create

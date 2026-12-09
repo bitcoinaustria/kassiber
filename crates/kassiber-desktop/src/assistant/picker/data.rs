@@ -363,7 +363,7 @@ pub fn initials(label: &str) -> String {
     }
 }
 
-/// `providerIconKey`: the CLI runtime, or `ollama` / `omlx` by name.
+/// `providerIconKey`: the CLI runtime, or `ollama` / `omlx` / `maple` by name.
 pub fn icon_key(p: &Provider) -> Option<&'static str> {
     icon_key_of(&p.name, p.display_name.as_deref(), &p.base_url)
 }
@@ -383,6 +383,9 @@ pub fn icon_key_of(name: &str, display_name: Option<&str>, base_url: &str) -> Op
         }
         if word("omlx") {
             return Some("omlx");
+        }
+        if word("maple") {
+            return Some("maple");
         }
     }
     None

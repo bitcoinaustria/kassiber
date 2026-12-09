@@ -670,6 +670,7 @@ a dependency. Each adapted file names its origin in a header comment.
 | [Simple Icons](https://simpleicons.org) | The Ollama mark in `crates/kassiber-desktop/src/assistant/picker/brands.rs` | Brand mark for Ollama providers in the model picker; the mark itself remains Ollama's trademark | CC0-1.0 |
 | [RP2](https://github.com/eprbell/rp2), through the [Kassiber-maintained fork](https://github.com/bitcoinaustria/rp2) | `tax-engine/core/src/austria.rs`, `swaps.rs`, and `pool.rs` | Rust translations of the fork's Austrian and moving-average plugins (`plugin/country/at.py`, `plugin/country/at_native_tax_engine.py`, `plugin/accounting_method/moving_average.py`, and `moving_average_at.py`, at the pinned `rp2` commit above): Austrian markers and regimes, swap pairing and the multi-asset runner, and the pool methods. Copyright 2026 bitcoinaustria | Apache-2.0 |
 | [oMLX](https://github.com/jundot/omlx) | The oMLX mark in `crates/kassiber-desktop/src/assistant/picker/brands.rs` | Brand mark for oMLX providers in the model picker, from the project's own icon | Apache-2.0 |
+| [Maple](https://github.com/MaplePrivacyLabs/Maple) | The Maple mark in `crates/kassiber-desktop/src/assistant/picker/brands.rs` | Brand mark for Maple providers in the assistant setup and model picker, from Maple Work's `maple-mark.svg`; the mark itself remains Maple's trademark. Copyright (c) 2026 Open Secret | MIT |
 
 ### T3 Code license
 
