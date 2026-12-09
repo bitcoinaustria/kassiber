@@ -153,16 +153,19 @@ kassiber-provider-broker
 
 # The Rune desktop app (crates/kassiber-desktop, its own Cargo workspace), git-pinned
 # to one full Rune commit (the manifest check admits that source and its
-# [patch.crates-io] forks of winit, parley_engine, wgpu-hal and accesskit_* only in
-# that manifest). Rune without defaults: AccessKit adapters, Linux D-Bus services
-# (zbus over the session bus's Unix socket; tokio `net` arrives with them, as with
-# zbus-secret-service-keyring-store above), the Metal renderer, native file dialogs
-# and SVG. `tooling` (development builds only; packaging builds without it) adds
-# headless snapshots and scripts, no transport. Left out: `hot` (dioxus devtools,
-# a devtools socket client), `embedded-fonts`, `ogg-audio`. Rune's interaction timing
+# [patch.crates-io] forks of winit, sctk-adwaita, parley_engine, wgpu-hal, naga and
+# accesskit_* only in that manifest). Rune without defaults: AccessKit adapters, Linux
+# D-Bus services (zbus over the session bus's Unix socket), the Metal renderer,
+# native file dialogs, SVG, X11 (the display server connection DISPLAY names, as any X client makes) and
+# the Wayland client-side frame (`wayland-csd-frame`).
+# `tooling` (development builds only; packaging builds without it) adds headless
+# snapshots and scripts, and `--inspect-socket` (a same-user Unix socket or named
+# pipe, opened only when that argument is passed). Left out: `hot` (dioxus devtools,
+# a devtools socket client), `embedded-fonts`, `hunspell`, `ogg-audio`,
+# `audio-decode`, `web-video`, `jspi`. Rune's interaction timing
 # (an OTLP POST to a loopback collector) is in every build, off unless RUNE_PERF=1
 # or OTEL_EXPORTER_OTLP_ENDPOINT names loopback; no feature turns it on.
-rune accessibility dbus metal-backend native-file-dialog svg tooling
+rune accessibility dbus metal-backend native-file-dialog svg tooling wayland-csd-frame x11
 rune-kit
 rune-notify
 # The transaction graph's GPU renderer on Rune's device, its vertex uploads, the

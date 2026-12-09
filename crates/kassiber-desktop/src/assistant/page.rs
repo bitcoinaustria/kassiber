@@ -201,7 +201,7 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 &t("assistant:page.exportChat"),
                 true,
             )
-            .on_press_tx(|s: &mut App, tx: &mut Tx| export_chat(s, tx)),
+            .on_press(|s: &mut App, tx: &mut Tx| export_chat(s, tx)),
         );
     }
     let more_open = matches!(a.menu, Some(Menu::More | Menu::History));

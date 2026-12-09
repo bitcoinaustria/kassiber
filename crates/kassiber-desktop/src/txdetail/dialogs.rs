@@ -251,7 +251,7 @@ fn explorer(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) {
                     Some(&I::EXTERNAL_LINK),
                     &t("transactions:explorerDialog.open"),
                 )
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                .on_press(move |a: &mut App, tx: &mut Tx| {
                     match tx.open_url(&open_url) {
                         Ok(()) => close_explorer(a),
                         Err(_) => {

@@ -770,8 +770,8 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .enumerate()
             .map(|(i, (label, glyph, url))| {
                 let url = *url;
-                sub_row(app, tk, format!("sh-support-{i}"), glyph, &t(label), None).on_press_tx(
-                    move |s: &mut App, tx| {
+                sub_row(app, tk, format!("sh-support-{i}"), glyph, &t(label), None).on_press(
+                    move |s: &mut App, tx: &mut rune::Tx| {
                         if tx.open_url(url).is_err() {
                             s.toast(
                                 crate::app::ToastTone::Error,

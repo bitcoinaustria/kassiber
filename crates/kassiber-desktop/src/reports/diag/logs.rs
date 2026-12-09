@@ -1105,7 +1105,7 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         can,
     );
     if can {
-        save = save.on_press_tx(export_bundle);
+        save = save.on_press(export_bundle);
     }
     // `max-w-3xl` loses to DialogContent's own `sm:max-w-lg` (32 rem).
     let dw = tk.r(32.0);
@@ -1359,7 +1359,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &label,
                         true,
                     )
-                    .on_press_tx(|a: &mut App, tx: &mut Tx| {
+                    .on_press(|a: &mut App, tx: &mut Tx| {
                         a.reports.diag.logs.autoscroll = true;
                         a.reports.diag.logs.new_while_paused = 0;
                         AT_BOTTOM.with(|c| c.set(true));

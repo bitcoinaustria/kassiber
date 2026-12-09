@@ -86,7 +86,7 @@ fn resize_handle(tk: &Tk) -> El {
                 }
             }
         })
-        .on_double_press_tx(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
+        .on_double_press(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
         .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
             use rune::Key;
             let w = a.detail.width;
@@ -152,7 +152,7 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         .label(label.clone())
         .focusable(active)
         .on_press(move |a: &mut App| super::activate(a, i))
-        .on_double_press_tx(move |a: &mut App, _: &mut Tx| {
+        .on_double_press(move |a: &mut App, _: &mut Tx| {
             if preview {
                 super::activate(a, i);
                 super::pin(a);
@@ -297,7 +297,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
                 label,
             )
             .checked(max)
-            .on_press_tx(|a: &mut App, tx: &mut Tx| {
+            .on_press(|a: &mut App, tx: &mut Tx| {
                 // In graph focus, Restore leaves it too (back to the docked body).
                 if super::graph::focus_shown(a) {
                     super::graph::collapse(a, tx, true);

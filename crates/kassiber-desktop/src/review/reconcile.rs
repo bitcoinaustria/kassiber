@@ -851,7 +851,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         !busy,
     );
     if !busy {
-        import = import.on_press_tx(import_csv);
+        import = import.on_press(import_csv);
     }
     bar = bar.child(import);
     if has_input {
@@ -1112,7 +1112,7 @@ fn results_column(
         !rs.is_empty(),
     );
     if !rs.is_empty() {
-        copy = copy.on_press_tx(copy_csv);
+        copy = copy.on_press(copy_csv);
     }
     let toolbar = row()
         .w_full()
@@ -1262,7 +1262,7 @@ fn results_column(
                             t("review:reconcile.copyInputAria"),
                         )
                         .group_opacity(0.0, 1.0)
-                        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                        .on_press(move |a: &mut App, tx: &mut Tx| {
                             crate::settings::effects::copy(a, tx, copy_value.clone())
                         }),
                     ),

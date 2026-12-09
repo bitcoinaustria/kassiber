@@ -927,7 +927,7 @@ fn code_block(app: &App, tk: &Tk, copy_key: &str, lang: Option<&str>, code: &str
                 true,
             )
             .help(label.clone())
-            .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+            .on_press(move |a: &mut App, tx: &mut Tx| {
                 crate::osleaks::clipboard::copy(a, tx, source.clone());
                 super::mark_copied(a, tx, &ck);
             }),

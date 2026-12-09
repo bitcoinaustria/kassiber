@@ -870,7 +870,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     "chrome:shell.verify.choose"
                 }),
             );
-            if busy { b } else { b.on_press_tx(choose) }
+            if busy { b } else { b.on_press(choose) }
         });
     if let Some(os) = st.manual {
         let card = col()
@@ -925,7 +925,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                             &t("chrome:shell.verify.manual.guide"),
                             true,
                         )
-                        .on_press_tx(|_: &mut App, tx| {
+                        .on_press(|_: &mut App, tx: &mut Tx| {
                             let _ = tx.open_url(GUIDE_URL);
                         }),
                     )

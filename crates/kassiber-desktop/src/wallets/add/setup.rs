@@ -365,7 +365,7 @@ fn browse(
     filters: Vec<(String, Vec<&'static str>)>,
     on_pick: fn(&mut App, String),
 ) -> El {
-    button(tk, key, Variant::Outline, Size::Sm, None, &label, true).on_press_tx(
+    button(tk, key, Variant::Outline, Size::Sm, None, &label, true).on_press(
         move |_a: &mut App, tx: &mut Tx| {
             let mut opts = rune::FileDialogOptions {
                 title: title.clone(),
