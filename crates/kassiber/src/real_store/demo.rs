@@ -202,12 +202,15 @@ fn newest_finished(earlier: &[PathBuf]) -> Option<&PathBuf> {
         .max_by(|a, b| a.file_name().cmp(&b.file_name()))
 }
 
+/// The columns of `schema.table` (none when that schema has no such table). The schema is the
+/// table-valued function's own argument: qualifying the function name instead
+/// (`earlier.pragma_table_info(...)`) still reads `main`.
 fn columns(conn: &Connection, schema: &str, table: &str) -> Result<Vec<String>, AppError> {
     let mut statement = conn
-        .prepare(&format!("SELECT name FROM {schema}.pragma_table_info(?1)"))
+        .prepare("SELECT name FROM pragma_table_info(?1, ?2)")
         .map_err(sql_error)?;
     let rows = statement
-        .query_map([table], |r| r.get(0))
+        .query_map([table, schema], |r| r.get(0))
         .map_err(sql_error)?;
     rows.collect::<Result<_, _>>().map_err(sql_error)
 }
@@ -472,6 +475,64 @@ mod tests {
             home: dir.join("home"),
             environ,
         }
+    }
+
+    /// An earlier copy from another build: a column the new copy has is missing there (it keeps
+    /// its default instead of taking the column's name as a literal), a column only the earlier
+    /// copy has is left behind, and a carried table it lacks is skipped, not a failed carry.
+    #[test]
+    fn a_copy_from_another_build_carries_only_shared_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from.db"), dir.path().join("to.db"));
+        Connection::open(&from)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO settings VALUES('default_ai_provider', 'maple');
+                 INSERT INTO settings VALUES('database_instance_id', 'earlier');
+                 CREATE TABLE ai_providers (name TEXT PRIMARY KEY, base_url TEXT NOT NULL,
+                     kind TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                     legacy_only TEXT);
+                 INSERT INTO ai_providers VALUES('maple', 'http://127.0.0.1:8080/v1', 'tee',
+                     't', 't', 'x');
+                 CREATE TABLE ai_provider_secret_refs (provider_name TEXT PRIMARY KEY,
+                     store_id TEXT NOT NULL, service TEXT NOT NULL, account TEXT NOT NULL,
+                     state TEXT NOT NULL, created_at TEXT NOT NULL, rotated_at TEXT);",
+            )
+            .unwrap();
+        Connection::open(&to)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO settings VALUES('database_instance_id', 'new');
+                 CREATE TABLE ai_providers (name TEXT PRIMARY KEY, base_url TEXT NOT NULL,
+                     kind TEXT NOT NULL, api_format TEXT NOT NULL DEFAULT 'auto',
+                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 CREATE TABLE ai_provider_secret_refs (provider_name TEXT PRIMARY KEY,
+                     store_id TEXT NOT NULL, service TEXT NOT NULL, account TEXT NOT NULL,
+                     state TEXT NOT NULL, created_at TEXT NOT NULL, rotated_at TEXT);
+                 CREATE TABLE ai_provider_checks (provider_name TEXT NOT NULL,
+                     check_kind TEXT NOT NULL, base_url TEXT NOT NULL, checked_at TEXT NOT NULL,
+                     stale INTEGER NOT NULL DEFAULT 0, error_json TEXT, value_json TEXT NOT NULL,
+                     PRIMARY KEY (provider_name, check_kind));",
+            )
+            .unwrap();
+        assert_eq!(carry_ai_providers(&from, &to).unwrap(), 1);
+        let conn = Connection::open(&to).unwrap();
+        let text = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(
+            text("SELECT kind || ' ' || api_format FROM ai_providers"),
+            "tee auto"
+        );
+        assert_eq!(
+            text("SELECT value FROM settings WHERE key = 'default_ai_provider'"),
+            "maple"
+        );
+        assert_eq!(
+            text("SELECT value FROM settings WHERE key = 'database_instance_id'"),
+            "new",
+            "only the carried settings come over"
+        );
     }
 
     #[test]

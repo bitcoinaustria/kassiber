@@ -126,8 +126,11 @@ newest earlier copy's `ai_providers`, `ai_provider_secret_refs` and
 `ai_provider_checks` rows, and its `default_ai_provider` and seeded-provider
 settings, into the new copy before it removes the earlier one (column by
 column, so a copy migrated by another build still carries; a copy that cannot
-be read only costs its providers, and the output says
-`ai_providers_carry_failed`). It reports `ai_providers_carried`. Chats and
+be read only costs its providers, the output says
+`ai_providers_carry_failed`, and the desktop shows a warning to set them up
+again). It reports `ai_providers_carried`. Keys saved by a build before this
+behaviour are in that copy's own keychain namespace and must be entered again
+once. Chats and
 everything else start fresh. **Reset demo** therefore keeps the demo's
 providers, and **Leave demo** keeps the newest copy on disk for the next
 **Try the demo** to carry them from. Keys stay in the OS keychain: a demo

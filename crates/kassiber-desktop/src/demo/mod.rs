@@ -47,6 +47,9 @@ pub struct Session {
     pub state_root: PathBuf,
     /// The demo's own preference files, passed to the daemon and to agent commands.
     pub env: Vec<(String, String)>,
+    /// The earlier copy's AI providers could not be carried (`ai_providers_carry_failed`): the
+    /// copy opens without them, and the user is told so.
+    pub providers_lost: bool,
 }
 
 /// What the app goes back to on **Leave demo**.
@@ -159,6 +162,7 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
         data_root: PathBuf::from(data_root),
         state_root: PathBuf::from(state_root),
         env,
+        providers_lost: d["ai_providers_carry_failed"] == true,
     })
 }
 
@@ -313,6 +317,14 @@ fn open(app: &mut App, session: Session) {
                 (ToastTone::Info, "chrome:demo.opened")
             };
             app.toast(tone, &t(key), None, Some("demo"));
+            if app.demo.active.as_ref().is_some_and(|s| s.providers_lost) {
+                app.toast(
+                    ToastTone::Warning,
+                    &t("chrome:demo.providersLost"),
+                    None,
+                    Some("demo-providers"),
+                );
+            }
         },
     );
 }
@@ -682,6 +694,9 @@ mod tests {
         assert_eq!(s.data_root, PathBuf::from("/d/g/data"));
         assert_eq!(s.state_root, PathBuf::from("/d/g"));
         assert_eq!(s.env.len(), 2, "only Kassiber preference variables pass");
+        assert!(!s.providers_lost);
+        let lost = br#"{"kind":"projects.demo","data":{"data_root":"/d/g/data","state_root":"/d/g","ai_providers_carry_failed":true}}"#;
+        assert!(parse(lost).unwrap().providers_lost);
         let err = parse(br#"{"kind":"error","error":{"message":"The demo path holds files that are not Kassiber demo copies"}}"#).unwrap_err();
         assert!(err.contains("not Kassiber demo copies"));
         assert!(parse(b"garbage").is_err());
@@ -749,6 +764,7 @@ mod tests {
                 ),
             ],
             state_root: root,
+            providers_lost: false,
         }
     }
 
