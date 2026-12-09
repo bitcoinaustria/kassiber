@@ -31,6 +31,11 @@ fn measured(key: &str) -> Option<f32> {
         .filter(|w| *w > 0.0)
 }
 
+/// A viewport keyed `key`'s width as last laid out, once it has one.
+pub fn viewport_w(key: &str) -> Option<f32> {
+    measured(key)
+}
+
 /// Whether a viewport keyed `key` is narrower than `content_w`, the table's width (its
 /// `min-w-[…]`, or the widths of the columns it shows): the table then scrolls sideways.
 /// Before the first layout it reads as not overflowing.
