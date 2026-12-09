@@ -466,8 +466,8 @@ Maple app's **Local Proxy**) serves `http://127.0.0.1:8080/v1` and forwards
 each request over Maple's attested, encrypted transport to its enclave. The
 preset is a `tee` provider at that loopback address: prompts leave this
 device, so it needs the off-device acknowledgement, offline mode refuses it,
-and the Maple API key made on that page is required (the Local API saves no
-fallback key). It speaks Chat Completions only, so the preset saves that API
+and the Maple API key made on that page is required, on another port too (the
+Local API saves no fallback key). It speaks Chat Completions only, so the preset saves that API
 format. A different port goes under **Advanced**. Maple's ACP agent
 (`maple-agent acp`) is not offered as a provider: it runs Maple's own agent
 with full shell and file access, outside Kassiber's tool allowlist.

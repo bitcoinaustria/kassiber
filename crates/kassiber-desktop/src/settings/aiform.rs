@@ -34,6 +34,9 @@ pub struct Preset {
     pub url_placeholder: Option<&'static str>,
     /// The wire format a server is known to speak only (else `auto`, which detects it).
     pub api_format: Option<&'static str>,
+    /// The key stays required at another address too (Maple's Local API on another port);
+    /// otherwise only the preset's own address requires it.
+    pub key_at_any_address: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -60,6 +63,7 @@ const fn pr(
         custom: false,
         url_placeholder: None,
         api_format: None,
+        key_at_any_address: false,
     }
 }
 
@@ -119,6 +123,7 @@ pub static PRESETS: [Preset; 15] = [
     // Maple's attested enclave: an off-device `tee` provider on a loopback address.
     Preset {
         key_required: true,
+        key_at_any_address: true,
         api_format: Some("chat_completions"),
         ..pr(
             "maple",
@@ -715,9 +720,9 @@ pub fn listing_fingerprint(f: &AiForm) -> String {
 }
 
 pub fn key_required(f: &AiForm) -> bool {
-    f.preset
-        .and_then(preset)
-        .is_some_and(|p| p.key_required && f.base_url.text.trim() == p.base_url)
+    f.preset.and_then(preset).is_some_and(|p| {
+        p.key_required && (p.key_at_any_address || f.base_url.text.trim() == p.base_url)
+    })
 }
 
 /// The models the last test listed for the address and key as they are now, usable ones only.
@@ -1271,6 +1276,12 @@ mod save_run_tests {
         assert_eq!(f.api_format, "chat_completions");
         assert!(key_required(f));
         assert_eq!(effective_kind(f), "tee", "a loopback TEE stays TEE");
+        let mut moved = f.clone();
+        moved.base_url = te("http://127.0.0.1:8081/v1");
+        assert!(
+            key_required(&moved),
+            "Maple on another port still needs its key"
+        );
         let saves = |app: &App| {
             app.sent
                 .iter()

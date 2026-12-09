@@ -1984,9 +1984,9 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "settings:ai.agentsCopyConfig"
         });
-        let maple_issue = model::agent_host_maple_issue(host, &launcher, &args, env);
+        let maple_mismatch = model::agent_host_maple_mismatch(host, &launcher, &args, env);
         // A line Maple would split into other words is not offered for copying at all.
-        if maple_issue != Some(model::MapleIssue::Word) {
+        if !maple_mismatch {
             g = g.row(
                 row()
                     .w_full()
@@ -2000,12 +2000,10 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 para(tk, t("settings:ai.agentsHostDollarWarning"), tk.destructive).role("alert"),
             );
         }
-        if let Some(issue) = maple_issue {
-            let key = match issue {
-                model::MapleIssue::Word => "settings:ai.agentsHostMapleWarning",
-                model::MapleIssue::Env => "settings:ai.agentsHostMapleEnvWarning",
-            };
-            g = g.row(para(tk, t(key), tk.destructive).role("alert"));
+        if maple_mismatch {
+            g = g.row(
+                para(tk, t("settings:ai.agentsHostMapleWarning"), tk.destructive).role("alert"),
+            );
         }
         if let Some(note) = crate::demo::agents_note(app, tk) {
             g = g.row(note);
