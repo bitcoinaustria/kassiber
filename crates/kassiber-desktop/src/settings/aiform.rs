@@ -619,14 +619,17 @@ fn sync_endpoint(f: &mut AiForm) -> bool {
     }
     f.settings_url = current.clone();
     f.test = idle();
+    // A preset's fixed format describes the server, not its address (Maple on another port
+    // still speaks Chat Completions only), so it survives the change; a chosen one does not.
+    let fixed = f.preset.and_then(preset).and_then(|p| p.api_format);
     let lost = if f.omit_store {
         Some("exemption")
-    } else if f.api_format != "auto" {
+    } else if f.api_format != "auto" && Some(f.api_format) != fixed {
         Some("format")
     } else {
         None
     };
-    f.api_format = "auto";
+    f.api_format = fixed.unwrap_or("auto");
     f.omit_store = false;
     let shown = lost.filter(|_| !is_native_locator(&current));
     f.endpoint_reset = shown;
@@ -1281,6 +1284,12 @@ mod save_run_tests {
         assert!(
             key_required(&moved),
             "Maple on another port still needs its key"
+        );
+        moved.settings_url = "http://127.0.0.1:8080/v1".into();
+        assert!(!sync_endpoint(&mut moved), "nothing chosen was lost");
+        assert_eq!(
+            moved.api_format, "chat_completions",
+            "Maple keeps its format on another port"
         );
         let saves = |app: &App| {
             app.sent
