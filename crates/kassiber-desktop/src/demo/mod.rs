@@ -9,15 +9,17 @@
 //!   sync backend: wallet sync fails closed with "no backend", and the title bar's connection
 //!   check never starts (it lists view-only sample rows instead). AI and agents
 //!   keep their usual explicit gates; the demo's providers are its own (they live in its
-//!   database).
+//!   database), and each new copy carries over the providers set up in the one before it, so
+//!   a provider paired in the demo stays paired across Reset demo and Leave demo.
 //! - The demo never becomes the remembered book: while it is open the preferences file keeps
 //!   the real book's identity and route (`persisted_identity`, `persisted_route`), and leaving
-//!   restores the daemon's previous data root and removes the copy.
+//!   restores the daemon's previous data root. The copy stays on disk until the next **Try the
+//!   demo**, which carries its providers into the new copy and then removes it.
 //! - **Every way out is the same.** The demo's preference files travel with the daemon switch
 //!   that opens it (`app::switch_root`'s `env`), never as ambient launch state, so any switch to
 //!   another root (Leave demo, Reset welcome, the lock screen's "Open other books", a book set
-//!   opened from the menu) runs on the user's own files, and `ended` clears the tag, the
-//!   saved state and the copy. Exits that keep the root (Welcome) go back to the launch root
+//!   opened from the menu) runs on the user's own files, and `ended` clears the tag and the
+//!   saved state. Exits that keep the root (Welcome) go back to the launch root
 //!   first ([`leave_then`]), so a book set up afterwards never lands in the copy.
 //! - `KASSIBER_DEMO_ROOT` (development and tests) names the directory that holds demo copies;
 //!   without it the CLI uses `demo/` under the state root.
@@ -404,8 +406,10 @@ pub fn leave_then(app: &mut App, then: Then) {
     );
 }
 
-/// The daemon left the demo's environment (any switch away from it): the tag, the saved
-/// state and the copy go. Nothing of the demo is kept.
+/// The daemon left the demo's environment (any switch away from it): the tag and the saved
+/// state go. A Reset (the daemon now runs on a newer copy, which already carries the demo's
+/// providers) removes the replaced copy; any other way out keeps it for the next **Try the
+/// demo** to carry the providers from (`projects demo` removes it then).
 pub fn ended(app: &mut App) {
     let Some(session) = app.demo.active.take() else {
         return;
@@ -418,7 +422,15 @@ pub fn ended(app: &mut App) {
     }
     app.demo.error = None;
     app.demo.goal = None;
-    remove_copy(&session.state_root);
+    let replaced = app
+        .daemon
+        .data_root()
+        .and_then(Path::parent)
+        .filter(|copy| !copy.as_os_str().is_empty())
+        .is_some_and(|copy| copy.join("config").join("demo.json").is_file());
+    if replaced {
+        remove_copy(&session.state_root);
+    }
 }
 
 /// Removes a demo copy, only when it carries the demo marker (the CLI prunes the rest).
@@ -600,7 +612,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         light(a);
         live(a);
     }),
-    // Leave: back on the launch book, the copy removed.
+    // Leave: back on the launch book, the copy kept for the next demo's providers.
     ("demo-left", |a| {
         live(a);
         leave(a);
@@ -834,7 +846,11 @@ mod tests {
                 Some(Path::new("home-book")),
                 "{exit:?}"
             );
-            assert!(!session.state_root.exists(), "{exit:?}: the copy is gone");
+            assert!(
+                session.state_root.exists(),
+                "{exit:?}: the copy stays for the next demo to carry its providers from"
+            );
+            let _ = std::fs::remove_dir_all(&session.state_root);
             assert_eq!(
                 app.assistant.selection, home_model,
                 "{exit:?}: the real model is back"
@@ -875,6 +891,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_reset_keeps_the_way_back_and_removes_the_old_copy() {
+        // `projects demo` already carried the old copy's providers into the new one.
         let mut app = stub_app();
         let first = copy("reset-a");
         open(&mut app, first.clone());
@@ -891,6 +908,10 @@ mod tests {
         leave(&mut app);
         app.settle(Duration::from_secs(20));
         assert_eq!(app.daemon.data_root(), Some(Path::new("home-book")));
-        assert!(!second.state_root.exists());
+        assert!(
+            second.state_root.exists(),
+            "Leave keeps the newest copy for the next demo's providers"
+        );
+        let _ = std::fs::remove_dir_all(&second.state_root);
     }
 }

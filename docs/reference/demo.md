@@ -32,8 +32,10 @@ disposable copy, kept apart from the user's own books.
 - CLI: `kassiber projects demo [--path DIR]`, which prints the new copy's
   `data_root`. Use it with `--data-root` like any explicit book.
 
-Each start, and each **Reset demo**, writes a fresh copy. **Leave demo**
-reopens the book that was open before and deletes the copy.
+Each start, and each **Reset demo**, writes a fresh copy that keeps only the
+demo's AI providers (see [AI providers](#ai-providers)). **Leave demo**
+reopens the book that was open before and keeps the copy until the next
+start, which removes it.
 
 ## Where it lives
 
@@ -44,7 +46,8 @@ reopens the book that was open before and deletes the copy.
 The desktop passes `KASSIBER_DEMO_ROOT` as `--path` when it is set, so tests
 and development runs stay out of the real state root.
 
-After writing the copy, the command removes earlier copies under `<base>`:
+After writing the copy (and carrying the newest earlier copy's AI providers
+into it), the command removes earlier copies under `<base>`:
 only directories that carry the marker, never through a symlink. A copy that
 is still open on Windows stays until the next start. A `--path` that holds
 anything else is refused (`demo_path_not_empty`), so the command never deletes
@@ -112,14 +115,31 @@ the demo as the open book or remembers a demo route.
 
 ### AI providers
 
-Providers, their keys and chats are stored in each book's database, so the
-demo starts with only the seeded local defaults. A hosted model is added in
-the demo's **Settings → Assistant**, exactly as in a real book. Providers are
-not copied from the user's books, so no key reference or remote
-acknowledgement crosses books. The assistant starts the demo without a chosen
-model, so its setup shows. A model chosen in the demo is never remembered,
-and leaving the demo brings back the real book's choice with the row it was
-made on, which the real book's rows then judge as at a launch.
+Providers, their keys and chats are stored in each book's database. The
+first demo starts with only the seeded local defaults; a model is added in the
+demo's **Settings → Assistant**, exactly as in a real book. Providers are not
+copied from the user's books, so no key reference or remote acknowledgement
+crosses from a real book into the demo.
+
+What is set up in the demo stays set up there. `projects demo` carries the
+newest earlier copy's `ai_providers`, `ai_provider_secret_refs` and
+`ai_provider_checks` rows, and its `default_ai_provider` and seeded-provider
+settings, into the new copy before it removes the earlier one (column by
+column, so a copy migrated by another build still carries; a copy that cannot
+be read only costs its providers, and the output says
+`ai_providers_carry_failed`). It reports `ai_providers_carried`. Chats and
+everything else start fresh. **Reset demo** therefore keeps the demo's
+providers, and **Leave demo** keeps the newest copy on disk for the next
+**Try the demo** to carry them from. Keys stay in the OS keychain: a demo
+copy's key references use one namespace for the whole demo directory
+(`kassiber_paths::demo_copy_base`), so a carried provider still finds its key,
+and that namespace is never a real book's.
+
+The assistant starts each demo without a chosen model; the demo's carried
+default provider and its default model take over, else its setup shows. A
+model chosen in the demo is never remembered, and leaving the demo brings back
+the real book's choice with the row it was made on, which the real book's rows
+then judge as at a launch.
 
 ## External agents (MCP)
 

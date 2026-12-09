@@ -21,7 +21,7 @@ use kassiber_store::rusqlite::Connection;
 /// The bundled demo book.
 static PAYLOAD: &[u8] = include_bytes!("../../assets/demo-book.sql.gz");
 /// Marks a finished copy (`config/demo.json`).
-const MARKER: &str = "demo.json";
+const MARKER: &str = kassiber_paths::DEMO_MARKER;
 /// Marks a copy still being written (`<tmp>/.kassiber-demo-partial`).
 const PARTIAL: &str = ".kassiber-demo-partial";
 const STAGING: &str = "demo_payload_files";
@@ -177,6 +177,100 @@ fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
     conn.close().map_err(|(_, e)| sql_error(e))
 }
 
+/// The AI provider state a demo copy hands to the next one: the providers
+/// set up in the demo, their key references (keys stay in the keychain under
+/// the copies' shared namespace, `kassiber_paths::demo_copy_base`), their
+/// checks, and which default and seeded rows the demo already settled.
+/// Chats and everything else start fresh with the bundled book.
+const CARRIED_TABLES: &[&str] = &[
+    "ai_providers",
+    "ai_provider_secret_refs",
+    "ai_provider_checks",
+];
+const CARRIED_SETTINGS: &[&str] = &[
+    "default_ai_provider",
+    "ai_providers_seeded",
+    "ai_native_broker_providers_seeded",
+    "ai_acp_broker_providers_seeded",
+];
+
+/// The newest finished copy among `earlier` (generation names sort by time).
+fn newest_finished(earlier: &[PathBuf]) -> Option<&PathBuf> {
+    earlier
+        .iter()
+        .filter(|dir| !dir.join(PARTIAL).exists() && dir.join("config").join(MARKER).is_file())
+        .max_by(|a, b| a.file_name().cmp(&b.file_name()))
+}
+
+fn columns(conn: &Connection, schema: &str, table: &str) -> Result<Vec<String>, AppError> {
+    let mut statement = conn
+        .prepare(&format!("SELECT name FROM {schema}.pragma_table_info(?1)"))
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([table], |r| r.get(0))
+        .map_err(sql_error)?;
+    rows.collect::<Result<_, _>>().map_err(sql_error)
+}
+
+/// Copies [`CARRIED_TABLES`] and [`CARRIED_SETTINGS`] from the earlier
+/// copy's database into the new one, column by column where both have the
+/// column (the earlier copy may have been migrated by another build).
+/// Returns the number of providers carried.
+fn carry_ai_providers(from: &Path, to: &Path) -> Result<i64, AppError> {
+    if !from.is_file() {
+        // ATTACH would create it.
+        return Ok(0);
+    }
+    let conn = Connection::open(to).map_err(sql_error)?;
+    conn.execute("ATTACH DATABASE ?1 AS earlier", [from.to_string_lossy()])
+        .map_err(sql_error)?;
+    let carried = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
+        for table in CARRIED_TABLES {
+            let theirs = columns(&conn, "earlier", table)?;
+            let shared: Vec<String> = columns(&conn, "main", table)?
+                .into_iter()
+                .filter(|c| theirs.contains(c))
+                .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+                .collect();
+            if shared.is_empty() {
+                continue;
+            }
+            let list = shared.join(", ");
+            conn.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO main.{table}({list}) SELECT {list} FROM earlier.{table}"
+                ),
+                [],
+            )
+            .map_err(sql_error)?;
+        }
+        let keys = CARRIED_SETTINGS
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        conn.execute(
+            &format!(
+                "INSERT OR REPLACE INTO main.settings(key, value) \
+                 SELECT key, value FROM earlier.settings WHERE key IN ({keys})"
+            ),
+            [],
+        )
+        .map_err(sql_error)?;
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM main.ai_providers", [], |r| r.get(0))
+            .map_err(sql_error)?;
+        conn.execute_batch("COMMIT").map_err(sql_error)?;
+        Ok::<_, AppError>(count)
+    })();
+    if carried.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    let _ = conn.execute_batch("DETACH DATABASE earlier");
+    carried
+}
+
 fn generation_name() -> Result<String, AppError> {
     let conn = Connection::open_in_memory().map_err(sql_error)?;
     conn.query_row(
@@ -234,10 +328,16 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         for dir in ["config", "data", "attachments", "exports"] {
             make_dir(&partial.join(dir))?;
         }
-        restore(
-            &kassiber_paths::resolve_database_path(&partial.join("data")),
-            &partial.join("attachments"),
-        )?;
+        let database = kassiber_paths::resolve_database_path(&partial.join("data"));
+        restore(&database, &partial.join("attachments"))?;
+        // Providers set up in an earlier copy stay set up (docs/reference/demo.md#ai-providers).
+        // A copy that cannot be read only costs them: the demo still opens.
+        let carried = newest_finished(&earlier).map(|dir| {
+            carry_ai_providers(
+                &kassiber_paths::resolve_database_path(&dir.join("data")),
+                &database,
+            )
+        });
         let offline = seed_preference(
             kassiber_setup::offline::preference_path(context).ok(),
             &partial.join("config").join("offline-mode.json"),
@@ -265,9 +365,9 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         write_private(&partial.join("config").join(MARKER), marker.as_bytes())?;
         fs::remove_file(partial.join(PARTIAL))
             .map_err(io_error("could not finish the demo copy"))?;
-        Ok::<_, AppError>((offline, agents, lookup))
+        Ok::<_, AppError>((offline, agents, lookup, carried))
     })();
-    let (offline_seeded, agents_seeded, lookup_seeded) = match written {
+    let (offline_seeded, agents_seeded, lookup_seeded, carried) = match written {
         Ok(seeded) => seeded,
         Err(error) => {
             let _ = fs::remove_dir_all(&partial);
@@ -331,6 +431,17 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         ),
         ("removed_copies", Value::Int(removed.into())),
         ("kept_copies", Value::Int(kept.into())),
+        (
+            "ai_providers_carried",
+            match &carried {
+                Some(Ok(count)) => Value::Int((*count).into()),
+                _ => Value::Int(0.into()),
+            },
+        ),
+        (
+            "ai_providers_carry_failed",
+            Value::Bool(matches!(carried, Some(Err(_)))),
+        ),
     ]))
 }
 
@@ -460,17 +571,75 @@ mod tests {
             })
             .unwrap();
         assert!(first_root.join("attachments").join(attachment).is_file());
+        assert_eq!(count("SELECT count(*) FROM ai_providers"), 0);
+        // A provider paired in this copy (its key in the keychain, referenced by name).
+        conn.execute_batch(
+            "INSERT INTO ai_providers(name, display_name, base_url, kind, acknowledged_at, \
+                 api_format, created_at, updated_at) \
+             VALUES('maple', 'Maple', 'http://127.0.0.1:8080/v1', 'tee', '2026-12-01T00:00:00Z', \
+                 'chat_completions', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'); \
+             INSERT INTO ai_provider_secret_refs(provider_name, store_id, service, account, state, created_at) \
+             VALUES('maple', 'macos_keychain', 'svc', 'maple', 'ok', '2026-12-01T00:00:00Z'); \
+             INSERT INTO ai_provider_checks(provider_name, check_kind, base_url, checked_at, value_json) \
+             VALUES('maple', 'models', 'http://127.0.0.1:8080/v1', '2026-12-01T00:00:00Z', '{}'); \
+             INSERT INTO settings(key, value) VALUES('default_ai_provider', 'maple'); \
+             INSERT INTO settings(key, value) VALUES('ai_providers_seeded', '1');",
+        )
+        .unwrap();
         drop(conn);
         assert!(is_demo_copy(&first_root));
+        assert_eq!(
+            kassiber_paths::demo_copy_base(&first_root.join("data")),
+            Some(base.clone())
+        );
 
         let second = create(&context, &args).unwrap();
         assert_eq!(
             kassiber_envelope::get(&second, "removed_copies"),
             Some(&Value::Int(1.into()))
         );
+        assert_eq!(
+            kassiber_envelope::get(&second, "ai_providers_carried"),
+            Some(&Value::Int(1.into()))
+        );
+        assert_eq!(
+            kassiber_envelope::get(&second, "ai_providers_carry_failed"),
+            Some(&Value::Bool(false))
+        );
         assert!(!first_root.exists());
         let entries: Vec<_> = fs::read_dir(&base).unwrap().collect();
         assert_eq!(entries.len(), 1);
+        // The provider, its key reference, its check and the demo's default carried over;
+        // nothing else of the earlier copy did.
+        let second_root = PathBuf::from(kassiber_envelope::py_str(
+            kassiber_envelope::get(&second, "state_root").unwrap(),
+        ));
+        let conn = Connection::open(kassiber_paths::resolve_database_path(
+            &second_root.join("data"),
+        ))
+        .unwrap();
+        let text = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(
+            text("SELECT kind || ' ' || base_url || ' ' || api_format FROM ai_providers"),
+            "tee http://127.0.0.1:8080/v1 chat_completions"
+        );
+        assert_eq!(
+            text("SELECT store_id || ' ' || account FROM ai_provider_secret_refs"),
+            "macos_keychain maple"
+        );
+        assert_eq!(
+            text("SELECT provider_name FROM ai_provider_checks"),
+            "maple"
+        );
+        assert_eq!(
+            text("SELECT value FROM settings WHERE key = 'default_ai_provider'"),
+            "maple"
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM backends", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
