@@ -232,6 +232,10 @@ fn agent_marks(tk: &Tk, size: f32) -> El {
             r = r.child(m);
         }
     }
+    // Maple: a subscription reached through its Local API with a key (`subscription`).
+    if let Some(m) = super::picker::view::brand_mark(tk, Some("maple"), size) {
+        r = r.child(m);
+    }
     r
 }
 
@@ -490,6 +494,72 @@ fn tiles(tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> El {
         }
     }
     grid
+}
+
+/// The presets of a way as one list, a row each with its mark, as the subscription way's apps.
+fn preset_list(tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> El {
+    let slot = host.slot();
+    let k = slot.key();
+    let ids = ROUTES
+        .iter()
+        .find(|(r, _)| *r == route)
+        .map(|(_, ids)| *ids)
+        .unwrap_or(&[]);
+    let mut list = col()
+        .w_full()
+        .gap(tk.r(0.125))
+        .role("radiogroup")
+        .label(t(&format!("assistant:setup.way.{route}.which")));
+    for id in ids {
+        let p = preset(id).unwrap();
+        let on = f.preset == Some(p.id) && f.route == Some(route);
+        let label = preset_label(p);
+        list = list.child(
+            row()
+                .key(format!("{k}-preset-{id}"))
+                .w_full()
+                .gap(tk.r(0.75))
+                .px(tk.r(0.5))
+                .py(tk.r(0.4375))
+                .radius(tk.r(0.625))
+                .continuous_corners()
+                .center_y()
+                .fill(if on {
+                    tk.fg.alpha(0.08)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(tk.fg.alpha(if on { 0.08 } else { 0.05 }))
+                .role("radio")
+                .checked(on)
+                .label(label.clone())
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |a: &mut App| af::apply_preset(a, slot, p))
+                .child(
+                    row()
+                        .size(tk.r(2.0), tk.r(2.0))
+                        .center()
+                        .radius(tk.r(0.5))
+                        .continuous_corners()
+                        .fill(tk.fg.alpha(0.06))
+                        .a11y_hidden()
+                        .child(preset_mark(tk, p, tk.r(1.125))),
+                )
+                .child(
+                    oneline::revealed(label, Cut::End)
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .grow(1.0),
+                )
+                .child(if on {
+                    ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()
+                } else {
+                    el()
+                }),
+        );
+    }
+    list
 }
 
 /// The start command a local server needs, with a copy button.
@@ -1066,10 +1136,11 @@ fn advanced(tk: &Tk, slot: Slot, f: &AiForm, url: bool, name: bool, key: bool, m
 
 /// A way that is a form: its tiles, then the chosen preset's details.
 fn form_way(app: &App, tk: &Tk, host: Host, f: &AiForm, route: &'static str) -> El {
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(0.875))
-        .child(tiles(tk, host, f, route));
+    let mut c = col().w_full().gap(tk.r(0.875)).child(if route == "api" {
+        preset_list(tk, host, f, route)
+    } else {
+        tiles(tk, host, f, route)
+    });
     if let Some(p) = f
         .preset
         .and_then(preset)
@@ -1087,7 +1158,7 @@ fn details(app: &App, tk: &Tk, host: Host, f: &AiForm, p: &'static Preset) -> El
     let k = slot.key();
     let live = host.live();
     let proxy = p.id == "cli-proxy";
-    let api = p.kind == "remote" && !proxy;
+    let api = (p.kind == "remote" && !proxy) || p.key_required;
     let mut c = col().w_full().gap(tk.r(0.75));
     if host == Host::Settings && f.initial.is_some() {
         c = c.child(muted(
@@ -1635,7 +1706,15 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
                     }),
             );
         }
-        let mut c = col().w_full().gap(tk.r(0.75)).child(group);
+        let maple = preset("maple").unwrap();
+        let chosen = f.preset == Some(maple.id) && f.route == Some("app");
+        let mut c = col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(group.child(maple_line(tk, k, f)));
+        if chosen {
+            c = c.child(details(app, tk, host, f, maple));
+        }
         if f.agent.is_some() {
             c = c.child(privacy(tk, host, f)).child(note(
                 tk,
@@ -1759,11 +1838,55 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
             .on_press(move |a: &mut App| af::apply_preset(a, slot, proxy))
         },
     ));
+    list = list.child(maple_line(tk, k, f));
+    let maple = preset("maple").unwrap();
     let mut c = col().w_full().gap(tk.r(0.75)).child(list);
     if chosen {
         c = c.child(details(app, tk, host, f, proxy));
+    } else if f.preset == Some(maple.id) && f.route == Some("app") {
+        c = c.child(details(app, tk, host, f, maple));
     }
     c
+}
+
+/// Maple in the subscription way: a Maple plan reached through Maple Work's Local API, which
+/// needs a key made there, so **Set up** opens the Maple preset's fields here (the same preset
+/// as under "With an API key").
+fn maple_line(tk: &Tk, k: &str, f: &AiForm) -> El {
+    let maple = preset("maple").unwrap();
+    let slot = match k {
+        "set-aif" => Slot::Settings,
+        "onb-ai" => Slot::Onboarding,
+        _ => Slot::Assistant,
+    };
+    let chosen = f.preset == Some(maple.id) && f.route == Some("app");
+    agent_line(
+        tk,
+        format!("{k}-row-maple"),
+        super::picker::view::brand_mark(tk, Some("maple"), tk.r(1.125)).unwrap_or_else(el),
+        maple.label.to_owned(),
+        Some((t("assistant:setup.mapleLine"), false)),
+        if chosen {
+            ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()
+        } else {
+            button::button(
+                tk,
+                format!("{k}-maple"),
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("assistant:setup.setUp"),
+                true,
+            )
+            .label(tr("assistant:setup.useAria", &[("name", maple.label)]))
+            .on_press(move |a: &mut App| {
+                af::apply_preset(a, slot, maple);
+                // Stays in this way: the same preset, chosen from the subscriptions.
+                af::form_mut(a, slot).route = Some("app");
+                af::form_mut(a, slot).agent = None;
+            })
+        },
+    )
 }
 
 /// Settings › Edit provider: the saved provider's fields in one column.

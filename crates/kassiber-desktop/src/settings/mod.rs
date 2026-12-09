@@ -1237,6 +1237,12 @@ pub const SCENES: &[crate::app::Scene] = &[
         aiform::scene_pick(a, aiform::Slot::Settings, "api", "openai");
         subpage::rebase(a);
     }),
+    ("settings-ai-form-maple", |a| {
+        open_scene(a, AI);
+        aiform::open_add(a);
+        aiform::scene_pick(a, aiform::Slot::Settings, "api", "maple");
+        subpage::rebase(a);
+    }),
     ("settings-ai-edit", |a| {
         open_scene(a, AI);
         aiform::open_edit(a, "ollama");

@@ -1279,12 +1279,12 @@
       },
       "app": {
         "title": "Through your subscription",
-        "body": "The Claude, Codex, Copilot or OpenCode app you're already signed in to.",
+        "body": "The Claude, Codex, Copilot or OpenCode app you're already signed in to, or your Maple plan.",
         "which": "Which app?"
       },
       "api": {
         "title": "With an API key",
-        "body": "A hosted model service you have an API key for.",
+        "body": "A hosted model service you have an API key for, such as Maple, OpenAI or OpenRouter.",
         "which": "Which service?"
       }
     },
@@ -1294,6 +1294,7 @@
     "useAria": "Use {{name}}",
     "setUp": "Set up",
     "proxyLine": "One address for the subscriptions signed in to a CLIProxyAPI server.",
+    "mapleLine": "Your Maple plan, through Maple Work's Local API and a key made there.",
     "chooseModel": "Choose a model",
     "useModel": "Use {{model}}",
     "useModelEmpty": "Choose a model first",

@@ -32,6 +32,8 @@ pub struct Preset {
     pub key_required: bool,
     pub custom: bool,
     pub url_placeholder: Option<&'static str>,
+    /// The wire format a server is known to speak only (else `auto`, which detects it).
+    pub api_format: Option<&'static str>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -57,10 +59,11 @@ const fn pr(
         key_required: false,
         custom: false,
         url_placeholder: None,
+        api_format: None,
     }
 }
 
-pub static PRESETS: [Preset; 14] = [
+pub static PRESETS: [Preset; 15] = [
     pr(
         "ollama",
         "Ollama",
@@ -111,6 +114,23 @@ pub static PRESETS: [Preset; 14] = [
         "omlx",
         Some("omlx start"),
     ),
+    // Maple's Local API (Maple Work's Settings → API, or the Maple app's Local Proxy) speaks
+    // Chat Completions only, needs a key made there on every request, and forwards prompts to
+    // Maple's attested enclave: an off-device `tee` provider on a loopback address.
+    Preset {
+        key_required: true,
+        api_format: Some("chat_completions"),
+        ..pr(
+            "maple",
+            "Maple",
+            "Maple",
+            "http://127.0.0.1:8080/v1",
+            "tee",
+            "",
+            "maple",
+            None,
+        )
+    },
     Preset {
         key_required: true,
         ..pr(
@@ -240,7 +260,10 @@ pub const ROUTES: [(&str, &[&str]); 3] = [
             "cli-proxy",
         ],
     ),
-    ("api", &["openai", "openrouter", "openai-compatible-api"]),
+    (
+        "api",
+        &["maple", "openai", "openrouter", "openai-compatible-api"],
+    ),
 ];
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
@@ -532,7 +555,7 @@ pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
     f.api_key = te("");
     f.key_origin = None;
     f.key_cleared = false;
-    f.api_format = "auto";
+    f.api_format = p.api_format.unwrap_or("auto");
     f.omit_store = false;
     f.advanced_open = false;
     f.test = idle();
@@ -1195,6 +1218,46 @@ mod test_reply_tests {
 #[cfg(test)]
 mod save_run_tests {
     use super::*;
+
+    /// Maple's Local API: an off-device (`tee`) provider on a loopback address that speaks
+    /// Chat Completions only and refuses a save without its key or the acknowledgement.
+    #[test]
+    fn the_maple_preset_saves_an_acknowledged_tee_provider_with_its_key() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app);
+        scene_pick(&mut app, Slot::Settings, "api", "maple");
+        let f = form(&app, Slot::Settings);
+        assert_eq!(f.kind, "tee");
+        assert_eq!(f.base_url.text, "http://127.0.0.1:8080/v1");
+        assert_eq!(f.api_format, "chat_completions");
+        assert!(key_required(f));
+        assert_eq!(effective_kind(f), "tee", "a loopback TEE stays TEE");
+        let saves = |app: &App| {
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "ai.providers.create" || k == "ai.providers.update")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        submit(&mut app, Slot::Settings);
+        assert!(saves(&app).is_empty(), "no save without the key");
+        form_mut(&mut app, Slot::Settings).api_key = te("maple-key");
+        submit(&mut app, Slot::Settings);
+        assert!(
+            saves(&app).is_empty(),
+            "no save without the acknowledgement"
+        );
+        form_mut(&mut app, Slot::Settings).remote_ack = true;
+        submit(&mut app, Slot::Settings);
+        let (kind, args) = saves(&app).pop().expect("a provider save");
+        assert_eq!(kind, "ai.providers.create");
+        assert_eq!(args["kind"], "tee");
+        assert_eq!(args["api_format"], "chat_completions");
+        assert!(
+            !args.to_string().contains("maple-key"),
+            "the key goes to the keychain write, never with the row"
+        );
+    }
 
     /// Onboarding saved "My Server" with no model, so the assistant still asks for setup there.
     /// Adding it again from that setup updates the saved provider instead of failing to create

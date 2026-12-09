@@ -685,6 +685,7 @@
       "llamacpp": "Der Assistent braucht Tools, und llama.cpp bietet sie nur mit --jinja an. Starte es mit:",
       "omlx": "Führt Modelle auf diesem Mac mit Apple Silicon aus. Starte es über seine Menüleisten-App oder mit:",
       "openai": "Die Modelle von OpenAI, mit einem API-Schlüssel aus deinem OpenAI-Konto.",
+      "maple": "Maples Modelle in einer vertrauenswürdigen Enklave, über die Maple-App auf diesem Computer. Öffne in Maple Work Einstellungen → API, erstelle einen Schlüssel und schalte Local API ein; füge den Schlüssel dann hier ein. Auf einen anderen Port gelegt? Ändere die Adresse unter Erweitert.",
       "openrouter": "Ein Schlüssel für Modelle vieler Hersteller.",
       "custom": "Jeder andere Server, der die OpenAI-API spricht, etwa ein Gateway in deinem Netzwerk. Gib seine Basis-URL ein, meist mit /v1 am Ende; eine Adresse außerhalb dieses Geräts wird als Remote behandelt.",
       "cli": "Verwendet die {{label}}, bei der du angemeldet bist; sie kann Prompts an ihren eigenen Modelldienst senden.",
