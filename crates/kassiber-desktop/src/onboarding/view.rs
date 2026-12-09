@@ -56,7 +56,8 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         .h(40.0)
         .center_y()
         .justify_end()
-        .pr(tk.r(0.75))
+        // The alpha chip ends where the Windows caption buttons start (`Cx::chrome_insets`).
+        .pr(tk.r(0.75) + cx.chrome_insets().trailing)
         .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
