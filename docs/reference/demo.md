@@ -133,10 +133,15 @@ behaviour are in that copy's own keychain namespace and must be entered again
 once. Chats and
 everything else start fresh. **Reset demo** therefore keeps the demo's
 providers, and **Leave demo** keeps the newest copy on disk for the next
-**Try the demo** to carry them from. Keys stay in the OS keychain: a demo
-copy's key references use one namespace for the whole demo directory
-(`kassiber_paths::demo_copy_base`), so a carried provider still finds its key,
-and that namespace is never a real book's.
+**Try the demo** to carry them from. Keys the desktop keeps in the OS
+keychain stay there: a demo copy's key references use one namespace for the
+whole demo directory (`kassiber_paths::demo_copy_base`), so a carried provider
+still finds its key, and that namespace is never a real book's. A key stored
+in the provider row itself (set from the CLI, or where no OS credential store
+is available) was already in the earlier copy's plaintext database and is
+carried with its row. The earlier database is read only as a regular file
+inside its copy, never through a symlink; a copy whose database is missing or
+points elsewhere is a failed carry.
 
 The assistant starts each demo without a chosen model; the demo's carried
 default provider and its default model take over, else its setup shows. A

@@ -551,8 +551,9 @@ until that process stops. `kassiber status` reports the effective root.
   and opening it contacts nothing. **Leave demo** keeps the newest copy until
   the next **Try the demo**, which carries its AI providers (rows, key
   references, checks) into the new copy and then deletes it. Demo provider
-  keys stay in the OS keychain under one namespace for the whole `demo/`
-  directory, never a real book's.
+  keys the desktop keeps in the OS keychain use one namespace for the whole
+  `demo/` directory, never a real book's; a key stored in the row itself (CLI,
+  or no OS credential store) carries with its row.
 - `<state-root>/.state-root-migration.json` — owner-only migration marker. It is
   prepared inside the legacy root and travels with the atomic rename; its
   location under the native root proves cutover completed. It contains only a

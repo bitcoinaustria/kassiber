@@ -202,6 +202,27 @@ fn newest_finished(earlier: &[PathBuf]) -> Option<&PathBuf> {
         .max_by(|a, b| a.file_name().cmp(&b.file_name()))
 }
 
+/// The earlier copy's database, only as a regular file inside that copy: never through a
+/// symlink, so a tampered copy cannot hand another book's providers to the demo.
+fn earlier_database(copy: &Path) -> Result<PathBuf, AppError> {
+    let refused = || {
+        AppError::new(
+            "demo_carry_failed",
+            "the earlier demo copy's database is missing or not inside that copy",
+        )
+    };
+    let path = kassiber_paths::resolve_database_path(&copy.join("data"));
+    let meta = fs::symlink_metadata(&path).map_err(|_| refused())?;
+    if !meta.is_file() {
+        return Err(refused());
+    }
+    let (inside, root) = (fs::canonicalize(&path), fs::canonicalize(copy));
+    match (inside, root) {
+        (Ok(inside), Ok(root)) if inside.starts_with(&root) => Ok(path),
+        _ => Err(refused()),
+    }
+}
+
 /// The columns of `schema.table` (none when that schema has no such table). The schema is the
 /// table-valued function's own argument: qualifying the function name instead
 /// (`earlier.pragma_table_info(...)`) still reads `main`.
@@ -221,8 +242,11 @@ fn columns(conn: &Connection, schema: &str, table: &str) -> Result<Vec<String>, 
 /// Returns the number of providers carried.
 fn carry_ai_providers(from: &Path, to: &Path) -> Result<i64, AppError> {
     if !from.is_file() {
-        // ATTACH would create it.
-        return Ok(0);
+        // A finished copy without its database lost its providers; ATTACH would create one.
+        return Err(AppError::new(
+            "demo_carry_failed",
+            "the earlier demo copy has no database",
+        ));
     }
     let conn = Connection::open(to).map_err(sql_error)?;
     conn.execute("ATTACH DATABASE ?1 AS earlier", [from.to_string_lossy()])
@@ -335,12 +359,8 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         restore(&database, &partial.join("attachments"))?;
         // Providers set up in an earlier copy stay set up (docs/reference/demo.md#ai-providers).
         // A copy that cannot be read only costs them: the demo still opens.
-        let carried = newest_finished(&earlier).map(|dir| {
-            carry_ai_providers(
-                &kassiber_paths::resolve_database_path(&dir.join("data")),
-                &database,
-            )
-        });
+        let carried = newest_finished(&earlier)
+            .map(|dir| earlier_database(dir).and_then(|from| carry_ai_providers(&from, &database)));
         let offline = seed_preference(
             kassiber_setup::offline::preference_path(context).ok(),
             &partial.join("config").join("offline-mode.json"),
@@ -533,6 +553,29 @@ mod tests {
             "new",
             "only the carried settings come over"
         );
+    }
+
+    /// The source must be the copy's own regular database: a missing one or a symlink out of
+    /// the copy is a failed carry (reported, and the demo opens without providers).
+    #[cfg(unix)]
+    #[test]
+    fn an_earlier_database_outside_its_copy_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy");
+        fs::create_dir_all(copy.join("data")).unwrap();
+        assert!(earlier_database(&copy).is_err(), "no database");
+        let other = dir.path().join("other-book.sqlite3");
+        fs::write(&other, b"").unwrap();
+        let db = kassiber_paths::resolve_database_path(&copy.join("data"));
+        std::os::unix::fs::symlink(&other, &db).unwrap();
+        assert!(
+            earlier_database(&copy).is_err(),
+            "a symlink out of the copy"
+        );
+        fs::remove_file(&db).unwrap();
+        fs::write(&db, b"").unwrap();
+        assert_eq!(earlier_database(&copy).unwrap(), db);
+        assert!(carry_ai_providers(&dir.path().join("gone.sqlite3"), &db).is_err());
     }
 
     #[test]
