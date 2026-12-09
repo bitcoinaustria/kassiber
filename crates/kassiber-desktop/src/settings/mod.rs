@@ -1736,11 +1736,16 @@ pub const SCENES: &[crate::app::Scene] = &[
             dialogs::Confirmed::CheckProviders(vec![]),
         );
     }),
-    // External agents' host setup: a terminal command and a pasted config. They show while the
-    // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
+    // External agents' host setup: a terminal command, a pasted config and Maple Work's Command
+    // line. They show while the book's agent preference has agents on
+    // (`KASSIBER_AGENT_ACCESS_FILE`).
     ("settings-ai-agents", |a| open_scene(a, AI)),
     ("settings-ai-agents-vscode", |a| {
         a.settings.prefs.agent_host = "vscode";
+        open_scene(a, AI);
+    }),
+    ("settings-ai-agents-maple", |a| {
+        a.settings.prefs.agent_host = "maple";
         open_scene(a, AI);
     }),
     // The pages' Advanced folds opened (and the book-network connection list).

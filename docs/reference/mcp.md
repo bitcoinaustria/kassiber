@@ -1,7 +1,7 @@
 # MCP server for external agents
 
 `kassiber mcp serve` lets an external agent (Claude Code, Codex, Claude
-Desktop, Cursor, or any other MCP host) work in a Kassiber book through typed
+Desktop, Cursor, Maple Work, or any other MCP host) work in a Kassiber book through typed
 tools over stdio. It is the agent-facing counterpart of the in-product
 Assistant: the same tool catalog, argument validation, AI projections,
 executors, and result redaction, within the access the user grants.
@@ -376,6 +376,7 @@ upgrade Kassiber:
 | Claude Desktop | `mcpServers` entry for `claude_desktop_config.json` (Settings → Developer → Edit Config) |
 | VS Code | `servers` entry with `"type": "stdio"` for `.vscode/mcp.json` or the user configuration |
 | Gemini CLI | `mcpServers` entry for `~/.gemini/settings.json` |
+| Maple Work | one command line, `<launcher> mcp serve --desktop`, for Settings → Integrations → Add a custom server → Standard IO (STDIO) → Command |
 | Other (JSON) | the generic `mcpServers` entry most local MCP hosts accept |
 
 Every setup uses the installed terminal command, or the app's own launcher
@@ -385,6 +386,29 @@ Windows the commands are quoted for PowerShell. Gemini CLI expands `$VAR` and
 VS Code and Cursor substitute `${...}` in their config files with no escape,
 so when a launcher path contains those the desktop warns that the JSON could
 start another folder and points to the command hosts or Claude Desktop.
+
+### Maple Work
+
+[Maple Work](https://maple.ai/work) keeps custom MCP servers under Settings →
+Integrations → Add a custom server. Name the server `kassiber`, choose
+**Standard IO (STDIO)**, paste the line the desktop shows for **Maple Work**
+into **Command**, and leave the environment values empty. Maple splits that
+line into words itself (double quotes, or single quotes opening a word, keep
+spaces; nothing escapes) and starts it in the task's folder with the login
+shell's `PATH`; `--desktop` does not depend on either. The desktop quotes each
+word for that rule and warns when a launcher path cannot be written that way
+(it holds both kinds of quote mark or starts with `~`). Maple names the tools
+`mcp__kassiber__<tool>`; a server switched on in Settings is used by new tasks,
+and edits apply from a task's next run. The first call asks for pairing like
+any other host: allow it in Kassiber's External agents row.
+
+Maple's agent can also have shell, file, and web tools of its own. Those run
+outside Kassiber: Kassiber's tools stay bounded by the External agents grant,
+the book session, and the pairing above, and the server exposes no shell or
+CLI dispatch. A shell tool is still a program running as the same OS user, so
+the limits in [Books and encrypted databases](#books-and-encrypted-databases)
+apply (a plaintext book's file stays readable to it), and book contents
+reaching that agent should be treated as possible prompt injection.
 
 For headless or CLI-only use without the desktop app, register a pinned server
 by hand (using an absolute path if `kassiber` is not on the host's `PATH`):
