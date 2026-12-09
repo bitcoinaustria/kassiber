@@ -1089,7 +1089,9 @@ mod agent_flag_tests {
     use super::{AGENT_FLAGS, agent_flag};
 
     /// Every name the shipped build refuses is still one of Rune's flags: a rename or removal on a
-    /// Rune bump fails here (tests build with Rune's tooling, so `flags()` lists them all).
+    /// Rune bump fails here. Only where Rune lists its flags (its tooling, or a debug build); a
+    /// release test run without the `tooling` feature gets an empty `flags()`.
+    #[cfg(any(feature = "tooling", debug_assertions))]
     #[test]
     fn agent_flags_are_runes() {
         let runes = rune::tooling::flags();
