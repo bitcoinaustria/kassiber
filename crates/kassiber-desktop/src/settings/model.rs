@@ -1188,16 +1188,35 @@ fn maple_word(v: &str) -> Option<String> {
     }
 }
 
-/// Whether Maple Work would start something other than this setup from its Command field: a
-/// word it cannot take as is, or environment values, which Maple keeps in a separate field.
-pub fn agent_host_maple_mismatch(
+/// Why Maple Work cannot start a setup from its Command field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapleIssue {
+    /// A word Maple's splitter cannot keep whole (both quote kinds, or a leading `~`): the line
+    /// shown would start something else, so it is not offered.
+    Word,
+    /// Environment values (the demo's preference files), which the command line cannot carry.
+    Env,
+}
+
+/// Why Maple Work would start something other than this setup from its Command field, if it
+/// would: a word it cannot take as is, or environment values, which Maple keeps in a separate
+/// field.
+pub fn agent_host_maple_issue(
     host: &str,
     launcher: &[String],
     args: &[String],
     env: &[(String, String)],
-) -> bool {
-    agent_host(host) == "maple"
-        && (!env.is_empty() || launcher.iter().chain(args).any(|w| maple_word(w).is_none()))
+) -> Option<MapleIssue> {
+    if agent_host(host) != "maple" {
+        return None;
+    }
+    if launcher.iter().chain(args).any(|w| maple_word(w).is_none()) {
+        Some(MapleIssue::Word)
+    } else if !env.is_empty() {
+        Some(MapleIssue::Env)
+    } else {
+        None
+    }
 }
 
 /// The longest `"args": [...]` line kept on one line (past the indent), about what fits beside
@@ -1323,7 +1342,7 @@ fn agent_host_setup_for(
         "claude_code" => shell("claude", "-e"),
         "codex" => shell("codex", "--env"),
         // Maple Work's Command field takes one line; it keeps environment values in a separate
-        // field, so `agent_host_maple_mismatch` flags a setup with any.
+        // field, so `agent_host_maple_issue` flags a setup with any.
         "maple" => launcher
             .iter()
             .chain(args)
@@ -1660,7 +1679,7 @@ mod tests {
             ),
             "/Applications/Kassiber.app/Contents/MacOS/Kassiber --cli mcp serve --desktop"
         );
-        assert!(!agent_host_maple_mismatch("maple", &k, &desktop, &[]));
+        assert!(agent_host_maple_issue("maple", &k, &desktop, &[]).is_none());
         // The layout the hosts' docs show: type, command, args on one line, env.
         assert_eq!(
             agent_host_setup("vscode", &k, &args[2..], &env),
@@ -1757,7 +1776,7 @@ mod tests {
         ] {
             let launcher = [path.to_owned(), "--cli".to_owned()];
             assert!(
-                !agent_host_maple_mismatch("maple", &launcher, &args, &[]),
+                agent_host_maple_issue("maple", &launcher, &args, &[]).is_none(),
                 "{path}"
             );
             let line = agent_host_setup("maple", &launcher, &args, &[]);
@@ -1768,20 +1787,29 @@ mod tests {
         // values (a separate field in Maple).
         for path in [r#"/opt/it's "odd"/kassiber"#, "~/bin/kassiber", "~"] {
             assert!(
-                agent_host_maple_mismatch("maple", &[path.to_owned()], &args, &[]),
+                agent_host_maple_issue("maple", &[path.to_owned()], &args, &[]).is_some(),
                 "{path}"
             );
         }
         let env = [("K".to_owned(), "v".to_owned())];
         let k = ["kassiber".to_owned()];
-        assert!(agent_host_maple_mismatch("maple", &k, &args, &env));
+        assert!(agent_host_maple_issue("maple", &k, &args, &env).is_some());
+        // Which: a broken word hides the line (it would start something else); environment
+        // values alone (the demo) keep it and say why it is not enough.
+        assert_eq!(
+            agent_host_maple_issue("maple", &k, &args, &env),
+            Some(MapleIssue::Env)
+        );
+        assert_eq!(
+            agent_host_maple_issue("maple", &["~/k".to_owned()], &args, &env),
+            Some(MapleIssue::Word)
+        );
+        assert_eq!(agent_host_maple_issue("maple", &k, &args, &[]), None);
         // Only Maple is checked this way.
-        assert!(!agent_host_maple_mismatch(
-            "codex",
-            &["~/k".to_owned()],
-            &args,
-            &env
-        ));
+        assert_eq!(
+            agent_host_maple_issue("codex", &["~/k".to_owned()], &args, &env),
+            None
+        );
     }
 
     #[test]

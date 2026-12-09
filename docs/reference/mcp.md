@@ -396,8 +396,11 @@ into **Command**, and leave the environment values empty. Maple splits that
 line into words itself (double quotes, or single quotes opening a word, keep
 spaces; nothing escapes) and starts it in the task's folder with the login
 shell's `PATH`; `--desktop` does not depend on either. The desktop quotes each
-word for that rule and warns when a launcher path cannot be written that way
-(it holds both kinds of quote mark or starts with `~`). Maple names the tools
+word for that rule. A launcher path it cannot write that way (it holds both
+kinds of quote mark or starts with `~`) gets a warning instead of a command, so
+nothing that would start another program is offered for copying. In the demo,
+whose agents also need the demo's preference files, the command is shown with a
+note that Maple Work's command line cannot pass those on. Maple names the tools
 `mcp__kassiber__<tool>`; a server switched on in Settings is used by new tasks,
 and edits apply from a task's next run. The first call asks for pairing like
 any other host: allow it in Kassiber's External agents row.
