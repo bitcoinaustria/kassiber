@@ -1175,7 +1175,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             s.shell.window_h = r[3];
         })
         .child(skip_link(app, tk, layer))
-        .child(titlebar::view(app, tk, folded, is_narrow, layer))
+        .child(titlebar::view(
+            app,
+            tk,
+            cx.chrome_insets(),
+            folded,
+            is_narrow,
+            layer,
+        ))
         .child(body);
     // The mouse's Back and Forward buttons go back and forward anywhere (`crate::nav`). That
     // makes the root pressable: named "Close" while a press on it closes a popover, otherwise

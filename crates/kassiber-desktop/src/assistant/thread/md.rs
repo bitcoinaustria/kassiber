@@ -552,8 +552,48 @@ fn styles(tk: &Tk, look: Look) -> Styles {
     }
 }
 
-/// A paragraph-like run of inline content as one rich text element.
-fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
+/// The longest unbreakable run (rem) a table column widens to fit; a longer one (a txid)
+/// breaks inside its cell.
+const MAX_WORD: f32 = 12.0;
+
+/// The widest a column of a table that scrolls anyway grows to fit its text unwrapped (rem).
+const SCROLL_COLUMN: f32 = 20.0;
+
+/// Column widths for a table `avail` points wide, as a browser lays out an automatic table
+/// (`min`: each column's narrowest, its longest word or its header; `max`: its unwrapped
+/// width). When every column fits unwrapped, each takes that and the room left over spreads in
+/// proportion to it (`min-w-full`). When not, each column takes its narrowest plus a share of
+/// the remaining room in proportion to how much wider it wants to be, so a long description
+/// wraps and a number column stays tight. Below the narrowest widths' sum the table scrolls
+/// anyway, so squeezing buys nothing: each column takes its unwrapped width up to `cap`.
+pub(crate) fn column_widths(min: &[f32], max: &[f32], avail: f32, cap: f32) -> Vec<f32> {
+    let max: Vec<f32> = max.iter().zip(min).map(|(a, b)| a.max(*b)).collect();
+    let sum_min: f32 = min.iter().sum();
+    let sum_max: f32 = max.iter().sum();
+    if sum_max <= avail {
+        if sum_max <= 0.0 {
+            return max;
+        }
+        let extra = avail - sum_max;
+        return max.iter().map(|w| w + extra * w / sum_max).collect();
+    }
+    if sum_min >= avail {
+        return max
+            .iter()
+            .zip(min)
+            .map(|(hi, lo)| hi.min(cap).max(*lo))
+            .collect();
+    }
+    let want = sum_max - sum_min;
+    let room = avail - sum_min;
+    min.iter()
+        .zip(&max)
+        .map(|(lo, hi)| lo + room * (hi - lo) / want)
+        .collect()
+}
+
+/// Inline content's text and its styled spans (marks, then links), as [`inline_el`] draws them.
+fn inline_parts(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> (Inline, Vec<Span>) {
     let p = inline(src);
     let mut spans = vec![];
     for (s, e, m) in &p.marks {
@@ -578,6 +618,12 @@ fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
                 .underline(tk.primary),
         );
     }
+    (p, spans)
+}
+
+/// A paragraph-like run of inline content as one rich text element.
+fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
+    let (p, spans) = inline_parts(tk, src, style, ink);
     // A long id or hash with no break in it (a txid in backticks) breaks where it must rather
     // than running out of the message.
     let mut el = rich(p.text, spans)
@@ -745,52 +791,67 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
             )
         }
         Block::Table { head, align, rows } => {
-            // `overflow-x-auto rounded-lg border` around a `min-w-full` auto table: headers don't
-            // wrap (`whitespace-nowrap`) and body cells wrap at words, so a column is at least its
-            // header or its longest word wide; past the bubble's width the table scrolls.
+            // `overflow-x-auto rounded-lg border` around a `min-w-full` auto table, sized as a
+            // browser sizes one (`column_widths`): headers don't wrap and body cells wrap at
+            // words, each column takes what its content asks, and the table scrolls sideways only
+            // when even its narrowest columns are wider than the message.
             let head_style = TextStyle {
                 weight: 500.0,
                 ..st.body
             };
             let body_style = st.body.features("'tnum' 1");
-            let measure = |s: &str, style: TextStyle| rune::text::measure(s, &[], style, None).0;
-            let least: Vec<f32> = (0..head.len())
-                .map(|k| {
-                    let words = rows
-                        .iter()
-                        .filter_map(|r| r.get(k))
-                        .flat_map(|v| v.split_whitespace())
-                        .map(|w| measure(w.trim_matches(['*', '`', '_']), body_style))
-                        .fold(0.0, f32::max);
-                    head.get(k)
-                        .map(|h| measure(h, head_style))
-                        .unwrap_or(0.0)
-                        .max(words)
-                        + tk.r(1.5)
-                })
-                .collect();
-            let table_key = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                (head, rows).hash(&mut h);
-                format!("{key}-table-{:x}", h.finish())
-            };
-            let total: f32 = least.iter().sum();
-            let table_w = crate::ui::table::width(&table_key, total, total);
+            let pad = tk.r(1.5);
+            let mut min = vec![0.0f32; head.len()];
+            let mut max = vec![0.0f32; head.len()];
+            for (k, h) in head.iter().enumerate() {
+                let (p, spans) = inline_parts(tk, h, head_style, tk.fg);
+                let w = rune::text::measure(&p.text, &spans, head_style, None).0;
+                min[k] = w;
+                max[k] = w;
+            }
+            for r in rows {
+                for (k, v) in r.iter().enumerate().take(head.len()) {
+                    let (p, spans) = inline_parts(tk, v, body_style, tk.fg);
+                    let widest = rune::text::measure(&p.text, &spans, body_style, None).0;
+                    // A word longer than `MAX_WORD` (a txid) breaks inside its cell rather
+                    // than widening the whole column.
+                    // Narrowest: its longest word. A space-separated word counts whole, as a
+                    // date is one (the shaper would break `2025-03-11` after a hyphen).
+                    let word = p
+                        .text
+                        .split_whitespace()
+                        .map(|w| rune::text::measure(w, &[], body_style, None).0)
+                        .fold(
+                            rune::text::measure(&p.text, &spans, body_style, Some(0.0)).0,
+                            f32::max,
+                        )
+                        .min(tk.r(MAX_WORD));
+                    min[k] = min[k].max(word);
+                    max[k] = max[k].max(widest);
+                }
+            }
+            let min: Vec<f32> = min.iter().map(|w| w + pad).collect();
+            let max: Vec<f32> = max.iter().map(|w| w + pad).collect();
+            let index = *code_index;
+            *code_index += 1;
+            let table_key = format!("{key}-table-{index}");
+            // The viewport's width as laid out (the border's inside); before the first layout,
+            // the unwrapped widths, which the next frame corrects.
+            let avail = crate::ui::table::viewport_w(&table_key).unwrap_or(max.iter().sum());
+            let widths = column_widths(&min, &max, avail, tk.r(SCROLL_COLUMN) + pad);
+            let table_w: f32 = widths.iter().sum();
             let cell = |s: &str, k: usize, header: bool| {
                 let style = if header { head_style } else { body_style };
-                let mut c = row()
-                    .w(0.0)
-                    .grow(1.0)
-                    .min_w(least.get(k).copied().unwrap_or(0.0))
-                    .px(tk.r(0.75))
-                    .py(tk.r(0.5));
-                c = match align.get(k).copied().unwrap_or(Cell::Left) {
-                    Cell::Right => c.justify_end(),
-                    Cell::Center => c.justify_center(),
-                    Cell::Left => c,
+                let text_align = match align.get(k).copied().unwrap_or(Cell::Left) {
+                    Cell::Right => rune::Align::End,
+                    Cell::Center => rune::Align::Center,
+                    Cell::Left => rune::Align::Start,
                 };
-                c.child(inline_el(tk, s, style, tk.fg))
+                col()
+                    .w(widths.get(k).copied().unwrap_or(0.0))
+                    .px(tk.r(0.75))
+                    .py(tk.r(0.5))
+                    .child(inline_el(tk, s, style, tk.fg).w_full().align(text_align))
             };
             let mut hr = row().w_full().fill(tk.muted.alpha(0.7));
             for (k, h) in head.iter().enumerate() {
@@ -805,7 +866,10 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                 t = t.child(line);
             }
             // The scroll region is named by its columns (the web's box has no name of its own).
-            let scroller = crate::ui::table::hscroll(&table_key, head.join(", "), total, t);
+            // Its edges fade while columns are hidden past them, so a cut-off table reads as one
+            // that scrolls.
+            let scroller = crate::ui::table::hscroll(&table_key, head.join(", "), table_w, t)
+                .scroll_edge_fade(tk.r(1.5));
             col()
                 .w_full()
                 .min_w(0.0)
@@ -1013,5 +1077,139 @@ mod tests {
             rt.selected_text().as_deref(),
             Some("First paragraph.\n\nSecond one.\n\n- alpha\n- beta\n\n1. one\n2. two\n\nLast.")
         );
+    }
+
+    #[test]
+    fn columns_size_like_a_browser_table() {
+        // Everything fits unwrapped: each column its width, the rest spread in proportion.
+        assert_eq!(
+            column_widths(&[10.0, 20.0], &[40.0, 60.0], 200.0, 300.0),
+            vec![80.0, 120.0]
+        );
+        // Not all unwrapped: the room past the narrowest goes to the column that wants it.
+        assert_eq!(
+            column_widths(&[20.0, 50.0, 60.0], &[20.0, 400.0, 60.0], 300.0, 300.0),
+            vec![20.0, 220.0, 60.0]
+        );
+        // Not even the narrowest fit: the table scrolls, each column unwrapped up to the cap.
+        assert_eq!(
+            column_widths(&[100.0, 120.0, 40.0], &[300.0, 120.0, 180.0], 150.0, 200.0),
+            vec![200.0, 120.0, 180.0]
+        );
+        // A column can't want less than its narrowest.
+        assert_eq!(column_widths(&[50.0], &[10.0], 40.0, 200.0), vec![50.0]);
+    }
+
+    const TABLES: &str = "| # | Date | Description | Amount |\n| ---: | --- | --- | ---: |\n| 1 | 2025-03-11 | Kraken withdrawal to cold storage, most likely the 0.2499 BTC that arrived two hours later after the exchange batched it with other withdrawals | 0.25 BTC |\n| 2 | 2025-04-02 | Peg-in to Liquid | 0.1 BTC |\n\n| Date | Wallet | Type | Amount (BTC) | Price (EUR) | Value (EUR) | Cost basis (EUR) | Gain (EUR) | Holding period | Notes |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |\n| 2025-01-04 | Cold storage | Buy | 0.12000000 | 92,410.11 | 11,089.21 | 11,089.21 | 0.00 | Neu | DCA |\n| 2025-03-11 | Kraken | Withdrawal | 0.25000000 | 78,002.50 | 19,500.63 | 17,850.00 | 1,650.63 | Neu | matched to cold storage |\n\n| Txid | Vout | Amount |\n| --- | ---: | ---: |\n| `3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a` | 0 | 0.01 BTC |";
+
+    /// Lays out [`TABLES`] in a column `w` points wide: per table, its viewport's width, its own
+    /// width, and per row the cells' rects with the rect of the text inside each.
+    #[allow(clippy::type_complexity)]
+    fn lay_out(w: f32) -> Vec<(f32, f32, Vec<Vec<([f32; 4], [f32; 4], String)>>)> {
+        thread_local!(static W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
+        W.with(|c| c.set(w));
+        fn answer(app: &App, _cx: &mut rune::Cx<App>) -> El {
+            let tk = app.tk();
+            col()
+                .size(W.with(|c| c.get()), 1600.0)
+                .child(view(app, &tk, "t", TABLES, Look::Answer))
+        }
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "tables",
+            (w, 1600.0),
+            crate::app::tests::quiet_app,
+            answer,
+        ))
+        .headless_runtime((w, 1600.0), rune::Env::new(true, 1.0));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let kids = |i: usize| -> Vec<usize> {
+            (0..els.len())
+                .filter(|&j| els[j].parent == Some(i))
+                .collect()
+        };
+        (0..els.len())
+            .filter(|&i| els[i].role == "table")
+            .map(|t| {
+                let viewport = els[t].parent.map(|v| els[v].rect[2]).unwrap_or(0.0);
+                let rows = kids(t)
+                    .into_iter()
+                    .map(|r| {
+                        kids(r)
+                            .into_iter()
+                            .map(|c| {
+                                let text = kids(c)[0];
+                                (
+                                    els[c].rect,
+                                    els[text].rect,
+                                    els[text].text.clone().unwrap_or_default(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                (viewport, els[t].rect[2], rows)
+            })
+            .collect()
+    }
+
+    /// Cell text wraps inside its column instead of drawing over the next one, columns follow
+    /// their content, and only a table wider than the message scrolls.
+    #[test]
+    fn table_cells_wrap_inside_columns_sized_to_their_content() {
+        for w in [1100.0, 720.0, 340.0] {
+            let tables = lay_out(w);
+            assert_eq!(tables.len(), 3, "{w}");
+            for (n, (_, _, rows)) in tables.iter().enumerate() {
+                for cells in rows {
+                    for (k, (cell, text, s)) in cells.iter().enumerate() {
+                        assert!(
+                            text[0] >= cell[0] - 0.5
+                                && text[0] + text[2] <= cell[0] + cell[2] + 0.5,
+                            "{w}: table {n}: {s:?} draws outside its cell: {text:?} in {cell:?}"
+                        );
+                        if let Some((next, _, _)) = cells.get(k + 1) {
+                            assert!(cell[0] + cell[2] <= next[0] + 0.5, "{w}: cells overlap");
+                        }
+                    }
+                }
+            }
+            // The long-description table: `#` stays tight and the description wraps.
+            let (viewport, table_w, rows) = &tables[0];
+            let [num, _, desc, _] = [0, 1, 2, 3].map(|k| rows[1][k].0[2]);
+            assert!(num * 3.0 < desc, "{w}: # {num} vs description {desc}");
+            let one_line = rows[2][0].1[3];
+            assert!(
+                rows[1][2].1[3] > one_line * 1.5,
+                "{w}: the description wraps"
+            );
+            assert!(table_w <= viewport, "{w}: it fits, it doesn't scroll");
+            // The ten-column table, whose headers don't wrap, fits a wide message and scrolls in
+            // a narrower one.
+            let (viewport, table_w, rows) = &tables[1];
+            assert_eq!(
+                table_w > viewport,
+                w < 1000.0,
+                "{w}: {table_w} in {viewport}"
+            );
+            // Its cells stay on one line: the dates don't break at their hyphens, and as it
+            // scrolls anyway, its notes aren't squeezed into a tall row.
+            for cells in &rows[1..] {
+                for (_, text, s) in cells {
+                    if table_w > viewport || s.starts_with("2025") {
+                        assert!(text[3] < one_line * 1.5, "{w}: {s:?} wraps");
+                    }
+                }
+            }
+            // A txid breaks inside its cell rather than widening the table past the page.
+            let (viewport, table_w, rows) = &tables[2];
+            if w > 500.0 {
+                assert!(table_w <= viewport, "{w}: {table_w} in {viewport}");
+            } else {
+                assert!(rows[1][0].1[3] > one_line * 1.5, "{w}: the txid breaks");
+            }
+        }
     }
 }

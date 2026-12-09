@@ -275,19 +275,25 @@ pub struct App {
     pub txs: crate::transactions::TxUi,
     pub detail: crate::txdetail::DetailUi,
     pub graph: crate::txdetail::graph::GraphUi,
-    pub settings: crate::settings::Ui,
-    pub wallets: crate::wallets::Ui,
+    // The largest screens' state lives on the heap. Rune moves `App` by value several times
+    // while opening the window (`into_parts`, the runtime, the window host), and every move
+    // reserves room for a full copy on the main thread's stack. Unboxed, `App` was 128 KB and
+    // that launch path needed more than 1 MB, which overflowed Windows' default main-thread
+    // stack before the first frame (#1009). `app_stays_small` holds the budget.
+    pub settings: Box<crate::settings::Ui>,
+    pub wallets: Box<crate::wallets::Ui>,
     pub review: crate::review::Ui,
-    pub reports: crate::reports::Ui,
-    pub assistant: crate::assistant::Ui,
-    pub custody: crate::custody::Ui,
-    pub provenance: crate::provenance::Ui,
+    pub reports: Box<crate::reports::Ui>,
+    pub assistant: Box<crate::assistant::Ui>,
+    pub custody: Box<crate::custody::Ui>,
+    pub provenance: Box<crate::provenance::Ui>,
     /// Native shell features (`crate::native`): menu state, waiting links, update checks.
     pub native: crate::native::Ui,
     /// Touch ID and the OS credential store (`crate::secrets`).
     pub secrets: crate::secrets::Ui,
-    /// Welcome and setup, and the identity that gates them (`crate::onboarding`).
-    pub onboarding: crate::onboarding::Ui,
+    /// Welcome and setup, and the identity that gates them (`crate::onboarding`). Boxed with
+    /// the screens above.
+    pub onboarding: Box<crate::onboarding::Ui>,
     /// Mouse Back/Forward buttons and the trackpad history swipe (`crate::nav`).
     pub nav: crate::nav::NavUi,
     /// The bundled demo book while it is open (`crate::demo`).
@@ -1434,26 +1440,26 @@ impl App {
         self.detail.width = width;
         self.detail.maximized = maximized;
         self.graph = Default::default();
-        self.wallets = Default::default();
+        *self.wallets = Default::default();
         self.review = Default::default();
-        self.custody = Default::default();
+        *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet
         // material waiting for the clipboard.
         crate::custody::unlink::common::forget_running();
         crate::wallets::detail::forget_pending_copy();
         // The Key exposure Taproot choice is the user's for the session, not the book's.
         let taproot_hidden = self.provenance.key_exposure.taproot_hidden;
-        self.provenance = Default::default();
+        *self.provenance = Default::default();
         self.provenance.key_exposure.taproot_hidden = taproot_hidden;
         let diag = std::mem::take(&mut self.reports.diag);
-        self.reports = Default::default();
+        *self.reports = Default::default();
         self.reports.diag = diag;
         self.reports.diag.act = Default::default();
         self.reports.diag.chg = Default::default();
         self.reports.diag.popup = None;
         // Replay consent and its passphrase belong to the book they were given for.
         self.reports.diag.replay = Default::default();
-        let a = std::mem::take(&mut self.assistant);
+        let a = std::mem::take(&mut *self.assistant);
         self.assistant.selection = a.selection;
         self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
@@ -1468,7 +1474,7 @@ impl App {
             std::mem::take(&mut self.settings.fx),
             std::mem::take(&mut self.settings.open),
         );
-        self.settings = Default::default();
+        *self.settings = Default::default();
         self.settings.prefs = prefs;
         self.settings.fx = fx;
         self.settings.open = open;
@@ -2085,6 +2091,19 @@ mod delivery_model;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Rune's window launch holds several by-value copies of `App` in single stack frames (about
+    /// eight on macOS arm64 release builds). At 128 KB that took more than Windows' 1 MB main-thread
+    /// stack and crashed the app before its first frame (#1009). A screen whose state grows past a
+    /// few KB goes behind a `Box` in `App`, as the largest ones already do.
+    #[test]
+    fn app_stays_small() {
+        let size = std::mem::size_of::<App>();
+        assert!(
+            size <= 32 * 1024,
+            "App is {size} bytes; box the largest screen states (see the note above `settings`)"
+        );
+    }
 
     #[test]
     fn refresh_events_follow_parse_daemon_freshness_event() {

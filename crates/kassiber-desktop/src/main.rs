@@ -141,6 +141,9 @@ const MONO: &str = "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospa
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     i18n::set_lang(app.prefs.lang);
     let tk = app.tk();
+    // Windows: Rune draws the caption buttons over the title bar's right end. Their symbols follow
+    // the app's theme, not the system's light or dark setting.
+    cx.caption_color(tk.sidebar_fg);
     if crash::current().is_none()
         && let Some(el) = crash::guard("view", app.route.path(), || view_app(app, cx))
     {
