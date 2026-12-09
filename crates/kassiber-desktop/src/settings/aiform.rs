@@ -447,6 +447,18 @@ fn fill_from(f: &mut AiForm, p: &Value) {
     f.initial = Some(p.clone());
 }
 
+/// The preset a saved provider row stands for: same address and kind (Maple and llama.cpp share
+/// `127.0.0.1:8080`, one off-device, one local), or, for a preset whose rules hold at any
+/// address (Maple on another port), its own name and kind.
+fn saved_preset(row: &Value, url: &str, kind: &str) -> Option<&'static str> {
+    let name = row["name"].as_str().unwrap_or("");
+    PRESETS
+        .iter()
+        .filter(|pr| !pr.custom && !pr.base_url.is_empty() && pr.kind == kind)
+        .find(|pr| pr.base_url == url || (pr.key_at_any_address && pr.id == name))
+        .map(|pr| pr.id)
+}
+
 pub fn open_edit(app: &mut App, name: &str) {
     let Some(p) = super::ai::providers(app)
         .into_iter()
@@ -459,10 +471,7 @@ pub fn open_edit(app: &mut App, name: &str) {
     f.model = te(p["default_model"].as_str().unwrap_or(""));
     f.edit = true;
     let url = f.base_url.text.trim().to_owned();
-    f.preset = PRESETS
-        .iter()
-        .find(|pr| !pr.custom && !pr.base_url.is_empty() && pr.base_url == url)
-        .map(|pr| pr.id);
+    f.preset = saved_preset(&p, &url, &f.kind);
     f.route = Some(match f.kind.as_str() {
         "local" => "local",
         "cli_proxy" => "app",
@@ -1235,6 +1244,49 @@ mod test_reply_tests {
 #[cfg(test)]
 mod save_run_tests {
     use super::*;
+
+    /// Edit finds a saved row's preset by address and kind, not address alone: Maple and
+    /// llama.cpp share 127.0.0.1:8080, and a Maple row on another port is still Maple, so its
+    /// format survives Edit → change port → Save.
+    #[test]
+    fn edit_tells_maple_from_llama_cpp() {
+        let row = |name: &str, url: &str, kind: &str| {
+            json!({"name": name, "display_name": name, "base_url": url, "kind": kind,
+                "enabled": true, "api_format": if kind == "tee" { "chat_completions" } else { "auto" }})
+        };
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ai.providers.list".into(),
+            Reply {
+                kind: "ai.providers.list".into(),
+                data: json!({"providers": [
+                    row("llama", "http://127.0.0.1:8080/v1", "local"),
+                    row("maple", "http://127.0.0.1:8081/v1", "tee"),
+                ]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        open_edit(&mut app, "llama");
+        assert_eq!(form(&app, Slot::Settings).preset, Some("llamacpp"));
+        open_edit(&mut app, "maple");
+        assert_eq!(form(&app, Slot::Settings).preset, Some("maple"));
+        let f = form_mut(&mut app, Slot::Settings);
+        f.base_url = te("http://127.0.0.1:8082/v1");
+        assert!(!sync_endpoint(f), "nothing chosen was lost");
+        assert_eq!(f.api_format, "chat_completions");
+        assert!(key_required(f));
+        // The default address with the TEE kind is Maple, not llama.cpp.
+        assert_eq!(
+            saved_preset(
+                &row("mine", "http://127.0.0.1:8080/v1", "tee"),
+                "http://127.0.0.1:8080/v1",
+                "tee"
+            ),
+            Some("maple")
+        );
+    }
 
     /// Maple chosen under "Through your subscription" is the same preset: Settings' footer
     /// saves it as it would under "With an API key".
