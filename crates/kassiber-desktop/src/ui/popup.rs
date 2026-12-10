@@ -83,7 +83,7 @@ fn opened_by_keys() -> bool {
 pub fn trigger(el: El, kind: Kind, open: bool, toggle: impl Fn(&mut App) + Clone + 'static) -> El {
     let t = toggle.clone();
     el.expanded(open)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             note_open(tx.by_keys());
             t(a);
         })
@@ -130,7 +130,7 @@ pub fn trigger_nonmodal(
     let (list, first) = (list_key.into(), first_key.into());
     let (f2, t2) = (first.clone(), toggle.clone());
     el.expanded(open)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             let keys = tx.by_keys();
             note_open(keys);
             t2(a);

@@ -55,7 +55,7 @@ fn can_go(app: &App, dir: Dir) -> bool {
 pub fn history_buttons(root: El, close_popover: bool) -> El {
     root.pointer_buttons([PointerButton::Back, PointerButton::Forward])
         .press_focuses_below()
-        .on_background_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_background_press(move |s: &mut App, tx: &mut Tx| {
             // Locked, the page behind the lock screen stays put (as ⌥← does).
             if s.locked {
                 return;

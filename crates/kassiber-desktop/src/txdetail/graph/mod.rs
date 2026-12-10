@@ -963,7 +963,7 @@ pub fn focus_view(
         true,
     )
     .help(format!("{restore} (Esc)"))
-    .on_press_tx(|a: &mut App, tx: &mut Tx| collapse(a, tx, false));
+    .on_press(|a: &mut App, tx: &mut Tx| collapse(a, tx, false));
     let mut title_line = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
         text(t("transactions:graph.title"))
             .font(tk.tsm(600.0))

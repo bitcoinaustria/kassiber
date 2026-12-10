@@ -222,7 +222,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     )
     .help(t("onboarding:start.openExisting.tooltipAvailable"));
     if !ui.importing {
-        open = open.on_press_tx(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
+        open = open.on_press(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
     }
     // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
     // setting up books of their own (the lock screen offers it too).

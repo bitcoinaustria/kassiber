@@ -671,8 +671,11 @@ fn placement_split(p: Placement) -> (rune::Side, rune::Align) {
         Placement::BottomStart => (Side::Bottom, Align::Start),
         Placement::BottomEnd => (Side::Bottom, Align::End),
         Placement::Left => (Side::Left, Align::Center),
+        Placement::LeftStart => (Side::Left, Align::Start),
+        Placement::LeftEnd => (Side::Left, Align::End),
         Placement::Right => (Side::Right, Align::Center),
         Placement::RightStart => (Side::Right, Align::Start),
+        Placement::RightEnd => (Side::Right, Align::End),
     }
 }
 
@@ -1247,7 +1250,7 @@ fn skip_link(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .label(label)
         .focusable(!app.locked)
         .no_focus_ring()
-        .on_press_tx(|_: &mut App, tx: &mut rune::Tx| tx.focus("app-main", true))
+        .on_press(|_: &mut App, tx: &mut rune::Tx| tx.focus("app-main", true))
 }
 
 /// Every frame: whether the skip link has focus (Rune reports focus to handlers and polls).

@@ -285,7 +285,7 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
                 true,
             )
             .role("link")
-            .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
+            .on_press(move |_a: &mut App, tx: &mut Tx| {
                 let _ = tx.open_url(href);
             }),
         );

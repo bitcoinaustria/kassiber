@@ -317,7 +317,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                 ok,
             );
             let go = if ok {
-                go.on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                go.on_press(move |a: &mut App, tx: &mut Tx| {
                     if mode == "export" {
                         export(a, tx)
                     } else {

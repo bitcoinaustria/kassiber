@@ -2282,7 +2282,7 @@ fn channel_sheet(app: &App, tk: &Tk, ch: &Channel, total_cap: f64, layer: &mut V
                     .label(t("connections:node.channelDetail.openFundingTx"))
                     .help(t("connections:node.channelDetail.openFundingTx"))
                     .focusable(true)
-                    .on_press_tx(move |_: &mut App, tx: &mut Tx| {
+                    .on_press(move |_: &mut App, tx: &mut Tx| {
                         let _ = tx.open_url(&href);
                     })
                     .child(ic(&I::EXTERNAL_LINK, tk.r(0.75), tk.muted_fg)),

@@ -244,7 +244,7 @@ pub fn flat_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
                 s.graph.active = None;
             }
         })
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             if let Some(part) = s.graph.view(v).hover.clone() {
                 copy(s, &part, tx);
             }
@@ -457,5 +457,5 @@ pub fn expand_button(tk: &Tk) -> El {
         tk.r(1.0),
         t("transactions:graph.expand"),
     )
-    .on_press_tx(super::expand)
+    .on_press(super::expand)
 }

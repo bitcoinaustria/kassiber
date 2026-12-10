@@ -289,7 +289,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         !picking,
     );
     if !picking {
-        attach = attach.on_press_tx(super::actions::attach_file);
+        attach = attach.on_press(super::actions::attach_file);
     }
     let links = super::widgets::button(
         tk,

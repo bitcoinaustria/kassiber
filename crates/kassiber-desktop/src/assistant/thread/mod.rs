@@ -326,7 +326,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
             .label(label.clone())
             .help(label)
             .focusable(true)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.assistant.thread.far[idx] = false;
                 s.assistant.thread.free[idx] = false;
                 tx.scroll_to_bottom(key);
