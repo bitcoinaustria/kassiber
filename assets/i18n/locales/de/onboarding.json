@@ -271,7 +271,8 @@
       "encrypted": "Verschlüsselt",
       "plaintext": "Unverschlüsselt",
       "aiLater": "Später",
-      "keptBackends": "Server dieses Ordners"
+      "keptBackends": "Server dieses Ordners",
+      "keptAssistant": "AI dieses Ordners"
     }
   },
   "steps": {
@@ -391,7 +392,8 @@
       "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "offlineNote": "Im Offline-Modus ist AI deaktiviert."
+    "offlineNote": "Im Offline-Modus ist AI deaktiviert.",
+    "existingFolder": "Dieser Datenordner enthält bereits Bücher. Seine AI-Provider und der Standard bleiben, wie sie sind; ändern kannst du sie in den Einstellungen."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -502,7 +504,8 @@
       "valueDisabled": "Deaktiviert",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Erhält den Buchkontext, den du freigibst.",
-      "valueLater": "Später im Assistenten einrichten"
+      "valueLater": "Später im Assistenten einrichten",
+      "valueKept": "AI-Provider dieses Ordners, unverändert"
     },
     "updates": {
       "valueEnabled": "GitHub-Prüfungen erlaubt",

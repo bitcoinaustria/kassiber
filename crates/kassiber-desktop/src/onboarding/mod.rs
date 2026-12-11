@@ -110,6 +110,9 @@ struct Finished {
     encrypted: bool,
     /// The books set and book `ui.onboarding.complete` created, as it named them.
     created: Option<(String, String)>,
+    /// The tax country and currency `ui.onboarding.complete` was sent with: a retry after a
+    /// later failure records these, not what the form says by then.
+    sent: Option<(String, String)>,
 }
 
 /// The passphrase Setup saves for Touch ID, taken when `ui.secrets.init` is sent.
@@ -595,11 +598,20 @@ fn finish(app: &mut App) -> Result<(), String> {
             return Err(t("settings:privacy.updatesSaveFailedBody"));
         }
     }
-    // The books exist already (a later step failed): continue with the assistant.
+    // The books exist already (a later step failed): continue with the assistant, after
+    // unlocking the folder again if it locked meanwhile.
     if let Some(mut done) = app.onboarding.created.take() {
         done.ai_mode = ai_mode;
+        let locked = app.onboarding.form.folder == Folder::Locked;
+        if locked {
+            done.stage = Finish::Unlock;
+        }
         app.onboarding.finishing = Some(done);
-        after_complete(app);
+        if locked {
+            send_folder_unlock(app);
+        } else {
+            after_complete(app);
+        }
         return Ok(());
     }
     app.onboarding.finishing = Some(Finished {
@@ -611,6 +623,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         touch_id: None,
         encrypted: false,
         created: None,
+        sent: None,
     });
     if app.onboarding.form.folder == Folder::Unknown {
         // Setup's own read failed or has not answered: the folder decides what happens next.
@@ -647,10 +660,7 @@ fn store_books(app: &mut App) {
     fin.touch_id = touch_id;
     if folder == Folder::Locked {
         fin.stage = Finish::Unlock;
-        let args =
-            json!({"auth_response": {"passphrase_secret": app.onboarding.form.passphrase.text}});
-        app.onboarding.folder_request =
-            Some(app.send_ticket("daemon.unlock", args, TAG_FOLDER_UNLOCK));
+        send_folder_unlock(app);
     } else if init {
         fin.stage = Finish::Secrets;
         let f = &app.onboarding.form;
@@ -659,6 +669,11 @@ fn store_books(app: &mut App) {
     } else {
         send_complete(app);
     }
+}
+
+fn send_folder_unlock(app: &mut App) {
+    let args = json!({"auth_response": {"passphrase_secret": app.onboarding.form.passphrase.text}});
+    app.onboarding.folder_request = Some(app.send_ticket("daemon.unlock", args, TAG_FOLDER_UNLOCK));
 }
 
 /// After `ui.onboarding.complete`: the assistant's provider, or the app.
@@ -685,10 +700,9 @@ fn send_complete(app: &mut App) {
         return;
     };
     fin.stage = Finish::Complete;
-    let args = app
-        .onboarding
-        .form
-        .complete_args(fin.mode, fin.days, &fin.gains.clone());
+    let form = &app.onboarding.form;
+    fin.sent = Some((form.tax_country.clone(), form.fiat.clone()));
+    let args = form.complete_args(fin.mode, fin.days, &fin.gains.clone());
     app.send("ui.onboarding.complete", args, TAG_COMPLETE);
 }
 
@@ -762,14 +776,18 @@ fn finish_done(app: &mut App) {
             model::or(f.profile.trim(), "Private").to_owned(),
         )
     });
+    let (tax_country, fiat) = fin
+        .sent
+        .clone()
+        .unwrap_or_else(|| (f.tax_country.clone(), f.fiat.clone()));
     let identity = Identity {
         name: name.clone(),
         workspace,
-        country: model::iso(&f.tax_country).unwrap_or("Generic").to_owned(),
+        country: model::iso(&tax_country).unwrap_or("Generic").to_owned(),
         encrypted: fin.encrypted,
         profile: name,
-        tax_country: Some(f.tax_country.clone()),
-        fiat_currency: Some(f.fiat.clone()),
+        tax_country: Some(tax_country),
+        fiat_currency: Some(fiat),
         tax_long_term_days: Some(fin.days),
         gains_algorithm: Some(fin.gains.clone()),
         database_mode: Some(
@@ -1237,7 +1255,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !claimed(app, &app.onboarding.folder_request) => {}
         TAG_NAMES => {
             app.onboarding.folder_request = None;
-            if r.error.is_none() {
+            // Once Setup created its books, their own name is not a conflict.
+            if r.error.is_none() && app.onboarding.created.is_none() {
                 app.onboarding.form.taken = r.data["workspaces"]
                     .as_array()
                     .into_iter()
@@ -1269,6 +1288,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         },
         TAG_FOLDER_UNLOCK => match &r.error {
             Some(_) => finish_failed(app, crate::app::unlock_failure(r)),
+            None if app
+                .onboarding
+                .finishing
+                .as_ref()
+                .is_some_and(|f| f.created.is_some()) =>
+            {
+                // The books exist: only the assistant's steps are left.
+                app.onboarding.folder_request = None;
+                app.onboarding.form.folder = folder_from_status(&r.data["status"]);
+                app.onboarding.form.passphrase = TextEdit::new("");
+                after_complete(app);
+            }
             None => after_unlock(app, r, AfterNames::Complete),
         },
         TAG_AI => {
@@ -1473,8 +1504,24 @@ pub fn poll(app: &mut App) -> bool {
             app.onboarding.form.folder = Folder::Locked;
             app.onboarding.form.ask_for_name();
         }
+        // An encrypted folder Setup opened locked again (the daemon restarted): Finish has to
+        // unlock it once more, with the passphrase asked for on the security step.
+        let relocked = app.onboarding.flow == Flow::Setup
+            && matches!(
+                app.onboarding.form.folder,
+                Folder::Known {
+                    encrypted: true,
+                    ..
+                }
+            );
+        if relocked {
+            app.onboarding.form.folder = Folder::Locked;
+        }
         if app.onboarding.submitting {
             finish_failed(app, msg);
+            if app.onboarding.form.folder == Folder::Locked {
+                app.onboarding.step = SECURITY_STEP;
+            }
         } else if app.onboarding.loading_profiles {
             app.onboarding.loading_profiles = false;
             app.onboarding.import_error = Some(msg);
@@ -1696,6 +1743,8 @@ mod folder_tests {
         f.plaintext_ack = true;
         f.folder = folder;
         app.onboarding.step = STEPS.len() - 1;
+        // The folder's read answered.
+        app.onboarding.folder_read = None;
         app
     }
 
@@ -1883,14 +1932,107 @@ mod folder_tests {
         on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
         assert!(app.onboarding.identity.is_none());
         assert!(app.onboarding.created.is_some());
-        // Renaming the books after the failure does not rename what was created.
+        // Renaming the books after the failure does not rename what was created, and a
+        // country or currency changed then is not what the books were created with.
+        let committed = app.onboarding.form.tax_country.clone();
         app.onboarding.form.workspace = rune::TextEdit::new("Renamed");
+        app.onboarding.form.tax_country = "DE".into();
+        app.onboarding.form.fiat = "USD".into();
         app.pending.clear();
         submit(&mut app);
         assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
         let identity = app.onboarding.identity.clone().expect("in the app");
         assert_eq!(identity.workspace, "Second");
+        assert_eq!(identity.tax_country, Some(committed));
+        assert_eq!(identity.fiat_currency.as_deref(), Some("EUR"));
         assert!(app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn a_folder_with_books_keeps_its_assistant() {
+        let mut app = at_review(
+            Folder::Known {
+                books: true,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        app.onboarding.form.backend_mode = Some(BackendMode::Default);
+        // A test run saves no update consent.
+        app.onboarding.form.update_checks = false;
+        app.onboarding.form.ai.route = Some("app");
+        app.onboarding.form.ai.agent = Some("claude");
+        let f = &app.onboarding.form;
+        assert!(f.ai_choice().is_none() && f.ai_complete());
+        assert_eq!(
+            model::step_summary(2, f),
+            Some(t("onboarding:stepper.summary.keptAssistant"))
+        );
+        submit(&mut app);
+        created(&mut app);
+        // No provider is created, updated or made the folder's default.
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        assert_eq!(sent(&app, "ai.providers.set_default"), 0);
+        assert!(app.onboarding.identity.is_some());
+    }
+
+    #[test]
+    fn a_folder_that_locks_again_is_unlocked_again() {
+        let mut app = at_review(
+            Folder::Known {
+                books: true,
+                encrypted: true,
+            },
+            DbMode::Plaintext,
+        );
+        // An open, encrypted folder's Setup asks for no passphrase.
+        app.onboarding.form.passphrase = rune::TextEdit::new("");
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        // The daemon restarted and challenges for the passphrase.
+        app.locked = true;
+        poll(&mut app);
+        assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        assert!(!app.onboarding.submitting && app.onboarding.finish_error.is_some());
+        assert!(!app.onboarding.form.security_complete(), "asks again");
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+    }
+
+    #[test]
+    fn a_folder_that_locks_after_its_books_exist_is_unlocked_before_the_assistant() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: true,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.created = Some(("Second".into(), "Private".into()));
+            f.stage = Finish::AiCreate(json!({"name": "local"}));
+        }
+        app.locked = true;
+        poll(&mut app);
+        assert!(app.onboarding.created.is_some());
+        assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        app.onboarding.step = STEPS.len() - 1;
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        drop_answers(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_FOLDER_UNLOCK, status, None);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        let identity = app.onboarding.identity.clone().expect("in the app");
+        assert_eq!(identity.workspace, "Second");
+        assert!(identity.encrypted);
     }
 
     #[test]

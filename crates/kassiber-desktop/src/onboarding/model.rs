@@ -815,7 +815,7 @@ impl Form {
     }
 
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.folder.has_books() {
             return true;
         }
         let f = &self.ai;
@@ -846,8 +846,10 @@ impl Form {
     }
 
     /// The provider the assistant step will save when setup finishes, if one was chosen.
+    /// None on a folder that already holds books: its AI providers and default are the
+    /// folder's, kept as they are.
     pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.folder.has_books() {
             return None;
         }
         let f = &self.ai;
@@ -1022,6 +1024,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
+        2 if f.folder.has_books() => Some(t("onboarding:stepper.summary.keptAssistant")),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {

@@ -271,7 +271,8 @@
       "encrypted": "Encrypted",
       "plaintext": "Not encrypted",
       "aiLater": "Later",
-      "keptBackends": "This folder's servers"
+      "keptBackends": "This folder's servers",
+      "keptAssistant": "This folder's assistant"
     }
   },
   "steps": {
@@ -391,7 +392,8 @@
       "title": "No AI",
       "description": "Hides the Assistant and chat."
     },
-    "offlineNote": "AI is off while offline."
+    "offlineNote": "AI is off while offline.",
+    "existingFolder": "This data folder already holds books. Its AI providers and default stay as they are; change them in Settings."
   },
   "essentials": {
     "title": "Set up your books",
@@ -502,7 +504,8 @@
       "valueDisabled": "Disabled",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Receives the book context you approve.",
-      "valueLater": "Set up later in the assistant"
+      "valueLater": "Set up later in the assistant",
+      "valueKept": "This folder's AI providers, unchanged"
     },
     "updates": {
       "valueEnabled": "GitHub checks allowed",

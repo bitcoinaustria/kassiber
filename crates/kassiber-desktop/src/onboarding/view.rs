@@ -1292,7 +1292,9 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// contacts nothing; the choice is saved when setup finishes.
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
-    let content = if form.backend_mode == Some(BackendMode::Skip) {
+    let content = if form.folder.has_books() {
+        f::note(tk, &I::FOLDER_OPEN, &t("onboarding:ai.existingFolder"))
+    } else if form.backend_mode == Some(BackendMode::Skip) {
         let i = ink(tk);
         row()
             .w_full()
@@ -1649,6 +1651,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "sync",
         )
     };
+    let kept_ai = form.folder.has_books();
     let ai_off = offline || form.ai_off;
     let choice = if ai_off { None } else { form.ai_choice() };
     let ai_url = choice
@@ -1657,6 +1660,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         .map(|c| c.base_url.clone())
         .unwrap_or_default();
     let ai_value = match &choice {
+        _ if kept_ai => t("onboarding:review.ai.valueKept"),
         _ if ai_off => t("onboarding:review.ai.valueDisabled"),
         None => t("onboarding:review.ai.valueLater"),
         Some(c) => tr(
@@ -1765,7 +1769,8 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             } else {
                 vec![(t("settings:aiProvider.urlLabel"), ai_url.clone())]
             },
-            network: Some(ai_network),
+            // The folder's own providers reach what they reach; setup claims nothing for them.
+            network: (!kept_ai).then_some(ai_network),
         },
         ReviewRow {
             area: "updates",
