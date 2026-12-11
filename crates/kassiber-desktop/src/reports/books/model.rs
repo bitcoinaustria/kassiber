@@ -438,6 +438,20 @@ pub const COUNTRIES: &[Country] = &[
         LongTerm::Never,
         ("Africa/Johannesburg", "03-01", false),
     ),
+    c(
+        "none",
+        None,
+        ("None (no tax residence)", "Keine (kein Steuerwohnsitz)"),
+        false,
+        &["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"],
+        "FIFO",
+        &["global", "wallet"],
+        "global",
+        &[],
+        None,
+        LongTerm::Never,
+        ("UTC", "01-01", false),
+    ),
 ];
 
 pub fn country(code: &str) -> Option<&'static Country> {

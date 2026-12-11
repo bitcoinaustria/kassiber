@@ -729,6 +729,7 @@ pub static EN: &[(&str, &str)] = &[
     // Ireland and United Kingdom layers
     ("method.UK_SHARE_MATCHING", "UK share matching (same day, 30 days, section 104)"),
     ("method.no_holding_period", "None: every gain is taxed alike, however long the asset was held"),
+    ("method.no_tax", "None: no capital gains tax applies; gains are shown for information only"),
     ("ie.cg1.title", "Ireland: CGT computation (Form CG1)"),
     ("ie.cg1.lead", "Per calendar year (Europe/Dublin) the Capital Gains Tax lines of Form CG1 (the same panel as Form 11). Losses of the year come off the gains first, then losses brought forward, then the €1,270 personal exemption; a net loss carries forward. Lines show whole euros, the cents dropped; the tax and payment figures are to the cent."),
     ("ie.cg1.table", "Form CG1 lines"),
@@ -1711,6 +1712,7 @@ pub static DE: &[(&str, &str)] = &[
     // Irland und Vereinigtes Königreich
     ("method.UK_SHARE_MATCHING", "UK-Share-Matching (gleicher Tag, 30 Tage, Section 104)"),
     ("method.no_holding_period", "Keine: Jeder Gewinn wird gleich besteuert, unabhängig von der Behaltedauer"),
+    ("method.no_tax", "Keine: Es fällt keine Steuer auf Kursgewinne an; Gewinne dienen nur zur Information"),
     ("ie.cg1.title", "Irland: CGT-Berechnung (Form CG1)"),
     ("ie.cg1.lead", "Je Kalenderjahr (Europe/Dublin) die Capital-Gains-Tax-Zeilen der Form CG1 (dieselben wie in Form 11). Verluste des Jahres werden zuerst von den Gewinnen abgezogen, dann vorgetragene Verluste, dann der Freibetrag von 1.270 €; ein Nettoverlust wird vorgetragen. Zeilen in ganzen Euro ohne Cent; Steuer und Zahlungen auf den Cent."),
     ("ie.cg1.table", "Zeilen der Form CG1"),

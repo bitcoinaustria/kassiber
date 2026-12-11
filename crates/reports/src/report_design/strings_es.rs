@@ -617,6 +617,7 @@ pub static ES: &[(&str, &str)] = &[
     ("method.pool_scope", "Agrupación del valor de adquisición"),
     ("method.UK_SHARE_MATCHING", "Identificación de participaciones del Reino Unido (mismo día, 30 días, sección 104)"),
     ("method.no_holding_period", "Ninguno: toda ganancia tributa igual, sea cual sea el tiempo de tenencia"),
+    ("method.no_tax", "Ninguno: no se aplica impuesto sobre las ganancias patrimoniales; las ganancias se muestran solo a título informativo"),
     // Spain's layer (docs/reference/tax-country-es.md)
     ("es.1804.title", "España: ganancias y pérdidas patrimoniales, monedas virtuales (casilla 1804)"),
     ("es.1804.lead", "Cada transmisión de monedas virtuales en el ejercicio (calendario Europe/Madrid): venta, permuta por otra moneda virtual, pago de bienes o servicios, donación y comisiones de red pagadas en la propia moneda. Las unidades salen por FIFO de un único conjunto por moneda en todos los monederos y exchanges (art. 37.2 LIRPF por analogía; DGT V1149-18). El valor de transmisión es el precio menos los gastos del transmitente (art. 35.2), o el valor de mercado si es mayor; en una permuta, el mayor de los dos valores (art. 37.1.h). Cada valor se redondea al céntimo (mitad hacia arriba) y la ganancia es la diferencia de los valores redondeados."),
