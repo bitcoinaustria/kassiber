@@ -778,13 +778,15 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     k.c.bg_base = Color::TRANSPARENT;
     k.c.hover = Color::TRANSPARENT;
     k.ty.ui = tk.txs(400.0).mono();
-    let area = TextArea::new(&rc.input)
+    let area = TextArea::new(&crate::ui::editor_view(&rc.input, hidden))
         .label(title.clone())
         .placeholder(t("review:reconcile.placeholder"))
         .rows(if side_by_side { 16 } else { 8 })
         .width(None)
         .spellcheck(false)
-        .on_edit(|a: &mut App| &mut a.review.rc.input)
+        .on_edit(crate::ui::editor_lens(hidden, |a: &mut App| {
+            &mut a.review.rc.input
+        }))
         .on_key(|a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
             if ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) {
                 on_check(a);
@@ -795,7 +797,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .build(&k)
         .key("rc-input")
         .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }));
-    let area = crate::ui::private_editor(tk, area, &rc.input, hidden, &title);
+    let area = crate::ui::private_editor(tk, area, &rc.input, hidden);
     let mut sec = surface(tk)
         .key("rc-input-section")
         .role("region")

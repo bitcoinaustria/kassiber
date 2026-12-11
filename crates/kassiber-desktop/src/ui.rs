@@ -76,12 +76,38 @@ pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: b
     }
 }
 
-/// Keep the same editor mounted across privacy changes. Rune's normal opacity at zero
-/// disables pointer input. Layer opacity hides only the paint, including the caret.
-pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool, label: &str) -> El {
+/// Use Rune's password semantics for AccessKit (editable, no value or text runs).
+/// Keep ordinary caret positions under the opaque mask: a concealed multiline password
+/// would replace a pre-existing note on the first keystroke. Rune propagates secure mode
+/// into the model but never clears it, so sync both the view and the mutable edit lens.
+fn editor_mode(edit: &mut rune::TextEdit, hidden: bool) -> &mut rune::TextEdit {
+    if edit.is_secure() != hidden {
+        edit.set_secure(hidden);
+    }
+    edit.set_revealed(hidden);
+    edit
+}
+
+pub fn editor_view(edit: &rune::TextEdit, hidden: bool) -> std::borrow::Cow<'_, rune::TextEdit> {
+    let mut view = std::borrow::Cow::Borrowed(edit);
+    if edit.is_secure() != hidden || edit.is_revealed() != hidden {
+        editor_mode(view.to_mut(), hidden);
+    }
+    view
+}
+
+pub fn editor_lens<S>(
+    hidden: bool,
+    access: impl Fn(&mut S) -> &mut rune::TextEdit,
+) -> impl Fn(&mut S) -> &mut rune::TextEdit {
+    move |state| editor_mode(access(state), hidden)
+}
+
+/// Layer opacity hides only the paint, including the caret. Normal opacity at zero
+/// disables pointer input. The field itself stays accessible through its secure view.
+pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool) -> El {
     let inner = if hidden {
-        // Paint opacity alone leaves the original text in the accessibility tree.
-        editor.layer_opacity(0.0).a11y_hidden()
+        editor.layer_opacity(0.0)
     } else {
         editor
     };
@@ -97,12 +123,6 @@ pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool, 
             },
         )
         .child(inner);
-    if hidden {
-        frame = frame.role("group").label(format!(
-            "{label} · {}",
-            crate::i18n::t("common:state.hidden")
-        ));
-    }
     if hidden && !edit.text.is_empty() {
         frame = frame.child(
             text("••••••")
@@ -118,29 +138,38 @@ pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool, 
 
 #[test]
 fn private_editor_accepts_input_behind_a_visible_frame() {
-    use rune::{AppSpec, Cx, Env, TextEdit};
+    use rune::{
+        AppSpec, Cx, Env, TextEdit,
+        accesskit::{Action, ActionData},
+    };
     use rune_kit::TextArea;
 
-    fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
+    type State = (TextEdit, bool);
+    fn view((edit, hidden): &State, _: &mut Cx<State>) -> El {
         let tk = Tk::new(true, 1.0);
-        let area = TextArea::new(edit)
+        let area = TextArea::new(&editor_view(edit, *hidden))
             .width(None)
             .label("Note")
-            .on_edit(|edit: &mut TextEdit| edit)
+            .on_edit(editor_lens(*hidden, |s: &mut State| &mut s.0))
             .build(&tk.kit())
             .key("editor");
-        private_editor(&tk, area, edit, true, "Note").key("frame")
+        private_editor(&tk, area, edit, *hidden).key("frame")
     }
 
     let size = (300.0, 120.0);
-    let mut rt = rune::App::new(AppSpec::new("editor", size, TextEdit::default, view))
-        .headless_runtime(size, Env::new(true, 1.0));
+    let mut rt = rune::App::new(AppSpec::new(
+        "editor",
+        size,
+        || (TextEdit::default(), true),
+        view,
+    ))
+    .headless_runtime(size, Env::new(true, 1.0));
     rt.frame(1.0 / 60.0);
     rt.pointer_down(24.0, 18.0);
     rt.pointer_up(24.0, 18.0);
     rt.paste("private");
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.text, "private");
+    assert_eq!(rt.state.0.text, "private");
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Note"));
     assert!(!tree.contains("private"));
@@ -150,6 +179,38 @@ fn private_editor_accepts_input_behind_a_visible_frame() {
     assert_eq!(by_key("frame").layer_opacity, 1.0);
     assert_eq!(by_key("frame").border_color, Some(Tk::new(true, 1.0).ring));
     assert!(els.iter().any(|e| e.text.as_deref() == Some("••••••")));
+    let tree = rt.accessibility_tree();
+    let (_, field) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Note") && n.supports_action(Action::SetValue))
+        .unwrap();
+    assert!(field.supports_action(Action::Focus));
+    assert!(field.supports_action(Action::ReplaceSelectedText));
+    assert!(field.value().is_none());
+    assert!(rt.accessibility_action(
+        "input",
+        Action::SetValue,
+        Some(ActionData::Value("replacement\ntext".into()))
+    ));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.0.text, "replacement\ntext");
+    assert!(!rt.accessibility_json().to_string().contains("replacement"));
+    rt.state.1 = false;
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.accessibility_json().to_string().contains("replacement"));
+    rt.paste("!");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.0.text, "replacement\ntext!");
+    assert!(!rt.state.0.is_secure());
+    rt.state.1 = true;
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.accessibility_json().to_string().contains("replacement"));
+    rt.paste("?");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.0.text, "replacement\ntext!?");
 }
 
 /// The accessible name of a masked value (Sensitive.tsx): "Hidden share" for a percentage,
