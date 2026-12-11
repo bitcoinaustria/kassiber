@@ -16,6 +16,7 @@
 //! the form's [`Candidate`] (kind, URL, proxy) instead of a saved backend, and a confirmed trust
 //! hands the pin's path back to the form instead of changing a saved row.
 
+use crate::gpu::Frost;
 use rune::{Color, El, Shadow, col, row, text};
 use serde_json::{Value, json};
 
@@ -933,8 +934,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, host: &'static Host) {
         ))
         .w(width)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()

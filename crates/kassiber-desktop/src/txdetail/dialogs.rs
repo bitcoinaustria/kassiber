@@ -2,6 +2,7 @@
 //! (AttachLinksDialog), Reuse evidence (TransactionEvidenceReuseDialog.tsx), the revert
 //! confirmation, and the split payout card (TransactionSplitPayoutCard.tsx).
 
+use crate::gpu::Frost;
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
@@ -123,8 +124,7 @@ fn dialog_capped(
         .role("dialog")
         .w(w)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .clip_rounded(tk.r(1.0))

@@ -36,9 +36,12 @@ pub const MARK_BASE: u32 = 0x4b47_0000;
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the GPU view draws (a compositor is installed and its pipelines built).
+/// Whether the GPU view draws (a compositor is installed, its pipelines built, and the window
+/// isn't on reduced effects: a software adapter, `crate::gpu`).
 pub fn available() -> bool {
-    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed)
+    INSTALLED.load(Ordering::Relaxed)
+        && !FAILED.load(Ordering::Relaxed)
+        && !crate::gpu::reduced_effects()
 }
 
 /// What one view asks the compositor to draw.
@@ -982,11 +985,28 @@ pub struct GlassCompositor {
     /// A job's rendered size lagged its slot this frame: draw another.
     pending: bool,
     drew: bool,
+    /// The device whose adapter `crate::gpu` last saw.
+    observed: Option<DeviceKey>,
 }
 
 impl Compositor<App> for GlassCompositor {
     fn render(&mut self, f: &mut Frame<'_, App>) {
         let key = f.device_key();
+        // The adapter decides reduced effects (`crate::gpu`): a change rebuilds the view under it.
+        if self.observed != Some(key) {
+            self.observed = Some(key);
+            if crate::gpu::observe(f.device) {
+                f.rt.invalidate();
+            }
+        }
+        // Under reduced effects the views draw the 2.5D fallback (`available`): no pipelines.
+        if crate::gpu::reduced_effects() {
+            self.pipes = None;
+            self.views.clear();
+            f.draw_ui();
+            self.drew = false;
+            return;
+        }
         if !FAILED.load(Ordering::Relaxed) && self.pipes.as_ref().is_none_or(|p| p.key != key) {
             self.views.clear();
             // A device that can't build the pipelines (validation, out of memory) turns the GPU

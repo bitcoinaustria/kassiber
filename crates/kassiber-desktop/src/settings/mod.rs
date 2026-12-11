@@ -726,7 +726,7 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         el().key("set-backdrop")
             .pin(Some(0.0), Some(inset), Some(0.0), Some(0.0))
             .fill(tk.background.alpha(if tk.dark { 0.64 } else { 0.6 }))
-            .backdrop_blur(4.0)
+            .backdrop_blur(crate::gpu::blur(4.0))
             .role("none")
             .on_press(close_fn),
     );

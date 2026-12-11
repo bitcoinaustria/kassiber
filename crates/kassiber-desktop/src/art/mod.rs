@@ -19,6 +19,7 @@
 
 pub mod field;
 
+use crate::gpu::Frost;
 use rune::{Color, El, Shadow, Tx, el};
 
 use crate::app::App;
@@ -318,8 +319,7 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Op
 pub fn glass(tk: &Tk, e: El, base: &str, tint: f32) -> El {
     let hex = |s: &str| rune::color::hex(s).expect("hex");
     if tk.dark {
-        e.fill(hex(base).alpha(tint))
-            .backdrop_blur(20.0)
+        e.frost(hex(base).alpha(tint), 20.0)
             .border(1.0, Color::WHITE.alpha(0.10))
             .border_layout()
             .box_shadow(Shadow {
@@ -335,8 +335,7 @@ pub fn glass(tk: &Tk, e: El, base: &str, tint: f32) -> El {
                 ..Shadow::default()
             })
     } else {
-        e.fill(Color::WHITE.alpha(tint.max(0.72)))
-            .backdrop_blur(20.0)
+        e.frost(Color::WHITE.alpha(tint.max(0.72)), 20.0)
             .border(1.0, Color::BLACK.alpha(0.08))
             .border_layout()
             .box_shadow(Shadow {

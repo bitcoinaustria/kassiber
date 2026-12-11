@@ -19,6 +19,7 @@ mod daemon;
 mod demo;
 mod fixtures;
 mod format;
+mod gpu;
 mod i18n;
 mod icons;
 mod kinds;
@@ -140,6 +141,10 @@ const MONO: &str = "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospa
 /// shell (or alone, when the shell is what fails) instead of ending the app.
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     i18n::set_lang(app.prefs.lang);
+    // A software GPU (or KASSIBER_REDUCED_EFFECTS=1) draws with reduced motion: fewer frames.
+    if gpu::reduced_effects() {
+        cx.reduced_motion(true);
+    }
     let tk = app.tk();
     if crash::current().is_none()
         && let Some(el) = crash::guard("view", app.route.path(), || view_app(app, cx))

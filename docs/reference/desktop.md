@@ -410,8 +410,9 @@ its row into view, unfolding its column if needed (the fee and a folded
 The glass view renders on the GPU through Rune's compositor
 (`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
-compositor is available. The header's amount and the listed legs and
-totals follow the app's bitcoin/fiat switch, and clicking an amount flips it;
+compositor is available or the window draws reduced effects (below). The
+header's amount and the listed legs and totals follow the app's bitcoin/fiat
+switch, and clicking an amount flips it;
 legs are priced at the transaction's own price and stay in bitcoin without one,
 when that price is not in euro, for hidden values, and on another swap leg's
 graph. A switchable amount keeps the amount as its accessible name, with the
@@ -1092,6 +1093,18 @@ only that user's PATH entry. Linux desktop and CLI-only Debian packages conflict
 and replace one another cleanly because both intentionally provide the
 `/usr/bin/kassiber` command; the desktop package depends on the display, input
 and Vulkan libraries the app draws with, while `kassiber-cli` does not.
+
+On Linux the app draws only through Vulkan; Rune has no OpenGL fallback there.
+A machine without a hardware Vulkan driver (a virtual machine, an older Intel
+or AMD GPU, nouveau without NVK) draws on Mesa's lavapipe, which runs on the CPU
+and redraws the whole window each frame. When the adapter is a CPU one the app
+draws reduced effects (`src/gpu.rs`): no backdrop blur, with glass surfaces
+nearly opaque instead, reduced motion, and the transaction graph's 2.5D drawing.
+`KASSIBER_REDUCED_EFFECTS=1` forces that on any GPU and `=0` turns it off. Log
+exports and support bundles name the adapter. To diagnose a slow window, start
+`RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it prints the chosen adapter and
+why Rune picked it. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the
+name>` or `WGPU_POWER_PREF=high` overrides the pick.
 
 Package managers can link the bundled launcher at
 `Kassiber.app/Contents/Resources/bin/kassiber` instead. The first target is a

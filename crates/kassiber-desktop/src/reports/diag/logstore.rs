@@ -540,6 +540,8 @@ pub fn filter(
 pub struct Header {
     pub app_version: String,
     pub os: String,
+    /// The adapter the window draws on (`crate::gpu::summary`).
+    pub gpu: String,
     pub generated_at: String,
     pub time_range: String,
     pub active_filter: String,
@@ -580,6 +582,7 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     }
     out.push(format!("- App version: {}", h.app_version));
     out.push(format!("- OS: {}", h.os));
+    out.push(format!("- GPU: {}", h.gpu));
     out.push(format!("- Generated: {}", h.generated_at));
     out.push(format!("- Time range: {}", h.time_range));
     out.push(format!(
@@ -675,6 +678,7 @@ pub fn support_bundle(records: &[&Record], issue: &str, mode: Mode, h: &Header) 
             ("generated_at", v(h.generated_at.clone())),
             ("app_version", v(h.app_version.clone())),
             ("os", v(h.os.clone())),
+            ("gpu", v(h.gpu.clone())),
             ("time_range", v(h.time_range.clone())),
             (
                 "active_filter",
@@ -888,6 +892,7 @@ mod tests {
         let h = Header {
             app_version: "v".into(),
             os: "macOS".into(),
+            gpu: "test adapter (Metal, IntegratedGpu)".into(),
             generated_at: "g".into(),
             time_range: "r".into(),
             active_filter: "level=all".into(),

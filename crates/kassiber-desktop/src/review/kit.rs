@@ -1,6 +1,7 @@
 //! Building blocks the Review and Reconcile screens share (buttons come from `crate::ui::button`):
 //! the `InfoNote` popover, a checkbox, dialogs and skeletons.
 
+use crate::gpu::Frost;
 use rune::{Color, El, Shadow, col, el, row, text};
 use rune_kit::Placement;
 
@@ -198,8 +199,7 @@ pub fn dialog(
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .modal(true, close)
