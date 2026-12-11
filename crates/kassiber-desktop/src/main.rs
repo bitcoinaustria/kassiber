@@ -146,6 +146,9 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         cx.reduced_motion(true);
     }
     let tk = app.tk();
+    // Windows: Rune draws the caption buttons over the title bar's right end. Their symbols follow
+    // the app's theme, not the system's light or dark setting.
+    cx.caption_color(tk.sidebar_fg);
     if crash::current().is_none()
         && let Some(el) = crash::guard("view", app.route.path(), || view_app(app, cx))
     {
@@ -360,6 +363,65 @@ fn keep_interaction_timing_off() {
     }
 }
 
+/// Rune's flags that start a headless or scripted run (the ones `rune::tooling::Args::headless`
+/// reads) and its development entry points (scenes, the playground, the inspect socket). Kept here
+/// because a build without Rune's tooling gets an empty `rune::tooling::flags()`;
+/// `agent_flags_are_runes` checks each name against Rune's own list in tooling builds.
+#[cfg_attr(any(feature = "tooling", debug_assertions), allow(dead_code))]
+const AGENT_FLAGS: &[&str] = &[
+    "--snap",
+    "--plan",
+    "--tree",
+    "--html",
+    "--script",
+    "--window-script",
+    "--trace",
+    "--frames",
+    "--duration",
+    "--out",
+    "--video",
+    "--strip",
+    "--list-scenes",
+    "--list-stories",
+    "--list-windows",
+    "--until-idle",
+    "--max-duration",
+    "--clip-out",
+    "--first-pixels",
+    "--desktop",
+    "--inspect-socket",
+    "--scene",
+    "--playground",
+];
+
+/// The first of `args` that names an [`AGENT_FLAGS`] entry, alone or as `--flag=value`.
+#[cfg_attr(any(feature = "tooling", debug_assertions), allow(dead_code))]
+fn agent_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<String> {
+    args.into_iter().find_map(|arg| {
+        let arg = arg.to_string_lossy();
+        let name = arg.split_once('=').map_or(&*arg, |(name, _)| name);
+        AGENT_FLAGS.contains(&name).then(|| name.to_owned())
+    })
+}
+
+/// A shipped build (release, no `tooling` feature) refuses Rune's agent flags with Rune's own
+/// answer and exits 1, before the instance claim, a window or the daemon, but after CLI
+/// forwarding: the installed app is also the `kassiber` CLI, whose own flags (`mcp serve
+/// --desktop`, ...) must reach it. Rune refused them itself, in `App::run`, until it stopped
+/// reading its flags in such builds (it now hands every argument to the app untouched), so without
+/// this a probe would start the real app, or hand its arguments to a running one. The packaging
+/// scripts check this answer (`packaging/*/build-*.sh`).
+#[cfg(not(any(feature = "tooling", debug_assertions)))]
+fn refuse_agent_tooling() {
+    if let Some(flag) = agent_flag(std::env::args_os().skip(1)) {
+        eprintln!(
+            "this build has no agent tooling (--snap, --tree, --script, --trace, --strip, --video, \
+             ...): {flag} is a development flag"
+        );
+        std::process::exit(1);
+    }
+}
+
 fn main() {
     keep_interaction_timing_off();
     // The operator broker's Touch ID helper (`--operator-native-auth`) runs and exits before
@@ -372,6 +434,8 @@ fn main() {
     if let Some(code) = native::early_exit() {
         std::process::exit(code);
     }
+    #[cfg(not(any(feature = "tooling", debug_assertions)))]
+    refuse_agent_tooling();
     if !native::claim_instance() {
         return;
     }
@@ -1024,3 +1088,36 @@ static SCENES: &[crate::app::Scene] = &[
         txdetail::graph::scene_open(a, fixtures::id("swap"));
     }),
 ];
+
+#[cfg(test)]
+mod agent_flag_tests {
+    use super::{AGENT_FLAGS, agent_flag};
+
+    /// Every name the shipped build refuses is still one of Rune's flags: a rename or removal on a
+    /// Rune bump fails here. Only where Rune lists its flags (its tooling, or a debug build); a
+    /// release test run without the `tooling` feature gets an empty `flags()`.
+    #[cfg(any(feature = "tooling", debug_assertions))]
+    #[test]
+    fn agent_flags_are_runes() {
+        let runes = rune::tooling::flags();
+        for flag in AGENT_FLAGS {
+            assert!(
+                runes.iter().any(|f| f.name == *flag),
+                "{flag} is not a Rune flag"
+            );
+        }
+    }
+
+    #[test]
+    fn finds_agent_flags_alone_or_with_a_value() {
+        let of = |args: &[&str]| agent_flag(args.iter().map(Into::into));
+        assert_eq!(of(&["--tree", "/dev/null"]).as_deref(), Some("--tree"));
+        assert_eq!(
+            of(&["--data-root", "/x", "--snap=out.png"]).as_deref(),
+            Some("--snap")
+        );
+        assert_eq!(of(&["--data-root", "/x", "--font-smoothing", "on"]), None);
+        assert_eq!(of(&["kassiber://open?tx=1"]), None);
+        assert_eq!(of(&[]), None);
+    }
+}

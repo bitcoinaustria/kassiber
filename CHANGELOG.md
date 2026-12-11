@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-alpha.4
+
+### Added
+
+- Use Maple's Local API as a desktop assistant provider and pair Maple Work with Kassiber from External agents ([#1011](https://github.com/bitcoinaustria/kassiber/pull/1011)).
+- Select and copy a full assistant reply at once ([`c727d647`](https://github.com/bitcoinaustria/kassiber/commit/c727d64780ffb7b4995b85ee44def8c51ae151c7)).
+
+### Fixed
+
+- Keep assistant providers you set up in the demo when you reset or leave it ([#1010](https://github.com/bitcoinaustria/kassiber/pull/1010)).
+- Prevent a Windows stack overflow when the desktop opens a window ([#1012](https://github.com/bitcoinaustria/kassiber/pull/1012)).
+- Keep the title bar clear of the minimize, maximize, and close buttons on Windows ([#1013](https://github.com/bitcoinaustria/kassiber/pull/1013)).
+- Keep the assistant conversation steady while a reply streams ([`44399516`](https://github.com/bitcoinaustria/kassiber/commit/443995162c57921f27c3f048580afafeb3b44bc5)).
+- Size assistant tables to fit their content ([`941f41ab`](https://github.com/bitcoinaustria/kassiber/commit/941f41abd4bfbbf186791f000eccc91d2cfbbe02)).
+
 ## 1.0.0-alpha.3
 
 The fourth 1.0 pre-release. Expect breaking changes and verify accounting and

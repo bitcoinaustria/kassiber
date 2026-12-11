@@ -282,7 +282,7 @@ pub fn card(tk: &Tk, rec: &Recovery) -> El {
                 .autofocus()
                 .on_press(reload_pressed),
         )
-        .child(crate::ui::outline_button(tk, "crash-copy", None, &copy_label).on_press_tx(copy));
+        .child(crate::ui::outline_button(tk, "crash-copy", None, &copy_label).on_press(copy));
     let mut body = col()
         .key("crash-card")
         .w_full()

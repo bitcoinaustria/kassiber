@@ -270,7 +270,7 @@ pub fn remove_badge(tk: &Tk, id: WidgetId, name: &str) -> El {
         .focusable(true)
         .focus_ring(2.0, 1.0, tk.ring)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| remove(a, id, tx))
+        .on_press(move |a: &mut App, tx: &mut Tx| remove(a, id, tx))
         .child(ic(
             &I::MINUS,
             tk.r(0.875),
@@ -300,7 +300,7 @@ pub fn size_pill(tk: &Tk, id: WidgetId, name: &str, size: Size, w: f32, h: f32) 
         .focusable(true)
         .focus_ring(2.0, 1.0, tk.ring)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| cycle(a, id, tx))
+        .on_press(move |a: &mut App, tx: &mut Tx| cycle(a, id, tx))
         .child(ic(&I::MAXIMIZE_2, tk.r(0.75), tk.fg))
         .child(text(label).font(tk.txs(500.0)).color(tk.fg))
 }
@@ -310,7 +310,7 @@ pub fn header(app: &App, tk: &Tk, narrow: bool, add_connection: Option<El>) -> E
     let r = row().gap(tk.r(0.5)).center_y();
     if !app.ov.edit.on {
         let edit =
-            crate::ui::outline_button(tk, "overview-edit", None, &copy::edit()).on_press_tx(enter);
+            crate::ui::outline_button(tk, "overview-edit", None, &copy::edit()).on_press(enter);
         return r.child(edit).children(add_connection);
     }
     let add = if narrow {
@@ -320,7 +320,7 @@ pub fn header(app: &App, tk: &Tk, narrow: bool, add_connection: Option<El>) -> E
     };
     r.child(add.on_press(gallery::open))
         .child(
-            crate::ui::icon_button(tk, "ov-reset", &I::ROTATE_CCW, &copy::reset()).on_press_tx(
+            crate::ui::icon_button(tk, "ov-reset", &I::ROTATE_CCW, &copy::reset()).on_press(
                 |a: &mut App, tx: &mut Tx| {
                     if !a.ov.layout.is_default_arrangement() {
                         a.ov.layout.reset();
@@ -332,7 +332,7 @@ pub fn header(app: &App, tk: &Tk, narrow: bool, add_connection: Option<El>) -> E
         )
         .child(
             crate::ui::primary_button(tk, "overview-done", None, &t("common:actions.done"))
-                .on_press_tx(exit),
+                .on_press(exit),
         )
 }
 

@@ -1157,7 +1157,7 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
                 &csv_label,
                 None,
             )
-            .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+            .on_press(move |a: &mut App, tx: &mut Tx| {
                 a.assistant.thread.visual_menu = None;
                 crate::osleaks::clipboard::copy(a, tx, csv.clone());
                 super::mark_copied(a, tx, &ck);

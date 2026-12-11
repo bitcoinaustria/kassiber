@@ -453,9 +453,24 @@ which opens in place when chosen:
   CLIProxyAPI server serving the subscriptions signed in to it as one API:
   its address, an optional client key, then **Test & discover** (see
   [CLI proxy providers](ai-cli-proxy.md)).
-- **With an API key**: OpenAI (`https://api.openai.com/v1`), OpenRouter
-  (`https://openrouter.ai/api/v1`), or **Other OpenAI-compatible API**, with
-  the API key field (kept in the system keychain).
+  **Maple** is listed here too, since a Maple plan is a subscription: its
+  **Set up** opens the same Maple preset as under **With an API key**, in place.
+- **With an API key**: a list, each with its mark: Maple (below), OpenAI
+  (`https://api.openai.com/v1`), OpenRouter (`https://openrouter.ai/api/v1`),
+  or **Other OpenAI-compatible API**, with the API key field (kept in the
+  system keychain).
+
+**Maple** reaches [Maple AI](https://maple.ai)'s models through the Maple app
+on this computer: Maple Work's **Settings → API → Local API** (or the older
+Maple app's **Local Proxy**) serves `http://127.0.0.1:8080/v1` and forwards
+each request over Maple's attested, encrypted transport to its enclave. The
+preset is a `tee` provider at that loopback address: prompts leave this
+device, so it needs the off-device acknowledgement, offline mode refuses it,
+and the Maple API key made on that page is required, on another port too (the
+Local API saves no fallback key). It speaks Chat Completions only, so the preset saves that API
+format, kept when the port changes. A different port goes under **Advanced**. Maple's ACP agent
+(`maple-agent acp`) is not offered as a provider: it runs Maple's own agent
+with full shell and file access, outside Kassiber's tool allowlist.
 
 "OpenAI-compatible" covers any server that speaks the OpenAI API; the two
 "other" entries differ only in posture: the server on this computer starts
@@ -465,7 +480,7 @@ none brings a model list. A preset that stands for a provider the book
 already has (the seeded Ollama and oMLX rows, or an OpenAI row added earlier)
 edits that row instead of adding a second one. **Advanced** also holds the
 posture, API format, store choice, notes and a model typed by hand. A new
-OpenAI or OpenRouter provider is not saved without an API key. For a provider
+Maple, OpenAI or OpenRouter provider is not saved without an API key. For a provider
 whose prompts leave this device the way says so and what does not leave
 (descriptors, xpubs, secrets and wallet files), holds the acknowledgement,
 which test and save require, and **Restrict what the assistant can use**,

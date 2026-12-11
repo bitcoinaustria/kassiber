@@ -285,6 +285,7 @@ mod tests {
             full_screen: false,
             restore: None,
             display: None,
+            work_area: None,
         }
     }
 

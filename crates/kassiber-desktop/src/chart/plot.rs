@@ -772,7 +772,7 @@ pub fn plot(
                 s.chart.cross_y[view as usize] = None;
             }
         })
-        .on_double_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_double_press(move |s: &mut App, tx: &mut Tx| {
             s.chart.reset_zoom(view);
             tx.instant();
         })
@@ -804,7 +804,7 @@ pub fn plot(
             true,
         )
         .help(format!("{label} (0)"))
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             s.chart.reset_zoom(view);
             tx.instant();
         });

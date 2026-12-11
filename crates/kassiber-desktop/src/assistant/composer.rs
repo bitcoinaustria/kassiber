@@ -383,7 +383,7 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
         &I::PLUS,
         &t("assistant:composer.attach"),
     )
-    .on_press_tx(|s: &mut App, tx: &mut Tx| attach_file(s, tx));
+    .on_press(|s: &mut App, tx: &mut Tx| attach_file(s, tx));
     if app.assistant.picker.open == Some(o.host) {
         picker::mount(app, cx, tk, o.host, layer);
     }

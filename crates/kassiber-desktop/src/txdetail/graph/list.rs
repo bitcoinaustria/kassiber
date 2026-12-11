@@ -215,7 +215,7 @@ fn io_row(c: &Ctx, p: &Payload, n: &Node, side: Side, v: View) -> El {
             .focusable(true)
             .hover(tk.muted.alpha(0.35))
             .cursor(rune::Cursor::Pointer)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| open(s, tx));
+            .on_press(move |s: &mut App, tx: &mut Tx| open(s, tx));
     } else {
         r = r.role("listitem").label(model::detail_reference(n, c.hide));
     }

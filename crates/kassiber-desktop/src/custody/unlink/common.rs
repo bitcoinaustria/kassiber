@@ -1240,7 +1240,7 @@ pub fn move_leg(
                 tk.r(0.875),
                 t("review:transfersPage.leg.copyTxid"),
             )
-            .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+            .on_press(move |a: &mut App, tx: &mut Tx| {
                 crate::settings::effects::copy(a, tx, payload.clone())
             }),
         );

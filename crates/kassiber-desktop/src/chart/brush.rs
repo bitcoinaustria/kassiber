@@ -393,7 +393,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .on_key(nav.shift_key(which))
         .on_drag(nav.drag(which))
-        .on_double_press_tx(reset)
+        .on_double_press(reset)
         .child(
             el().absolute(if start { grip_s } else { grip_e }, (H - GRIP_H) / 2.0)
                 .size(GRIP_W, GRIP_H)
@@ -448,7 +448,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .on_key(nav.shift_key(BrushPart::Window))
         .on_drag(nav.drag(BrushPart::Window))
-        .on_double_press_tx(reset);
+        .on_double_press(reset);
     // The rest of the track: a press there brings the window to it. Until the pointer moves
     // away it stays on top of the window it brought, so the second click of a double-click
     // lands on it too (a double-click pairs presses on one element) and resets the range.
@@ -464,7 +464,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .a11y_hidden()
         .on_drag(nav.drag(BrushPart::Track))
-        .on_double_press_tx(reset);
+        .on_double_press(reset);
     let mut root = el()
         .key(key)
         .w_full()

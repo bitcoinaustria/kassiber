@@ -217,10 +217,10 @@ pub fn mount(app: &App, cx: &mut Cx<App>, tk: &Tk, s: Option<&Snapshot>, layer: 
         ),
 
         Some(_) => {
-            crate::ui::primary_button(tk, "ov-gal-add", None, &copy::change_size()).on_press_tx(add)
+            crate::ui::primary_button(tk, "ov-gal-add", None, &copy::change_size()).on_press(add)
         }
         None => crate::ui::primary_button(tk, "ov-gal-add", Some(&I::PLUS), &copy::add_widget())
-            .on_press_tx(add),
+            .on_press(add),
     };
     let right = col().w(box_w).gap(tk.r(0.75)).child(preview).child(
         row()

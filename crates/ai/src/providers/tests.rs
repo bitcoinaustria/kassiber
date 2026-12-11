@@ -1356,3 +1356,41 @@ fn an_acknowledgement_binds_to_the_endpoint_the_user_confirmed() {
     acknowledge(&book.conn, "work", &s("https://b.example/v1/")).unwrap();
     assert!(text(&get(&book.conn, "work").unwrap(), "acknowledged_at").is_some());
 }
+
+/// A demo copy's provider keys live under the directory that holds the copies, so a provider
+/// carried into the next copy (`projects demo`) still finds its key; a real book keeps its own.
+#[test]
+fn demo_copies_share_one_secret_namespace() {
+    let open = |copy: &std::path::Path, marker: Option<&str>| {
+        let data = copy.join("data");
+        std::fs::create_dir_all(copy.join("config")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        if let Some(marker) = marker {
+            std::fs::write(copy.join("config").join("demo.json"), marker).unwrap();
+        }
+        let conn = Connection::open(data.join("kassiber.sqlite3")).unwrap();
+        secret_ref_namespace(&conn, "maple").unwrap().0
+    };
+    let first = book();
+    let base = first.root.join("demo");
+    let canonical = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    let a = open(
+        &base.join("20261201T000000Z-aaaa"),
+        Some(r#"{"kassiber_demo": 1}"#),
+    );
+    let b = open(
+        &base.join("20261202T000000Z-bbbb"),
+        Some(r#"{"kassiber_demo": 1}"#),
+    );
+    assert_eq!(a, b);
+    assert_eq!(a, secret_service_id(&canonical(&base).to_string_lossy()));
+    // Without the marker (or with another one) a directory is a book of its own.
+    let plain = base.join("plain");
+    let c = open(&plain, None);
+    assert_eq!(
+        c,
+        secret_service_id(&canonical(&plain.join("data")).to_string_lossy())
+    );
+    let d = open(&base.join("other"), Some(r#"{"kassiber_demo": 2}"#));
+    assert_ne!(d, a);
+}
