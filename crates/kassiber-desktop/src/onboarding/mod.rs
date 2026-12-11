@@ -481,7 +481,8 @@ pub fn begin_setup(app: &mut App) {
 /// The data folder's `status` (local, like the server list): whether it already holds books,
 /// and whether it is encrypted.
 fn request_folder(app: &mut App) {
-    if app.onboarding.created.is_some() {
+    // A Finish still running, or books it created, decides what the folder is for this Setup.
+    if app.onboarding.created.is_some() || app.onboarding.finishing.is_some() {
         return;
     }
     app.onboarding.form.folder = Folder::Unknown;
@@ -563,6 +564,9 @@ pub fn go_back(app: &mut App) {
     ui.folder_read = None;
     ui.folder_request = None;
     ui.after_names = None;
+    // Leaving Setup ends a Finish that created its books and then failed: "Create new books"
+    // next starts another books set. The created one opens from Welcome like any other.
+    ui.created = None;
 }
 
 pub fn jump(app: &mut App, index: usize) {
@@ -1254,6 +1258,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             None => {
                 let name = |k: &str| r.data[k]["name"].as_str().unwrap_or_default().to_owned();
                 let created = (name("workspace"), name("profile"));
+                // The transaction knows whether the folder held books; another client may have
+                // created some since Setup read it. Such a folder's assistant is kept.
+                if r.data["existing_installation"] == true {
+                    app.onboarding.form.books_before = Some(true);
+                }
                 if let Some(f) = app.onboarding.finishing.as_mut() {
                     f.created = Some(created);
                 }
@@ -2130,6 +2139,98 @@ mod folder_tests {
         submit(&mut app);
         assert_eq!(sent(&app, "daemon.unlock"), 1);
         assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+    }
+
+    /// A new folder whose assistant Setup provisions: Claude, acknowledged.
+    fn with_assistant(app: &mut App) {
+        let f = &mut app.onboarding.form;
+        f.books_before = Some(false);
+        f.backend_mode = Some(BackendMode::Default);
+        f.update_checks = false;
+        f.ai.route = Some("app");
+        f.ai.agent = Some("claude");
+        f.ai.remote_ack = true;
+    }
+
+    #[test]
+    fn reopening_setup_while_finish_runs_keeps_what_it_knew_of_the_folder() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        with_assistant(&mut app);
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        for _ in 0..STEPS.len() {
+            go_back(&mut app);
+        }
+        app.pending.clear();
+        begin_setup(&mut app);
+        // No new inspection while the books are being created.
+        assert_eq!(sent(&app, "status"), 0);
+        assert_eq!(app.onboarding.form.books_before, Some(false));
+        let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"},
+            "existing_installation": false});
+        on_reply(
+            &mut app,
+            TAG_COMPLETE,
+            &reply("ui.onboarding.complete", data, None),
+        );
+        assert_eq!(sent(&app, "ai.providers.create"), 1);
+    }
+
+    #[test]
+    fn a_folder_that_gained_books_meanwhile_keeps_its_assistant() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        with_assistant(&mut app);
+        submit(&mut app);
+        // Another client created books after Setup read the folder: the transaction says so.
+        let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"},
+            "existing_installation": true});
+        on_reply(
+            &mut app,
+            TAG_COMPLETE,
+            &reply("ui.onboarding.complete", data, None),
+        );
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        assert_eq!(sent(&app, "ai.providers.set_default"), 0);
+        assert!(app.onboarding.identity.is_some());
+    }
+
+    #[test]
+    fn leaving_setup_after_a_later_failure_starts_another_books_set_next_time() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.created = Some(("Second".into(), "Private".into()));
+            f.stage = Finish::AiCreate(json!({"name": "local"}));
+        }
+        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
+        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        assert!(app.onboarding.created.is_some());
+        for _ in 0..STEPS.len() {
+            go_back(&mut app);
+        }
+        assert!(app.onboarding.created.is_none());
+        app.pending.clear();
+        begin_setup(&mut app);
+        // The folder is read again: it holds the books just created, under their name.
+        assert_eq!(sent(&app, "status"), 1);
     }
 
     #[test]
