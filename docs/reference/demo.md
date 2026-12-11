@@ -1,7 +1,24 @@
-# Demo book
+# Demo books
 
-Kassiber ships a sample book so anyone can click through the whole suite
-without connecting a wallet: the book `Regtest Demo` of a small, invented Austrian
+Kassiber offers two offline examples. Both are disposable Austrian books
+with sample prices, separate from the user's books.
+
+- **Private demo** starts with an empty database and two sample statements.
+  The long-term savings and everyday wallets contain 84 transactions from
+  January 2024 through November 2026. Monthly purchases, spending and two
+  sales run through the regular journal engine. There are no stores.
+- **Business demo** opens the original roastery book with four BTCPay stores
+  on two sample domains. Open **Wallets & sources → Filters → Group by store**.
+  Café Wien and Online shop share the Merchant 2022 wallet, Tasting tickets
+  uses the earlier Merchant wallet, and Wholesale uses Liquid Payments.
+  Café Wien also keeps Lightning invoice records only. **Manage** shows
+  the payment methods and sample record counts. The 72 invoices and payments
+  refer to existing receipts and add no new balance. The domains have no
+  configured server, credentials or live sync.
+
+## The roastery
+
+The book `Regtest Demo` represents a small, invented Austrian
 roastery holding about 13 BTC across thirteen
 wallets on Bitcoin and Liquid from 2017 to 2026. Exchange purchases fund the
 treasury, customers pay the merchant wallet, the hot wallets are swept to
@@ -17,10 +34,11 @@ disposable copy, kept apart from the user's own books.
 
 ## Starting it
 
-- Desktop: **Try the demo** on Welcome or the lock screen, or **Try the demo
-  book** in the book switcher. A notice says so once; then a **Demo** tag sits
-  beside the book name in the title bar, and the book switcher (a click on the
-  book name) holds **Leave demo** and **Reset demo**. In the demo the Overview
+- On Welcome or the lock screen, open **Try the demo** and choose an
+  example. The book switcher also offers both examples. When a demo is open,
+  the switcher offers the other example, **Leave demo** and **Reset demo**.
+  A **Demo** tag sits beside the book name in the title bar.
+  In the demo the Overview
   shows no sync line or **Add connection** (nothing connects to it), prices are
   labelled **Sample prices**, and **Stack goal** uses the demo's own target (a
   round one above its stack) instead of the user's, which is never changed
@@ -29,13 +47,15 @@ disposable copy, kept apart from the user's own books.
   and the notifications raise no "sources behind" warnings for a copy that
   no backend could bring forward. A failed sync or a source never imported
   still shows (`wallets::coverage::freeze` in the desktop).
-- CLI: `kassiber projects demo [--path DIR]`, which prints the new copy's
-  `data_root`. Use it with `--data-root` like any explicit book.
+- Run `kassiber projects demo [--example private|business] [--path DIR]`
+  from the CLI. The default is `business`. The command prints the selected
+  `example` and the copy's `data_root`. Use the latter with `--data-root` like
+  any explicit book.
 
-Each start, and each **Reset demo**, writes a fresh copy that keeps only the
-demo's AI providers (see [AI providers](#ai-providers)). **Leave demo**
-reopens the book that was open before and keeps the copy until the next
-start, which removes it.
+Each start and reset creates a fresh copy of the selected example.
+Only its [AI providers](#ai-providers) carry forward. Switching examples
+keeps the previous example on disk. **Leave demo** reopens the original
+book even after switching between examples.
 
 ## Where it lives
 
@@ -46,9 +66,11 @@ start, which removes it.
 The desktop passes `KASSIBER_DEMO_ROOT` as `--path` when it is set, so tests
 and development runs stay out of the real state root.
 
-After writing the copy (and carrying the newest earlier copy's AI providers
-into it), the command removes earlier copies under `<base>`:
-only directories that carry the marker, never through a symlink. A copy that
+After writing the copy and carrying the providers of the newest earlier
+copy of that example, the command removes earlier generations of that
+example and unfinished copies under `<base>`. It only removes directories
+with a marker and never follows a symlink. Older markers without an
+`example` identify the business book. A copy that
 is still open on Windows stays until the next start. A `--path` that holds
 anything else is refused (`demo_path_not_empty`), so the command never deletes
 the user's files.
@@ -60,19 +82,21 @@ the user's books and cannot be selected into one. `--data-root` and
 The command then opens the copy like any book, which runs the schema
 migrations, so a payload written by an older build opens on a newer schema. It
 also builds the local analysis index (about 3 seconds), so the first
-investigation does not pay for it. The copy has a fresh
-`database_instance_id`. It grows from 25 MB to about 108 MB once the index is
-built.
+investigation does not pay for it. Each copy has a fresh
+`database_instance_id`. Building the index grows the business database
+from 25 MB to about 108 MB.
 
 ## Privacy
 
-Creating and opening the demo contacts nothing. The bundled book has no sync
+Creating and opening either demo contacts nothing. Both use manual backend
+setup with the built-in public defaults disabled. Private uses local statement
+rows. Its wallets have no source path. The bundled business book has no sync
 backend. The payload build removed every backend row and the default backend,
 set backend setup to manual, and tombstoned the built-in public defaults, so
 none of them is added on open. It also removed the generator's wallet
 `backend` and `source_file` keys. As a result:
 
-- wallet sync fails closed with `backend_not_configured`;
+- live wallet sync in the business example fails closed with `backend_not_configured`;
 - the desktop's title-bar **Outbound connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
@@ -121,22 +145,23 @@ demo's **Settings → Assistant**, exactly as in a real book. Providers are not
 copied from the user's books, so no key reference or remote acknowledgement
 crosses from a real book into the demo.
 
-What is set up in the demo stays set up there. `projects demo` carries the
-newest earlier copy's `ai_providers`, `ai_provider_secret_refs` and
-`ai_provider_checks` rows, and its `default_ai_provider` and seeded-provider
-settings, into the new copy before it removes the earlier one (column by
-column, so a copy migrated by another build still carries; a copy that cannot
-be read only costs its providers, the output says
-`ai_providers_carry_failed`, and the desktop shows a warning to set them up
-again). It reports `ai_providers_carried`. Keys saved by a build before this
+For each example, `projects demo` copies the newest earlier generation's
+`ai_providers`, `ai_provider_secret_refs` and `ai_provider_checks` rows along
+with its `default_ai_provider` and seeded-provider settings. It copies them
+column by column before removing the earlier generation, so a copy migrated
+by another build can still supply providers. The command reports
+`ai_providers_carried`. If it cannot read the earlier copy, it sets
+`ai_providers_carry_failed` and the desktop warns that the providers need
+to be set up again. Keys saved by a build before this
 behaviour are in that copy's own keychain namespace and must be entered again
 once. Chats and
 everything else start fresh. **Reset demo** therefore keeps the demo's
 providers, and **Leave demo** keeps the newest copy on disk for the next
 **Try the demo** to carry them from. Keys the desktop keeps in the OS
-keychain stay there: a demo copy's key references use one namespace for the
-whole demo directory (`kassiber_paths::demo_copy_base`), so a carried provider
-still finds its key, and that namespace is never a real book's. A key stored
+keychain stay there. Each example has its own namespace under the demo
+base (`kassiber_paths::demo_copy`). Business keeps the original namespace,
+so a carried provider still finds its key. Private has a separate service
+ID even for a provider with the same name. A key stored
 in the provider row itself (set from the CLI, or where no OS credential store
 is available) was already in the earlier copy's plaintext database and is
 carried with its row. The earlier database is read only as a regular file
@@ -183,14 +208,17 @@ setting, and a manual CLI reset writes a new copy at a new path.
 
 ## The payload
 
-The book is compiled into the `kassiber` binary
+The business book is compiled into the `kassiber` binary
 (`crates/kassiber/assets/demo-book.sql.gz`, about 3.7 MB): a gzip'd SQL dump
 that `flate2`, already a dependency, unpacks. Because CLI, daemon and MCP
 server are one binary, every package carries it without a separate resource
 file. The analysis index and AI tables are stripped; journals, rates, filed
 reports and transaction graph references (`transaction_graph_cache`) are
 kept. Attachment files travel in a staging table (`demo_payload_files`) that
-`projects demo` extracts and drops.
+`projects demo` extracts and drops. The local sample builder in
+`crates/kassiber/src/real_store/demo/samples.rs` adds the store links and
+uses the BTCPay provenance writer for sample invoices and payments.
+The same module builds Private independently using a fresh schema.
 
 | | size |
 | --- | --- |

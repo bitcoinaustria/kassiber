@@ -1,13 +1,16 @@
-//! `demo.create`: writes the bundled demo book into a fresh directory
-//! (docs/reference/demo.md). The payload is a gzip'd SQL dump built by
+//! `demo.create` writes a private or business example into a fresh directory
+//! (docs/reference/demo.md). Private starts with an empty book. Business
+//! restores the bundled roastery from a gzip'd SQL dump built by
 //! `scripts/build-demo-payload.sh`: no backend rows, no default backend,
 //! manual backend setup with the built-ins tombstoned, attachment files in
 //! the staging table `demo_payload_files`. Nothing here opens a socket.
 //!
 //! Each call writes a new generation `<base>/<stamp>-<hex>/` and then removes
-//! earlier generations under `<base>`: only directories that carry the demo
-//! marker, never anything else, and never by following a symlink. A copy that
-//! cannot be removed (still open on Windows) stays until the next call.
+//! earlier generations of that example and unfinished copies under `<base>`.
+//! Only marked demo directories are eligible. A copy that cannot be removed
+//! (still open on Windows) stays until the next call for that example.
+mod samples;
+
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -77,25 +80,14 @@ fn safe_relpath(relpath: &str) -> Option<PathBuf> {
 
 /// Whether `dir` is a finished or partial demo copy this module wrote. A
 /// symlink is never one.
-fn is_demo_copy(dir: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(dir) else {
-        return false;
-    };
-    if !meta.is_dir() {
-        return false;
+fn copy_example(dir: &Path) -> Option<String> {
+    if !fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
     }
     if dir.join(PARTIAL).is_file() {
-        return true;
+        return Some("partial".into());
     }
-    let Some(raw) = kassiber_paths::read_small_regular_file(&dir.join("config").join(MARKER), 4096)
-    else {
-        return false;
-    };
-    std::str::from_utf8(&raw)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok())
-        .and_then(|value| kassiber_envelope::get(&value, "kassiber_demo").cloned())
-        .is_some_and(|v| v == Value::Int(1.into()))
+    kassiber_paths::demo_copy(&dir.join("data")).map(|(_, example)| example.to_owned())
 }
 
 /// The directory that holds demo copies: `--path`, or `demo/` under the
@@ -179,7 +171,7 @@ fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
 
 /// The AI provider state a demo copy hands to the next one: the providers
 /// set up in the demo, their key references (keys stay in the keychain under
-/// the copies' shared namespace, `kassiber_paths::demo_copy_base`), their
+/// the example's shared namespace, `kassiber_paths::demo_copy`), their
 /// checks, and which default and seeded rows the demo already settled.
 /// Chats and everything else start fresh with the bundled book.
 const CARRIED_TABLES: &[&str] = &[
@@ -315,6 +307,12 @@ fn generation_name() -> Result<String, AppError> {
 const LOOKUP_FILE: &str = "wallet-backend-lookup.json";
 
 pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
+    let example = match kassiber_envelope::get(args, "example") {
+        None | Some(Value::Null) => "business",
+        Some(Value::Str(v)) if v.as_str() == Some("private") => "private",
+        Some(Value::Str(v)) if v.as_str() == Some("business") => "business",
+        _ => return Err(AppError::new("invalid_argument", "Unknown demo example")),
+    };
     let base = base(context, args)?;
     if base.exists() {
         let meta =
@@ -335,8 +333,10 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         let path = entry
             .map_err(io_error("could not list the demo path"))?
             .path();
-        if is_demo_copy(&path) {
-            earlier.push(path);
+        if let Some(previous) = copy_example(&path) {
+            if previous == example || previous == "partial" {
+                earlier.push(path);
+            }
         } else if path.file_name().is_some_and(|n| n == ".DS_Store") {
             continue;
         } else {
@@ -356,7 +356,12 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             make_dir(&partial.join(dir))?;
         }
         let database = kassiber_paths::resolve_database_path(&partial.join("data"));
-        restore(&database, &partial.join("attachments"))?;
+        if example == "private" {
+            samples::private(&partial.join("data"))?;
+        } else {
+            restore(&database, &partial.join("attachments"))?;
+            samples::business(&database)?;
+        }
         // Providers set up in an earlier copy stay set up (docs/reference/demo.md#ai-providers).
         // A copy that cannot be read only costs them: the demo still opens.
         let carried = newest_finished(&earlier)
@@ -376,6 +381,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         let marker = kassiber_pyjson::dumps(
             &dict([
                 ("kassiber_demo", Value::Int(1.into())),
+                ("example", s(example)),
                 ("schema_version", Value::Int(1.into())),
                 ("generation", s(name.as_str())),
             ]),
@@ -424,6 +430,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
     Ok(dict([
         ("schema_version", Value::Int(1.into())),
         ("generation", s(name.as_str())),
+        ("example", s(example)),
         ("path", text(&base)),
         ("state_root", text(&root)),
         ("data_root", text(&data_root)),
@@ -666,7 +673,7 @@ mod tests {
             0
         );
         assert_eq!(
-            count("SELECT count(*) FROM wallets WHERE config_json LIKE '%\"backend\"%'"),
+            count("SELECT count(*) FROM wallets WHERE json_extract(config_json, '$.backend') IS NOT NULL"),
             0
         );
         let attachment: String = conn
@@ -691,7 +698,7 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        assert!(is_demo_copy(&first_root));
+        assert_eq!(copy_example(&first_root).as_deref(), Some("business"));
         assert_eq!(
             kassiber_paths::demo_copy_base(&first_root.join("data")),
             Some(base.clone())
@@ -762,6 +769,6 @@ mod tests {
         assert!(base.join("notes.txt").is_file());
         assert!(base.join("photos").is_dir());
         // A directory that only claims a marker it lacks is foreign too.
-        assert!(!is_demo_copy(&base.join("photos")));
+        assert_eq!(copy_example(&base.join("photos")), None);
     }
 }

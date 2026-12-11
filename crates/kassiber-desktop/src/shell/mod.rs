@@ -1055,7 +1055,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk)
     } else if app.locked {
-        overlays::lock_screen(app, tk)
+        overlays::lock_screen(app, tk, layer)
     } else {
         page
     };

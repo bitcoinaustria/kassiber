@@ -688,6 +688,7 @@ mod tests {
         store.book_periods.insert(key.clone(), "1year".into());
         app.route = crate::app::Route("/reports".into());
         app.demo.active = Some(crate::demo::Session {
+            example: crate::demo::Example::Business,
             data_root: "/d/data".into(),
             state_root: "/d".into(),
             env: Vec::new(),

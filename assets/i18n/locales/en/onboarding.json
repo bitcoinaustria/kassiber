@@ -301,7 +301,7 @@
     "tryDemo": {
       "title": "Try the demo",
       "titleOpening": "Preparing the demo…",
-      "tooltip": "Open a sample book with wallets, reports and evidence. Separate from your own books; nothing is downloaded."
+      "tooltip": "Choose a private or business example. Both work offline and stay separate from your own books."
     },
     "quickStart": "Or create with recommended defaults",
     "highlights": {

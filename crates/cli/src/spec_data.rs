@@ -5842,14 +5842,15 @@ pub(crate) static PARSERS: [Parser; 430] = [
     },
     Parser {
         prog: "kassiber projects demo",
-        description: Some("Write a fresh copy of the bundled demo book into a new directory under PATH, remove earlier demo copies there, and build its local analysis index. Contacts nothing; the book has no sync backend."),
+        description: Some("Create a fresh private or business demo, replace earlier copies of that example under PATH and build the local analysis index. No sync backend or network access."),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--path"], dest: Some("path"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Directory that holds demo copies; defaults to demo/ under the state root"), metavar: Some("PATH"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--example"], dest: Some("example"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Sample book to open (default: business)"), metavar: None, choices: Some(&["private", "business"]), subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--path", 1)],
+        options: &[("-h", 0), ("--help", 0), ("--path", 1), ("--example", 2)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2] }],
         defaults: &[],
     },
     Parser {

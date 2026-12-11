@@ -301,7 +301,7 @@
     "tryDemo": {
       "title": "Demo ausprobieren",
       "titleOpening": "Demo wird vorbereitet…",
-      "tooltip": "Ein Beispielbuch mit Wallets, Berichten und Belegen öffnen. Getrennt von deinen eigenen Büchern; nichts wird heruntergeladen."
+      "tooltip": "Wähle ein Beispiel für Privatpersonen oder Unternehmen. Beide funktionieren offline und bleiben von deinen eigenen Büchern getrennt."
     },
     "quickStart": "Oder mit empfohlenen Standardwerten erstellen",
     "highlights": {

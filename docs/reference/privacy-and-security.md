@@ -543,17 +543,17 @@ until that process stops. `kassiber status` reports the effective root.
   contain passphrases, verifier hashes, wrapped keys, descriptors, xpubs,
   backend tokens, accounting rows, or chat content. Project ids/names and
   last-opened timestamps are still local metadata: choose labels accordingly.
-- `<state-root>/demo/<stamp>-<hex>/` — disposable copies of the bundled
-  [demo book](demo.md), written only by an explicit **Try the demo** or
-  `kassiber projects demo`, outside the project catalog. Each carries its own
-  `config/offline-mode.json` and `config/agent-access.json`, seeded from the
-  user's and used only by the demo. The book has no sync backend, so creating
-  and opening it contacts nothing. **Leave demo** keeps the newest copy until
-  the next **Try the demo**, which carries its AI providers (rows, key
-  references, checks) into the new copy and then deletes it. Demo provider
-  keys the desktop keeps in the OS keychain use one namespace for the whole
-  `demo/` directory, never a real book's; a key stored in the row itself (CLI,
-  or no OS credential store) carries with its row.
+- `<state-root>/demo/<stamp>-<hex>/` holds disposable copies of the
+  [Private and Business demos](demo.md). Choosing an example or running
+  `kassiber projects demo` creates a copy outside the project catalog.
+  Each carries its own offline, agent-access and wallet-backend lookup files
+  seeded from the user's preferences. Neither example has a sync backend.
+  Business stores refer to sample domains without credentials. Opening
+  either book contacts nothing. Resetting or reopening an example carries
+  its AI provider rows, key references and checks into the new copy, then
+  deletes the previous generation of that example. The keychain namespace
+  is separate per example and demo directory. Business retains the legacy
+  namespace. Keys stored inline carry with their provider rows.
 - `<state-root>/.state-root-migration.json` — owner-only migration marker. It is
   prepared inside the legacy root and travels with the atomic rename; its
   location under the native root proves cutover completed. It contains only a

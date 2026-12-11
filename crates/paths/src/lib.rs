@@ -599,10 +599,25 @@ pub const DEMO_MARKER: &str = "demo.json";
 /// every Reset; what must outlive one generation (the AI provider keys'
 /// keychain namespace) is keyed on this directory instead.
 pub fn demo_copy_base(data_root: &Path) -> Option<PathBuf> {
+    demo_copy(data_root).map(|(base, _)| base)
+}
+
+/// Return the demo base and example together from one validated marker.
+/// Unversioned examples are the original business sample.
+pub fn demo_copy(data_root: &Path) -> Option<(PathBuf, &'static str)> {
     let copy = data_root.parent()?;
     let raw = read_small_regular_file(&copy.join("config").join(DEMO_MARKER), 4096)?;
     let marker: Value = serde_json::from_slice(&raw).ok()?;
-    (marker.get("kassiber_demo")?.as_i64()? == 1).then(|| copy.parent().map(Path::to_path_buf))?
+    if marker.get("kassiber_demo")?.as_i64()? != 1 {
+        return None;
+    }
+    let example = match marker.get("example") {
+        None => "business",
+        Some(v) if v.as_str() == Some("private") => "private",
+        Some(v) if v.as_str() == Some("business") => "business",
+        _ => return None,
+    };
+    Some((copy.parent()?.to_path_buf(), example))
 }
 
 /// Read at most `limit` bytes, without metadata's ownership/mode policy.

@@ -565,22 +565,22 @@ fn data_root(conn: &Connection) -> String {
     }
 }
 
-/// The root whose keychain namespace this book's provider keys live in: its
-/// data root, or for a demo copy the directory that holds the copies. A
-/// demo's providers carry over to the next copy (`projects demo`), so their
-/// keys must too; a real book never shares a namespace with the demo, and a
-/// demo copy never reaches a real book's.
-fn secret_namespace_root(conn: &Connection) -> String {
+/// Resetting one demo keeps its keys. Use a separate service for the
+/// private example even if both copies have a provider of the same name.
+/// Preserve the original business service ID for existing installations.
+fn book_secret_service(conn: &Connection) -> String {
     let root = data_root(conn);
-    if root.is_empty() {
-        return root;
+    let Some((base, example)) = kassiber_paths::demo_copy(Path::new(&root)) else {
+        return secret_service_id(&root);
+    };
+    let service = secret_service_id(&base.to_string_lossy());
+    if example == "private" {
+        return Sha256::digest(format!("private-demo:{service}").as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
     }
-    match kassiber_paths::demo_copy_base(Path::new(&root)) {
-        // The copies' directory holds nothing but demo copies, so it is
-        // never a book's data root.
-        Some(base) => base.to_string_lossy().into_owned(),
-        None => root,
-    }
+    service
 }
 
 /// `ai_provider_secret_service_id(data_root)`.
@@ -600,19 +600,13 @@ pub fn secret_service_id(data_root: &str) -> String {
 
 /// `ai_provider_secret_ref_namespace(conn, provider_name)`.
 pub fn secret_ref_namespace(conn: &Connection, name: &str) -> Result<(String, String), AppError> {
-    Ok((
-        secret_service_id(&secret_namespace_root(conn)),
-        normalize_name_text(name)?,
-    ))
+    Ok((book_secret_service(conn), normalize_name_text(name)?))
 }
 
 fn default_secret_ref(conn: &Connection, name: &str, has_secret: bool) -> Value {
     dict([
         ("store_id", s(SECRET_STORE_INLINE)),
-        (
-            "service",
-            s(secret_service_id(&secret_namespace_root(conn))),
-        ),
+        ("service", s(book_secret_service(conn))),
         ("account", s(name)),
         ("state", s(if has_secret { "ok" } else { "missing" })),
         ("created_at", Value::Null),
@@ -675,7 +669,7 @@ fn upsert_secret_ref(
     let state = normalize_secret_state(&s(state))?;
     let service = service
         .and_then(|v| str_or_none(&s(v)))
-        .unwrap_or_else(|| secret_service_id(&secret_namespace_root(conn)));
+        .unwrap_or_else(|| book_secret_service(conn));
     let account = account
         .and_then(|v| str_or_none(&s(v)))
         .unwrap_or_else(|| name.clone());
