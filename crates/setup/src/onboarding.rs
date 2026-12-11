@@ -1,6 +1,8 @@
-//! `ui.onboarding.complete`: the first book set, book and backend policy in
-//! one transaction. Choosing bundled presets configures them; it never grants
-//! consent to contact them.
+//! `ui.onboarding.complete`: a book set, its book and, on a fresh
+//! installation, the backend policy in one transaction. On an installation
+//! that already holds books the backends, default and policy stay as they
+//! are; a custom backend is only added. Choosing bundled presets configures
+//! them; it never grants consent to contact them.
 use super::*;
 
 const BITCOIN_PRESETS: [&str; 2] = ["mempool", "fulcrum"];
@@ -49,18 +51,6 @@ impl Config {
         args: &Value,
         sources: &dyn Sources,
     ) -> Result<Value> {
-        if conn
-            .query_row("SELECT 1 FROM workspaces LIMIT 1", [], |_| Ok(()))
-            .optional()
-            .map_err(sql_error)?
-            .is_some()
-        {
-            return Err(
-                AppError::new("conflict", "Onboarding has already been completed.").with_hint(
-                    "Use Books and Backend settings to add or change an existing installation.",
-                ),
-            );
-        }
         let Some(workspace_label) = optional_string(args, "workspace_label")? else {
             return Err(AppError::new("validation", "Books set name is required.")
                 .with_hint("Enter a books set name."));
@@ -181,8 +171,26 @@ impl Config {
         }
         let mut pending = self.clone();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
-        let staged = (|| -> Result<(Value, Value, Value, Value)> {
-            let workspace = crate::workspaces::create(conn, &s(workspace_label.as_str()), sources)?;
+        let staged = (|| -> Result<(bool, Value, Value, Value, Value)> {
+            // Read under the write lock: whether this installation already holds books decides
+            // whether its backend policy is set here or kept.
+            let existing = conn
+                .query_row("SELECT 1 FROM workspaces LIMIT 1", [], |_| Ok(()))
+                .optional()
+                .map_err(sql_error)?
+                .is_some();
+            let workspace = crate::workspaces::create(conn, &s(workspace_label.as_str()), sources)
+                .map_err(|e| {
+                    if existing && e.code == "conflict" {
+                        AppError::new(
+                            "conflict",
+                            format!("A books set named '{workspace_label}' already exists."),
+                        )
+                        .with_hint("Enter a different books set name.")
+                    } else {
+                        e
+                    }
+                })?;
             let mut profile_args = vec![
                 ("workspace", get(&workspace, "id").cloned().unwrap()),
                 ("label", s(profile_label.as_str())),
@@ -192,6 +200,25 @@ impl Config {
             ];
             profile_args.push(("gains_algorithm", gains.as_deref().map_or(Value::Null, s)));
             let profile = crate::profiles::create(conn, &dict(profile_args), sources)?;
+            if existing {
+                // A further books set leaves the installation's backends, default and policy
+                // as they are; a custom backend is added beside them.
+                let backend = match (backend_args, complete) {
+                    (Some(backend_args), true) => output::redact(&create(
+                        conn,
+                        &custom_args(backend_args, &name, &kind, &url)?,
+                        sources,
+                    )?)?,
+                    _ => Value::Null,
+                };
+                pending.merge(conn)?;
+                let default = if pending.default_backend.is_empty() {
+                    Value::Null
+                } else {
+                    s(pending.default_backend.as_str())
+                };
+                return Ok((true, workspace, profile, backend, default));
+            }
             // `set_backend_bootstrap_mode(conn, mode)`.
             set_setting(
                 conn,
@@ -255,34 +282,7 @@ impl Config {
             let mut backend = Value::Null;
             let default;
             if let (Some(backend_args), true) = (backend_args, complete) {
-                let mut config = Vec::new();
-                if let Some(certificate) = optional_string(backend_args, "certificate")? {
-                    config.push(("certificate", s(certificate)));
-                }
-                if let Some(insecure) = get(backend_args, "insecure").filter(|v| **v != Value::Null)
-                {
-                    config.push(("insecure", Value::Bool(truthy(insecure))));
-                }
-                let optional = |key: &str| -> Result<Value> {
-                    Ok(optional_string(backend_args, key)?.map_or(Value::Null, s))
-                };
-                let create_args = dict([
-                    ("name", s(name.clone().unwrap())),
-                    ("kind", s(kind.clone().unwrap())),
-                    ("url", s(url.clone().unwrap())),
-                    ("chain", optional("chain")?),
-                    ("network", optional("network")?),
-                    ("tor_proxy", optional("tor_proxy")?),
-                    (
-                        "config",
-                        if config.is_empty() {
-                            Value::Null
-                        } else {
-                            dict(config)
-                        },
-                    ),
-                    ("notes", optional("notes")?),
-                ]);
+                let create_args = custom_args(backend_args, &name, &kind, &url)?;
                 backend = output::redact(&create(conn, &create_args, sources)?)?;
                 pending.merge(conn)?;
                 let chosen = set_default(
@@ -301,9 +301,9 @@ impl Config {
                     s(pending.default_backend.as_str())
                 };
             }
-            Ok((workspace, profile, backend, default))
+            Ok((false, workspace, profile, backend, default))
         })();
-        let (workspace, profile, backend, default) = match staged {
+        let (existing, workspace, profile, backend, default) = match staged {
             Ok(staged) => {
                 conn.execute_batch("COMMIT").map_err(sql_error)?;
                 staged
@@ -347,11 +347,48 @@ impl Config {
             ("backend_setup_mode", s(mode.as_str())),
             (
                 "include_liquid_backends",
-                Value::Bool(mode == "default" && include_liquid),
+                Value::Bool(mode == "default" && include_liquid && !existing),
             ),
+            ("existing_installation", Value::Bool(existing)),
             ("profiles", profiles),
         ]))
     }
+}
+
+/// `backends create`'s args for the custom backend onboarding validated.
+fn custom_args(
+    backend_args: &Value,
+    name: &Option<String>,
+    kind: &Option<String>,
+    url: &Option<String>,
+) -> Result<Value> {
+    let mut config = Vec::new();
+    if let Some(certificate) = optional_string(backend_args, "certificate")? {
+        config.push(("certificate", s(certificate)));
+    }
+    if let Some(insecure) = get(backend_args, "insecure").filter(|v| **v != Value::Null) {
+        config.push(("insecure", Value::Bool(truthy(insecure))));
+    }
+    let optional = |key: &str| -> Result<Value> {
+        Ok(optional_string(backend_args, key)?.map_or(Value::Null, s))
+    };
+    Ok(dict([
+        ("name", s(name.clone().unwrap_or_default())),
+        ("kind", s(kind.clone().unwrap_or_default())),
+        ("url", s(url.clone().unwrap_or_default())),
+        ("chain", optional("chain")?),
+        ("network", optional("network")?),
+        ("tor_proxy", optional("tor_proxy")?),
+        (
+            "config",
+            if config.is_empty() {
+                Value::Null
+            } else {
+                dict(config)
+            },
+        ),
+        ("notes", optional("notes")?),
+    ]))
 }
 
 fn val(row: &Value, key: &str) -> Value {

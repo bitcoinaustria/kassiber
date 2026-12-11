@@ -152,6 +152,88 @@ fn onboarding() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Setup on an installation that already holds books adds a books set and
+/// keeps the installation's backend policy, default and presets; a custom
+/// backend is only added. A taken books set name is refused in setup's words.
+#[test]
+fn test_onboarding_adds_a_books_set_to_an_existing_installation() {
+    let sandbox = initialized();
+    let pairs = [
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "default"}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+        ("status", json!({})),
+        // Offline on a fresh installation removes the built-in servers.
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Second", "profile_label": "Other",
+                "backend_setup_mode": "skip"}),
+        ),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Third", "profile_label": "Node book",
+                "backend": {"name": "Node", "kind": "esplora", "url": "http://127.0.0.1:9",
+                    "chain": "bitcoin", "network": "regtest"}}),
+        ),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Again"}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+        ("status", json!({})),
+        ("ui.profiles.snapshot", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    let default = r[0]["data"]["default_backend"].clone();
+    assert!(default.is_string(), "{}", r[0]);
+    let names = |list: &Value| -> Vec<String> {
+        list["data"]["backends"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{list}"))
+            .iter()
+            .map(|b| b["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let presets = names(&r[1]);
+    assert!(!presets.is_empty(), "{}", r[1]);
+    assert_eq!(r[3]["kind"], "ui.onboarding.complete", "{}", r[3]);
+    assert_eq!(r[3]["data"]["existing_installation"], true);
+    assert_eq!(r[3]["data"]["default_backend"], default);
+    assert_eq!(r[4]["data"]["existing_installation"], true, "{}", r[4]);
+    assert_eq!(r[4]["data"]["backend"]["name"], "node");
+    assert_eq!(r[4]["data"]["default_backend"], default);
+    assert_eq!(r[5]["error"]["code"], "conflict", "{}", r[5]);
+    assert_eq!(
+        r[5]["error"]["message"],
+        "A books set named 'Main' already exists."
+    );
+    let mut after = names(&r[6]);
+    after.retain(|n| n != "node");
+    assert_eq!(after, presets, "the built-in servers stay");
+    assert_eq!(
+        r[7]["data"]["default_backend"],
+        r[2]["data"]["default_backend"]
+    );
+    assert_eq!(r[7]["data"]["workspaces"], 3);
+    assert_eq!(r[7]["data"]["current_workspace"], "Third");
+    assert_eq!(r[7]["data"]["current_profile"], "Node book");
+    let sets: Vec<&str> = r[8]["data"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(sets, ["Main", "Second", "Third"]);
+}
+
 #[test]
 fn test_onboarding_matches_python_wire_and_all_tables() {
     let finals = [

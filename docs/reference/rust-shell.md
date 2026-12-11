@@ -16066,9 +16066,12 @@ CPython's operation order, BTC quantities stay integer msat until the final
 `float(Decimal)` conversion, and `sum()` of no floats keeps Python's integer
 zero where the wire shows it.
 
-`ui.onboarding.complete` creates the first book set, book and backend policy
-in one `BEGIN IMMEDIATE` transaction through the existing setup services;
-choosing bundled presets configures them and grants no consent to contact
+`ui.onboarding.complete` creates a book set and book in one `BEGIN IMMEDIATE`
+transaction through the existing setup services. On a fresh installation it
+also sets the backend policy; on one that already holds books it keeps the
+installation's backends, default and policy, only adds a custom backend, and
+reports `existing_installation: true`. A taken book set name is a `conflict`.
+Choosing bundled presets configures them and grants no consent to contact
 them. `ui.secrets.init` acquires exclusive maintenance before retiring the
 open connection, encrypts or creates the book with the desktop role retained,
 reopens it and migrates dotenv credentials unless `migrate_credentials` is
