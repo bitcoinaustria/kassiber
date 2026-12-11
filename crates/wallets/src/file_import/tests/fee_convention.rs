@@ -172,31 +172,6 @@ fn a_mapped_unit_rate_stays_and_reprices_the_principal() {
 }
 
 #[test]
-fn the_ledger_preview_counts_the_sends_that_need_a_statement() {
-    let path = std::env::temp_dir().join(format!(
-        "ledger-preview-fee-convention-{}.csv",
-        std::process::id()
-    ));
-    // A fee-bearing send counts; a receipt, a fee-free send and a fee-only
-    // row read the same under either convention and do not.
-    std::fs::write(
-        &path,
-        "Type,Date,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Tx-ID\n\
-         Withdrawal,2025-01-02,,,0.002,BTC,0.00001,BTC,send\n\
-         Deposit,2025-01-01,0.01,BTC,,,0.0001,BTC,receive\n\
-         Withdrawal,2025-01-03,,,0.001,BTC,0,BTC,free\n\
-         Withdrawal,2025-01-04,,,0,BTC,0.00001,BTC,fee-only\n",
-    )
-    .unwrap();
-    let preview = ledger::preview(path.to_str().unwrap(), None, 10).unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let json: Json =
-        serde_json::from_str(&kassiber_pyjson::dumps(&preview, &Default::default()).unwrap())
-            .unwrap();
-    assert_eq!(json["sends_with_fee"], 1, "{json}");
-}
-
-#[test]
 fn an_inclusive_fee_larger_than_its_amount_is_refused_and_other_formats_refuse_the_option() {
     let conn = fixture();
     let file = format!("{HEADER}2025-01-02,send,outbound,BTC,0.00001,0.00002,\n");

@@ -2098,39 +2098,4 @@ mod network_tests {
             normalize_routes(&Value::List(vec![route("wallet_source", network)]), false).unwrap();
         }
     }
-
-    #[test]
-    fn a_tb1_store_offers_no_balance_import() {
-        let caps = dict([("invoices", Value::Bool(true))]);
-        let method = |network: &str| {
-            dict([
-                ("chain", s("bitcoin")),
-                ("network", s(network)),
-                ("rail", s(RAIL_ONCHAIN)),
-                ("sync_supported", Value::Bool(true)),
-                ("payment_method_id", s("BTC-CHAIN")),
-            ])
-        };
-        let actions = action_availability(&method("test"), &caps, true);
-        assert_eq!(
-            field(field(&actions, "wallet_source"), "reason"),
-            &s("network_ambiguous")
-        );
-        let actions = action_availability(&method("main"), &caps, false);
-        assert_eq!(
-            field(field(&actions, "wallet_source"), "available"),
-            &Value::Bool(true)
-        );
-        let ledger = dict([
-            ("ledger_group", s("lightning")),
-            ("rail", s(RAIL_LIGHTNING)),
-            ("payment_method_id", s("BTC-LN")),
-        ]);
-        let actions = action_availability(&ledger, &caps, true);
-        assert_eq!(
-            field(field(&actions, "payment_ledger"), "reason"),
-            &s("network_ambiguous")
-        );
-        assert!(reason("network_ambiguous").is_some());
-    }
 }

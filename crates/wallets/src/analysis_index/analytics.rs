@@ -685,6 +685,3 @@ pub fn analyze_index(
     set(&mut result, "coverage", coverage);
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

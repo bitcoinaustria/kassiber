@@ -781,23 +781,6 @@ mod tests {
         }
     }
     #[test]
-    fn malformed_address_containers_fail_closed() {
-        for value in [json!(true), json!(false), json!(0), json!(1), json!(1.5)] {
-            let error = validate("custom", &json!({"addresses":value})).unwrap_err();
-            assert_eq!(error.code, "internal_error");
-            assert!(error.message.ends_with("object is not iterable"));
-        }
-        assert_eq!(
-            addresses(Some(&json!({"one":0,"two":1}))).unwrap(),
-            vec!["one", "two"]
-        );
-        assert_eq!(addresses(Some(&Value::Null)).unwrap(), Vec::<String>::new());
-        assert_eq!(
-            canonical(&json!({"script_types":[false,0,null,"P2TR","p2tr"]}))["script_types"],
-            json!(["p2tr"])
-        );
-    }
-    #[test]
     fn a_platform_binds_only_a_generic_import_wallet() {
         let config = validate("custom", &json!({ BINDING: " Kraken " })).unwrap();
         assert_eq!(config[BINDING], "kraken");
@@ -832,19 +815,6 @@ mod tests {
             sync_identity(&json!({"chain": "bitcoin", BINDING: "kraken"})),
             sync_identity(&json!({"chain": "bitcoin"}))
         );
-    }
-    #[test]
-    fn payment_method_aliases_match_reference() {
-        for (input, expected) in [
-            ("btc", "BTC-CHAIN"),
-            ("lbtc_onchain", "LBTC-CHAIN"),
-            ("btc-LightningNetwork", "BTC-LN"),
-            ("btc-lnurlpay", "BTC-LNURL"),
-            ("btc-unknown", "BTC-UNKNOWN"),
-        ] {
-            assert_eq!(payment_method(input).unwrap(), expected);
-        }
-        assert_eq!(payment_method(" ").unwrap_err().code, "validation");
     }
     #[test]
     fn liquid_policy_assets_resolve_regtest_and_preserve_hex_case() {

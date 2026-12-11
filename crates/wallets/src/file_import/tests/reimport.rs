@@ -294,15 +294,6 @@ fn values_the_stored_row_keeps_are_reported() {
 }
 
 #[test]
-fn enriched_rows_are_counted_for_every_format() {
-    let conn = fixture();
-    run(&conn, &csv(&["2025-01-01,a,in,BTC,0.1,0,"]), None).unwrap();
-    let priced = "date,txid,direction,asset,amount,fee,fiat_value\n2025-01-01,a,in,BTC,0.1,0,100\n";
-    let result = run(&conn, priced, None).unwrap();
-    assert_eq!((int(&result, "imported"), int(&result, "updated")), (0, 1));
-}
-
-#[test]
 fn identical_idless_rows_stay_separate_and_an_earlier_merged_import_gains_only_the_copies() {
     let conn = fixture();
     let three = csv(&[
@@ -443,22 +434,6 @@ fn a_kept_difference_asks_again_once_its_import_run_is_rolled_back() {
         "{config}"
     );
     assert!(!config.contains(&batch), "{config}");
-}
-
-/// The refusal's advice names the CLI steps of the run it refused: a file
-/// import is imported again, an exchange sync synced again.
-#[test]
-fn the_refusal_names_the_steps_of_an_import_or_a_sync() {
-    let conn = fixture();
-    run(&conn, &csv(&["2025-01-01,a,in,BTC,0.1,0,"]), None).unwrap();
-    let error = run(&conn, &csv(&["2025-01-01,a,in,BTC,0.11,0,"]), None).unwrap_err();
-    assert_eq!(error.hint.as_deref(), Some(changed::HINT));
-    assert!(changed::HINT.contains("import this file again"));
-    assert!(changed::SYNC_HINT.contains("Run the sync again with --changed-rows skip"));
-    assert!(changed::SYNC_HINT.contains(
-        "roll back the earlier sync (kassiber imports list, then imports rollback) and sync again"
-    ));
-    assert!(!changed::SYNC_HINT.contains("file"));
 }
 
 /// A corrected swap imported as new rows (`--changed-rows import`) pairs

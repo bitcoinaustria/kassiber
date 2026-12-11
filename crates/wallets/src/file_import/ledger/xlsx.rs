@@ -92,24 +92,33 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
     if bytes.len() > MAX_TOTAL {
         return Err(bounded());
     }
+    members(&bytes, MAX_MEMBER, MAX_TOTAL)
+}
+/// The archive's members, each at most `max_member` bytes and `max_total`
+/// together once expanded (the file limits, or smaller ones in tests).
+fn members(
+    bytes: &[u8],
+    max_member: usize,
+    max_total: usize,
+) -> Result<BTreeMap<String, Vec<u8>>, AppError> {
     let end = (bytes.len().saturating_sub(65557)..bytes.len().saturating_sub(21))
         .rev()
         .find(|i| {
             bytes.get(*i..*i + 4) == Some(b"PK\x05\x06")
-                && u16le(&bytes, *i + 20).is_ok_and(|n| *i + 22 + n <= bytes.len())
+                && u16le(bytes, *i + 20).is_ok_and(|n| *i + 22 + n <= bytes.len())
         })
         .ok_or_else(|| error("File is not a zip file"))?;
-    if u16le(&bytes, end + 4)? != 0 || u16le(&bytes, end + 6)? != 0 {
+    if u16le(bytes, end + 4)? != 0 || u16le(bytes, end + 6)? != 0 {
         return Err(error(
             "zip files that span multiple disks are not supported",
         ));
     }
-    let count = u16le(&bytes, end + 10)?;
+    let count = u16le(bytes, end + 10)?;
     if count > MAX_ENTRIES {
         return Err(bounded());
     }
-    let size = u32le(&bytes, end + 12)?;
-    let offset = u32le(&bytes, end + 16)?;
+    let size = u32le(bytes, end + 12)?;
+    let offset = u32le(bytes, end + 16)?;
     if offset.checked_add(size).is_none_or(|n| n > end) {
         return Err(error("Bad offset for central directory"));
     }
@@ -119,12 +128,10 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
         if bytes.get(scan..scan + 4) != Some(b"PK\x01\x02") {
             return Err(error("Bad magic number for central directory"));
         }
-        headers.push(u32le(&bytes, scan + 42)?);
+        headers.push(u32le(bytes, scan + 42)?);
         scan = scan
             .checked_add(
-                46 + u16le(&bytes, scan + 28)?
-                    + u16le(&bytes, scan + 30)?
-                    + u16le(&bytes, scan + 32)?,
+                46 + u16le(bytes, scan + 28)? + u16le(bytes, scan + 30)? + u16le(bytes, scan + 32)?,
             )
             .ok_or_else(bounded)?;
         if scan > offset + size {
@@ -145,19 +152,19 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
         if bytes.get(cursor..cursor + 4) != Some(b"PK\x01\x02") {
             return Err(error("Bad magic number for central directory"));
         }
-        let method = u16le(&bytes, cursor + 10)?;
-        let compressed = u32le(&bytes, cursor + 20)?;
-        let decompressed = u32le(&bytes, cursor + 24)?;
+        let method = u16le(bytes, cursor + 10)?;
+        let compressed = u32le(bytes, cursor + 20)?;
+        let decompressed = u32le(bytes, cursor + 24)?;
         total = total.checked_add(decompressed).ok_or_else(bounded)?;
-        if decompressed > MAX_MEMBER
-            || total > MAX_TOTAL
+        if decompressed > max_member
+            || total > max_total
             || decompressed > compressed.max(1).saturating_mul(MAX_RATIO)
         {
             return Err(bounded());
         }
-        let name_len = u16le(&bytes, cursor + 28)?;
-        let extra_len = u16le(&bytes, cursor + 30)?;
-        let comment_len = u16le(&bytes, cursor + 32)?;
+        let name_len = u16le(bytes, cursor + 28)?;
+        let extra_len = u16le(bytes, cursor + 30)?;
+        let comment_len = u16le(bytes, cursor + 32)?;
         let name = std::str::from_utf8(
             bytes
                 .get(cursor + 46..cursor + 46 + name_len)
@@ -165,9 +172,9 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
         )
         .map_err(error)?
         .to_owned();
-        let local = u32le(&bytes, cursor + 42)?;
-        let crc = u32le(&bytes, cursor + 16)? as u32;
-        let flags = u16le(&bytes, cursor + 8)?;
+        let local = u32le(bytes, cursor + 42)?;
+        let crc = u32le(bytes, cursor + 16)? as u32;
+        let flags = u16le(bytes, cursor + 8)?;
         cursor = cursor
             .checked_add(46 + name_len + extra_len + comment_len)
             .ok_or_else(bounded)?;
@@ -183,12 +190,12 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
         if bytes.get(local..local + 4) != Some(b"PK\x03\x04") {
             return Err(error("Bad magic number for file header"));
         }
-        let local_name_len = u16le(&bytes, local + 26)?;
-        let local_extra_len = u16le(&bytes, local + 28)?;
+        let local_name_len = u16le(bytes, local + 26)?;
+        let local_extra_len = u16le(bytes, local + 28)?;
         if bytes.get(local + 30..local + 30 + local_name_len) != Some(name.as_bytes()) {
             return Err(error("File name in directory and header differ"));
         }
-        if u16le(&bytes, local + 6)? & 1 != 0 || u16le(&bytes, local + 8)? != method {
+        if u16le(bytes, local + 6)? & 1 != 0 || u16le(bytes, local + 8)? != method {
             return Err(error("Invalid ZIP file header"));
         }
         let start = local
@@ -207,7 +214,7 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
         let mut output = vec![];
         match method {
             0 => {
-                if input.len() > MAX_MEMBER {
+                if input.len() > max_member {
                     return Err(bounded());
                 }
                 output.extend_from_slice(input);
@@ -220,7 +227,7 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
             }
             _ => return Err(error("That compression method is not supported")),
         }
-        if output.len() > MAX_MEMBER || output.len() > compressed.max(1).saturating_mul(MAX_RATIO) {
+        if output.len() > max_member || output.len() > compressed.max(1).saturating_mul(MAX_RATIO) {
             return Err(bounded());
         }
         let observed = crc_state(&output);
@@ -1047,6 +1054,9 @@ mod tests {
 
     #[test]
     fn ledger_zip_total_expansion_is_bounded_across_duplicate_members() {
+        // The file limits over 128: five members that each fit the member
+        // limit expand past the total one (as five 32 MiB members would).
+        let (max_member, max_total) = (MAX_MEMBER / 128, MAX_TOTAL / 128);
         let mut seed = 21u32;
         let block: Vec<u8> = (0..16384)
             .map(|_| {
@@ -1056,7 +1066,7 @@ mod tests {
                 seed as u8
             })
             .collect();
-        let payload: Vec<u8> = block.iter().copied().cycle().take(MAX_MEMBER).collect();
+        let payload: Vec<u8> = block.iter().copied().cycle().take(max_member).collect();
         let mut encoder = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
         encoder.write_all(&payload).unwrap();
         let compressed = encoder.finish().unwrap();
@@ -1097,7 +1107,10 @@ mod tests {
         set32(&mut end, 12, size);
         set32(&mut end, 16, offset);
         data.extend(end);
-        assert!(refusal(check(&data)).message.contains("bounded XLSX"));
+        assert_eq!(members(&data, max_member, max_total * 2).unwrap().len(), 1);
+        assert!(refusal(members(&data, max_member, max_total))
+            .message
+            .contains("bounded XLSX"));
     }
 
     #[test]

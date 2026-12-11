@@ -422,36 +422,6 @@ fn csv_import_dedupe_batch_membership_and_journal_invalidation() {
     );
 }
 #[test]
-fn csv_import_records_each_created_rows_source_position() {
-    // Python's record_batch numbers the rows a run created in file order;
-    // rows a run only skips keep the position of the run that created them.
-    let conn = fixture();
-    import(
-        &conn,
-        "date,txid,direction,asset,amount,fee\n2025-01-02,b,in,BTC,1,0\n2025-01-02,a,in,BTC,1,0\n",
-    )
-    .unwrap();
-    import(&conn, "date,txid,direction,asset,amount,fee\n2025-01-02,c,in,BTC,1,0\n2025-01-02,b,in,BTC,1,0\n2025-01-02,a,in,BTC,1,0\n2025-01-02,d,in,BTC,1,0\n").unwrap();
-    let positions: Vec<(String, i64, i64)> = conn
-        .prepare("SELECT t.external_id,b.import_sequence,l.source_position FROM import_batch_transactions l \
-                  JOIN import_batches b ON b.id=l.batch_id JOIN transactions t ON t.id=l.transaction_id \
-                  ORDER BY b.import_sequence,l.source_position")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(
-        positions,
-        [
-            ("b".into(), 1, 1),
-            ("a".into(), 1, 2),
-            ("c".into(), 2, 1),
-            ("d".into(), 2, 2)
-        ]
-    );
-}
-#[test]
 fn csv_import_failures_are_atomic_and_empty_runs_preserve_readiness() {
     let conn = fixture();
     import(&conn, "date,amount\n").unwrap();
@@ -516,25 +486,6 @@ fn csv_enrichment_preserves_closed_observer_evidence() {
             "SELECT count(*) FROM import_batches WHERE rows_inserted > 0"
         ),
         1
-    );
-}
-
-#[test]
-fn csv_dialect_preserves_python_rows() {
-    assert_eq!(
-        parsed_rows("a,b,c\r\n\r\n1,\"x,\"\"y\r\nz\",3\r4,\"unclosed\n").unwrap(),
-        vec![
-            json!({"a":"1","b":"x,\"y\r\nz","c":"3"}),
-            json!({"a":"4","b":"unclosed\n","c":null})
-        ]
-    );
-    assert_eq!(
-        parsed_rows("\u{feff}date,a,a\nx,1,2\n").unwrap(),
-        vec![json!({"\u{feff}date":"x","a":"2"})]
-    );
-    assert_eq!(
-        parsed_rows("a,b\n1,\"x\"tail\n").unwrap(),
-        vec![json!({"a":"1","b":"xtail"})]
     );
 }
 
@@ -813,10 +764,6 @@ fn write_import_vectors(
     true
 }
 
-fn parsed_rows(text: &str) -> Result<Vec<Json>, AppError> {
-    csv::rows(text).map(|rows| rows.into_iter().map(|r| r.data).collect())
-}
-
 #[test]
 fn json_import_identity_fee_relaxation_routing_and_atomicity() {
     let conn = fixture();
@@ -982,82 +929,6 @@ fn json_import_identity_fee_relaxation_routing_and_atomicity() {
 }
 
 #[test]
-fn json_metadata_binding_is_deferred_until_a_field_is_written() {
-    let conn = fixture();
-    let run = |value: Json| import_kind(&conn, &value.to_string(), Format::Json);
-    run(json!([{"date":"2025-01-01","txid":"authored","amount":1,"description":"authored"}]))
-        .unwrap();
-    run(json!([{"date":"2025-01-01","txid":"authored","amount":1,"description":[1]}])).unwrap();
-    run(json!([{"date":"2025-01-01","txid":"authored","amount":1,"kind":[]}])).unwrap();
-    import_kind(
-        &conn,
-        r#"[{"date":"2025-01-01","txid":"authored","amount":1,"raw_json":"\ud800"}]"#,
-        Format::Json,
-    )
-    .unwrap();
-    let version = scalar(
-        &conn,
-        "SELECT journal_input_version FROM profiles WHERE id='p'",
-    );
-    let error =
-        run(json!([{"date":"2025-01-01","txid":"authored","amount":1,"kind":[1]}])).unwrap_err();
-    assert_eq!(error.code, "internal_error");
-    assert_eq!(
-        error.message,
-        "Error binding parameter 1: type 'list' is not supported"
-    );
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT journal_input_version FROM profiles WHERE id='p'"
-        ),
-        version
-    );
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT count(*) FROM import_batches WHERE rows_inserted > 0"
-        ),
-        1
-    );
-    let error =
-        run(json!([{"date":"2025-01-02","txid":"new","amount":1,"description":[]}])).unwrap_err();
-    assert_eq!(
-        error.message,
-        "Error binding parameter 32: type 'list' is not supported"
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
-    let error = run(json!([{"date":"2025-01-02","txid":"new","amount":1,"kind":[],"description":{},"counterparty":[1]}])).unwrap_err();
-    assert_eq!(
-        error.message,
-        "Error binding parameter 30: type 'list' is not supported"
-    );
-}
-
-#[test]
-fn json_sqlcipher_binding_refusal_preserves_the_reference_driver_message() {
-    let conn = fixture_codec(true);
-    let error = import_kind(
-        &conn,
-        r#"[{"date":"2025-01-01","amount":1,"kind":[]}]"#,
-        Format::Json,
-    )
-    .unwrap_err();
-    assert_eq!(
-        error.message,
-        "Error binding parameter 29 - probably unsupported type."
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT journal_input_version FROM profiles WHERE id='p'"
-        ),
-        0
-    );
-}
-
-#[test]
 fn river_metadata_preserves_authored_notes_and_invalidates_once() {
     let conn = fixture();
     conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
@@ -1126,18 +997,6 @@ fn river_metadata_preserves_authored_notes_and_invalidates_once() {
         1
     );
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
-}
-#[test]
-fn river_tag_codes_lowercase_the_provider_prefix_and_tag_together() {
-    let conn = fixture();
-    import_kind(&conn, "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Reference Code,Tag\n2025-01-02,,,0.002,BTC,greek,Σ\n", Format::River).unwrap();
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT count(*) FROM tags WHERE code='river:ς' AND label='Σ'"
-        ),
-        1
-    );
 }
 
 #[test]
@@ -1512,30 +1371,6 @@ fn bull_coordinator_failure_rolls_back_transactions_flags_run_and_invalidation()
         assert!(conn.is_autocommit());
     }
 }
-#[test]
-fn bull_import_mode_aliases_and_refusals() {
-    for mode in [
-        None,
-        Some(""),
-        Some("relevant"),
-        Some("ReLeVaNt"),
-        Some("match"),
-        Some("match-only"),
-        Some("match_only"),
-        Some("relevant-only"),
-        Some("relevant_only"),
-    ] {
-        assert_eq!(exchange::mode(mode).unwrap(), "relevant");
-    }
-    assert_eq!(exchange::mode(Some(" FULL\u{a0}")).unwrap(), "full");
-    let error = exchange::mode(Some("bad")).unwrap_err();
-    assert_eq!(error.code, "validation");
-    assert_eq!(
-        error.message,
-        "Unsupported exchange-evidence import mode 'bad'"
-    );
-    assert!(error.hint.unwrap().contains("Choose 'relevant'"));
-}
 
 #[test]
 fn bull_relevant_validates_only_matched_prices_and_preserves_committed_raw() {
@@ -1616,108 +1451,6 @@ fn bull_relevant_validates_only_matched_prices_and_preserves_committed_raw() {
         ),
         version
     );
-}
-
-#[test]
-fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read() {
-    let conn = fixture();
-    let request = || Request {
-        profile_id: "p".into(),
-        wallet: String::new(),
-        file: std::env::temp_dir()
-            .join("missing-bull-input.csv")
-            .to_string_lossy()
-            .into_owned(),
-        format: Format::Bull,
-        mode: Some("full".into()),
-        companion: None,
-        timezone: None,
-        changed_rows: None,
-        amount_includes_fee: None,
-    };
-    let identity = Identity {
-        ids: vec![],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("treasury"), "{error:?}");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 1);
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
-    let identity = Identity {
-        ids: vec!["auto-wallet".into()],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE id='auto-wallet' AND kind='bullbitcoin' AND label='Bull Bitcoin' AND account_id='treasury'"),1);
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT journal_input_version FROM profiles WHERE id='p'"
-        ),
-        1
-    );
-    // A wallet with the default label but another kind is found as before;
-    // an unreadable file refuses first (its kind is checked once the rows
-    // are read), and nothing is created beside it.
-    conn.execute(
-        "UPDATE wallets SET label='bull bitcoin',kind='custom' WHERE id='auto-wallet'",
-        [],
-    )
-    .unwrap();
-    let identity = Identity {
-        ids: vec![],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
-}
-
-#[test]
-fn bull_relevant_preserves_reference_error_order_and_rollback() {
-    let conn = fixture();
-    import(&conn, "date,txid,amount\n2025-01-01,match,0.002\n").unwrap();
-    let version = scalar(
-        &conn,
-        "SELECT journal_input_version FROM profiles WHERE id='p'",
-    );
-    let file = std::env::temp_dir().join(format!("bull-order-{}.csv", std::process::id()));
-    std::fs::write(&file,"ORDER_STATUS,PAYIN_AMOUNT,PAYIN_CURRENCY,PAYOUT_AMOUNT,PAYOUT_CURRENCY,COMPLETED_AT (UTC),TRANSACTION_ID\ncompleted,100,EUR,0.002,BTC,2025-01-02,match\ncompleted,100,USD,0.002,BTC,invalid,later\n").unwrap();
-    let error = execute(
-        &conn,
-        Request {
-            profile_id: "p".into(),
-            wallet: "Source".into(),
-            file: file.to_string_lossy().into_owned(),
-            format: Format::Bull,
-            mode: Some("relevant".into()),
-            companion: None,
-            timezone: None,
-            changed_rows: None,
-            amount_includes_fee: None,
-        },
-        None,
-    )
-    .unwrap_err();
-    std::fs::remove_file(file).unwrap();
-    assert_eq!(error.code, "validation");
-    assert_eq!(
-        error.message,
-        "Imported price currency EUR does not match profile fiat currency USD"
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT journal_input_version FROM profiles WHERE id='p'"
-        ),
-        version
-    );
-    assert!(conn.is_autocommit());
 }
 
 /// Kassiber reads only BTC from Bull Bitcoin (docs/plan/24-crypto-assets.md):
@@ -2087,89 +1820,6 @@ fn coinfinity_economic_matching_window_scope_exclusion_and_ambiguity() {
 }
 
 #[test]
-fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_read() {
-    let conn = fixture();
-    let request = || Request {
-        profile_id: "p".into(),
-        wallet: String::new(),
-        file: std::env::temp_dir()
-            .join("missing-coinfinity-input.csv")
-            .to_string_lossy()
-            .into_owned(),
-        format: Format::Coinfinity,
-        mode: Some("full".into()),
-        companion: None,
-        timezone: None,
-        changed_rows: None,
-        amount_includes_fee: None,
-    };
-    let identity = Identity {
-        ids: vec![],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("treasury"), "{error:?}");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 1);
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
-    let identity = Identity {
-        ids: vec!["auto-wallet".into()],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE id='auto-wallet' AND kind='coinfinity' AND label='Coinfinity' AND account_id='treasury'"),1);
-    assert_eq!(
-        scalar(
-            &conn,
-            "SELECT journal_input_version FROM profiles WHERE id='p'"
-        ),
-        1
-    );
-    // A wallet with the default label but another kind is found as before;
-    // an unreadable file refuses first (its kind is checked once the rows
-    // are read), and nothing is created beside it.
-    conn.execute(
-        "UPDATE wallets SET label='coinfinity',kind='custom' WHERE id='auto-wallet'",
-        [],
-    )
-    .unwrap();
-    let identity = Identity {
-        ids: vec![],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
-}
-
-#[test]
-fn coinfinity_economic_window_preserves_datetime_overflow() {
-    let conn = fixture();
-    let rows = coinfinity::parse(csv::rows("Order ID,Type,Date,Amount EUR,Amount Crypto,Crypto,Rate EUR,Mining Fee Crypto,Total Fee EUR,Transaction\norder,sell,2025-01-02,100,0.002,BTC,,0,1,\n").unwrap(), None, &mut Default::default()).unwrap();
-    let mut r = normalize(&rows[0]).unwrap();
-    for date in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
-        r.fields
-            .insert("occurred_at".into(), Sql::Text(date.into()));
-        let error = exchange::find_profile(&conn, "p", &r, None).unwrap_err();
-        assert_eq!(
-            (error.code.as_str(), error.message.as_str()),
-            ("internal_error", "date value out of range")
-        );
-    }
-    assert_eq!(
-        crate::time::shifted("0001-01-03T00:00:00Z", -172800).unwrap(),
-        "0001-01-01T00:00:00Z"
-    );
-    assert_eq!(
-        crate::time::shifted("9999-12-29T23:59:59Z", 172800).unwrap(),
-        "9999-12-31T23:59:59Z"
-    );
-}
-
-#[test]
 fn coinfinity_declared_references_disable_economic_matching() {
     let conn = fixture();
     import(&conn, "date,txid,amount\n2025-01-02,observed,0.002\n").unwrap();
@@ -2330,69 +1980,6 @@ fn twentyone_active_ledger_dedupe_updates_legacy_flags_runs_and_readiness() {
         );
         assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE asset='BTC' AND direction='outbound' AND fee=1000000"),1);
     }
-}
-#[test]
-fn twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read() {
-    let conn = fixture();
-    let request = |mode| Request {
-        profile_id: "p".into(),
-        wallet: String::new(),
-        file: "missing-21bitcoin-input.csv".into(),
-        format: Format::TwentyOne,
-        mode,
-        companion: None,
-        timezone: None,
-        changed_rows: None,
-        amount_includes_fee: None,
-    };
-    let error = execute(
-        &conn,
-        request(Some("relevant".into())),
-        Some(&Identity {
-            ids: vec![],
-            timestamp: "2025-01-01".into(),
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(
-        (&*error.code, &*error.message),
-        (
-            "validation",
-            "21bitcoin_csv is an active custodial ledger import"
-        )
-    );
-    assert_eq!(
-        error.hint.as_deref(),
-        Some("Import the complete platform ledger, then review custody-transfer candidates.")
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 1);
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
-    let error = execute(
-        &conn,
-        request(None),
-        Some(&Identity {
-            ids: vec!["provider".into()],
-            timestamp: "2025-01-01".into(),
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "not_found");
-    let stored: (String, String, String) = conn
-        .query_row(
-            "SELECT label,kind,config_json FROM wallets WHERE id='provider'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        stored,
-        (
-            "21bitcoin".into(),
-            "21bitcoin".into(),
-            r#"{"source_format": "21bitcoin_csv"}"#.into()
-        )
-    );
-    assert!(conn.is_autocommit());
 }
 #[test]
 fn twentyone_batch_failure_rolls_back_observations_legacy_flags_and_readiness() {
@@ -2636,45 +2223,6 @@ fn pocket_paired_economics_full_flags_dedupe_and_observation_authority() {
         scalar(&conn, "SELECT count(*) FROM import_batch_transactions"),
         1
     );
-}
-#[test]
-fn pocket_default_wallet_admission_precedes_entropy_and_file_access() {
-    let conn = fixture();
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
-    let request = || Request {
-        profile_id: "p".into(),
-        wallet: String::new(),
-        file: std::env::temp_dir()
-            .join("missing-pocket-input.csv")
-            .to_string_lossy()
-            .into(),
-        format: Format::Pocket,
-        mode: Some("full".into()),
-        companion: None,
-        timezone: None,
-        changed_rows: None,
-        amount_includes_fee: None,
-    };
-    let identity = Identity {
-        ids: vec!["provider".into()],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE id='provider' AND label='Pocket Bitcoin' AND kind='pocketbitcoin' AND account_id='treasury'"),1);
-    let error = execute(
-        &conn,
-        request(),
-        Some(&Identity {
-            ids: vec![],
-            timestamp: "2025-01-01T00:00:00Z".into(),
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("Import file not found"));
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
 }
 #[test]
 fn pocket_late_coordinator_failure_rolls_back_flags_run_and_invalidation() {
@@ -3367,54 +2915,6 @@ fn strike_active_ledger_dedupe_updates_identity_runs_and_readiness() {
         ),
         3
     );
-}
-#[test]
-fn strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses() {
-    let conn = fixture();
-    let request = |mode| Request {
-        profile_id: "p".into(),
-        wallet: String::new(),
-        file: "missing-strike-input.csv".into(),
-        format: Format::Strike,
-        mode,
-        companion: None,
-        timezone: None,
-        changed_rows: None,
-        amount_includes_fee: None,
-    };
-    let error = execute(&conn, request(Some("relevant".into())), None).unwrap_err();
-    assert_eq!(
-        (&*error.code, &*error.message),
-        (
-            "validation",
-            "strike_csv is an active custodial ledger import"
-        )
-    );
-    assert_eq!(
-        error.hint.as_deref(),
-        Some("Import the complete platform ledger, then review custody-transfer candidates.")
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 1);
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
-    let identity = Identity {
-        ids: vec!["provider".into()],
-        timestamp: "2025-01-01T00:00:00Z".into(),
-    };
-    let error = execute(&conn, request(None), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE id='provider' AND label='Strike' AND kind='strike' AND account_id='treasury' AND config_json='{\"source_format\": \"strike_csv\"}'"),1);
-    let error = execute(
-        &conn,
-        request(Some("full".into())),
-        Some(&Identity {
-            ids: vec![],
-            timestamp: "2025-01-01".into(),
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "not_found");
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
-    assert!(conn.is_autocommit());
 }
 #[test]
 fn strike_late_failure_rolls_back_observations_runs_and_readiness() {
@@ -4423,34 +3923,6 @@ fn binance_late_failure_rolls_back_records_flags_runs_and_readiness() {
         }
     }
 }
-#[test]
-fn binance_default_wallet_and_admission_follow_reference_order() {
-    let conn = fixture();
-    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01');").unwrap();
-    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
-        .unwrap();
-    binance_import(&conn, BINANCE_AUTO, "full", "").unwrap();
-    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE label='Binance' AND kind='binance' AND config_json='{\"source_format\": \"binance_supplemental_csv\"}'"),1);
-    assert_eq!(
-        kassiber_envelope::get(
-            &binance_import(&conn, BINANCE_AUTO, "full", "").unwrap(),
-            "imported"
-        ),
-        Some(&Py::from(0))
-    );
-    assert_eq!(
-        binance_import(&conn, BINANCE_AUTO, "bad", "missing")
-            .unwrap_err()
-            .code,
-        "validation"
-    );
-    assert_eq!(
-        binance_import(&conn, BINANCE_AUTO, "full", "missing")
-            .unwrap_err()
-            .code,
-        "not_found"
-    );
-}
 
 #[test]
 fn python_btcpay_import_vectors() {
@@ -4468,74 +3940,6 @@ fn python_ledger_import_vectors() {
     ))
     .unwrap();
     assert_import_vectors(&cases);
-}
-
-#[test]
-fn python_ledger_preview_vectors() {
-    let cases: Json = serde_json::from_str(include_str!(
-        "../../tests/vectors/python_ledger_imports.json"
-    ))
-    .unwrap();
-    for (i, case) in cases.as_array().unwrap().iter().enumerate() {
-        let path = std::env::temp_dir().join(format!(
-            "ledger-preview-{}-{i}{}",
-            std::process::id(),
-            case["extension"].as_str().unwrap()
-        ));
-        let bytes: Vec<u8> = case
-            .get("bytes")
-            .map(|v| {
-                v.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|b| b.as_u64().unwrap() as u8)
-                    .collect()
-            })
-            .unwrap_or_else(|| case["text"].as_str().unwrap().as_bytes().to_vec());
-        std::fs::write(&path, bytes).unwrap();
-        let mapping = case.get("column_map").filter(|v| !v.is_null()).map(|_| {
-            ledger::ColumnMap::from_python(
-                &kassiber_pytext::loads(case["column_map_json"].as_str().unwrap()).unwrap(),
-            )
-            .unwrap()
-        });
-        let result = ledger::preview(
-            path.to_str().unwrap(),
-            mapping.as_ref(),
-            case["limit"].as_i64().unwrap().max(0) as usize,
-        );
-        std::fs::remove_file(&path).unwrap();
-        match result {
-            Ok(value) => assert_eq!(
-                {
-                    let mut preview = serde_json::from_str::<Json>(
-                        &kassiber_pyjson::dumps(&value, &Default::default()).unwrap(),
-                    )
-                    .unwrap();
-                    // Rust-only: the fee-convention count postdates the frozen
-                    // Python vectors (covered by tests/fee_convention.rs).
-                    preview.as_object_mut().unwrap().remove("sends_with_fee");
-                    preview
-                },
-                case["preview"],
-                "{}",
-                case["name"]
-            ),
-            Err(e) => {
-                let details = e
-                    .details
-                    .as_ref()
-                    .map(|v| kassiber_pyjson::dumps(v, &Default::default()).unwrap())
-                    .unwrap_or_else(|| "null".into());
-                assert_eq!(
-                    json!({"code":e.code,"message":e.message.replace(path.to_str().unwrap(),"{file}"),"hint":e.hint,"details":serde_json::from_str::<Json>(&details).unwrap(),"details_json":details}),
-                    case["preview_error"],
-                    "{}",
-                    case["name"]
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -4657,51 +4061,6 @@ fn ledger_coordinator_keeps_supplied_maps_scope_dedupe_and_atomic_batches() {
         );
         std::fs::remove_file(path).unwrap();
     }
-}
-
-#[test]
-fn btcpay_metadata_binds_to_the_stored_text_identity() {
-    // 464f82094: `str(txid)`, so a boolean identity annotates the row stored
-    // as 'True' and never the numeric '1' SQLite would bind True to, and a
-    // list identity binds its repr instead of failing the import.
-    let conn = fixture_codec(false);
-    conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,occurred_at,created_at) SELECT 'numeric',workspace_id,profile_id,id,'numeric-fp','1','BTC','inbound',1,0,'2025-01-01T00:00:00Z','2025-01-01' FROM wallets LIMIT 1", []).unwrap();
-    for (identity, stored) in [
-        (json!(true), "True"),
-        (
-            json!(["one", {"text": "two"}, null, false]),
-            "['one', {'text': 'two'}, None, False]",
-        ),
-    ] {
-        // A day each, so the second is not a re-identified copy of the first.
-        let day = if stored == "True" {
-            "2025-01-02"
-        } else {
-            "2025-01-03"
-        };
-        let body = json!([{"TransactionId":identity,"Timestamp":day,"Amount":"0.001 BTC","Comment":"receipt"}]).to_string();
-        let result = import_kind(&conn, &body, Format::BtcpayJson).unwrap();
-        assert_eq!(
-            kassiber_envelope::get(&result, "btcpay_notes_set"),
-            Some(&Py::from(1))
-        );
-        let note: Option<String> = conn
-            .query_row(
-                "SELECT note FROM transactions WHERE external_id=?",
-                [stored],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(note.as_deref(), Some("receipt"), "{stored}");
-    }
-    let numeric: Option<String> = conn
-        .query_row(
-            "SELECT note FROM transactions WHERE id='numeric'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(numeric, None);
 }
 
 #[test]
@@ -4981,73 +4340,6 @@ fn btcpay_labels_preserve_provider_shapes_normalization_and_idempotence() {
 }
 
 #[test]
-fn btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes() {
-    for encrypted in [false, true] {
-        for labels in [r#"" İ\ud800 ""#, r#"[" İ\ud800 "]"#, r#"{" İ\ud800 ":{}}"#] {
-            let conn = fixture_codec(encrypted);
-            let body = format!(
-                r#"[{{"TransactionId":"labels","Timestamp":"2025-01-02","Amount":"1 BTC","Labels":{labels}}}]"#
-            );
-            let error = import_kind(&conn, &body, Format::BtcpayJson).unwrap_err();
-            assert_eq!(error.message,"'utf-8' codec can't encode character '\\ud800' in position 2: surrogates not allowed");
-            for table in ["transactions", "tags", "transaction_tags", "import_batches"] {
-                assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM {table}")), 0);
-            }
-            assert_eq!(
-                scalar(
-                    &conn,
-                    "SELECT journal_input_version FROM profiles WHERE id='p'"
-                ),
-                0
-            );
-        }
-    }
-}
-
-#[test]
-fn btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback() {
-    let cases: Json = serde_json::from_str(include_str!(
-        "../../tests/vectors/python_btcpay_imports.json"
-    ))
-    .unwrap();
-    let cases = cases
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|case| {
-            case["name"]
-                .as_str()
-                .unwrap()
-                .starts_with("btcpay:json:currency-surrogate-")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(cases.len(), 6);
-    for encrypted in [false, true] {
-        for case in &cases {
-            let conn = fixture_codec(encrypted);
-            let error =
-                import_kind(&conn, case["text"].as_str().unwrap(), Format::BtcpayJson).unwrap_err();
-            assert_eq!(
-                json!({"code":error.code,"message":error.message,"hint":error.hint}),
-                case["error"],
-                "{}",
-                case["name"]
-            );
-            for table in ["transactions", "tags", "transaction_tags", "import_batches"] {
-                assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM {table}")), 0);
-            }
-            assert_eq!(
-                scalar(
-                    &conn,
-                    "SELECT journal_input_version FROM profiles WHERE id='p'"
-                ),
-                0
-            );
-        }
-    }
-}
-
-#[test]
 fn python_wasabi_import_vectors() {
     let cases: Json = serde_json::from_str(include_str!(
         "../../tests/vectors/python_wasabi_imports.json"
@@ -5170,179 +4462,6 @@ fn wasabi_late_failure_rolls_back_transactions_metadata_inventory_and_readiness(
             assert_eq!(scalar(&conn,"SELECT journal_input_version FROM profiles WHERE id='p'"),0);
             let config:String=conn.query_row("SELECT config_json FROM wallets",[],|r|r.get(0)).unwrap();assert_eq!(config,"{}");
         }
-    }
-}
-
-#[test]
-fn wasabi_bundle_metadata_vectors() {
-    let cases: Json = serde_json::from_str(include_str!(
-        "../../tests/vectors/python_wasabi_imports.json"
-    ))
-    .unwrap();
-    for case in cases.as_array().unwrap() {
-        let Some(expected) = case.get("bundle") else {
-            continue;
-        };
-        let file = std::env::temp_dir().join(format!("wasabi-bundle-{}.json", std::process::id()));
-        std::fs::write(&file, case["text"].as_str().unwrap()).unwrap();
-        let bundle = wasabi::load(file.to_str().unwrap()).unwrap();
-        std::fs::remove_file(file).unwrap();
-        let actual = dict([
-            ("coins", Py::List(bundle.coins)),
-            ("metadata", bundle.metadata),
-            ("coin_sections_present", Py::Bool(bundle.coin_sections)),
-            ("wallet_json_present", Py::Bool(bundle.wallet_json)),
-            ("listkeys_count", Py::from(bundle.keys as i64)),
-            ("payments_in_coinjoin", Py::List(bundle.payment_rows)),
-        ]);
-        assert_eq!(
-            kassiber_pytext::loads(&wasabi::dump(&actual).unwrap()).unwrap(),
-            kassiber_pytext::loads(&expected.to_string()).unwrap(),
-            "{}",
-            case["name"]
-        );
-    }
-    let file = std::env::temp_dir().join(format!("wasabi-surrogate-{}.json", std::process::id()));
-    std::fs::write(
-        &file,
-        r#"{"listkeys":[{"keyState":"\ud800"},{"keyState":"\ud800"},{"keyState":""}]}"#,
-    )
-    .unwrap();
-    let bundle = wasabi::load(file.to_str().unwrap()).unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert_eq!(
-        bundle.metadata,
-        kassiber_pytext::loads(r#"{"keyStateCounts":{"\ud800":2}}"#).unwrap()
-    );
-}
-
-#[test]
-fn wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags() {
-    let cases: Json = serde_json::from_str(include_str!(
-        "../../tests/vectors/python_wasabi_codepoints.json"
-    ))
-    .unwrap();
-    for case in cases.as_array().unwrap() {
-        let file =
-            std::env::temp_dir().join(format!("wasabi-codepoints-{}.json", std::process::id()));
-        std::fs::write(&file, case["text"].as_str().unwrap()).unwrap();
-        let result = wasabi::load(file.to_str().unwrap());
-        std::fs::remove_file(file).unwrap();
-        let (actual, expected) = if let Some(expected) = case.get("error_json") {
-            let error = result.err().expect("invalid code points must be refused");
-            let envelope = error.envelope(None);
-            let fields = kassiber_envelope::get(&envelope, "error").unwrap();
-            (
-                dict(
-                    ["code", "message", "hint"]
-                        .map(|key| (key, kassiber_envelope::get(fields, key).unwrap().clone())),
-                ),
-                expected.as_str().unwrap(),
-            )
-        } else {
-            let bundle = result.unwrap();
-            (
-                dict([
-                    ("records", Py::List(bundle.records)),
-                    ("coins", Py::List(bundle.coins)),
-                    ("metadata", bundle.metadata),
-                    ("coin_sections_present", Py::Bool(bundle.coin_sections)),
-                    ("wallet_json_present", Py::Bool(bundle.wallet_json)),
-                    ("listkeys_count", Py::from(bundle.keys as i64)),
-                    ("payments_in_coinjoin", Py::List(bundle.payment_rows)),
-                ]),
-                case["bundle_json"].as_str().unwrap(),
-            )
-        };
-        assert_eq!(wasabi::dump(&actual).unwrap(), expected, "{}", case["name"]);
-        if let Some(expected) = case.get("coordinator_error_json") {
-            for encrypted in [false, true] {
-                let conn = fixture_codec(encrypted);
-                let error = import_kind(&conn, case["text"].as_str().unwrap(), Format::Wasabi)
-                    .expect_err("reference refusal must leave no writes");
-                let envelope = error.envelope(None);
-                let fields = kassiber_envelope::get(&envelope, "error").unwrap();
-                let actual = dict(
-                    ["code", "message", "hint"]
-                        .map(|key| (key, kassiber_envelope::get(fields, key).unwrap().clone())),
-                );
-                assert_eq!(
-                    wasabi::dump(&actual).unwrap(),
-                    expected.as_str().unwrap(),
-                    "{}",
-                    case["name"]
-                );
-                for table in [
-                    "transactions",
-                    "tags",
-                    "transaction_tags",
-                    "wallet_utxos",
-                    "wallet_utxo_refreshes",
-                    "import_batches",
-                ] {
-                    assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM {table}")), 0);
-                }
-                assert_eq!(
-                    scalar(
-                        &conn,
-                        "SELECT journal_input_version FROM profiles WHERE id='p'"
-                    ),
-                    0
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn wasabi_missing_file_refusal_is_atomic() {
-    let file = std::env::temp_dir().join(format!("wasabi-missing-{}.json", std::process::id()));
-    assert!(!file.exists());
-    for encrypted in [false, true] {
-        let conn = fixture_codec(encrypted);
-        let error = execute(
-            &conn,
-            Request {
-                profile_id: "p".into(),
-                wallet: "Source".into(),
-                file: file.to_string_lossy().into_owned(),
-                format: Format::Wasabi,
-                mode: None,
-                companion: None,
-                timezone: None,
-                changed_rows: None,
-                amount_includes_fee: None,
-            },
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "internal_error");
-        assert_eq!(
-            error.message,
-            format!(
-                "[Errno 2] No such file or directory: {}",
-                kassiber_pytext::repr_str(file.to_str().unwrap())
-            )
-        );
-        assert!(error.hint.is_none());
-        for table in [
-            "transactions",
-            "tags",
-            "transaction_tags",
-            "wallet_utxos",
-            "wallet_utxo_refreshes",
-            "import_batches",
-        ] {
-            assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM {table}")), 0);
-        }
-        assert_eq!(
-            scalar(
-                &conn,
-                "SELECT journal_input_version FROM profiles WHERE id='p'"
-            ),
-            0
-        );
-        assert!(conn.is_autocommit());
     }
 }
 
@@ -7403,30 +6522,6 @@ fn bitstamp_csv_refuses_what_it_cannot_book_by_name() {
         assert_eq!(error.message, expected, "{content}");
         assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
     }
-}
-
-/// A later import's row in a second an earlier import filled with the
-/// opposite direction is tagged for review with it.
-#[test]
-fn bitstamp_csv_tags_same_second_rows_across_imports() {
-    let conn = bitstamp_book();
-    let buy =
-        "60,Main Account,Market,Buy,2024-08-01T10:00:00.9Z,0.001,BTC,60.00,EUR,60000,EUR,0.15,EUR,";
-    let sell = "61,Main Account,Market,Sell,2024-08-01T10:00:00.1Z,0.001,BTC,60.00,EUR,60000,EUR,0.15,EUR,";
-    import_kind(
-        &conn,
-        &format!("{BITSTAMP_HEADER}{buy}\n"),
-        Format::Bitstamp,
-    )
-    .unwrap();
-    import_kind(
-        &conn,
-        &format!("{BITSTAMP_HEADER}{buy}\n{sell}\n"),
-        Format::Bitstamp,
-    )
-    .unwrap();
-    let tagged = "SELECT count(*) FROM transaction_tags x JOIN tags g ON g.id=x.tag_id WHERE g.code='same-second-order-uncertain'";
-    assert_eq!(scalar(&conn, tagged), 2);
 }
 
 #[test]

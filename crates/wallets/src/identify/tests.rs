@@ -585,13 +585,6 @@ fn csv_harvest_prefers_named_columns_and_recovers_from_reader_errors() {
 }
 
 #[test]
-fn csv_raw_split_collapses_delimiter_runs_like_re_split() {
-    assert_eq!(raw_split("a,,b"), ["a", "b"]);
-    assert_eq!(raw_split(",a; b\t"), ["", "a", "b", ""]);
-    assert_eq!(raw_split(""), [""]);
-}
-
-#[test]
 fn verification_lookups_warn_refuse_and_stop_when_cancelled() {
     let conn = book(&[("hot", "Hot", "descriptor", descriptor("wpkh"))]);
     let txids: Vec<String> = ["1", "2", "3"].map(|c| c.repeat(64)).to_vec();

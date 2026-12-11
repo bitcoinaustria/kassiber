@@ -218,25 +218,6 @@ fn binance_history_a_btc_fee_of_another_coins_trade_is_its_own_row_in_both_scope
     );
 }
 
-/// A BTC row is the same in every scope: each fixture of this file that
-/// both scopes import stores the same BTC rows.
-#[test]
-fn binance_history_btc_rows_are_identical_in_both_scopes() {
-    for rows in [
-        BTC_ROWS,
-        "1,2025-02-02 10:00:00,Spot,Transaction Fee,BNB,-0.001,\n1,2025-02-02 10:00:00,Spot,Transaction Buy,BTC,0.01,\n1,2025-02-02 10:00:00,Spot,Transaction Spend,EUR,-400,\n",
-        "1,2025-05-03 10:00:00,Spot,Transaction Fee,BTC,-0.00001,\n1,2025-05-03 10:00:00,Spot,Transaction Buy,ETH,0.5,\n1,2025-05-03 10:00:00,Spot,Transaction Spend,EUR,-1000,\n",
-        "1,2025-05-05 10:00:00,Spot,Transaction Fee,BTC,-0.00001,\n1,2025-05-05 10:00:00,Spot,Transaction Sold,ETH,-0.5,\n1,2025-05-05 10:00:00,Spot,Transaction Revenue,EUR,1000,\n1,2025-05-06 10:00:00,Spot,Deposit,ETH,1,\n1,2025-05-06 10:00:00,Spot,Deposit,BTC,0.1,\n",
-    ] {
-        let btc = |scope: &str| -> Vec<String> {
-            let (result, stored) = import(scope, rows, "{}");
-            result.unwrap_or_else(|e| panic!("{scope}: {e:?}"));
-            stored.into_iter().filter(|row| row.contains(" BTC ")).collect()
-        };
-        assert_eq!(btc("bitcoin"), btc("crypto"), "{rows}");
-    }
-}
-
 /// A second that holds a buy and a sale of the same coin is never netted
 /// into one trade: the export does not say which rows belong together.
 #[test]

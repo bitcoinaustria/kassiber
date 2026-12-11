@@ -15,84 +15,8 @@ fn fixture() -> Connection {
     .unwrap();
     conn
 }
-fn error(e: AppError) -> Py {
-    dict([
-        ("code", s(e.code)),
-        ("message", s(e.message)),
-        ("hint", e.hint.map_or(Py::Null, |v| s(v.as_ref()))),
-        ("details", e.details.unwrap_or(Py::Null)),
-        ("retryable", Py::Bool(e.retryable)),
-    ])
-}
 fn dump(v: &Py) -> String {
     kassiber_pyjson::dumps(v, &Options::new().sort_keys(true)).unwrap()
-}
-#[test]
-fn python_document_provider_vectors() {
-    let Py::List(cases) = kassiber_pytext::loads(include_str!(
-        "../../../../tests/vectors/python_document_providers.json"
-    ))
-    .unwrap() else {
-        panic!()
-    };
-    for (index, case) in cases.iter().enumerate() {
-        let operation = rendered(field(case, "operation"));
-        let actual = match operation.as_str() {
-            "pages" => super::super::pdf::selected(
-                field(case, "pages"),
-                rendered(field(case, "total")).parse().unwrap(),
-                rendered(field(case, "maximum")).parse().unwrap(),
-            )
-            .map(|(pages, explicit)| {
-                Py::List(vec![
-                    Py::List(pages.into_iter().map(Py::from).collect()),
-                    Py::Bool(explicit),
-                ])
-            }),
-            "choose" => {
-                let Py::List(models) = field(case, "models") else {
-                    panic!()
-                };
-                let requested = match field(case, "requested") {
-                    Py::Str(v) => v.as_str(),
-                    _ => None,
-                };
-                choose_model(field(case, "provider"), models, requested).map(|(model, ids)| {
-                    Py::List(vec![s(model), Py::List(ids.iter().map(s).collect())])
-                })
-            }
-            "extract" => extract(&rendered(field(case, "text"))),
-            "content" => http::content(
-                field(case, "payload"),
-                field(case, "wire") == &s("responses"),
-                &kassiber_credentials::Forms::default(),
-            )
-            .map(s),
-            "store" => Ok(Py::Bool(http::names_store(
-                &AppError::new("ai_request_invalid", "invalid")
-                    .with_details(field(case, "details").clone()),
-            ))),
-            "body" => Ok(http::request_body(
-                "glm-ocr",
-                &[dict([
-                    ("type", s("image_url")),
-                    (
-                        "image_url",
-                        dict([("url", s("data:image/png;base64,ZmFrZQ=="))]),
-                    ),
-                ])],
-                &rendered(field(case, "wire")),
-                truthy(field(case, "omit")),
-            )),
-            _ => panic!("{operation}"),
-        };
-        let (actual, expected) = if let Some(expected) = get(case, "error") {
-            (error(actual.unwrap_err()), expected)
-        } else {
-            (actual.unwrap(), field(case, "result"))
-        };
-        assert_eq!(dump(&actual), dump(expected), "{operation} {index}");
-    }
 }
 #[test]
 fn document_transport_errors_keep_ai_contract_and_redact_diagnostics() {

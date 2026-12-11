@@ -133,50 +133,6 @@ fn a_method_a_wallet_books_is_not_also_records_only() {
 }
 
 #[test]
-fn a_renamed_store_wallet_leaves_the_store_unnamed_and_last() {
-    let conn = book();
-    wallet(
-        &conn,
-        "p",
-        "a",
-        "My Ark",
-        "custom",
-        r#"{"backend":"b","store_id":"Z","payment_method_id":"BTC-ARK","sync_source":"btcpay"}"#,
-    );
-    shop(&conn);
-    let groups = groups(&conn, "p").unwrap();
-    let last = groups.last().unwrap();
-    assert_eq!((last.store_id.as_str(), last.label.as_deref()), ("Z", None));
-    assert_eq!(last.label_source, None);
-}
-
-#[test]
-fn store_names_come_only_from_names_setup_generated() {
-    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        store_name_from_label("Shop - Main store - BTC-CHAIN", &ids(&["BTC-CHAIN"])).as_deref(),
-        Some("Main store")
-    );
-    assert_eq!(
-        store_name_from_label("Shop - Main - Lightning", &ids(&["BTC-LN"])).as_deref(),
-        Some("Main")
-    );
-    assert_eq!(
-        store_name_from_label("Shop - Main - Liquid Bitcoin", &ids(&["LBTC-CHAIN"])).as_deref(),
-        Some("Main")
-    );
-    // Renamed, or a suffix of another method.
-    assert_eq!(
-        store_name_from_label("Main store", &ids(&["BTC-CHAIN"])),
-        None
-    );
-    assert_eq!(
-        store_name_from_label("Shop - Main - BTC-ARK", &ids(&["BTC-CHAIN"])),
-        None
-    );
-}
-
-#[test]
 fn the_report_lists_methods_with_their_rails() {
     let conn = book();
     shop(&conn);

@@ -382,8 +382,3 @@ impl<'a> Invocation<'a> {
         }
     }
 }
-
-#[cfg(test)]
-pub(super) fn request_body(model: &str, parts: &[Py], wire: &str, omit: bool) -> Py {
-    body(model, parts, wire, omit)
-}

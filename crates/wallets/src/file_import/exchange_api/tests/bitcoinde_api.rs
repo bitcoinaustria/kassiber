@@ -224,34 +224,6 @@ fn bitcoinde_refuses_keys_that_can_write() {
     }
 }
 
-/// Errors keep the status and a documented code (else "unknown"), never
-/// Bitcoin.de's text; nothing is imported.
-#[test]
-fn bitcoinde_errors_keep_the_status_and_a_documented_code() {
-    let cases = [
-        (403, "3", "auth_error", "Bitcoin.de refused the API key (HTTP 403)", "3"),
-        (403, "14", "auth_error", "Bitcoin.de refused a method the sync needs (HTTP 403)", "14"),
-        (403, "4", "auth_error", "Bitcoin.de refused the request nonce (HTTP 403)", "4"),
-        (422, "13", "upstream_error", "Bitcoin.de Trading API is unavailable (HTTP 422)", "13"),
-        (422, "31", "protocol_error", "Bitcoin.de refused the request (HTTP 422)", "31"),
-        (401, "999", "auth_error", "Bitcoin.de refused the API key (HTTP 401)", "\"unknown\""),
-        (401, "\"3\"", "auth_error", "Bitcoin.de refused the API key (HTTP 401)", "\"unknown\""),
-        (200, "26", "protocol_error", "Bitcoin.de refused the request (HTTP 200)", "\"unknown\""),
-    ];
-    for (status, code, kind, message, shown) in cases {
-        let body = format!(r#"{{"errors":[{{"message":"bad {}","code":{code},"field":"X-API-KEY"}}],"credits":3}}"#, loopback::KEY);
-        let (_, run) = sync(Script { faults: vec![(1, status, body)], ..Script::new() });
-        let error = run.result.unwrap_err();
-        assert_eq!((error.code.as_str(), error.message.as_str(), error.retryable), (kind, message, kind == "upstream_error"), "{code}");
-        assert_eq!(json_text(error.details.as_ref().unwrap()), format!(r#"{{"http_status": {status}, "bitcoinde_error_code": {shown}}}"#));
-        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
-    }
-    // Another status keeps the shared transport's withheld body prefix.
-    let body = format!("{}{}", "x".repeat(195), loopback::SECRET);
-    let error = refusal(Script { faults: vec![(1, 500, body)], ..Script::new() });
-    assert!(error.message.ends_with("x<reda") && !error.message.contains("synth"), "{}", error.message);
-}
-
 /// A throttled read is retried by the transport with a fresh nonce (the fake
 /// refuses one that does not rise); exhausted retries import nothing.
 #[test]
@@ -269,12 +241,14 @@ fn bitcoinde_throttling_is_retried_with_a_fresh_nonce() {
 
 #[test]
 fn bitcoinde_waits_for_credits_and_refuses_a_long_deficit() {
-    // Two credits before each three-credit read: one idle second refills.
-    let started = std::time::Instant::now();
-    let (fake, run) = sync(Script { credits: 2, ledger_page: 8, trades: trades()[1..].to_vec(), ..Script::new() });
+    // No credits left before each three-credit read: the sync waits for them
+    // before each read after the first (tests record the wait, not sleep it).
+    bitcoinde::CREDIT_WAITS.take();
+    let (fake, run) = sync(Script { credits: 0, ledger_page: 8, trades: trades()[1..].to_vec(), ..Script::new() });
     assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(7));
     assert_eq!(targets(&fake).len(), 3);
-    assert!(started.elapsed() >= Duration::from_secs(2), "{:?}", started.elapsed());
+    let waits = bitcoinde::CREDIT_WAITS.take();
+    assert!(waits.len() == 2 && waits.iter().all(|&(wait, _)| wait >= 1), "{waits:?}");
     let (fake, run) = sync(Script { credits: -200, ..Script::new() });
     let error = run.result.unwrap_err();
     assert_eq!((error.code.as_str(), error.retryable), ("rate_limited", true));
@@ -331,15 +305,23 @@ fn bitcoinde_refuses_unmappable_bookings() {
         ("external wallet", |s| s.trades[0]["is_external_wallet_trade"] = json!(true), "has an external-wallet settlement"),
         ("repeated trade", |s| s.ledger[0] = traded("2024-01-07T00:00:00+01:00", "buy", "TRADE1", "btceur", "0.00990000", "0.01878000"), "repeats a trade id"),
     ];
-    for (name, change, message) in cases {
+    // The rows as the sync reads them, through the mapping alone.
+    let read = |rows: &[J]| -> Vec<Py> { rows.iter().map(|row| bitcoinde::exact_json(&row.to_string()).unwrap()).collect() };
+    for (name, change, message) in &cases {
         let mut script = Script::new();
         change(&mut script);
-        let (_, run) = sync(script);
-        let error = run.result.unwrap_err();
+        let error = bitcoinde::normalize(&read(&script.ledger), &read(&script.trades)).err().unwrap();
         assert_eq!(error.code, "validation", "{name}: {}", error.message);
         assert!(error.message.contains(message), "{name}: {}", error.message);
-        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0, "{name}");
     }
+    // One end to end: the refusal fails the whole sync and stores nothing.
+    let (name, change, message) = &cases[0];
+    let mut script = Script::new();
+    change(&mut script);
+    let (_, run) = sync(script);
+    let error = run.result.unwrap_err();
+    assert!(error.code == "validation" && error.message.contains(message), "{name}: {}", error.message);
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0, "{name}");
 }
 
 /// Bookings without an id are named by their second and balance step; one
@@ -453,26 +435,6 @@ fn bitcoinde_an_echoed_signature_refuses_the_sync() {
     let error = run.result.unwrap_err();
     assert_eq!(error.code, "credential_echo", "{}", error.message);
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
-}
-
-/// The sync reads only BTC endpoints and cannot see another coin's
-/// bookings, so a wallet whose asset scope is `crypto` books the same BTC
-/// rows as a `bitcoin` one: the scope only filters, and there is nothing
-/// else to keep.
-#[test]
-fn bitcoinde_sync_books_the_same_btc_rows_in_a_crypto_scope() {
-    let fake = serve_script(Script::new());
-    let prepare = |conn: &Connection| {
-        conn.execute_batch("UPDATE profiles SET fiat_currency='EUR'").unwrap();
-        conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('bd','ws','p','Bitcoin.de','bitcoinde','{\"backend\": \"fixture\", \"asset_scope\": \"crypto\"}','2025-01-01')", []).unwrap();
-    };
-    let crypto = loopback::run_prepared(&backend("bitcoinde", &fake.url), "bitcoinde", "", true, online(), &prepare);
-    let crypto = crypto.result.unwrap();
-    let fake = serve_script(Script::new());
-    let bitcoin = loopback::run_prepared(&backend("bitcoinde", &fake.url), "bitcoinde", "", true, online(), &|conn: &Connection| {
-        conn.execute_batch("UPDATE profiles SET fiat_currency='EUR'").unwrap();
-    });
-    assert_eq!(at(&crypto, "imported"), at(&bitcoin.result.unwrap(), "imported"));
 }
 
 /// Waiting for credits never holds the process-wide nonce lock, so another

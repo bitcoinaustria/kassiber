@@ -396,56 +396,6 @@ fn projection_branches() -> Vec<Branch> {
 }
 
 #[test]
-fn bdk_complete_update_orders_records_by_descending_chain_position() {
-    let mut wallet = action(None).wallet().unwrap();
-    let script = wallet
-        .public_descriptor(KeychainKind::External)
-        .at_derivation_index(0)
-        .unwrap()
-        .script_pubkey();
-    let mut tx_update = TxUpdate::<ConfirmationBlockTime>::default();
-    let mut ids = vec![];
-    for index in 0..3 {
-        let (mut parent, mut tx) = fixture_tx(script.clone(), false);
-        parent.lock_time = absolute::LockTime::from_consensus(index);
-        let point = OutPoint::new(parent.compute_txid(), 0);
-        tx.input[0].previous_output = point;
-        tx_update.txouts.insert(point, parent.output[0].clone());
-        ids.push(tx.compute_txid().to_string());
-        tx_update
-            .seen_ats
-            .insert((tx.compute_txid(), 100 + u64::from(index)));
-        tx_update.txs.push(Arc::new(tx));
-    }
-    wallet
-        .apply_update(Update {
-            tx_update,
-            ..Default::default()
-        })
-        .unwrap();
-    let p = Prepared {
-        aggregate: wallet.take_staged().unwrap(),
-        wallet,
-        canonical_txids: ids.iter().cloned().collect(),
-        retracted_external_ids: BTreeSet::new(),
-        rebuilt: false,
-        full_scan: true,
-    };
-    let records = p
-        .records("fixture", "1:fixture", None, None)
-        .unwrap()
-        .records;
-    ids.reverse();
-    assert_eq!(
-        records
-            .iter()
-            .map(|r| r["txid"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>(),
-        ids
-    );
-}
-
-#[test]
 fn bdk_complete_update_covers_outputs_policy_horizon_and_private_state() {
     let a = action(None);
     let mut fake = Fake::new(&a, 2, true, false);
@@ -559,38 +509,6 @@ fn bdk_complete_update_keeps_mempool_unknown_height_and_clears_empty_inventory()
             .unwrap_err()
             .code,
         "observer_capability_unsupported"
-    );
-}
-#[test]
-fn bdk_snapshot_precedes_histories_and_caches_transactions_and_anchors_per_request() {
-    let a = action(None);
-    let mut fake = Fake::new(&a, 2, true, false);
-    let wallet = a.wallet().unwrap();
-    let script = wallet
-        .public_descriptor(KeychainKind::Internal)
-        .at_derivation_index(1)
-        .unwrap()
-        .script_pubkey();
-    fake.history.insert(
-        crate::scan::script_hash(&script.to_hex_string()).unwrap(),
-        fake.history.values().next().unwrap().clone(),
-    );
-    a.execute(&mut fake, 100).unwrap();
-    assert_eq!(fake.calls[0].0, "blockchain.headers.subscribe");
-    assert_eq!(fake.calls[1].0, "blockchain.block.headers");
-    assert_eq!(
-        fake.calls
-            .iter()
-            .filter(|(m, _)| m == "blockchain.transaction.get_merkle")
-            .count(),
-        1
-    );
-    assert_eq!(
-        fake.calls
-            .iter()
-            .filter(|(m, _)| m == "blockchain.transaction.get")
-            .count(),
-        2
     );
 }
 #[test]

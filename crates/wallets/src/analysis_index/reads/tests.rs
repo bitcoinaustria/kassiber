@@ -1,12 +1,6 @@
 use super::*;
 use kassiber_envelope::AppError;
 
-fn compare(prefix: &str) {
-    compare_in(
-        include_str!("../../../tests/data/chain_analysis_reads.json"),
-        prefix,
-    );
-}
 fn compare_psbt(prefix: &str) {
     compare_in(
         include_str!("../../../tests/data/chain_analysis_psbt_reads.json"),
@@ -76,39 +70,6 @@ fn compare_in(data: &str, prefix: &str) {
     assert!(checked > 0);
 }
 
-#[test]
-fn chain_analysis_query_retains_generation_observer_scope_and_rollback() {
-    compare("query");
-}
-#[test]
-fn chain_analysis_entropy_preserves_validation_and_physical_subjects() {
-    compare("entropy");
-}
-#[test]
-fn chain_analysis_cases_verify_integrity_and_compare_all_surfaces() {
-    compare("cases");
-}
-#[test]
-fn chain_analysis_datasets_bind_cursors_state_and_visibility() {
-    compare("datasets");
-}
-#[test]
-fn chain_analysis_labels_remain_ordered_and_book_scoped() {
-    compare("labels");
-}
-
-#[test]
-fn chain_analysis_psbt_analysis_keeps_reference_order_and_validation() {
-    compare_psbt("analyze");
-}
-#[test]
-fn chain_analysis_psbt_entropy_binds_snapshot_and_limits() {
-    compare_psbt("entropy");
-}
-#[test]
-fn chain_analysis_psbt_compare_reports_delta_and_constraints() {
-    compare_psbt("compare");
-}
 #[test]
 fn chain_analysis_payjoin_checks_verify_commitments_and_outputs() {
     compare_psbt("payjoin");

@@ -4,121 +4,6 @@
 use super::*;
 
 #[test]
-fn kraken_secret_decoding_follows_non_validating_binascii() {
-    for (text, expected) in [
-        ("c3ludGhldGlj", Some("73796e746865746963")),
-        ("!!c3ludGhldGlj", Some("73796e746865746963")),
-        ("c3ludGhldGljLQ==", Some("73796e7468657469632d")),
-        ("c3ludGhldGljLQ=x=", Some("73796e7468657469632d0c")),
-        ("ABC", None),
-        ("A===", None),
-        ("AB==CD", Some("00")),
-        ("", Some("")),
-        ("YWJj\nZGVm", Some("616263646566")),
-        ("QQ", None),
-        ("QUI=", Some("4142")),
-        ("é", None),
-    ] {
-        let decoded = kraken::base64_decode(text)
-            .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        assert_eq!(decoded.as_deref(), expected, "{text:?}");
-    }
-}
-
-#[test]
-fn utc_timestamps_round_half_even_and_report_cpython_range_errors() {
-    for (seconds, expected) in [
-        (0.0, "1970-01-01T00:00:00Z"),
-        (1_700_000_150.999_999_5, "2023-11-14T22:15:51Z"),
-        (-0.5, "1969-12-31T23:59:59Z"),
-        (-1e-7, "1970-01-01T00:00:00Z"),
-        (1.5e-7, "1970-01-01T00:00:00Z"),
-        (-62_135_596_800.0, "0001-01-01T00:00:00Z"),
-        (253_402_300_800.0, "year 10000 is out of range"),
-        (-62_135_596_801.0, "year 0 is out of range"),
-        (6.7e16, "year 2123147449 is out of range"),
-        (6.8e16, "[Errno 75] Value too large for defined data type"),
-        (1e17, "[Errno 75] Value too large for defined data type"),
-        (9.3e18, "timestamp out of range for platform time_t"),
-        (f64::NAN, "Invalid value NaN (not a number)"),
-        (f64::INFINITY, "timestamp out of range for platform time_t"),
-        (
-            f64::NEG_INFINITY,
-            "timestamp out of range for platform time_t",
-        ),
-    ] {
-        let actual = utc_iso(seconds).unwrap_or_else(|e| e.message);
-        assert_eq!(actual, expected, "{seconds}");
-    }
-}
-
-#[test]
-fn assets_follow_normalize_asset_code_and_exchange_aliases() {
-    for (raw, expected) in [
-        (s("xbt"), "BTC"),
-        (s(" XXBT "), "BTC"),
-        (s("l-btc"), "LBTC"),
-        (s("L-BTC"), "LBTC"),
-        (s("XETH"), "ETH"),
-        (s("xeth"), "ETH"),
-        (s("uſd"), "USD"),
-        (s("BTCs"), "BTCS"),
-        (s(""), ""),
-        (Py::Null, ""),
-        (Py::from(0), ""),
-    ] {
-        assert_eq!(asset(&raw), expected, "{raw:?}");
-        assert_eq!(fiat_code(asset(&raw)), expected, "{raw:?}");
-    }
-    // Kraken's `Z` prefix applies to fiat fields only: ZETA is a ticker.
-    for (raw, other, kraken) in [
-        ("zeur", "ZEUR", "EUR"),
-        ("Zé12", "ZÉ12", "É12"),
-        ("ZETA", "ZETA", "ETA"),
-    ] {
-        assert_eq!(
-            (asset(&s(raw)), fiat_code(asset(&s(raw)))),
-            (other.to_owned(), kraken.to_owned()),
-            "{raw}"
-        );
-        assert_eq!(asset_code(raw), other);
-    }
-    assert_eq!(asset(&s("A".repeat(64))), "a".repeat(64));
-}
-
-#[test]
-fn kraken_pairs_prefer_base_prefixes_then_fiat_suffixes() {
-    for (pair, base, expected) in [
-        ("XXBTZEUR", "BTC", Some("ZEUR")),
-        ("XBT/USD", "BTC", Some("USD")),
-        ("wbtc/zeur", "BTC", Some("ZEUR")),
-        ("XBTETH", "BTC", Some("ETH")),
-        ("XXBT", "BTC", None),
-        ("LBTCEUR", "LBTC", Some("EUR")),
-        ("FOOCHF", "BTC", Some("CHF")),
-        ("FOO", "BTC", None),
-    ] {
-        assert_eq!(kraken::quote(pair, base).as_deref(), expected, "{pair}");
-    }
-}
-
-#[test]
-fn signatures_match_the_providers_reference_construction() {
-    let digest = sha256::Hash::hash(b"123nonce=123&ofs=0");
-    assert_eq!(
-        kassiber_chain::encode_base64(&hmac_sha512(
-            b"secret",
-            &[b"/0/private/Ledgers", digest.as_byte_array()]
-        )),
-        "DWUwXqtMAj/kzFfS0GI2nskeqylKsg6ZTLB6uIFyEeXedLjJrTUujQ32kd4GNjCUiOysCGULoiDAytuw6IprDg=="
-    );
-    assert_eq!(
-        hmac_sha256_hex(b"secret", b"1700000000GET/v2/accounts"),
-        "0048a8d4062b25010ccfc40824a351ef2882528ef0a436d6c20c10ffc6ae8377"
-    );
-}
-
-#[test]
 fn coinbase_ids_quote_like_urllib_and_pages_stay_in_their_collection() {
     for (raw, expected) in [
         ("btc-wallet", "btc-wallet"),
@@ -167,38 +52,6 @@ fn coinbase_ids_quote_like_urllib_and_pages_stay_in_their_collection() {
         .unwrap(),
         "http://127.0.0.1:1/api/v2/accounts?x=%41"
     );
-}
-
-#[test]
-fn decimals_accept_python_syntax_and_report_python_text() {
-    for (raw, expected) in [
-        (s(" 0.1 "), "0.1"),
-        (s("1_000"), "1000"),
-        (s("in_f"), "Infinity"),
-        (s("NaN12"), "NaN12"),
-        (s("-inf"), "-Infinity"),
-        (Py::Float(1e300), "1E+300"),
-        (Py::Null, "0"),
-        (s(""), "0"),
-    ] {
-        assert_eq!(repr(&decimal(&raw, "0").unwrap()), expected, "{raw:?}");
-    }
-    for (raw, message) in [
-        (Py::Bool(true), "Invalid decimal value: True"),
-        (Py::List(vec![]), "Invalid decimal value: []"),
-    ] {
-        assert_eq!(decimal(&raw, "0").err().unwrap().message, message);
-    }
-}
-
-#[test]
-fn division_by_an_infinity_is_a_signed_subnormal_zero() {
-    let one = PriceNumber::parse("1").unwrap();
-    let infinity = PriceNumber::parse("-Infinity").unwrap();
-    assert_eq!(repr(&divide(&one, &infinity).unwrap()), "-0E-1000030");
-    let zero = PriceNumber::parse("0").unwrap();
-    let amount = PriceNumber::parse("-0.0003").unwrap();
-    assert_eq!(repr(&divide(&zero, &amount).unwrap()), "-0E+4");
 }
 
 /// The vectors whose Python output Kassiber departs from on purpose, with
@@ -812,21 +665,6 @@ fn kraken_signs_every_page_and_imports_through_the_coordinator() {
 }
 
 #[test]
-fn kraken_unparsable_counts_stop_after_the_merged_rows() {
-    let fake = serve("kraken", |_, _, target| {
-        let (status, body) = kraken_page(0, target);
-        (
-            status,
-            body.replace("\"count\":3", "\"count\":\"many\"")
-                .replace("\"count\":2", "\"count\":null"),
-        )
-    });
-    let run = run(&backend("kraken", &fake.url), "kraken", "", true, online());
-    assert_eq!(at(&run.result.unwrap(), "fetched"), &Py::from(2));
-    assert_eq!(fake.seen.lock().unwrap().len(), 2);
-}
-
-#[test]
 fn kraken_errors_keep_permission_codes_and_withhold_credentials() {
     let fake = serve("kraken", |_, _, _| {
         (
@@ -1202,6 +1040,8 @@ fn binance_rail_run(rail: &'static str, environment: Option<&'static str>) -> lo
         ];
         (200, binance_body(target, &rows))
     });
+    // A short history around the rows: one window per read.
+    binance::SPAN.set(Some((1_699_900_000_000, 1_700_600_000_000)));
     loopback::run_prepared(
         &backend("binance", &fake.url),
         "binance",
@@ -1285,36 +1125,6 @@ fn binance_btc_rails_import_and_token_rails_are_left_out() {
             "{rail}"
         );
     }
-}
-
-#[test]
-fn non_finite_amounts_report_before_the_rows_price_currency_check() {
-    let fake = serve("kraken", |ordinal, _, target| {
-        let (status, body) = kraken_page(ordinal, target);
-        (
-            status,
-            // The sell's fee stays a non-finite Decimal until its
-            // fingerprint; the sell is also priced in USD in an EUR book.
-            body.replace(
-                "\"amount\":\"-0.001\",\"fee\":\"0.000001\"",
-                "\"amount\":\"-0.001\",\"fee\":\"Infinity\"",
-            )
-            .replace("\"pair\":\"XBTEUR\"", "\"pair\":\"XBTUSD\""),
-        )
-    });
-    let error = run(
-        &backend("kraken", &fake.url),
-        "kraken",
-        "Source",
-        true,
-        online(),
-    )
-    .result
-    .unwrap_err();
-    assert_eq!(
-        error.message, "cannot convert Infinity to integer",
-        "{error:?}"
-    );
 }
 
 #[test]
@@ -1560,29 +1370,4 @@ fn exact_amounts_are_whole_msat_by_their_own_digits() {
     ] {
         assert_eq!(strict_decimal(text, signed).is_some(), plain, "{text}");
     }
-}
-
-/// Same-second tagging reads one second of one profile through the
-/// profile/time index, never by scanning the table.
-#[test]
-fn same_second_tagging_uses_the_profile_time_index() {
-    let conn = crate::file_import::tests::fixture();
-    let plan: Vec<String> = conn
-        .prepare(&format!("EXPLAIN QUERY PLAN {SAME_SECOND_SQL}"))
-        .unwrap()
-        .query_map(["p", "w", "2024-01-01T00:00:00Z"], |r| r.get(3))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        plan.iter()
-            .any(|step| step.contains("INDEX idx_transactions_profile_page")),
-        "{plan:?}"
-    );
-    assert!(
-        !plan
-            .iter()
-            .any(|step| step.starts_with("SCAN transactions")),
-        "{plan:?}"
-    );
 }

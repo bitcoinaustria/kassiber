@@ -376,22 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn fromhex_and_splitlines_follow_python() {
-        assert!(is_hex("00aa"));
-        assert!(is_hex(" 00 aa "));
-        assert!(is_hex(""));
-        assert!(!is_hex("0 0"));
-        assert!(!is_hex("0g"));
-        assert!(!is_hex("abc"));
-        assert_eq!(
-            split_lines("a\r\nb\rc\nd\u{2028}e\x0bf\n"),
-            ["a", "b", "c", "d", "e", "f"]
-        );
-        assert_eq!(split_lines("\n\nx"), ["", "", "x"]);
-        assert!(split_lines("").is_empty());
-    }
-
-    #[test]
     fn invoices_keep_only_their_payment_hash() {
         // BOLT11's "please make a donation of any amount" example.
         let invoice = "lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql";

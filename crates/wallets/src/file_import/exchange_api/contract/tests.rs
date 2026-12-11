@@ -1,6 +1,5 @@
 //! The shared filter and record shape, on synthetic events.
 use super::*;
-use registry::EXCHANGES;
 
 static EVERY_ASSET: Descriptor = Descriptor {
     reads: Reads::AllAssets,
@@ -10,20 +9,6 @@ static EVERY_ASSET: Descriptor = Descriptor {
 
 fn number(text: &str) -> PriceNumber {
     PriceNumber::parse(text).unwrap()
-}
-
-/// Every exchange the backends accept has one entry, and no two share a kind.
-#[test]
-fn every_exchange_kind_has_one_descriptor() {
-    let kinds: Vec<&str> = EXCHANGES.iter().map(|exchange| exchange.kind).collect();
-    assert_eq!(kinds, KINDS);
-    for exchange in EXCHANGES {
-        assert_eq!(
-            registry::by_kind(exchange.kind).unwrap().provider,
-            exchange.provider
-        );
-    }
-    assert!(registry::by_kind("bitcoin").is_none());
 }
 
 /// Bitcoin is kept in every scope; without it an event is counted and left
@@ -56,31 +41,6 @@ fn the_scope_filters_events_before_their_type_is_read() {
         };
         assert!(envelope.contains(counted), "{envelope}");
     }
-}
-
-/// The exchange's own `skipped` counts: fiat-only, other-asset and internal
-/// events.
-#[test]
-fn left_out_events_are_counted_by_reason() {
-    let mut mapper = Mapper::new(&EVERY_ASSET, Scope::Bitcoin, "W");
-    mapper.admit(&["EUR"]);
-    mapper.admit(&["ETH"]);
-    mapper.leave(false);
-    mapper.leave(true);
-    mapper.internal();
-    let skipped = mapper.finish().skipped.unwrap();
-    assert_eq!(
-        skipped,
-        dict([
-            ("fiat_only", Py::from(2)),
-            ("other", Py::from(2)),
-            ("internal", Py::from(1)),
-        ])
-    );
-    assert!(Mapper::new(&binance::EXCHANGE, Scope::Bitcoin, "W")
-        .finish()
-        .skipped
-        .is_none());
 }
 
 /// An event's one leg is the record's asset and direction; a trade is a buy

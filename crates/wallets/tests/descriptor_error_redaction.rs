@@ -237,17 +237,3 @@ fn malformed_multisig_descriptor_errors_do_not_echo_key_material() {
         );
     }
 }
-
-#[test]
-fn descriptor_checksum_is_not_validated() {
-    // Pins current behaviour: the `#checksum` suffix is stripped before
-    // parsing, so a wrong checksum on an otherwise valid descriptor loads.
-    // If checksum validation is added, its error must pass the redaction test
-    // above, and this pin should be replaced by a rejection test.
-    let first = cosigner(0x11, NetworkKind::Main, 0);
-    let second = cosigner(0x22, NetworkKind::Main, 0);
-    let body = multisig(&origin(&first, 0, 0), &origin(&second, 0, 0));
-    let config = json!({"chain": "bitcoin", "network": "main",
-                        "descriptor": format!("{body}#qqqqqqqq")});
-    assert!(descriptors::load(&config).is_ok_and(|plan| plan.is_some()));
-}

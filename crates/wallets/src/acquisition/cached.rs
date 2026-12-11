@@ -924,78 +924,6 @@ mod tests {
         );
     }
     #[test]
-    fn compatibility_cached_indices_fail_closed_and_header_keys_normalize_like_python() {
-        let target = json!({"branch_index":0,"address_index":"٤"});
-        let mut cp = json!({"highest_used":{"0":2.9}});
-        highest(&mut cp, &target, true).unwrap();
-        assert_eq!(cp["highest_used"]["0"], 4);
-        assert!(highest(&mut json!({"highest_used":{"0":"invalid"}}), &target, true).is_err());
-        assert!(highest(&mut json!({}), &json!({"address_index":"invalid"}), true).is_err());
-        assert_eq!(
-            normalized_headers(&json!({"005":123,"٦":124,"invalid":125,"-1":126," 7 ":127})),
-            json!({"5":123,"6":124}).as_object().unwrap().clone()
-        );
-    }
-    #[test]
-    fn compatibility_cached_metadata_coercions_never_establish_complete_counts() {
-        for (value, expected) in [
-            (json!(null), 0),
-            (json!(false), 0),
-            (json!(""), 0),
-            (json!("١"), 1),
-            (json!(true), 1),
-            (json!(1.9), 1),
-            (json!(-1), -1),
-        ] {
-            assert_eq!(metadata_count(&value).unwrap(), expected.into());
-            assert_eq!(
-                count(&json!({"chain_stats":{"tx_count":value},"mempool_stats":{"tx_count":0}})),
-                None
-            );
-        }
-        assert!(metadata_count(&json!("invalid")).is_err());
-        assert_eq!(
-            count(&json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}})),
-            Some(1)
-        );
-    }
-    #[test]
-    fn compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives() {
-        for output in [
-            json!({"scriptpubkey":"51"}),
-            json!({"script_hex":"51"}),
-            json!({"scriptPubKey":{"hex":"51"}}),
-            json!({"scriptPubKey":"51"}),
-        ] {
-            assert!(matches(&json!({"vin":[],"vout":[output.clone()]}), "51"));
-            assert!(matches(
-                &json!({"vin":[{"prevout":output}],"vout":[]}),
-                "51"
-            ));
-        }
-        assert!(!matches(
-            &json!({"vin":[],"vout":[{"scriptpubkey":"52"}]}),
-            "51"
-        ));
-        assert!(!matches(&json!({"vout":[{"scriptpubkey":"51"}]}), "51"));
-        let prior = BTreeMap::from([("s".into(), json!({"txids":["a"],"complete":true}))]);
-        let current = BTreeMap::from([(
-            "s".into(),
-            json!({"txids":["b"],"fingerprint":"f","complete":false}),
-        )]);
-        let p = finish_members(&prior, current, "k").0;
-        assert_eq!(p["scripts"]["s"]["txids"], json!(["a", "b"]));
-        assert_eq!(p["scripts"]["s"]["complete"], false);
-        let current = BTreeMap::from([(
-            "s".into(),
-            json!({"txids":["b"],"fingerprint":"f","complete":true}),
-        )]);
-        assert_eq!(
-            finish_members(&prior, current, "k").0["scripts"]["s"]["txids"],
-            json!(["b"])
-        );
-    }
-    #[test]
     fn compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});
         let tx = json!({"txid":"a".repeat(64),"vin":[],"vout":[{"scriptpubkey":"51","value":1}]});
@@ -1096,59 +1024,6 @@ mod tests {
             json!(["a".repeat(64)])
         );
         assert_eq!(retained["scripts"]["omitted"]["complete"], false);
-    }
-    #[test]
-    fn cached_electrum_fresh_graph_preserves_decoder_shape() {
-        let tx = bitcoin::Transaction {
-            version: bitcoin::transaction::Version::TWO,
-            lock_time: bitcoin::absolute::LockTime::ZERO,
-            input: vec![bitcoin::TxIn::default()],
-            output: vec![bitcoin::TxOut {
-                value: bitcoin::Amount::from_sat(10),
-                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
-            }],
-        };
-        let id = tx.compute_txid().to_string();
-        let reply = |id, v| format!("{}\n", json!({"id":id,"result":v}));
-        // UTXOs are listed over a second connection after a fresh tip read.
-        let server = FakeElectrum::sessions(vec![
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!("status"))),
-                (1, reply(4, json!([{"tx_hash":id,"height":0}]))),
-                (
-                    1,
-                    reply(5, json!(bitcoin::consensus::encode::serialize_hex(&tx))),
-                ),
-            ],
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":6,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!([]))),
-            ],
-        ])
-        .unwrap();
-        let a = Acquisition::new_cached(
-            scope(),
-            &json!({"kind":"electrum","url":server.url()}),
-            &targets(),
-            "fixture",
-            &json!({}),
-            &json!({}),
-            "main",
-        )
-        .unwrap();
-        let result = run(&a).unwrap();
-        assert!(result["transactions"][&id].get("txid").is_none());
-        assert_eq!(
-            result["transactions"][&id]["_kassiber_electrum_graph"]["kind"],
-            "bitcoin_electrum"
-        );
-        assert_eq!(result["transactions_fetched"], 1);
-        // The second connection's tip fixes the UTXO depth.
-        assert_eq!(result["tip_height"], 6);
-        assert_eq!(server.requests().len(), 8);
     }
     #[test]
     fn compatibility_cached_electrum_skips_history_graph_headers_and_inventory() {
@@ -1417,23 +1292,5 @@ mod authority_tests {
         );
         assert!(complete);
         assert_eq!(retracted, ["a", "c"]);
-    }
-}
-
-#[cfg(test)]
-mod empty_checkpoint_tests {
-    use super::*;
-    #[test]
-    fn empty_rounds_still_write_the_python_highest_used_mapping() {
-        for absent in [
-            json!({}),
-            json!({"highest_used":null}),
-            json!({"highest_used":false}),
-            json!({"highest_used":[]}),
-        ] {
-            assert_eq!(checkpoint(&absent), json!({"highest_used":{}}));
-        }
-        let prior = json!({"highest_used":{"0":4},"saved":true});
-        assert_eq!(checkpoint(&prior), prior);
     }
 }

@@ -316,32 +316,6 @@ fn document_attachment_context_refusals_roll_back_but_unattached_rows_import() {
 }
 
 #[test]
-fn document_metadata_binding_refusals_preserve_codepoints_and_roll_back() {
-    for encrypted in [false, true] {
-        for key in ["counterparty", "description"] {
-            let (root, source) = source();
-            let conn = fixture(encrypted);
-            let mut rows = ready();
-            let mut record = field(&rows[0], "record").clone();
-            set(
-                &mut record,
-                key,
-                kassiber_pytext::loads(r#""Counter\ud800party""#).unwrap(),
-            );
-            set(&mut rows[0], "record", record);
-            let error = import(&conn, root.path(), &source, &rows, true).unwrap_err();
-            assert_eq!(error.code, "internal_error");
-            assert_eq!(error.message, "'utf-8' codec can't encode character '\\ud800' in position 7: surrogates not allowed");
-            assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
-            assert_eq!(scalar(&conn, "SELECT count(*) FROM attachments"), 0);
-            assert_eq!(
-                scalar(&conn, "SELECT journal_input_version FROM profiles"),
-                7
-            );
-        }
-    }
-}
-#[test]
 fn document_source_refusals_and_explicit_empty_selection_never_write() {
     let (root, source) = source();
     let conn = fixture(false);

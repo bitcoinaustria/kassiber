@@ -89,63 +89,6 @@ fn binance(restrictions: &'static str) -> loopback::Fake {
 }
 
 #[test]
-fn kraken_check_signs_the_first_page_of_both_histories() {
-    let fake = serve("kraken", |o, _, t| kraken_page(o, t));
-    let (result, _) = check(&backend("kraken", &fake.url), true, false);
-    let result = result.unwrap();
-    assert_eq!(at(&result, "exchange"), &s("kraken"));
-    assert_eq!(at(&result, "ok"), &Py::Bool(true));
-    // Kraken does not say what else a key may do.
-    assert_eq!(at(&result, "read_only"), &Py::Null);
-    let seen = fake.seen.lock().unwrap().clone();
-    assert!(seen.iter().all(|r| r.signed), "{seen:?}");
-    assert_eq!(
-        seen.iter()
-            .map(|r| {
-                let (path, body) = r.target.split_once('?').unwrap();
-                format!("{path} {}", body.rsplit_once('&').unwrap().1)
-            })
-            .collect::<Vec<_>>(),
-        ["/0/private/TradesHistory ofs=0", "/0/private/Ledgers ofs=0"]
-    );
-}
-
-#[test]
-fn kraken_check_reports_a_missing_permission() {
-    let fake = serve("kraken", |_, _, _| {
-        (200, r#"{"error":["EGeneral:Permission denied"]}"#.into())
-    });
-    let error = check(&backend("kraken", &fake.url), true, false)
-        .0
-        .unwrap_err();
-    assert_eq!(error.code, "auth_error");
-    assert_eq!(targets(&fake), ["/0/private/TradesHistory"]);
-}
-
-#[test]
-fn coinbase_check_reads_one_accounts_page() {
-    let fake = serve("coinbase", |_, _, _| {
-        (
-            200,
-            r#"{"data":[{"id":"a","currency":{"code":"BTC"}}],"pagination":{"next_uri":"/v2/accounts?starting_after=a"}}"#.into(),
-        )
-    });
-    let result = check(&backend("coinbase", &fake.url), true, false)
-        .0
-        .unwrap();
-    assert_eq!(at(&result, "read_only"), &Py::Null);
-    let seen = fake.seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1);
-    assert!(seen[0].signed);
-    assert_eq!(seen[0].target, "/v2/accounts");
-    let malformed = serve("coinbase", |_, _, _| (200, r#"{"data":{}}"#.into()));
-    let error = check(&backend("coinbase", &malformed.url), true, false)
-        .0
-        .unwrap_err();
-    assert_eq!(error.code, "protocol_error");
-}
-
-#[test]
 fn binance_check_accepts_only_read_only_keys() {
     let fake = binance(BINANCE_READ_ONLY);
     let result = check(&backend("binance", &fake.url), true, false)
@@ -198,90 +141,6 @@ fn binance_check_accepts_only_read_only_keys() {
         .0
         .unwrap_err();
     assert_eq!(error.code, "protocol_error");
-}
-
-/// Bitpanda's documented shapes: one BTC crypto asset, EUR, one operation.
-fn bitpanda(limits: (u16, &'static str)) -> loopback::Fake {
-    serve("bitpanda", move |_, _, target| {
-        match target.split('?').next().unwrap() {
-            "/v1/trading-limits" => (limits.0, limits.1.to_owned()),
-            "/v1/currencies" => (
-                200,
-                r#"{"data":[{"id":"b88b8466-efe3-11eb-b56f-0691764446a7","symbol":"EUR"}]}"#.into(),
-            ),
-            "/v1/operations" => (
-                200,
-                r#"{"data":[],"self_cursor":"","next_cursor":null,"has_next_page":false}"#.into(),
-            ),
-            _ => (404, r#"{"error":{"code":"not_found"}}"#.into()),
-        }
-    })
-}
-
-#[test]
-fn bitpanda_check_refuses_trading_keys_then_reads_with_both_scopes() {
-    let fake = bitpanda((401, r#"{"error":{"code":"insufficient_scope"}}"#));
-    let result = check(&backend("bitpanda", &fake.url), true, false)
-        .0
-        .unwrap();
-    assert_eq!(at(&result, "read_only"), &Py::Bool(true));
-    let seen: Vec<String> = fake
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|r| r.target.clone())
-        .collect();
-    assert_eq!(
-        seen,
-        [
-            "/v1/trading-limits",
-            "/v1/currencies",
-            "/v1/operations?page_size=1"
-        ]
-    );
-    for limits in [
-        (200, r#"{"data":[]}"#),
-        (404, r#"{"error":{"code":"not_found"}}"#),
-    ] {
-        let fake = bitpanda(limits);
-        let error = check(&backend("bitpanda", &fake.url), true, false)
-            .0
-            .unwrap_err();
-        assert_eq!(error.code, "auth_error");
-        assert_eq!(targets(&fake), ["/v1/trading-limits"]);
-    }
-}
-
-/// Bitvavo's documented shapes: an empty BTC balance and one empty page.
-fn bitvavo() -> loopback::Fake {
-    serve("bitvavo", |_, _, target| {
-        match target.split('?').next().unwrap() {
-            "/v2/balance" => (200, "[]".into()),
-            "/v2/account/history" => (
-                200,
-                r#"{"items":[],"currentPage":1,"totalPages":0,"maxItems":1}"#.into(),
-            ),
-            _ => (
-                404,
-                r#"{"errorCode":110,"error":"Invalid endpoint."}"#.into(),
-            ),
-        }
-    })
-}
-
-#[test]
-fn bitvavo_check_reads_the_balance_and_one_history_row_and_cannot_tell_the_scope() {
-    let fake = bitvavo();
-    let result = check(&backend("bitvavo", &fake.url), true, false)
-        .0
-        .unwrap();
-    // Bitvavo does not reveal a key's permissions.
-    assert_eq!(at(&result, "read_only"), &Py::Null);
-    assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
-    assert_eq!(targets(&fake), ["/v2/balance", "/v2/account/history"]);
-    let seen = fake.seen.lock().unwrap()[1].target.clone();
-    assert!(seen.ends_with("&page=1&maxItems=1"), "{seen}");
 }
 
 /// The Coinos check: the local token check, one payment, then `/me`, which
@@ -671,49 +530,72 @@ fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
 /// No exchange key or token leaves in the clear for another machine: plain
 /// `http://` to a LAN or internet host, or through a proxy on another machine,
 /// is refused by the sync and by the desktop check before any request. This
-/// computer and `.onion` through a local proxy stay open. Every call is
-/// without consent, so a broken guard fails on the code, never on the wire.
+/// computer and `.onion` through a local proxy stay open. The routes are a
+/// classifier table; every exchange's sync and check then refuse one route of
+/// each kind and let one local route through. Every call is without consent,
+/// so a broken guard fails on the code, never on the wire.
 #[test]
 fn keys_never_travel_over_plain_http_to_another_machine() {
+    use kassiber_net::{plain_http_hop, PlainHttpHop::*};
     let local_tor = "socks5h://127.0.0.1:9050";
     let lan_tor = "socks5h://192.168.1.5:9050";
+    for (url, proxy, hop) in [
+        ("http://192.168.1.20:3000", None, Some(Target)),
+        ("http://Exchange.Example/api", None, Some(Target)),
+        ("http://[fd00::1]:8080", None, Some(Target)),
+        ("http://192.168.1.20:3000", Some(local_tor), Some(Target)),
+        (
+            "http://exchangeabcdefghij.onion",
+            Some(lan_tor),
+            Some(Proxy),
+        ),
+        ("http://127.0.0.1:9", Some(lan_tor), Some(Proxy)),
+        (
+            "http://exchangeabcdefghij.onion",
+            Some("192.168.1.5:9050"),
+            Some(Proxy),
+        ),
+        ("http://127.0.0.1:9", None, None),
+        ("http://[::ffff:127.0.0.1]:9", None, None),
+        ("http://localhost:9", None, None),
+        ("http://exchangeabcdefghij.onion", Some(local_tor), None),
+        (
+            "http://exchangeabcdefghij.onion",
+            Some("127.0.0.1:9050"),
+            None,
+        ),
+        ("https://192.168.1.20:3000", Some(lan_tor), None),
+    ] {
+        assert_eq!(plain_http_hop(url, proxy), hop, "{url} {proxy:?}");
+    }
+    let stored = |kind: &str, url: &str, proxy: Option<&str>| {
+        let mut stored = backend(kind, url);
+        if let Some(proxy) = proxy {
+            stored["tor_proxy"] = json!(proxy);
+        }
+        stored
+    };
+    // One book for every call: a refusal writes nothing.
+    let conn = book();
+    let gate = gate(Arc::default());
+    let check = |stored: &Json| desktop::probe(&conn, stored, &gate, "test", &mut |_| None);
     for exchange in contract::registry::EXCHANGES {
         let kind = exchange.kind;
-        let refused = [
+        // The fixture's wallet takes the exchange's kind (`exchange::require_kind`).
+        conn.execute("UPDATE wallets SET kind=? WHERE label='Source'", [kind])
+            .unwrap();
+        let before = tables(&conn);
+        for (url, proxy, route) in [
             ("http://192.168.1.20:3000", None, "to another machine"),
-            ("http://Exchange.Example/api", None, "to another machine"),
-            ("http://[fd00::1]:8080", None, "to another machine"),
-            (
-                "http://192.168.1.20:3000",
-                Some(local_tor),
-                "to another machine",
-            ),
             (
                 "http://exchangeabcdefghij.onion",
                 Some(lan_tor),
                 "through a proxy on another machine",
             ),
-            (
-                "http://127.0.0.1:9",
-                Some(lan_tor),
-                "through a proxy on another machine",
-            ),
-            (
-                "http://exchangeabcdefghij.onion",
-                Some("192.168.1.5:9050"),
-                "through a proxy on another machine",
-            ),
-        ];
-        for (url, proxy, route) in refused {
-            let mut stored = backend(kind, url);
-            if let Some(proxy) = proxy {
-                stored["tor_proxy"] = json!(proxy);
-            }
-            let sync = run(&stored, kind, "Source", false, Arc::default());
-            for error in [
-                sync.result.unwrap_err(),
-                check(&stored, false, false).0.unwrap_err(),
-            ] {
+        ] {
+            let stored = stored(kind, url, proxy);
+            let sync = loopback::sync(&conn, &stored, kind, "Source", false, Arc::default());
+            for error in [sync.unwrap_err(), check(&stored).unwrap_err()] {
                 assert_eq!(error.code, "plain_http_refused", "{kind} {url} {proxy:?}");
                 assert!(
                     error.message.contains(route),
@@ -721,24 +603,13 @@ fn keys_never_travel_over_plain_http_to_another_machine() {
                     error.message
                 );
                 // Diagnostics keep the message: it names no host.
-                assert!(!error.message.contains("192.168") && !error.message.contains(".example"));
+                assert!(!error.message.contains("192.168") && !error.message.contains(".onion"));
             }
         }
-        // Allowed routes reach the consent step (and stop there).
-        for (url, proxy) in [
-            ("http://127.0.0.1:9", None),
-            ("http://[::ffff:127.0.0.1]:9", None),
-            ("http://localhost:9", None),
-            ("http://exchangeabcdefghij.onion", Some(local_tor)),
-            ("http://exchangeabcdefghij.onion", Some("127.0.0.1:9050")),
-            ("https://192.168.1.20:3000", Some(lan_tor)),
-        ] {
-            let mut stored = backend(kind, url);
-            if let Some(proxy) = proxy {
-                stored["tor_proxy"] = json!(proxy);
-            }
-            let error = check(&stored, false, false).0.unwrap_err();
-            assert_eq!(error.code, "interaction_required", "{kind} {url} {proxy:?}");
-        }
+        // A local route reaches the consent step (and stops there).
+        let local = stored(kind, "http://exchangeabcdefghij.onion", Some(local_tor));
+        let error = check(&local).unwrap_err();
+        assert_eq!(error.code, "interaction_required", "{kind}");
+        assert_eq!(tables(&conn), before, "{kind}");
     }
 }

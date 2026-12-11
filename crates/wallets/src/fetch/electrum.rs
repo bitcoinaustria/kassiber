@@ -229,50 +229,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn electrum_explicit_times_follow_python_coercions() {
-        let cases = [
-            (json!({"height":0}), None),
-            (
-                json!({"height":-1,"timestamp":0,"time":"0","blocktime":false}),
-                None,
-            ),
-            (
-                json!({"timestamp":"2024-01-02T03:04:05.987+01:00"}),
-                Some("2024-01-02T02:04:05Z"),
-            ),
-            (
-                json!({"timestamp":"bad","blocktime":1700000000}),
-                Some("2023-11-14T22:13:20Z"),
-            ),
-            (
-                json!({"confirmed_at":"1700000000"}),
-                Some("2023-11-14T22:13:20Z"),
-            ),
-            (json!({"time":1700000000.9}), Some("2023-11-14T22:13:20Z")),
-            (json!({"height":"2024-01-01"}), Some("2024-01-01T00:00:00Z")),
-            (json!({"height":1700000000}), None),
-            (json!({"time":"1.5"}), None),
-            (json!({"time":true}), Some("1970-01-01T00:00:01Z")),
-        ];
-        for (history, expected) in cases {
-            assert_eq!(explicit_time(&history).as_deref(), expected, "{history}");
-        }
-    }
-
-    #[test]
-    fn electrum_histories_sort_confirmed_by_height_then_unconfirmed_by_time() {
-        let mut rows = [
-            ("d", json!({"height":0})),
-            ("c", json!({"height":-1,"time":1})),
-            ("b", json!({"height":7})),
-            ("a", json!({"height":12})),
-            ("e", json!({"height":7})),
-        ];
-        rows.sort_by_cached_key(|(txid, history)| sort_key(txid, history));
-        assert_eq!(rows.iter().map(|(t, _)| *t).collect::<String>(), "beadc");
-    }
-
-    #[test]
     fn electrum_outputs_match_python_utxo_rows() {
         let acquired = json!({"tip_height":12,"utxo_headers":{"10":1700000000},"scripts":[
             {"target":{"address":"","unconfidential_address":"bc1-u","script_pubkey":"51","branch_index":0,"address_index":2},

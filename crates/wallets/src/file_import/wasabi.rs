@@ -11,8 +11,6 @@ pub(super) struct Bundle {
     pub(super) wallet_json: bool,
     pub(super) keys: usize,
     payments: usize,
-    #[cfg(test)]
-    pub(super) payment_rows: Vec<Py>,
 }
 fn field<'a>(v: &'a Py, key: &str) -> &'a Py {
     get(v, key).unwrap_or(&Py::Null)
@@ -788,8 +786,6 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
         wallet_json: truthy(&wallet),
         keys: keys.len(),
         payments: payments.len(),
-        #[cfg(test)]
-        payment_rows: payments,
     })
 }
 

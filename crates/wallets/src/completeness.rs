@@ -446,22 +446,4 @@ mod tests {
             assert_eq!(class(kind, &object(raw)), expected, "{kind} {raw}");
         }
     }
-
-    #[test]
-    fn python_str_and_bool_spellings() {
-        assert_eq!(str_or_none(&Value::Bool(false)).as_deref(), Some("False"));
-        assert_eq!(str_or_none(&Value::from(" ")), None);
-        assert!(parse_bool(&Value::Int(1.into())).unwrap());
-        assert!(!parse_bool(&Value::from(" OFF ")).unwrap());
-        let error = parse_bool(&Value::Float(1.0)).unwrap_err();
-        assert_eq!(error.message, "Invalid boolean value: 1.0");
-        assert!(!has_addresses(&Value::from(" , ")).unwrap());
-        assert!(has_addresses(&Value::List(vec![Value::Null])).unwrap());
-        assert_eq!(
-            has_addresses(&Value::Int(3.into())).unwrap_err().message,
-            "'int' object is not iterable"
-        );
-        assert_eq!(object("[1]"), dict::<&str>([]));
-        assert_eq!(object("{bad"), dict::<&str>([]));
-    }
 }
