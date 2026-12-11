@@ -798,8 +798,10 @@ names `store_id`, `payment_method_id`, and an `action`:
   wallet history. The wallet config records the payment method's chain, the
   detected network, and the store wallet's `wallet_fingerprint`.
 - `existing_wallet` adds a `btcpay_provenance` route to the wallet named in
-  `wallet`; that wallet keeps its own descriptor/file sync. BTCPay wallet
-  sources cannot be mapping targets.
+  `wallet`. The wallet keeps its own descriptor/file sync. An optional
+  `store_name` is display metadata. Setup refreshes it on the existing link
+  identified by backend, store ID and payment method. BTCPay wallet sources
+  cannot be mapping targets.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -812,7 +814,8 @@ names `store_id`, `payment_method_id`, and an `action`:
 The core validates the whole route set before any write and rejects plans that
 would import the same store wallet twice, either inside the request (same
 `wallet_fingerprint`) or next to an existing wallet source, including one
-created through another API key for the same server, and plans that would book
+created through another backend even when the store and method IDs match,
+and plans that would book
 one store rail's payments through two keys. Routes are written in one
 transaction; invoice and payout provenance is then fetched per store and a
 failure is reported per store in `provenance` instead of undoing the routes.
@@ -1422,10 +1425,17 @@ has `wallet_id`, `label`, `kind`, `role`, `payment_methods` and `store_count`
 methods carry `id`, `rail`, `settlement` and an English `label`, in rail order
 (on-chain, Liquid, Lightning, LNURL, Bark, other plugins).
 
-BTCPay's store name is not stored on its own. `label` comes from the
-invoice-only route's label (`label_source: "route"`) or from the name setup
-generated for its wallets, `<connection> - <store> - <method>`
-(`"wallet_label"`); it is `null` once the user renamed those wallets. A group
+A group with stored sync information includes `record_sync` with
+`last_success_at`, `failed`, `invoices_seen` and `payouts_seen`. The counts
+are the latest available observations for that backend and store. They can
+come from incremental fetches and do not represent lifetime totals. A failed
+attempt preserves the last successful timestamp. The read never includes
+server error messages or invoice contents.
+
+The group takes its `label` from the mapped route's optional `store_name`
+or the invoice-only route's label (`label_source: "route"`). The fallback is
+the generated wallet name, `<connection> - <store> - <method>`
+(`"wallet_label"`). Without either source the label is `null`. A group
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
 

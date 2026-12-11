@@ -270,3 +270,121 @@ fn a_lightning_link_guards_the_whole_ledger_group_and_names_its_wallet() {
         None
     );
 }
+
+#[test]
+fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
+    use crate::btcpay::setup;
+    use kassiber_chain::btcpay::discovery::Inspection;
+    use kassiber_setup::backends::Config;
+    let conn = book();
+    wallet(
+        &conn,
+        "p",
+        "one",
+        "Online",
+        "custom",
+        r#"{"backend":"first","store_id":"same","sync_source":"btcpay","payment_method_id":"BTC-CHAIN","btcpay_wallet_fingerprint":"preview"}"#,
+    );
+    let config = Config::load_with_env(
+        std::path::Path::new("tests/fixtures/no-btcpay-credentials.env"),
+        &Default::default(),
+    )
+    .unwrap();
+    let route = dict([
+        ("store_id", s("same")),
+        ("payment_method_id", s("BTC-CHAIN")),
+        ("action", s("wallet_source")),
+        ("rail", s("onchain")),
+        ("bitcoin_asset", Value::Bool(true)),
+        ("sync_supported", Value::Bool(true)),
+        ("wallet_fingerprint", s("preview")),
+    ]);
+    let inspection = Inspection {
+        public: dict([
+            ("payment_methods", Value::List(vec![route.clone()])),
+            ("stores", Value::List(vec![dict([("id", s("same"))])])),
+        ]),
+        grant: Default::default(),
+        previews: vec![],
+    };
+    for (backend, action) in [("first", "wallet_source"), ("second", "provenance_only")] {
+        let plan = setup::plan(&conn, "p", &inspection, backend, &config, None).unwrap();
+        let Value::List(methods) = setup::field(&plan, "payment_methods") else {
+            panic!()
+        };
+        let field = |key| setup::field(&methods[0], key);
+        assert_eq!(setup::field(field("recommendation"), "action"), &s(action));
+        assert_eq!(
+            setup::field(setup::field(field("actions"), "wallet_source"), "available"),
+            &Value::Bool(backend == "first")
+        );
+        let applied = setup::validate_routes(
+            &conn,
+            "p",
+            std::slice::from_ref(&route),
+            backend,
+            &config,
+            None,
+        );
+        if backend == "first" {
+            applied.unwrap()
+        } else {
+            assert_eq!(applied.unwrap_err().code, "conflict")
+        }
+    }
+}
+
+#[test]
+fn mapped_store_names_and_sync_details_are_backend_scoped() {
+    use crate::btcpay::setup;
+    let conn = book();
+    wallet(
+        &conn,
+        "p",
+        "ms",
+        "Treasury",
+        "custom",
+        r#"{"btcpay_provenance":[{"backend":"first","store_id":"S1"}]}"#,
+    );
+    let scope = setup::Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        profile_label: "Book",
+    };
+    for (backend, name) in [
+        ("first", "Old"),
+        ("second", "Tickets"),
+        ("first", "Donations"),
+    ] {
+        let route = dict([
+            ("action", s("existing_wallet")),
+            ("wallet", s("Treasury")),
+            ("store_id", s("S1")),
+            ("store_name", s(name)),
+            ("payment_method_id", s("BTC-CHAIN")),
+        ]);
+        setup::apply_routes(&conn, &scope, backend, &[route], "Org").unwrap();
+    }
+    conn.execute_batch("INSERT INTO btcpay_store_sync_states(profile_id,backend_name,store_id,last_success_at,last_error_code,last_error_message,invoices_seen,payouts_seen,updated_at)
+        VALUES('p','first','S1','2025-01-03','bad','do not disclose',12,3,'2025-01-04')").unwrap();
+    let raw = kassiber_pyjson::dumps(&report(&conn, "p").unwrap(), &Default::default()).unwrap();
+    assert!(!raw.contains("do not disclose"));
+    let data: Json = serde_json::from_str(&raw).unwrap();
+    let groups = &data["groups"];
+    assert_eq!(groups[0]["label"], "Donations");
+    assert_eq!(groups[1]["label"], "Tickets");
+    assert_eq!(groups[0]["wallets"][0]["store_count"], 2);
+    assert_eq!(data["summary"]["wallets"], 1);
+    assert_eq!(groups[0]["record_sync"]["invoices_seen"], 12);
+    assert_eq!(groups[0]["record_sync"]["failed"], true);
+    assert!(groups[1].get("record_sync").is_none());
+    let config: String = conn
+        .query_row("SELECT config_json FROM wallets WHERE id='ms'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let config: Json = serde_json::from_str(&config).unwrap();
+    let routes = crate::config::provenance(&config["btcpay_provenance"]).unwrap();
+    assert_eq!(routes.as_array().unwrap().len(), 2);
+    assert_eq!(routes[0]["store_name"], "Donations");
+}

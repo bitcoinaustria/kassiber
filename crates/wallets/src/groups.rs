@@ -10,8 +10,8 @@
 //! tax fact, and each wallet keeps its own sync and pairing rules. A wallet
 //! two stores pay into belongs to both groups and is still one wallet.
 //!
-//! BTCPay's store name is not stored on its own. Setup writes it into the
-//! invoice-only route's label and into the generated name of the wallets it
+//! Setup writes the store name into mapped and invoice-only routes and
+//! into the generated name of the wallets it
 //! creates (`<connection> - <store> - <method>`); the group takes it from
 //! there, and is unnamed (the desktop shows the store id) when the user
 //! renamed those wallets. This read never opens a socket.
@@ -64,7 +64,7 @@ pub struct Group {
     pub backend: String,
     pub store_id: String,
     pub label: Option<String>,
-    /// `route` (the invoice-only route's label) or `wallet_label` (parsed from
+    /// `route` (a mapped or invoice-only route's label) or `wallet_label` (parsed from
     /// a wallet name setup generated); `None` with no label.
     pub label_source: Option<&'static str>,
     pub wallets: Vec<Member>,
@@ -295,6 +295,13 @@ pub fn groups(conn: &Connection, profile: &str) -> Result<Vec<Group>, AppError> 
                 continue;
             };
             let method = text(route, "payment_method_id").unwrap_or_else(|| "BTC-CHAIN".into());
+            if let Some(name) = text(route, "store_name") {
+                drafts
+                    .entry((backend.to_lowercase(), store.clone()))
+                    .or_default()
+                    .route_label
+                    .get_or_insert(name);
+            }
             add(
                 &mut drafts,
                 backend.to_lowercase(),
@@ -429,6 +436,42 @@ pub fn groups(conn: &Connection, profile: &str) -> Result<Vec<Group>, AppError> 
 /// `ui.sources.groups`: every BTCPay store group and a summary.
 pub fn report(conn: &Connection, profile: &str) -> Result<Value, AppError> {
     let groups = groups(conn, profile)?;
+    // Only the last observed counters and status. Never return the server message,
+    // a credential, or any of the commercial records in this display read.
+    let mut sync = BTreeMap::new();
+    if has_table(conn, "btcpay_store_sync_states")? {
+        let mut stmt = conn.prepare(
+            "SELECT backend_name, store_id, last_success_at, last_error_code IS NOT NULL, invoices_seen, payouts_seen
+             FROM btcpay_store_sync_states WHERE profile_id = ?"
+        ).map_err(database_error)?;
+        let rows = stmt
+            .query_map([profile], |r| {
+                let key = (r.get::<_, String>(0)?, r.get::<_, String>(1)?);
+                Ok((
+                    key,
+                    dict([
+                        (
+                            "last_success_at",
+                            r.get::<_, Option<String>>(2)?.map_or(Value::Null, s),
+                        ),
+                        ("failed", Value::Bool(r.get(3)?)),
+                        (
+                            "invoices_seen",
+                            r.get::<_, Option<i64>>(4)?.map_or(Value::Null, Value::from),
+                        ),
+                        (
+                            "payouts_seen",
+                            r.get::<_, Option<i64>>(5)?.map_or(Value::Null, Value::from),
+                        ),
+                    ]),
+                ))
+            })
+            .map_err(database_error)?;
+        for row in rows {
+            let (key, state) = row.map_err(database_error)?;
+            sync.insert(key, state);
+        }
+    }
     let backends: BTreeSet<&str> = groups.iter().map(|g| g.backend.as_str()).collect();
     let wallets: BTreeSet<&str> = groups
         .iter()
@@ -445,7 +488,18 @@ pub fn report(conn: &Connection, profile: &str) -> Result<Value, AppError> {
         ),
         (
             "groups",
-            Value::List(groups.iter().map(Group::to_value).collect()),
+            Value::List(
+                groups
+                    .iter()
+                    .map(|g| {
+                        let mut value = g.to_value();
+                        if let Some(state) = sync.remove(&(g.backend.clone(), g.store_id.clone())) {
+                            kassiber_envelope::set(&mut value, "record_sync", state);
+                        }
+                        value
+                    })
+                    .collect(),
+            ),
         ),
     ]))
 }

@@ -292,6 +292,12 @@ balance source; do not push users towards watch-only wallets. Explain the
 permission trade-off and let the user choose: a wallet-history key, or mapping
 the store to a wallet they already track.
 
+Use `ui_sources_groups` to check existing pairings before suggesting a new
+source. Identify a store by backend and store ID. Count a wallet shared by
+several stores once by wallet ID. The optional `record_sync` reflects local
+observations and may cover only an incremental fetch. Treat it as sync
+information, never as a revenue total or proof of ownership.
+
 Setup actions per store payment method: `wallet_source` (import BTCPay wallet
 history), `existing_wallet` (the store pays into a wallet Kassiber tracks),
 `payment_ledger` (Lightning, LNURL, and bitcoin plugin rails Kassiber cannot

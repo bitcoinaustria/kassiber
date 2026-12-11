@@ -965,7 +965,8 @@ pub fn plan(
             })
             .into_iter()
             .filter(|r| {
-                !(text(field(r, "store_id")) == store_id
+                !(text(field(r, "backend")) == backend_key
+                    && text(field(r, "store_id")) == store_id
                     && text(field(r, "payment_method_id")) == method_id)
             })
             .collect();
@@ -995,6 +996,14 @@ pub fn plan(
         let bark_method = method_id == methods::BARK_PAYMENT_METHOD_ID;
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
+        if !imported_here.is_empty() && truthy(field(field(&actions, "wallet_source"), "available"))
+        {
+            set(
+                &mut actions,
+                "wallet_source",
+                entry(false, Some("shared_wallet_already_imported")),
+            );
+        }
         set(method, "actions", actions);
         let rail = text(field(method, "rail"));
         let lightning_rail = rail == RAIL_LIGHTNING || rail == RAIL_LNURL;
@@ -1455,7 +1464,8 @@ pub fn validate_routes(
             .filter(|(k, _)| *k == fingerprint)
             .flat_map(|(_, v)| v.iter())
         {
-            if field(existing, "store_id") == field(route, "store_id")
+            if text(field(existing, "backend")) == backend_key
+                && field(existing, "store_id") == field(route, "store_id")
                 && field(existing, "payment_method_id") == field(route, "payment_method_id")
             {
                 continue;
@@ -1779,9 +1789,7 @@ fn apply_inner(
                     ("store_id", s(store.as_str())),
                     ("payment_method_id", s(method.as_str())),
                 ]);
-                if !existing.contains(&next) {
-                    existing.push(next.clone());
-                }
+                remember_mapping(&mut existing, &next, field(route, "store_name"));
                 let updated =
                     set_wallet_routes(conn, profile, &text(field(&wallet, "id")), existing)?;
                 mappings.push(dict([("wallet", updated), ("route", next)]));
@@ -1907,6 +1915,27 @@ fn apply_inner(
             Value::List(stores.into_iter().map(s).collect()),
         ),
     ]))
+}
+
+/// The displayed store name is metadata. Refreshing it must not create another link.
+pub(super) fn remember_mapping(routes: &mut Vec<Value>, next: &Value, name: &Value) {
+    let index = routes
+        .iter()
+        .position(|r| {
+            lower_strip(&or_empty(field(r, "backend")))
+                == lower_strip(&or_empty(field(next, "backend")))
+                && field(r, "store_id") == field(next, "store_id")
+                && methods::canonical(
+                    &opt_str(field(r, "payment_method_id")).unwrap_or_else(|| "BTC-CHAIN".into()),
+                ) == text(field(next, "payment_method_id"))
+        })
+        .unwrap_or_else(|| {
+            routes.push(next.clone());
+            routes.len() - 1
+        });
+    if let Some(label) = opt_str(name) {
+        set(&mut routes[index], "store_name", s(label));
+    }
 }
 
 fn set_wallet_routes(

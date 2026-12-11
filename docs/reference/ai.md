@@ -2129,8 +2129,11 @@ and creates no transactions, balances or tax facts. Exports of a period whose
 sources lag carry the same provisional note. Both are local; see
 [source coverage](desktop.md#sources-live-sync-and-file-snapshots).
 `ui_sources_groups` reads which wallets each BTCPay store pays into, with each
-member's role and payment methods; a payment ledger books BTCPay's payments
-and cannot see money leave. A group is display structure, never ownership
+member's role and payment methods. Its optional `record_sync` shows the latest
+local sync status and available invoice and payout counts per backend and store.
+These counts can cover only one incremental fetch. Count each wallet ID once
+across groups. A payment ledger can miss withdrawals outside BTCPay.
+Store membership alone establishes no ownership
 (see [BTCPay store groups](daemon.md#btcpay-store-groups)).
 
 Source-funds evidence writes are also consent-gated:

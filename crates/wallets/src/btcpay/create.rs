@@ -313,9 +313,7 @@ fn attach_routes(
             ("store_id", s(store)),
             ("payment_method_id", s(method.as_str())),
         ]);
-        if !existing.contains(&next) {
-            existing.push(next);
-        }
+        setup::remember_mapping(&mut existing, &next, &Value::Null);
         let encoded = kassiber_pyjson::dumps(&Value::List(existing), &Default::default())
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         updated.push(crate::lifecycle::execute(
@@ -624,6 +622,12 @@ pub fn page_size(value: Option<&Value>) -> Result<i64> {
     }
 }
 
+fn same_link(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    ["backend", "store_id", "payment_method_id"]
+        .iter()
+        .all(|k| a[k] == b[k])
+}
+
 /// `wallets attach-btcpay` (`attach_btcpay_provenance_to_wallet`).
 pub fn attach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let raw = |key: &str| {
@@ -698,7 +702,7 @@ pub fn attach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     )?;
     let next = serde_json::json!({"backend": name.to_lowercase(), "store_id": store, "payment_method_id": method});
     let list = routes.as_array_mut().expect("normalized routes");
-    if !list.contains(&next) {
+    if !list.iter().any(|r| same_link(r, &next)) {
         list.push(next);
     }
     let out = crate::lifecycle::execute(
@@ -888,7 +892,11 @@ pub fn detach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let gone =
         serde_json::json!({"backend": backend, "store_id": store, "payment_method_id": method});
     let all = routes.as_array().cloned().unwrap_or_default();
-    let kept: Vec<serde_json::Value> = all.iter().filter(|r| **r != gone).cloned().collect();
+    let kept: Vec<serde_json::Value> = all
+        .iter()
+        .filter(|r| !same_link(r, &gone))
+        .cloned()
+        .collect();
     if kept.len() == all.len() {
         if tolerant {
             lock.commit()
