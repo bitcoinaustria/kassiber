@@ -203,12 +203,40 @@ impl Config {
             if existing {
                 // A further books set leaves the installation's backends, default and policy
                 // as they are; a custom backend is added beside them.
-                let backend = match (backend_args, complete) {
-                    (Some(backend_args), true) => output::redact(&create(
-                        conn,
-                        &custom_args(backend_args, &name, &kind, &url)?,
-                        sources,
-                    )?)?,
+                let backend = match (backend_args, &name) {
+                    (Some(backend_args), Some(n)) if complete => {
+                        // A preset, an environment server or a removed one keeps its name:
+                        // taking it would change what that name resolves to, or restore it.
+                        let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
+                        if self.runtime.contains_key(&lowered)
+                            || tombstones(conn)?.contains(&lowered)
+                        {
+                            return Err(AppError::new(
+                                "conflict",
+                                format!("Backend '{n}' already exists"),
+                            )
+                            .with_hint("Choose a different backend name."));
+                        }
+                        // Creating a server names it the default of a manual folder without
+                        // one; the folder's default, or its absence, stays.
+                        let default = setting(conn, "default_backend")?;
+                        let created = create(
+                            conn,
+                            &custom_args(backend_args, &name, &kind, &url)?,
+                            sources,
+                        )?;
+                        match default {
+                            Some(v) => set_setting(conn, "default_backend", &v)?,
+                            None => {
+                                conn.execute(
+                                    "DELETE FROM settings WHERE key = ?",
+                                    ["default_backend"],
+                                )
+                                .map_err(sql_error)?;
+                            }
+                        }
+                        output::redact(&created)?
+                    }
                     _ => Value::Null,
                 };
                 pending.merge(conn)?;

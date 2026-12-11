@@ -16069,8 +16069,10 @@ zero where the wire shows it.
 `ui.onboarding.complete` creates a book set and book in one `BEGIN IMMEDIATE`
 transaction through the existing setup services. On a fresh installation it
 also sets the backend policy; on one that already holds books it keeps the
-installation's backends, default and policy, only adds a custom backend, and
-reports `existing_installation: true`. A taken book set name is a `conflict`.
+installation's backends, default (or its absence) and policy, only adds a
+custom backend, and reports `existing_installation: true`. A taken book set
+name is a `conflict`, and so is a custom backend named like a bundled,
+environment-defined or removed backend.
 Choosing bundled presets configures them and grants no consent to contact
 them. `ui.secrets.init` acquires exclusive maintenance before retiring the
 open connection, encrypts or creates the book with the desktop role retained,

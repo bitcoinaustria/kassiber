@@ -235,6 +235,59 @@ fn test_onboarding_adds_a_books_set_to_an_existing_installation() {
 }
 
 #[test]
+fn test_onboarding_on_an_existing_installation_keeps_server_names_and_an_absent_default() {
+    let sandbox = initialized();
+    let custom = |set: &str, server: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend": {"name": server, "kind": "esplora", "url": "http://127.0.0.1:9",
+                "chain": "bitcoin", "network": "regtest"}})
+    };
+    let pairs = [
+        // Offline: the built-in servers are removed and there is no default.
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "skip"}),
+        ),
+        ("ui.onboarding.complete", custom("Second", "Node")),
+        // A removed built-in server keeps its name.
+        ("ui.onboarding.complete", custom("Third", "Mempool")),
+        ("status", json!({})),
+        ("ui.backends.settings.list", json!({})),
+        ("ui.profiles.snapshot", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["default_backend"], Value::Null, "{}", r[0]);
+    assert_eq!(r[1]["data"]["existing_installation"], true, "{}", r[1]);
+    assert_eq!(r[1]["data"]["backend"]["name"], "node");
+    assert_eq!(r[1]["data"]["default_backend"], Value::Null, "{}", r[1]);
+    assert_eq!(r[2]["error"]["code"], "conflict", "{}", r[2]);
+    assert_eq!(r[2]["error"]["message"], "Backend 'Mempool' already exists");
+    assert_eq!(r[3]["data"]["default_backend"], "", "{}", r[3]);
+    let servers: Vec<&str> = r[4]["data"]["backends"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}", r[4]))
+        .iter()
+        .map(|b| b["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(servers, ["node"], "the removed servers stay removed");
+    let sets: Vec<&str> = r[5]["data"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(sets, ["Main", "Second"]);
+    // The harness names a default in its environment, which hides the stored one.
+    let stored = sandbox.query_strings("SELECT value FROM settings WHERE key = 'default_backend'");
+    assert!(stored.iter().all(String::is_empty), "{stored:?}");
+}
+
+#[test]
 fn test_onboarding_matches_python_wire_and_all_tables() {
     let finals = [
         (
