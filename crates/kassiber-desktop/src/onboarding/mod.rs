@@ -113,6 +113,9 @@ struct Finished {
     /// The tax country and currency `ui.onboarding.complete` was sent with: a retry after a
     /// later failure records these, not what the form says by then.
     sent: Option<(String, String)>,
+    /// The claim on this Finish's request in flight ([`App::send_ticket`]): a Finish left or
+    /// replaced takes no answer of it.
+    request: Option<Ticket>,
 }
 
 /// The passphrase Setup saves for Touch ID, taken when `ui.secrets.init` is sent.
@@ -675,6 +678,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         encrypted: false,
         created: None,
         sent: None,
+        request: None,
     });
     if app.onboarding.form.folder == Folder::Unknown {
         // Setup's own read failed or has not answered: the folder decides what happens next.
@@ -716,7 +720,7 @@ fn store_books(app: &mut App) {
         fin.stage = Finish::Secrets;
         let f = &app.onboarding.form;
         let args = json!({"auth_response": {"passphrase_secret": f.passphrase.text}, "migrate_credentials": f.migrate_credentials});
-        app.send("ui.secrets.init", args, TAG_SECRETS);
+        finish_send(app, "ui.secrets.init", args, TAG_SECRETS);
     } else {
         send_complete(app);
     }
@@ -725,6 +729,22 @@ fn store_books(app: &mut App) {
 fn send_folder_unlock(app: &mut App) {
     let args = json!({"auth_response": {"passphrase_secret": app.onboarding.form.passphrase.text}});
     app.onboarding.folder_request = Some(app.send_ticket("daemon.unlock", args, TAG_FOLDER_UNLOCK));
+}
+
+/// Sends one of Finish's requests: its answer reaches only the Finish that sent it.
+fn finish_send(app: &mut App, kind: &str, args: Value, tag: &'static str) {
+    let ticket = app.send_ticket(kind, args, tag);
+    if let Some(f) = app.onboarding.finishing.as_mut() {
+        f.request = Some(ticket);
+    }
+}
+
+/// Whether the answer being handled is the running Finish's.
+fn finish_claimed(app: &App) -> bool {
+    app.onboarding
+        .finishing
+        .as_ref()
+        .is_some_and(|f| claimed(app, &f.request))
 }
 
 /// After `ui.onboarding.complete`: the assistant's provider, or the app.
@@ -740,7 +760,7 @@ fn after_complete(app: &mut App) {
             if let Some(f) = app.onboarding.finishing.as_mut() {
                 f.stage = Finish::AiCreate(args.clone());
             }
-            app.send("ai.providers.create", args, TAG_AI);
+            finish_send(app, "ai.providers.create", args, TAG_AI);
         }
         None => finish_done(app),
     }
@@ -754,7 +774,7 @@ fn send_complete(app: &mut App) {
     let form = &app.onboarding.form;
     fin.sent = Some((form.tax_country.clone(), form.fiat.clone()));
     let args = form.complete_args(fin.mode, fin.days, &fin.gains.clone());
-    app.send("ui.onboarding.complete", args, TAG_COMPLETE);
+    finish_send(app, "ui.onboarding.complete", args, TAG_COMPLETE);
 }
 
 /// The provider the assistant step chose, or None to skip that part.
@@ -784,7 +804,8 @@ fn after_provider(app: &mut App, args: &Value) {
             if let Some(f) = app.onboarding.finishing.as_mut() {
                 f.stage = Finish::AiKey(args.clone());
             }
-            app.send(
+            finish_send(
+                app,
                 "ai.providers.set_api_key",
                 json!({"name": args["name"], "api_key": k}),
                 TAG_AI,
@@ -798,7 +819,8 @@ fn set_default_provider(app: &mut App, args: &Value) {
     if let Some(f) = app.onboarding.finishing.as_mut() {
         f.stage = Finish::AiDefault;
     }
-    app.send(
+    finish_send(
+        app,
         "ai.providers.set_default",
         json!({"name": args["name"]}),
         TAG_AI,
@@ -1222,6 +1244,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .collect(),
             });
         }
+        TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {}
         TAG_SECRETS => match &r.error {
             Some(e) if r.error_detail["code"] == "auth_required" => {
                 let _ = e;
@@ -1374,7 +1397,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     if let Some(f) = app.onboarding.finishing.as_mut() {
                         f.stage = Finish::AiUpdate(args.clone());
                     }
-                    app.send("ai.providers.update", args, TAG_AI);
+                    finish_send(app, "ai.providers.update", args, TAG_AI);
                 }
                 (Some(Finish::AiCreate(args) | Finish::AiUpdate(args)), None) => {
                     after_provider(app, &args)
@@ -1745,18 +1768,6 @@ mod folder_tests {
     use super::*;
     use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
 
-    fn reply(kind: &str, data: Value, error: Option<Value>) -> Reply {
-        Reply {
-            kind: kind.into(),
-            data,
-            error: error
-                .as_ref()
-                .map(|e| e["message"].as_str().unwrap_or("").to_owned()),
-            error_detail: error.unwrap_or(Value::Null),
-            elapsed: Duration::ZERO,
-        }
-    }
-
     /// Answers setup's one pending `tag` request through the app, as the daemon would, so its
     /// ticket decides who hears it.
     fn deliver(app: &mut App, tag: &'static str, data: Value, error: Option<Value>) {
@@ -1780,6 +1791,17 @@ mod folder_tests {
         }
         app.pump();
         drop_answers(app);
+    }
+
+    /// The provider step's request, sent for the stage the test set, fails.
+    fn provider_fails(app: &mut App) {
+        provider_sent(app);
+        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
+        deliver(app, TAG_AI, Value::Null, Some(failed));
+    }
+
+    fn provider_sent(app: &mut App) {
+        finish_send(app, "ai.providers.create", json!({"name": "local"}), TAG_AI);
     }
 
     fn sent(app: &App, kind: &str) -> usize {
@@ -1810,11 +1832,7 @@ mod folder_tests {
 
     fn created(app: &mut App) {
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"}});
-        on_reply(
-            app,
-            TAG_COMPLETE,
-            &reply("ui.onboarding.complete", data, None),
-        );
+        deliver(app, TAG_COMPLETE, data, None);
     }
 
     #[test]
@@ -1943,18 +1961,10 @@ mod folder_tests {
         );
         submit(&mut app);
         assert_eq!(sent(&app, "ui.secrets.init"), 1);
-        on_reply(
-            &mut app,
-            TAG_SECRETS,
-            &reply("ui.secrets.init", json!({}), None),
-        );
+        deliver(&mut app, TAG_SECRETS, json!({}), None);
         assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
         let failed = json!({"code": "internal_error", "message": "disk full"});
-        on_reply(
-            &mut app,
-            TAG_COMPLETE,
-            &reply("error", Value::Null, Some(failed)),
-        );
+        deliver(&mut app, TAG_COMPLETE, Value::Null, Some(failed));
         assert_eq!(app.onboarding.finish_error.as_deref(), Some("disk full"));
         // Finish again: the folder is encrypted now, so only the books are created.
         app.pending.clear();
@@ -1988,8 +1998,7 @@ mod folder_tests {
             f.created = Some(("Second".into(), "Private".into()));
             f.stage = Finish::AiCreate(args);
         }
-        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
-        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        provider_fails(&mut app);
         assert!(app.onboarding.identity.is_none());
         assert!(app.onboarding.created.is_some());
         // Renaming the books after the failure does not rename what was created, and a
@@ -2083,8 +2092,7 @@ mod folder_tests {
             f.created = Some(("Second".into(), "Private".into()));
             f.stage = Finish::AiCreate(json!({"name": "claude"}));
         }
-        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
-        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        provider_fails(&mut app);
         app.onboarding.form.folder = Folder::Locked;
         app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
         app.pending.clear();
@@ -2175,20 +2183,58 @@ mod folder_tests {
             go_back(&mut app);
         }
         assert!(!app.onboarding.submitting && app.onboarding.finishing.is_none());
-        app.pending.clear();
         begin_setup(&mut app);
         // A new Setup reads the folder afresh.
         assert_eq!(sent(&app, "status"), 1);
         // The left Finish's late answer neither continues it nor enters the app.
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"},
             "existing_installation": false});
-        on_reply(
-            &mut app,
-            TAG_COMPLETE,
-            &reply("ui.onboarding.complete", data, None),
-        );
+        deliver(&mut app, TAG_COMPLETE, data, None);
         assert_eq!(sent(&app, "ai.providers.create"), 0);
         assert!(app.onboarding.identity.is_none() && app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn a_left_finish_does_not_answer_the_next_one() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        let first: Vec<String> = app.pending.keys().cloned().collect();
+        // Left while the books were being created, then Setup again, and Finish again.
+        for _ in 0..STEPS.len() {
+            go_back(&mut app);
+        }
+        begin_setup(&mut app);
+        drop_answers(&mut app);
+        app.onboarding.form.folder = Folder::Known {
+            books: false,
+            encrypted: false,
+        };
+        app.onboarding.form.workspace = rune::TextEdit::new("Third");
+        app.onboarding.step = STEPS.len() - 1;
+        submit(&mut app);
+        assert!(app.onboarding.submitting);
+        let earlier = app
+            .pending
+            .iter()
+            .find(|(id, (t, _, _))| *t == TAG_COMPLETE && first.contains(id))
+            .map(|(id, _)| id.clone())
+            .expect("the first completion");
+        // The first Finish's answer arrives: it is not the running Finish's.
+        let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"}});
+        deliver_to(&mut app, &earlier, data, None);
+        assert!(app.onboarding.identity.is_none());
+        assert!(app.onboarding.submitting);
+        // The running Finish's own answer completes it, under its own name.
+        let data = json!({"workspace": {"name": "Third"}, "profile": {"name": "Private"}});
+        deliver(&mut app, TAG_COMPLETE, data, None);
+        let identity = app.onboarding.identity.clone().expect("in the app");
+        assert_eq!(identity.workspace, "Third");
     }
 
     #[test]
@@ -2205,12 +2251,13 @@ mod folder_tests {
             f.created = Some(("Second".into(), "Private".into()));
             f.stage = Finish::AiCreate(json!({"name": "local"}));
         }
+        provider_sent(&mut app);
         // Left while the provider was being created; its failure arrives afterwards.
         for _ in 0..STEPS.len() {
             go_back(&mut app);
         }
         let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
-        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        deliver(&mut app, TAG_AI, Value::Null, Some(failed));
         assert!(app.onboarding.created.is_none());
         assert!(app.onboarding.finish_error.is_none());
         app.pending.clear();
@@ -2232,11 +2279,7 @@ mod folder_tests {
         // Another client created books after Setup read the folder: the transaction says so.
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"},
             "existing_installation": true});
-        on_reply(
-            &mut app,
-            TAG_COMPLETE,
-            &reply("ui.onboarding.complete", data, None),
-        );
+        deliver(&mut app, TAG_COMPLETE, data, None);
         assert_eq!(sent(&app, "ai.providers.create"), 0);
         assert_eq!(sent(&app, "ai.providers.set_default"), 0);
         assert!(app.onboarding.identity.is_some());
@@ -2256,8 +2299,7 @@ mod folder_tests {
             f.created = Some(("Second".into(), "Private".into()));
             f.stage = Finish::AiCreate(json!({"name": "local"}));
         }
-        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
-        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        provider_fails(&mut app);
         assert!(app.onboarding.created.is_some());
         for _ in 0..STEPS.len() {
             go_back(&mut app);
