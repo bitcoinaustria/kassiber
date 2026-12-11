@@ -220,12 +220,15 @@ fn sniff_decided(text: &str) -> (Dialect, bool) {
     )
 }
 pub(super) fn raw_rows(file: &str) -> Result<Vec<Vec<String>>, AppError> {
-    let text = csv::read_sig(file)?;
-    if kassiber_pytext::strip(&text).is_empty() {
+    text_rows(&csv::read_sig(file)?)
+}
+/// [`raw_rows`] over text that is already decoded.
+pub(super) fn text_rows(text: &str) -> Result<Vec<Vec<String>>, AppError> {
+    if kassiber_pytext::strip(text).is_empty() {
         return Ok(vec![]);
     }
     // `io.StringIO(text, newline="")`: a bare carriage return ends a record.
-    match parse(&text, sniff(&text), true) {
+    match parse(text, sniff(text), true) {
         (records, None) => Ok(records),
         (_, Some(error)) => Err(error),
     }

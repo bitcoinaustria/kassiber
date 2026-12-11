@@ -179,8 +179,11 @@ pub fn agent_access_remediation() -> Value {
 
 /// `_AI_TOOL_ERROR_DETAIL_CODES`: codes whose bounded, id-level details the
 /// model needs to act on.
-pub const ERROR_DETAIL_CODES: [&str; 12] = [
+pub const ERROR_DETAIL_CODES: [&str; 13] = [
     "ambiguous_reference",
+    // The file's own columns, for a column map that named another
+    // (`file_analysis::name_file_columns`).
+    crate::file_analysis::COLUMN_NOT_IN_FILE,
     "reference_qualifier_unmatched",
     "custody_component_not_activatable",
     "custody_component_incomplete",
@@ -374,6 +377,20 @@ pub trait Book {
     /// sample_rows=...)` over the chat's staged attachment.
     fn analyze_file(&mut self, _source_file: &str, _arguments: &Value) -> Result<Value, ToolError> {
         Err(not_native("ui.wallets.analyze_file", "this book").into())
+    }
+    /// The workbook reader over the chat's staged spreadsheet or delimited
+    /// file (`file_import::workbook`): its manifest or a window of rows, the
+    /// artefacts it names, or those artefacts matched against the open book.
+    /// The reader projects the result for `full_access`; restricted is
+    /// structure and counts only.
+    fn workbook(
+        &mut self,
+        view: crate::workbook::View,
+        _source_file: &str,
+        _arguments: &Value,
+        _full_access: bool,
+    ) -> Result<Value, ToolError> {
+        Err(not_native(view.tool(), "this book").into())
     }
     /// `core_attachment_import.plan_or_apply(conn, profile, source_file=...,
     /// request=..., expected=...)` over the chat's staged file: the plan
@@ -940,6 +957,15 @@ pub fn not_native(name: &str, owner: &str) -> AppError {
 /// redact_ai_tool_result(result)), sort_keys=True, separators=(",", ":"))`.
 pub fn model_output(result: &Value) -> String {
     crate::planner::model_json(&redact_ai_tool_result(result))
+}
+
+/// The model's copy of a tool result, as the chat loop feeds it back to the
+/// provider: the secret floor and the location scrub, a visual reduced to
+/// its digest (its rows are for the screen), then [`model_output`].
+pub fn model_copy(result: &Value) -> String {
+    model_output(&crate::visuals::tool_result_for_model(
+        &redact_ai_tool_result(result),
+    ))
 }
 
 /// `_run_auto_read_tools`: run the planner's reads that are local, read-only

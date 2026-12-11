@@ -100,6 +100,22 @@ fn python_catalog() -> Value {
             .expect("preceding leaf");
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
+    for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&kassiber_envelope::s("wallets.identify")) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            for (name, help) in [
+                ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
+                ("workbook_offset", kassiber_cli::spec::WORKBOOK_OFFSET_HELP),
+            ] {
+                arguments.push(kassiber_pytext::loads(&format!(
+                    r#"{{"name":"{name}","flags":["--{}"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"{help}"}}"#,
+                    name.replace('_', "-")
+                )).unwrap());
+            }
+        }
+    }
     // `--changed-rows` is a Rust-only flag, the last argument of each leaf
     // that takes it (docs/reference/imports.md#re-importing-a-newer-export).
     let flag = kassiber_pytext::loads(&format!(

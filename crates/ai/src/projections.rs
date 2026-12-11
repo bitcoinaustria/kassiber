@@ -943,6 +943,13 @@ pub fn read_for_ai(
             Ok(redact_evidence_for_ai(&book.read(kind, arguments, "gui")?))
         }
         "ui.wallets.identify" => wallet_identify_for_ai(arguments, book),
+        "ui.chat_files.inspect"
+        | "ui.chat_files.artifacts"
+        | "ui.chat_files.keys"
+        | "ui.chat_files.match" => {
+            let view = crate::workbook::View::of(kind).expect("matched above");
+            crate::workbook::read_for_ai(view, arguments, state, book)
+        }
         "ui.wallets.analyze_file" => {
             crate::file_analysis::analyze_attached_file(arguments, state, book)
         }

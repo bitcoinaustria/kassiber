@@ -11,9 +11,9 @@ use kassiber_ai::planner::{
 };
 use kassiber_ai::redact::SENSITIVE_ARGUMENT_KEY_PARTS;
 use kassiber_ai::select::{
-    CHAT_DOCUMENT_CAPABILITY, CHAT_DOCUMENT_TOOL_NAMES, CORE_CAPABILITY_TOOL_NAMES,
-    CORE_TOOL_NAMES, REVIEW_TOOL_NAMES, TOOL_CAPABILITY_NAMES, TOOL_PROFILE_NAMES,
-    WALLET_IMPORT_TOOL_NAMES,
+    CHAT_DOCUMENT_CAPABILITY, CHAT_DOCUMENT_TOOL_NAMES, CHAT_FILE_TOOL_NAMES,
+    CORE_CAPABILITY_TOOL_NAMES, CORE_TOOL_NAMES, REVIEW_TOOL_NAMES, TOOL_CAPABILITY_NAMES,
+    TOOL_PROFILE_NAMES, WALLET_IMPORT_TOOL_NAMES,
 };
 use kassiber_ai::skills::{read_skill_reference, SKILL_REFERENCE_NAMES};
 use kassiber_ai::{get_tool, tools, KindClass};
@@ -70,6 +70,12 @@ fn constants_match_python() {
     assert_eq!(
         names("chat_document_tool_names"),
         sorted(&CHAT_DOCUMENT_TOOL_NAMES)
+    );
+    assert_eq!(names("chat_file_tool_names"), sorted(&CHAT_FILE_TOOL_NAMES));
+    // The handler's own list is the same tools.
+    assert_eq!(
+        sorted(&kassiber_ai::workbook::TOOL_NAMES),
+        sorted(&CHAT_FILE_TOOL_NAMES)
     );
     assert_eq!(
         constant("chat_document_capability"),
@@ -132,7 +138,7 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check and ui.wallets.spend_cost.
-    assert_eq!(tools().len(), 194);
+    assert_eq!(tools().len(), 198);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -143,7 +149,7 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query and
     // ui.wallets.spend_cost.
-    assert_eq!(reads, 122);
+    assert_eq!(reads, 126);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

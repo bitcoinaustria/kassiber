@@ -1,7 +1,11 @@
 use super::river::{abs, arithmetic, nonnegative, positive, repr, truth, zero};
 use super::*;
+pub mod table;
 pub mod template;
 pub(in crate::file_import) mod xlsx;
+use crate::file_import::workbook::structure::RowClass;
+use crate::file_import::workbook::Workbook;
+pub use table::{NonEntryRows, SheetRef, Table};
 pub struct ColumnMap {
     pub(super) raw: Json,
     type_order: Vec<String>,
@@ -857,7 +861,15 @@ fn native(row: &[Json]) -> bool {
             .contains(&key(&s).as_str())
         })
 }
-fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
+/// The rows of the sheet a file is read from, and which sheet that is.
+struct Sheet {
+    rows: Vec<Vec<Json>>,
+    /// 1-based among every sheet of a workbook; 1 for a delimited file.
+    index: usize,
+    /// A delimited file's one sheet has no name.
+    name: Option<String>,
+}
+fn read(file: &str, sheet: Option<&SheetRef>) -> Result<Sheet, AppError> {
     if !std::path::Path::new(file).exists() {
         return Err(
             AppError::new("not_found", format!("Import file not found: {file}"))
@@ -870,18 +882,98 @@ fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
         .to_string_lossy()
         .to_lowercase();
     if ["xlsx", "xlsm"].contains(&ext.as_str()) {
-        xlsx::read(file)
-    } else {
-        platform_csv::raw_rows(file).map(|rows| {
-            rows.into_iter()
-                .map(|r| r.into_iter().map(Json::String).collect())
-                .collect()
-        })
+        let (rows, index, name) = xlsx::read_sheet(file, sheet)?;
+        return Ok(Sheet {
+            rows,
+            index,
+            name: Some(name),
+        });
+    }
+    // The workbook reader calls a delimited file's one sheet `data`.
+    let one = match sheet {
+        None | Some(SheetRef::Index(1)) => true,
+        Some(SheetRef::Index(_)) => false,
+        Some(SheetRef::Name(name)) => {
+            let name = kassiber_pytext::strip(name);
+            name == "1" || name.eq_ignore_ascii_case("data")
+        }
+    };
+    if !one {
+        return Err(fail(
+            "A delimited file has one sheet",
+            "Leave sheet out for a CSV or TSV file.",
+        ));
+    }
+    let rows = platform_csv::raw_rows(file)?
+        .into_iter()
+        .map(|r| r.into_iter().map(Json::String).collect())
+        .collect();
+    Ok(Sheet {
+        rows,
+        index: 1,
+        name: None,
+    })
+}
+/// The table in `rows`: its header row (0-based) and the end of its rows
+/// (exclusive). Without a selection the header is the first non-empty row
+/// and the table runs to the last row.
+fn frame(rows: &[Vec<Json>], table: &Table) -> Result<(Option<usize>, usize), AppError> {
+    let end = table.last_row.map_or(rows.len(), |row| row.min(rows.len()));
+    let header = match table.columns_row {
+        Some(row) => {
+            if row > end || !rows.get(row - 1).is_some_and(|cells| nonempty(cells)) {
+                return Err(fail(
+                    format!("columns_row {row} is an empty row"),
+                    "Pass the row that holds the column labels, counted from 1 as the sheet shows it.",
+                ));
+            }
+            Some(row - 1)
+        }
+        None => rows[..end].iter().position(|r| nonempty(r)),
+    };
+    Ok((header, end))
+}
+/// The non-empty rows of the table below its header, each with its 1-based
+/// row in the file.
+fn body(
+    rows: &[Vec<Json>],
+    header: Option<usize>,
+    end: usize,
+) -> impl Iterator<Item = (usize, &Vec<Json>)> {
+    rows[..end]
+        .iter()
+        .enumerate()
+        .skip(header.map_or(0, |i| i + 1))
+        .filter(|(_, row)| nonempty(row))
+        .map(|(at, row)| (at + 1, row))
+}
+/// The workbook reader's layout of the sheet a table's rows are from.
+struct Layout<'a> {
+    workbook: &'a Workbook,
+    sheet: usize,
+}
+impl Layout<'_> {
+    /// The class of a row the layout does not take for an entry.
+    fn non_entry(&self, row: usize) -> Option<RowClass> {
+        table::non_entry(self.workbook, self.sheet, row)
     }
 }
-type SourceRows = (Vec<csv::Row>, Json, bool, Vec<String>, bool);
-fn source(rows: &[Vec<Json>], mapping: Option<&ColumnMap>) -> Result<SourceRows, AppError> {
-    let header_index = rows.iter().position(|r| nonempty(r));
+struct Source {
+    rows: Vec<csv::Row>,
+    detected: Json,
+    native: bool,
+    headers: Vec<String>,
+    preamble: bool,
+}
+/// The table's rows on the ledger shape. With `skip`, the rows that layout
+/// does not take for entries are left out.
+fn source(
+    rows: &[Vec<Json>],
+    mapping: Option<&ColumnMap>,
+    table: &Table,
+    skip: Option<&Layout<'_>>,
+) -> Result<Source, AppError> {
+    let (header_index, end) = frame(rows, table)?;
     let header_row = header_index.map(|i| rows[i].as_slice()).unwrap_or_default();
     let headers: Vec<_> = header_row
         .iter()
@@ -896,7 +988,7 @@ fn source(rows: &[Vec<Json>], mapping: Option<&ColumnMap>) -> Result<SourceRows,
         infer(&headers)
     };
     let mut widths = BTreeMap::new();
-    for row in rows.iter().skip(header_index.map_or(0, |i| i + 1)) {
+    for row in rows[..end].iter().skip(header_index.map_or(0, |i| i + 1)) {
         let width = row.iter().filter(|v| cell(v).is_some()).count();
         if width > 0 {
             *widths.entry(width).or_insert(0) += 1;
@@ -910,11 +1002,10 @@ fn source(rows: &[Vec<Json>], mapping: Option<&ColumnMap>) -> Result<SourceRows,
         return Err(detail(AppError::new("ledger_unrecognized","Could not recognize the columns in this file.").with_hint("Download the import template (it already has the right columns), fill it in, and import that — or map the columns yourself with column_map."),[("headers", json!(headers))]));
     }
     let mut result = vec![];
-    for row in rows
-        .iter()
-        .skip(header_index.map_or(0, |i| i + 1))
-        .filter(|r| nonempty(r))
-    {
+    for (at, row) in body(rows, header_index, end) {
+        if skip.is_some_and(|layout| layout.non_entry(at).is_some()) {
+            continue;
+        }
         let data = Json::Object(
             headers
                 .iter()
@@ -931,11 +1022,33 @@ fn source(rows: &[Vec<Json>], mapping: Option<&ColumnMap>) -> Result<SourceRows,
         };
         result.push(if native { row } else { remap(row, &plan)? });
     }
-    Ok((result, detected, native, headers, preamble))
+    Ok(Source {
+        rows: result,
+        detected,
+        native,
+        headers,
+        preamble,
+    })
 }
 pub(super) fn load(file: &str, mapping: Option<&ColumnMap>) -> Result<Vec<csv::Row>, AppError> {
-    let rows = read(file)?;
-    let (rows, _, _, _, _) = source(&rows, mapping)?;
+    load_table(file, mapping, &Table::default())
+}
+/// [`load`] from the table the caller selected. Rows that are not entries
+/// are left out only where the caller said to skip them.
+pub(super) fn load_table(
+    file: &str,
+    mapping: Option<&ColumnMap>,
+    table: &Table,
+) -> Result<Vec<csv::Row>, AppError> {
+    let sheet = read(file, table.sheet.as_ref())?;
+    let workbook = (table.non_entry_rows == Some(NonEntryRows::Skip))
+        .then(|| Workbook::read(file))
+        .transpose()?;
+    let layout = workbook.as_ref().map(|workbook| Layout {
+        workbook,
+        sheet: sheet.index,
+    });
+    let rows = source(&sheet.rows, mapping, table, layout.as_ref())?.rows;
     let records = rows
         .into_iter()
         .enumerate()
@@ -965,11 +1078,111 @@ pub fn preview_upload(
 }
 
 pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<Py, AppError> {
-    let rows = read(file)?;
-    let source = source(&rows, mapping);
+    preview_with(file, mapping, limit, None)
+}
+/// [`preview`] of the table the caller selected, with what the workbook
+/// reader's layout heuristics say about it. Beside the preview's own fields:
+/// `table` (what was read, when anything was selected), `non_entry_rows_guess`
+/// (rows of the table that are not entries; they are left out of the counts
+/// unless the caller said to import them), and, where the header was not
+/// recognized, `tables_guess` (the tables of every sheet) and `table_guess`
+/// (where the layout suggests reading instead).
+pub fn preview_table(
+    file: &str,
+    mapping: Option<&ColumnMap>,
+    limit: usize,
+    table: &Table,
+) -> Result<Py, AppError> {
+    preview_with(file, mapping, limit, Some(table))
+}
+fn preview_with(
+    file: &str,
+    mapping: Option<&ColumnMap>,
+    limit: usize,
+    selected: Option<&Table>,
+) -> Result<Py, AppError> {
+    let unselected = Table::default();
+    let table = selected.unwrap_or(&unselected);
+    let sheet = read(file, table.sheet.as_ref())?;
+    // The layout is read for a caller that asked for it. A file only the
+    // ledger reader can read keeps today's reading while nothing is selected.
+    let workbook = match selected.map(|_| Workbook::read(file)) {
+        Some(Ok(workbook)) => Some(workbook),
+        Some(Err(error)) if !table.is_default() => return Err(error),
+        _ => None,
+    };
+    // The file as the importer reads it; the layout only adds to this.
+    let mut fields = preview_fields(&sheet.rows, mapping, limit, table, None)?;
+    let Some(workbook) = &workbook else {
+        return Ok(dict(fields));
+    };
+    let layout = Layout {
+        workbook,
+        sheet: sheet.index,
+    };
+    let truthy = |key: &str| {
+        fields
+            .iter()
+            .any(|(name, value)| *name == key && *value == Py::Bool(true))
+    };
+    // Where the header was not recognized there is no table to class yet.
+    let unread = truthy("header_is_preamble") || !truthy("confident");
+    let (header, end) = frame(&sheet.rows, table)?;
+    let non_entries: Vec<(usize, RowClass)> = if unread {
+        vec![]
+    } else {
+        body(&sheet.rows, header, end)
+            .filter_map(|(at, _)| Some((at, layout.non_entry(at)?)))
+            .collect()
+    };
+    // Rows that are not entries stay out of the counts unless the caller
+    // said they are entries.
+    if !non_entries.is_empty() && table.non_entry_rows != Some(NonEntryRows::Import) {
+        fields = preview_fields(&sheet.rows, mapping, limit, table, Some(&layout))?;
+    }
+    if !table.is_default() {
+        fields.push((
+            "table",
+            py(&json!({
+                "sheet": sheet.index,
+                "sheet_name": sheet.name,
+                "columns_row": header.map(|at| at + 1),
+                "last_row": end,
+                "selected": table.to_json(),
+            })),
+        ));
+    }
+    if let Some(report) = table::non_entry_report(&non_entries, table.non_entry_rows) {
+        fields.push(("non_entry_rows_guess", py(&report)));
+    }
+    if unread {
+        let tables = table::tables_guess(workbook);
+        let guess = table::table_guess(&tables, sheet.index, header.map(|at| at + 1));
+        let (shown, truncated) = table::tables_shown(tables);
+        if !shown.is_empty() {
+            fields.push(("tables_guess", py(&json!(shown))));
+        }
+        if truncated {
+            fields.push(("tables_truncated", Py::Bool(true)));
+        }
+        if let Some(guess) = guess {
+            fields.push(("table_guess", py(&guess)));
+        }
+    }
+    Ok(dict(fields))
+}
+/// The preview's own fields.
+fn preview_fields(
+    rows: &[Vec<Json>],
+    mapping: Option<&ColumnMap>,
+    limit: usize,
+    table: &Table,
+    skip: Option<&Layout<'_>>,
+) -> Result<Vec<(&'static str, Py)>, AppError> {
+    let source = source(rows, mapping, table, skip);
     if let Err(error) = &source {
         if error.code == "ledger_unrecognized" {
-            let i = rows.iter().position(|r| nonempty(r));
+            let (i, end) = frame(rows, table)?;
             let headers: Vec<_> = i
                 .map(|i| {
                     rows[i]
@@ -979,11 +1192,7 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
                 })
                 .unwrap_or_default();
             let (_, detected) = infer(&headers);
-            let data: Vec<_> = rows
-                .iter()
-                .skip(i.map_or(0, |i| i + 1))
-                .filter(|r| nonempty(r))
-                .collect();
+            let data: Vec<_> = body(rows, i, end).map(|(_, row)| row).collect();
             let mut widths = BTreeMap::new();
             for row in &data {
                 let w = row.iter().filter(|v| cell(v).is_some()).count();
@@ -993,7 +1202,7 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
                 .iter()
                 .max_by_key(|(w, n)| (**n, **w))
                 .is_some_and(|(w, _)| headers.iter().filter(|s| !s.is_empty()).count() < *w);
-            return Ok(dict([
+            return Ok(vec![
                 ("confident", Py::Bool(false)),
                 ("detected", py(&detected)),
                 ("headers", py(&json!(headers))),
@@ -1005,10 +1214,16 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
                 ("problems", Py::List(vec![])),
                 ("preview", Py::List(vec![])),
                 ("truncated", Py::Bool(false)),
-            ]));
+            ]);
         }
     }
-    let (records, detected, native, headers, preamble) = source?;
+    let Source {
+        rows: records,
+        detected,
+        native,
+        headers,
+        preamble,
+    } = source?;
     let count = records.len();
     let (mut normalized, mut problems) = (vec![], vec![]);
     for (i, row) in records.into_iter().enumerate() {
@@ -1071,7 +1286,7 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
             }),
         ));
     }
-    Ok(dict([
+    Ok(vec![
         ("headers", py(&json!(headers))),
         ("header_is_preamble", Py::Bool(preamble)),
         (
@@ -1094,5 +1309,5 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
         ("truncated", Py::Bool(normalized.len() > limit)),
         ("confident", Py::Bool(true)),
         ("detected", py(&detected)),
-    ]))
+    ])
 }

@@ -243,6 +243,21 @@ impl AiBook for ProxyBook {
         answer!(self, Value, |book: &mut HostBook<'_>| book
             .analyze_file(&source_file, &arguments))
     }
+    fn workbook(
+        &mut self,
+        view: kassiber_ai::workbook::View,
+        source_file: &str,
+        arguments: &Value,
+        full_access: bool,
+    ) -> Result<Value, ToolError> {
+        let (source_file, arguments) = (source_file.to_owned(), arguments.clone());
+        answer!(self, Value, |book: &mut HostBook<'_>| book.workbook(
+            view,
+            &source_file,
+            &arguments,
+            full_access
+        ))
+    }
     fn attachment_import(
         &mut self,
         source_file: &str,

@@ -876,6 +876,12 @@ impl Worker {
             names.sort_unstable();
             offered_for_files.extend(names);
         }
+        if chat_kinds
+            .iter()
+            .any(|kind| files::CHAT_TABLE_KINDS.contains(&kind.as_str()))
+        {
+            offered_for_files.extend(crate::workbook::TOOL_NAMES);
+        }
         for name in offered_for_files {
             if let Some(entry) = crate::catalog::get_tool(name) {
                 if !entries

@@ -3327,6 +3327,12 @@ impl Book for RealBook {
             },
         )
     }
+    fn workbook_match(
+        &mut self,
+        request: kassiber_wallets::file_import::workbook::matching::Request<'_>,
+    ) -> Result<Value, AppError> {
+        kassiber_wallets::file_import::workbook::matching::match_file(self.conn()?, &request)
+    }
     fn document_reader(&mut self, name: &Value) -> Result<Value, AppError> {
         kassiber_wallets::file_import::document::local_reader(self.conn()?, name)
     }

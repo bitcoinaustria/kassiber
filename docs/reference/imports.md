@@ -3187,3 +3187,30 @@ kassiber attachments rename <ATTACHMENT_ID> --label "Accountant approval"
 File attachments are copied into Kassiber's managed attachment store. URL
 attachments are stored literally and are not fetched. Kassiber shows a display
 label derived from the URL, which you can edit without changing the URL target.
+
+## Workbooks as evidence
+
+Run `kassiber --machine wallets identify --workbook records.xlsx` against
+the selected book. This is a local read. It accepts XLSX, XLSM and delimited
+text. The older `--csv` option reads text only. Use `--scan-to-index` to
+control offline derivation. Network verification cannot be combined with
+`--workbook`. For another page pass the `workbook_summary.next_offset` as
+`--workbook-offset`. The two result lists may overlap across pages when one
+reaches its size limit first. Deduplicate by identifier or key reference.
+
+The manifest describes sheets, hidden state, ranges, suggested tables and
+unread features. The chat inspector can also show bounded row windows with
+stored values, formulas, cached results, comments and link references.
+Formulas and macros never run. No links are opened. The matcher compares
+transaction identifiers, addresses and Lightning payment hashes to local
+records and includes related quarantine and custody information. A date
+and amount can suggest a candidate. A key deriving an address in the file
+does not establish that the user owns it. A match does not clear a hold,
+assign cost basis or establish payment of an invoice.
+
+For a real ledger below a title or on a later sheet, chat can pass `sheet`,
+`columns_row` and `last_row` (one-based) to analysis and import. Inspect
+`non_entry_rows_guess` before choosing `non_entry_rows` (`skip` or `import`).
+Subtotals, opening balances, EA summaries and balance sheets require review.
+A plan binds the selection, file hash, book inputs and simulated effects.
+Use the normal import batch rollback for an applied ledger import.

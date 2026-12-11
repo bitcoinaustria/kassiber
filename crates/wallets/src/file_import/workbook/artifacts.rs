@@ -1,0 +1,788 @@
+//! What a workbook names on chain: transaction ids, addresses, Lightning
+//! invoices, blocks and links, each with every place it was found.
+//!
+//! Validation is `identify`'s. A link's raw target stays in this module: the
+//! model-facing views name a link by its reference, its class and its host,
+//! never by its text, because a path or a query string can be a credential.
+//! Nothing is fetched.
+use super::{structure, Cell, CellKind, Hyperlink, Workbook};
+use crate::identify;
+use std::collections::BTreeMap;
+use std::str::FromStr;
+use std::sync::OnceLock;
+
+/// Leading zero bits past which a bare 64-hex value reads as a block hash:
+/// every mainnet block has at least this many, and a transaction id has them
+/// once in four billion.
+const BLOCK_ZERO_BITS: usize = 32;
+const BLOCK_SEGMENTS: [&str; 7] = [
+    "block",
+    "blocks",
+    "block-hash",
+    "blockhash",
+    "block_hash",
+    "blockheader",
+    "block-header",
+];
+const HEIGHT_SEGMENTS: [&str; 7] = [
+    "block",
+    "blocks",
+    "block-height",
+    "blockheight",
+    "block_height",
+    "height",
+    "block-index",
+];
+const TRANSACTION_SEGMENTS: [&str; 8] = [
+    "tx",
+    "txs",
+    "txid",
+    "transaction",
+    "transactions",
+    "rawtx",
+    "tx-hash",
+    "txhash",
+];
+/// Path endings that make a link a document rather than a page.
+const DOCUMENT_EXTENSIONS: [&str; 24] = [
+    "pdf", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "heic", "svg", "doc", "docx",
+    "odt", "rtf", "xls", "xlsx", "xlsm", "ods", "csv", "txt", "xml", "eml", "zip",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    CellText,
+    LinkTarget,
+    Formula,
+    Comment,
+}
+impl Via {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CellText => "cell_text",
+            Self::LinkTarget => "link_target",
+            Self::Formula => "formula",
+            Self::Comment => "comment",
+        }
+    }
+}
+
+/// Where an artefact was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// 1-based, as `Sheet::index`.
+    pub sheet_index: usize,
+    pub row: usize,
+    pub column: usize,
+    pub via: Via,
+    /// The reference of the link it was read out of, if it came from one.
+    pub link: Option<String>,
+    /// That link's host.
+    pub host: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Txid {
+    pub txid: String,
+    pub sources: Vec<Source>,
+}
+
+/// What a validated address is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddressKind {
+    /// `bitcoin` or `liquid`.
+    pub chain: &'static str,
+    /// `main`, `test` (testnet and signet share their prefixes) or `regtest`.
+    pub network: &'static str,
+    /// `p2pkh`, `p2sh`, `p2wpkh`, `p2wsh`, `p2tr`, `witness_unknown` or
+    /// `unknown`.
+    pub script_type: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub address: String,
+    pub kind: AddressKind,
+    pub sources: Vec<Source>,
+}
+
+/// A BOLT11 invoice by what it names; the invoice itself is not kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invoice {
+    pub payment_hash: String,
+    pub network: &'static str,
+    /// `identify::display_invoice`: a short stand-in.
+    pub shown: String,
+    pub sources: Vec<Source>,
+}
+
+/// A block by hash or by height, as a link or a cell names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub hash: Option<String>,
+    pub height: Option<u64>,
+    pub sources: Vec<Source>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkClass {
+    ExplorerTx,
+    ExplorerAddress,
+    ExplorerBlock,
+    Document,
+    Web,
+    /// Not a web address: a mail link or a path without a document ending.
+    Other,
+}
+impl LinkClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExplorerTx => "explorer_tx",
+            Self::ExplorerAddress => "explorer_address",
+            Self::ExplorerBlock => "explorer_block",
+            Self::Document => "document",
+            Self::Web => "web",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Link {
+    /// `L1`, `L2` … in sheet, row, column order of first appearance: the same
+    /// file always gives the same references.
+    pub reference: String,
+    pub class: LinkClass,
+    pub host: Option<String>,
+    /// The document ending of the path, lowercase, without its dot.
+    pub extension: Option<String>,
+    pub has_query: bool,
+    /// The text shown for the link, unless that text is itself a link.
+    pub display: Option<String>,
+    target: String,
+    pub sources: Vec<Source>,
+}
+impl Link {
+    /// The raw target. Not for model-facing output.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+}
+
+/// Something written like an address or an invoice that does not validate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invalid {
+    /// `address` or `lightning_invoice`.
+    pub kind: &'static str,
+    pub text: String,
+    pub reason: &'static str,
+    pub sources: Vec<Source>,
+}
+
+#[derive(Default)]
+pub struct Artifacts {
+    pub txids: Vec<Txid>,
+    pub addresses: Vec<Address>,
+    pub invoices: Vec<Invoice>,
+    pub blocks: Vec<Block>,
+    pub links: Vec<Link>,
+    pub invalid: Vec<Invalid>,
+    /// Watch-only key material: extended public keys and descriptors
+    /// (`keys`). Its text never reaches a model-facing view.
+    pub keys: Vec<super::keys::Key>,
+    /// Signing material, counted and masked, never kept.
+    pub signing: Vec<super::keys::Signing>,
+    /// The text of each signing find and what it is masked as.
+    secrets: Vec<(String, &'static str)>,
+    /// `(sheet, row, column)` of cells that are one word of a word list.
+    masked_cells: std::collections::BTreeSet<(usize, usize, usize)>,
+    by_target: BTreeMap<String, usize>,
+}
+impl Artifacts {
+    /// Everything `workbook` names, de-duplicated, in order of first
+    /// appearance.
+    pub fn extract(workbook: &Workbook) -> Self {
+        let mut scan = Scan::default();
+        for sheet in &workbook.sheets {
+            let mut events: Vec<(usize, usize, u8, Event)> = vec![];
+            for (row, cells) in &sheet.rows {
+                for (column, cell) in cells {
+                    events.push((*row, *column, 0, Event::Cell(cell)));
+                }
+            }
+            for link in &sheet.hyperlinks {
+                events.push((
+                    link.range.first_row,
+                    link.range.first_column,
+                    if link.formula { 1 } else { 2 },
+                    Event::Link(link),
+                ));
+            }
+            for comment in &sheet.comments {
+                events.push((comment.row, comment.column, 3, Event::Text(&comment.text)));
+            }
+            events.sort_by_key(|(row, column, phase, _)| (*row, *column, *phase));
+            for (row, column, _, event) in events {
+                let at = |via| Source {
+                    sheet_index: sheet.index,
+                    row,
+                    column,
+                    via,
+                    link: None,
+                    host: None,
+                };
+                match event {
+                    Event::Cell(cell) => {
+                        if cell.kind == CellKind::Text {
+                            let labelled = sheet
+                                .structure
+                                .label(row, column)
+                                .is_some_and(structure::address_label);
+                            scan.text(&cell.text, &at(Via::CellText), labelled, true);
+                        }
+                        // A formula's string literals; its links come from
+                        // the sheet's link list.
+                        if let Some(formula) = &cell.formula {
+                            for literal in formula.split('"').skip(1).step_by(2) {
+                                scan.text(literal, &at(Via::Formula), false, false);
+                            }
+                        }
+                    }
+                    Event::Link(link) => {
+                        if let Some(target) = &link.target {
+                            let via = if link.formula {
+                                Via::Formula
+                            } else {
+                                Via::LinkTarget
+                            };
+                            scan.link(target, &at(via), Some(&link.display));
+                        }
+                    }
+                    Event::Text(text) => scan.text(text, &at(Via::Comment), false, true),
+                }
+            }
+            scan.keys.word_cells(sheet);
+        }
+        let mut out = scan.out;
+        out.keys = scan.keys.keys;
+        out.signing = scan.keys.signing;
+        out.secrets = scan.keys.secrets;
+        out.masked_cells = scan.keys.masked_cells;
+        out
+    }
+    /// Copies and ledger imports retain original bytes or unmasked text.
+    /// Include non-cell text that does not participate in key matching.
+    pub(crate) fn contains_wallet_material(&self, workbook: &Workbook) -> bool {
+        let sensitive = |text: &str| !super::keys::scan(text).is_empty();
+        !self.signing.is_empty()
+            || !self.keys.is_empty()
+            || workbook.sheets.iter().any(|sheet| {
+                sensitive(&sheet.name)
+                    || sheet
+                        .comments
+                        .iter()
+                        .any(|comment| sensitive(&comment.text))
+                    || sheet.hyperlinks.iter().any(|link| {
+                        link.target.as_deref().is_some_and(sensitive) || sensitive(&link.display)
+                    })
+                    || sheet
+                        .rows
+                        .values()
+                        .flat_map(|row| row.values())
+                        .any(|cell| {
+                            cell.formula.as_deref().is_some_and(sensitive)
+                                || cell.number_format.as_deref().is_some_and(sensitive)
+                                || sensitive(&cell.text)
+                        })
+            })
+    }
+
+    /// The key `reference` (`K3`) names.
+    pub fn key(&self, reference: &str) -> Option<&super::keys::Key> {
+        let ordinal: usize = reference.strip_prefix('K')?.parse().ok()?;
+        self.keys
+            .get(ordinal.checked_sub(1)?)
+            .filter(|key| key.reference == reference)
+    }
+    /// `text` with the signing material this file holds masked: the secret
+    /// floor does not know a test-network WIF key or a word list.
+    pub fn without_secrets(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for (secret, placeholder) in &self.secrets {
+            if out.contains(secret.as_str()) {
+                out = out.replace(secret.as_str(), placeholder);
+            }
+        }
+        out
+    }
+    /// Whether the cell is one word of a word list written one word per cell.
+    pub fn masked_cell(&self, sheet_index: usize, row: usize, column: usize) -> bool {
+        self.masked_cells.contains(&(sheet_index, row, column))
+    }
+    pub fn link(&self, reference: &str) -> Option<&Link> {
+        let ordinal: usize = reference.strip_prefix('L')?.parse().ok()?;
+        self.links
+            .get(ordinal.checked_sub(1)?)
+            .filter(|link| link.reference == reference)
+    }
+    /// The raw target of a link, by its reference. Not for model-facing
+    /// output.
+    pub fn link_target(&self, reference: &str) -> Option<&str> {
+        self.link(reference).map(Link::target)
+    }
+    /// The reference of the link whose raw target is `target`.
+    pub fn link_reference(&self, target: &str) -> Option<&str> {
+        self.by_target
+            .get(target)
+            .map(|at| self.links[*at].reference.as_str())
+    }
+}
+
+enum Event<'a> {
+    Cell(&'a Cell),
+    Link(&'a Hyperlink),
+    Text(&'a str),
+}
+
+fn pattern(cell: &'static OnceLock<regex::Regex>, source: &str) -> &'static regex::Regex {
+    cell.get_or_init(|| regex::Regex::new(source).expect("static pattern"))
+}
+
+/// Where the web-style addresses (`scheme://…`) of `text` are.
+pub(super) fn url_spans(text: &str) -> Vec<(usize, usize)> {
+    static CELL: OnceLock<regex::Regex> = OnceLock::new();
+    if !text.contains("://") {
+        return vec![];
+    }
+    pattern(&CELL, r#"[A-Za-z][A-Za-z0-9+.\-]{1,15}://[^\s<>"']+"#)
+        .find_iter(text)
+        .map(|found| {
+            let trimmed = found
+                .as_str()
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+            (found.start(), found.start() + trimmed.len())
+        })
+        .collect()
+}
+
+fn hex64(text: &str) -> bool {
+    text.len() == 64 && identify::txid_token(text)
+}
+pub(super) fn zero_bits(hash: &str) -> usize {
+    let mut bits = 0;
+    for digit in hash.chars().map(|c| c.to_digit(16).unwrap_or(0)) {
+        if digit == 0 {
+            bits += 4;
+        } else {
+            return bits + digit.leading_zeros() as usize - 28;
+        }
+    }
+    bits
+}
+
+fn script_type(script: &str) -> &'static str {
+    match (script.len(), script) {
+        (44, s) if s.starts_with("0014") => "p2wpkh",
+        (68, s) if s.starts_with("0020") => "p2wsh",
+        (68, s) if s.starts_with("5120") => "p2tr",
+        (50, s) if s.starts_with("76a914") => "p2pkh",
+        (46, s) if s.starts_with("a914") => "p2sh",
+        (_, s) if s.starts_with('5') || s.starts_with("60") => "witness_unknown",
+        _ => "unknown",
+    }
+}
+
+/// What `text` is, if it is a valid address: Bitcoin through
+/// `identify::address_script`, Liquid segwit through its own decoder.
+pub fn address(text: &str) -> Option<AddressKind> {
+    if !(14..=150).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| lower.starts_with(p));
+    if identify::detect_chain(text) == "liquid" {
+        let script = elements_miniscript::elements::Address::from_str(text)
+            .ok()?
+            .script_pubkey();
+        let script: String = script
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        return Some(AddressKind {
+            chain: "liquid",
+            network: if starts(&["lq1", "ex1"]) {
+                "main"
+            } else if starts(&["tlq1", "tex1"]) {
+                "test"
+            } else {
+                "regtest"
+            },
+            script_type: script_type(&script),
+        });
+    }
+    let bech32 = identify::detect_chain(text) == "bitcoin";
+    // Base58 is tried only for what is shaped like it: a checksum over every
+    // word of a sheet would be wasted work.
+    if !bech32 && !((25..=35).contains(&text.len()) && text.starts_with(['1', '3', 'm', 'n', '2']))
+    {
+        return None;
+    }
+    let script = identify::address_script(text)?;
+    Some(AddressKind {
+        chain: "bitcoin",
+        network: if bech32 {
+            if lower.starts_with("bc1") {
+                "main"
+            } else if lower.starts_with("bcrt1") {
+                "regtest"
+            } else {
+                "test"
+            }
+        } else if text.starts_with(['1', '3']) {
+            "main"
+        } else {
+            "test"
+        },
+        script_type: script_type(&script),
+    })
+}
+
+struct Target<'a> {
+    web: bool,
+    host: Option<String>,
+    path: &'a str,
+    query: Option<&'a str>,
+}
+/// The parts of a link target. Anything without `scheme://` is a path.
+fn target(raw: &str) -> Target<'_> {
+    let rest = raw.split('#').next().unwrap_or_default();
+    let (rest, query) = match rest.split_once('?') {
+        Some((rest, query)) => (rest, Some(query)),
+        None => (rest, None),
+    };
+    let Some((scheme, after)) = rest.split_once("://").filter(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+    }) else {
+        return Target {
+            web: false,
+            host: None,
+            path: rest,
+            query,
+        };
+    };
+    let (authority, path) = match after.find('/') {
+        Some(at) => after.split_at(at),
+        None => (after, ""),
+    };
+    // Credentials in the authority are never part of the host.
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let host = if super::keys::scan(host).is_empty() {
+        host.trim_end_matches('.').to_lowercase()
+    } else {
+        String::new()
+    };
+    let named = !host.is_empty()
+        && host.chars().count() <= 253
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || ".-_[]:".contains(c));
+    Target {
+        web: ["http", "https"].contains(&scheme.to_ascii_lowercase().as_str()),
+        host: named.then_some(host),
+        path,
+        query,
+    }
+}
+
+pub(super) enum Found {
+    Txid(String),
+    Block(Option<String>, Option<u64>),
+    Address(String, AddressKind),
+    Invoice(String, &'static str, String),
+    Invalid(&'static str, String, &'static str),
+}
+
+/// What one run of letters and digits is. `after` is the path segment or
+/// query name before it, inside a link.
+pub(super) fn token(run: &str, after: Option<&str>) -> Option<Found> {
+    if hex64(run) {
+        let hash = run.to_ascii_lowercase();
+        if hash.bytes().all(|b| b == b'0') {
+            return None;
+        }
+        let block = after.is_some_and(|name| BLOCK_SEGMENTS.contains(&name))
+            || zero_bits(&hash) >= BLOCK_ZERO_BITS
+                && !after.is_some_and(|name| TRANSACTION_SEGMENTS.contains(&name));
+        return Some(if block {
+            Found::Block(Some(hash), None)
+        } else {
+            Found::Txid(hash)
+        });
+    }
+    if run.len() >= 20 && identify::bolt11(run) {
+        let shown = identify::display_invoice(run);
+        return Some(match identify::decode_invoice(run) {
+            Some(invoice) => Found::Invoice(invoice.payment_hash, invoice.network, shown),
+            None => Found::Invalid("lightning_invoice", shown, "not_a_valid_lightning_invoice"),
+        });
+    }
+    if let Some(kind) = address(run) {
+        return Some(Found::Address(identify::address_key(run), kind));
+    }
+    // Written as a segwit address, but the checksum or the program is wrong.
+    let lower = run.to_ascii_lowercase();
+    let chain = identify::detect_chain(run);
+    let segwit = chain == "bitcoin" && run.len() >= 14 || chain == "liquid" && run.len() >= 40;
+    (segwit
+        && lower
+            .split_once('1')
+            .is_some_and(|(_, data)| data.len() >= 8))
+    .then(|| Found::Invalid("address", run.to_owned(), "checksum_or_format_invalid"))
+}
+
+fn runs(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|run| run.len() >= 14)
+}
+
+#[derive(Default)]
+struct Scan {
+    out: Artifacts,
+    txids: BTreeMap<String, usize>,
+    addresses: BTreeMap<String, usize>,
+    invoices: BTreeMap<String, usize>,
+    blocks: BTreeMap<String, usize>,
+    invalid: BTreeMap<(&'static str, String), usize>,
+    keys: super::keys::Found,
+}
+fn note(sources: &mut Vec<Source>, source: &Source) {
+    if sources.last() != Some(source) {
+        sources.push(source.clone());
+    }
+}
+impl Scan {
+    fn found(&mut self, found: Found, source: &Source) {
+        match found {
+            Found::Txid(txid) => {
+                let at = *self.txids.entry(txid.clone()).or_insert_with(|| {
+                    self.out.txids.push(Txid {
+                        txid,
+                        sources: vec![],
+                    });
+                    self.out.txids.len() - 1
+                });
+                note(&mut self.out.txids[at].sources, source);
+            }
+            Found::Block(hash, height) => {
+                let key = hash
+                    .clone()
+                    .unwrap_or_else(|| format!("height:{}", height.unwrap_or_default()));
+                let at = *self.blocks.entry(key).or_insert_with(|| {
+                    self.out.blocks.push(Block {
+                        hash,
+                        height,
+                        sources: vec![],
+                    });
+                    self.out.blocks.len() - 1
+                });
+                note(&mut self.out.blocks[at].sources, source);
+            }
+            Found::Address(address, kind) => {
+                let at = *self.addresses.entry(address.clone()).or_insert_with(|| {
+                    self.out.addresses.push(Address {
+                        address,
+                        kind,
+                        sources: vec![],
+                    });
+                    self.out.addresses.len() - 1
+                });
+                note(&mut self.out.addresses[at].sources, source);
+            }
+            Found::Invoice(payment_hash, network, shown) => {
+                let at = *self
+                    .invoices
+                    .entry(payment_hash.clone())
+                    .or_insert_with(|| {
+                        self.out.invoices.push(Invoice {
+                            payment_hash,
+                            network,
+                            shown,
+                            sources: vec![],
+                        });
+                        self.out.invoices.len() - 1
+                    });
+                note(&mut self.out.invoices[at].sources, source);
+            }
+            Found::Invalid(kind, text, reason) => {
+                let at = *self.invalid.entry((kind, text.clone())).or_insert_with(|| {
+                    self.out.invalid.push(Invalid {
+                        kind,
+                        text,
+                        reason,
+                        sources: vec![],
+                    });
+                    self.out.invalid.len() - 1
+                });
+                note(&mut self.out.invalid[at].sources, source);
+            }
+        }
+    }
+
+    /// Free text: its links, then every run of letters and digits outside
+    /// them. `labelled` says the cell sits under an address label, where a
+    /// single unrecognised value is reported as an invalid address.
+    fn text(&mut self, text: &str, source: &Source, labelled: bool, links: bool) {
+        if text.len() < 14 {
+            return;
+        }
+        let spans = url_spans(text);
+        let mut rest = String::new();
+        let mut from = 0;
+        for (start, end) in &spans {
+            rest.push_str(&text[from..*start]);
+            rest.push(' ');
+            from = *end;
+            if links {
+                self.link(&text[*start..*end], source, None);
+            }
+        }
+        rest.push_str(&text[from..]);
+        let mut recognised = !spans.is_empty();
+        // Keys and signing material first: their parts are not addresses.
+        if let Some(blanked) = self.keys.text(&rest, source) {
+            rest = blanked;
+            recognised = true;
+        }
+        for run in runs(&rest) {
+            if let Some(found) = token(run, None) {
+                recognised = true;
+                self.found(found, source);
+            }
+        }
+        let whole = kassiber_pytext::strip(text);
+        if labelled
+            && !recognised
+            && whole.len() >= 20
+            && whole.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            self.found(
+                Found::Invalid("address", whole.to_owned(), "not_a_valid_address"),
+                source,
+            );
+        }
+    }
+
+    /// A link target: the link itself, and identifiers in its path or named explorer parameters.
+    fn link(&mut self, raw: &str, source: &Source, display: Option<&str>) {
+        let raw = kassiber_pytext::strip(raw);
+        if raw.is_empty() {
+            return;
+        }
+        let parts = target(raw);
+        // (the segment or query name before it, the value)
+        let mut segments: Vec<(String, &str)> = vec![];
+        let mut before = String::new();
+        for segment in parts.path.split('/').filter(|s| !s.is_empty()) {
+            segments.push((before, segment));
+            before = segment.to_ascii_lowercase();
+        }
+        for pair in parts
+            .query
+            .into_iter()
+            .flat_map(|query| query.split('&'))
+            .filter(|pair| !pair.is_empty())
+        {
+            let (name, value) = pair.split_once('=').unwrap_or(("", pair));
+            if matches!(
+                name.to_ascii_lowercase().as_str(),
+                "txid" | "transaction" | "tx" | "address" | "block"
+            ) {
+                segments.push((name.to_ascii_lowercase(), value));
+            }
+        }
+        // A share token can itself look like a transaction id. Ignore fragments.
+        let mut found = vec![];
+        for (before, segment) in &segments {
+            // `<txid>:<output>` names the transaction.
+            let value = match segment.split_once(':') {
+                Some((id, output)) if hex64(id) && output.bytes().all(|b| b.is_ascii_digit()) => id,
+                _ => segment,
+            };
+            if !value.is_empty()
+                && value.len() <= 8
+                && value.bytes().all(|b| b.is_ascii_digit())
+                && HEIGHT_SEGMENTS.contains(&before.as_str())
+            {
+                found.push(Found::Block(None, value.parse().ok()));
+            } else if value.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                found.extend(token(value, Some(before.as_str())));
+            }
+        }
+        let extension = parts
+            .path
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .filter(|extension| DOCUMENT_EXTENSIONS.contains(&extension.as_str()));
+        let any = |test: fn(&Found) -> bool| found.iter().any(test);
+        let class = if any(|f| matches!(f, Found::Txid(_))) {
+            LinkClass::ExplorerTx
+        } else if any(|f| matches!(f, Found::Address(..))) {
+            LinkClass::ExplorerAddress
+        } else if any(|f| matches!(f, Found::Block(..))) {
+            LinkClass::ExplorerBlock
+        } else if extension.is_some() {
+            LinkClass::Document
+        } else if parts.web {
+            LinkClass::Web
+        } else {
+            LinkClass::Other
+        };
+        let at = match self.out.by_target.get(raw) {
+            Some(at) => *at,
+            None => {
+                let at = self.out.links.len();
+                self.out.by_target.insert(raw.to_owned(), at);
+                self.out.links.push(Link {
+                    reference: format!("L{}", at + 1),
+                    class,
+                    host: parts.host.clone(),
+                    extension,
+                    has_query: parts.query.is_some(),
+                    display: None,
+                    target: raw.to_owned(),
+                    sources: vec![],
+                });
+                at
+            }
+        };
+        let link = &mut self.out.links[at];
+        if link.display.is_none() {
+            link.display = display
+                .map(kassiber_pytext::strip)
+                .filter(|text| !text.is_empty() && url_spans(text).is_empty())
+                .map(|text| super::keys::masked(text).chars().take(80).collect());
+        }
+        note(&mut link.sources, source);
+        let inside = Source {
+            link: Some(link.reference.clone()),
+            host: parts.host,
+            ..source.clone()
+        };
+        for found in found {
+            // A link that fails to validate is still only a link.
+            if !matches!(found, Found::Invalid(..)) {
+                self.found(found, &inside);
+            }
+        }
+    }
+}

@@ -418,8 +418,8 @@ pub fn chat_file_view(path: &str, kind: &str, file_id: &str) -> std::io::Result<
 
 fn kind_noun(kind: &str) -> &'static str {
     match kind {
-        "spreadsheet" => "spreadsheet export",
-        "delimited" => "CSV/TSV export",
+        "spreadsheet" => "spreadsheet",
+        "delimited" => "CSV/TSV file",
         "pdf" => "PDF",
         "image" => "image",
         _ => "file",
@@ -461,7 +461,7 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
         };
         let how = if CHAT_TABLE_KINDS.contains(&kind.as_str()) {
             has_table = true;
-            format!("read it with ui.wallets.analyze_file (file=\"{file_id}\")")
+            format!("look at it with ui.chat_files.inspect (file=\"{file_id}\")")
         } else if !full_access {
             "not shown: this provider's agent access is restricted".to_owned()
         } else {
@@ -503,7 +503,7 @@ pub fn chat_files_note(state: &Value, views: &[(String, ChatFileView)]) -> Strin
     if has_table {
         guidance.insert(
             0,
-            "Import an export with ui.wallets.import_attachment.plan and, after the user approves, .apply, naming the same file. Never re-type amounts or dates from any file into an import; the importer reads them from the file.",
+            "Start with ui.chat_files.inspect. For evidence, use ui.chat_files.artifacts, ui.chat_files.keys and ui.chat_files.match. Read all pages. Distinguish exact matches from leads. An address or key in a file does not establish ownership. An invoice does not prove payment. Never repeat signing material. Report unresolved cases as numbered questions with sheet and cell references. For ledger tables, inspect the suggested rows with ui.wallets.analyze_file. Import an export with ui.wallets.import_attachment.plan and, after the user approves, .apply, naming the same file. Never re-type amounts or dates from any file into an import; the importer reads them from the file.",
         );
     }
     format!(
@@ -794,7 +794,7 @@ mod tests {
         )]);
         let note = chat_files_note(&state, &[]);
         assert!(!note.contains("Umsatzliste"), "{note}");
-        assert!(note.contains("- file-1: CSV/TSV export (.csv), read it with ui.wallets.analyze_file (file=\"file-1\")"));
+        assert!(note.contains("- file-1: CSV/TSV file (.csv), look at it with ui.chat_files.inspect (file=\"file-1\")"));
         assert!(note.contains(
             "- file-2: PDF (.pdf), not shown: this provider's agent access is restricted"
         ));

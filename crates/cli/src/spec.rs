@@ -200,6 +200,9 @@ pub const AMOUNT_INCLUDES_FEE_HELP: &str = "Whether a send's amount already incl
 /// The Rust-only `--assumed-btc-price` help of `reports exit-tax`
 /// (docs/reference/tax.md#exit-tax-what-if-price).
 pub const ASSUMED_BTC_PRICE_HELP: &str = "What-if price for one BTC in the book's currency (e.g. 120000): values every BTC and Liquid BTC holding at it instead of the market quote. Preview only; the exports always use market quotes";
+pub const WORKBOOK_HELP: &str = "Reconcile a local XLSX, XLSM, CSV or TSV against this book, including watch-only key references. Read-only and offline. Use JSON for the full report.";
+pub const WORKBOOK_OFFSET_HELP: &str =
+    "Start the workbook match and key lists at this offset (counting from zero).";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
 /// The Rust-only `--parallel-wallets` help of `backends create` and

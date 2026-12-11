@@ -969,3 +969,533 @@ fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
     );
     assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
 }
+
+/// The paths of the values the secret floor blanked in a model's copy.
+fn blanked(value: &Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .for_each(|(key, item)| blanked(item, &format!("{path}.{key}"), found)),
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| blanked(item, &format!("{path}[]"), found)),
+        Value::String(text) if text == "<redacted>" => found.push(path.to_owned()),
+        _ => {}
+    }
+}
+
+/// `ui_chat_files_inspect`, `_artifacts` and `_match`
+/// (docs/reference/imports.md#workbooks-as-evidence) through the daemon: a
+/// file attached to the chat is read where it was staged, what it names is
+/// matched against the turn's book without a network or a write, and a
+/// restricted provider gets counts only.
+#[test]
+fn test_chat_file_tools_read_and_match_an_attached_workbook() {
+    let sandbox = sandbox("desktop");
+    let known = "a".repeat(64);
+    let absent = "b".repeat(64);
+    let notes = sandbox.base.join("Belege Kunde Mustermann.csv");
+    std::fs::write(
+        &notes,
+        format!(
+            "Datum,Text,Betrag (BTC),Tx\n\
+             01.02.2025,Einzahlung laut Kunde,\"90071,99254740995\",https://mempool.space/tx/{known}?utm=secretquery\n\
+             03.01.2025,Unbekannt,\"0,5\",{absent}\n\
+             02.01.2025,Ohne Kennung,\"0,00000100001\",\n\
+             01.02.2025,Mehrfach,\"0,00000100001\",\n"
+        ),
+    )
+    .unwrap();
+    let files = json!({"chat_files": [{"id": "file-1",
+        "source_file": notes.to_string_lossy(), "filename": "Belege Kunde Mustermann.csv",
+        "kind": "delimited", "new": true, "token": "t"}]});
+    let local = state(LOCAL, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files.clone());
+    let before = sandbox.dump();
+    let send = |name: &str, arguments: Value, id: &str, state: Value| -> Value {
+        let mut request = tool(name, arguments, id, state);
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        let record = records.last().unwrap();
+        // The model's copy: nothing blanked, no link, no path, no file name.
+        let copy = record["data"]["output"].as_str().unwrap();
+        let mut found = Vec::new();
+        blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
+        assert!(found.is_empty(), "the model reads <redacted> at {found:?}");
+        for withheld in [
+            "://",
+            "secretquery",
+            "Mustermann",
+            &*sandbox.base.to_string_lossy(),
+        ] {
+            assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
+        }
+        output(record)
+    };
+    // With full access: what the file is, what it names, what the book holds.
+    let manifest = send("ui_chat_files_inspect", json!({}), "look", local.clone());
+    let data = &manifest["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_manifest", "{manifest}");
+    assert_eq!(data["file_id"], "file-1");
+    assert_eq!(data["found"]["txids"], 2, "{data}");
+    assert_eq!(data["found"]["links"], 1, "{data}");
+    let window = send(
+        "ui_chat_files_inspect",
+        json!({"file": "file-1", "sheet": 1, "start_row": 2, "max_rows": 1}),
+        "rows",
+        local.clone(),
+    );
+    let data = &window["envelope"]["data"];
+    assert_eq!(
+        data["rows"][0]["cells"]["B"]["text"], "Einzahlung laut Kunde",
+        "{data}"
+    );
+    assert_eq!(data["next_start_row"], 3);
+    let listed = send("ui_chat_files_artifacts", json!({}), "list", local.clone());
+    let data = &listed["envelope"]["data"];
+    assert_eq!(data["txids"][0]["txid"], known.as_str(), "{data}");
+    assert_eq!(data["txids"][0]["sources"][0]["cell"], "D2");
+    assert_eq!(data["links"][0]["class"], "explorer_tx");
+    assert_eq!(data["links"][0]["host"], "mempool.space");
+    let matched = send("ui_chat_files_match", json!({}), "match", local.clone());
+    let data = &matched["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_match", "{matched}");
+    assert_eq!(data["verified_on_chain"], false);
+    assert_eq!(data["summary"]["txids"]["in_book"], 1, "{data}");
+    assert_eq!(data["summary"]["txids"]["not_in_book"], 1);
+    let row = &data["txids"][0];
+    assert_eq!(row["matched_on"], "external_id");
+    assert_eq!(row["transactions"][0]["transaction_id"], "a", "{row}");
+    assert_eq!(row["transactions"][0]["wallet"], "Cold");
+    assert_eq!(
+        row["transactions"][0]["amount_msat"],
+        9_007_199_254_740_995_i64
+    );
+    assert_eq!(row["transactions"][0]["review_state"], "none");
+    assert_eq!(data["txids"][1]["in_book"], false);
+    assert_eq!(data["txids"][1]["transactions"], json!([]));
+    // One row of that day and exact amount is a candidate; four are none.
+    assert_eq!(
+        data["summary"]["candidates"],
+        json!({"rows_with_a_date_and_an_amount": 2, "with_one_transaction": 1,
+               "with_none": 0, "with_several": 1}),
+        "{data}"
+    );
+    assert_eq!(data["candidates"][0]["is_match"], false);
+    assert_eq!(data["candidates"][0]["transaction"]["transaction_id"], "g");
+    assert_eq!(data["candidates"][0]["sources"][0]["cell"], "C4");
+    // The book's one quarantined row has no id a file could name.
+    assert_eq!(
+        data["review"]["quarantined"],
+        json!({"in_book": 1, "named_by_file": 0, "by_reason": []})
+    );
+    // Restricted: the same counts and no identifier, transaction or value.
+    for (name, id) in [
+        ("ui_chat_files_inspect", "look_r"),
+        ("ui_chat_files_artifacts", "list_r"),
+        ("ui_chat_files_match", "match_r"),
+    ] {
+        let shown = send(name, json!({}), id, remote.clone());
+        assert_eq!(shown["envelope"]["data"]["access"], "restricted", "{shown}");
+        let text = shown.to_string();
+        for withheld in [
+            known.as_str(),
+            absent.as_str(),
+            "Cold",
+            "Einzahlung",
+            "mempool",
+        ] {
+            assert!(!text.contains(withheld), "{name}: {withheld} in {text}");
+        }
+        if name == "ui_chat_files_match" {
+            assert_eq!(shown["envelope"]["data"]["summary"], data["summary"]);
+            assert!(shown["envelope"]["data"].get("txids").is_none());
+        }
+    }
+    // Nothing was written, and the egress guard (strict) never tripped.
+    assert_eq!(sandbox.dump(), before);
+    // Another book's turn, a chat without the file, and a path are refused.
+    let mut elsewhere = files.clone();
+    elsewhere["provider_kind"] = json!("local");
+    elsewhere["provider_on_device"] = json!(true);
+    elsewhere["scope_workspace_id"] = json!("w");
+    elsewhere["scope_profile_id"] = json!("other");
+    let refused = send("ui_chat_files_match", json!({}), "elsewhere", elsewhere);
+    assert_eq!(refused["reason"], "stale_context", "{refused}");
+    let refused = send(
+        "ui_chat_files_match",
+        json!({}),
+        "nofile",
+        state(LOCAL, "desktop", json!({})),
+    );
+    assert_eq!(refused["reason"], "ai_attachment_missing", "{refused}");
+    let refused = send(
+        "ui_chat_files_inspect",
+        json!({"file": notes.to_string_lossy()}),
+        "path",
+        local,
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+}
+
+/// A stored (uncompressed) ZIP archive: enough of the format for the
+/// workbook readers, which check each member's CRC and local header.
+fn stored_zip(members: &[(&str, String)]) -> Vec<u8> {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, content) in members {
+        let mut crc = flate2::Crc::new();
+        crc.update(content.as_bytes());
+        let offset = out.len() as u32;
+        let entry = |signature: u32, central: bool, to: &mut Vec<u8>| {
+            to.extend(signature.to_le_bytes());
+            if central {
+                to.extend(20u16.to_le_bytes());
+            }
+            // Version, flags, method (stored), time, date.
+            for field in [20u16, 0, 0, 0, 0x21] {
+                to.extend(field.to_le_bytes());
+            }
+            to.extend(crc.sum().to_le_bytes());
+            to.extend((content.len() as u32).to_le_bytes());
+            to.extend((content.len() as u32).to_le_bytes());
+            to.extend((name.len() as u16).to_le_bytes());
+            to.extend(0u16.to_le_bytes());
+            if central {
+                // Comment, disk, internal and external attributes, offset.
+                to.extend([0u8; 10]);
+                to.extend(offset.to_le_bytes());
+            }
+            to.extend(name.as_bytes());
+        };
+        entry(0x0403_4b50, false, &mut out);
+        out.extend(content.as_bytes());
+        entry(0x0201_4b50, true, &mut directory);
+    }
+    let start = out.len() as u32;
+    out.extend(&directory);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend((members.len() as u16).to_le_bytes());
+    out.extend((members.len() as u16).to_le_bytes());
+    out.extend((directory.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+/// A workbook of `sheets` (name, rows of cells; a cell that parses as a
+/// number is stored as one, an empty cell is left out).
+fn workbook(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
+    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let (mut overrides, mut list, mut targets) = (String::new(), String::new(), String::new());
+    let mut members = vec![];
+    for (at, (name, rows)) in sheets.iter().enumerate() {
+        let n = at + 1;
+        overrides.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#));
+        list.push_str(&format!(
+            r#"<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>"#
+        ));
+        targets.push_str(&format!(
+            r#"<Relationship Id="rId{n}" Type="{RELS}/worksheet" Target="worksheets/sheet{n}.xml"/>"#
+        ));
+        let mut data = String::new();
+        for (r, cells) in rows.iter().enumerate() {
+            data.push_str(&format!(r#"<row r="{}">"#, r + 1));
+            for (c, cell) in cells
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| !cell.is_empty())
+            {
+                let at = format!("{}{}", (b'A' + c as u8) as char, r + 1);
+                if cell.parse::<f64>().is_ok() {
+                    data.push_str(&format!(r#"<c r="{at}"><v>{cell}</v></c>"#));
+                } else {
+                    data.push_str(&format!(
+                        r#"<c r="{at}" t="inlineStr"><is><t>{cell}</t></is></c>"#
+                    ));
+                }
+            }
+            data.push_str("</row>");
+        }
+        members.push((
+            format!("xl/worksheets/sheet{n}.xml"),
+            format!(r#"<worksheet xmlns="{MAIN}"><sheetData>{data}</sheetData></worksheet>"#),
+        ));
+    }
+    members.push((
+        "[Content_Types].xml".to_owned(),
+        format!(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>{overrides}</Types>"#),
+    ));
+    members.push((
+        "xl/workbook.xml".to_owned(),
+        format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets>{list}</sheets></workbook>"#),
+    ));
+    members.push((
+        "xl/_rels/workbook.xml.rels".to_owned(),
+        format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{targets}</Relationships>"#),
+    ));
+    let members: Vec<(&str, String)> = members
+        .iter()
+        .map(|(name, content)| (name.as_str(), content.clone()))
+        .collect();
+    stored_zip(&members)
+}
+
+/// A ledger on the second sheet of a workbook, below a two-row title, with a
+/// subtotal and a total (docs/reference/imports.md#where-the-table-is):
+/// through the daemon the assistant is told where the table is, selects it
+/// with `sheet` and `columns_row`, decides the rows that are not entries,
+/// and imports exactly the entries. The approval is bound to the selection,
+/// the run records it, and the run's rollback removes the rows again.
+#[test]
+fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
+    let sandbox = sandbox("reports");
+    let journal: &[&[&str]] = &[
+        &["Buchungsjournal 2025"],
+        &["Konto: Hauptwallet"],
+        &["Datum", "Typ", "Betrag", "Notiz"],
+        &["2025-01-02", "Kauf", "0.01", "Erster Kauf"],
+        &["2025-01-15", "Kauf", "0.02", "Zweiter Kauf"],
+        &["Zwischensumme", "", "0.03"],
+        &["2025-02-01", "Verkauf", "0.005", "Teilverkauf"],
+        &["Summe", "", "0.025"],
+    ];
+    let cover: &[&[&str]] = &[&["Kunde Mustermann GmbH"], &["Steuerjahr 2025"]];
+    let file = sandbox.base.join("Buchhaltung Mustermann.xlsx");
+    std::fs::write(
+        &file,
+        workbook(&[
+            ("Deckblatt", cover),
+            ("Buchungen", journal),
+            ("Kopie", journal),
+        ]),
+    )
+    .unwrap();
+    let files = json!({"chat_files": [{"id": "file-1",
+        "source_file": file.to_string_lossy(), "filename": "Buchhaltung Mustermann.xlsx",
+        "kind": "spreadsheet", "new": true, "token": "t"}]});
+    let local = state(LOCAL, "reports", files.clone());
+    let remote = state(REMOTE, "reports", files);
+    let send = |name: &str, arguments: Value, id: &str, state: &Value| -> Value {
+        let mut request = tool(name, arguments, id, state.clone());
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        let record = records.last().unwrap();
+        // The model's copy: no key blanked by the secret floor, no path.
+        let copy = record["data"]["output"].as_str().unwrap();
+        let mut found = Vec::new();
+        blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
+        assert!(
+            found.is_empty(),
+            "the model reads <redacted> at {found:?}: {copy}"
+        );
+        assert!(!copy.contains(&*sandbox.base.to_string_lossy()), "{copy}");
+        output(record)
+    };
+    let rows = || {
+        sandbox.query_strings(
+            "SELECT t.occurred_at || ' ' || t.direction || ' ' || t.amount FROM transactions t \
+             JOIN wallets w ON w.id = t.wallet_id WHERE w.label = 'Journal' ORDER BY t.occurred_at",
+        )
+    };
+    let count = || sandbox.query_strings("SELECT CAST(count(*) AS TEXT) FROM transactions");
+    let before = count();
+
+    // Read as it is, the file opens on its cover sheet: the analysis names
+    // the sheets that hold tables and where to read instead.
+    let first = send("ui_wallets_analyze_file", json!({}), "first", &local);
+    let data = &first["envelope"]["data"];
+    assert_eq!(data["confident"], false, "{first}");
+    assert_eq!(data["tables_guess"][0]["sheet_name"], "Buchungen");
+    assert_eq!(data["tables_guess"][0]["range"], "A3:D8");
+    assert_eq!(data["next_step"]["action"], "select_table");
+    assert_eq!(data["next_step"]["sheet_guess"], 2);
+    assert_eq!(data["next_step"]["columns_row_guess"], 3);
+    // A restricted provider reads the same by number, without a sheet name.
+    let restricted = send("ui_wallets_analyze_file", json!({}), "first_r", &remote);
+    let shown = restricted.to_string();
+    for name in ["Buchungen", "Deckblatt", "Kopie", "Erster Kauf"] {
+        assert!(!shown.contains(name), "{name} in {shown}");
+    }
+    let data = &restricted["envelope"]["data"];
+    assert_eq!(data["tables_guess"][0]["sheet_name_withheld"], true);
+    assert_eq!(data["next_step"]["sheet_guess"], 2);
+
+    // The sheet alone starts with its title: pass the row of the labels.
+    let target = json!({"new_wallet": {"label": "Journal"}});
+    let with = |extra: Value| {
+        let mut request = target.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        request
+    };
+    let titled = send(
+        "ui_wallets_import_attachment_plan",
+        with(json!({"sheet": "Buchungen"})),
+        "titled",
+        &local,
+    );
+    let blocker = &titled["envelope"]["data"]["blockers"][0];
+    assert_eq!(blocker["code"], "header_is_preamble", "{titled}");
+    assert_eq!(blocker["remediation"]["action"], "pass_columns_row");
+    assert_eq!(blocker["remediation"]["columns_row_guess"], 3);
+    assert!(blocker["remediation"].get("desktop_only").is_none());
+
+    // The table where it is: three entries; the subtotal and the total are
+    // named and block until the model has decided them.
+    let selected = json!({"sheet": 2, "columns_row": 3});
+    let analyzed = send("ui_wallets_analyze_file", selected.clone(), "table", &local);
+    let data = &analyzed["envelope"]["data"];
+    assert_eq!(data["columns"], json!(["Datum", "Typ", "Betrag", "Notiz"]));
+    assert_eq!(data["rows_read"], 3, "{analyzed}");
+    assert_eq!(data["mapped"], 3);
+    assert_eq!(data["table"]["sheet_name"], "Buchungen");
+    assert_eq!(
+        data["non_entry_rows_guess"]["classes"],
+        json!([{"class": "subtotal", "count": 1, "rows": [6]},
+               {"class": "total", "count": 1, "rows": [8]}])
+    );
+    assert_eq!(data["next_step"]["action"], "decide_non_entry_rows");
+    let undecided = send(
+        "ui_wallets_import_attachment_plan",
+        with(selected.clone()),
+        "undecided",
+        &local,
+    );
+    let data = &undecided["envelope"]["data"];
+    assert_eq!(data["ready"], false, "{undecided}");
+    assert_eq!(data["blockers"][0]["code"], "non_entry_rows_undecided");
+    assert_eq!(
+        data["blockers"][0]["remediation"]["field"],
+        "non_entry_rows"
+    );
+
+    let request = with(json!({"sheet": 2, "columns_row": 3, "non_entry_rows": "skip"}));
+    let planned = send(
+        "ui_wallets_import_attachment_plan",
+        request.clone(),
+        "plan",
+        &local,
+    );
+    let plan = &planned["envelope"]["data"];
+    assert_eq!(plan["ready"], true, "{planned}");
+    assert_eq!(plan["rows"]["to_import"], 3);
+    assert_eq!(plan["table"]["selected"]["sheet"], 2);
+    assert_eq!(plan["non_entry_rows"]["decision"], "skip");
+    let approved = |request: &Value| {
+        let mut approved = request.clone();
+        for (key, value) in plan["apply_with"].as_object().unwrap() {
+            approved[key] = value.clone();
+        }
+        approved
+    };
+    // Planning wrote nothing, and the approval does not carry over to the
+    // same table on another sheet or to the rows left undecided.
+    assert_eq!(count(), before);
+    let mut elsewhere = request.clone();
+    elsewhere["sheet"] = json!(3);
+    let stale = send(
+        "ui_wallets_import_attachment_apply",
+        approved(&elsewhere),
+        "elsewhere",
+        &local,
+    );
+    assert_eq!(stale["reason"], "import_plan_stale", "{stale}");
+    let blocked = send(
+        "ui_wallets_import_attachment_apply",
+        approved(&with(selected)),
+        "blocked",
+        &local,
+    );
+    assert_eq!(blocked["reason"], "import_plan_blocked", "{blocked}");
+    assert_eq!(count(), before);
+
+    // Applied: exactly the entry rows are in the book.
+    let applied = send(
+        "ui_wallets_import_attachment_apply",
+        approved(&request),
+        "apply",
+        &local,
+    );
+    assert_eq!(applied["envelope"]["data"]["applied"], true, "{applied}");
+    assert_eq!(
+        rows(),
+        [
+            "2025-01-02T00:00:00Z inbound 1000000000",
+            "2025-01-15T00:00:00Z inbound 2000000000",
+            "2025-02-01T00:00:00Z outbound 500000000",
+        ]
+    );
+    // The run records where its rows were read.
+    let batch = applied["envelope"]["data"]["import_batch_id"].clone();
+    let runs = send("ui_imports_list", json!({}), "runs", &local);
+    assert!(
+        runs.to_string().contains(
+            r#""source_table":{"columns_row":3,"last_row":null,"non_entry_rows":"skip","sheet":2}"#
+        ),
+        "{runs}"
+    );
+
+    // Rolled back: the rows are gone again.
+    let rollback = send(
+        "ui_imports_rollback_plan",
+        json!({"batch": batch}),
+        "rollback_plan",
+        &local,
+    );
+    let reviewed = &rollback["envelope"]["data"];
+    let undone = send(
+        "ui_imports_rollback",
+        json!({"batch": batch, "plan_digest": reviewed["plan_digest"],
+            "expected_input_version": reviewed["input_version"]}),
+        "rollback",
+        &local,
+    );
+    assert_eq!(undone["ok"], true, "{undone}");
+    assert_eq!(rows(), Vec::<String>::new());
+    assert_eq!(count(), before);
+}
+
+#[test]
+fn identify_workbook_is_local_and_never_prints_signing_material() {
+    let sandbox = sandbox("desktop");
+    let path = sandbox.base.join("old.xlsx");
+    let known = "a".repeat(64);
+    let link = format!("https://mempool.space/tx/{known}?sig=hidden");
+    let words = "abandon ".repeat(12);
+    std::fs::write(
+        &path,
+        workbook(&[
+            ("Deckblatt", &[&["Altbestand"]]),
+            ("Buch", &[&["Tx", "Notiz"], &[&link, &words]]),
+        ]),
+    )
+    .unwrap();
+    let before = sandbox.dump();
+    let args = ["wallets", "identify", "--workbook", path.to_str().unwrap()];
+    let result = sandbox.machine(&args).json();
+    let data = &result["data"];
+    assert_eq!(data["workbook_summary"]["sheets"], 2, "{result}");
+    assert_eq!(data["workbook_summary"]["signing_material"], 1);
+    assert!(data["matches"].to_string().contains(&known));
+    for withheld in ["abandon", "sig=hidden", "://"] {
+        assert!(!result.to_string().contains(withheld));
+    }
+    let refused = sandbox
+        .machine(&[&args[..], &["--verify-on-chain"]].concat())
+        .json();
+    assert_eq!(refused["error"]["code"], "validation");
+    assert_eq!(sandbox.dump(), before);
+}

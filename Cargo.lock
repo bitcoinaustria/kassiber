@@ -3152,6 +3152,7 @@ dependencies = [
  "bdk_chain",
  "bdk_core",
  "bdk_wallet",
+ "bip39",
  "bitcoin",
  "elements-miniscript",
  "flate2",

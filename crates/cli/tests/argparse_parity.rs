@@ -141,6 +141,23 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut changed = false;
     let mut out = got;
+    if out.contains("--workbook PATH") && !expected.contains("--workbook PATH") {
+        out = collapse(&out)
+            .replace(
+                &format!(" --workbook PATH {}", kassiber_cli::spec::WORKBOOK_HELP),
+                "",
+            )
+            .replace(
+                &format!(
+                    " --workbook-offset N {}",
+                    kassiber_cli::spec::WORKBOOK_OFFSET_HELP
+                ),
+                "",
+            )
+            .replace(" [--workbook PATH]", "")
+            .replace(" [--workbook-offset N]", "");
+        changed = true;
+    }
     if out.contains("--changed-rows") && !expected.contains("--changed-rows") {
         let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
         out = collapse(&out)
@@ -378,6 +395,8 @@ fn matches_python_argparse() {
                             // default to null, and `mcp serve --desktop` to false.
                             let mut got = got;
                             for dest in [
+                                "workbook",
+                                "workbook_offset",
                                 "changed_rows",
                                 "parallel_wallets",
                                 "amount_includes_fee",

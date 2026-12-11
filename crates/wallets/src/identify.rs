@@ -272,7 +272,7 @@ impl Index {
     }
 }
 
-fn address_key(address: &str) -> String {
+pub(crate) fn address_key(address: &str) -> String {
     let text = kassiber_pytext::strip(address);
     let lower = text.to_lowercase();
     if CASE_INSENSITIVE.iter().any(|p| lower.starts_with(p)) {
@@ -373,7 +373,7 @@ fn sql_value(value: ValueRef<'_>) -> Value {
     }
 }
 
-fn rows(conn: &Connection, sql: &str, params: &[&str]) -> Result<Vec<Vec<Value>>> {
+pub(crate) fn rows(conn: &Connection, sql: &str, params: &[&str]) -> Result<Vec<Vec<Value>>> {
     let mut statement = conn.prepare(sql).map_err(database_error)?;
     let columns = statement.column_count();
     let mapped = statement
@@ -742,7 +742,7 @@ fn normalized_script(value: &Value) -> Option<String> {
 }
 
 /// `_is_txid_token`.
-fn txid_token(value: &str) -> bool {
+pub(crate) fn txid_token(value: &str) -> bool {
     value.chars().count() == 64 && codec::is_hex(&value.to_lowercase())
 }
 
@@ -815,7 +815,7 @@ fn private_key(text: &str) -> bool {
     pattern(&CELL, r"(?:[xyztuv]|[YZUV])prv[1-9A-HJ-NP-Za-km-z]{100,}").is_match(text)
 }
 
-fn bolt11(text: &str) -> bool {
+pub(crate) fn bolt11(text: &str) -> bool {
     static CELL: OnceLock<regex::Regex> = OnceLock::new();
     pattern(
         &CELL,
@@ -859,7 +859,7 @@ fn looks_like_address_shape(text: &str) -> bool {
     pattern(&CELL, r"^[0-9A-Za-z]{8,150}$").is_match(text)
 }
 
-fn detect_chain(address: &str) -> &'static str {
+pub(crate) fn detect_chain(address: &str) -> &'static str {
     let lower = kassiber_pytext::strip(address).to_lowercase();
     if ["lq1", "tlq1", "ex1", "tex1", "el1", "ert1"]
         .iter()
@@ -1415,6 +1415,38 @@ fn classify_invoice(
         ("note", s(note)),
     ]);
     Ok(dict(fields))
+}
+
+/// [`classify_invoice`] for a caller that holds a payment hash and no invoice
+/// text (a workbook's artefacts keep the hash only): the same local verdict
+/// over every wallet of the profile. `shown` stands in for the invoice.
+pub(crate) fn classify_payment_hash(
+    conn: &Connection,
+    profile_id: &str,
+    payment_hash: &str,
+    shown: &str,
+) -> Result<Value> {
+    let wallets: Vec<String> = rows(
+        conn,
+        "SELECT id FROM wallets WHERE profile_id = ?",
+        &[profile_id],
+    )?
+    .iter()
+    .map(|row| py_str(&row[0]))
+    .collect();
+    let token = Token {
+        input: shown.to_owned(),
+        normalized: payment_hash.to_owned(),
+        kind: "lightning_invoice",
+        chain: "lightning".into(),
+        network: String::new(),
+    };
+    classify_invoice(
+        conn,
+        profile_id,
+        &token,
+        &wallets.iter().map(String::as_str).collect(),
+    )
 }
 
 /// Input/output scripts for one transaction (`parse_identification_legs`
@@ -1993,6 +2025,8 @@ pub struct CliArgs {
     pub candidates: Vec<String>,
     pub file: Option<String>,
     pub csv: Option<String>,
+    pub workbook: Option<String>,
+    pub workbook_offset: Option<BigInt>,
     pub scan_to_index: BigInt,
     pub verify_on_chain: bool,
     pub verify_backend: Option<String>,
@@ -2008,6 +2042,49 @@ pub fn cli_report(
     args: CliArgs,
     verifier: impl FnOnce(Option<&str>) -> Result<(onchain::Verifier, kassiber_net::Gate)>,
 ) -> Result<Value> {
+    if let Some(path) = &args.workbook {
+        if !args.wallets.is_empty()
+            || !args.addresses.is_empty()
+            || !args.txids.is_empty()
+            || !args.candidates.is_empty()
+            || args.file.is_some()
+            || args.csv.is_some()
+            || args.verify_on_chain
+            || args.verify_backend.is_some()
+        {
+            return Err(AppError::new("validation", "--workbook checks the whole book locally. Do not combine it with other inputs, a wallet filter or backend verification."));
+        }
+        let offset = args
+            .workbook_offset
+            .as_ref()
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|_| {
+                AppError::new(
+                    "validation",
+                    "--workbook-offset must be a non-negative integer",
+                )
+            })?
+            .unwrap_or(0);
+        let depth = i64::try_from(&args.scan_to_index)
+            .ok()
+            .filter(|n| (0..=MAX_SCAN_TO_INDEX).contains(n))
+            .ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Workbook scan depth is outside the supported range",
+                )
+            })?;
+        return crate::file_import::workbook::matching::cli_report(
+            conn, profile_id, path, offset, depth,
+        );
+    }
+    if args.workbook_offset.is_some() {
+        return Err(AppError::new(
+            "validation",
+            "--workbook-offset requires --workbook",
+        ));
+    }
     let wallet_ids = args
         .wallets
         .iter()

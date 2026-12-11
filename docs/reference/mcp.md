@@ -51,7 +51,7 @@ executors, and result redaction, within the access the user grants.
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
 - **Not chat-only tools.** Tools that need a chat attachment
-  (`wallets_analyze_file`, attachment import, keeping a chat file as
+  (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the
   `request_input` tools), a chat visual, a cross-book view, a PSBT or dataset
   the desktop staged, the desktop daemon's background jobs, or its per-process
@@ -443,3 +443,8 @@ For an encrypted book without the desktop app, the user runs
 agents) in their own terminal for each work session. A successful unlock also
 selects brokered mode for the project. `kassiber operator lock` ends the
 session.
+
+For a user-selected spreadsheet, a CLI-capable host can separately run
+`kassiber --machine wallets identify --workbook PATH` for a local
+[reconciliation report](imports.md#workbooks-as-evidence). MCP has no
+permission to open paths or use a desktop chat attachment grant.

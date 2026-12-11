@@ -2091,10 +2091,15 @@ says that id is no longer available, the result's `expired_attachments`
 returns its token, and the chat drops the file with a notice. What the model
 sees depends on its [agent access](#agent-access):
 
-- **Spreadsheets** (CSV, TSV, XLSX) are read through `ui_wallets_analyze_file`
-  and imported through the plan and apply below, naming the file by id
-  (`file`, optional when only one export is attached). A restricted provider
-  gets headers, counts and the column plan.
+- **Spreadsheets** use the [local workbook reader](imports.md#workbooks-as-evidence).
+  Start with `ui_chat_files_inspect` for the manifest and bounded row windows.
+  Use `ui_chat_files_artifacts`, `ui_chat_files_keys` and `ui_chat_files_match`
+  for cell references, watch-only key comparisons and local book matches.
+  Full agent access can include names, dates, notes, addresses and amounts.
+  Restricted access gets structure, counts and limited labels or key shapes.
+  For transaction tables, use `ui_wallets_analyze_file` and the bound import
+  below. Detected wallet material blocks ledger analysis, import and copying
+  the original through chat.
 - **Images and PDFs** are shown to a provider with full access on the user's
   message: an image as an image (reduced to 1568 px on the long edge when it is
   larger and Pillow is available), a PDF as its text layer via Poppler's
@@ -2117,7 +2122,7 @@ sees depends on its [agent access](#agent-access):
   the ready ones as a bound plan; a restricted provider sees counts only. These
   tools are offered only on a turn whose chat holds an image or PDF; see
   [imports](imports.md#from-the-assistant).
-- **Any file** can be kept as evidence on a transaction with the consented
+- **An eligible file** can be kept as evidence on a transaction with the consented
   `ui_attachments_add_from_chat` (`transaction`, `file`, optional `label`):
   the same managed copy as attaching it in the transaction's evidence. It
   documents the row and changes no accounting.

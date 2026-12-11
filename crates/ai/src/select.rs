@@ -157,7 +157,11 @@ pub const RUST_REVIEW_TOOL_NAMES: [&str; 2] =
 
 /// Rust-only tools the `core` profile also allows. Python's frozen
 /// `CORE_TOOL_NAMES` lacks them; the profile's allowlist is their union.
-pub const RUST_CORE_TOOL_NAMES: [&str; 3] = [
+pub const RUST_CORE_TOOL_NAMES: [&str; 7] = [
+    "ui.chat_files.artifacts",
+    "ui.chat_files.inspect",
+    "ui.chat_files.keys",
+    "ui.chat_files.match",
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
     "ui.wallets.balance_trace",
@@ -203,6 +207,14 @@ pub const CHAT_DOCUMENT_TOOL_NAMES: [&str; 3] = [
     "ui.wallets.import_document.apply",
     "ui.wallets.import_document.plan",
     "ui.wallets.read_document",
+];
+
+/// Local reconciliation of user-staged tables.
+pub const CHAT_FILE_TOOL_NAMES: [&str; 4] = [
+    "ui.chat_files.artifacts",
+    "ui.chat_files.inspect",
+    "ui.chat_files.keys",
+    "ui.chat_files.match",
 ];
 
 /// `CHAT_DOCUMENT_CAPABILITY`: the pack only the chat loop adds.
@@ -526,7 +538,7 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     {
         capabilities.insert("reports");
     }
-    if WALLET_IMPORT_TOOL_NAMES.contains(&name) {
+    if WALLET_IMPORT_TOOL_NAMES.contains(&name) || CHAT_FILE_TOOL_NAMES.contains(&name) {
         // Kept out of `operations` so health questions stay small.
         capabilities.insert("wallets");
     } else if name.starts_with("ui.wallets.")
