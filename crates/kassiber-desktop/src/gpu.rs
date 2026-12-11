@@ -43,7 +43,7 @@ static CPU_RENDERER: AtomicBool = AtomicBool::new(false);
 /// dialog doesn't read through it.
 const SOLID: f32 = 0.97;
 /// The privacy modes' blur, in points (`.sensitive`).
-pub const PRIVACY_BLUR: f32 = 3.5;
+const PRIVACY_BLUR: f32 = 3.5;
 
 /// `KASSIBER_REDUCED_EFFECTS`, read once: `Some(true)` for 1/true/on, `Some(false)` for
 /// 0/false/off, None when unset or anything else.
@@ -170,8 +170,9 @@ impl Privacy for El {
     fn privacy(self, hidden: bool) -> El {
         match privacy_mask(hidden, cpu_safe()) {
             Mask::Shown => self,
-            Mask::Blur => self.blur(PRIVACY_BLUR),
-            Mask::Blank => self.opacity(0.0),
+            // Conceal on the first frame, even when the element inherits a spring.
+            Mask::Blur => self.blur(PRIVACY_BLUR).blur_motion(rune::Anim::INSTANT),
+            Mask::Blank => self.opacity(0.0).opacity_motion(rune::Anim::INSTANT),
         }
     }
 }

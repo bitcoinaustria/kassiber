@@ -2,6 +2,7 @@
 
 use rune::{Color, El, Icon, Shadow, TextStyle, col, el, icon, row, text};
 
+use crate::gpu::Privacy;
 use crate::theme::{Tk, Tone};
 
 pub mod button;
@@ -50,8 +51,7 @@ pub fn ic(i: &'static Icon, size: f32, color: Color) -> El {
     icon(i, size).color(color)
 }
 
-/// Text that the privacy modes blur (`.sensitive`: blur 7 px, no selection) and announce as
-/// masked; `hidden` false draws it plainly.
+/// Hidden text is announced as masked and drawn with bullets on the CPU or a blur on the GPU.
 pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: bool) -> El {
     let s = s.into();
     if hidden {
@@ -65,7 +65,7 @@ pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: b
                     .collect::<String>(),
             )
         } else {
-            text(s).blur(crate::gpu::PRIVACY_BLUR)
+            text(s).privacy(true)
         };
         masked
             .font(style)
