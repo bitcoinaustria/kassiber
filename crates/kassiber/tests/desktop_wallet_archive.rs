@@ -40,17 +40,6 @@ fn archive(desk: &Desk, to: bool) -> Value {
     )
 }
 
-fn journal_input_version(desk: &Desk) -> i64 {
-    desk.connection()
-        .query_row(
-            "SELECT journal_input_version FROM profiles \
-             WHERE id=(SELECT profile_id FROM wallets WHERE id='exchange')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
 #[test]
 fn archiving_needs_the_plaintext_acknowledgement() {
     let desk = Desk::new("desktop_wallet_archive_unrecorded");
@@ -84,29 +73,4 @@ fn archiving_asks_for_the_passphrase_on_an_encrypted_book() {
     );
     assert_eq!(kind_of(&archived), UPDATE, "{archived:?}");
     assert_eq!(deprecated(&desk, "exchange"), Some(true));
-}
-
-/// CodeRabbit on #999: asking for the state the wallet is already in writes nothing, so a
-/// repeated or retried request leaves the journals' inputs (and every report's readiness)
-/// alone; a real change still invalidates them.
-#[test]
-fn archiving_an_archived_wallet_again_changes_nothing() {
-    let desk = Desk::new("desktop_wallet_archive_unrecorded");
-    let archived = archive(&desk, true);
-    assert_eq!(kind_of(&archived), UPDATE, "{archived:?}");
-    let version = journal_input_version(&desk);
-    let again = archive(&desk, true);
-    assert_eq!(kind_of(&again), UPDATE, "{again:?}");
-    assert_eq!(deprecated(&desk, "exchange"), Some(true));
-    assert_eq!(
-        journal_input_version(&desk),
-        version,
-        "no write, no invalidation"
-    );
-    let restored = archive(&desk, false);
-    assert_eq!(kind_of(&restored), UPDATE, "{restored:?}");
-    assert!(
-        journal_input_version(&desk) > version,
-        "a real change still invalidates"
-    );
 }

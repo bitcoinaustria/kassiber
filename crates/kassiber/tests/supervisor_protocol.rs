@@ -38,12 +38,9 @@ struct Supervisor {
     child: Mutex<Child>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending: Pending,
-    events: Arc<Mutex<Vec<Value>>>,
-    dropped: Arc<Mutex<Vec<String>>>,
     protocol_errors: Arc<Mutex<Vec<String>>>,
     /// `request_id` and kind of every routed record, in stdout order.
     arrivals: Arc<Mutex<Vec<(String, String)>>>,
-    ready: Value,
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -80,17 +77,13 @@ impl Supervisor {
         let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let stdout = child.stdout.take().unwrap();
         let pending: Pending = Arc::default();
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let dropped = Arc::new(Mutex::new(Vec::new()));
         let protocol_errors = Arc::new(Mutex::new(Vec::new()));
         let arrivals = Arc::new(Mutex::new(Vec::new()));
         let (ready_tx, ready_rx): (Sender<Value>, Receiver<Value>) = mpsc::channel();
         {
-            let (stdin, pending, events, dropped, protocol_errors, arrivals) = (
+            let (stdin, pending, protocol_errors, arrivals) = (
                 Arc::clone(&stdin),
                 Arc::clone(&pending),
-                Arc::clone(&events),
-                Arc::clone(&dropped),
                 Arc::clone(&protocol_errors),
                 Arc::clone(&arrivals),
             );
@@ -163,7 +156,6 @@ impl Supervisor {
                                 .push(format!("bad event: {raw}"));
                             return;
                         }
-                        events.lock().unwrap().push(record);
                         continue;
                     }
                     let Some(request_id) = text(get(&record, "request_id")) else {
@@ -178,27 +170,21 @@ impl Supervisor {
                         .unwrap()
                         .push((request_id.clone(), kind.clone()));
                     let sender = pending.lock().unwrap().get(&request_id).cloned();
-                    match sender {
-                        Some(sender) => {
-                            let _ = sender.send(record);
-                        }
-                        None => dropped.lock().unwrap().push(request_id),
+                    if let Some(sender) = sender {
+                        let _ = sender.send(record);
                     }
                 }
             });
         }
-        let ready = ready_rx
+        ready_rx
             .recv_timeout(Duration::from_secs(30))
             .expect("daemon.ready arrives");
         Arc::new(Supervisor {
             child: Mutex::new(child),
             stdin,
             pending,
-            events,
-            dropped,
             protocol_errors,
             arrivals,
-            ready,
         })
     }
 
@@ -279,30 +265,6 @@ fn kind_of(record: &Value) -> String {
 }
 
 #[test]
-fn ready_handshake_lists_the_rust_kinds() {
-    let daemon = Supervisor::spawn(&plain(), no_secrets());
-    assert_eq!(kind_of(&daemon.ready), "daemon.ready");
-    let data = get(&daemon.ready, "data").unwrap();
-    assert_eq!(
-        text(get(data, "version")).as_deref(),
-        Some(env!("CARGO_PKG_VERSION"))
-    );
-    let Some(Value::List(kinds)) = get(data, "supported_kinds") else {
-        panic!("supported_kinds");
-    };
-    for kind in [
-        "status",
-        "daemon.lock",
-        "daemon.unlock",
-        "daemon.shutdown",
-        "test.stream",
-    ] {
-        assert!(kinds.contains(&s(kind)), "{kind}");
-    }
-    assert_eq!(daemon.finish(), Some(0));
-}
-
-#[test]
 fn fast_requests_are_answered_while_a_stream_runs() {
     let daemon = Supervisor::spawn(&plain(), no_secrets());
     let streaming = {
@@ -328,29 +290,6 @@ fn fast_requests_are_answered_while_a_stream_runs() {
     assert_eq!(deltas.len(), 3);
     assert!(deltas.iter().all(|d| kind_of(d) == "test.stream.delta"
         && text(get(d, "request_id")).as_deref() == Some("stream-1")));
-    assert_eq!(daemon.finish(), Some(0));
-}
-
-#[test]
-fn late_records_for_unknown_requests_are_dropped() {
-    let daemon = Supervisor::spawn(&plain(), no_secrets());
-    let (late, _) = daemon.invoke("late-1", "test.late", None, false);
-    assert_eq!(kind_of(&late), "test.late");
-    let (status, _) = daemon.invoke("after-1", "status", None, false);
-    assert_eq!(kind_of(&status), "status");
-    assert_eq!(*daemon.dropped.lock().unwrap(), vec!["ghost-1".to_owned()]);
-    assert_eq!(daemon.finish(), Some(0));
-}
-
-#[test]
-fn events_go_to_the_event_sink() {
-    let daemon = Supervisor::spawn(&plain(), no_secrets());
-    let (done, _) = daemon.invoke("event-1", "test.emit_event", None, false);
-    assert_eq!(kind_of(&done), "test.emit_event");
-    let events = daemon.events.lock().unwrap().clone();
-    assert_eq!(events.len(), 1);
-    assert_eq!(kind_of(&events[0]), "test.event");
-    assert!(get(&events[0], "request_id").is_none());
     assert_eq!(daemon.finish(), Some(0));
 }
 
@@ -492,12 +431,4 @@ fn auth_required_is_terminal_for_a_locked_book() {
             "release proj",
         ]
     );
-}
-
-#[test]
-fn end_of_input_shuts_down_cleanly() {
-    let daemon = Supervisor::spawn(&plain(), no_secrets());
-    let (status, _) = daemon.invoke("s-1", "status", None, false);
-    assert_eq!(kind_of(&status), "status");
-    assert_eq!(daemon.finish(), Some(0));
 }

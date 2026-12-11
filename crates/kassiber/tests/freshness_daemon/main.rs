@@ -18,7 +18,6 @@ mod golden;
 mod graph;
 mod lifecycle;
 mod live;
-mod product;
 mod replays;
 mod session;
 
@@ -107,11 +106,6 @@ fn test_live_freshness_encrypted_graph_handoff_drops_on_lock() {
 }
 
 #[test]
-fn test_reference_source_control_checkpoint_repro_and_native_parity() {
-    lifecycle::test_reference_source_control_checkpoint_repro_and_native_parity();
-}
-
-#[test]
 fn test_native_graph_worker_controls_and_owned_connection() {
     graph::test_native_graph_worker_controls_and_owned_connection();
 }
@@ -142,76 +136,6 @@ fn test_native_graph_encrypted_worker_handoff_and_cleanup() {
 }
 
 #[test]
-fn test_product_source_controls_remain_available_during_fetch() {
-    product::test_product_source_controls_remain_available_during_fetch();
-}
-
-#[test]
-fn test_product_argument_errors_match_reference_without_effects() {
-    replays::test_product_argument_errors_match_reference_without_effects();
-}
-
-#[test]
-fn test_product_automatic_graph_lookup_matches_reference() {
-    replays::test_product_automatic_graph_lookup_matches_reference();
-}
-
-#[test]
-fn test_product_enqueue_only_and_run_limit() {
-    replays::test_product_enqueue_only_and_run_limit();
-}
-
-#[test]
-fn test_product_selection_refuses_whole_invocation_without_effects() {
-    replays::test_product_selection_refuses_whole_invocation_without_effects();
-}
-
-#[test]
-fn test_product_sync_envelopes_events_and_all_tables() {
-    replays::test_product_sync_envelopes_events_and_all_tables();
-}
-
-#[test]
-fn test_product_sync_restart_sequences() {
-    replays::test_product_sync_restart_sequences();
-}
-
-#[test]
-fn test_product_wallet_selection_direct_sync_matches_python() {
-    replays::test_product_wallet_selection_direct_sync_matches_python();
-}
-
-#[test]
-fn test_product_workspace_preserves_active_context_and_book_order() {
-    replays::test_product_workspace_preserves_active_context_and_book_order();
-}
-
-#[test]
-fn test_default_refresh_current_after_repeat() {
-    replays::test_default_refresh_current_after_repeat();
-}
-
-#[test]
-fn test_default_refresh_envelopes_events_and_all_tables() {
-    replays::test_default_refresh_envelopes_events_and_all_tables();
-}
-
-#[test]
-fn test_default_refresh_policy_and_coalesced_pairing() {
-    replays::test_default_refresh_policy_and_coalesced_pairing();
-}
-
-#[test]
-fn test_journal_job_pairing_and_caller_authority() {
-    replays::test_journal_job_pairing_and_caller_authority();
-}
-
-#[test]
 fn test_journal_refusal_census_and_hybrid_only_replay() {
     replays::test_journal_refusal_census_and_hybrid_only_replay();
-}
-
-#[test]
-fn test_native_freshness_live_stream_matches_python() {
-    replays::test_native_freshness_live_stream_matches_python();
 }

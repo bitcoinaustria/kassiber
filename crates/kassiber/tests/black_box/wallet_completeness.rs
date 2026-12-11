@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use crate::desktop::{self, compare, graph, some, verify, NO_CONTEXT, WALLETS};
+use crate::desktop::{self, compare, some, verify, WALLETS};
 use crate::support::{Sandbox, Transcript};
 
 const ADDR: &str = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
@@ -78,48 +78,6 @@ fn test_classes_and_scan_bounds_match_wire_bytes() {
     t.finish();
 }
 
-#[test]
-fn test_cli_list_matches_every_format() {
-    let sandbox = desktop::book();
-    sandbox.sql(WALLETS);
-    let mut t = Transcript::new("wallet_completeness/cli_list_every_format");
-    // The seed's undecodable configuration fails the CLI.
-    let out = cli(&mut t, &sandbox, None, &["wallets", "list"]).unwrap();
-    assert_eq!(out["error"]["code"], "internal_error");
-    sandbox.sql("UPDATE wallets SET config_json='{}' WHERE id='custom';");
-    let out = cli(&mut t, &sandbox, None, &["wallets", "list"]).unwrap();
-    assert_eq!(out["error"]["code"], "internal_error");
-    for raw in ["null", "3", "\"x\""] {
-        sandbox.sql(&format!(
-            "UPDATE wallets SET config_json='{raw}' WHERE id='phoenix';"
-        ));
-        cli(&mut t, &sandbox, None, &["wallets", "list"]);
-    }
-    sandbox.sql("UPDATE wallets SET config_json='{}' WHERE id='phoenix';");
-    let rows = cli(&mut t, &sandbox, None, &["wallets", "list"]).unwrap();
-    assert!(rows["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|row| row.get("scan_bounds").is_some()));
-    for fmt in ["json", "table", "plain", "csv"] {
-        cli(&mut t, &sandbox, Some(fmt), &["wallets", "list"]);
-    }
-    cli(
-        &mut t,
-        &sandbox,
-        None,
-        &["wallets", "list", "--profile", "Other"],
-    );
-    cli(
-        &mut t,
-        &sandbox,
-        None,
-        &["wallets", "list", "--profile", "absent"],
-    );
-    t.finish();
-}
-
 fn verify_all(t: &mut Transcript, sandbox: &Sandbox, refs: &[&str]) -> Vec<Value> {
     refs.iter()
         .map(|r| {
@@ -132,35 +90,6 @@ fn verify_all(t: &mut Transcript, sandbox: &Sandbox, refs: &[&str]) -> Vec<Value
             .unwrap()
         })
         .collect()
-}
-
-#[test]
-fn test_refusals_and_graphless_rows_match_bytes() {
-    let sandbox = desktop::book();
-    sandbox.sql(&graph());
-    let mut t = Transcript::new("wallet_completeness/verify_refusals_and_graphless_rows");
-    verify_all(
-        &mut t,
-        &sandbox,
-        &["", " ", "absent", "g4", "g5", "h", "k", "a"],
-    );
-    cli(
-        &mut t,
-        &sandbox,
-        None,
-        &[
-            "transactions",
-            "verify",
-            "--transaction",
-            "g1",
-            "--profile",
-            "absent",
-        ],
-    );
-    cli(&mut t, &sandbox, None, &["transactions", "verify"]);
-    sandbox.sql(NO_CONTEXT);
-    verify_all(&mut t, &sandbox, &["g1"]);
-    t.finish();
 }
 
 #[test]

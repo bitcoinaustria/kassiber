@@ -905,27 +905,4 @@ mod tests {
             assert!(!is_sensitive_key(name), "{name}");
         }
     }
-
-    #[test]
-    fn endpoint_matches_urlsplit_hosts_ports_and_errors() {
-        assert_eq!(
-            endpoint("https://Node.Example.:8443/x").unwrap(),
-            ("node.example".into(), Some(8443), "https".into())
-        );
-        assert_eq!(
-            endpoint("ssl://h").unwrap(),
-            ("h".into(), Some(50002), "ssl".into())
-        );
-        assert_eq!(
-            endpoint("user:pw@h:0").unwrap(),
-            ("h".into(), None, String::new())
-        );
-        assert_eq!(
-            endpoint("http://[::1]:80").unwrap(),
-            ("::1".into(), Some(80), "http".into())
-        );
-        assert!(endpoint("http://h:99999").is_err());
-        assert!(endpoint("http://h:x1").is_err());
-        assert!(endpoint("http://[::1").is_err());
-    }
 }

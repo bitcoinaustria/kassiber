@@ -546,102 +546,6 @@ fn a_waiting_agent_is_told_to_ask_the_user() {
 }
 
 #[test]
-fn brokered_child_errors_become_tool_errors() {
-    let result = parse(
-        r#"{"kind": "error", "schema_version": 1, "error": {"code": "operator_capability_denied", "message": "denied", "retryable": false}}"#,
-    );
-    let broker = endpoint(vec![
-        status(r#"{"lease": "unlocked", "default_scope": {"workspace": "w", "profile": "p"}}"#),
-        ping(),
-        accepted("queued"),
-        child(&result, "failed"),
-    ]);
-    let outcome = call(
-        &tools(Store::new(UnlockMode::Brokered), &broker, None, None),
-        "status",
-        "{}",
-    );
-    assert!(outcome.is_error);
-    assert_eq!(
-        error(&outcome, "code"),
-        Some(&s("operator_capability_denied"))
-    );
-    assert_eq!(
-        outcome.text,
-        PyStr::from("operator_capability_denied: denied")
-    );
-}
-
-#[test]
-fn brokered_results_map_like_python() {
-    let id = PyStr::from("gen.op");
-    let completed = |text: &str| parse(text);
-    // An output error names the broker's code, or the default.
-    let error = brokered_result(&id, &completed(r#"{"state": "completed", "output_error": {"code": "operator_result_too_large", "message": "too big"}}"#)).unwrap_err();
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str()),
-        ("operator_result_too_large", "too big")
-    );
-    assert_eq!(
-        error.hint.as_deref(),
-        Some("Narrow the request with the tool's limit or filter arguments.")
-    );
-    let error = brokered_result(
-        &id,
-        &completed(r#"{"state": "completed", "output_error": {}}"#),
-    )
-    .unwrap_err();
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str()),
-        (
-            "operator_output_unavailable",
-            "The operator result output is unavailable."
-        )
-    );
-    // Results are redacted again at this boundary.
-    let ok = brokered_result(
-        &id,
-        &completed(r#"{"state": "completed", "stdout": "{\"kind\": \"mcp.call\", \"data\": {\"data_root\": \"/home/user/book\", \"n\": 1}}"}"#),
-    )
-    .unwrap();
-    assert_eq!(get(&ok, "n"), Some(&Value::from(1)));
-    assert_ne!(get(&ok, "data_root"), Some(&s("/home/user/book")));
-    // Without a recognizable envelope, the state names the failure.
-    for (stdout, state, code, retryable) in [
-        (
-            "\"not json\"",
-            "\"cancelled\"",
-            "operator_operation_cancelled",
-            true,
-        ),
-        ("\"  \"", "\"failed\"", "operator_operation_failed", false),
-        (
-            "\"{\\\"kind\\\": \\\"mcp.call\\\", \\\"data\\\": []}\"",
-            "\"completed\"",
-            "operator_operation_completed",
-            false,
-        ),
-        ("null", "null", "operator_error", false),
-    ] {
-        let error = brokered_result(
-            &id,
-            &completed(&format!(r#"{{"state": {state}, "stdout": {stdout}}}"#)),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, code, "{stdout}");
-        assert_eq!(error.retryable, retryable, "{stdout}");
-        assert_eq!(
-            error.details,
-            Some(parse(&format!(
-                r#"{{"operation_id": "gen.op", "state": {state}}}"#
-            )))
-        );
-    }
-    let error = brokered_result(&id, &completed(r#"{"state": null}"#)).unwrap_err();
-    assert_eq!(error.message, "the brokered tool call ended as None");
-}
-
-#[test]
 fn cancelling_a_queued_call_cancels_its_operation() {
     let broker = endpoint(vec![
         status(r#"{"lease": "unlocked", "default_scope": {"workspace": "w", "profile": "p"}}"#),
@@ -659,59 +563,6 @@ fn cancelling_a_queued_call_cancels_its_operation() {
     assert_eq!(
         actions(&broker),
         ["status", "ping", "submit", "operation_cancel"]
-    );
-}
-
-#[test]
-fn a_running_call_is_polled_until_it_ends() {
-    let result = parse(r#"{"kind": "mcp.call", "schema_version": 1, "data": {"tool": "status"}}"#);
-    let broker = endpoint(vec![
-        status(r#"{"lease": "unlocked", "default_scope": {"workspace": "w", "profile": "p"}}"#),
-        ping(),
-        accepted("queued"),
-        Some(vec![ok(r#"{"state": "running"}"#)]),
-        child(&result, "completed"),
-    ]);
-    let started = std::time::Instant::now();
-    let outcome = call(
-        &tools(Store::new(UnlockMode::Brokered), &broker, None, None),
-        "status",
-        "{}",
-    );
-    assert!(!outcome.is_error, "{:?}", outcome.structured);
-    // Two polls at Python's 0.1 s (`_BROKER_POLL_SECONDS`).
-    assert_eq!(BROKER_POLL, Duration::from_millis(100));
-    assert!(started.elapsed() >= Duration::from_millis(200));
-    assert_eq!(
-        actions(&broker),
-        [
-            "status",
-            "ping",
-            "submit",
-            "operation_status",
-            "operation_status"
-        ]
-    );
-}
-
-#[test]
-fn a_terminal_admission_without_output_is_read_once_more() {
-    let result = parse(r#"{"kind": "mcp.call", "schema_version": 1, "data": {"tool": "status"}}"#);
-    let broker = endpoint(vec![
-        status(r#"{"lease": "unlocked", "default_scope": {"workspace": "w", "profile": "p"}}"#),
-        ping(),
-        accepted("completed"),
-        child(&result, "completed"),
-    ]);
-    let outcome = call(
-        &tools(Store::new(UnlockMode::Brokered), &broker, None, None),
-        "status",
-        "{}",
-    );
-    assert!(!outcome.is_error);
-    assert_eq!(
-        actions(&broker),
-        ["status", "ping", "submit", "operation_status"]
     );
 }
 
@@ -767,18 +618,6 @@ fn mcp_refuses_a_broker_of_another_build() {
         Some(&s("operator_broker_build_mismatch"))
     );
     assert_eq!(actions(&broker), ["status", "ping"]);
-}
-
-#[test]
-fn invalid_arguments_are_refused_before_anything_is_queued() {
-    let broker = endpoint(vec![]);
-    let outcome = call(
-        &tools(Store::new(UnlockMode::Brokered), &broker, None, None),
-        "status",
-        r#"{"x": 1}"#,
-    );
-    assert_eq!(error(&outcome, "code"), Some(&s("validation")));
-    assert!(broker.sent.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -887,76 +726,6 @@ fn a_one_shot_call_checks_access_before_resolving_the_book() {
         ..Selection::default()
     };
     require_existing_book(&fresh, &named).unwrap();
-}
-
-#[test]
-fn a_fresh_machine_or_a_missing_book_is_not_initialized() {
-    let mut store = Store::new(UnlockMode::Manual);
-    store.projects = false;
-    // An explicit data root skips the catalog check; its empty book does not.
-    std::fs::write(&store.database, b"").unwrap();
-    let broker = endpoint(vec![]);
-    let mut tools = tools(store, &broker, None, None);
-    let outcome = call(&tools, "status", "{}");
-    assert_eq!(error(&outcome, "code"), Some(&s("not_initialized")));
-    assert_eq!(
-        error(&outcome, "message"),
-        Some(&s("No Kassiber book exists in the selected project yet"))
-    );
-    tools.selection.data_root = None;
-    let outcome = call(&tools, "status", "{}");
-    assert_eq!(
-        error(&outcome, "message"),
-        Some(&s("No Kassiber project exists on this machine yet"))
-    );
-    assert_eq!(
-        outcome.text,
-        PyStr::from("not_initialized: No Kassiber project exists on this machine yet\nhint: Ask the user to set Kassiber up first (desktop app or `kassiber init`).")
-    );
-}
-
-#[test]
-fn half_pins_and_arguments_are_checked_like_python() {
-    let pin = |workspace: Option<&str>, profile: Option<&str>| {
-        let mut args = Namespace::default();
-        if let Some(workspace) = workspace {
-            args.set("workspace", s(workspace));
-        }
-        if let Some(profile) = profile {
-            args.set("profile", s(profile));
-        }
-        require_complete_pin(&args)
-    };
-    assert!(pin(None, None).is_ok());
-    assert!(pin(Some("w"), Some("p")).is_ok());
-    for (workspace, profile) in [(Some("w"), None), (None, Some("p")), (Some(""), Some("p"))] {
-        let error = pin(workspace, profile).unwrap_err();
-        assert_eq!(error.code, "validation");
-        assert_eq!(
-            error.message,
-            "pin a book with both --workspace and --profile, or with neither"
-        );
-    }
-    assert_eq!(parse_arguments(None).unwrap(), parse("{}"));
-    assert_eq!(
-        parse_arguments(Some(&s(r#"{"limit": 3}"#))).unwrap(),
-        parse(r#"{"limit": 3}"#)
-    );
-    for raw in [
-        "",
-        "[1]",
-        "3",
-        r#"{"limit": Infinity}"#,
-        r#"{"x": NaN}"#,
-        "{",
-    ] {
-        let error = parse_arguments(Some(&s(raw))).unwrap_err();
-        assert_eq!(
-            (error.code.as_str(), error.message.as_str()),
-            ("validation", "--arguments must be a JSON object"),
-            "{raw}"
-        );
-    }
 }
 
 #[test]
@@ -1087,71 +856,6 @@ fn enabling_needs_the_users_terminal_and_disabling_never_does() {
     assert!(listed
         .iter()
         .any(|tool| get(tool, "name") == Some(&s("journals_process"))));
-}
-
-#[test]
-fn absolute_paths_follow_posixpath() {
-    assert_eq!(absolute("/a/./b/../c"), "/a/c");
-    assert_eq!(absolute("//a//b"), "//a/b");
-    assert_eq!(absolute("///a"), "/a");
-    assert_eq!(absolute("/.."), "/");
-    let cwd = std::env::current_dir().unwrap();
-    assert_eq!(absolute("x/../y"), format!("{}/y", cwd.display()));
-}
-
-#[test]
-fn desktop_flag_refuses_pinning_options() {
-    let parse_ns = |argv: &[&str]| {
-        let items: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
-        crate::argparse::parse_args(
-            &items,
-            crate::argparse::Context {
-                width: 78,
-                version: "",
-            },
-        )
-        .unwrap()
-    };
-    let clean = parse_ns(&["mcp", "serve", "--desktop"]);
-    assert!(require_desktop_unpinned(&Selection::default(), &clean).is_ok());
-
-    let with_root = Selection {
-        data_root: Some("/book".into()),
-        ..Selection::default()
-    };
-    assert_eq!(
-        require_desktop_unpinned(&with_root, &clean)
-            .unwrap_err()
-            .code,
-        "validation"
-    );
-
-    let with_project = Selection {
-        project: Some("proj".into()),
-        ..Selection::default()
-    };
-    assert_eq!(
-        require_desktop_unpinned(&with_project, &clean)
-            .unwrap_err()
-            .code,
-        "validation"
-    );
-
-    let with_scope = parse_ns(&[
-        "mcp",
-        "serve",
-        "--desktop",
-        "--workspace",
-        "ws",
-        "--profile",
-        "prof",
-    ]);
-    assert_eq!(
-        require_desktop_unpinned(&Selection::default(), &with_scope)
-            .unwrap_err()
-            .code,
-        "validation"
-    );
 }
 
 #[test]

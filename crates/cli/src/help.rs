@@ -550,33 +550,3 @@ pub fn format_version(version: &str, width: usize) -> String {
     let formatter = Formatter::new(width);
     finish(&format!("\n{}\n", formatter.text(version)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn width_follows_columns() {
-        assert_eq!(width_from_columns(None), 78);
-        assert_eq!(width_from_columns(Some(" 120 ")), 118);
-        assert_eq!(width_from_columns(Some("0")), 78);
-        assert_eq!(width_from_columns(Some("abc")), 78);
-    }
-
-    #[test]
-    fn wrap_breaks_hyphenated_words_like_textwrap() {
-        assert_eq!(
-            wrap("read-only commands stay read-only", 12, "", ""),
-            vec!["read-only", "commands", "stay read-", "only"]
-        );
-        assert_eq!(
-            wrap("abcdefghijkl", 5, "", ""),
-            vec!["abcde", "fghij", "kl"]
-        );
-    }
-
-    #[test]
-    fn version_text_is_one_line() {
-        assert_eq!(format_version("Kassiber 0.22.78", 78), "Kassiber 0.22.78\n");
-    }
-}

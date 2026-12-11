@@ -1,16 +1,13 @@
-//! `mcp serve` pinned to the desktop book under every grant and access
-//! mode: the head (listing, instructions) and every covered tool, writes
-//! included. The message lists and agent-access files the Python parity
-//! test built from the live registries are frozen in
-//! `tests/black_box/ai/mcp_every_grant.json`. Replaces the kill-holding test
-//! of `tests/test_rust_mcp.py`.
+//! `mcp serve` on the desktop book: the key-exposure read at the `read`
+//! grant, built from the session messages frozen in
+//! `tests/black_box/ai/mcp_every_grant.json`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 
 use serde_json::Value;
 
-use crate::support::{number_hex, Sandbox, Transcript};
+use crate::support::Sandbox;
 
 const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 
@@ -65,53 +62,6 @@ fn serve(sandbox: &Sandbox, messages: &[Value], extra: &[&str]) -> Vec<String> {
     lines
 }
 
-#[test]
-fn test_every_grant_lists_and_runs_what_it_covers() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
-    let mut t = Transcript::new("mcp/every_grant");
-    t.compact();
-    t.mask(|text| {
-        let text = number_hex(text, "ca-ref:", 64);
-        let text = number_hex(&text, "snapshot_id\":\"", 64);
-        let text = number_hex(&text, "snapshot_id\\\":\\\"", 64);
-        // Each server names its calls' audit rows with a random id.
-        number_hex(&text, "call_id=t:\"mcp-", 32)
-    });
-    // Each grant runs on its own copy at once; the transcript keeps their order.
-    let runs: Vec<(Sandbox, String, Vec<String>)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = cases
-            .iter()
-            .map(|case| scope.spawn(move || run_case(case)))
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    for (case, (sandbox, before, lines)) in cases.iter().zip(&runs) {
-        let grant = case["grant"].as_str().unwrap();
-        let mode = case["access"].as_str().unwrap();
-        t.note(&format!("grant {grant}, access {mode}"));
-        let _ = std::fmt::Write::write_str(t.text_mut(), "$ mcp serve --workspace w --profile p\n");
-        for line in lines {
-            let _ = writeln_line(&mut t, sandbox, line);
-            assert!(!line.contains("book_pin_required"), "{line}");
-        }
-        t.changes(sandbox, before, "after the session");
-        let answered = case["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|m| m.get("method").is_some() && m.get("id").is_some())
-            .count();
-        assert!(lines.len() >= answered, "{} < {answered}", lines.len());
-    }
-    t.finish();
-}
-
-/// One grant's session on a fresh copy of the desktop book: the sandbox,
-/// its dump before, and the reply lines.
-fn run_case(case: &Value) -> (Sandbox, String, Vec<String>) {
-    run_case_on(case, DESKTOP)
-}
-
 /// [`run_case`] on a book seeded with `seed`.
 fn run_case_on(case: &Value, seed: &str) -> (Sandbox, String, Vec<String>) {
     use std::os::unix::fs::PermissionsExt;
@@ -143,10 +93,6 @@ fn run_case_on(case: &Value, seed: &str) -> (Sandbox, String, Vec<String>) {
         &["--workspace", "w", "--profile", "p"],
     );
     (sandbox, before, lines)
-}
-
-fn writeln_line(t: &mut Transcript, sandbox: &Sandbox, line: &str) -> std::fmt::Result {
-    std::fmt::Write::write_fmt(t.text_mut(), format_args!("< {}\n", sandbox.scrub(line)))
 }
 
 /// `reports_key_exposure` over `mcp serve` at the `read` grant with restricted

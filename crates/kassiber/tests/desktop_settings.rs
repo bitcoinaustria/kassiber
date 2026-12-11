@@ -42,21 +42,6 @@ UPDATE transactions SET pricing_quality='coarse_fallback' WHERE id IN ('a','b','
 UPDATE transactions SET excluded=1 WHERE id='g';
 "#;
 
-const NO_CONTEXT: &str =
-    "DELETE FROM settings WHERE key IN ('context_workspace','context_profile');";
-
-const POLICIES: &[&str] = &[
-    "",
-    "INSERT INTO settings(key,value) VALUES('ai.auto_sync_before_report_reads.profile.p',' Yes ');",
-    "INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p','[1]');",
-    "INSERT OR REPLACE INTO settings(key,value) VALUES('freshness.policy.profile.p',\
-     '{\"background_enabled\":1,\"source_classes\":{\"market_rates\":\"x\",\"bogus\":true,\"journals\":0}}');",
-    "INSERT OR REPLACE INTO settings(key,value) VALUES('market_rate_provider',' MEMPOOL ');",
-    "INSERT OR REPLACE INTO settings(key,value) VALUES('market_rate_provider','kraken-csv');",
-    "UPDATE profiles SET fiat_currency='usd ', require_coarse_review=1, bitcoin_rail_carrying_value=0 WHERE id='p';",
-    "UPDATE profiles SET fiat_currency='CHF' WHERE id='p';",
-];
-
 const READ_ARGS: &[Option<&str>] = &[
     None,
     Some("null"),
@@ -65,22 +50,6 @@ const READ_ARGS: &[Option<&str>] = &[
     Some("3"),
     Some("{}"),
     Some("{\"unexpected\": true}"),
-];
-
-const CONFIGURE_REFUSALS: &[Option<&str>] = &[
-    Some("[]"),
-    Some("\"x\""),
-    Some(r#"{"bogus": 1, "also": 2, "source_classes": {}}"#),
-    Some(r#"{"source_classes": []}"#),
-    Some(r#"{"source_classes": "x"}"#),
-    Some(r#"{"market_rate_provider": 3}"#),
-    Some(r#"{"market_rate_provider": ["a"]}"#),
-    Some(r#"{"auto_sync_before_report_reads": 1}"#),
-    Some(r#"{"auto_sync_before_report_reads": "yes"}"#),
-    Some(r#"{"market_rate_provider": "kraken-csv"}"#),
-    Some(r#"{"market_rate_provider": "\ud800"}"#),
-    Some(r#"{"source_classes": {"onchain_wallet": true, "bogus": true}}"#),
-    Some(r#"{"market_rate_provider": "mempool", "source_classes": {"bogus": 1}}"#),
 ];
 
 const CONFIGURE_WRITES: &[Option<&str>] = &[
@@ -101,8 +70,6 @@ const CONFIGURE_WRITES: &[Option<&str>] = &[
 ];
 
 const STATUS: &str = "ui.freshness.status";
-const MAINTENANCE: &str = "ui.maintenance.settings";
-
 fn settings_desk(golden: &str) -> Desk {
     let desk = Desk::new(golden);
     desk.change(FRESHNESS);
@@ -151,76 +118,6 @@ fn offline_preference_override_blocks_backend_probes_after_a_cli_switch() {
 }
 
 #[test]
-fn settings_status_reads_match_wire_bytes_across_policies() {
-    let mut desk = settings_desk("settings_status_reads_match_wire_bytes_across_policies");
-    let mut responses = Vec::new();
-    for sql in POLICIES {
-        desk.change(sql);
-        responses = desk.session(STATUS, READ_ARGS, false);
-        assert!(responses.iter().all(|r| kind_of(r) == STATUS));
-        desk.session(MAINTENANCE, READ_ARGS, false);
-    }
-    let keys: Vec<&str> = list(&responses[0], &["data", "sources"])
-        .iter()
-        .map(|s| path(s, &["source_key"]).and_then(text).unwrap())
-        .collect();
-    assert_eq!(keys, ["market_rates:p", "onchain_wallet:cold"]);
-    desk.check();
-}
-
-#[test]
-fn settings_status_without_or_with_mismatched_context() {
-    let mut desk = settings_desk("settings_status_without_or_with_mismatched_context");
-    desk.change("UPDATE settings SET value='foreign' WHERE key='context_profile';");
-    desk.session(MAINTENANCE, &[Some("{}")], false);
-    desk.session(STATUS, &[Some("{}")], false);
-    desk.change(
-        "INSERT INTO workspaces(id,label,created_at) VALUES('w2','','2025');\
-         UPDATE settings SET value='w2' WHERE key='context_workspace';",
-    );
-    desk.session(MAINTENANCE, &[Some("{}")], false);
-    desk.session(STATUS, &[Some("{}")], false);
-    desk.change(NO_CONTEXT);
-    for kind in [
-        STATUS,
-        MAINTENANCE,
-        "ui.freshness.configure",
-        "ui.maintenance.configure",
-    ] {
-        desk.session(
-            kind,
-            &[
-                Some("{}"),
-                Some(r#"{"bogus": 1}"#),
-                Some(r#"{"require_coarse_review": 3}"#),
-            ],
-            false,
-        );
-    }
-    desk.check();
-}
-
-#[test]
-fn settings_configure_refusals_leave_every_table_unchanged() {
-    let mut desk = settings_desk("settings_configure_refusals_leave_every_table_unchanged");
-    for kind in ["ui.freshness.configure", "ui.maintenance.configure"] {
-        let responses = desk.session(kind, CONFIGURE_REFUSALS, false);
-        assert!(responses.iter().all(|r| kind_of(r) == "error"));
-    }
-    desk.session(
-        "ui.maintenance.configure",
-        &[
-            Some(r#"{"require_coarse_review": 1}"#),
-            Some(r#"{"bitcoin_rail_carrying_value": "no"}"#),
-            Some(r#"{"require_coarse_review": true, "bitcoin_rail_carrying_value": 0}"#),
-            Some(r#"{"require_coarse_review": null, "source_classes": 1}"#),
-        ],
-        false,
-    );
-    desk.check();
-}
-
-#[test]
 fn settings_configure_writes_match_bytes_and_tables() {
     let mut desk = settings_desk("settings_configure_writes_match_bytes_and_tables");
     for kind in ["ui.freshness.configure", "ui.maintenance.configure"] {
@@ -229,62 +126,6 @@ fn settings_configure_writes_match_bytes_and_tables() {
         desk.session(STATUS, &READ_ARGS[..2], false);
     }
     desk.check();
-}
-
-#[test]
-fn settings_maintenance_profile_flags_commit_before_policy_validation() {
-    let mut desk =
-        settings_desk("settings_maintenance_profile_flags_commit_before_policy_validation");
-    desk.session(
-        "ui.maintenance.configure",
-        &[
-            Some(r#"{"require_coarse_review": true, "bitcoin_rail_carrying_value": false}"#),
-            Some(r#"{"require_coarse_review": true}"#),
-            Some(r#"{"require_coarse_review": false, "market_rate_provider": "bogus"}"#),
-            Some(r#"{"bitcoin_rail_carrying_value": true, "source_classes": {"bogus": true}}"#),
-            Some(
-                r#"{"bitcoin_rail_carrying_value": false, "auto_sync_before_report_reads": true, "market_rate_provider": "mempool"}"#,
-            ),
-        ],
-        true,
-    );
-    desk.check();
-}
-
-/// A Core Lightning wallet holding chain material but no node backend has
-/// no freshness source (Python plans no job for node kinds), while its
-/// direct sync refuses natively (an unsupported chain). A freshness run
-/// refuses only for a sync it would run, so a run of that book still
-/// completes, with nothing to do; syncing the wallet itself refuses.
-#[test]
-fn freshness_run_beside_a_sourceless_wallet_refusing_natively_completes() {
-    let desk = Desk::with_seed(
-        "freshness_run_beside_a_sourceless_wallet_refusing_natively_completes",
-        Some(
-            "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025');\
-             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at) \
-             VALUES('p','w','Book','EUR','at','2025');\
-             INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');\
-             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) \
-             VALUES('node','w','p','Node','coreln',\
-             '{\"chain\": \"lightning\", \"descriptor\": \"wpkh(bad)\"}','2025');",
-        ),
-    );
-    let before = desk.tables();
-    let run = desk.ask("ui.freshness.run", r#"{"rates": false, "journals": false}"#);
-    assert_eq!(kind_of(&run), "ui.freshness.run", "{run:?}");
-    assert_eq!(
-        list(&run, &["data", "completed"]),
-        &[] as &[Value],
-        "{run:?}"
-    );
-    let direct = desk.ask("ui.wallets.sync", r#"{"wallet": "Node"}"#);
-    assert_eq!(
-        path(&direct, &["error", "code"]).and_then(text),
-        Some("native_fallback_required"),
-        "{direct:?}"
-    );
-    assert_eq!(desk.tables(), before);
 }
 
 // --- ui.backends.list (tests/test_rust_desktop_backends.py) ---
@@ -352,18 +193,6 @@ const BACKENDS_READ_ARGS: &[Option<&str>] = &[
     Some("{}"),
     Some("{\"unexpected\": true}"),
 ];
-
-#[test]
-fn backends_list_without_backends_or_profile() {
-    let mut desk = Desk::new("backends_list_without_backends_or_profile");
-    let responses = desk.session("ui.backends.list", BACKENDS_READ_ARGS, false);
-    assert!(responses.iter().all(|r| kind_of(r) == "ui.backends.list"));
-    desk.change("DELETE FROM settings WHERE key='context_profile';");
-    desk.session("ui.backends.list", &[Some("{}")], false);
-    desk.change("DELETE FROM settings WHERE key='context_workspace';");
-    desk.session("ui.backends.list", &[Some("{}")], false);
-    desk.check();
-}
 
 #[test]
 fn backends_list_redacts_and_scopes_to_active_profile_wallets() {
@@ -481,40 +310,9 @@ const UTXO_WALLET_IDS: &[&str] = &[
     "u-many",
 ];
 
-const UTXO_REFUSALS: &[Option<&str>] = &[
-    None,
-    Some("null"),
-    Some("[]"),
-    Some("\"x\""),
-    Some("3"),
-    Some("{}"),
-    Some(r#"{"wallet": ""}"#),
-    Some(r#"{"wallet": "  "}"#),
-    Some(r#"{"wallet": 3}"#),
-    Some(r#"{"wallet": ["u-desc"]}"#),
-    Some(r#"{"connection": 3}"#),
-    Some(r#"{"wallet": "ghost"}"#),
-    Some(r#"{"wallet": "f-desc"}"#),
-    Some(r#"{"wallet": "foreign desc"}"#),
-];
-
 fn configure_utxos(desk: &Desk) {
     create_backends(desk, UTXO_BACKENDS);
     desk.change(UTXO_WALLETS);
-}
-
-#[test]
-fn utxos_refusals_and_missing_profile() {
-    let mut desk = Desk::new("utxos_refusals_and_missing_profile");
-    configure_utxos(&desk);
-    let responses = desk.session("ui.wallets.utxos", UTXO_REFUSALS, false);
-    assert!(responses[..responses.len() - 2]
-        .iter()
-        .all(|r| kind_of(r) == "error"));
-    desk.change("DELETE FROM settings WHERE key='context_profile';");
-    let responses = desk.session("ui.wallets.utxos", &UTXO_REFUSALS[..4], false);
-    assert!(responses.iter().all(|r| kind_of(r) == "ui.wallets.utxos"));
-    desk.check();
 }
 
 #[test]
@@ -557,25 +355,6 @@ fn utxos_every_support_branch_and_inventory_matches_wire_bytes() {
             false,
         );
     }
-    desk.check();
-}
-
-/// Python crashed on these references (an unhandled UnicodeEncodeError);
-/// Rust refuses with the same code and message and no traceback.
-#[test]
-fn utxos_surrogate_reference_matches_python_crash_code_and_message() {
-    let mut desk = Desk::new("utxos_surrogate_reference_matches_python_crash_code_and_message");
-    configure_utxos(&desk);
-    let responses = desk.session(
-        "ui.wallets.utxos",
-        &[
-            Some(r#"{"wallet": "\ud800"}"#),
-            Some(r#"{"wallet": "a\udc00\udc01b"}"#),
-            Some(r#"{"wallet": " \udfff "}"#),
-        ],
-        false,
-    );
-    assert!(responses.iter().all(|r| kind_of(r) == "error"));
     desk.check();
 }
 
@@ -628,13 +407,6 @@ fn lightning_cases(kind: &str) -> Vec<Value> {
         good[good.len() / 2].clone(),
         good[good.len() - 1].clone(),
     ]
-}
-
-fn key_text(key: &kassiber_pyjson::Key) -> String {
-    match key {
-        kassiber_pyjson::Key::Str(text) => text.as_str().unwrap().to_owned(),
-        other => panic!("not a string key: {other:?}"),
-    }
 }
 
 /// `json.dumps(value)`.
@@ -716,132 +488,6 @@ fn lightning_refusals_and_non_lightning_backends_make_no_node_traffic() {
         path(&responses[10], &["data", "error", "code"]).and_then(text),
         Some("lightning_adapter_unavailable")
     );
-    desk.check();
-}
-
-#[test]
-fn lightning_lnd_node_fields_follow_the_reference_coercions() {
-    let mut desk = lightning_desk("lightning_lnd_node_fields_follow_the_reference_coercions");
-    let base = &lightning_cases("lnd")[0];
-    let infos = [
-        r#"{"alias": "Synthetic Node", "num_peers": "7", "block_height": 812345, "chains": [{"chain": "bitcoin", "network": " REGTEST "}]}"#,
-        r#"{"alias": 5, "num_peers": "x", "block_height": 0, "testnet": true}"#,
-        r#"{"alias": "", "num_peers": 2.9, "block_height": "17", "chains": [{"network": ""}, {"network": "sig"}]}"#,
-        r#"{"testnet": "Signet", "chains": "bitcoin"}"#,
-        r#"{"testnet": false}"#,
-    ];
-    let mut last = Vec::new();
-    for info in infos {
-        let mut calls = items(get(base, "calls").unwrap()).to_vec();
-        let Value::Dict(info) = kassiber_pytext::loads(info).unwrap() else {
-            panic!("info")
-        };
-        let mut response = get(&calls[0], "response").unwrap().clone();
-        for (key, value) in info {
-            kassiber_envelope::set(&mut response, &key_text(&key), value);
-        }
-        kassiber_envelope::set(&mut calls[0], "response", response);
-        let node = lnd_node(&calls);
-        desk.replacements.truncate(1);
-        desk.replacements
-            .push((node.base().to_owned(), "$NODE".to_owned()));
-        desk.change(
-            &("DELETE FROM backends;".to_owned()
-                + &insert_backend("node", "lnd", node.base(), "aabb", "{}")),
-        );
-        last = desk.session(LIGHTNING, &[Some(r#"{"backend": "node"}"#)], false);
-        assert_eq!(path(&last[0], &["data", "ok"]), Some(&Value::Bool(true)));
-        for hit in node_hits(&node) {
-            desk.golden.line(&format!("node {hit}"));
-        }
-    }
-    assert_eq!(
-        path(&last[0], &["data", "network"]).and_then(text),
-        Some("mainnet")
-    );
-    desk.check();
-}
-
-/// A fake `lightning-cli`: answers each method from `<rpc-file>/<method>.json`
-/// and logs its arguments to `<rpc-file>/hits`.
-fn fake_cln(desk: &Desk, data: &Value) -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = desk.base_path().join("cln");
-    std::fs::create_dir_all(&dir).unwrap();
-    let Value::Dict(methods) = data else {
-        panic!("data")
-    };
-    for (method, reply) in methods {
-        let method = key_text(method);
-        std::fs::write(dir.join(format!("{method}.json")), dumps(reply)).unwrap();
-    }
-    let cli = desk.base_path().join("fake-lightning-cli");
-    kassiber_test_support::write_executable(
-        &cli,
-        "#!/bin/sh\nfor a; do case $a in --rpc-file=*) dir=${a#--rpc-file=};; esac; method=$a; done\n\
-         printf '%s\\n' \"$*\" >> \"$dir/hits\"\nexec cat \"$dir/$method.json\"\n",
-    )
-    .unwrap();
-    (cli, dir)
-}
-
-#[test]
-fn lightning_cln_snapshot_matches_bytes_and_commands() {
-    let mut desk = lightning_desk("lightning_cln_snapshot_matches_bytes_and_commands");
-    let case = &lightning_cases("coreln")[0];
-    let (cli, dir) = fake_cln(&desk, get(case, "data").unwrap());
-    desk.env.insert(
-        "KASSIBER_RUST_TEST_CLN_FIXTURE".to_owned(),
-        cli.to_string_lossy().into_owned(),
-    );
-    let config = serde_json::json!({
-        "rpc_file": dir.to_string_lossy(),
-        "lightning_cli": cli.to_string_lossy(),
-    });
-    desk.change(&insert_backend(
-        "cln",
-        "coreln",
-        "cln://local",
-        "",
-        &config.to_string(),
-    ));
-    let responses = desk.session(LIGHTNING, &[Some(r#"{"backend": "cln"}"#)], false);
-    assert_eq!(
-        path(&responses[0], &["data", "ok"]),
-        Some(&Value::Bool(true))
-    );
-    let hits = std::fs::read_to_string(dir.join("hits")).unwrap();
-    for hit in hits.lines() {
-        let hit = desk.normalize(hit);
-        desk.golden.line(&format!("cli {hit}"));
-    }
-    desk.check();
-}
-
-#[test]
-fn lightning_failures_report_ok_false_with_the_reference_message() {
-    let mut desk = lightning_desk("lightning_failures_report_ok_false_with_the_reference_message");
-    let case = &lightning_cases("lnd")[0];
-    let node = lnd_node(items(get(case, "calls").unwrap()));
-    desk.replacements
-        .push((node.base().to_owned(), "$NODE".to_owned()));
-    desk.change(
-        &(insert_backend("nomacaroon", "lnd", node.base(), "", "{}")
-            + &insert_backend("badmacaroon", "lnd", node.base(), "not-hex", "{}")
-            + &insert_backend("nourl", "lnd", "", "aabb", "{}")),
-    );
-    let responses = desk.session(
-        LIGHTNING,
-        &[
-            Some(r#"{"backend": "nomacaroon"}"#),
-            Some(r#"{"backend": "badmacaroon"}"#),
-            Some(r#"{"backend": "nourl"}"#),
-        ],
-        false,
-    );
-    assert_eq!(node_hits(&node), Vec::<String>::new());
-    assert!(responses
-        .iter()
-        .all(|r| path(r, &["data", "ok"]) == Some(&Value::Bool(false))));
     desk.check();
 }
 

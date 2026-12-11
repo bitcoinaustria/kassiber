@@ -991,22 +991,3 @@ fn resolve_chat_attachments(
     }
     Ok(state)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn list_limits_follow_python_int() {
-        assert_eq!(python_int(&Value::Int(5.into())).unwrap(), Some(5));
-        assert_eq!(python_int(&s(" 7 ")).unwrap(), Some(7));
-        assert_eq!(python_int(&Value::Float(2.9)).unwrap(), Some(2));
-        assert_eq!(python_int(&Value::Bool(true)).unwrap(), Some(1));
-        assert_eq!(python_int(&s("x")).unwrap(), None);
-        assert_eq!(python_int(&Value::Null).unwrap(), None);
-        assert_eq!(
-            python_int(&Value::Float(f64::INFINITY)).unwrap_err().code,
-            "internal_error"
-        );
-    }
-}

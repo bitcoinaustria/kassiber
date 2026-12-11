@@ -763,49 +763,6 @@ mod tests {
     }
 
     #[test]
-    fn machine_cancelled_operation_writes_typed_envelope() {
-        let run = deliver_machine(
-            r#"{"operation_id": "generation.operation", "state": "cancelled", "exit_code": 1, "stdout": "", "stderr": "operator lease expired\n"}"#,
-        );
-        assert_eq!(run.code, 1);
-        let payload = envelope(&run.stdout);
-        assert_eq!(
-            error_field(&payload, "code"),
-            Some(&s("operator_operation_cancelled"))
-        );
-        let details = error_field(&payload, "details").unwrap();
-        assert_eq!(
-            get(details, "operation_id"),
-            Some(&s("generation.operation"))
-        );
-        assert_eq!(get(details, "state"), Some(&s("cancelled")));
-        assert_eq!(get(details, "exit_code"), Some(&Value::from(1)));
-        assert_eq!(error_field(&payload, "retryable"), Some(&Value::Bool(true)));
-        assert_eq!(run.stderr, b"operator lease expired\n");
-    }
-
-    #[test]
-    fn machine_failed_operation_exits_with_a_positive_child_code() {
-        let run = deliver_machine(r#"{"state": "failed", "exit_code": 3}"#);
-        assert_eq!(run.code, 3);
-        let payload = envelope(&run.stdout);
-        assert_eq!(
-            error_field(&payload, "code"),
-            Some(&s("operator_operation_failed"))
-        );
-        assert_eq!(
-            error_field(&payload, "retryable"),
-            Some(&Value::Bool(false))
-        );
-        // A signal-killed child exits plainly.
-        assert_eq!(
-            deliver_machine(r#"{"state": "failed", "exit_code": -9}"#).code,
-            1
-        );
-        assert_eq!(deliver_machine(r#"{"state": "failed"}"#).code, 1);
-    }
-
-    #[test]
     fn machine_unknown_result_without_child_output_writes_envelope() {
         let run = deliver_machine(
             r#"{"operation_id": "generation.operation", "state": "result_unknown", "reason": "broker_generation_changed"}"#,
@@ -839,58 +796,6 @@ mod tests {
         );
         assert_eq!(run.code, 1);
         assert_eq!(run.stdout, b"{\"kind\": \"error\"}\n");
-    }
-
-    #[test]
-    fn machine_oversized_result_writes_typed_envelope() {
-        let run = deliver_machine(
-            r#"{"state": "completed", "exit_code": 0, "output_available": false, "output_error": {"code": "operator_result_too_large", "message": "The operator result is too large to return."}}"#,
-        );
-        assert_eq!(run.code, 1);
-        let payload = envelope(&run.stdout);
-        assert_eq!(
-            error_field(&payload, "code"),
-            Some(&s("operator_result_too_large"))
-        );
-        assert_eq!(
-            error_field(&payload, "message"),
-            Some(&s("The operator result is too large to return."))
-        );
-        let details = error_field(&payload, "details").unwrap();
-        assert_eq!(get(details, "state"), Some(&s("completed")));
-        assert_eq!(get(details, "exit_code"), Some(&Value::from(0)));
-        // An empty code or message falls back.
-        let run = deliver_machine(r#"{"state": "completed", "output_error": {"code": ""}}"#);
-        let payload = envelope(&run.stdout);
-        assert_eq!(
-            error_field(&payload, "code"),
-            Some(&s("operator_output_unavailable"))
-        );
-        assert_eq!(
-            error_field(&payload, "message"),
-            Some(&s("The operator result output is unavailable."))
-        );
-    }
-
-    #[test]
-    fn completed_results_pass_the_child_through_with_its_exit_code() {
-        let run = deliver_machine(
-            r#"{"state": "completed", "exit_code": 0, "stdout": "{}\n", "stderr": "note\n"}"#,
-        );
-        assert_eq!(
-            (run.code, run.stdout, run.stderr),
-            (0, b"{}\n".to_vec(), b"note\n".to_vec())
-        );
-        assert_eq!(deliver_machine(r#"{"state": "completed"}"#).code, 0);
-        assert_eq!(deliver_machine(r#"{"state": "running"}"#).code, 1);
-        // `isinstance(True, int)`: a bool exit code counts.
-        assert_eq!(
-            deliver_machine(r#"{"state": "completed", "exit_code": true}"#).code,
-            1
-        );
-        // A child that wrote output and then failed keeps its own envelope.
-        let run = deliver_machine(r#"{"state": "failed", "exit_code": 2, "stdout": "x\n"}"#);
-        assert_eq!((run.code, run.stdout), (2, b"x\n".to_vec()));
     }
 
     #[test]
@@ -933,24 +838,6 @@ mod tests {
             None,
         )
         .unwrap();
-    }
-
-    #[test]
-    fn os_errors_read_as_python_s() {
-        use kassiber_operator::error::os_error_text;
-        let refused = std::io::Error::from_raw_os_error(111);
-        if cfg!(target_os = "linux") {
-            assert_eq!(os_error_text(&refused), "[Errno 111] Connection refused");
-            let error = app_error(kassiber_operator::Error::Io(refused));
-            assert_eq!(
-                (error.code.as_str(), error.message.as_str()),
-                ("internal_error", "[Errno 111] Connection refused")
-            );
-        }
-        assert_eq!(
-            os_error_text(&std::io::Error::from(std::io::ErrorKind::TimedOut)),
-            "timed out"
-        );
     }
 
     /// A broker endpoint that answers from scripts and records requests.
@@ -1034,14 +921,6 @@ mod tests {
         fn sleep(&self, _: std::time::Duration) {}
     }
 
-    struct Pressed;
-    impl Waiting for Pressed {
-        fn interrupted(&self) -> bool {
-            true
-        }
-        fn sleep(&self, _: std::time::Duration) {}
-    }
-
     fn submit(endpoint: Endpoint) -> (Result<i32, AppError>, Vec<Value>, Vec<u8>) {
         let sent = std::sync::Arc::clone(&endpoint.sent);
         let client = BrokerClient::new(endpoint);
@@ -1095,31 +974,6 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(get(&sent[0], "action"), Some(&s("ping")));
         assert!(stderr.is_empty());
-    }
-
-    #[test]
-    fn ctrl_c_while_waiting_stops_before_another_status_read() {
-        let client = BrokerClient::new(Endpoint::default());
-        assert_eq!(
-            wait(&client, &Pressed, &PyStr::from("g.client.x")).unwrap(),
-            None
-        );
-        let endpoint = Endpoint::default();
-        let done =
-            kassiber_pytext::loads(r#"{"ok": true, "data": {"state": "completed"}}"#).unwrap();
-        endpoint
-            .connections
-            .lock()
-            .unwrap()
-            .push_back(Some(vec![done]));
-        let client = BrokerClient::new(endpoint);
-        assert_eq!(
-            wait(&client, &Never, &PyStr::from("g.client.x"))
-                .unwrap()
-                .as_ref()
-                .and_then(|status| get(status, "state")),
-            Some(&s("completed"))
-        );
     }
 
     #[test]

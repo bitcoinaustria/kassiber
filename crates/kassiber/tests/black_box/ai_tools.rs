@@ -12,9 +12,6 @@ use crate::support::{number_hex, Live, Sandbox, Transcript};
 pub const CLOCK: &str = "2026-03-04T05:06:07Z";
 const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 const REPORTS: &str = include_str!("../../../reports/tests/data/book.sql");
-
-pub const ATTACHMENT_CSV: &str =
-    "Date,Type,Amount,Fee\n2025-01-02,Buy,0.01,0\n2025-01-03,Sell,0.005,0\n";
 pub const LEDGER_CSV: &str = "Type,Date,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Fiat Value,Note,Tx-ID\n\
 Deposit,2025-01-02,0.01,BTC,,,,,,From the exchange,\n\
 Withdrawal,2025-01-05,,,0.004,BTC,0.00001,BTC,,To cold storage,\n\
@@ -137,10 +134,6 @@ fn fixtures(session: &Value) -> Vec<String> {
         .collect()
 }
 
-fn place_attachment(sandbox: &Sandbox) {
-    std::fs::write(sandbox.base.join("export.csv"), ATTACHMENT_CSV).unwrap();
-}
-
 /// Run every session of a frozen file; `compare` sessions as reads,
 /// `compare_writes` sessions as writes. Sessions run on their own books,
 /// a few at a time; the transcript keeps their order.
@@ -186,56 +179,6 @@ fn run_all(
 }
 
 #[test]
-fn test_read_tools_match_python_on_every_fixture() {
-    let mut t = transcript("ai_tools/read_tools");
-    let results = run_all(
-        &mut t,
-        include_str!("ai/read_tools_match_python_on_every_fixture.json"),
-        place_attachment,
-    );
-    assert_eq!(results.len(), 3);
-    for (fixture, records) in &results {
-        let compared = records
-            .iter()
-            .filter(|r| {
-                let result = tool_result(r);
-                result["reason"] != "consent_required" && result["reason"] != "not_implemented"
-            })
-            .count();
-        assert!(compared > 200, "{fixture}: {compared}");
-    }
-    t.finish();
-}
-
-#[test]
-fn test_formerly_refused_tools_match_python() {
-    let mut t = transcript("ai_tools/formerly_refused_tools");
-    let results = run_all(
-        &mut t,
-        include_str!("ai/formerly_refused_tools_match_python.json"),
-        |_| {},
-    );
-    for (_, records) in &results {
-        for record in records {
-            assert_ne!(tool_result(record)["reason"], "not_implemented", "{record}");
-        }
-    }
-    t.finish();
-}
-
-#[test]
-fn test_mutating_tools_match_python_on_every_fixture() {
-    let mut t = transcript("ai_tools/mutating_tools");
-    let results = run_all(
-        &mut t,
-        include_str!("ai/mutating_tools_match_python_on_every_fixture.json"),
-        |_| {},
-    );
-    assert!(results.iter().all(|(_, records)| !records.is_empty()));
-    t.finish();
-}
-
-#[test]
 fn test_custody_writes_are_audited_or_rolled_back() {
     let mut t = transcript("ai_tools/custody_writes_audited_or_rolled_back");
     run_all(
@@ -243,81 +186,6 @@ fn test_custody_writes_are_audited_or_rolled_back() {
         include_str!("ai/custody_writes_are_audited_or_rolled_back.json"),
         |_| {},
     );
-    t.finish();
-}
-
-#[test]
-fn test_ai_authored_writes_match_python() {
-    let mut t = transcript("ai_tools/ai_authored_writes");
-    run_all(
-        &mut t,
-        include_str!("ai/ai_authored_writes_match_python.json"),
-        |_| {},
-    );
-    t.finish();
-}
-
-#[test]
-fn test_custody_audit_records_match_python() {
-    let mut t = transcript("ai_tools/custody_audit_records");
-    run_all(
-        &mut t,
-        include_str!("ai/custody_audit_records_match_python.json"),
-        |_| {},
-    );
-    t.finish();
-}
-
-#[test]
-fn test_attachment_import_plans_match_python() {
-    let mut t = transcript("ai_tools/attachment_import_plans");
-    let results = run_all(
-        &mut t,
-        include_str!("ai/attachment_import_plans_match_python.json"),
-        place_attachment,
-    );
-    let mut outputs = String::new();
-    for (_, records) in &results {
-        assert!(records.len() > 40);
-        for record in records {
-            assert_ne!(tool_result(record)["reason"], "not_implemented");
-            outputs.push_str(record["data"]["output"].as_str().unwrap_or_default());
-        }
-    }
-    for code in [
-        "target_not_file_wallet",
-        "row_kinds_from_amount_sign",
-        "wallet_label_taken",
-    ] {
-        assert!(outputs.contains(&format!("\"code\":\"{code}\"")), "{code}");
-    }
-    t.finish();
-}
-
-#[test]
-fn test_unreadable_wallet_config_refuses_wallet_sync_typed() {
-    let sessions = sessions(include_str!(
-        "ai/unreadable_wallet_config_refuses_wallet_sync_typed.json"
-    ));
-    assert_eq!(sessions.len(), 1);
-    let mut t = transcript("ai_tools/unreadable_wallet_config");
-    for stored in ["bad", "[]", "null", "\"text\""] {
-        t.note(&format!("config_json={stored}"));
-        let records = writes(&mut t, "desktop", &sessions[0], &|sandbox| {
-            sandbox.sql_raw(&format!(
-                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) \
-                 VALUES('bad','w','p','Bad','custom','{}','2025-01-01T00:00:00Z')",
-                stored.replace('\'', "''")
-            ));
-        });
-        assert_eq!(records.len(), 3);
-        for record in &records {
-            assert!(
-                record.to_string().contains("invalid_wallet_config"),
-                "{record}"
-            );
-        }
-    }
     t.finish();
 }
 

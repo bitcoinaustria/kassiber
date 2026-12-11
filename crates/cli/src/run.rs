@@ -56,8 +56,6 @@ pub struct Environment {
     /// (`tests/rust_port/hybrid_cli.py`) routes each call on it.
     #[cfg(feature = "test-probe")]
     pub test_probe: bool,
-    #[cfg(feature = "test-probe")]
-    pub test_sync_handoff: bool,
 }
 
 impl Environment {
@@ -87,8 +85,6 @@ impl Environment {
             claim_stdio: true,
             #[cfg(feature = "test-probe")]
             test_probe: var("KASSIBER_RUST_TEST_PROBE").as_deref() == Some("1"),
-            #[cfg(feature = "test-probe")]
-            test_sync_handoff: var("KASSIBER_RUST_TEST_SYNC_HANDOFF").as_deref() == Some("1"),
         }
     }
 
@@ -435,11 +431,6 @@ pub fn run(
             return fail(&mut stdout, &mut stderr, error);
         }
     }
-    #[cfg(feature = "test-probe")]
-    let journal_invocation_guard = (dotted == "journals.process"
-        && std::env::var("KASSIBER_RUST_TEST_JOURNAL_FALLBACK").as_deref() == Ok("1"))
-    .then(|| store.journal_replay_guard(&globals.selection))
-    .flatten();
     // _maybe_migrate_default_state_root, before broker routing and
     // bootstrap. `commands describe` never migrates (nor bootstraps), and
     // neither does `backup import`, which restores into the root it finds.
@@ -619,10 +610,7 @@ pub fn run(
         args: crate::diagnostics::arguments(&namespace, None),
         report: None,
         unhandled_type: None,
-        journal_replay_shape: None,
     };
-    #[cfg(feature = "test-probe")]
-    let mut sync_handoff = false;
     let result = match dotted.as_str() {
         command if crate::backup::COMMANDS.contains(&command) => {
             store
@@ -781,22 +769,6 @@ pub fn run(
             None,
             (&namespace, build.version, &mut diagnostics),
             |book, _| {
-                #[cfg(feature = "test-probe")]
-                if dotted == "wallets.sync" && env.test_sync_handoff {
-                    let (_, profile) = book.resolve_scope(
-                        namespace.get("workspace"),
-                        namespace.get("profile"),
-                    )?;
-                    if !book.wallet_sync_supported(
-                        &profile,
-                        namespace.text("wallet"),
-                        namespace.flag("all"),
-                        namespace.flag("force_full"),
-                    )? {
-                        sync_handoff = true;
-                        return Ok(());
-                    }
-                }
                 let payload =
                     crate::wallets::execute(&namespace, book, stdin.as_mut(), sink.stdout, sink.stderr, stdin_is_tty)?;
                 if dotted == "wallets.reveal-descriptor" && namespace.flag("material_only") {
@@ -932,25 +904,8 @@ pub fn run(
     };
     let _ = sink.stderr.write_all(&warnings);
     match result {
-        Ok(()) => {
-            #[cfg(feature = "test-probe")]
-            if sync_handoff {
-                return 4;
-            }
-            0
-        }
+        Ok(()) => 0,
         Err(mut error) => {
-            #[cfg(feature = "test-probe")]
-            if journal_invocation_guard
-                .as_ref()
-                .is_some_and(|check| check())
-            {
-                if let Some(shape) = &diagnostics.journal_replay_shape {
-                    let _ = writeln!(sink.stdout, "{shape}");
-                    let _ = sink.stdout.flush();
-                    return PROBE_NOT_IMPLEMENTED;
-                }
-            }
             // Python wraps layout I/O exceptions before these local services
             // as internal_error, just as it does their evidence-file failures.
             if error.code == "storage_io_error"
@@ -1110,10 +1065,7 @@ fn book_command(
                     auto_pair,
                     &mut |_| {},
                 )
-                .map_err(|failure| {
-                    diagnostics.journal_replay_shape = failure.replay_shape;
-                    *failure.error
-                })?;
+                .map_err(|failure| *failure.error)?;
             if auto_pair {
                 emit(result.payload().clone())?;
                 return result.after_reply();
@@ -1432,39 +1384,4 @@ pub(crate) fn operator_client(
         host.runtime = runtime.clone();
     }
     kassiber_operator::client::BrokerClient::new(host)
-}
-
-#[cfg(test)]
-mod export_tests {
-    use super::*;
-
-    #[test]
-    fn transaction_export_admission_registers_all_native_formats() {
-        let mut invalid = Namespace::default();
-        invalid.set("export_format", kassiber_envelope::s("unknown"));
-        assert!(!implemented("transactions.export", &invalid));
-        for format in ["csv", "xlsx", "cointracking-csv", "blockpit-csv"] {
-            let argv = [
-                "transactions",
-                "export",
-                "--export-format",
-                format,
-                "--file",
-                "unused",
-            ]
-            .map(String::from);
-            let args = parse_args(
-                &argv,
-                Context {
-                    width: 78,
-                    version: "test",
-                },
-            )
-            .unwrap();
-            assert_eq!(
-                implemented("transactions.export", &args),
-                ["csv", "xlsx", "cointracking-csv", "blockpit-csv"].contains(&format)
-            );
-        }
-    }
 }

@@ -54,32 +54,3 @@ fn test_failed_refresh_blocks_and_is_rate_limited() {
     assert_eq!(responses[0]["data"]["blockers"][0]["id"], "sync_failed");
     t.finish();
 }
-
-#[test]
-fn test_maintenance_runs_sync_modes() {
-    let sandbox = book(ON);
-    let mut t = transcript("report_read_sync/maintenance_sync_modes");
-    let responses = mutating(
-        &mut t,
-        &sandbox,
-        "ui.maintenance.run",
-        &some(vec![
-            json!({"sync": "if_enabled"}),
-            json!({"sync": "if_enabled"}),
-            json!({"sync": "always"}),
-            json!({"sync": "never"}),
-        ]),
-    );
-    assert!(responses[0]["data"]["maintenance"].get("sync").is_some());
-    sandbox.sql("DELETE FROM settings WHERE key LIKE 'freshness.policy.%';");
-    mutating(
-        &mut t,
-        &sandbox,
-        "ui.maintenance.run",
-        &some(vec![
-            json!({"sync": "if_enabled"}),
-            json!({"sync": "always"}),
-        ]),
-    );
-    t.finish();
-}

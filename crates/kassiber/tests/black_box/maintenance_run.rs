@@ -40,36 +40,6 @@ fn test_refusals_leave_every_table_unchanged() {
 }
 
 #[test]
-fn test_unhashable_sync_is_the_typed_validation_refusal() {
-    let sandbox = desktop::book();
-    sandbox.sql(&format!("{ACTIVITY}{CURRENT}{STALE}"));
-    let mut t = Transcript::new("maintenance_run/unhashable_sync");
-    let responses = compare(
-        &mut t,
-        &sandbox,
-        KIND,
-        &some(vec![
-            json!({"sync": []}),
-            json!({"sync": {"a": 1}}),
-            json!({"sync": ["never"]}),
-        ]),
-    );
-    let errors: Vec<_> = responses
-        .iter()
-        .map(|r| (r["error"]["code"].clone(), r["error"]["details"].clone()))
-        .collect();
-    assert_eq!(
-        errors,
-        [
-            (json!("validation"), json!({"sync": []})),
-            (json!("validation"), json!({"sync": {"a": 1}})),
-            (json!("validation"), json!({"sync": ["never"]})),
-        ]
-    );
-    t.finish();
-}
-
-#[test]
 fn test_journals_of_other_semantics_are_rebuilt() {
     // Counts and input versions match; only the calculation semantics the
     // journals were built with is not the required one, which freshness

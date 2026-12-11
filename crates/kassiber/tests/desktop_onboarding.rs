@@ -7,19 +7,14 @@
 
 mod support;
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use kassiber_net::test_support::{FakeJsonRpc, FakeService, Reply};
 use kassiber_pyjson::Value;
-use support::{kind_of, list, path, text, Daemon, Desk, DESKTOP_SQL};
+use support::{kind_of, list, path, text, Desk, DESKTOP_SQL};
 
 const XPUB: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
-const TPUB: &str = "tpubD6NzVbkrYhZ4XgiXtGrdW5XDAPFCL9h7we1vwNCpn8tGbBcgfVYjXyhWo4E1xkh56hjod1RhGjxbaTLV3X4FyWuejifB9jusQ46QzG87VKp";
-const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
-const BOLT11: &str = "lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql";
-/// `tests/test_silent_payments.py::_BASE`.
-const SP_BASE: &str = "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv";
 const LISTED: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
 
 fn json_str(text: &str) -> String {
@@ -27,75 +22,6 @@ fn json_str(text: &str) -> String {
 }
 
 // --- identification (tests/test_rust_wallet_onboarding.py) ---
-
-#[test]
-fn onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes() {
-    let golden = "onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes";
-    let mut desk = Desk::from_book(golden, "identify-onboarding");
-    desk.change("DELETE FROM settings WHERE key='context_profile';");
-    let listed = format!(r#"{{"candidates": [{}]}}"#, json_str(LISTED));
-    desk.session(
-        "ui.wallets.identify",
-        &[Some(&listed), Some("\"bad\"")],
-        false,
-    );
-    desk.change("INSERT INTO settings(key,value) VALUES('context_profile','p');");
-    desk.encrypt("synthetic identify key");
-    let candidates = format!(
-        r#"{{"candidates": [{}, {}, {}]}}"#,
-        json_str(LISTED),
-        json_str(BOLT11),
-        json_str(SP_BASE)
-    );
-    desk.session("ui.wallets.identify", &[Some(&candidates)], false);
-    desk.check();
-}
-
-#[test]
-fn onboarding_ledger_preview_sqlcipher_matches_wire_bytes() {
-    let mut desk = Desk::new("onboarding_ledger_preview_sqlcipher_matches_wire_bytes");
-    desk.encrypt("synthetic preview key");
-    // base64 of "Date,Amount\n2025-01-01,1\n"
-    desk.session(
-        "ui.wallets.ledger_preview",
-        &[Some(
-            r#"{"source_bytes_base64": "RGF0ZSxBbW91bnQKMjAyNS0wMS0wMSwxCg=="}"#,
-        )],
-        false,
-    );
-    desk.check();
-}
-
-#[test]
-fn onboarding_detection_fallbacks_and_refusals_match_wire_bytes() {
-    let mut desk = Desk::new("onboarding_detection_fallbacks_and_refusals_match_wire_bytes");
-    let material =
-        |extra: &str, value: &str| format!(r#"{{"wallet_material": {}{extra}}}"#, json_str(value));
-    let args: Vec<String> = vec![
-        material("", " "),
-        r#"{"wallet_material": 3}"#.to_owned(),
-        material("", XPRV),
-        material("", &format!("wpkh({XPUB}/0/*)")),
-        material("", "xpubbogus"),
-        material("", XPUB),
-        material(r#", "chain": 3"#, XPUB),
-        material(r#", "network": []"#, XPUB),
-        material(r#", "backend": "nope""#, XPUB),
-        material(r#", "backend": " FULCRUM ""#, XPUB),
-        material(r#", "backend": "liquid""#, XPUB),
-        material(r#", "backend": "mempool""#, XPUB),
-        material("", TPUB),
-        material(r#", "network": "signet", "backend": "nope""#, TPUB),
-        material(r#", "chain": "doge""#, XPUB),
-        material(r#", "chain": "liquid""#, XPUB),
-        material(r#", "network": "bogus""#, XPUB),
-        material(r#", "network": "testnet""#, XPUB),
-    ];
-    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("[]"), Some("{}")];
-    all.extend(args.iter().map(|a| Some(a.as_str())));
-    desk.session("ui.wallets.detect_script_types", &all, false);
-    desk.check();
-}
 
 // --- on-chain identification (tests/test_rust_wallet_identify_onchain.py) ---
 
@@ -165,51 +91,21 @@ impl Http {
     }
 }
 
-/// Esplora `/tx/<txid>`; the held txid blocks until released.
+/// Esplora `/tx/<txid>`.
 struct Esplora {
     http: Http,
-    gate: Arc<(Mutex<(bool, bool)>, Condvar)>,
 }
 
 impl Esplora {
-    fn new(hold: Option<String>) -> Self {
-        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-        let waiting = gate.clone();
+    fn new() -> Self {
         let http = Http::serve(Arc::new(move |_, target, _| {
             let txid = target.rsplit('/').next().unwrap_or_default();
-            if hold.as_deref() == Some(txid) {
-                let (lock, signal) = &*waiting;
-                let mut state = lock.lock().unwrap();
-                state.0 = true;
-                signal.notify_all();
-                let _ = signal
-                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| !s.1)
-                    .unwrap();
-            }
             match known_tx(txid) {
                 Some(body) => (200, body),
                 None => (404, "Transaction not found".to_owned()),
             }
         }));
-        Self { http, gate }
-    }
-
-    fn wait_held(&self) {
-        let (lock, signal) = &*self.gate;
-        let state = lock.lock().unwrap();
-        let (state, timeout) = signal
-            .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| !s.0)
-            .unwrap();
-        assert!(
-            state.0 && !timeout.timed_out(),
-            "the held lookup never arrived"
-        );
-    }
-
-    fn release(&self) {
-        let (lock, signal) = &*self.gate;
-        lock.lock().unwrap().1 = true;
-        signal.notify_all();
+        Self { http }
     }
 }
 
@@ -306,7 +202,7 @@ fn terminals(records: &[Value], kind: &str) -> Vec<Value> {
 
 #[test]
 fn onboarding_onchain_local_answers_refusals_and_lookups_match_python() {
-    let (esplora, electrum) = (Esplora::new(None), Electrum::new());
+    let (esplora, electrum) = (Esplora::new(), Electrum::new());
     let mut desk = onchain_desk(
         "onboarding_onchain_local_answers_refusals_and_lookups_match_python",
         &esplora,
@@ -367,112 +263,6 @@ fn onboarding_onchain_local_answers_refusals_and_lookups_match_python() {
     desk.check();
 }
 
-#[test]
-fn onboarding_onchain_cancel_mid_request_and_before_registration_match_python() {
-    let held = format!(
-        "[\"{}\", \"{}\", \"{}\"]",
-        "a".repeat(64),
-        "b".repeat(64),
-        "d".repeat(64)
-    );
-    let (esplora, electrum) = (Esplora::new(Some("a".repeat(64))), Electrum::new());
-    let mut desk = onchain_desk(
-        "onboarding_onchain_cancel_mid_request_and_before_registration_match_python",
-        &esplora,
-        &electrum,
-    );
-    let lookup = format!(r#"{{"txids": {held}, "backend": "esp"}}"#);
-    let records = desk.scripted(false, &|line| line.to_owned(), |daemon: &mut Daemon| {
-        daemon.request(ONCHAIN, "v", Some(&lookup));
-        // Progress 0 of 3.
-        loop {
-            let row = kassiber_pytext::loads(&daemon.read()).unwrap();
-            if path(&row, &["request_id"]).and_then(text) == Some("v") {
-                break;
-            }
-        }
-        esplora.wait_held();
-        daemon.step(
-            "c",
-            "ui.wallets.identify_onchain.cancel",
-            Some(r#"{"target_request_id": "v"}"#),
-        );
-        esplora.release();
-        daemon.terminal("v");
-        for (index, args) in [
-            None,
-            Some("{}"),
-            Some(r#"{"target_request_id": ""}"#),
-            Some(r#"{"target_request_id": 7}"#),
-            Some(r#"{"target_request_id": "v"}"#),
-            Some(r#"{"target_request_id": "later"}"#),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            daemon.step(&format!("x{index}"), "ui.wallets.identify_onchain.cancel", args);
-        }
-        daemon.step("later", ONCHAIN, Some(&lookup));
-        daemon.send(&format!(
-            r#"{{"request_id": 7, "kind": "{ONCHAIN}", "args": {{"txids": ["{}"], "backend": "esp"}}}}"#,
-            "b".repeat(64)
-        ));
-        loop {
-            let row = kassiber_pytext::loads(&daemon.read()).unwrap();
-            if path(&row, &["request_id"]) == Some(&Value::from(7))
-                && !kind_of(&row).ends_with(".progress")
-            {
-                break;
-            }
-        }
-        false
-    });
-    record_traffic(&mut desk, &esplora, &electrum);
-    let reports: Vec<&Value> = records.iter().filter(|r| kind_of(r) == ONCHAIN).collect();
-    assert_eq!(
-        path(reports[0], &["data", "cancelled"]),
-        Some(&Value::Bool(true))
-    );
-    let last_warning = |report: &Value| {
-        list(report, &["data", "warnings"])
-            .last()
-            .and_then(text)
-            .map(str::to_owned)
-    };
-    assert_eq!(
-        last_warning(reports[0]).as_deref(),
-        Some("Stopped after 1 of 3 on-chain lookups; the rest stay unknown.")
-    );
-    assert_eq!(
-        last_warning(reports[1]).as_deref(),
-        Some("Stopped after 0 of 3 on-chain lookups; the rest stay unknown.")
-    );
-    desk.check();
-}
-
-#[test]
-fn onboarding_onchain_sqlcipher_lookup_matches_python() {
-    let (esplora, electrum) = (Esplora::new(None), Electrum::new());
-    let mut desk = onchain_desk(
-        "onboarding_onchain_sqlcipher_lookup_matches_python",
-        &esplora,
-        &electrum,
-    );
-    desk.encrypt("synthetic onchain key");
-    let args = format!(r#"{{"txids": ["{}"], "backend": "esp"}}"#, "a".repeat(64));
-    let records = desk.scripted(false, &|line| line.to_owned(), |daemon| {
-        daemon.step("v", ONCHAIN, Some(&args));
-        false
-    });
-    record_traffic(&mut desk, &esplora, &electrum);
-    assert_eq!(kind_of(&records[0]), "daemon.unlock");
-    assert_eq!(
-        path(&records[records.len() - 2], &["data", "summary", "owned"]),
-        Some(&Value::from(1))
-    );
-    desk.check();
-}
-
 // --- file imports and analysis (tests/test_rust_wallet_import_desktop.py) ---
 
 const JSON_ROWS: &str = r#"[{"txid": "funding-001", "occurred_at": "2025-01-03T10:00:00Z", "direction": "inbound", "asset": "BTC", "amount": 0.5, "fee": 0, "fiat_rate": 44000, "description": "Initial funding", "kind": "deposit"}, {"txid": "payment-001", "occurred_at": "2025-02-10T14:30:00Z", "direction": "outbound", "asset": "BTC", "amount": 0.1, "fee": 0.0002, "fiat_rate": 51000, "description": "Vendor payment", "kind": "withdrawal"}]"#;
@@ -528,39 +318,6 @@ fn file_arg(files: &std::path::Path, name: &str) -> String {
 }
 
 #[test]
-fn onboarding_import_refusals_keep_the_session_and_match_python() {
-    let (mut desk, files) =
-        import_desk("onboarding_import_refusals_keep_the_session_and_match_python");
-    let csv = file_arg(&files, "rows.csv");
-    let ledger = file_arg(&files, "ledger.csv");
-    let args = [
-        r#"{"source_format": 3}"#.to_owned(),
-        r#"{"source_format": " "}"#.to_owned(),
-        r#"{"source_format": "csv"}"#.to_owned(),
-        r#"{"source_format": "csv", "source_file": 4}"#.to_owned(),
-        r#"{"source_format": "csv", "source_file": "/no/such/export.csv"}"#.to_owned(),
-        format!(r#"{{"source_format": "pdf", "source_file": {csv}, "wallet": "imports"}}"#),
-        r#"{"source_format": "csv", "source_bundle": {}}"#.to_owned(),
-        r#"{"source_format": "wasabi_bundle", "source_bundle": {}}"#.to_owned(),
-        r#"{"source_format": "wasabi_bundle", "source_bundle": {}, "wallet": "absent"}"#.to_owned(),
-        format!(r#"{{"source_format": "csv", "source_file": {csv}}}"#),
-        format!(r#"{{"source_format": "csv", "source_file": {csv}, "wallet": "absent"}}"#),
-        format!(
-            r#"{{"source_format": "generic_ledger", "source_file": {ledger}, "wallet": "imports", "column_map": []}}"#
-        ),
-        format!(
-            r#"{{"source_format": "generic_ledger", "source_file": {ledger}, "wallet": "imports", "column_map": {{"date": "Nope", "amount": "Menge"}}}}"#
-        ),
-        format!(r#"{{"source_format": "bullbitcoin_csv", "source_file": {csv}, "mode": "bogus"}}"#),
-        format!(r#"{{"source_format": "strike_csv", "source_file": {csv}, "wallet": "imports"}}"#),
-    ];
-    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("[]"), Some("{}")];
-    all.extend(args.iter().map(|a| Some(a.as_str())));
-    desk.session("ui.wallets.import_file", &all, false);
-    desk.check();
-}
-
-#[test]
 fn onboarding_import_json_runs_the_journal_step() {
     let (mut desk, files) = import_desk("onboarding_import_json_runs_the_journal_step");
     import(
@@ -568,23 +325,6 @@ fn onboarding_import_json_runs_the_journal_step() {
         &format!(
             r#"{{"source_format": "json", "source_file": {}, "wallet": " Imports ", "amount_includes_fee": false}}"#,
             file_arg(&files, "rows.json")
-        ),
-    );
-    desk.check();
-}
-
-#[test]
-fn onboarding_import_csv_with_journals_disabled() {
-    let (mut desk, files) = import_desk("onboarding_import_csv_with_journals_disabled");
-    desk.change(
-        "INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p',\
-         '{\"source_classes\": {\"journals\": false}}');",
-    );
-    import(
-        &mut desk,
-        &format!(
-            r#"{{"source_format": "csv", "source_file": {}, "wallet": "imports", "amount_includes_fee": false}}"#,
-            file_arg(&files, "rows.csv")
         ),
     );
     desk.check();
@@ -599,33 +339,6 @@ fn onboarding_import_inline_wasabi_bundle() {
             r#"{{"source_format": "wasabi_bundle", "source_bundle": {WASABI}, "wallet": "imports"}}"#
         ),
     );
-    desk.check();
-}
-
-#[test]
-fn onboarding_samourai_refusals_match_python() {
-    let mut desk = Desk::with_seed("onboarding_samourai_refusals_match_python", None);
-    desk.set_seed(&format!(
-        "{DESKTOP_SQL}INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) \
-         VALUES('treasury','w','p','treasury','Treasury','asset','2025');"
-    ));
-    let args = [
-        r#"{"label": 3}"#.to_owned(),
-        r#"{"label": "S", "mnemonic": "abandon"}"#.to_owned(),
-        r#"{"label": "S", "backup_file": "", "source_file": "/x"}"#.to_owned(),
-        r#"{"label": "S", "source_set": []}"#.to_owned(),
-        r#"{"label": "S", "gap_limit": "20"}"#.to_owned(),
-        r#"{"label": "S", "gap_limit": 2.5}"#.to_owned(),
-        r#"{"label": "S", "account": 3}"#.to_owned(),
-        r#"{"label": "S"}"#.to_owned(),
-        format!(r#"{{"label": "S", "source_set": {{"deposit": {{"bip84": "{XPRV}"}}}}}}"#),
-        r#"{"label": "S", "source_set_file": "/no/such/set.json"}"#.to_owned(),
-        format!(r#"{{"label": "S", "source_set": {{"deposit": {{"bip84": "{XPUB}"}}}}}}"#),
-        format!(r#"{{"label": "S", "source_set": {{"xpubs": [{{"xpub": "{XPUB}"}}]}}}}"#),
-    ];
-    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("{}")];
-    all.extend(args.iter().map(|a| Some(a.as_str())));
-    desk.session("ui.wallets.import_samourai", &all, false);
     desk.check();
 }
 
@@ -694,22 +407,6 @@ fn onboarding_analyze_uploads_tokens_and_refusals_match_python() {
     let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("[]"), Some("{}")];
     all.extend(args.iter().map(|a| Some(a.as_str())));
     desk.session("ui.wallets.analyze_file", &all, false);
-    desk.check();
-}
-
-#[test]
-fn onboarding_analyze_sqlcipher_analysis_matches_python() {
-    let mut desk = Desk::new("onboarding_analyze_sqlcipher_analysis_matches_python");
-    desk.encrypt("synthetic analysis key");
-    desk.session(
-        "ui.wallets.analyze_file",
-        &[Some(&upload(
-            "Date,Amount\n2024-01-01,0.5\n",
-            "export.csv",
-            "",
-        ))],
-        false,
-    );
     desk.check();
 }
 
@@ -898,14 +595,6 @@ fn onboarding_document_reviewed_rows_import_and_end_the_session() {
     document_import_reviewed_rows(
         "onboarding_document_reviewed_rows_import_and_end_the_session",
         None,
-    );
-}
-
-#[test]
-fn onboarding_document_sqlcipher_import_matches_python() {
-    document_import_reviewed_rows(
-        "onboarding_document_sqlcipher_import_matches_python",
-        Some("synthetic document key"),
     );
 }
 

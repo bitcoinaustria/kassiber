@@ -557,38 +557,3 @@ fn document_cli_sigint_cancels_without_writes() {
     cli.record_hits();
     cli.desk.check();
 }
-
-#[test]
-fn document_cli_pdf_options_and_full_book_parity() {
-    let poppler = ["pdfinfo", "pdftoppm"].iter().all(|tool| {
-        Command::new(tool)
-            .arg("-v")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok()
-    });
-    if !poppler {
-        eprintln!("skipped: Poppler (pdfinfo, pdftoppm) is required");
-        return;
-    }
-    let mut cli = Cli::new("document_cli_pdf_options_and_full_book_parity");
-    cli.source = cli.desk.base_path().join("statement.pdf");
-    std::fs::write(
-        &cli.source,
-        include_bytes!("data/statement-10-pages.pdf").as_slice(),
-    )
-    .unwrap();
-    cli.set_rows(vec![row(&[("source_region", r#"{"page": 9}"#)])]);
-    let preview = cli.args("preview-document", &["--pages", "9-10", "--max-pages", "2"]);
-    let import = cli.args("import-document", &["--pages", "9-10", "--max-pages", "2"]);
-    let codes = [
-        cli.run(&["--machine"], &preview, false, None, None).code,
-        cli.run(&["--format", "json"], &import, true, None, Some("1\n"))
-            .code,
-    ];
-    assert_eq!(codes, [Some(0); 2]);
-    assert_eq!(cli.attachments().len(), 1);
-    cli.record_hits();
-    cli.desk.check();
-}

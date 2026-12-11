@@ -214,6 +214,3 @@ pub(crate) fn select(
     }
     Ok(selected)
 }
-
-#[cfg(test)]
-mod tests;

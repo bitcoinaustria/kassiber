@@ -11,12 +11,10 @@ use crate::support::{Sandbox, Transcript};
 
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 pub const ACTIVITY: &str = include_str!("sql/activity.sql");
-pub const DECADE: &str = include_str!("sql/decade.sql");
 pub const CURRENT: &str = include_str!("sql/current.sql");
 pub const CAPITAL_BOOK: &str = include_str!("../../../reports/tests/data/book.sql");
 pub const CAPITAL_BASE: &str = include_str!("sql/capital_gains_base.sql");
 pub const SYNC_BOOK: &str = include_str!("sql/sync_book.sql");
-pub const LOANS: &str = include_str!("sql/loans.sql");
 pub const WALLETS: &str = include_str!("sql/wallets.sql");
 
 /// `tests/test_rust_report_blockers.py::BARRIERS`.
@@ -105,6 +103,3 @@ pub fn mutating(
 pub fn some(args: Vec<Value>) -> Vec<Option<Value>> {
     args.into_iter().map(Some).collect()
 }
-
-pub const NO_CONTEXT: &str =
-    "DELETE FROM settings WHERE key IN ('context_workspace','context_profile');";

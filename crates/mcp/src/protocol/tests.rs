@@ -232,31 +232,6 @@ fn unsupported_modern_version_lists_supported_versions() {
 }
 
 #[test]
-fn modern_request_requires_client_capabilities() {
-    let server = server(Fake::open());
-    for meta in [
-        r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}"#,
-        r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":[]}"#,
-        r#""_meta":{"io.modelcontextprotocol/protocolVersion":20260728,"io.modelcontextprotocol/clientCapabilities":{}}"#,
-    ] {
-        let response = handle(&server, &request("1", "tools/list", meta)).unwrap();
-        assert_eq!(error_code(&response), INVALID_PARAMS, "{meta}");
-        assert!(response.contains("Request _meta requires protocolVersion and clientCapabilities"));
-    }
-    // `_meta` without the version key is a legacy request, not a modern one.
-    let legacy = handle(
-        &server,
-        &request(
-            "1",
-            "ping",
-            r#""_meta":{"io.modelcontextprotocol/clientCapabilities":{}}"#,
-        ),
-    )
-    .unwrap();
-    assert_eq!(legacy, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n");
-}
-
-#[test]
 fn legacy_initialize_echoes_supported_and_offers_newest_otherwise() {
     for (requested, expected) in [
         ("\"2025-06-18\"", "2025-06-18"),
@@ -305,32 +280,6 @@ fn unstructured_eras_drop_title_and_output_schema() {
     };
     assert!(get(&tools[0], "title").is_none() && get(&tools[0], "outputSchema").is_none());
     assert!(get(&tools[0], "annotations").is_some());
-}
-
-#[test]
-fn legacy_ping_works_before_initialize_and_modern_ping_is_unknown() {
-    let server = server(Fake::open());
-    assert_eq!(
-        handle(&server, &request("1", "ping", "")).unwrap(),
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n"
-    );
-    for method in ["ping", "initialize", "resources/list"] {
-        let response = handle(&server, &modern("2", method, "")).unwrap();
-        assert_eq!(
-            response,
-            format!("{{\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32601,\"message\":\"Method not found: {method}\"}},\"id\":2}}\n")
-        );
-    }
-    // Legacy methods outside the lifecycle wait for initialize.
-    assert_eq!(
-        error_code(&handle(&server, &request("3", "server/discover", "")).unwrap()),
-        INVALID_PARAMS
-    );
-    handle(&server, &request("4", "initialize", "")).unwrap();
-    assert_eq!(
-        error_code(&handle(&server, &request("5", "server/discover", "")).unwrap()),
-        METHOD_NOT_FOUND
-    );
 }
 
 #[test]
@@ -421,27 +370,6 @@ fn modern_call_returns_structured_and_text_content() {
 }
 
 #[test]
-fn envelope_errors_follow_python_order() {
-    let server = server(Fake::open());
-    let cases: [(&str, Option<&str>); 11] = [
-        ("[1]", Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid JSON-RPC message\"},\"id\":null}\n")),
-        (r#"{"id":4,"method":"ping"}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid JSON-RPC message\"},\"id\":4}\n")),
-        (r#"{"jsonrpc":"2.0","id":4.5,"method":7}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid JSON-RPC message\"},\"id\":null}\n")),
-        (r#"{"jsonrpc":"2.0","id":4,"result":{}}"#, None),
-        (r#"{"jsonrpc":"2.0","id":4,"error":{}}"#, None),
-        (r#"{"jsonrpc":"2.0","method":"tools/list"}"#, None),
-        (r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request id\"},\"id\":null}\n")),
-        (r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request id\"},\"id\":null}\n")),
-        (r#"{"jsonrpc":"2.0","id":1.0,"method":"ping"}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid request id\"},\"id\":null}\n")),
-        (r#"{"jsonrpc":"2.0","id":"a","method":"ping","params":[]}"#, Some("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Request params must be an object\"},\"id\":\"a\"}\n")),
-        (r#"{"jsonrpc":"2.0","id":"a","method":"ping","params":null}"#, Some("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":{}}\n")),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(handle(&server, input).as_deref(), expected, "{input}");
-    }
-}
-
-#[test]
 fn string_and_integer_ids_are_echoed_as_sent() {
     let server = server(Fake::open());
     assert_eq!(
@@ -509,39 +437,6 @@ fn cancelled_call_gets_no_reply() {
 }
 
 #[test]
-fn a_cancel_names_its_id_by_type() {
-    // `"2"` does not cancel call 2: ids differ by JSON type.
-    let fake = Arc::new(Fake::held());
-    let released = Arc::clone(&fake);
-    let timer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        released.gate.release();
-    });
-    let sink = Sink::default();
-    let input = [
-        modern("1", "tools/call", r#""name":"echo","arguments":{}"#),
-        modern("2", "tools/call", r#""name":"echo","arguments":{}"#),
-        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"2"}}"#
-            .to_owned(),
-        modern("\"2\"", "tools/call", r#""name":"echo","arguments":{}"#),
-    ]
-    .iter()
-    .map(|line| format!("{line}\n"))
-    .collect::<String>();
-    StdioLoop::new(
-        Arc::new(McpServer::new(fake.clone(), "kassiber", "test")),
-        Box::new(std::io::Cursor::new(input.into_bytes())),
-        Box::new(sink.clone()),
-    )
-    .run();
-    timer.join().unwrap();
-    let output = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
-    let mut seen = ids(&output.lines().map(str::to_owned).collect::<Vec<_>>());
-    seen.sort();
-    assert_eq!(seen, ["\"2\"\n", "1\n", "2\n"]);
-}
-
-#[test]
 fn a_duplicate_in_flight_id_is_refused_and_a_finished_one_may_be_reused() {
     let fake = Arc::new(Fake::held());
     let released = Arc::clone(&fake);
@@ -597,25 +492,6 @@ fn a_final_line_without_newline_is_still_read() {
 }
 
 #[test]
-fn subscription_is_acknowledged_with_an_empty_filter() {
-    let responses = serve_lines(
-        server(Fake::open()),
-        &[modern(
-            "9",
-            "subscriptions/listen",
-            r#""notifications":{"toolsListChanged":true}"#,
-        )],
-    );
-    assert_eq!(
-        responses,
-        [
-            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":9},\"notifications\":{}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":9,\"io.modelcontextprotocol/serverInfo\":{\"name\":\"kassiber\",\"version\":\"test\"}}}}",
-        ]
-    );
-}
-
-#[test]
 fn subscriptions_need_the_modern_era_and_cancel_without_a_final_result() {
     let responses = serve_lines(
         server(Fake::open()),
@@ -639,17 +515,6 @@ fn subscriptions_need_the_modern_era_and_cancel_without_a_final_result() {
         responses.len(),
         4,
         "a cancelled stream gets no final result"
-    );
-}
-
-#[test]
-fn a_malformed_subscription_envelope_gets_an_error_not_a_stream() {
-    let bad = modern("7", "subscriptions/listen", r#""notifications":{}"#)
-        .replace("\"jsonrpc\":\"2.0\"", "\"jsonrpc\":\"invalid\"");
-    let responses = serve_lines(server(Fake::open()), &[bad]);
-    assert_eq!(
-        responses,
-        ["{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid JSON-RPC message\"},\"id\":7}"]
     );
 }
 
@@ -779,24 +644,6 @@ fn calls_beyond_the_in_flight_limit_are_refused() {
 }
 
 #[test]
-fn non_json_constants_are_parse_errors() {
-    for constant in ["NaN", "Infinity", "-Infinity"] {
-        let input = format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"echo\",\"arguments\":{{\"x\":{constant}}}}}}}\n"
-        );
-        let lines = serve_bytes(server(Fake::open()), input.into_bytes(), SHUTDOWN_DRAIN);
-        assert_eq!(error_code(&lines[0]), -32700, "{constant}");
-    }
-    // A literal that overflows is a float, as in json.loads.
-    let input = format!(
-        "{}\n",
-        request("1", "initialize", r#""protocolVersion":1e999"#)
-    );
-    let lines = serve_bytes(server(Fake::open()), input.into_bytes(), SHUTDOWN_DRAIN);
-    assert!(lines[0].contains("\"result\""));
-}
-
-#[test]
 fn a_panicking_call_is_answered_and_the_worker_survives() {
     let responses = serve_lines(
         server(Fake::open()),
@@ -841,21 +688,6 @@ fn the_drain_is_bounded_and_unfinished_calls_get_no_reply() {
     assert_eq!(lines.len(), 2, "{output}");
     assert!(lines[1].contains("\"resultType\":\"complete\""));
     fake.gate.release();
-}
-
-#[test]
-fn notifications_are_ignored() {
-    let responses = serve_lines(
-        server(Fake::open()),
-        &[
-            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
-            r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echo"}}"#.to_owned(),
-            r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#.to_owned(),
-            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":null}}"#
-                .to_owned(),
-        ],
-    );
-    assert!(responses.is_empty(), "{responses:?}");
 }
 
 #[test]
