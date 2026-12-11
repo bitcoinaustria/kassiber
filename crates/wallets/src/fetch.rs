@@ -1376,7 +1376,8 @@ impl Fetch {
 
 /// `bdk_compatibility_reason` for a Bitcoin Electrum backend: `bdk_electrum`
 /// takes no proxy (Kassiber's `socks5h` keeps DNS inside Tor) and no custom
-/// trust store. Python reads the flat backend keys.
+/// trust store, so a server with a shipped certificate is `custom_ca` too.
+/// Python reads the flat backend keys.
 fn electrum_reason(backend: &Value) -> &'static str {
     let value = |key: &str| {
         [backend.get(key), backend["config"].get(key)]
@@ -1387,7 +1388,9 @@ fn electrum_reason(backend: &Value) -> &'static str {
     };
     if value("tor_proxy") || value("proxy") || onion(text(&backend["url"])) {
         "proxy_transport"
-    } else if value("certificate") {
+    } else if value("certificate")
+        || kassiber_chain::shipped_certificates::covers(text(&backend["url"]))
+    {
         "custom_ca"
     } else {
         ""

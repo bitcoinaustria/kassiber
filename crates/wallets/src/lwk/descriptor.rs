@@ -237,7 +237,10 @@ pub fn compatibility_reason(backend: &Value, plan: &Plan) -> Result<Option<&'sta
     {
         return Ok(Some("proxy_transport"));
     }
-    if kind == "electrum" && value(backend, "certificate").is_some() {
+    if kind == "electrum"
+        && (value(backend, "certificate").is_some()
+            || kassiber_chain::shipped_certificates::covers(backend["url"].as_str().unwrap_or("")))
+    {
         return Ok(Some("custom_ca"));
     }
     if kind == "electrum" && boolean(value(backend, "insecure"))? {

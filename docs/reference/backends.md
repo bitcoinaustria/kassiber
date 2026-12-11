@@ -43,9 +43,17 @@ is available as an alternate public Liquid Electrum endpoint.
 
 Desktop setup offers three choices, none of them preselected:
 
-- **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. The two
-  Liquid presets join only when **Also add Liquid servers** is ticked;
-  otherwise they are recorded as removed, like a deleted built-in backend.
+- **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. Its
+  **Bitcoin server** menu can name one public server instead of that
+  Bitcoin Austria pair: Blockstream or Emzy Electrum, or the mempool.space
+  or Blockstream Explorer API (the presets below marked for setup), each
+  listed by its URL. The chosen server
+  is saved under its preset id and becomes the default; `mempool` and
+  `fulcrum` are then recorded as removed. The two Liquid presets join only
+  when **Also add Liquid servers** is ticked; otherwise they are recorded
+  as removed, like a deleted built-in backend. Either way the book stays in
+  public mode, so explorer links use a chosen Explorer API, or else the
+  public fallback.
 - **Your own server** saves only the backend entered during setup.
 - **Offline** starts with no backends and no public explorer links.
 
@@ -59,7 +67,7 @@ contacted until the user tests or saves it. The Bitcoin list:
 
 | Book network | Electrum servers (all `ssl://`) |
 | --- | --- |
-| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
+| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at`, `mempool.space` and `blockstream.info` Explorer APIs) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
 | `testnet4` | `mempool.space:40002` |
 | `signet` | `mempool.space:60602` |
@@ -70,14 +78,21 @@ public signet's genesis block, so it would pass the chain check for a
 Kassiber refuses expired certificates, pinned or not, and the test says
 the certificate has expired.
 
-Some of these servers use a self-signed certificate (`electrum.emzy.de`,
-`fulcrum.sethforprivacy.com`, `bitcoin.lu.ke`, `electrum.bitaroo.net`,
-`testnet.aranguren.org` at the time of writing). Their connection test fails
-with an untrusted certificate until you trust it from the form, as described
-in [self-signed certificates](#self-signed-certificates); the form does not
-offer the unsafe **Disable TLS certificate verification** switch for listed
-servers. For a server you do not run, compare the fingerprint with one its
-operator publishes.
+Some of these servers use a self-signed certificate. Kassiber ships the
+certificates of `electrum.emzy.de`, `bitcoin.lu.ke`, `electrum.bitaroo.net`
+and `testnet.aranguren.org` (`crates/chain/certificates/`), captured from
+each server and pinned in tests, so they connect without a trust prompt. A
+backend on one of those endpoints with no `CERTIFICATE` and no `INSECURE`
+setting of its own accepts exactly the shipped certificate, as if you had
+pinned it with the [trust flow](#self-signed-certificates), and syncs through
+Kassiber's own Electrum client, which can pin it, rather than BDK. If an
+operator replaces the certificate, sync fails with `tls_certificate_changed`;
+trusting the new one pins it in the backend's `CERTIFICATE`, which then takes
+precedence. `fulcrum.sethforprivacy.com` was unreachable when the others were
+captured: its connection test fails with an untrusted certificate until you
+trust it from the form. The form does not offer the unsafe **Disable TLS
+certificate verification** switch for listed servers. For a server you do not
+run, compare the fingerprint with one its operator publishes.
 
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the

@@ -810,6 +810,7 @@ fn lwk_compatibility_reasons_name_every_unported_route() {
         (json!({"url":"tcp://abc.ONION.:1"}), "proxy_transport"),
         (json!({"url":"ssl://[fe80::1]:50002"}), ""),
         (json!({"certificate":"/ca"}), "custom_ca"),
+        (json!({"url":"ssl://electrum.emzy.de:50002"}), "custom_ca"),
         (json!({"insecure":true}), "insecure_tls"),
         (json!({"insecure":" Yes "}), "insecure_tls"),
         (json!({"timeout":60}), "custom_timeout"),

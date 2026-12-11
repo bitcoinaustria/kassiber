@@ -16069,7 +16069,10 @@ zero where the wire shows it.
 `ui.onboarding.complete` creates the first book set, book and backend policy
 in one `BEGIN IMMEDIATE` transaction through the existing setup services;
 choosing bundled presets configures them and grants no consent to contact
-them. `ui.secrets.init` acquires exclusive maintenance before retiring the
+them. In `default` mode an optional `backend` (one Bitcoin Electrum or
+Esplora server, not named after a built-in) replaces the bundled `mempool`
+and `fulcrum` pair and becomes the default; `skip` still refuses one.
+`ui.secrets.init` acquires exclusive maintenance before retiring the
 open connection, encrypts or creates the book with the desktop role retained,
 reopens it and migrates dotenv credentials unless `migrate_credentials` is
 `false`. The passphrase stays inside the secret seam.

@@ -33,6 +33,14 @@ enables two Bitcoin mainchain backends:
 - `fulcrum` → `electrum` → `ssl://index.bitcoin-austria.at:50002` —
   Bitcoin-Austria-operated Electrum/Fulcrum indexer.
 
+The card's **Bitcoin server** menu can replace that pair with one public
+server from the Settings presets: `electrum.blockstream.info:50002`,
+`electrum.emzy.de:50002`, or the `mempool.space` or `blockstream.info`
+Explorer API. Only the chosen server is then added for Bitcoin, and it sees
+the addresses you sync, as the pair's operator would. Emzy's certificate is
+self-signed; Kassiber ships it and accepts only that exact certificate (see
+[built-in defaults](backends.md#built-in-defaults)).
+
 Two Liquid presets are added only when the user also ticks **Also add Liquid
 servers** (`include_liquid_backends` on `ui.onboarding.complete`); otherwise
 setup records them as removed, the same as deleting a built-in backend:
@@ -116,8 +124,8 @@ configurable.
 | `wallets sync` against the built-in `fulcrum` default | `ssl://index.bitcoin-austria.at:50002` (Bitcoin Austria) | Electrum JSON-RPC over TLS | IP, queried scripthashes, query timing |
 | `wallets sync` against the built-in `liquid` default | `ssl://les.bullbitcoin.com:995` (BullBitcoin) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
 | `wallets sync` against the built-in `liquid-blockstream` default | `ssl://blockstream.info:995` (Blockstream) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
-| `wallets sync` against a user-configured Esplora backend | your configured URL | Esplora over HTTP(S) | same categories as `mempool` above |
-| `wallets sync` against a user-configured Electrum backend, including one saved from the Settings **Public servers** list ([which servers](backends.md#built-in-defaults); choosing one contacts nothing until a test or save) | your configured `ssl://` or `tcp://` URL | Electrum JSON-RPC over raw TCP/TLS | IP, queried scripthashes, query timing, to whoever runs that server |
+| `wallets sync` against a user-configured Esplora backend, including the `mempool.space` or `blockstream.info` Explorer API chosen in setup's **Bitcoin server** menu or saved from the Settings **Public servers** list | your configured URL | Esplora over HTTP(S) | same categories as `mempool` above |
+| `wallets sync` against a user-configured Electrum backend, including one saved from the Settings **Public servers** list or chosen in setup's **Bitcoin server** menu ([which servers](backends.md#built-in-defaults); choosing one contacts nothing until a test, save, or sync) | your configured `ssl://` or `tcp://` URL | Electrum JSON-RPC over raw TCP/TLS | IP, queried scripthashes, query timing, to whoever runs that server |
 | `wallets sync` against a `bitcoinrpc` backend | your configured URL | HTTP(S) POST with Basic auth | nothing leaves your machine if the node is local |
 | Successful daemon wallet sync explicitly requested by the user (including a consented Assistant sync), or sync under its enabled automatic-sync feature; follow-up starts after sync returns | only that synced wallet's selected backend, including an explicitly chosen default; no fallback to another server | existing Esplora HTTP(S), Core RPC, or Electrum transport, with its proxy policy and no redirects | transaction IDs and spent previous-transaction IDs from that wallet's incomplete graph rows, IP and request timing; at most 50 transactions and 250 uncached prevout fetches per pass; launch, display, status and idle paths do not grant this access |
 | Opening a transaction in the desktop's detail panel whose stored graph lacks spent-output amounts (or inputs and outputs), while **Settings → Privacy → Fill in transaction details from the wallet's backend** is on (the default) and offline mode and `KASSIBER_NO_EGRESS` are off; the owner-approved exception to "display reads send nothing", because the user already syncs that wallet through that backend | only the backend that transaction's own Bitcoin on-chain wallet syncs from (its chosen backend or the book default it uses), and only once that wallet has synced; never the book's default or another backend in its place, never for Liquid, file-import, BTCPay, Lightning, exchange or never-synced wallets | existing Esplora HTTP(S), Core RPC, or Electrum transport through `kassiber-net` with a narrowly scoped grant, its proxy policy and no redirects; 6-second budget, at most 250 uncached prevout fetches | the transaction id and the ids of the transactions it spends, IP and request timing (which tells that server which transaction the user opened); local, stored and cached references answer first, and the sanitized result is cached so reopening sends nothing. One request per transaction opened; the AI's graph tool, MCP and the CLI cannot ask for it. Rows without such a backend keep the explicit **Look up on-chain** |
@@ -1122,7 +1130,11 @@ Export performs no network I/O.
   never accepted or re-pinned without the same explicit confirmation.
   For a public server you do not run (some listed servers use self-signed
   certificates), compare it with a fingerprint the operator publishes, not
-  with what the same connection shows. With verification on, an expired
+  with what the same connection shows. Kassiber ships the certificates of
+  the listed self-signed servers it could capture; each is an exact pin
+  like one the trust flow writes, used only while the backend sets no
+  certificate or `INSECURE` of its own, and a replaced certificate fails as
+  changed rather than being accepted. With verification on, an expired
   certificate is never accepted, pinned or not (`tls_certificate_expired`);
   `INSECURE=1` skips every certificate check, dates included. A pin the
   trust flow wrote accepts only that exact certificate, never another leaf
