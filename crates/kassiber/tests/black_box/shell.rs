@@ -288,6 +288,50 @@ fn test_onboarding_on_an_existing_installation_keeps_server_names_and_an_absent_
 }
 
 #[test]
+fn test_onboarding_on_an_existing_installation_keeps_environment_server_names() {
+    let sandbox = initialized();
+    let env_file = sandbox.path("config/backends.env");
+    std::fs::create_dir_all(env_file.parent().unwrap()).unwrap();
+    // U+1C89 lowers to U+1C8A in Rust but not in the CPython 3.11 table.
+    std::fs::write(
+        &env_file,
+        "KASSIBER_BACKEND_CORE_KIND=esplora\nKASSIBER_BACKEND_CORE_URL=http://127.0.0.1:9\n\
+         KASSIBER_BACKEND_\u{1c89}NODE_KIND=esplora\n\
+         KASSIBER_BACKEND_\u{1c89}NODE_URL=http://127.0.0.1:9\n",
+    )
+    .unwrap();
+    let custom = |set: &str, server: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend": {"name": server, "kind": "esplora", "url": "http://127.0.0.1:10",
+                "chain": "bitcoin", "network": "regtest"}})
+    };
+    let pairs = [
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "default"}),
+        ),
+        ("ui.onboarding.complete", custom("Second", "Core")),
+        ("ui.onboarding.complete", custom("Third", "\u{1c89}node")),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    for (reply, name) in [(&r[1], "Core"), (&r[2], "\u{1c89}node")] {
+        assert_eq!(reply["error"]["code"], "conflict", "{reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            format!("Backend '{name}' already exists")
+        );
+    }
+    let rows = sandbox.query_strings("SELECT name FROM backends WHERE url LIKE '%:10'");
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
+#[test]
 fn test_onboarding_matches_python_wire_and_all_tables() {
     let finals = [
         (

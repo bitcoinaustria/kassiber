@@ -207,7 +207,8 @@ impl Config {
                     (Some(backend_args), Some(n)) if complete => {
                         // A preset, an environment server or a removed one keeps its name:
                         // taking it would change what that name resolves to, or restore it.
-                        let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
+                        // Lowered as `create` and the runtime configuration lower names.
+                        let lowered = kassiber_pytext::strip(n).to_lowercase();
                         if self.runtime.contains_key(&lowered)
                             || tombstones(conn)?.contains(&lowered)
                         {
