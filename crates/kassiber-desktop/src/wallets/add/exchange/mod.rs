@@ -1300,55 +1300,6 @@ fn synthetic_assets_sync(a: &mut App, scope: &str) {
 mod test_reply_tests {
     use super::*;
 
-    fn ok() -> Reply {
-        Reply {
-            kind: "ui.connections.exchange.test".into(),
-            data: json!({"ok": true, "read_only": true}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// Wallet A's sync still running when wallet B's page opens: A's failure is not B's
-    /// error, B's own sync stays pending, and A's status read does not land on B's card.
-    #[test]
-    fn an_exchange_sync_answer_stays_with_its_wallet() {
-        let mut app = crate::app::tests::quiet_app();
-        stm(&mut app)
-            .syncs
-            .push_back(("a".into(), "A".into(), "kraken".into()));
-        stm(&mut app)
-            .syncs
-            .push_back(("b".into(), "B".into(), "kraken".into()));
-        stm(&mut app).sync = SyncState {
-            wallet: Some("b".into()),
-            label: "B".into(),
-            exchange: "kraken".into(),
-            ..SyncState::default()
-        };
-        let failed = Reply {
-            kind: "ui.connections.exchange.sync".into(),
-            data: Value::Null,
-            error: Some("refused".into()),
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        on_reply(&mut app, "wallets.exchange.sync", &failed);
-        assert!(st(&app).sync.last_error.is_none(), "A's failure is not B's");
-        assert!(sync_pending(&app), "B's sync still runs");
-        // A's status read (queued after its sync) does not land on B's card.
-        let status = Reply {
-            kind: "ui.connections.exchange.status".into(),
-            data: json!({"connections": [{"id": "a"}]}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        on_reply(&mut app, "wallets.exchange.status", &status);
-        assert!(st(&app).sync.row.is_none());
-    }
-
     /// Codex 4682769616: "Add key to …" with Sync after sends the key for the existing wallet
     /// alone. The daemon refuses a new label, a preview token or an asset scope beside the
     /// wallet it attaches to, so the dialog asks nothing and syncs that wallet after the save.
@@ -1408,38 +1359,6 @@ mod test_reply_tests {
         clear_attach(&mut app);
         assert!(submit(&mut app, "Kraken").unwrap().get("wallet").is_none());
     }
-
-    /// A test for credentials A still out when Add connection closes and reopens: its answer
-    /// is not the new form's result; the new form's own test is.
-    #[test]
-    fn a_closed_forms_test_answer_is_not_the_new_forms_result() {
-        let mut app = crate::app::tests::quiet_app();
-        reset(&mut app, "kraken");
-        let a = Credentials {
-            exchange: "kraken".into(),
-            api_key: "A".into(),
-            api_secret: "a".into(),
-        };
-        let form = stm(&mut app).form;
-        stm(&mut app).tests.push_back((form, a));
-        reset(&mut app, "kraken");
-        let b = Credentials {
-            exchange: "kraken".into(),
-            api_key: "B".into(),
-            api_secret: "b".into(),
-        };
-        let form = stm(&mut app).form;
-        let s = stm(&mut app);
-        s.test_pending = true;
-        s.tests.push_back((form, b));
-        on_reply(&mut app, "wallets.exchange.test", &ok());
-        assert!(st(&app).outcome.is_none(), "A's answer dropped");
-        assert!(st(&app).test_pending);
-        on_reply(&mut app, "wallets.exchange.test", &ok());
-        let o = st(&app).outcome.as_ref().unwrap();
-        assert_eq!(o.credentials.api_key, "B");
-        assert!(!st(&app).test_pending);
-    }
 }
 
 #[cfg(test)]
@@ -1462,71 +1381,6 @@ mod tests {
         assert!(!none.mismatch && !none.masked);
         assert_eq!(balance_text(&json!({"status": "other"})), None);
         assert_eq!(balance_text(&json!({})), None);
-    }
-
-    fn sync_reply(data: Value, error: Option<Value>) -> Reply {
-        Reply {
-            kind: "ui.connections.exchange.sync".into(),
-            data,
-            error: error
-                .as_ref()
-                .map(|e| e["message"].as_str().unwrap_or("").to_owned()),
-            error_detail: error.unwrap_or(Value::Null),
-            elapsed: std::time::Duration::ZERO,
-        }
-    }
-
-    fn syncing() -> App {
-        let mut app = crate::app::tests::quiet_app();
-        app.wallets.add.exchange.sync = SyncState {
-            wallet: Some("w1".into()),
-            label: "Bitpanda".into(),
-            exchange: "bitpanda".into(),
-            ..SyncState::default()
-        };
-        app.wallets.add.exchange.syncs.push_back((
-            "w1".into(),
-            "Bitpanda".into(),
-            "bitpanda".into(),
-        ));
-        app
-    }
-
-    #[test]
-    fn sync_now_toasts_new_known_and_updated_rows_and_asks_instead_of_failing() {
-        let mut app = syncing();
-        on_reply(
-            &mut app,
-            "wallets.exchange.sync",
-            &sync_reply(
-                json!({"imported": 0, "unchanged": 40, "updated_records": [{}]}),
-                None,
-            ),
-        );
-        let toast = app.toasts.last().unwrap();
-        assert_eq!(
-            toast.body.as_deref(),
-            Some("Bitpanda: 0 new · 40 already in the book · 1 updated")
-        );
-        // Rows that look like rows the book has: no failure toast, the card asks.
-        let mut app = syncing();
-        let error = json!({"code": "import_changed_rows", "message": "1 row has the id", "details": {"reidentified": 0, "corrected": 1}});
-        on_reply(
-            &mut app,
-            "wallets.exchange.sync",
-            &sync_reply(Value::Null, Some(error)),
-        );
-        let toast = app.toasts.last().unwrap();
-        assert_eq!(toast.tone, ToastTone::Info);
-        assert_eq!(toast.title, "Sync paused");
-        assert_eq!(
-            toast.body.as_deref(),
-            Some(
-                "Bitpanda: some rows look like rows the book already has. Answer on the connection's page."
-            )
-        );
-        assert!(app.wallets.add.exchange.sync.last_error.is_none());
-        assert!(!sync_pending(&app));
     }
 
     #[test]

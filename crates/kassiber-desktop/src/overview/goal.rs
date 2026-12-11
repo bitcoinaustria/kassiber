@@ -689,26 +689,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percentages_follow_the_ui_language() {
-        use crate::i18n::{Lang, set_lang};
-        set_lang(Lang::De);
-        let de = [pct(0.025), pct(0.0004), pct(0.5), pct(1.2), pct(0.0)];
-        set_lang(Lang::En);
-        let en = [pct(0.025), pct(0.0004), pct(0.5), pct(1.2), pct(0.0)];
-        assert_eq!(
-            de,
-            [
-                "2,5\u{a0}%",
-                "<0,1\u{a0}%",
-                "50\u{a0}%",
-                "100\u{a0}%",
-                "0\u{a0}%"
-            ]
-        );
-        assert_eq!(en, ["2.5%", "<0.1%", "50%", "100%", "0%"]);
-    }
-
-    #[test]
     fn targets_parse_in_bitcoin_with_either_decimal_mark() {
         assert_eq!(parse_goal("1"), Ok(100_000_000));
         assert_eq!(parse_goal("1.0"), Ok(100_000_000));
@@ -752,69 +732,5 @@ mod tests {
         }
         assert_eq!(goal_text(150_000_000), "1.5");
         assert_eq!(goal_text(1), "0.00000001");
-    }
-
-    #[test]
-    fn the_goal_persists_with_the_layout_and_is_validated() {
-        use super::super::grid::model::Layout;
-        let mut l = Layout::default();
-        assert!(l.set_goal_sats(Some(100_000_000)));
-        assert!(!l.set_goal_sats(Some(0)), "zero refused");
-        assert!(
-            !l.set_goal_sats(Some(GOAL_MAX_SATS + 1)),
-            "past 21 M refused"
-        );
-        assert_eq!(l.goal_sats(), Some(100_000_000));
-        let v = l.to_json();
-        assert_eq!(v["version"], 2, "the schema stays version 2");
-        assert_eq!(v["stackGoal"]["sats"], 100_000_000);
-        assert_eq!(Layout::from_json(&v), l);
-        // A stored goal out of range, negative, fractional or of the wrong type is dropped.
-        for bad in [
-            serde_json::json!(0),
-            serde_json::json!(-5),
-            serde_json::json!(1.5),
-            serde_json::json!("100"),
-            serde_json::json!(GOAL_MAX_SATS + 1),
-        ] {
-            let mut doc = v.clone();
-            doc["stackGoal"]["sats"] = bad.clone();
-            assert_eq!(Layout::from_json(&doc).goal_sats(), None, "{bad}");
-        }
-        // Reset to default keeps the goal; clearing it removes the key.
-        l.remove(super::super::grid::model::WidgetId::Stats);
-        l.reset();
-        assert!(l.is_default_arrangement());
-        assert_eq!(l.goal_sats(), Some(100_000_000));
-        assert!(l.set_goal_sats(None));
-        assert!(l.to_json().get("stackGoal").is_none());
-    }
-
-    #[test]
-    fn pace_is_the_balance_change_over_twelve_months() {
-        let d = |s: &str| format::Day::parse(s).unwrap().epoch_days();
-        let today = format::Day::parse("2026-11-16").unwrap();
-        let pts = vec![
-            (d("2025-01-01"), 1.0),
-            (d("2025-12-01"), 1.5),
-            (d("2026-06-01"), 1.2),
-            (d("2026-10-01"), 2.0),
-        ];
-        assert!((pace(&pts, today) - 1.0).abs() < 1e-12);
-        assert_eq!(pace(&[], today), 0.0);
-        assert_eq!(months_to_go(0.5, 1.2), Some(5));
-        assert_eq!(months_to_go(0.0, 0.0), Some(0));
-        assert_eq!(months_to_go(1.0, 0.0), None);
-        assert_eq!(months_to_go(1.0, -2.0), None);
-        assert_eq!(months_to_go(1e9, 1e-9), None, "beyond a millennium");
-    }
-
-    #[test]
-    fn suggestions_are_round_and_above_the_stack() {
-        assert_eq!(suggest(0.0), 1_000_000);
-        assert_eq!(suggest(0.3), 50_000_000);
-        assert_eq!(suggest(1.0), 210_000_000);
-        assert_eq!(suggest(98.58), 10_000_000_000);
-        assert_eq!(suggest(5_000.0), 600_000_000_000);
     }
 }

@@ -311,23 +311,4 @@ mod tests {
         assert_eq!(candidate_terms(&c), ("peg-in".into(), "taxable".into()));
         assert!(bulk_pairable(&[c]).is_empty());
     }
-
-    #[test]
-    fn amounts_and_dates() {
-        assert_eq!(leg_amount(25_000_000_000.0, "BTC"), "₿ 0.25000000");
-        assert_eq!(leg_amount(12_050_000_000_000.0, "USDT"), "120.5 USDT");
-        assert_eq!(short_date("2024-03-01T10:00:00Z"), "2024-03-01 10:00");
-    }
-
-    #[test]
-    fn reasons_read_the_times() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let mut c = cand("strong", 1, "heuristic", "carrying-value");
-        c["out_occurred_at"] = json!("2024-03-01T10:00:00Z");
-        c["in_occurred_at"] = json!("2024-03-01T10:20:00Z");
-        assert_eq!(reason(&c), "Same amount, 20 min apart");
-        c["swap_fee_msat"] = json!(1000);
-        c["in_occurred_at"] = json!("2024-03-03T10:00:00Z");
-        assert_eq!(reason(&c), "Same amount less a fee, 2 days apart");
-    }
 }

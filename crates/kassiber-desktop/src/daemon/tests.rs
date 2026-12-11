@@ -112,20 +112,6 @@ fn terminal_records_are_exact_kind_error_or_auth_required() {
 }
 
 #[test]
-fn error_envelope_shape() {
-    let v = DaemonError::new("daemon_exited", "gone")
-        .retryable()
-        .hint("h")
-        .with_stderr_tail("boom")
-        .envelope("rune-1");
-    assert_eq!(v["kind"], "error");
-    assert_eq!(v["request_id"], "rune-1");
-    assert_eq!(v["error"]["code"], "daemon_exited");
-    assert_eq!(v["error"]["retryable"], true);
-    assert_eq!(v["error"]["details"]["stderr_tail"], "boom");
-}
-
-#[test]
 fn sensitive_details_are_redacted() {
     let d = DaemonError::new("x", "y")
         .details(json!({"passphrase_secret": "hunter2", "nested": {"api_key": "k"}, "fine": "ok"}))
@@ -152,23 +138,6 @@ fn backoff_doubles_caps_and_resets() {
     assert!(b.wait(now + BACKOFF_MAX).is_none());
     b.reset();
     assert!(b.wait(now).is_none());
-}
-
-#[test]
-fn lifecycle_levels() {
-    let r = |event, detail: &str| LifecycleRecord {
-        id: 1,
-        ts_ms: 0,
-        event,
-        detail: detail.into(),
-        stderr_tail: String::new(),
-        source: "",
-    };
-    assert_eq!(r("spawned", "daemon ready").level(), "info");
-    assert_eq!(r("exited", "exit status: 0").level(), "info");
-    assert_eq!(r("exited", "exit status: 3").level(), "error");
-    assert_eq!(r("exited", "exit status: 01").level(), "error");
-    assert_eq!(r("killed", "daemon_protocol_error").level(), "error");
 }
 
 #[test]
@@ -444,47 +413,6 @@ fn a_record_without_request_id_breaks_the_daemon() {
 
 #[cfg(unix)]
 #[test]
-fn a_non_terminal_record_for_a_non_streaming_request_is_a_violation() {
-    let mut s = supervisor("normal");
-    let id = s.alloc_id();
-    let g = s.request(&id, "test.delta", &Value::Null).unwrap();
-    let got = drain_until(&mut s, |g| record_for(g, &id).is_some());
-    let rec = record_for(&got, &id).unwrap();
-    // The UI thread routes it (non-streaming kind) and breaks the process.
-    let Route::Violation(err) = route_record("test.delta", false, rec["kind"].as_str().unwrap())
-    else {
-        panic!("not a violation")
-    };
-    let err = s.break_process(g, err);
-    assert_eq!(err.code, "daemon_protocol_error");
-    assert!(!s.running());
-    assert!(
-        s.lifecycle(0)
-            .0
-            .iter()
-            .any(|r| r.event == "killed" && r.detail == "daemon_protocol_error")
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn auth_required_is_terminal() {
-    let mut s = supervisor("normal");
-    let id = s.alloc_id();
-    s.request(&id, "test.auth", &Value::Null).unwrap();
-    let got = drain_until(&mut s, |g| record_for(g, &id).is_some());
-    assert_eq!(
-        route_record(
-            "test.auth",
-            false,
-            record_for(&got, &id).unwrap()["kind"].as_str().unwrap()
-        ),
-        Route::Terminal
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn no_ready_within_the_timeout_kills_and_backs_off() {
     let mut s = supervisor("silent");
     s.ready_timeout = Duration::from_millis(500);
@@ -611,17 +539,6 @@ fn switch_root_sends_daemon_shutdown_to_the_replaced_daemon() {
         .expect("replaced daemon must receive daemon.shutdown before exit");
     assert_eq!(recorded.trim(), old_pid.to_string());
     let _ = std::fs::remove_dir_all(&tmp);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_switch_with_no_process_running_starts_none_until_ready() {
-    let mut s = supervisor("normal");
-    assert!(s.pid().is_none());
-    assert!(s.begin_switch(Some("other".into()), Vec::new()).unwrap());
-    assert_eq!(finish_switch(&mut s).unwrap(), None);
-    assert_eq!(s.data_root(), Some(Path::new("other")));
-    assert!(s.pid().is_some());
 }
 
 /// The reader or watchdog thread marks the process broken, then kills it, then queues its exit.

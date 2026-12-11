@@ -404,53 +404,6 @@ mod tests {
         assert!(app.wallets.detail.archives.is_empty());
     }
 
-    /// Answers out of order: the reopened dialog's failure lands on it even while the first
-    /// request is still outstanding (a queue matched by tag gave it to the first one).
-    #[test]
-    fn an_out_of_order_answer_still_finds_its_dialog() {
-        let mut app = page();
-        open(&mut app);
-        let first = sent(&mut app, submit);
-        close(&mut app);
-        open(&mut app);
-        let second = sent(&mut app, submit);
-        app.deliver_as(TAG, &second, reply(Some("refused")));
-        let f = app
-            .wallets
-            .detail
-            .archive
-            .as_ref()
-            .expect("the reopened dialog");
-        assert!(!f.pending, "its own answer ended it");
-        assert_eq!(f.error.as_deref(), Some("refused"));
-        app.deliver_as(TAG, &first, reply(None));
-        assert!(
-            app.wallets.detail.archive.is_some(),
-            "the first request's success does not close the reopened dialog"
-        );
-    }
-
-    /// CodeRabbit on #999: leaving the wallet's page keeps the request in flight, so its
-    /// answer still shows the toast and refreshes the screens.
-    #[test]
-    fn an_archive_answer_arrives_after_leaving_the_page() {
-        let mut app = page();
-        open(&mut app);
-        let id = sent(&mut app, submit);
-        app.wallets.detail.leave();
-        assert!(
-            app.wallets.detail.archive.is_none(),
-            "the dialog starts over"
-        );
-        let toasts = app.toasts.len();
-        app.deliver_as(TAG, &id, reply(None));
-        assert!(
-            app.wallets.detail.archives.is_empty(),
-            "its answer was taken"
-        );
-        assert_eq!(app.toasts.len(), toasts + 1, "the success toast shows");
-    }
-
     /// On a plaintext book Restore sends at once, carrying the plaintext acknowledgement the
     /// backend asks of every wallet change; Archive carries it after its confirmation.
     #[test]

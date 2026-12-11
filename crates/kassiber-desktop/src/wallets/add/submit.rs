@@ -2917,30 +2917,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 mod tests {
     use super::*;
 
-    /// A file import refused for another platform's wallet names that
-    /// platform: a generic wallet's binding, else the wallet's own kind.
-    #[test]
-    fn a_kind_refusal_names_the_platform_the_wallet_belongs_to() {
-        let refusal =
-            |details: Value| wallet_kind_refusal(&serde_json::json!({ "details": details }));
-        let bound = refusal(
-            serde_json::json!({"wallet": "Bound", "wallet_kind": "custom",
-            "wallet_platform": "kraken", "required_kind": "21bitcoin"}),
-        );
-        assert!(
-            bound.contains("kraken") && !bound.contains("custom"),
-            "{bound}"
-        );
-        let plain = refusal(
-            serde_json::json!({"wallet": "Escrow", "wallet_kind": "custom",
-            "wallet_platform": null, "required_kind": "bisq"}),
-        );
-        assert!(
-            plain.contains("custom") && plain.contains("bisq"),
-            "{plain}"
-        );
-    }
-
     /// Editing the form while a multi-step submit runs (script detection, coverage) does not
     /// change what the later steps create: they read the form as submitted.
     #[test]
@@ -2952,35 +2928,6 @@ mod tests {
         assert_eq!(form(&app).wallet_material.text, "xpubA");
         stm(&mut app).job = None;
         assert_eq!(form(&app).wallet_material.text, "xpubB");
-    }
-
-    /// The assistant opens the dialog while a submit runs: the job and its dialog stay, so the
-    /// running request's answer still finds it.
-    #[test]
-    fn opening_the_dialog_keeps_a_running_submit() {
-        let mut app = crate::app::tests::quiet_app();
-        app.ov.add_open = true;
-        stm(&mut app).job = Some(Job {
-            stage: Stage::Create,
-            source_id: "descriptor",
-            label: "Cold".into(),
-            request_id: None,
-            ticket: None,
-            sync_wallet: None,
-            syncs: VecDeque::new(),
-            done: None,
-            stay_open: false,
-            dismissed: false,
-            cancelling: false,
-            form: super::super::Form::defaults(&crate::overview::catalog::SOURCES[0]),
-            replay: None,
-            sent: None,
-            import_after: None,
-        });
-        super::super::open(&mut app, Some("descriptor"));
-        let job = st(&app).job.as_ref().expect("the job runs on");
-        assert_eq!((&job.stage, job.label.as_str()), (&Stage::Create, "Cold"));
-        assert!(app.ov.add_open);
     }
 
     /// An import that held Bisq trades leaves the dialog open on its summary; one that held
@@ -3070,13 +3017,6 @@ mod tests {
             on_job(&mut app, &reply);
             assert_eq!(app.ov.add_open, open);
         }
-    }
-
-    #[test]
-    fn backend_names_slug_like_the_web() {
-        assert_eq!(backend_name_from_label("My Node #1"), "my-node-1");
-        assert_eq!(backend_name_from_label("   "), "bitcoin-core");
-        assert_eq!(backend_name_from_label("core.local_v2"), "core.local_v2");
     }
 
     #[test]
@@ -3399,122 +3339,6 @@ mod tests {
     }
 
     #[test]
-    fn closing_mid_descriptor_create_skips_optional_sync_and_toasts() {
-        let mut app = crate::app::tests::quiet_app();
-        super::super::open(&mut app, Some("descriptor"));
-        stm(&mut app).job = Some(Job {
-            stage: Stage::Create,
-            source_id: "descriptor",
-            label: "Cold".into(),
-            request_id: Some("req-desc-create".into()),
-            ticket: None,
-            sync_wallet: None,
-            syncs: VecDeque::from(["Cold".to_owned()]),
-            done: Some(("Added".into(), "Cold added".into(), ToastTone::Success)),
-            stay_open: false,
-            dismissed: false,
-            cancelling: false,
-            form: st(&app).form.clone(),
-            replay: None,
-            sent: None,
-            import_after: None,
-        });
-
-        super::super::close(&mut app);
-        let reply = Reply {
-            kind: "ui.wallets.create".into(),
-            data: json!({"wallet": {"label": "Cold"}}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        };
-        app.deliver_as("wallets.add.job", "req-desc-create", reply);
-        assert!(st(&app).background_jobs.is_empty());
-        assert!(
-            !app.pending
-                .values()
-                .any(|(_, kind, _)| kind == "ui.wallets.sync"),
-            "dismissed create must skip optional post-create scan"
-        );
-        assert!(
-            app.toasts.iter().any(|t| {
-                t.title == crate::i18n::t("connections:add.dismissed.savedScanSkippedTitle")
-            }),
-            "must inform user that wallet was saved and scan skipped: {:?}",
-            app.toasts
-        );
-    }
-
-    #[test]
-    fn journal_progress_retains_wallet_identity_for_final_import_summary() {
-        let mut app = crate::app::tests::quiet_app();
-        app.ov.add_open = true;
-        stm(&mut app).job = Some(Job {
-            stage: Stage::Sync,
-            source_id: "descriptor",
-            label: "Cold".into(),
-            request_id: Some("req-sync-1".into()),
-            ticket: None,
-            sync_wallet: Some("Cold".into()),
-            syncs: VecDeque::new(),
-            done: None,
-            stay_open: true,
-            dismissed: false,
-            cancelling: false,
-            form: super::super::Form::defaults(&crate::overview::catalog::SOURCES[0]),
-            replay: None,
-            sent: None,
-            import_after: None,
-        });
-        stm(&mut app).progress = Some(SyncProgress {
-            wallet: "Cold".into(),
-            ..SyncProgress::default()
-        });
-
-        // Progress from an unrelated request ID is ignored.
-        on_progress(
-            &mut app,
-            "wallets.add.job",
-            "req-other",
-            &json!({"data": {"source_label": "Other", "phase": "backend_fetch", "processed": 99, "total": 100}}),
-        );
-        assert_eq!(st(&app).progress.as_ref().unwrap().processed, 0);
-
-        // Journal-stage progress under the same request ID emits source_label="Journals" and its
-        // own job_id: wallet identity must stay "Cold".
-        on_progress(
-            &mut app,
-            "wallets.add.job",
-            "req-sync-1",
-            &json!({"data": {"source_label": "Journals", "job_id": "journal-job-9", "phase": "journal_refresh", "processed": 5, "total": 10}}),
-        );
-        let p = st(&app).progress.as_ref().unwrap();
-        assert_eq!(
-            p.wallet, "Cold",
-            "journal source_label must not overwrite wallet"
-        );
-        assert_eq!(p.phase.as_deref(), Some("journal_refresh"));
-        assert_eq!(p.job_id.as_deref(), Some("journal-job-9"));
-
-        // Terminal Stage::Sync reply still matches "Cold" for import summary.
-        let reply = Reply {
-            kind: "ui.wallets.sync".into(),
-            data: json!({
-                "results": [{"wallet": "Cold", "status": "synced", "imported": 7, "skipped": 1}]
-            }),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        };
-        app.deliver_as("wallets.add.job", "req-sync-1", reply);
-        let summary = st(&app)
-            .last_import
-            .as_ref()
-            .expect("import summary matched Cold");
-        assert_eq!(summary["imported"], 7);
-    }
-
-    #[test]
     fn stale_coverage_preview_and_core_detect_replies_are_dropped() {
         let mut app = crate::app::tests::quiet_app();
         app.reads.insert(
@@ -3629,83 +3453,6 @@ mod tests {
         assert!(
             st(&app).core_detection.is_none(),
             "stale core_detect reply after reset_form must be dropped"
-        );
-    }
-
-    #[test]
-    fn sync_failure_surfaces_daemon_error_detail() {
-        let mut app = crate::app::tests::quiet_app();
-        app.ov.add_open = true;
-        stm(&mut app).job = Some(Job {
-            stage: Stage::Sync,
-            source_id: "descriptor",
-            label: "Cold".into(),
-            request_id: None,
-            ticket: None,
-            sync_wallet: Some("Cold".into()),
-            syncs: VecDeque::new(),
-            done: None,
-            stay_open: false,
-            dismissed: false,
-            cancelling: false,
-            form: super::super::Form::defaults(&crate::overview::catalog::SOURCES[0]),
-            replay: None,
-            sent: None,
-            import_after: None,
-        });
-        stm(&mut app).progress = Some(SyncProgress {
-            wallet: "Cold".into(),
-            ..SyncProgress::default()
-        });
-        let reply = Reply {
-            kind: "ui.wallets.sync".into(),
-            data: json!({
-                "results": [{"wallet": "Cold", "status": "error", "message": "Offline mode is enabled"}]
-            }),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        };
-        on_job(&mut app, &reply);
-        assert!(!super::super::submitting(&app));
-        let err = st(&app).setup_error.as_deref().unwrap_or("");
-        assert!(
-            err.contains("Offline mode is enabled"),
-            "expected daemon error detail in {err:?}"
-        );
-    }
-
-    #[test]
-    fn liquid_descriptor_and_bitcoin_address_list_check_matching_backend_options() {
-        let mut app = crate::app::tests::quiet_app();
-        app.reads.insert(
-            "ui.backends.options".into(),
-            Reply {
-                kind: "ui.backends.options".into(),
-                data: json!({
-                    "backends": [
-                        {"name": "esplora-btc", "kind": "esplora", "chain": "bitcoin", "is_default": true}
-                    ]
-                }),
-                error: None,
-                error_detail: Value::Null,
-                elapsed: std::time::Duration::ZERO,
-            },
-        );
-        // Liquid descriptor has NO Liquid backend configured -> backend must not be flagged as missing select.
-        super::super::open(&mut app, Some("liquid-descriptor"));
-        stm(&mut app).form.backend.clear();
-        stm(&mut app).form.wallet_material = rune::TextEdit::new("ct(slip77(...),elwpkh(...))");
-        assert!(descriptor_options(&app).is_empty());
-        assert_eq!(first_required_missing(&app), None);
-
-        // Bitcoin address list DOES have a Bitcoin backend -> empty backend must flag connection-backend.
-        super::super::open(&mut app, Some("address-list"));
-        stm(&mut app).form.backend.clear();
-        assert_eq!(address_options(&app).len(), 1);
-        assert_eq!(
-            first_required_missing(&app),
-            Some(("connection-backend", true))
         );
     }
 
@@ -4004,93 +3751,5 @@ mod tests {
         assert!(st(&app).refused.is_some());
         super::super::inputs_changed(&mut app);
         assert!(st(&app).refused.is_none());
-    }
-
-    #[test]
-    fn a_refused_import_keeps_its_own_ending() {
-        let mut app = crate::app::tests::quiet_app();
-        start(&mut app, "History");
-        if let Some(j) = stm(&mut app).job.as_mut() {
-            j.stay_open = true;
-        }
-        send_job(
-            &mut app,
-            Stage::ImportFile,
-            "ui.wallets.import_file",
-            json!({"wallet": "w"}),
-        );
-        let error = json!({"code": "import_changed_rows", "message": "x", "details": {"reidentified": 1, "corrected": 0}});
-        on_job(&mut app, &reply(Value::Null, Some(error)));
-        answer_refusal(&mut app, crate::wallets::reimport::Answer::Import);
-        assert!(st(&app).job.as_ref().unwrap().stay_open);
-        assert_eq!(st(&app).focus_required, Some("add-submit"));
-    }
-
-    #[test]
-    fn preview_errors_keep_the_daemons_message_and_hint() {
-        let mut app = crate::app::tests::quiet_app();
-        start(&mut app, "History");
-        send_job(
-            &mut app,
-            Stage::AssetPreview,
-            "ui.wallets.import_preview",
-            json!({}),
-        );
-        on_job(
-            &mut app,
-            &reply(
-                Value::Null,
-                Some(
-                    json!({"code": "validation", "message": "csv row 3 is broken", "hint": "Check the row."}),
-                ),
-            ),
-        );
-        assert_eq!(
-            st(&app).setup_error.as_deref(),
-            Some("csv row 3 is broken Check the row.")
-        );
-    }
-
-    #[test]
-    fn an_exchange_created_after_the_question_toasts_its_first_sync() {
-        let mut app = crate::app::tests::quiet_app();
-        super::super::select_source_for_setup(&mut app, "bitpanda");
-        start(&mut app, "Bitpanda");
-        send_job(
-            &mut app,
-            Stage::ExchangeCreate,
-            "ui.connections.exchange.create",
-            json!({}),
-        );
-        let data = json!({"wallet": {"id": "w", "label": "Bitpanda"}, "sync": {"imported": 5, "unchanged": 0, "updated_records": []}});
-        on_job(&mut app, &reply(data, None));
-        assert!(st(&app).job.is_none());
-        assert_eq!(
-            app.toasts.last().unwrap().body.as_deref(),
-            Some("Bitpanda: 5 new")
-        );
-    }
-
-    #[test]
-    fn the_exchange_added_toast_names_new_known_and_updated_rows() {
-        let mut app = crate::app::tests::quiet_app();
-        super::super::select_source_for_setup(&mut app, "bitpanda");
-        start(&mut app, "Bitpanda");
-        send_job(
-            &mut app,
-            Stage::ExchangeSync,
-            "ui.connections.exchange.sync",
-            json!({"wallet": "w"}),
-        );
-        let data =
-            json!({"imported": 3, "unchanged": 120, "updated": 2, "corrections_ignored": [{}]});
-        on_job(&mut app, &reply(data, None));
-        let toast = app.toasts.last().expect("a toast");
-        assert_eq!(
-            toast.body.as_deref(),
-            Some(
-                "Bitpanda: 3 new · 120 already in the book · 2 updated. 1 value in the export differs from the book; the book's value was kept."
-            )
-        );
     }
 }

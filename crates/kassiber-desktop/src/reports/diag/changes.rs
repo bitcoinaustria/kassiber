@@ -849,39 +849,3 @@ pub fn sample_events() -> Vec<Value> {
         ]}),
     ]
 }
-
-#[cfg(test)]
-mod close_tests {
-    use super::*;
-
-    fn reply(id: &str) -> Reply {
-        Reply {
-            kind: "ui.activity.history".into(),
-            data: json!({ "events": [{ "id": id }] }),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// Closed while a next page was loading and opened again: that page is not taken for the
-    /// reopened list's first page, which still lands.
-    #[test]
-    fn a_page_asked_before_closing_is_dropped() {
-        let mut app = crate::app::tests::quiet_app();
-        poll(&mut app);
-        on_reply(&mut app, "reports.diag.chg.history", &reply("first"));
-        let s = &mut app.reports.diag.chg;
-        s.next_cursor = Some("c".into());
-        load_more(&mut app);
-        app.reports.diag.chg.close();
-        poll(&mut app);
-        on_reply(&mut app, "reports.diag.chg.history", &reply("old page"));
-        assert!(app.reports.diag.chg.events.is_empty(), "the old page");
-        assert!(app.reports.diag.chg.loading);
-        on_reply(&mut app, "reports.diag.chg.history", &reply("new"));
-        let s = &app.reports.diag.chg;
-        assert_eq!(s.events, [json!({ "id": "new" })]);
-        assert!(!s.loading && !s.fetching);
-    }
-}

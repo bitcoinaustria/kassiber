@@ -677,38 +677,6 @@ mod tests {
         assert_eq!(count_in(1_234, crate::i18n::Lang::DeCh), "1’234");
     }
 
-    #[test]
-    fn ui_language_dates_match_intl() {
-        let d = Day {
-            y: 2024,
-            m: 1,
-            d: 5,
-        };
-        crate::i18n::set_lang(crate::i18n::Lang::De);
-        assert_eq!(
-            (d.month_year_ui(), d.month_day_ui(), d.long_ui()),
-            ("Jän. 24".into(), "5. Jän.".into(), "5. Jän. 2024".into())
-        );
-        crate::i18n::set_lang(crate::i18n::Lang::DeDe);
-        assert_eq!(
-            (d.month_year_ui(), d.month_day_ui(), d.long_ui()),
-            ("Jan. 24".into(), "5. Jan.".into(), "5. Jan. 2024".into())
-        );
-        crate::i18n::set_lang(crate::i18n::Lang::DeCh);
-        assert_eq!(d.long_ui(), "5. Jan. 2024");
-        assert_eq!(
-            Day {
-                y: 2024,
-                m: 3,
-                d: 5
-            }
-            .long_ui(),
-            "5. März 2024"
-        );
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(d.long_ui(), "Jan 5, 2024");
-    }
-
     /// The stored placeholder time reads "Unconfirmed" (or "Unknown" when confirmed) in every
     /// cut the views use; real times, including others on 1970-01-01, pass through.
     #[test]

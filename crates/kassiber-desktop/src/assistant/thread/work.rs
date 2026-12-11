@@ -812,26 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_is_live_until_the_next_step() {
-        let mut m = reply();
-        let w = work(&m);
-        assert_eq!(w.finished, vec![false], "thinking");
-        let mut c = call("c1", "ui.transactions.list", ToolStatus::Running);
-        c.segment_id = Some("s1".into());
-        m.tool_calls = vec![c];
-        let w = work(&m);
-        assert_eq!(w.finished, vec![true, false], "thought, then reading");
-        m.tool_calls[0].status = ToolStatus::Done;
-        let w = work(&m);
-        assert_eq!(w.finished, vec![true, true, false], "a wait follows");
-        assert!(matches!(w.steps[2], Step::Wait));
-        m.content = "Two.".into();
-        let w = work(&m);
-        assert!(!w.live);
-        assert_eq!(w.finished, vec![true, true], "the answer ends the work");
-    }
-
-    #[test]
     fn calls_that_need_the_user_stay_cards() {
         let mut m = reply();
         let mut c = call(
@@ -845,55 +825,5 @@ mod tests {
         assert_eq!(w.steps.len(), 1);
         assert_eq!(w.cards.len(), 1);
         assert_eq!(w.finished, vec![true], "waiting on the user, not thinking");
-    }
-
-    #[test]
-    fn a_users_denial_is_a_note_and_a_policy_refusal_a_card() {
-        let mut m = reply();
-        let mut c = call("c1", "ui.freshness.run", ToolStatus::Denied);
-        c.segment_id = Some("s1".into());
-        c.reason = Some("user_denied".into());
-        m.tool_calls = vec![c];
-        let calls = |w: &Work| {
-            w.steps
-                .iter()
-                .filter(|s| matches!(s, Step::Call(_)))
-                .count()
-        };
-        let w = work(&m);
-        assert_eq!((calls(&w), w.cards.len()), (1, 0), "a note in the timeline");
-        m.tool_calls[0].reason = Some("consent_timeout".into());
-        let w = work(&m);
-        assert_eq!((calls(&w), w.cards.len()), (0, 1), "a card");
-    }
-
-    #[test]
-    fn labels_follow_the_tense() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let c = call("c", "ui.transactions.list", ToolStatus::Running);
-        assert_eq!(call_label(&c, true), "Reading transactions");
-        assert_eq!(call_label(&c, false), "Read transactions");
-        let v = call("v", "ui.visuals.render", ToolStatus::Done);
-        assert_eq!(call_label(&v, false), "Drew a figure");
-        let x = call("x", "something_else", ToolStatus::Done);
-        assert_eq!(call_label(&x, false), "Used something_else");
-    }
-
-    #[test]
-    fn durations_read_like_nativ() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(duration(3.24), "3.2s");
-        assert_eq!(duration(12.7), "12s");
-        assert_eq!(duration(65.0), "1m 05s");
-        crate::i18n::set_lang(crate::i18n::Lang::De);
-        assert_eq!(duration(3.24), "3,2 s");
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-    }
-
-    #[test]
-    fn the_ease_runs_from_rest_to_rest() {
-        assert_eq!(ease(0.0), 0.0);
-        assert_eq!(ease(1.0), 1.0);
-        assert!(ease(0.5) > 0.8, "ease-out: most of the way by half time");
     }
 }

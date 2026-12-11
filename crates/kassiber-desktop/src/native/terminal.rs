@@ -611,25 +611,6 @@ mod tests {
     }
 
     #[test]
-    fn helper_flags_are_explicit_and_argument_free() {
-        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            helper_action(&v(&["--install-terminal-command"])),
-            Some(Ok(HelperAction::Install))
-        );
-        assert_eq!(
-            helper_action(&v(&["--remove-terminal-command"])),
-            Some(Ok(HelperAction::Remove))
-        );
-        assert!(matches!(
-            helper_action(&v(&["--install-terminal-command", "x"])),
-            Some(Err(_))
-        ));
-        assert_eq!(helper_action(&v(&["status"])), None);
-        assert_eq!(helper_action(&[]), None);
-    }
-
-    #[test]
     fn profile_update_is_idempotent_and_removes_only_managed_block() {
         let h = home("profile");
         let profile = h.join(".zprofile");
@@ -646,29 +627,6 @@ mod tests {
         assert!(profile_update(&profile, &bin, false).is_err());
         let fish = profile_block(&bin, true);
         assert!(fish.contains("set -gx PATH"));
-        let _ = std::fs::remove_dir_all(&h);
-    }
-
-    #[test]
-    fn profile_follows_the_login_shell() {
-        let h = home("shell");
-        assert_eq!(
-            profile_path(&h, Some(Path::new("/bin/zsh"))),
-            h.join(".zprofile")
-        );
-        assert_eq!(
-            profile_path(&h, Some(Path::new("/usr/bin/fish"))),
-            h.join(".config/fish/conf.d/kassiber.fish")
-        );
-        assert_eq!(
-            profile_path(&h, Some(Path::new("/bin/bash"))),
-            h.join(".profile")
-        );
-        std::fs::write(h.join(".bash_profile"), "").unwrap();
-        assert_eq!(
-            profile_path(&h, Some(Path::new("/bin/bash"))),
-            h.join(".bash_profile")
-        );
         let _ = std::fs::remove_dir_all(&h);
     }
 

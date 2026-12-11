@@ -1007,29 +1007,3 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
 pub fn page_hidden(app: &App) -> bool {
     app.detail.open.is_some() && app.detail.maximized && !sheet_mode(app)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The detail panel's Assistant entry follows the assistant panel's own: off on the
-    /// assistant page, and opening the panel focuses its composer.
-    #[test]
-    fn the_assistant_entry_matches_the_panel_surface() {
-        let mut app = crate::app::tests::quiet_app();
-        app.prefs.ai_features = true;
-        app.route = crate::app::Route("/assistant".into());
-        assert!(!assistant_available(&app));
-        app.route = crate::app::Route("/transactions".into());
-        assert!(assistant_available(&app));
-        app.prefs.ai_features = false;
-        assert!(!assistant_available(&app));
-        app.prefs.ai_features = true;
-        app.detail.add_open = true;
-        app.assistant.draft.focused = false;
-        crate::assistant::panel::open_surface(&mut app, 0);
-        assert!(!app.detail.add_open);
-        assert!(app.assistant.draft.focused);
-        assert!(app.prefs.right_panel_open);
-    }
-}

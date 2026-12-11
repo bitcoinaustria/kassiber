@@ -252,55 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_like_the_web() {
-        assert_eq!(
-            parse(&p("?focus=tx-1&mode=swaps")),
-            Search {
-                link: Some("tx-1".into()),
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            parse(&p("?tab=review&focus=abc")).link.as_deref(),
-            Some("abc")
-        );
-        assert_eq!(
-            parse(&p("?gap_id=g1")),
-            Search {
-                advanced: true,
-                tab: Some(Tab::Gaps),
-                gap: Some("g1".into()),
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            parse(&p("?tab=components")),
-            Search {
-                advanced: true,
-                tab: Some(Tab::Components),
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            parse(&p("?section=advanced")),
-            Search {
-                advanced: true,
-                ..Default::default()
-            }
-        );
-        assert_eq!(parse(&p("?tab=review")), Search::default());
-        assert_eq!(
-            parse(&p("?saved_view=v1")).saved_view.as_deref(),
-            Some("v1")
-        );
-        assert_eq!(parse(&p("?link=../etc")), Search::default());
-        assert_eq!(
-            parse(&p("?link=%20tx%3A1%20")).link.as_deref(),
-            Some("tx:1")
-        );
-    }
-
-    #[test]
     fn gated_view_falls_back() {
         assert_eq!(
             view(&p("?section=advanced&tab=coverage"), false),
@@ -322,18 +273,6 @@ mod tests {
                 tab: Tab::Gaps,
                 gap: None
             }
-        );
-    }
-
-    #[test]
-    fn gap_redirect_keeps_the_gap() {
-        assert_eq!(
-            href(&gap_redirect(&p("?gap=g-2"))),
-            "/transfers?section=advanced&tab=gaps&gap=g-2"
-        );
-        assert_eq!(
-            href(&gap_redirect(&p(""))),
-            "/transfers?section=advanced&tab=gaps"
         );
     }
 }

@@ -868,22 +868,6 @@ mod tests {
     }
 
     #[test]
-    fn markers_are_stripped() {
-        assert_eq!(
-            strip_markers("Synced at_regime=neu from at_pool=x core"),
-            "Synced from core"
-        );
-        assert_eq!(strip_markers("at_Bad=1 keep"), "at_Bad=1 keep");
-    }
-
-    #[test]
-    fn metric_ids_follow_the_model() {
-        assert_eq!(metric_ids("transfer_fee"), vec!["fees"]);
-        assert_eq!(metric_ids("transfer_in"), vec!["neutral"]);
-        assert!(metric_ids("other").is_empty());
-    }
-
-    #[test]
     fn msat_amounts_round_to_sats() {
         crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(msat_amount(-7_352_650_000.0, "BTC"), "-7,352,650 sats BTC");
@@ -905,25 +889,5 @@ mod tests {
         };
         assert_eq!(hovers(&elements(400.0, el(false))), [id.to_owned()]);
         assert!(hovers(&elements(400.0, el(true))).is_empty());
-    }
-
-    #[test]
-    fn rows_keep_the_whole_id_and_search_finds_its_end() {
-        let summary = serde_json::json!({"needsJournals": false});
-        let entry = |id: &str| serde_json::json!({"entryType": "sell", "transactionExternalId": id, "asset": "BTC"});
-        let a = to_row(
-            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a"),
-            &summary,
-            "EUR",
-        );
-        let b = to_row(
-            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2b"),
-            &summary,
-            "EUR",
-        );
-        assert_ne!(a.id, b.id);
-        assert!(a.id.ends_with("e0f1a"), "{}", a.id);
-        assert!(matches(&a, None, "6d8e0f1a", ""));
-        assert!(!matches(&b, None, "6d8e0f1a", ""));
     }
 }

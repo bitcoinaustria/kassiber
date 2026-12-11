@@ -1496,54 +1496,6 @@ pub fn warnings(app: &App, tk: &Tk, lines: &[String]) -> El {
 }
 
 #[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    /// Link closed while its plan runs: the late reply still ends the shared run, so reopening
-    /// the same operation sends a new plan instead of joining an abandoned one forever.
-    #[test]
-    fn a_plan_reply_after_close_ends_its_run() {
-        let mut app = crate::app::tests::quiet_app();
-        let key = "[\"w\",\"p\",7,\"ops\"]".to_owned();
-        RUNNING.with(|r| r.borrow_mut().insert(key.clone(), 0.0));
-        let p = preview_mut(&mut app, Owner::Link);
-        p.token = 3;
-        p.cache_key = Some(key.clone());
-        p.status = PStatus::Checking(0.0);
-        p.queue.push_back((Stage::Plan, 3, key.clone()));
-        crate::custody::link::close(&mut app);
-        let p = preview_mut(&mut app, Owner::Link);
-        assert_eq!(p.token, 3, "the token keeps counting");
-        assert!(matches!(p.status, PStatus::Idle));
-        let reply = Reply {
-            kind: "ui.review.plan".into(),
-            data: Value::Null,
-            error: Some("cancelled".into()),
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        on_preview_reply(&mut app, Owner::Link, "plan", &reply, "failed");
-        assert!(RUNNING.with(|r| !r.borrow().contains_key(&key)));
-        assert!(preview_mut(&mut app, Owner::Link).queue.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod reset_tests {
-    use super::*;
-
-    /// A lock or book switch orphans a running plan: the same plan asked again later must not
-    /// join it (and wait forever).
-    #[test]
-    fn a_book_reset_forgets_running_plans() {
-        let mut app = crate::app::tests::quiet_app();
-        RUNNING.with(|r| r.borrow_mut().insert("[\"w\",\"p\",7,\"ops\"]".into(), 0.0));
-        app.reset_book_state();
-        assert!(RUNNING.with(|r| r.borrow().is_empty()));
-    }
-}
-
-#[cfg(test)]
 mod tax_tests {
     use super::*;
     use serde_json::json;

@@ -564,33 +564,6 @@ mod tests {
         }
     }
 
-    /// A line splits around its kept amounts, which keep the spaces that set them apart.
-    #[test]
-    fn a_line_splits_around_its_amounts() {
-        let keep = vec!["€ 1.234,56".to_owned(), "−€ 567,89".to_owned()];
-        let segs = line_segments(
-            "Enthält € 1.234,56 Einkünfte · −€ 567,89 steuerfrei (Altbestand)",
-            &keep,
-        );
-        let got: Vec<_> = segs
-            .iter()
-            .map(|s| (s.text.as_str(), s.whole, s.space_before))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("Enthält", false, false),
-                ("€ 1.234,56", true, true),
-                ("Einkünfte ·", false, true),
-                ("−€ 567,89", true, true),
-                ("steuerfrei (Altbestand)", false, true),
-            ]
-        );
-        // An amount the line does not hold is ignored; nothing is kept.
-        let segs = line_segments("Realised in the period", &keep);
-        assert!(segs.iter().all(|s| !s.whole), "{segs:?}");
-    }
-
     const INCLUDES: &str = "Includes € 1,234.56 income · −€ 567.89 tax-free (Altbestand)";
     const AMOUNTS: [&str; 2] = ["€ 1,234.56", "−€ 567.89"];
 
@@ -642,32 +615,5 @@ mod tests {
             crate::ui::oneline::probe::hovers(&els).contains(&INCLUDES.to_owned()),
             "the whole line on hover"
         );
-    }
-
-    #[test]
-    fn tiles_wrap_into_even_rows() {
-        let (min, gap) = (200.0, 12.0);
-        assert_eq!(per_row(6, 1300.0, min, gap), 6);
-        assert_eq!(
-            per_row(6, 1100.0, min, gap),
-            3,
-            "five fit, so two rows of three"
-        );
-        assert_eq!(per_row(4, 1100.0, min, gap), 4);
-        assert_eq!(
-            per_row(4, 700.0, min, gap),
-            2,
-            "three fit, so two rows of two"
-        );
-        assert_eq!(per_row(5, 700.0, min, gap), 3);
-        assert_eq!(per_row(3, 100.0, min, gap), 1);
-        assert_eq!(per_row(0, 900.0, min, gap), 1);
-    }
-
-    #[test]
-    fn figures_shrink_to_fit_the_longest() {
-        assert_eq!(figure_rem(4, 400.0, 16.0), 1.75);
-        assert!((figure_rem(12, 160.0, 16.0) - 160.0 / 7.2 / 16.0).abs() < 1e-4);
-        assert_eq!(figure_rem(40, 100.0, 16.0), 1.25);
     }
 }

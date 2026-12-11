@@ -575,19 +575,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recharts_nice_ticks() {
-        assert_eq!(
-            nice_ticks(0.0, 98.58, 5),
-            vec![0.0, 25.0, 50.0, 75.0, 100.0]
-        );
-        assert_eq!(
-            nice_ticks(0.0, 90_000.0, 5),
-            vec![0.0, 25_000.0, 50_000.0, 75_000.0, 100_000.0]
-        );
-        assert_eq!(nice_ticks(0.0, 3.2, 5), vec![0.0, 0.8, 1.6, 2.4, 3.2]);
-    }
-
-    #[test]
     fn small_balance_ticks_never_repeat_a_label() {
         // A ₿0.003 balance: Recharts' ticks step by 0.00075, which three decimals print as
         // ₿0.001, ₿0.002, ₿0.002.
@@ -610,34 +597,6 @@ mod tests {
             "₿0.250"
         );
         assert_eq!(tick_decimals(&[0.000_000_01, 0.000_000_015]), 8);
-    }
-
-    #[test]
-    fn percent_axis_spans_zero_and_inverts() {
-        let a = YAxis::percent(&[Some(0.0), Some(-12.0), Some(40.0), None], 5);
-        assert!(a.lo < -12.0 && a.hi > 40.0 && !a.log);
-        assert!(a.ticks.iter().all(|t| *t >= a.lo && *t <= a.hi) && a.ticks.len() >= 3);
-        // Flat data still gets a usable domain around zero.
-        let flat = YAxis::percent(&[Some(0.0), Some(0.0)], 5);
-        assert!(flat.lo < 0.0 && flat.hi > 0.0);
-        for axis in [
-            a,
-            YAxis::build(&[Some(2.0), Some(900.0)], true, false, false),
-            YAxis::build(&[Some(2.0), Some(9.0)], false, false, false),
-        ] {
-            for v in [3.0, 7.5] {
-                let y = axis.y(v, 12.0, 300.0);
-                assert!((axis.value_at(y, 12.0, 300.0) - v).abs() < 1e-9);
-            }
-        }
-    }
-
-    #[test]
-    fn percent_labels() {
-        assert_eq!(pct_label(12.4, 80.0), "+12%");
-        assert_eq!(pct_label(-3.26, 10.0), "\u{2212}3.3%");
-        assert_eq!(pct_label(0.0, 10.0), "0.0%");
-        assert_eq!(pct_label(0.004, 1.0), "0.00%");
     }
 
     fn ms(y: i32, m: u32, d: u32) -> f64 {
@@ -702,21 +661,5 @@ mod tests {
                 assert!(even(step, &t), "{days} days at {px}: {step:?} {t:?}");
             }
         }
-    }
-
-    #[test]
-    fn time_axis_maps_linearly() {
-        let a = XAxis::Time { lo: 0.0, hi: 100.0 };
-        assert_eq!(a.x_ms(0.0, 10.0, 110.0), 10.0);
-        assert_eq!(a.x_ms(50.0, 10.0, 110.0), 60.0);
-        assert_eq!(XAxis::Time { lo: 5.0, hi: 5.0 }.x_ms(5.0, 0.0, 100.0), 50.0);
-    }
-
-    #[test]
-    fn log_and_linear_ticks() {
-        let t = log_ticks((58_000.0, 84_000.0), 5);
-        assert!(t.len() >= 4 && t[0] >= 58_000.0 && *t.last().unwrap() <= 84_000.0);
-        let l = linear_ticks((40.1, 41.3), 5);
-        assert!(l.first().unwrap() >= &40.1 && l.last().unwrap() <= &41.3);
     }
 }

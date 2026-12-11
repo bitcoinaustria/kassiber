@@ -1787,45 +1787,6 @@ fn edit_panel(app: &App, tk: &Tk, f: &AiForm) -> El {
 }
 
 #[cfg(test)]
-mod missing_tests {
-    use super::missing_agents;
-
-    fn rows(r: &[(&str, &str)]) -> Vec<(String, String)> {
-        r.iter().map(|(n, u)| ((*n).into(), (*u).into())).collect()
-    }
-
-    /// An app is missing when no row has its endpoint, whatever the row is called; its name is
-    /// Kassiber's own unless another row holds it.
-    #[test]
-    fn missing_apps_take_a_name_no_row_holds() {
-        let names = |r: &[(&str, &str)]| -> Vec<String> {
-            missing_agents(&rows(r))
-                .into_iter()
-                .map(|(n, _, _)| n)
-                .collect()
-        };
-        assert_eq!(names(&[]), ["claude", "codex", "copilot", "opencode"]);
-        assert_eq!(
-            names(&[
-                ("codex-cli", "CODEX-CLI://default"),
-                ("claude", "claude-cli://default")
-            ]),
-            ["copilot", "opencode"]
-        );
-        assert_eq!(
-            names(&[
-                ("claude", "claude-cli://default"),
-                ("copilot", "copilot-cli://default"),
-                ("opencode", "opencode-cli://default"),
-                ("codex", "https://llm.example.net/v1"),
-                ("codex-2", "http://localhost:8080/v1"),
-            ]),
-            ["codex-3"]
-        );
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 

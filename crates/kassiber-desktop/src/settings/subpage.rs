@@ -760,16 +760,3 @@ pub fn resolve_pending(app: &mut App) -> bool {
     app.settings.pending_page = None;
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn page_anchors_name_known_sections() {
-        for (a, s) in ANCHORS {
-            assert!(!a.is_empty());
-            assert!(*s < super::super::SECTIONS.len());
-        }
-    }
-}

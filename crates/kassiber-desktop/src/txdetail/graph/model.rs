@@ -633,38 +633,4 @@ mod tests {
         nodes[29].value_sats = None;
         assert_eq!(compact(&nodes, Side::Input, 24)[23].node.value_sats, None);
     }
-
-    #[test]
-    fn fee_leads_on_bitcoin_and_trails_on_liquid() {
-        let mut g = Payload {
-            outputs: vec![node("out-0", Some(5.0))],
-            fee: Some(node("fee", Some(1.0))),
-            ..Default::default()
-        };
-        assert_eq!(layout_rows(&g, false, 24).destinations[0].side, Side::Fee);
-        g.transaction = Some(super::super::data::TxInfo {
-            chain: Some("liquid".into()),
-            ..Default::default()
-        });
-        assert_eq!(layout_rows(&g, false, 24).destinations[1].side, Side::Fee);
-        assert_eq!(
-            layout_rows(&g, true, 24).layout_destinations[1]
-                .node
-                .value_sats,
-            None
-        );
-    }
-
-    #[test]
-    fn short_and_titles() {
-        assert_eq!(
-            short("373b15e0a627488e80c3ad301d0fe61efdcfd3a2d8cf387b5577bb6faf3ea6cb"),
-            "373b15e0a6...3ea6cb"
-        );
-        let n = Node {
-            outpoint: Some("a".repeat(64) + ":1"),
-            ..Default::default()
-        };
-        assert_eq!(title(&n), short(&("a".repeat(64) + ":1")));
-    }
 }

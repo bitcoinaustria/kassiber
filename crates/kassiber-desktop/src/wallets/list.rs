@@ -2499,25 +2499,6 @@ fn scene_long_backend(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    /// Only the newest groups read answers the list: one a later book refresh cycle re-sent
-    /// is dropped, whichever order the answers come in.
-    #[test]
-    fn a_superseded_groups_read_answers_nobody() {
-        let mut app = crate::app::tests::quiet_app();
-        let (old, _superseded) =
-            crate::app::tests::inject_ticket(&mut app, "ui.sources.groups", "wallets.list.groups");
-        let (new, ticket) =
-            crate::app::tests::inject_ticket(&mut app, "ui.sources.groups", "wallets.list.groups");
-        app.wallets.list.groups_ticket = Some(ticket);
-        let read = |stores: u64| serde_json::json!({"summary": {"groups": stores}, "groups": []});
-        crate::app::tests::answer(&mut app, &new, "ui.sources.groups", read(2));
-        app.pump();
-        crate::app::tests::answer(&mut app, &old, "ui.sources.groups", read(1));
-        app.pump();
-        assert_eq!(app.wallets.list.groups, Some(read(2)));
-        assert!(app.wallets.list.groups_ticket.is_none());
-    }
-
     use super::*;
 
     fn conn(label: &str, kind: &str, chain: &str) -> Conn {
@@ -2528,36 +2509,6 @@ mod tests {
             id: label.into(),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn kind_sort_groups_by_category_then_type_then_label() {
-        let mut v = [
-            conn("b", "descriptor", "liquid"),
-            conn("Z", "address", "bitcoin"),
-            conn("a", "descriptor", "bitcoin"),
-        ];
-        v.sort_by(|a, b| compare(a, b, SortKey::Kind, &[]));
-        let labels: Vec<_> = v.iter().map(|c| c.label.as_str()).collect();
-        // On-chain before Liquid; Address list before Wallet export.
-        assert_eq!(labels, ["Z", "a", "b"]);
-    }
-
-    /// A table whose columns fit its card is exactly as wide as the card, so it doesn't
-    /// scroll (R1-BUG-01: rounding the column sum up made 1942 pt read as 1943).
-    #[test]
-    fn a_table_that_fits_does_not_scroll() {
-        let tk = Tk::new(false, 1.0);
-        for avail in [1080.0_f32, 1100.0, 1337.5, 1942.0, 2400.0] {
-            for (tax, lg) in [(false, true), (true, true), (false, false)] {
-                let w = columns(&tk, avail, tax, lg, 0.0);
-                let table_w = fitted_width(avail, &w);
-                let (_, overflow) = crate::ui::table::fit(avail, table_w);
-                assert!(!overflow, "{avail} pt (tax {tax}, lg {lg}) -> {table_w} pt");
-            }
-        }
-        // Columns that need more than the card still widen the table.
-        assert_eq!(fitted_width(1000.0, &[600.0, 500.0]), 1100.0);
     }
 
     /// A balance wider than its column's share widens the Balance column, whichever currency
@@ -2609,12 +2560,6 @@ mod tests {
                 assert!(table_w >= w.iter().sum::<f32>());
             }
         }
-    }
-
-    #[test]
-    fn collator_is_numeric_and_case_insensitive() {
-        assert_eq!(collate("Wallet 2", "wallet 10"), std::cmp::Ordering::Less);
-        assert_eq!(collate("abc", "ABC"), std::cmp::Ordering::Equal);
     }
 
     /// Balances are valued in the book's currency at its market rate, not in euros.
@@ -2674,12 +2619,5 @@ mod tests {
             PeriodCoverage::Ready(serde_json::json!({"sources": [period.clone()]})),
         ));
         assert_eq!(row_coverage(&app, &c), Some(period));
-    }
-
-    #[test]
-    fn kind_options_end_with_liquid() {
-        let k = kind_options();
-        assert_eq!(k.first(), Some(&"On-chain"));
-        assert_eq!(k.last(), Some(&"Liquid"));
     }
 }

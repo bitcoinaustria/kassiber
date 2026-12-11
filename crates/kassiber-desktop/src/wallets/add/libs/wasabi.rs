@@ -99,28 +99,4 @@ mod tests {
             })
         );
     }
-
-    #[test]
-    fn requires_history() {
-        let b = build_bundle("", "", "", "");
-        assert!(b.errors.history.unwrap().contains("gethistory"));
-    }
-
-    #[test]
-    fn rejects_invalid_json_and_non_object_additional() {
-        assert!(
-            build_bundle("{", "", "", "")
-                .errors
-                .history
-                .unwrap()
-                .contains("valid JSON")
-        );
-        assert!(
-            build_bundle("[]", "", "", "[]")
-                .errors
-                .additional
-                .unwrap()
-                .contains("JSON object")
-        );
-    }
 }

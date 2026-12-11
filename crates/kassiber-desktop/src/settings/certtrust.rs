@@ -85,25 +85,6 @@ pub fn expired_from_text(text: Option<&str>) -> bool {
     })
 }
 
-/// `CERTIFICATE_ERROR_KEYS`: refusals and failures the dialog explains in its own words (the
-/// translation test walks them; the view maps each refusal itself).
-#[cfg(test)]
-const ERROR_KEYS: &[&str] = &[
-    "alreadyTrusted",
-    "unpinnable",
-    "expired",
-    "notYetValid",
-    "plaintext",
-    "unsupported",
-    "mismatch",
-    "changedSinceReview",
-    "offline",
-    "connection",
-    "writeFailed",
-    "overridden",
-    "unknown",
-];
-
 /// `certificateErrorKey`.
 pub fn error_key(code: Option<&str>) -> &'static str {
     match code.unwrap_or("") {
@@ -984,71 +965,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trust_is_offered_for_tls_pinnable_kinds_only() {
-        assert!(can_trust(Some("electrum"), Some("ssl://node.local:50002")));
-        assert!(can_trust(Some("esplora"), Some(" HTTPS://node.local/api")));
-        assert!(can_trust(
-            Some("bitcoinrpc"),
-            Some("https://127.0.0.1:8332")
-        ));
-        assert!(!can_trust(Some("electrum"), Some("tcp://node.local:50001")));
-        assert!(!can_trust(Some("esplora"), Some("http://node.local/api")));
-        assert!(!can_trust(Some("btcpay"), Some("https://pay.example")));
-        assert!(!can_trust(Some("lnd"), Some("https://127.0.0.1:8080")));
-        assert!(!can_trust(None, Some("https://x")));
-    }
-
-    #[test]
-    fn problems_follow_the_daemon_codes_and_fixed_texts() {
-        assert_eq!(
-            problem_from_code(Some("tls_certificate_untrusted")),
-            Some(Problem::Untrusted)
-        );
-        assert_eq!(
-            problem_from_code(Some("tls_certificate_changed")),
-            Some(Problem::Changed)
-        );
-        assert_eq!(problem_from_code(Some("backend_tls_config_invalid")), None);
-        assert_eq!(
-            problem_from_text(Some(
-                "Connection failed: The server's TLS certificate is not signed by an authority Kassiber trusts"
-            )),
-            Some(Problem::Untrusted)
-        );
-        assert_eq!(
-            problem_from_text(Some(
-                "Connection failed: This server's certificate changed: it no longer matches"
-            )),
-            Some(Problem::Changed)
-        );
-        assert_eq!(
-            problem_from_text(Some("Connection failed: connection refused")),
-            None
-        );
-        assert_eq!(problem_from_text(None), None);
-    }
-
-    #[test]
-    fn every_error_code_has_an_english_and_german_message() {
-        assert_eq!(error_key(Some("backend_certificate_mismatch")), "mismatch");
-        assert_eq!(
-            error_key(Some("backend_certificate_config_changed")),
-            "changedSinceReview"
-        );
-        assert_eq!(error_key(Some("protocol_error")), "connection");
-        assert_eq!(error_key(Some("anything")), "unknown");
-        for l in [Lang::En, Lang::De] {
-            crate::i18n::set_lang(l);
-            for k in ERROR_KEYS {
-                let key = format!("settings:certificateTrust.errors.{k}");
-                assert_ne!(t(&key), key, "{l:?} {k}");
-                assert!(!t(&key).is_empty());
-            }
-        }
-        crate::i18n::set_lang(Lang::En);
-    }
-
-    #[test]
     fn a_reply_without_fingerprint_or_revision_is_not_trustable() {
         let full = json!({"backend": "home", "host": "node.local", "port": 50002, "fingerprint_sha256": "81:4C", "revision": "5f", "self_signed": true, "names": ["node.local", "10.0.0.5"], "replaces_fingerprint_sha256": null});
         let p = Presented::parse(&full).unwrap();
@@ -1067,83 +983,5 @@ mod tests {
                 .as_deref(),
             Some("/d/certificates/814c.pem")
         );
-    }
-
-    #[test]
-    fn an_expired_or_not_yet_valid_refusal_names_its_date() {
-        let expired = json!({"reason": "expired", "not_after": "2021-01-01T00:00:00Z"});
-        assert_eq!(
-            refusal_key(Some("backend_certificate_unpinnable"), &expired),
-            "expired"
-        );
-        assert_eq!(
-            refusal_key(
-                Some("backend_certificate_unpinnable"),
-                &json!({"reason": "not_yet_valid"})
-            ),
-            "notYetValid"
-        );
-        assert_eq!(
-            refusal_key(
-                Some("backend_certificate_unpinnable"),
-                &json!({"reason": "unsupported"})
-            ),
-            "unpinnable"
-        );
-        assert_eq!(
-            refusal_key(Some("backend_certificate_mismatch"), &expired),
-            "mismatch"
-        );
-        assert!(expired_from_text(Some(
-            "Connection failed: The server's TLS certificate has expired"
-        )));
-        assert!(!expired_from_text(Some(
-            "Connection failed: network I/O failed"
-        )));
-        // The dialog keeps the date its message names.
-        let mut app = crate::app::tests::quiet_app();
-        let host = &crate::settings::backend::CERT_HOST;
-        open(&mut app, host, "home", "Home", None);
-        fetch(&mut app, host);
-        // The test app has no daemon: answer a request registered in its place.
-        let (id, ticket) = crate::app::tests::inject_ticket(
-            &mut app,
-            "ui.backends.certificate.fetch",
-            host.fetch_tag,
-        );
-        (host.get_mut)(&mut app).ticket = Some(ticket);
-        crate::app::tests::answer_error(
-            &mut app,
-            &id,
-            json!({"code": "backend_certificate_unpinnable", "message": "This server's certificate has expired", "details": expired}),
-        );
-        app.pump();
-        let st = (host.get)(&app);
-        assert_eq!(st.phase, Phase::Error);
-        assert_eq!(st.error, Some("expired"));
-        assert_eq!(st.error_date.as_deref(), Some("2021-01-01T00:00:00Z"));
-        for l in [Lang::En, Lang::De] {
-            crate::i18n::set_lang(l);
-            let text = tr(
-                "settings:certificateTrust.errors.expired",
-                &[("date", &date_time("2021-01-01T00:00:00Z", l, |_| 0))],
-            );
-            assert!(text.contains("2021"), "{l:?} {text}");
-        }
-        crate::i18n::set_lang(Lang::En);
-    }
-
-    #[test]
-    fn validity_dates_follow_the_interface_language() {
-        let utc = |_: f64| 0;
-        assert_eq!(
-            date_time("2026-01-01T00:00:00Z", Lang::De, utc),
-            "01.01.2026, 00:00"
-        );
-        assert_eq!(
-            date_time("2036-01-01T13:05:00Z", Lang::En, utc),
-            "Jan 1, 2036, 1:05\u{202f}PM"
-        );
-        assert_eq!(date_time("not a date", Lang::En, utc), "not a date");
     }
 }

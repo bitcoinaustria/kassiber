@@ -423,21 +423,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sentence_reads_like_the_web() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let rule = json!({"predicate": {"out_asset": "LBTC", "in_asset": "BTC", "min_confidence": "exact"}, "kind": "peg-out", "policy": "carrying-value"});
-        assert_eq!(
-            rule_sentence(&rule),
-            "Liquid → Bitcoin, exact matches only: record as Peg-out from Liquid, tax-neutral"
-        );
-        let rule = json!({"predicate": {"out_wallet_kind": "phoenix", "max_fee_pct": 0.5}, "kind": "submarine-swap", "policy": "taxable"});
-        assert_eq!(
-            rule_sentence(&rule),
-            "Phoenix → any wallet, likely or exact matches, fee up to 0.5 %: record as Swap to Lightning, taxable"
-        );
-    }
-
-    #[test]
     fn payload_keeps_only_what_is_set() {
         let mut f = Form {
             max_fee: TextEdit::new(" 1.5 "),

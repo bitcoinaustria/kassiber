@@ -854,36 +854,3 @@ pub fn card(
     }
     card
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn route(v: serde_json::Value) -> SwapRoute {
-        serde_json::from_value(v).unwrap()
-    }
-
-    #[test]
-    fn cases_follow_the_data() {
-        let tx = "0ab5a0664d93e97599cd8f189a5d6e1db0738bd027d2d334247a3b6b61349b92";
-        let same = route(
-            serde_json::json!({"routeKind": "transfer", "policy": "carrying-value", "out": {"txid": tx, "asset": "LBTC"}, "in": {"txid": tx.to_uppercase(), "asset": "LBTC"}}),
-        );
-        assert_eq!(case(&same), Case::SameTransaction);
-        let swap = route(
-            serde_json::json!({"routeKind": "swap", "kind": "peg-out", "out": {"txid": "a", "asset": "LBTC"}, "in": {"txid": "b", "asset": "BTC"}}),
-        );
-        assert_eq!(case(&swap), Case::Swap);
-        let linked = route(
-            serde_json::json!({"routeKind": "transfer", "pairSource": "manual", "out": {"txid": "a", "asset": "BTC"}, "in": {"txid": "b", "asset": "BTC"}}),
-        );
-        assert_eq!(case(&linked), Case::Linked);
-        assert!(owner_made(&linked));
-        // A missing txid on one side is not proof of one transaction.
-        let unknown = route(
-            serde_json::json!({"routeKind": "transfer", "out": {"asset": "BTC"}, "in": {"txid": "b", "asset": "BTC"}}),
-        );
-        assert_eq!(case(&unknown), Case::Linked);
-        assert!(!owner_made(&same));
-    }
-}

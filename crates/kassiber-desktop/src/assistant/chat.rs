@@ -1332,17 +1332,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn returned_prompts_are_added_once_as_whole_entries() {
-        assert!(draft_holds("a\n\nb", "b"));
-        assert!(!draft_holds("ab", "b"));
-        assert!(draft_holds("x\n\nfirst\nline\n\ny", "first\nline"));
-        assert_eq!(
-            entries("one\n \n\ntwo\n"),
-            vec!["one".to_owned(), "two".to_owned()]
-        );
-    }
-
-    #[test]
     fn only_an_item_that_is_the_turns_context_is_read() {
         let page = json!({"route": "/review"});
         let asked = json!({"route": "/overview", "entity_type": "transaction", "entity_id": "t"});

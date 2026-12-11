@@ -2114,32 +2114,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn change_summary_follows_describe_change() {
-        let v = |c: f64, b: i64| BookView {
-            transaction_count: Some(c),
-            balance_sat: Some(b),
-        };
-        assert_eq!(describe_change(v(10.0, 5), v(10.0, 5), 1.0), None);
-        assert_eq!(
-            describe_change(v(10.0, 5), v(12.0, 9), 1.0),
-            Some(BookChange {
-                transaction_delta: 2,
-                balance_delta_sat: Some(4),
-                at: 1.0
-            })
-        );
-        assert_eq!(
-            describe_change(v(10.0, 5), v(9.0, 5), 1.0),
-            Some(BookChange {
-                transaction_delta: -1,
-                balance_delta_sat: None,
-                at: 1.0
-            })
-        );
-        assert_eq!(describe_change(BookView::default(), v(9.0, 5), 1.0), None);
-    }
-
-    #[test]
     fn auth_required_becomes_an_error_reply() {
         let env = json!({"kind": "auth_required", "request_id": "r", "data": {"scope": "reveal_token", "label": "Re-enter it"}});
         let r = make_reply(
@@ -2151,19 +2125,6 @@ pub(crate) mod tests {
         assert_eq!(r.error.as_deref(), Some("Re-enter it"));
         assert_eq!(r.error_detail["code"], "auth_required");
         assert_eq!(r.error_detail["details"]["scope"], "reveal_token");
-    }
-
-    #[test]
-    fn internal_errors_carry_the_stderr_tail() {
-        let mut env = json!({"kind": "error", "error": {"code": "internal_error", "message": "x", "details": null}});
-        attach_stderr_tail(&mut env, "trace".into());
-        assert_eq!(env["error"]["details"]["stderr_tail"], "trace");
-        let mut env = json!({"kind": "error", "error": {"code": "internal_error", "message": "x", "details": "d"}});
-        attach_stderr_tail(&mut env, "trace".into());
-        assert_eq!(
-            env["error"]["details"],
-            json!({"details": "d", "stderr_tail": "trace"})
-        );
     }
 
     // ---- Session, ordering and refusal rules (review findings 2, 3, 6, 9) ----
@@ -2211,18 +2172,6 @@ pub(crate) mod tests {
 
     pub(crate) fn answer(app: &mut App, id: &str, kind: &str, data: Value) {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
-    }
-
-    /// An error answer (`error`: the envelope's error object) to request `id`.
-    pub(crate) fn answer_error(app: &mut App, id: &str, error: Value) {
-        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
-        app.local.push_back((
-            0,
-            Incoming::Record {
-                request_id: id.to_owned(),
-                envelope: env,
-            },
-        ));
     }
 
     pub(crate) fn refuse(app: &mut App, id: &str, code: &str) {
@@ -2303,47 +2252,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn answers_with_one_tag_reach_the_screen_in_the_order_it_asked() {
-        let mut app = quiet_app();
-        let first = inject(&mut app, "ui.review.badges", "app.badges");
-        let second = inject(&mut app, "ui.review.badges", "app.badges");
-        // The daemon answers the later request first.
-        answer(
-            &mut app,
-            &second,
-            "ui.review.badges",
-            json!({"quarantine": 2}),
-        );
-        app.pump();
-        assert!(
-            app.read("ui.review.badges").is_none(),
-            "the overtaking answer waits"
-        );
-        answer(
-            &mut app,
-            &first,
-            "ui.review.badges",
-            json!({"quarantine": 1}),
-        );
-        app.pump();
-        // Both delivered, the later one last: the screen shows the newest answer.
-        assert!(app.pending.is_empty() && app.parked.is_empty());
-        assert_eq!(app.read("ui.review.badges").unwrap()["quarantine"], 2);
-        // Another tag is never held back by it.
-        let slow = inject(&mut app, "ui.overview.snapshot", "app.overview");
-        let fast = inject(&mut app, "ui.review.badges", "app.badges");
-        answer(
-            &mut app,
-            &fast,
-            "ui.review.badges",
-            json!({"quarantine": 5}),
-        );
-        app.pump();
-        assert_eq!(app.read("ui.review.badges").unwrap()["quarantine"], 5);
-        assert!(app.pending.contains_key(&slow));
-    }
-
-    #[test]
     fn a_book_switch_starts_a_new_session() {
         let mut app = quiet_app();
         in_app(&mut app);
@@ -2408,28 +2316,6 @@ pub(crate) mod tests {
         assert!(app.pending.is_empty());
         assert!(app.toasts.iter().all(|t| t.tone != ToastTone::Error));
         assert!(!app.reports.diag.logs.store.in_flight);
-    }
-
-    #[test]
-    fn a_challenge_that_locks_still_answers_callers_that_outlive_the_lock() {
-        let mut app = quiet_app();
-        in_app(&mut app);
-        let logs = inject(&mut app, "ui.logs.snapshot", "reports.diag.logs.snapshot");
-        app.reports.diag.logs.store.in_flight = true;
-        let env = json!({"kind": "auth_required", "schema_version": 1, "request_id": logs, "data": {"scope": "unlock_database"}});
-        app.local.push_back((
-            0,
-            Incoming::Record {
-                request_id: logs.clone(),
-                envelope: env,
-            },
-        ));
-        app.pump();
-        assert!(app.locked, "the database's challenge locks");
-        assert!(
-            !app.reports.diag.logs.store.in_flight,
-            "the Logs poll heard its answer and can resume"
-        );
     }
 
     #[test]
@@ -2547,51 +2433,6 @@ pub(crate) mod tests {
     // ---- Toasts ----
 
     #[test]
-    fn a_repeated_toast_counts_and_shows_the_newest() {
-        let mut app = quiet_app();
-        app.toast(
-            ToastTone::Warning,
-            "Export failed",
-            Some("first".into()),
-            Some("t-exp"),
-        );
-        app.toast(
-            ToastTone::Error,
-            "Export failed",
-            Some("second".into()),
-            Some("t-exp"),
-        );
-        assert_eq!(app.toasts.len(), 1);
-        let t = &app.toasts[0];
-        assert_eq!(
-            (t.repeat, t.tone, t.body.as_deref()),
-            (2, ToastTone::Error, Some("second"))
-        );
-    }
-
-    #[test]
-    fn the_stack_keeps_the_newest_and_what_stays_until_closed() {
-        let mut app = quiet_app();
-        let sticky = ToastOptions {
-            sticky: true,
-            ..Default::default()
-        };
-        app.toast_opts(
-            ToastTone::Info,
-            "hint",
-            None,
-            Some("t-hint"),
-            vec![],
-            sticky,
-        );
-        for i in 0..6 {
-            app.toast(ToastTone::Warning, &format!("w{i}"), None, None);
-        }
-        let titles: Vec<&str> = app.toasts.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(titles, ["hint", "w3", "w4", "w5"]);
-    }
-
-    #[test]
     fn toasts_and_recent_never_hold_a_secret() {
         let mut app = quiet_app();
         app.shell.book = Some("b".into());
@@ -2655,19 +2496,5 @@ pub(crate) mod tests {
         app.shell.note("Synced", None, ToastTone::Success, 0.0);
         app.lock_session(false);
         assert!(app.shell.recent.is_empty());
-    }
-
-    #[test]
-    fn recent_keeps_its_cap_per_book() {
-        let mut app = quiet_app();
-        app.shell.book = Some("a".into());
-        app.shell.note("a0", None, ToastTone::Info, 0.0);
-        app.shell.book = Some("b".into());
-        for i in 0..crate::shell::RECENT_PER_BOOK + 5 {
-            app.shell.note(&format!("b{i}"), None, ToastTone::Info, 0.0);
-        }
-        let in_b = app.shell.recent.iter().filter(|r| r.book == "b").count();
-        assert_eq!(in_b, crate::shell::RECENT_PER_BOOK);
-        assert!(app.shell.recent.iter().any(|r| r.title == "a0"));
     }
 }

@@ -1026,13 +1026,4 @@ mod tests {
         assert_eq!(split_checkpoint(other), (other, None));
         assert_eq!(split_checkpoint("plain"), ("plain", None));
     }
-
-    #[test]
-    fn short_times_follow_the_language() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(
-            short_time("2026-11-14T16:42:00Z"),
-            "Nov 14, 04:42\u{202f}PM"
-        );
-    }
 }

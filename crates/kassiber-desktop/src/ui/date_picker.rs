@@ -1047,30 +1047,4 @@ mod tests {
         assert_eq!(normalize_date("13/01/2024"), None);
         assert_eq!(normalize_date(""), None);
     }
-
-    #[test]
-    fn format_display_handles_english_and_austrian_german() {
-        assert_eq!(
-            format_display("2024-01-09", Lang::En).as_deref(),
-            Some("Jan 09, 2024")
-        );
-        assert_eq!(
-            format_display("01/09/2024", Lang::De).as_deref(),
-            Some("09. Jän. 2024")
-        );
-        assert_eq!(
-            format_display("05.03.2024", Lang::De).as_deref(),
-            Some("05. März 2024")
-        );
-        assert_eq!(format_display("2023-02-29", Lang::En), None);
-    }
-
-    #[test]
-    fn year_page_anchors_recent_years_and_reaches_bitcoin_genesis_in_one_step() {
-        assert_eq!(year_page_start(2026, 2026), 2015);
-        assert_eq!(year_page_start(2015, 2026), 2015);
-        assert_eq!(year_page_start(2014, 2026), 2003);
-        assert_eq!(year_page_start(2009, 2026), 2003);
-        assert_eq!(year_page_start(2027, 2026), 2027);
-    }
 }

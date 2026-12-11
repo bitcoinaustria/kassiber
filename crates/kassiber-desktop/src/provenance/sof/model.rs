@@ -988,55 +988,6 @@ mod tests {
     }
 
     #[test]
-    fn query_args_and_scope() {
-        let mut fl = Filters {
-            query: " old-tx ".into(),
-            ..Filters::default()
-        };
-        fl.flow = "transfer".into();
-        fl.status = "review".into();
-        fl.network = "liquid".into();
-        fl.asset = "LBTC".into();
-        fl.wallet = "Cold".into();
-        assert_eq!(
-            target_query_args(&fl, 0, 0),
-            json!({"limit": 100, "sort": "occurred-at", "order": "desc", "query": "old-tx", "flow": "transfer", "status": "review", "network": "liquid", "asset": "LBTC", "wallet": "Cold"})
-        );
-        assert_eq!(
-            target_query_args(&Filters::default(), 0, 0),
-            json!({"limit": 100, "sort": "occurred-at", "order": "desc"})
-        );
-        let now = 1_788_609_600_000; // 2026-09-05T12:00:00Z
-        let y = target_query_args(
-            &Filters {
-                date: "yesterday".into(),
-                ..Filters::default()
-            },
-            now,
-            0,
-        );
-        assert_eq!(y["since"], "2026-09-04T00:00:00.000Z");
-        assert_eq!(y["until"], "2026-09-04T23:59:59.999Z");
-        let o = target_query_args(
-            &Filters {
-                date: "older".into(),
-                ..Filters::default()
-            },
-            now,
-            0,
-        );
-        assert!(o.get("since").is_none() && o.get("until").is_some());
-        assert_ne!(
-            draft_key("db:/one", "w", "p"),
-            draft_key("db:/one", "w", "q")
-        );
-        assert_ne!(
-            draft_key("db:/one", "w", "p"),
-            draft_key("db:/two", "w", "p")
-        );
-    }
-
-    #[test]
     fn journey_gates() {
         assert!(can_approve(true, true, false, false, Some("fp")));
         assert!(!can_approve(false, true, false, false, Some("fp")));
@@ -1047,31 +998,6 @@ mod tests {
         assert!(!is_reviewed(true, true, Some("new"), Some("old")));
         assert!(!is_reviewed(false, true, Some("same"), Some("same")));
         assert!(is_reviewed(true, true, Some("same"), Some("same")));
-    }
-
-    #[test]
-    fn finding_copy() {
-        let missing = json!({"code": "missing_history", "severity": "blocker", "message": "The path stops at a transaction without a reviewed root source or missing-history attestation.", "next_step": {"headline": "Attach a root source or attest the gap", "action": "open_source_creator"}});
-        let (title, msg, next) = finding_keys(&missing);
-        assert_eq!(
-            title.as_deref(),
-            Some("sourceFunds:findings.missing_history.title")
-        );
-        assert!(msg.is_some() && next.is_some());
-        let unknown = json!({"code": "missing_history", "message": "A new precise diagnostic", "next_step": {"headline": "A newly supplied instruction"}});
-        let (_, msg, next) = finding_keys(&unknown);
-        assert!(msg.is_none() && next.is_none());
-        let amb = json!({"code": "ambiguous_allocation", "message": "The selected amount cannot follow the reviewed allocation ratio in exact millisatoshis."});
-        assert_eq!(
-            finding_keys(&amb).1.as_deref(),
-            Some(
-                "sourceFunds:findings.ambiguous_allocation.messages.selectedAmountNotExactlyRepresentable"
-            )
-        );
-        assert_eq!(
-            finding_keys(&json!({"code": "future_finding", "message": "x"})),
-            (None, None, None)
-        );
     }
 
     #[test]

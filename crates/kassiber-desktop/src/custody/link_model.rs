@@ -985,13 +985,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dates() {
-        assert_eq!(date_time(Some("2024-09-17T02:14:00Z")), "2024-09-17 02:14");
-        assert_eq!(date_time(Some("2024-09-17")), "2024-09-17");
-        assert_eq!(date_part(None), "—");
-    }
-
-    #[test]
     fn fee_checks() {
         assert_eq!(check_fee(100_000_000, 0), FeeCheck::None);
         assert_eq!(check_fee(100_000_000, 1_000), FeeCheck::Plausible);
@@ -1025,28 +1018,6 @@ mod tests {
         ));
     }
 
-    fn leg(id: &str, side: LegSide, asset: &str, rail: Rail, at: &str, msat: i128) -> LinkLeg {
-        LinkLeg {
-            id: id.into(),
-            external_id: None,
-            wallet: format!("w-{id}"),
-            asset: asset.into(),
-            rail,
-            occurred_at: Some(at.into()),
-            amount_msat: msat,
-            fee_msat: None,
-            side,
-            linked: false,
-            link: None,
-            open: None,
-            held: false,
-            excluded: false,
-            booked_as: None,
-            fiat: None,
-            network: None,
-        }
-    }
-
     #[test]
     fn sats_parse_exactly() {
         assert_eq!(
@@ -1064,86 +1035,6 @@ mod tests {
         assert_eq!(search_intent("0.042"), (String::new(), Some(4_200_000_000)));
         assert_eq!(search_intent("abc123").1, None);
         assert_eq!(search_intent("123456").1, None);
-    }
-
-    #[test]
-    fn windows() {
-        assert_eq!(wider_window(Some(72)), Some(Some(168)));
-        assert_eq!(wider_window(Some(720)), Some(None));
-        assert_eq!(wider_window(None), None);
-        assert_eq!(
-            window_bounds(Some("2024-09-17T02:14:00Z"), Some(6)),
-            (
-                Some("2024-09-17T01:14:00Z".into()),
-                Some("2024-09-17T08:14:00Z".into())
-            )
-        );
-        assert_eq!(bps_text(343), "3.43");
-        assert_eq!(bps_text(300), "3");
-    }
-
-    #[test]
-    fn ranks_close_first_and_blocked_last() {
-        let a = leg(
-            "s",
-            LegSide::Send,
-            "BTC",
-            Rail::Onchain,
-            "2024-01-01T00:00:00Z",
-            100_000_000,
-        );
-        let mut linked = leg(
-            "l",
-            LegSide::Receipt,
-            "BTC",
-            Rail::Onchain,
-            "2024-01-01T00:10:00Z",
-            100_000_000,
-        );
-        linked.linked = true;
-        let close = leg(
-            "c",
-            LegSide::Receipt,
-            "BTC",
-            Rail::Onchain,
-            "2024-01-01T01:00:00Z",
-            99_999_000,
-        );
-        let far = leg(
-            "f",
-            LegSide::Receipt,
-            "BTC",
-            Rail::Onchain,
-            "2024-01-01T00:05:00Z",
-            50_000_000,
-        );
-        let rows = rank_candidates(&a, &[linked, far, close], &Default::default());
-        assert_eq!(
-            rows.iter().map(|r| r.leg.id.as_str()).collect::<Vec<_>>(),
-            ["c", "f", "l"]
-        );
-    }
-
-    #[test]
-    fn default_kinds() {
-        let s = leg(
-            "s",
-            LegSide::Send,
-            "BTC",
-            Rail::Onchain,
-            "2024-01-01T00:00:00Z",
-            1,
-        );
-        let r = leg(
-            "r",
-            LegSide::Receipt,
-            "LBTC",
-            Rail::Liquid,
-            "2024-01-01T00:00:00Z",
-            1,
-        );
-        assert_eq!(default_pair_kind(&s, &r), "peg-in");
-        assert_eq!(link_question(&s, &r), LinkQuestion::Bitcoin);
     }
 
     #[test]

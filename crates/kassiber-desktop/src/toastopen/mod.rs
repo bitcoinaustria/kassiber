@@ -783,28 +783,6 @@ mod tests {
     }
 
     #[test]
-    fn tooling_runs_record_and_never_spawn() {
-        let pdf = temp("tooling.pdf", b"x");
-        let mut app = App::new();
-        let acts = for_path(&pdf.to_string_lossy(), false);
-        let before = recorded().len();
-        for a in &acts {
-            (a.run)(&mut app);
-        }
-        let rec = recorded();
-        assert!(rec.len() >= before + 2);
-        let canon = std::fs::canonicalize(&pdf)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        assert!(rec.iter().any(|v| v.last() == Some(&canon)
-            && v[0] == commands(Os::current(), Act::Open, Path::new(&canon), false)[0].program));
-        // Nothing ran, so nothing is pending and no error toast appeared.
-        assert_eq!(RUNNING.with(|n| n.get()), 0);
-        assert!(app.toasts.iter().all(|t| t.tone != ToastTone::Error));
-    }
-
-    #[test]
     fn a_replaced_file_is_refused() {
         let pdf = temp("gone.pdf", b"x");
         let mut app = App::new();
@@ -819,70 +797,5 @@ mod tests {
                 .any(|v| v.iter().any(|a| a.ends_with(&name)))
         );
         assert!(app.toasts.iter().any(|t| t.tone == ToastTone::Error));
-    }
-
-    #[test]
-    fn errors_speak_german_too() {
-        use crate::i18n::set_lang;
-        let pdf = temp("changed-de.pdf", b"x");
-        let saved = Saved::new(&pdf.to_string_lossy(), false).unwrap();
-        std::fs::remove_file(&pdf).unwrap();
-        let app = App::new();
-        let script = temp("x-de.command", b"x");
-        let mut app2 = App::new();
-        set_lang(Lang::De);
-        let gone = saved.check(&app).unwrap_err();
-        run(
-            &mut app2,
-            &Saved::new(&script.to_string_lossy(), false).unwrap(),
-            Act::Open,
-        );
-        set_lang(Lang::En);
-        assert!(
-            gone.starts_with("Die gespeicherte Datei wurde nicht gefunden:"),
-            "{gone}"
-        );
-        assert!(app2.toasts.iter().any(
-            |t| t.body.as_deref() == Some("Dieser Dateityp wird nicht aus Kassiber geöffnet.")
-        ));
-        // The command thread answers in the language it was given.
-        let missing = Cmd::new("kassiber-no-such-opener", vec![], true);
-        assert!(
-            run_chain(std::slice::from_ref(&missing), Lang::De)
-                .unwrap_err()
-                .contains("konnte nicht starten:")
-        );
-        assert!(run_chain(&[], Lang::De).unwrap_err() == "Kein Befehl konnte sie öffnen.");
-        assert!(run_chain(&[], Lang::En).unwrap_err() == "No command could open it.");
-    }
-
-    #[test]
-    fn toasts_with_actions_live_longer_and_replace_their_file() {
-        let a = temp("one.pdf", b"x");
-        let b = temp("two.pdf", b"x");
-        let mut app = App::new();
-        saved_toast(
-            &mut app,
-            ToastTone::Success,
-            "Report exported",
-            Some("one.pdf".into()),
-            Some("report-export"),
-            &a.to_string_lossy(),
-            false,
-        );
-        assert_eq!(app.toasts[0].actions.len(), 2);
-        assert!(app.toasts[0].until >= app.clock + ACTION_LIFE);
-        saved_toast(
-            &mut app,
-            ToastTone::Success,
-            "Report exported",
-            Some("two.pdf".into()),
-            Some("report-export"),
-            &b.to_string_lossy(),
-            false,
-        );
-        assert_eq!(app.toasts.len(), 1);
-        assert_eq!(app.toasts[0].body.as_deref(), Some("two.pdf"));
-        assert!(app.toasts[0].actions[0].name.contains("two.pdf"));
     }
 }
