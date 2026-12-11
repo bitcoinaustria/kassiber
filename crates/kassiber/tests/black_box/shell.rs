@@ -290,21 +290,18 @@ fn test_onboarding_on_an_existing_installation_keeps_server_names_and_an_absent_
 #[test]
 fn test_onboarding_on_an_existing_installation_keeps_its_built_in_server_choice() {
     let sandbox = initialized();
+    let chosen = |set: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend_setup_mode": "default",
+            "backend": {"name": "esplora-mempool-space", "kind": "esplora",
+                "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"}})
+    };
     let pairs = [
-        (
-            "ui.onboarding.complete",
-            json!({"workspace_label": "Main", "profile_label": "Book",
-                "backend_setup_mode": "default"}),
-        ),
+        ("ui.onboarding.complete", chosen("Main")),
         ("ui.backends.settings.list", json!({})),
-        // A server chosen in built-in setup is the folder's policy, which stays.
-        (
-            "ui.onboarding.complete",
-            json!({"workspace_label": "Second", "profile_label": "Book",
-                "backend_setup_mode": "default",
-                "backend": {"name": "esplora-mempool-space", "kind": "esplora",
-                    "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"}}),
-        ),
+        // The same request for another books set: the server is stored now, and it is the
+        // folder's policy, which stays. Nothing is created, so nothing conflicts.
+        ("ui.onboarding.complete", chosen("Second")),
         ("ui.backends.settings.list", json!({})),
     ];
     let lines = sandbox.daemon(&requests(&pairs));
@@ -312,6 +309,8 @@ fn test_onboarding_on_an_existing_installation_keeps_its_built_in_server_choice(
         .iter()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    assert_eq!(r[0]["data"]["backend"]["name"], "esplora-mempool-space");
     assert_eq!(r[2]["data"]["existing_installation"], true, "{}", r[2]);
     assert_eq!(r[2]["data"]["backend"], Value::Null);
     assert_eq!(

@@ -138,7 +138,7 @@ impl Config {
             kind = optional_string(backend, "kind")?;
             url = optional_string(backend, "url")?;
             if name.is_some() || kind.is_some() || url.is_some() {
-                let (Some(n), Some(k), Some(_)) = (&name, &kind, &url) else {
+                let (Some(_), Some(k), Some(_)) = (&name, &kind, &url) else {
                     return Err(AppError::new(
                         "validation",
                         "backend requires name, kind, and url",
@@ -152,20 +152,6 @@ impl Config {
                         format!("Unsupported backend kind '{k}'"),
                     )
                     .with_hint(format!("Choose one of: {}", kinds.join(", "))));
-                }
-                let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
-                if conn
-                    .query_row("SELECT 1 FROM backends WHERE name = ?", [&lowered], |_| {
-                        Ok(())
-                    })
-                    .optional()
-                    .map_err(sql_error)?
-                    .is_some()
-                {
-                    return Err(
-                        AppError::new("conflict", format!("Backend '{n}' already exists"))
-                            .with_hint("Choose a different backend name."),
-                    );
                 }
             }
         }
@@ -210,6 +196,24 @@ impl Config {
                 .optional()
                 .map_err(sql_error)?
                 .is_some();
+            // A server named like a stored one is refused, unless this installation keeps its
+            // policy and ignores the server built-in setup chose.
+            if let Some(n) = name.as_deref().filter(|_| !(existing && mode == "default")) {
+                let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
+                if conn
+                    .query_row("SELECT 1 FROM backends WHERE name = ?", [&lowered], |_| {
+                        Ok(())
+                    })
+                    .optional()
+                    .map_err(sql_error)?
+                    .is_some()
+                {
+                    return Err(
+                        AppError::new("conflict", format!("Backend '{n}' already exists"))
+                            .with_hint("Choose a different backend name."),
+                    );
+                }
+            }
             let workspace = crate::workspaces::create(conn, &s(workspace_label.as_str()), sources)
                 .map_err(|e| {
                     if existing && e.code == "conflict" {
