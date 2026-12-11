@@ -34,7 +34,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
     ("cancelled", "Cancelled."),
     (
         "tool_loop_max_iterations",
-        "Stopped at the tool-loop iteration limit. Continue with the remaining cases; check the review receipt before retrying an uncertain apply. Use --tool-loop-max-iterations for a larger bounded turn.",
+        "Paused after the round limit. Reply \"Keep going: finish the task.\" and it picks up where it stopped; check the review receipt before retrying an uncertain apply. Use --tool-loop-max-iterations for a larger bounded turn.",
     ),
     (
         "length",

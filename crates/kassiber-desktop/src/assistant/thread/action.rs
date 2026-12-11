@@ -1900,6 +1900,7 @@ mod tests {
             prompt: String::new(),
             generated: false,
             new_files: vec![],
+            carried: vec![],
         });
         rt.frame(1.0 / 60.0);
         press(&mut rt, "asst-approval-x1-approve");

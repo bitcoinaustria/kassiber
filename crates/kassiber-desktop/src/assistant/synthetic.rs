@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::assistant::chat::Queued;
 use crate::assistant::model::{
     AttachmentView, ChatFile, Consent, FileState, Msg, MsgStatus, Role, SessionList, SessionRow,
     ThinkingSegment, ToolCall, ToolStatus,
@@ -1104,17 +1105,120 @@ pub fn load_streaming(a: &mut App) {
         (6.0, Some(1.2)),
     );
     if let Some(book) = super::chat::book_now(a) {
-        a.assistant.queued = vec![super::chat::Queued {
-            prompt: "And which swaps?".into(),
-            pin: None,
-            context: super::screen::context_for("/overview", ""),
-            handoff: false,
-            book,
-        }];
+        a.assistant.queued = vec![queued("lq1", "And which swaps?", vec![], book)];
     }
 }
 
-/// Files staged in the composer: a ready CSV, an uploading PDF and one a message already sent.
+fn queued(id: &str, prompt: &str, files: Vec<ChatFile>, book: super::chat::Book) -> Queued {
+    Queued {
+        id: id.into(),
+        prompt: prompt.into(),
+        files,
+        pin: None,
+        context: super::screen::context_for("/overview", ""),
+        handoff: false,
+        book,
+    }
+}
+
+/// The queue tray: an answer streaming with `n` questions waiting behind it (three fit, more
+/// scroll). The second is long enough to cut at two lines and carries a file.
+pub fn load_queue(a: &mut App, n: usize) {
+    load_streaming(a);
+    // The default scene book has no ids yet; the rows only need a book to belong to.
+    let book = super::chat::book_now(a).unwrap_or_else(|| ("synthetic".into(), "book".into()));
+    let ledger = ChatFile {
+        key: "file-q1".into(),
+        view: AttachmentView {
+            filename: "kraken-ledger-2025.csv".into(),
+            kind: Some("delimited".into()),
+            size_bytes: Some(48_213),
+        },
+        state: FileState::Ready,
+        book: Some(book.clone()),
+    };
+    let rows: [(&str, Vec<ChatFile>); 5] = [
+        ("And which swaps?", vec![]),
+        (
+            "Here is the Kraken ledger for March. Does every withdrawal in it have a matching deposit in cold storage, and which of them are still missing a price before I can export the year?",
+            vec![ledger],
+        ),
+        ("Then prepare the 2025 tax export.", vec![]),
+        ("Which wallets have not synced this week?", vec![]),
+        ("Show my cash flow for the last six months.", vec![]),
+    ];
+    a.assistant.queued = rows
+        .into_iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, (prompt, files))| queued(&format!("sq{i}"), prompt, files, book.clone()))
+        .collect();
+}
+
+/// A reply that narrates between its calls, built from the stream's own records so its flow is
+/// the recorded one: a sentence, a read, reasoning, another sentence, a read that fails (its
+/// card stays where it happened), then the reasoning it is in now, live at the bottom. `done`:
+/// the same turn after its answer, the steps folded under the summary and the card left out.
+pub fn load_interleaved(a: &mut App, done: bool) {
+    let u = Msg::new(
+        "iu1",
+        Role::User,
+        "Are my March transfers matched and priced?",
+    );
+    let mut ans = assistant("ia1", "");
+    ans.status = MsgStatus::Pending;
+    let text = |t: &str| json!({"kind": "ai.chat.delta", "data": {"delta": {"content": t}}});
+    let think = |t: &str| json!({"kind": "ai.chat.delta", "data": {"delta": {"reasoning": t}}});
+    let waiting = || json!({"kind": "ai.chat.status", "data": {"phase": "waiting_for_model"}});
+    let called = |id: &str, name: &str| json!({"kind": "ai.chat.tool_call", "data": {"call_id": id, "name": name, "arguments": {}, "kind_class": "read_only"}});
+    let mut records = vec![
+        text("I'll look at the transfers first, then at their prices."),
+        called("ic1", "ui.journals.transfers.list"),
+        json!({"kind": "ai.chat.tool_result", "data": {"call_id": "ic1", "ok": true, "envelope": {"kind": "ui.journals.transfers.list", "data": {"summary": {"journal_transfer_entries": 14, "manual_pairs": 2}}}}}),
+        waiting(),
+        think(
+            "Fourteen transfer entries, two paired by hand. Two outbound transfers in March have no inbound leg yet: the Kraken withdrawal and the Liquid peg-in.",
+        ),
+        text("Two transfers are still unmatched. Checking whether they are priced."),
+        called("ic2", "ui.rates.coverage"),
+        json!({"kind": "ai.chat.tool_result", "data": {"call_id": "ic2", "ok": false, "reason": "rate_cache_unavailable", "message": "The rate cache has no EUR prices for March 2025."}}),
+        waiting(),
+        think(
+            "The coverage read failed, so I cannot say which of the two is priced. I can still name both transfers and say what is missing.",
+        ),
+    ];
+    if done {
+        records.push(text(
+            "Two March transfers still need a match: the **0.25 BTC** Kraken withdrawal on 11 March and the **0.1 BTC** peg-in on 2 April. I could not check their prices: the rate cache has no EUR prices for March 2025.",
+        ));
+    }
+    let mut parser = super::think::ThinkParser::default();
+    for r in &records {
+        super::stream::apply_record(&mut ans, r, &mut parser, false);
+    }
+    if done {
+        ans.status = MsgStatus::Done;
+    }
+    let segs: Vec<String> = ans
+        .thinking_segments
+        .iter()
+        .filter(|s| !s.content.is_empty())
+        .map(|s| format!("think:{}", s.id))
+        .collect();
+    a.assistant.messages = vec![u, ans];
+    a.assistant.streaming = !done;
+    a.assistant.synthetic = true;
+    let end = done.then_some(1.1);
+    let mut steps = vec![("call:ic1", 10.8, Some(9.9))];
+    if let [first, second] = segs.as_slice() {
+        steps.push((first.as_str(), 9.6, Some(6.2)));
+        steps.push((second.as_str(), 3.7, end));
+    }
+    super::thread::work::seed(a, "ia1", &steps, (11.4, end));
+}
+
+/// Files staged in the composer for the next message: a ready CSV, an uploading PDF and a
+/// ready image.
 pub fn files() -> Vec<ChatFile> {
     vec![
         ChatFile {

@@ -1,14 +1,18 @@
 //! The `ai.chat` stream reducers of `daemon/stream.ts`, as pure functions: each progress record
-//! (`ai.chat.status`, `.delta`, `.tool_call`, `.tool_result`, `.tool_consent_required`) updates
-//! the running assistant message. Tool cards are updates keyed by `call_id`: the same call shows
+//! (`ai.chat.status`, `.delta`, `.tool_call`, `.tool_result`, `.tool_consent_required`) updates the running assistant message. Tool cards are updates keyed by `call_id`: the same call shows
 //! up before its approval and again when it starts running. A status label is a loading hint,
 //! never reasoning; only `delta.reasoning` and inline `<think>` text feed the reasoning panes.
+//!
+//! The reducers also record the order things arrive in (`Msg::flow`): a reasoning round where
+//! its first text starts, a run of answer text, a tool call. The work timeline draws from it
+//! (`thread::message::work_log`), so text a reply writes before it goes on working stays where
+//! it was said, and what the reply is doing now is the last thing in it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
-use super::model::{Consent, Msg, MsgStatus, ThinkingSegment, ToolCall, ToolStatus};
+use super::model::{Consent, Flow, Msg, MsgStatus, ThinkingSegment, ToolCall, ToolStatus};
 use super::think::ThinkParser;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -76,27 +80,63 @@ pub fn begin_segment(m: &mut Msg) {
             return;
         }
     }
-    m.thinking_segments.push(ThinkingSegment {
-        id: make_id("seg"),
-        content: String::new(),
-    });
+    push_segment(m, String::new());
+}
+
+fn push_segment(m: &mut Msg, content: String) {
+    let id = make_id("seg");
+    m.flow.push(Flow::Seg(id.clone()));
+    m.thinking_segments.push(ThinkingSegment { id, content });
 }
 
 fn active_segment(m: &Msg) -> Option<String> {
     m.thinking_segments.last().map(|s| s.id.clone())
 }
 
+/// Reasoning text for the current round. Reasoning that resumes after text or a tool call is a
+/// round of its own, so the flow stays in the order things arrived; a round opened empty (a
+/// status record) starts where its first text does.
 pub fn append_thinking(m: &mut Msg, add: &str) {
     if add.is_empty() {
         return;
     }
-    match m.thinking_segments.last_mut() {
-        Some(last) => last.content.push_str(add),
-        None => m.thinking_segments.push(ThinkingSegment {
-            id: make_id("seg"),
-            content: add.to_owned(),
-        }),
+    let Some(last) = m.thinking_segments.last_mut() else {
+        return push_segment(m, add.to_owned());
+    };
+    let here = Flow::Seg(last.id.clone());
+    if m.flow.last() == Some(&here) {
+        last.content.push_str(add);
+    } else if last.content.is_empty() {
+        last.content.push_str(add);
+        m.flow.retain(|f| *f != here);
+        m.flow.push(here);
+    } else {
+        push_segment(m, add.to_owned());
     }
+}
+
+/// Answer text. Text that follows a reasoning round or a tool call starts a new run, set off
+/// from the text before it by a blank line: each provider round's text is its own paragraph.
+pub fn append_text(m: &mut Msg, add: &str) {
+    if add.is_empty() {
+        return;
+    }
+    if let Some(Flow::Text(_, end)) = m.flow.last_mut()
+        && *end == m.content.len()
+    {
+        m.content.push_str(add);
+        *end = m.content.len();
+        return;
+    }
+    if !m.content.trim_end().is_empty() {
+        let breaks = m.content.len() - m.content.trim_end_matches('\n').len();
+        for _ in breaks..2 {
+            m.content.push('\n');
+        }
+    }
+    let start = m.content.len();
+    m.content.push_str(add);
+    m.flow.push(Flow::Text(start, m.content.len()));
 }
 
 fn tool_result_status(data: &Value) -> ToolStatus {
@@ -132,7 +172,10 @@ fn upsert(m: &mut Msg, next: ToolCall, keep_approval: bool) {
                 c.review_preview = preview;
             }
         }
-        None => m.tool_calls.push(next),
+        None => {
+            m.flow.push(Flow::Call(next.call_id.clone()));
+            m.tool_calls.push(next);
+        }
     }
 }
 
@@ -151,8 +194,12 @@ pub fn apply_record(m: &mut Msg, record: &Value, parser: &mut ThinkParser, abort
             }
             let mut visible = String::new();
             let mut thinking = String::new();
+            // Which came first when one record carries both: the reasoning, unless the text
+            // ran up to an inline `<think>` this record opened.
+            let mut thinking_first = true;
             if !content.is_empty() {
                 let s = parser.feed(content);
+                thinking_first = s.thinking.is_empty() || parser.thinking_led();
                 visible = s.content;
                 thinking = s.thinking;
             }
@@ -161,11 +208,16 @@ pub fn apply_record(m: &mut Msg, record: &Value, parser: &mut ThinkParser, abort
                 return;
             }
             m.status = MsgStatus::Streaming;
-            m.content.push_str(&visible);
             if visible.is_empty() && !thinking.is_empty() {
                 m.activity_label = Some("Thinking".into());
             }
-            append_thinking(m, &thinking);
+            if thinking_first {
+                append_thinking(m, &thinking);
+                append_text(m, &visible);
+            } else {
+                append_text(m, &visible);
+                append_thinking(m, &thinking);
+            }
         }
         Some("ai.chat.status") => {
             let phase = d["phase"].as_str().unwrap_or("");
@@ -236,6 +288,7 @@ pub fn apply_record(m: &mut Msg, record: &Value, parser: &mut ThinkParser, abort
                 }
                 None => {
                     let segment_id = active_segment(m);
+                    m.flow.push(Flow::Call(id.to_owned()));
                     m.tool_calls.push(ToolCall {
                         call_id: id.to_owned(),
                         name: "Tool".into(),
@@ -429,6 +482,118 @@ mod tests {
         assert_eq!(m.thinking_segments.len(), 1);
         assert_eq!(m.thinking_segments[0].content, "Let me see.more");
         assert_eq!(m.status, MsgStatus::Streaming);
+        // In the order it arrived: the round's reasoning, then the text.
+        let seg = m.thinking_segments[0].id.clone();
+        assert_eq!(m.flow, vec![Flow::Seg(seg), Flow::Text(0, 6)]);
+    }
+
+    fn text(t: &str) -> Value {
+        rec("ai.chat.delta", json!({"delta": {"content": t}}))
+    }
+
+    fn reasoning(t: &str) -> Value {
+        rec("ai.chat.delta", json!({"delta": {"reasoning": t}}))
+    }
+
+    fn call(id: &str) -> Value {
+        rec(
+            "ai.chat.tool_call",
+            json!({"call_id": id, "name": "ui.overview.snapshot", "kind_class": "read_only"}),
+        )
+    }
+
+    /// The flow records what arrived in order. Text deltas extend their run; text after a call
+    /// is a run of its own, set off by a blank line (each round's text is its own paragraph);
+    /// a call's later records (its result, its consent) do not move it.
+    #[test]
+    fn the_flow_records_text_runs_and_calls_in_order() {
+        let mut m = fresh();
+        let mut p = ThinkParser::default();
+        for r in [text("Let me "), text("check."), call("c1")] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        apply_record(
+            &mut m,
+            &rec("ai.chat.tool_result", json!({"call_id": "c1", "ok": true})),
+            &mut p,
+            false,
+        );
+        for r in [text("Two"), text(" transfers.")] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        assert_eq!(m.content, "Let me check.\n\nTwo transfers.");
+        assert_eq!(
+            m.flow,
+            vec![
+                Flow::Text(0, 13),
+                Flow::Call("c1".into()),
+                Flow::Text(15, 29)
+            ]
+        );
+        assert_eq!(&m.content[15..29], "Two transfers.");
+        // Text that already ends its paragraph gets no second break.
+        let mut m = fresh();
+        for r in [text("One.\n"), call("c1"), text("Two.")] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        assert_eq!(m.content, "One.\n\nTwo.");
+        // A result for a call the stream never announced is recorded where it arrived.
+        apply_record(
+            &mut m,
+            &rec("ai.chat.tool_result", json!({"call_id": "c9", "ok": true})),
+            &mut p,
+            false,
+        );
+        assert_eq!(m.flow.last(), Some(&Flow::Call("c9".into())));
+    }
+
+    /// Reasoning stays in the order it arrived: what resumes after text or a call is a round of
+    /// its own, and a round a status record opened empty starts where its first text does.
+    #[test]
+    fn reasoning_keeps_its_place_in_the_flow() {
+        let mut m = fresh();
+        let mut p = ThinkParser::default();
+        let status = rec("ai.chat.status", json!({"phase": "waiting_for_model"}));
+        for r in [
+            status.clone(),
+            text("First."),
+            reasoning("Hm."),
+            reasoning(" More."),
+        ] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        // The round opened before the text, but its reasoning came after it.
+        assert_eq!(m.thinking_segments.len(), 1);
+        let s1 = m.thinking_segments[0].id.clone();
+        assert_eq!(m.thinking_segments[0].content, "Hm. More.");
+        assert_eq!(m.flow, vec![Flow::Text(0, 6), Flow::Seg(s1.clone())]);
+        // Reasoning after a call, with no status record between: a new round.
+        for r in [call("c1"), reasoning("Next.")] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        assert_eq!(m.thinking_segments.len(), 2);
+        let s2 = m.thinking_segments[1].id.clone();
+        assert_eq!(m.thinking_segments[1].content, "Next.");
+        assert_eq!(
+            m.flow,
+            vec![
+                Flow::Text(0, 6),
+                Flow::Seg(s1),
+                Flow::Call("c1".into()),
+                Flow::Seg(s2)
+            ]
+        );
+        // Inline reasoning that closes in the chunk the text starts in comes before that text.
+        let mut m = fresh();
+        let mut p = ThinkParser::default();
+        for r in [text("<think>pondering"), text(" still</think>Answer")] {
+            apply_record(&mut m, &r, &mut p, false);
+        }
+        assert_eq!(m.thinking_segments[0].content, "pondering still");
+        assert!(matches!(
+            m.flow.as_slice(),
+            [Flow::Seg(_), Flow::Text(0, 6)]
+        ));
     }
 
     #[test]

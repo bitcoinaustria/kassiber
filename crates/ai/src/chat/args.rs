@@ -326,6 +326,16 @@ fn metrics_scope(raw: Option<&Value>) -> Result<Option<Value>, AppError> {
 /// `file-8` in the order attached.
 pub const MAX_CHAT_ATTACHMENTS: usize = 8;
 
+/// The model rounds of a turn's tool loop when the caller names none.
+pub const DEFAULT_TOOL_LOOP_ITERATIONS: i64 = 24;
+
+/// The rounds of a turn whose work is long by nature: a review or
+/// source-funds question, or a chat that carries files.
+pub const LONG_TOOL_LOOP_ITERATIONS: i64 = 48;
+
+/// The most rounds a caller may ask one turn for.
+pub const MAX_TOOL_LOOP_ITERATIONS: i64 = 100;
+
 /// `_ai_chat_attachments(raw)`: the chat's files, in the order attached
 /// (#693).
 pub fn attachments(raw: Option<&Value>) -> Result<Vec<Value>, AppError> {
@@ -689,19 +699,20 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
                 .with_details(timeout_details()),
         );
     }
-    let default_limit = Value::Int(BigInt::from(8));
+    let default_limit = Value::Int(BigInt::from(DEFAULT_TOOL_LOOP_ITERATIONS));
     let raw_limit = get(args, "tool_loop_max_iterations").unwrap_or(&default_limit);
     let Some(limit) = python_int(raw_limit)? else {
         return Err(validation(
             "ai.chat tool_loop_max_iterations must be an integer",
         ));
     };
-    if limit < BigInt::from(1) || limit > BigInt::from(32) {
+    if limit < BigInt::from(1) || limit > BigInt::from(MAX_TOOL_LOOP_ITERATIONS) {
         return Err(validation(
-            "ai.chat tool_loop_max_iterations must be between 1 and 32",
+            "ai.chat tool_loop_max_iterations must be between 1 and 100",
         ));
     }
-    let mut tool_loop_max_iterations = i64::try_from(&limit).unwrap_or(8);
+    let mut tool_loop_max_iterations =
+        i64::try_from(&limit).unwrap_or(DEFAULT_TOOL_LOOP_ITERATIONS);
     let system_prompt_kind =
         normalize_system_prompt_kind(get(args, "system_prompt_kind"), tools_enabled)?;
     let system_prompt = present(get(args, "system_prompt"));
@@ -750,8 +761,12 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
     let attachments = attachments(get(args, "attachments"))?;
     if get(args, "tool_loop_max_iterations").is_none() && tools_enabled {
         let selected = select_tool_capabilities(Some(&messages), screen_context.as_ref());
-        if selected.is_some_and(|set| set.contains("review") || set.contains("source_funds")) {
-            tool_loop_max_iterations = 16;
+        // Review and source-funds work page through cases; a chat's files
+        // take analyze, map, plan and apply plus the reads around them.
+        if selected.is_some_and(|set| set.contains("review") || set.contains("source_funds"))
+            || !attachments.is_empty()
+        {
+            tool_loop_max_iterations = LONG_TOOL_LOOP_ITERATIONS;
         }
     }
     Ok(Validated {
@@ -820,5 +835,82 @@ mod read_pinned_entity_tests {
             error.message,
             "ai.chat read_pinned_entity must be a boolean"
         );
+    }
+}
+
+#[cfg(test)]
+mod tool_loop_tests {
+    use super::*;
+
+    fn args(extra: &[(&str, Value)]) -> Value {
+        let mut args = dict([
+            ("model", s("m")),
+            ("tools_enabled", Value::Bool(true)),
+            (
+                "messages",
+                Value::List(vec![dict([("role", s("user")), ("content", s("hello"))])]),
+            ),
+        ]);
+        for (key, value) in extra {
+            set(&mut args, key, value.clone());
+        }
+        args
+    }
+
+    fn file() -> Value {
+        Value::List(vec![dict([("token", s("grant-1"))])])
+    }
+
+    /// Analyze, map, plan and apply plus the reads around them, and the
+    /// checks after, take more rounds than an ordinary question.
+    #[test]
+    fn a_chat_with_files_gets_the_long_tool_loop() {
+        let rounds = |extra: &[(&str, Value)]| {
+            validate(&args(extra))
+                .map(|validated| validated.tool_loop_max_iterations)
+                .unwrap()
+        };
+        assert_eq!(rounds(&[]), DEFAULT_TOOL_LOOP_ITERATIONS);
+        assert_eq!(
+            rounds(&[("attachments", file())]),
+            LONG_TOOL_LOOP_ITERATIONS
+        );
+        // The caller's own number wins, below or above.
+        assert_eq!(
+            rounds(&[
+                ("attachments", file()),
+                ("tool_loop_max_iterations", Value::Int(4.into()))
+            ]),
+            4
+        );
+        // Without tools there is no loop to lengthen.
+        assert_eq!(
+            rounds(&[
+                ("attachments", file()),
+                ("tools_enabled", Value::Bool(false))
+            ]),
+            DEFAULT_TOOL_LOOP_ITERATIONS
+        );
+        assert_eq!(
+            (DEFAULT_TOOL_LOOP_ITERATIONS, LONG_TOOL_LOOP_ITERATIONS),
+            (24, 48)
+        );
+    }
+
+    /// A caller may ask one turn for 1 to 100 rounds.
+    #[test]
+    fn a_caller_may_ask_for_up_to_a_hundred_rounds() {
+        let asked = |n: i64| validate(&args(&[("tool_loop_max_iterations", Value::from(n))]));
+        assert_eq!(asked(100).unwrap().tool_loop_max_iterations, 100);
+        assert_eq!(asked(1).unwrap().tool_loop_max_iterations, 1);
+        for refused in [0, 101] {
+            let Err(error) = asked(refused) else {
+                panic!("{refused} rounds accepted")
+            };
+            assert_eq!(
+                error.message,
+                "ai.chat tool_loop_max_iterations must be between 1 and 100"
+            );
+        }
     }
 }

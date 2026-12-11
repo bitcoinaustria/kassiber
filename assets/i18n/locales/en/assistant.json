@@ -36,6 +36,15 @@
       "bodyBoth": "Your own text is back in the composer. Requests made from the other book's pages referred to its data and were cleared.",
       "bodyAttachment": "The file you attached in the other book was removed from this chat."
     },
+    "label": "Queued messages",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "sendNow": "Send now",
+    "sendNowHelp": "Stop the current answer and send this message now",
+    "sendFirstHelp": "Send this message first",
+    "edit": "Edit message",
+    "remove": "Remove from queue",
+    "moveToFront": "Move to front",
     "bookLoading": {
       "title": "Not sent yet",
       "body": "This book is still loading. Try again in a moment.",
@@ -57,7 +66,6 @@
     "removeAttachmentNamed": "Remove {{filename}}",
     "dropToAttach": "Drop to attach",
     "attachmentUploading": "Attaching…",
-    "attachmentInChat": "Stays with this chat",
     "attachmentLimit": {
       "title": "A chat holds up to {{max}} files",
       "body": "Some files weren't attached. Remove one, or start a new chat for more."
@@ -140,7 +148,16 @@
     "contextPinned": "Asked about",
     "contextOpen": "Open now",
     "contextChart": "Chart selection",
-    "contextLeftOut": "Left out · click to share"
+    "contextLeftOut": "Left out · click to share",
+    "chatFiles": {
+      "count_one": "{{count}} file in this chat",
+      "count_other": "{{count}} files in this chat",
+      "help": "Files this chat sends with every question",
+      "title": "Files in this chat",
+      "hint": "Sent with every question. Remove one to stop sending it.",
+      "remove": "Remove",
+      "removeNamed": "Remove {{filename}} from this chat"
+    }
   },
   "prompts": {
     "reviewQuarantine": {
@@ -170,6 +187,9 @@
     "generating": "Generating",
     "chatFailed": "Chat failed",
     "stoppedByUser": "Stopped by user.",
+    "paused": "Paused after the round limit. It can pick up where it stopped.",
+    "keepGoing": "Keep going",
+    "keepGoingPrompt": "Keep going: finish the task.",
     "copy": "Copy",
     "copied": "Copied",
     "readAloud": "Read aloud",
@@ -242,7 +262,8 @@
       "next_actions": "next steps"
     },
     "allowed": "Allowed: {{action}}",
-    "denied": "Denied: {{action}}"
+    "denied": "Denied: {{action}}",
+    "note": "Progress note"
   },
   "facts": {
     "asset": "Asset",

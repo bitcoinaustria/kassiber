@@ -36,6 +36,15 @@
       "bodyBoth": "Dein eigener Text steht wieder im Eingabefeld. Anfragen von Seiten des anderen Buchs bezogen sich auf dessen Daten und wurden verworfen.",
       "bodyAttachment": "Die Datei, die du im anderen Buch angehängt hast, wurde aus diesem Chat entfernt."
     },
+    "label": "Nachrichten in der Warteschlange",
+    "files_one": "{{count}} Datei",
+    "files_other": "{{count}} Dateien",
+    "sendNow": "Jetzt senden",
+    "sendNowHelp": "Laufende Antwort stoppen und diese Nachricht jetzt senden",
+    "sendFirstHelp": "Diese Nachricht als erste senden",
+    "edit": "Nachricht bearbeiten",
+    "remove": "Aus der Warteschlange entfernen",
+    "moveToFront": "Nach vorne reihen",
     "bookLoading": {
       "title": "Noch nicht gesendet",
       "body": "Dieses Buch wird noch geladen. Versuch es gleich noch einmal.",
@@ -57,7 +66,6 @@
     "removeAttachmentNamed": "{{filename}} entfernen",
     "dropToAttach": "Zum Anhängen loslassen",
     "attachmentUploading": "Wird angehängt…",
-    "attachmentInChat": "Bleibt in diesem Chat",
     "attachmentLimit": {
       "title": "Ein Chat fasst bis zu {{max}} Dateien",
       "body": "Einige Dateien wurden nicht angehängt. Entferne eine oder starte einen neuen Chat."
@@ -140,7 +148,16 @@
     "contextPinned": "Gefragt nach",
     "contextOpen": "Gerade geöffnet",
     "contextChart": "Diagrammauswahl",
-    "contextLeftOut": "Ausgelassen · zum Teilen klicken"
+    "contextLeftOut": "Ausgelassen · zum Teilen klicken",
+    "chatFiles": {
+      "count_one": "{{count}} Datei in diesem Chat",
+      "count_other": "{{count}} Dateien in diesem Chat",
+      "help": "Dateien, die dieser Chat mit jeder Frage sendet",
+      "title": "Dateien in diesem Chat",
+      "hint": "Werden mit jeder Frage gesendet. Entferne eine, damit sie nicht mehr gesendet wird.",
+      "remove": "Entfernen",
+      "removeNamed": "{{filename}} aus diesem Chat entfernen"
+    }
   },
   "prompts": {
     "reviewQuarantine": {
@@ -170,6 +187,9 @@
     "generating": "Wird generiert",
     "chatFailed": "Chat fehlgeschlagen",
     "stoppedByUser": "Von dir gestoppt.",
+    "paused": "Nach dem Rundenlimit pausiert. Die Arbeit kann dort weitergehen, wo sie aufgehört hat.",
+    "keepGoing": "Weitermachen",
+    "keepGoingPrompt": "Mach weiter: Bring die Aufgabe zu Ende.",
     "copy": "Kopieren",
     "copied": "Kopiert",
     "readAloud": "Vorlesen",
@@ -242,7 +262,8 @@
       "next_actions": "nächste Schritte"
     },
     "allowed": "Erlaubt: {{action}}",
-    "denied": "Abgelehnt: {{action}}"
+    "denied": "Abgelehnt: {{action}}",
+    "note": "Zwischenstand"
   },
   "facts": {
     "asset": "Asset",

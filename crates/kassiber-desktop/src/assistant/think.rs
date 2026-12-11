@@ -15,17 +15,26 @@ pub struct Split {
 pub struct ThinkParser {
     in_think: bool,
     pending: String,
+    thinking_led: bool,
 }
 
 impl ThinkParser {
+    /// In the last chunk fed, reasoning came before any visible text (`…</think>Answer`), not
+    /// after it (`Answer <think>…`): the order the two halves of its `Split` arrived in.
+    pub fn thinking_led(&self) -> bool {
+        self.thinking_led
+    }
+
     pub fn feed(&mut self, chunk: &str) -> Split {
         let mut s = std::mem::take(&mut self.pending) + chunk;
         let mut out = Split::default();
+        self.thinking_led = false;
         while !s.is_empty() {
             let tag = if self.in_think { CLOSE } else { OPEN };
             if let Some(idx) = s.find(tag) {
                 let before = &s[..idx];
                 if self.in_think {
+                    self.thinking_led |= out.content.is_empty() && !before.is_empty();
                     out.thinking.push_str(before);
                 } else {
                     out.content.push_str(before);
@@ -43,6 +52,7 @@ impl ThinkParser {
             }
             let (flush, rest) = s.split_at(s.len() - keep);
             if self.in_think {
+                self.thinking_led |= out.content.is_empty() && !flush.is_empty();
                 out.thinking.push_str(flush);
             } else {
                 out.content.push_str(flush);
@@ -111,6 +121,19 @@ mod tests {
         assert_eq!(p.flush().content, "<");
         let mut q = ThinkParser::default();
         assert_eq!(q.feed("x < y").content, "x < y");
+    }
+
+    #[test]
+    fn the_order_within_a_chunk_is_kept() {
+        let mut p = ThinkParser::default();
+        p.feed("<think>more</think>Answer");
+        assert!(p.thinking_led(), "the reasoning came first");
+        p.feed(" and <think>then");
+        assert!(!p.thinking_led(), "text, then reasoning");
+        p.feed(" this</think>");
+        assert!(p.thinking_led());
+        p.feed("text only");
+        assert!(!p.thinking_led());
     }
 
     #[test]

@@ -69,6 +69,17 @@ pub struct ToolCall {
     pub segment_id: Option<String>,
 }
 
+/// One thing a reply did, in the order it arrived (`Msg::flow`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Flow {
+    /// A reasoning round (`ThinkingSegment::id`).
+    Seg(String),
+    /// A run of text: a byte range of `Msg::content`.
+    Text(usize, usize),
+    /// A tool call (`ToolCall::call_id`).
+    Call(String),
+}
+
 /// `AiChatMessage`.
 #[derive(Clone, Debug)]
 pub struct Msg {
@@ -89,6 +100,11 @@ pub struct Msg {
     /// `AiAnswerProvenance`, kept as the daemon sends it.
     pub provenance: Option<Value>,
     pub attachments: Vec<AttachmentView>,
+    /// The reasoning rounds, text runs, and tool calls in the order they arrived,
+    /// as the stream recorded them (`stream.rs`). Empty for a saved chat or a hand-built
+    /// message: the work log then falls back to rounds-then-answer
+    /// (`thread::message::work_log`).
+    pub flow: Vec<Flow>,
 }
 
 impl Msg {
@@ -109,6 +125,7 @@ impl Msg {
             model: None,
             provenance: None,
             attachments: vec![],
+            flow: vec![],
         }
     }
 }

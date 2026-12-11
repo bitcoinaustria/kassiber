@@ -805,19 +805,19 @@ fn cancelling_revokes_the_turns_network_consent() {
 }
 
 #[test]
-fn review_and_source_funds_questions_get_16_iterations() {
+fn review_and_source_funds_questions_get_the_long_budget() {
     let budget = |args: &str| validate(&load(args)).unwrap().tool_loop_max_iterations;
     assert_eq!(
         budget(
             r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "review my quarantine"}]}"#
         ),
-        16
+        48
     );
     assert_eq!(
         budget(
             r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "hello"}]}"#
         ),
-        8
+        24
     );
     // An explicit budget, or a tool-free chat, keeps its own.
     assert_eq!(
@@ -830,7 +830,7 @@ fn review_and_source_funds_questions_get_16_iterations() {
         budget(
             r#"{"model": "m", "messages": [{"role": "user", "content": "review my quarantine"}]}"#
         ),
-        8
+        24
     );
 }
 
@@ -878,6 +878,76 @@ fn the_tool_loop_stops_at_its_budget() {
         Some(&s("tool_loop_max_iterations"))
     );
     assert_eq!(provider.requests().len(), 2);
+}
+
+/// A turn that runs out of rounds is saved although it wrote no text, and
+/// the chat's next turn over that exact history learns what it already did:
+/// the calls and how each ended, not their results.
+#[test]
+fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("call_1", "status")], None),
+            responses(&[function_call("call_2", "status")], None),
+            answer("Done."),
+            answer("Hi."),
+            answer("Done."),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.encrypted = true;
+    let budget = TOOLS.replace(
+        r#""tools_enabled": true,"#,
+        r#""tools_enabled": true, "tool_loop_max_iterations": 2, "persist": "auto","#,
+    );
+    Worker::new(turn(&provider, &registry, &budget)).run(&mut host);
+    assert_eq!(
+        get(host.terminal(), "finish_reason"),
+        Some(&s("tool_loop_max_iterations"))
+    );
+    // A new chat whose first turn ran out of rounds is not lost.
+    assert!(matches!(
+        get(host.terminal(), "session_id"),
+        Some(Value::Str(_))
+    ));
+    let stored: (String, String) = host
+        .conn
+        .query_row(
+            "SELECT content, finish_reason FROM ai_chat_messages WHERE role = 'assistant'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        (String::new(), "tool_loop_max_iterations".to_owned())
+    );
+    let next = |history: &str| {
+        let args = TOOLS.replace(
+            r#"[{"role": "user", "content": "hello"}]"#,
+            &format!(r#"[{{"role": "user", "content": "hello"}}{history}, {{"role": "user", "content": "Keep going: finish the task."}}]"#),
+        );
+        let mut host = Host::new();
+        Worker::new(turn(&provider, &registry, &args)).run(&mut host);
+        String::from_utf8_lossy(provider.bodies("responses").last().unwrap()).into_owned()
+    };
+    // The desktop keeps the empty answer; the CLI leaves it out.
+    for history in [r#", {"role": "assistant", "content": ""}"#, ""] {
+        let sent = next(history);
+        assert!(
+            sent.contains("stopped at its round limit (2 rounds) before it finished"),
+            "{sent}"
+        );
+        assert!(sent.contains(": ok\\n2. "), "{sent}");
+        assert!(sent.contains("instead of starting over"), "{sent}");
+    }
+    // Another history is not that turn's continuation.
+    let sent = next(r#", {"role": "assistant", "content": "Something else."}"#);
+    assert!(!sent.contains("round limit"), "{sent}");
 }
 
 #[test]

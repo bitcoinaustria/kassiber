@@ -1421,10 +1421,17 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 ```json
 {
   "tools_enabled": true,
-  "tool_loop_max_iterations": 8,
+  "tool_loop_max_iterations": 24,
   "system_prompt_kind": "kassiber"
 }
 ```
+
+The default is 24 model rounds, or 48 when the chat has attachments or the
+question selects review or source-of-funds tools. An explicit limit overrides
+this default (1–100). When a turn runs out of rounds, **Keep going** sends a
+follow-up in the interface language. The daemon keeps a bounded list of tool
+names and outcome codes in memory for the same book and conversation text.
+After a restart the assistant relies on the visible conversation and the book.
 
 Tool control stays top-level; generation options still live under `options`.
 When enabled, Kassiber prepends a compact Kassiber skill-aware system prompt,
@@ -2026,6 +2033,13 @@ custody-gap actions, declare acquisition kinds and accept coarse prices; a
 restricted provider keeps prices, exclusions, unpairs and component creation. Conversion components
 stay drafts for the owner in either mode. Operation shapes and the tax fields
 are in [custody resolution](custody-resolution.md#resolve-with-the-cli-or-chat).
+
+While an answer is running, the next message waits above the composer. Edit,
+remove or reorder queued messages there. **Send now** stops the current answer
+and starts the chosen message. Stop alone lets the next queued message run.
+Each queued message keeps its own files and page context. The page card
+collapses to a removable chip once shared. Sent files leave the composer
+and can be removed from **Files in this chat** to exclude them from later turns.
 
 A chat holds up to eight files, from the **+** button's native picker or
 dropped on the assistant. The desktop reads each file and sends it to the

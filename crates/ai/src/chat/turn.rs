@@ -655,6 +655,18 @@ impl Worker {
         Ok(())
     }
 
+    // The same question can occur in two books. Never carry a list of
+    // earlier actions across that boundary, even for identical histories.
+    fn continuation_key(&self, history: &str) -> String {
+        let scope = |key| get(&self.turn.state, key).cloned().unwrap_or(Value::Null);
+        let binding = Value::List(vec![
+            scope("scope_workspace_id"),
+            scope("scope_profile_id"),
+            s(history),
+        ]);
+        dumps(&binding, &Options::new()).expect("scope and fingerprint are JSON strings")
+    }
+
     fn remember_provider_session(&self, content: &str) {
         let mut visible = self.turn.validated.messages.clone();
         visible.push(dict([("role", s("assistant")), ("content", s(content))]));
@@ -753,6 +765,17 @@ impl Worker {
         }
         // The files' note, and the images and PDFs the provider may see.
         files::attach_chat_files_to_turn(&mut messages, &self.turn.state, resumed);
+        // The previous turn ran out of rounds: what it already did, unless a
+        // resumed native session holds its results itself (`resume.rs`).
+        if !resumed {
+            if let Some(note) = self.turn.registry.cut_off_note(
+                resume_fingerprint(&validated.messages)
+                    .map(|h| self.continuation_key(&h))
+                    .as_deref(),
+            ) {
+                insert_auto_tool_context_message(&mut messages, &note);
+            }
+        }
         let mut entries = build_responses_tools(
             Some(&validated.messages),
             screen_context
@@ -893,6 +916,7 @@ impl Worker {
         let mut finish_reason: Option<String> = None;
         let mut content = String::new();
         let mut checkpoint = Value::Dict(Vec::new());
+        let mut calls = super::resume::CallLog::default();
         let mut exhausted = true;
         let consent_timeout = self.turn.consent_timeout.unwrap_or(CONSENT_TIMEOUT);
         for _ in 0..validated.tool_loop_max_iterations {
@@ -1189,6 +1213,7 @@ impl Worker {
                 };
                 self.trace_failure(&call, entry, &mut result);
                 record_tool_usage(&mut self.turn.state, &display_name, &result);
+                calls.observe(&lossy(&display_name), &result);
                 let safe = redact_ai_tool_result(&result);
                 update_review_checkpoint(&mut checkpoint, &lossy(&display_name), &safe);
                 if !host.emit(tool_result_record(&call.call_id, &result)) {
@@ -1240,6 +1265,23 @@ impl Worker {
             && self.turn.validated.keeps_provider_session()
         {
             self.remember_provider_session(&content);
+        }
+        if finish_reason.as_deref() == Some("tool_loop_max_iterations") {
+            if let Some(note) = calls.note(validated.tool_loop_max_iterations) {
+                let mut visible = self.turn.validated.messages.clone();
+                visible.push(dict([("role", s("assistant")), ("content", s(&content))]));
+                // A client that keeps no empty answer in its history
+                // (`kassiber chat`) continues from the question itself.
+                if content.is_empty() {
+                    self.turn.registry.remember_cut_off(
+                        &self.continuation_key(&history_fingerprint(&self.turn.validated.messages)),
+                        note.clone(),
+                    );
+                }
+                self.turn
+                    .registry
+                    .remember_cut_off(&self.continuation_key(&history_fingerprint(&visible)), note);
+            }
         }
         self.remember_detected_format(host);
         self.terminal(host, finish_reason, &content);
@@ -1416,8 +1458,12 @@ impl Worker {
         }
         let user_content =
             last_user_content(validated).filter(|c| c.code_points().next().is_some())?;
-        if content.is_empty() && validated.session_id.is_none() {
+        if content.is_empty()
+            && validated.session_id.is_none()
+            && finish_reason != Some("tool_loop_max_iterations")
+        {
             // Nothing answered (cancelled before output): no empty session.
+            // A turn that ran out of rounds did work, and its chat can go on.
             return None;
         }
         let scope = match (

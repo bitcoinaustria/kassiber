@@ -6,6 +6,11 @@
 //! Return or the send button sends (`sendPrompt`); while an answer streams the same button
 //! queues the question and a Stop button ends the answer. Shift+Return breaks the line.
 //!
+//! The box shows what the next message carries: the page (a card when this chat has not shared
+//! it yet, a one-line pill after), the other context and the files it adds. A file a sent
+//! message carried is drawn on that message, not here. Queued questions wait in the queue tray
+//! above the box (`queue_tray`), each with its own files.
+//!
 //! Attachments and the staging-token rule: the web's renderer never names a file path (the
 //! Tauri shell stages a picked or dropped file and hands the page an opaque token). Rune is one
 //! native process with no untrusted renderer, and goes further: the file the user picked or
@@ -45,7 +50,8 @@ static SEND_ARROW: Icon = Icon {
 pub const EXTENSIONS: [&str; 10] = [
     "csv", "tsv", "xlsx", "xlsm", "pdf", "png", "jpg", "jpeg", "webp", "gif",
 ];
-/// `MAX_CHAT_ATTACHMENTS`.
+/// `MAX_CHAT_ATTACHMENTS`: a chat's files in all, sent, queued and in the composer
+/// (`chat::file_count`).
 pub const MAX_FILES: usize = 8;
 /// `MAX_CHAT_UPLOAD_BYTES`.
 const MAX_UPLOAD: usize = 25 * 1024 * 1024;
@@ -149,7 +155,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
     })
     .on_drop_hover(|s: &mut App, over: bool, _tx: &mut Tx| s.assistant.thread_drop = over);
     let context = context_cards(app, tk, o.host, o.compact);
-    if !context.is_empty() || !a.files.is_empty() {
+    // The files earlier messages brought into the chat, as one pill that lists them. The
+    // folded dock leaves it out, as it leaves out the page.
+    let sent_files =
+        (!o.compact && !a.chat_files.is_empty()).then(|| chat_files_pill(app, tk, o.host, layer));
+    if !context.is_empty() || !a.files.is_empty() || sent_files.is_some() {
         // What the next question carries: the page and other context first, then the files.
         let mut files = row()
             .w_full()
@@ -163,17 +173,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         for card in context {
             files = files.child(card);
         }
+        if let Some(pill) = sent_files {
+            files = files.child(pill);
+        }
         for f in &a.files {
-            let note =
-                (f.state == FileState::Sent).then(|| t("assistant:composer.attachmentInChat"));
-            let remove = (f.state != FileState::Uploading).then(|| f.key.clone());
-            files = files.child(attachment_card(
-                tk,
-                &f.view,
-                f.state == FileState::Uploading,
-                note,
-                remove,
-            ));
+            let uploading = f.state == FileState::Uploading;
+            let remove = (!uploading).then(|| f.key.clone());
+            files = files.child(attachment_card(tk, &f.view, uploading, remove));
         }
         surface = surface.child(files);
     }
@@ -216,10 +222,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
                 ),
         );
     }
+    // The questions waiting their turn, right above the box they were typed in.
+    let boxed = if !o.compact && !a.queued.is_empty() {
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(queue_tray(app, tk, o.host, layer))
+            .child(surface)
+    } else {
+        surface
+    };
     let mut c = col()
         .w_full()
         .gap(if o.hero { tk.r(1.0) } else { tk.r(0.75) })
-        .child(surface);
+        .child(boxed);
     let show_suggestions = o.suggestions && !a.streaming;
     let _ = trimmed;
     if show_suggestions {
@@ -262,6 +278,341 @@ pub fn glass(tk: &Tk, el: El) -> El {
     }
 }
 
+/// "3 files in this chat": the files earlier messages (or a tool) brought into the chat, which
+/// every later turn names again. One quiet pill beside the page's; a press lists them, each
+/// row removing its file from the chat (`chat::remove_chat_file`).
+fn chat_files_pill(app: &App, tk: &Tk, host: &'static str, layer: &mut Vec<El>) -> El {
+    let a = &app.assistant;
+    let key = format!("asst-chat-files-{host}");
+    let open = a.files_menu == Some(host);
+    let label = crate::i18n::tc(
+        "assistant:composer.chatFiles.count",
+        a.chat_files.len(),
+        &[],
+    );
+    let h = tk.r(1.5);
+    let pill = row()
+        .key(key.clone())
+        .h(h)
+        .min_w(0.0)
+        .pl(tk.r(0.5))
+        .pr(tk.r(0.375))
+        .gap(tk.r(0.375))
+        .center_y()
+        .radius(h / 2.0)
+        .fill(button::soft_fill(tk))
+        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
+        .hover_group()
+        .role("button")
+        .label(label.clone())
+        .help(t("assistant:composer.chatFiles.help"))
+        .focusable(true)
+        .child(ic(&I::PAPERCLIP, tk.r(0.75), tk.muted_fg).a11y_hidden())
+        .child(
+            oneline::revealed(label, Cut::End)
+                .font(tk.txs(500.0))
+                .color(tk.fg),
+        )
+        .child(
+            ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg)
+                .group_color(tk.fg)
+                .a11y_hidden(),
+        );
+    let pill = crate::ui::popup::trigger(
+        pill,
+        crate::ui::popup::Kind::Menu,
+        open,
+        move |s: &mut App| {
+            s.assistant.files_menu = if s.assistant.files_menu == Some(host) {
+                None
+            } else {
+                Some(host)
+            };
+        },
+    );
+    if open {
+        let mut p =
+            crate::ui::popup::Popup::menu(key.clone(), |s: &mut App| s.assistant.files_menu = None)
+                .list_key(format!("{key}-menu"));
+        p.add(
+            col()
+                .w_full()
+                .px(tk.r(0.5))
+                .pt(tk.r(0.25))
+                .pb(tk.r(0.375))
+                .gap(2.0)
+                .child(
+                    text(t("assistant:composer.chatFiles.title"))
+                        .font(tk.txs(500.0))
+                        .color(tk.fg),
+                )
+                .child(
+                    text(t("assistant:composer.chatFiles.hint"))
+                        .font(tk.t2xs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                ),
+        );
+        for (i, f) in a.chat_files.iter().enumerate() {
+            let item = format!("{key}-file-{i}");
+            let named = tr(
+                "assistant:composer.chatFiles.removeNamed",
+                &[("filename", &f.view.filename)],
+            );
+            let id = f.key.clone();
+            p.item(
+                chat_file_row(tk, &f.view, named).on_press(move |s: &mut App| {
+                    chat::remove_chat_file(s, &id);
+                }),
+                item,
+                f.view.filename.clone(),
+                true,
+                false,
+            );
+        }
+        p.mount(
+            tk,
+            layer,
+            col()
+                .w(tk.r(20.0))
+                .max_w(tk.r(20.0))
+                .padding(tk.r(0.25))
+                .label(t("assistant:composer.chatFiles.title")),
+            |l| crate::shell::glass(tk, l),
+            rune_kit::Placement::TopStart,
+            4.0,
+        );
+    }
+    row()
+        .max_w(tk.r(16.0))
+        .shrink()
+        .role("listitem")
+        .label(t("assistant:composer.chatFiles.title"))
+        .child(pill)
+}
+
+/// One file of the chat in its list: the type's glyph, the name (cut in its middle), its type
+/// and size, and the row's one action, Remove.
+fn chat_file_row(tk: &Tk, f: &AttachmentView, label: String) -> El {
+    let glyph: &'static Icon = match kind_of(&f.filename, f.kind.as_deref()) {
+        Some("spreadsheet" | "delimited") => &I::FILE_SPREADSHEET,
+        Some("pdf") => &I::FILE_TEXT,
+        Some("image") => &I::FILE_IMAGE,
+        _ => &I::FILE,
+    };
+    let mut parts = vec![ext(&f.filename).to_uppercase()];
+    if let Some(n) = f.size_bytes.filter(|n| *n > 0) {
+        parts.push(format_size(n));
+    }
+    parts.retain(|p| !p.is_empty());
+    row()
+        .w_full()
+        .min_w(0.0)
+        .px(tk.r(0.5))
+        .py(tk.r(0.375))
+        .gap(tk.r(0.5))
+        .center_y()
+        .radius(tk.r(0.25))
+        .hover(tk.accent)
+        .focus_highlight(tk.accent)
+        .hover_group()
+        .role("menuitem")
+        .label(label)
+        .child(ic(glyph, tk.r(1.0), tk.muted_fg).a11y_hidden())
+        .child(
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .min_w(0.0)
+                .child(
+                    oneline::revealed(f.filename.clone(), Cut::Middle)
+                        .font(tk.txs(500.0))
+                        .color(tk.fg),
+                )
+                .child(card_caption(tk, parts.join(" · "))),
+        )
+        .child(
+            text(t("assistant:composer.chatFiles.remove"))
+                .font(tk.txs(500.0))
+                .color(tk.muted_fg)
+                .group_color(tk.fg)
+                .a11y_hidden(),
+        )
+}
+
+/// The queue tray's height (rem) once it scrolls: three rows (3.25 rem each, more for one cut
+/// at two lines or carrying files) and enough of the next that it reads as cut off.
+const QUEUE_MAX_H: f32 = 12.5;
+
+/// The queue tray: the questions waiting their turn, in the order they will be sent, on the
+/// composer's own glass right above its box. More than three scroll inside it.
+fn queue_tray(app: &App, tk: &Tk, host: &'static str, layer: &mut Vec<El>) -> El {
+    let a = &app.assistant;
+    let mut list = col()
+        .key(format!("asst-queue-{host}"))
+        .w_full()
+        .role("list")
+        .label(t("assistant:queue.label"));
+    for (i, q) in a.queued.iter().enumerate() {
+        if i > 0 {
+            list =
+                list.child(crate::ui::hairline(tk.border.alpha(tk.border.a * 0.7)).a11y_hidden());
+        }
+        list = list.child(queue_row(app, tk, host, i == 0, q, layer));
+    }
+    if a.queued.len() > 3 {
+        list = list.max_h(tk.r(QUEUE_MAX_H)).scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    }
+    // The rows clip to the corners inside the glass, whose hairline is drawn outside its box.
+    let rows = col().w_full().clip_rounded(tk.r(1.0)).child(list);
+    glass(tk, col().w_full().radius(tk.r(1.0)).child(rows))
+}
+
+/// One queued question: its text cut to two lines (whole on hover), how many files it carries,
+/// then Send now, Edit, Remove and, on every row but the first, ⋯ with Move to front.
+fn queue_row(
+    app: &App,
+    tk: &Tk,
+    host: &'static str,
+    first: bool,
+    q: &chat::Queued,
+    layer: &mut Vec<El>,
+) -> El {
+    let key = format!("asst-queue-{host}-{}", q.id);
+    let mut body = col().grow(1.0).w(0.0).min_w(tk.r(6.0)).gap(2.0).child(
+        text(q.prompt.clone())
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .wrap_anywhere()
+            .max_lines(2)
+            .help_when_truncated(q.prompt.clone()),
+    );
+    if !q.files.is_empty() {
+        body = body.child(
+            row()
+                .gap(tk.r(0.25))
+                .center_y()
+                .child(ic(&I::PAPERCLIP, tk.r(0.75), tk.muted_fg).a11y_hidden())
+                .child(
+                    text(crate::i18n::tc("assistant:queue.files", q.files.len(), &[]))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg),
+                ),
+        );
+    }
+    let icon = |part: &str, glyph: &'static Icon, label: String| {
+        button::icon_button(
+            tk,
+            format!("{key}-{part}"),
+            Variant::Ghost,
+            tk.r(1.75),
+            glyph,
+            tk.r(0.875),
+            label,
+        )
+    };
+    let id = q.id.clone();
+    let send = button::button(
+        tk,
+        format!("{key}-send"),
+        Variant::Outline,
+        Size::Xs,
+        Some(&I::CORNER_DOWN_RIGHT),
+        &t("assistant:queue.sendNow"),
+        true,
+    )
+    .help({
+        let help = t(if app.assistant.streaming {
+            "assistant:queue.sendNowHelp"
+        } else {
+            "assistant:queue.sendFirstHelp"
+        });
+        // The shortcut sends the first row (`send_now_key`).
+        if first {
+            format!("{help}  {}", send_now_shortcut())
+        } else {
+            help
+        }
+    })
+    .on_press(move |s: &mut App| chat::send_now(s, &id));
+    let id = q.id.clone();
+    let edit = icon("edit", &I::PENCIL, t("assistant:queue.edit"))
+        .on_press(move |s: &mut App| chat::edit_queued(s, &id));
+    let id = q.id.clone();
+    let remove = icon("remove", &I::TRASH_2, t("assistant:queue.remove"))
+        .on_press(move |s: &mut App| chat::remove_queued(s, &id));
+    let mut controls = row()
+        .gap(tk.r(0.125))
+        .center_y()
+        .child(send.mr(tk.r(0.25)))
+        .child(edit)
+        .child(remove);
+    // On the first row the menu would be empty: it is already at the front. Its place stays,
+    // so the rows' controls line up.
+    if first {
+        controls = controls.child(rune::el().size(tk.r(1.75), tk.r(1.75)).a11y_hidden());
+    } else {
+        let open = app.assistant.queue_menu.as_deref() == Some(q.id.as_str());
+        let id = q.id.clone();
+        controls = controls.child(crate::ui::popup::trigger(
+            icon("more", &I::ELLIPSIS, t("assistant:page.moreActions")),
+            crate::ui::popup::Kind::Menu,
+            open,
+            move |s: &mut App| {
+                s.assistant.queue_menu = if s.assistant.queue_menu.as_deref() == Some(id.as_str()) {
+                    None
+                } else {
+                    Some(id.clone())
+                };
+            },
+        ));
+        if open {
+            let mut p = crate::ui::popup::Popup::menu(format!("{key}-more"), |s: &mut App| {
+                s.assistant.queue_menu = None
+            })
+            .list_key(format!("{key}-menu"));
+            let id = q.id.clone();
+            let l = t("assistant:queue.moveToFront");
+            p.item(
+                crate::shell::menu_row(tk, format!("{key}-front"), Some(&I::ARROW_UP), &l, None)
+                    .on_press(move |s: &mut App| {
+                        s.assistant.queue_menu = None;
+                        chat::move_to_front(s, &id);
+                    }),
+                format!("{key}-front"),
+                l,
+                true,
+                false,
+            );
+            p.mount(
+                tk,
+                layer,
+                col()
+                    .min_w(tk.r(11.0))
+                    .padding(tk.r(0.25))
+                    .label(t("assistant:page.moreActions")),
+                |l| crate::shell::glass(tk, l),
+                rune_kit::Placement::TopEnd,
+                4.0,
+            );
+        }
+    }
+    row()
+        .key(key)
+        .w_full()
+        .min_h(tk.r(3.25))
+        .px(tk.r(0.75))
+        .py(tk.r(0.5))
+        .gap(tk.r(0.5))
+        .center_y()
+        .role("listitem")
+        .label(q.prompt.clone())
+        .child(body)
+        .child(controls)
+}
+
 /// The text field: `text-base leading-relaxed px-4 pt-4 pb-1`, growing up to 176 px.
 fn field(app: &App, tk: &Tk, o: Opts) -> El {
     let style = rune::TextStyle::new(tk.r(1.0), 400.0).lh(tk.r(1.625));
@@ -283,7 +634,10 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
         })
         // Return sends (or queues); a refused send keeps the text. Shift+Return breaks the line.
         .on_submit(move |s: &mut App, _tx: &mut Tx| submit_from(s, host))
-        .on_input_key(|s: &mut App, ev: &KeyEvent, _tx: &mut Tx| recall_key(s, ev));
+        .on_input_key(move |s: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
+            // The folded dock shows no queue, so the shortcut for its first row is off there.
+            (!o.compact && send_now_key(s, ev)) || recall_key(s, ev)
+        });
     let grow = rune::auto_grow(input, 1, 8).max_h(176.0);
     if o.compact {
         // `pr-14 pl-4 pt-3.5 pb-0`; the button sits in the right padding.
@@ -319,6 +673,29 @@ fn submit_from(s: &mut App, host: &str) {
     chat::submit(s);
 }
 
+/// `⌘↩` on macOS, `Ctrl+Enter` elsewhere: Send now on the first queued question.
+fn send_now_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘↩"
+    } else {
+        "Ctrl+Enter"
+    }
+}
+
+/// ⌘↩ / Ctrl+Enter in the composer: the first queued question's Send now (`chat::send_now`),
+/// whatever is being typed; the draft stays. With nothing queued the key is the field's own.
+fn send_now_key(s: &mut App, ev: &KeyEvent) -> bool {
+    let m = ev.mods;
+    if ev.key != Key::Enter || !(m.cmd || m.ctrl) || m.shift || m.alt {
+        return false;
+    }
+    let Some(id) = s.assistant.queued.first().map(|q| q.id.clone()) else {
+        return false;
+    };
+    chat::send_now(s, &id);
+    true
+}
+
 /// ArrowUp/ArrowDown recall of this conversation's earlier prompts (composerPromptHistory.ts):
 /// only from an empty field or an active recall, and only at the text's edge.
 fn recall_key(s: &mut App, ev: &KeyEvent) -> bool {
@@ -331,7 +708,8 @@ fn recall_key(s: &mut App, ev: &KeyEvent) -> bool {
         return false;
     }
     let a = &mut s.assistant;
-    if a.files.iter().any(|f| f.state != FileState::Sent) {
+    // Files wait for the next message: the arrows stay with the text being written for them.
+    if !a.files.is_empty() {
         return false;
     }
     if a.recall.is_none() && !a.draft.text.is_empty() {
@@ -513,21 +891,31 @@ pub fn fill_prompt(s: &mut App, prompt: &str) {
 /// the page first, then the item and the chart selection, each removable like a file. A page
 /// left out stays as a dimmed card; a press shares it again. The folded dock shows only the
 /// parts beyond the page, so nothing is shared that the user cannot see before Send.
+///
+/// The page is a card while it is news to this chat (its first question, another page, a
+/// page's own request) and a one-line pill once a question shared it (`tray::page_known`): the
+/// page travels with every question either way, and either shape removes and restores it.
 pub fn context_cards(app: &App, tk: &Tk, host: &str, compact: bool) -> Vec<El> {
     let mut cards = Vec::new();
     if !compact && let Some((page, on)) = tray::page_chip(app) {
-        cards.push(context_card(
-            tk,
-            format!("asst-context-page-{host}"),
-            &I::LAYOUT_DASHBOARD,
-            page.to_owned(),
-            t("assistant:composer.contextPage"),
-            if on {
-                ContextPress::Remove(Box::new(tray::toggle_page))
-            } else {
-                ContextPress::Restore(Box::new(tray::toggle_page))
-            },
-        ));
+        let key = format!("asst-context-page-{host}");
+        let press = if on {
+            ContextPress::Remove(Box::new(tray::toggle_page))
+        } else {
+            ContextPress::Restore(Box::new(tray::toggle_page))
+        };
+        cards.push(if tray::page_known(app) {
+            context_pill(tk, key, &I::LAYOUT_DASHBOARD, page.to_owned(), press)
+        } else {
+            context_card(
+                tk,
+                key,
+                &I::LAYOUT_DASHBOARD,
+                page.to_owned(),
+                t("assistant:composer.contextPage"),
+                press,
+            )
+        });
     }
     for (i, c) in tray::build(app).chips.into_iter().enumerate() {
         let part = c.part;
@@ -637,6 +1025,69 @@ fn context_card(
     }
 }
 
+/// A context part this chat already knows, as one line: the stock removable chip
+/// (`ui::filter_chip`'s 1.5 rem soft pill) with the part's icon. Shared, a press removes it
+/// from the next question; left out, it is dimmed with its name struck, and a press shares it
+/// again. Named as the card names the same two actions.
+fn context_pill(
+    tk: &Tk,
+    key: String,
+    glyph: &'static Icon,
+    name: String,
+    press: ContextPress,
+) -> El {
+    let off = matches!(press, ContextPress::Restore(_));
+    let h = tk.r(1.5);
+    let ink = if off { tk.muted_fg } else { tk.fg };
+    let fill = button::soft_fill(tk);
+    let mut title = oneline::revealed(name.clone(), Cut::End)
+        .font(tk.txs(500.0))
+        .color(ink);
+    if off {
+        title = title.strike(0, name.len(), None);
+    }
+    let label = if off {
+        tr("assistant:composer.sharePage", &[("page", &name)])
+    } else {
+        tr("assistant:panel.removeContext", &[("label", &name)])
+    };
+    let mut pill = row()
+        .key(format!("{key}-{}", if off { "restore" } else { "remove" }))
+        .h(h)
+        .min_w(0.0)
+        .pl(tk.r(0.5))
+        .pr(tk.r(if off { 0.625 } else { 0.375 }))
+        .gap(tk.r(0.375))
+        .center_y()
+        .radius(h / 2.0)
+        .fill(fill.alpha(fill.a * if off { 0.5 } else { 1.0 }))
+        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
+        .hover_group()
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .focusable(true)
+        .child(ic(glyph, tk.r(0.75), tk.muted_fg).a11y_hidden())
+        .child(title);
+    if !off {
+        pill = pill.child(
+            ic(&I::X, tk.r(0.75), tk.muted_fg)
+                .group_color(tk.fg)
+                .a11y_hidden(),
+        );
+    }
+    let f = match press {
+        ContextPress::Remove(f) | ContextPress::Restore(f) => f,
+    };
+    row()
+        .key(key)
+        .max_w(tk.r(16.0))
+        .shrink()
+        .role("listitem")
+        .label(name)
+        .child(pill.on_press(move |s: &mut App| f(s)))
+}
+
 /// The × on a card's corner, shown while the card is hovered. It stays special: a 20 px badge
 /// that overlaps the card's corner, so it keeps an opaque fill and a hairline (no shadow).
 fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
@@ -659,15 +1110,9 @@ fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
         .child(ic(&I::X, tk.r(0.75), tk.muted_fg))
 }
 
-/// `ChatAttachmentCard`: a type tile, the name, the type and size (or `note`), and a remove
-/// button on hover when `remove` names the file.
-pub fn attachment_card(
-    tk: &Tk,
-    f: &AttachmentView,
-    uploading: bool,
-    note: Option<String>,
-    remove: Option<String>,
-) -> El {
+/// `ChatAttachmentCard`: a type tile, the name, the type and size, and a remove button on hover
+/// when `remove` names the file.
+pub fn attachment_card(tk: &Tk, f: &AttachmentView, uploading: bool, remove: Option<String>) -> El {
     let glyph: &'static Icon = match kind_of(&f.filename, f.kind.as_deref()) {
         Some("spreadsheet" | "delimited") => &I::FILE_SPREADSHEET,
         Some("pdf") => &I::FILE_TEXT,
@@ -677,14 +1122,12 @@ pub fn attachment_card(
     let details = if uploading {
         t("assistant:composer.attachmentUploading")
     } else {
-        note.unwrap_or_else(|| {
-            let mut parts = vec![ext(&f.filename).to_uppercase()];
-            if let Some(n) = f.size_bytes.filter(|n| *n > 0) {
-                parts.push(format_size(n));
-            }
-            parts.retain(|p| !p.is_empty());
-            parts.join(" · ")
-        })
+        let mut parts = vec![ext(&f.filename).to_uppercase()];
+        if let Some(n) = f.size_bytes.filter(|n| *n > 0) {
+            parts.push(format_size(n));
+        }
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
     };
     let mut tile = row()
         .size(tk.r(2.25), tk.r(2.25))
@@ -752,7 +1195,7 @@ pub fn attach_file(app: &mut App, tx: &mut Tx) {
         chat::refuse_book_loading(app, None);
         return;
     }
-    if app.assistant.files.len() >= MAX_FILES {
+    if chat::file_count(app) >= MAX_FILES {
         limit_toast(app);
         return;
     }
@@ -820,7 +1263,7 @@ pub fn attach_paths(app: &mut App, paths: &[std::path::PathBuf]) {
             unsupported = true;
             continue;
         }
-        if app.assistant.files.len() >= MAX_FILES {
+        if chat::file_count(app) >= MAX_FILES {
             limit_toast(app);
             break;
         }
@@ -966,12 +1409,7 @@ pub fn on_upload_reply(app: &mut App, r: &crate::app::Reply) {
             send_chunk(app);
             return;
         }
-        if app
-            .assistant
-            .files
-            .iter()
-            .any(|f| f.key == token && f.state != FileState::Uploading)
-        {
+        if chat::holds_file(app, &token) {
             app.assistant.files.retain(|f| f.key != u.key);
             send_chunk(app);
             return;
@@ -1109,6 +1547,166 @@ mod tests {
             (f.key.as_str(), f.view.filename.as_str(), f.state),
             ("doc-b", "b.csv", FileState::Ready)
         );
+    }
+
+    /// The chat's eight count what it holds anywhere: sent, queued and in the composer. A
+    /// ninth file is refused before it is read; with room, the pick goes on to the read.
+    #[test]
+    fn the_file_limit_counts_sent_and_queued_files() {
+        let book: chat::Book = ("w".into(), "p".into());
+        let held = |key: &str| ChatFile {
+            key: key.into(),
+            view: AttachmentView::default(),
+            state: FileState::Ready,
+            book: Some(book.clone()),
+        };
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.ai_features = true;
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::app::Reply {
+                kind: "ui.profiles.snapshot".into(),
+                data: serde_json::json!({"activeWorkspaceId": "w", "activeProfileId": "p"}),
+                error: None,
+                error_detail: serde_json::Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        app.assistant.chat_files = (0..4).map(|i| held(&format!("sent-{i}"))).collect();
+        app.assistant.queued = vec![chat::Queued {
+            id: "q".into(),
+            prompt: "Later".into(),
+            files: (0..2).map(|i| held(&format!("queued-{i}"))).collect(),
+            pin: None,
+            context: serde_json::Value::Null,
+            handoff: false,
+            book: book.clone(),
+        }];
+        app.assistant.files = vec![held("ready-0"), held("ready-1")];
+        assert_eq!(chat::file_count(&app), MAX_FILES);
+        let missing = std::path::PathBuf::from("/nonexistent/kassiber-test/ninth.csv");
+        attach_paths(&mut app, std::slice::from_ref(&missing));
+        let keys =
+            |app: &App| -> Vec<&'static str> { app.toasts.iter().filter_map(|t| t.key).collect() };
+        assert_eq!(keys(&app), ["assistant-attachmentLimit"]);
+        // One fewer queued file: there is room, so the pick is read (and this path is not there).
+        app.toasts.clear();
+        app.assistant.queued[0].files.pop();
+        attach_paths(&mut app, &[missing]);
+        assert_eq!(keys(&app), ["assistant-attachment-failed"]);
+        assert!(app.assistant.uploads.is_empty());
+    }
+
+    fn queue_app() -> App {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        crate::assistant::choose_here(&mut app, "ollama", "qwen3.6:35b");
+        crate::assistant::synthetic::load_queue(&mut app, 4);
+        app
+    }
+
+    fn queue_view(app: &App, cx: &mut Cx<App>) -> El {
+        crate::i18n::set_lang(app.prefs.lang);
+        let tk = app.tk();
+        let mut layer = vec![];
+        let o = Opts {
+            host: "panel",
+            hero: false,
+            suggestions: false,
+            compact: app.assistant.bar_unfolded,
+        };
+        let composer = view(app, cx, &tk, o, &mut layer);
+        rune_kit::root(col().w(420.0).padding(16.0).child(composer), layer)
+    }
+
+    /// The queue tray as the composer draws it, headless, in both languages: a labelled list
+    /// with one row per question in send order, the file line on the row that carries one, and
+    /// every control named; the ⋯ menu (Move to front) on every row but the first. Its
+    /// controls act on their own row. The folded bar's composer draws no tray.
+    #[test]
+    fn the_queue_tray_is_labelled_translated_and_acts_on_its_row() {
+        use crate::i18n::{Lang, t_in, tc};
+        for lang in [Lang::En, Lang::De] {
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "queue",
+                (460.0, 700.0),
+                queue_app,
+                queue_view,
+            ))
+            .headless_runtime((460.0, 700.0), rune::Env::new(true, 1.0));
+            rt.state.prefs.lang = lang;
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            let found = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+            assert!(found.is_empty(), "{lang:?}: {found:?}");
+            let missing: Vec<String> = crate::i18n::missing()
+                .into_iter()
+                .filter(|k| k.contains("assistant:queue.") || k.contains("assistant:composer."))
+                .collect();
+            assert!(missing.is_empty(), "{lang:?}: {missing:?}");
+            let tree = rt.accessibility_json().to_string();
+            for key in ["label", "sendNow", "edit", "remove"] {
+                let word = t_in(&format!("assistant:queue.{key}"), lang);
+                assert!(tree.contains(&word), "{lang:?}: {word}");
+            }
+            assert!(
+                tree.contains(&tc("assistant:queue.files", 1, &[])),
+                "{lang:?}: {tree}"
+            );
+            assert!(
+                tree.contains("And which swaps?"),
+                "{lang:?}: the row's text"
+            );
+            for part in ["send", "edit", "remove"] {
+                for id in ["sq0", "sq1", "sq2", "sq3"] {
+                    let key = format!("asst-queue-panel-{id}-{part}");
+                    assert!(rt.find(&key).is_some(), "{lang:?}: {key}");
+                }
+            }
+            assert!(
+                rt.find("asst-queue-panel-sq0-more").is_none(),
+                "already first"
+            );
+            assert!(rt.find("asst-queue-panel-sq1-more").is_some());
+
+            // Move to front, from the third row's menu.
+            let press = |rt: &mut rune::Runtime<App>, key: &str| {
+                let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+                rt.pointer_move(x, y);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(1.0 / 60.0);
+            };
+            press(&mut rt, "asst-queue-panel-sq2-more");
+            assert_eq!(rt.state.assistant.queue_menu.as_deref(), Some("sq2"));
+            press(&mut rt, "asst-queue-panel-sq2-front");
+            let order = |rt: &rune::Runtime<App>| -> Vec<String> {
+                let q = rt.state.assistant.queued.iter();
+                q.map(|q| q.id.clone()).collect()
+            };
+            assert_eq!(order(&rt), ["sq2", "sq0", "sq1", "sq3"]);
+            assert!(rt.state.assistant.queue_menu.is_none());
+            // Remove drops its row; Edit brings its row's text and file back to the composer.
+            press(&mut rt, "asst-queue-panel-sq0-remove");
+            assert_eq!(order(&rt), ["sq2", "sq1", "sq3"]);
+            press(&mut rt, "asst-queue-panel-sq1-edit");
+            assert_eq!(order(&rt), ["sq2", "sq3"]);
+            assert!(
+                rt.state
+                    .assistant
+                    .draft
+                    .text
+                    .starts_with("Here is the Kraken ledger")
+            );
+            assert_eq!(rt.state.assistant.files.len(), 1);
+            // Folded into the closed bar: the count labels say it, no tray.
+            rt.update(|s: &mut App, _tx: &mut Tx| s.assistant.bar_unfolded = true);
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("asst-queue-panel").is_none(), "{lang:?}");
+        }
+        crate::i18n::set_lang(Lang::En);
     }
 
     #[test]

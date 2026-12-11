@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{approval, md, visual};
 use crate::app::App;
-use crate::assistant::model::{Msg, MsgStatus, ToolCall, ToolStatus};
+use crate::assistant::model::{Flow, Msg, MsgStatus, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -140,7 +140,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
             .gap(tk.r(0.375));
         for f in &m.attachments {
             files = files.child(crate::assistant::composer::attachment_card(
-                tk, f, false, None, None,
+                tk, f, false, None,
             ));
         }
         c = c.child(files);
@@ -218,16 +218,32 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
     c
 }
 
-/// A work-log item (`workLogItems`), in order: a reasoning round, or one tool call.
+/// A work-log item (`workLogItems`), in order: a reasoning round, text the reply wrote before
+/// it went on working (where it starts in `Msg::content`, and the text), one tool call, or a
+/// file a tool brought into the chat.
 pub(super) enum Item<'a> {
     Thinking(&'a str, &'a str),
+    Text(usize, &'a str),
     Call(&'a ToolCall),
+}
+
+/// A reply in the order it arrived: its work, and the answer under it.
+pub(super) struct Log<'a> {
+    pub items: Vec<Item<'a>>,
+    /// The answer: the text the reply ends on. Once the reply has ended on something else (a
+    /// last tool call, a stop), its last text, as nothing more will follow it.
+    pub answer: Option<&'a str>,
+    /// The last thing that arrived is text: the reply is writing its answer, not working.
+    pub trailing: bool,
 }
 
 /// A call the user has to see: consent, errors, denials, applied changes and input requests stay
 /// as cards after the work timeline rather than folding into it.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
-    matches!(c.status, ToolStatus::AwaitingConsent | ToolStatus::Error)
+    matches!(
+        c.status,
+        ToolStatus::AwaitingConsent | ToolStatus::Error
+    )
         // The user's own denial leaves a note in the timeline; a refusal by policy or a
         // timeout keeps its card.
         || (c.status == ToolStatus::Denied && !denied_by_user(c))
@@ -251,62 +267,108 @@ pub(super) fn denied_by_user(c: &ToolCall) -> bool {
     c.status == ToolStatus::Denied && c.reason.as_deref() == Some("user_denied")
 }
 
-/// `chatMessageRounds` + `workLogItems`: each round's reasoning, then its calls; calls tagged
-/// with no known round go first.
-pub(super) fn work_log(m: &Msg) -> Vec<Item<'_>> {
+/// `chatMessageRounds` + `workLogItems` for what the flow does not name (all of a saved chat
+/// or a hand-built message): each round's reasoning, then its calls; calls tagged with no known
+/// round go first.
+fn rounds<'a>(
+    m: &'a Msg,
+    seg: impl Fn(&str) -> bool,
+    call: impl Fn(&str) -> bool,
+) -> Vec<Item<'a>> {
     let segs: Vec<_> = m
         .thinking_segments
         .iter()
-        .filter(|s| !s.content.is_empty())
+        .filter(|s| !s.content.is_empty() && seg(&s.id))
         .collect();
-    let mut rounds: Vec<(&str, Vec<&ToolCall>)> = if segs.is_empty() {
-        if m.tool_calls.is_empty() {
-            vec![]
-        } else {
-            vec![("", m.tool_calls.iter().collect())]
-        }
-    } else {
-        let mut r: Vec<_> = segs
-            .iter()
-            .map(|s| {
-                (
-                    s.content.as_str(),
-                    m.tool_calls
-                        .iter()
-                        .filter(|c| c.segment_id.as_deref() == Some(s.id.as_str()))
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect();
-        let known: Vec<&str> = segs.iter().map(|s| s.id.as_str()).collect();
-        let untagged: Vec<&ToolCall> = m
-            .tool_calls
-            .iter()
-            .filter(|c| {
-                c.segment_id
-                    .as_deref()
-                    .is_none_or(|id| !known.contains(&id))
-            })
-            .collect();
-        let first = &mut r[0].1;
-        let mut merged = untagged;
-        merged.append(first);
-        *first = merged;
-        r
-    };
-    let ids: Vec<&str> = if segs.is_empty() {
-        vec![""]
-    } else {
-        segs.iter().map(|s| s.id.as_str()).collect()
+    let calls: Vec<&ToolCall> = m.tool_calls.iter().filter(|c| call(&c.call_id)).collect();
+    let known: Vec<&str> = segs.iter().map(|s| s.id.as_str()).collect();
+    let untagged = |c: &&&ToolCall| {
+        c.segment_id
+            .as_deref()
+            .is_none_or(|id| !known.contains(&id))
     };
     let mut items = vec![];
-    for (id, (th, calls)) in ids.into_iter().zip(rounds.drain(..)) {
-        if !th.is_empty() {
-            items.push(Item::Thinking(id, th));
+    if segs.is_empty() {
+        items.extend(calls.iter().map(|c| Item::Call(c)));
+    }
+    for (i, s) in segs.iter().enumerate() {
+        items.push(Item::Thinking(&s.id, &s.content));
+        if i == 0 {
+            items.extend(calls.iter().filter(untagged).map(|c| Item::Call(c)));
         }
-        items.extend(calls.into_iter().map(Item::Call));
+        let own = calls
+            .iter()
+            .filter(|c| c.segment_id.as_deref() == Some(s.id.as_str()));
+        items.extend(own.map(|c| Item::Call(c)));
     }
     items
+}
+
+/// The reply as it arrived (`Msg::flow`): reasoning rounds with text, runs of text that are
+/// not blank (runs with nothing between them are one) and tool calls. What the flow does not
+/// name goes first, in `rounds`' order, and content it recorded no run of is the answer, so a
+/// saved chat and a hand-built message read as before.
+pub(super) fn work_log(m: &Msg) -> Log<'_> {
+    let in_flow = |want: &Flow| m.flow.iter().any(|f| f == want);
+    let mut items = rounds(
+        m,
+        |id| !in_flow(&Flow::Seg(id.to_owned())),
+        |id| !in_flow(&Flow::Call(id.to_owned())),
+    );
+    let mut recorded = false;
+    for f in &m.flow {
+        match f {
+            Flow::Seg(id) => {
+                let seg = m.thinking_segments.iter().find(|s| s.id == *id);
+                if let Some(s) = seg.filter(|s| !s.content.is_empty()) {
+                    items.push(Item::Thinking(&s.id, &s.content));
+                }
+            }
+            Flow::Call(id) => {
+                if let Some(c) = m.tool_calls.iter().find(|c| c.call_id == *id) {
+                    items.push(Item::Call(c));
+                }
+            }
+            Flow::Text(from, to) => {
+                recorded = true;
+                let Some(run) = m.content.get(*from..*to).filter(|r| !r.trim().is_empty()) else {
+                    continue;
+                };
+                let joined = match items.last() {
+                    Some(Item::Text(at, _)) => m.content.get(*at..*to).map(|j| (*at, j)),
+                    _ => None,
+                };
+                match joined {
+                    Some((at, j)) => {
+                        items.pop();
+                        items.push(Item::Text(at, j));
+                    }
+                    None => items.push(Item::Text(*from, run)),
+                }
+            }
+        }
+    }
+    if !recorded && !m.content.is_empty() {
+        items.push(Item::Text(0, &m.content));
+    }
+    let trailing = matches!(items.last(), Some(Item::Text(..)));
+    let ended = !matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
+    let at = if trailing {
+        Some(items.len() - 1)
+    } else if ended {
+        items.iter().rposition(|i| matches!(i, Item::Text(..)))
+    } else {
+        None
+    };
+    let answer = at.and_then(|i| match items.remove(i) {
+        Item::Text(_, text) => Some(text),
+        _ => None,
+    });
+    Log {
+        items,
+        answer,
+        trailing,
+    }
 }
 
 /// `splitReviewCheckpoint`: a trailing ```json `{"review_checkpoint": …}` fence is shown as
@@ -666,10 +728,15 @@ fn confirm_edit(s: &mut App) {
 pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) -> El {
     let key = format!("asst-msg-{}", m.id);
     let streaming = matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
-    let has_answer = !m.content.is_empty();
-    let work = super::work::view(app, tk, m, layer);
+    // The reply in the order it arrived: its work (steps and cards), then the answer it ends
+    // on. Text it wrote before going on working is a step of the work, not the answer.
+    let w = super::work::work(m);
+    let answer = w.answer;
+    // Working with no step to show it on (nothing yet, or only cards): the loader under the
+    // reply says so.
+    let loading = super::work::sign(m, &w) == Some(super::work::Sign::Loader);
+    let work = super::work::view(app, tk, m, &w, layer);
     let has_work = work.is_some();
-    let has_steps = !super::work::work(m).steps.is_empty();
     // Tailwind's `sm:` is a viewport query (640 px), not the column's width: the panel's
     // visuals lay out as wide as the page's.
     let wide = app.shell.window_w <= 0.0 || app.shell.window_w >= 640.0;
@@ -729,14 +796,17 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         .rfind(|c| c.name.starts_with("ui.review."));
     let review_pending =
         last_review.filter(|c| matches!(c.status, ToolStatus::Pending | ToolStatus::Running));
-    if let Some(r) = review_pending {
-        let k = match r.name.as_str() {
+    let review_progress = review_pending.map(|r| {
+        t(match r.name.as_str() {
             "ui.review.plan" => "assistant:review.progress.plan",
             "ui.review.apply" => "assistant:review.progress.apply",
             _ => "assistant:review.progress.read",
-        };
+        })
+    });
+    // Said by the loader instead when that shows.
+    if let Some(label) = review_progress.clone().filter(|_| !loading) {
         c = c.child(
-            text(t(k))
+            text(label)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .my(tk.r(0.5))
@@ -768,8 +838,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 ),
         );
     }
-    if has_answer {
-        let (prose, packet) = split_checkpoint(&m.content);
+    if let Some(answer) = answer {
+        let (prose, packet) = split_checkpoint(answer);
         let mut answer =
             col()
                 .w_full()
@@ -905,14 +975,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .mt(tk.r(0.5)),
         );
     }
-    let awaiting = m
-        .tool_calls
-        .iter()
-        .any(|c| c.status == ToolStatus::AwaitingConsent);
-    if review_pending.is_none() && !awaiting && !has_answer && !has_steps && streaming {
-        let label = m
-            .activity_label
-            .clone()
+    if loading {
+        let label = review_progress
+            .or_else(|| m.activity_label.clone())
             .unwrap_or_else(|| t("assistant:message.generating"));
         c = c.child(
             row()
@@ -967,10 +1032,41 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .mt(tk.r(0.25)),
         );
     }
+    // Out of rounds before it finished: one quiet line, and one way to go on. Only on the chat's
+    // last answer while nothing runs; an answer with no text still says why it ended.
+    if crate::assistant::chat::paused_at(app, &m.id) {
+        let enabled = crate::assistant::chat::can_keep_going(app);
+        let mut go = button::button(
+            tk,
+            format!("{key}-keep-going"),
+            Variant::Outline,
+            Size::Xs,
+            None,
+            &t("assistant:message.keepGoing"),
+            enabled,
+        );
+        if enabled {
+            go = go.on_press(crate::assistant::chat::keep_going);
+        }
+        c = c.child(
+            col()
+                .w_full()
+                .mt(tk.r(0.375))
+                .gap(tk.r(0.5))
+                .child(
+                    text(t("assistant:message.paused"))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .role("status"),
+                )
+                .child(row().child(go)),
+        );
+    }
     if !visuals.is_empty() && !streaming {
         c = c.child(visual::reply_footer(tk, &key, &visuals));
     }
-    if has_answer && !streaming {
+    if let Some(answer) = answer.filter(|_| !streaming) {
         let copy_key = format!("{key}-copy");
         let copied = button::copied(&app.assistant.thread.copied, &copy_key, app.clock);
         let mark_key = copy_key.clone();
@@ -986,12 +1082,14 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 tk.r(1.75),
                 t("assistant:message.copy"),
                 copied,
-                m.content.clone(),
+                // What the reply shows as its answer; the notes it wrote while working stay
+                // in its work.
+                answer.to_owned(),
                 move |a: &mut App, until| {
                     a.assistant.thread.copied = Some((mark_key.clone(), until))
                 },
             ));
-        actions = actions.child(read_aloud(app, tk, &key, &m.content));
+        actions = actions.child(read_aloud(app, tk, &key, answer));
         let id = m.id.clone();
         actions = actions.child(
             round_action(
