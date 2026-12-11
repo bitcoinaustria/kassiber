@@ -2,12 +2,12 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 2758ae18ed50ef4cd0025c0200c45338eae0e695
+commit 9e104240a5992b3af925dd4a4584fa03e891df4d
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
 1a21d69012e544466a171f14ced99445a90fca82 crates/chain/fixtures/python_lightning.json
-671b9b5a904bc10c3851899dd1146e97fcd29388 crates/cli/tests/data/argparse_cases.txt
+8c3e2e18deeb2b81e012c7f3fdc4752a4fde4645 crates/cli/tests/data/argparse_cases.txt
 ff65af8f723ce394a3744fd3bbc01c09b20bd6cd crates/cli/tests/data/document_review.json
 a8c6fbd93a1c6f9a039ce7b6ef3d74d6cef2f88f crates/credentials/tests/data/vectors.json
 0bd775d78826db47b44e61261b148cb30c5efa7d crates/diagnostics/tests/arguments.json
