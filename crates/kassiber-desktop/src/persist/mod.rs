@@ -554,8 +554,6 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transactions::model::{Period, Range};
-    use std::path::Path;
 
     fn book_rows(
         rows: serde_json::Value,

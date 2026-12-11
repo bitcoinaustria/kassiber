@@ -274,21 +274,6 @@ mod tests {
         }
     }
 
-    fn placement(position: (i32, i32), size: (u32, u32), scale: f64) -> rune::WindowPlacement {
-        rune::WindowPlacement {
-            position,
-            content_position: position,
-            content_size: size,
-            scale,
-            maximized: false,
-            minimized: false,
-            full_screen: false,
-            restore: None,
-            display: None,
-            work_area: None,
-        }
-    }
-
     #[test]
     fn a_saved_frame_is_clamped_to_its_display() {
         let ds = [display((0, 0), (1920, 1080), 1.0, true)];

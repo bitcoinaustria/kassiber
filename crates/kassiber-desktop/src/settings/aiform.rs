@@ -1201,21 +1201,6 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
 }
 
 #[cfg(test)]
-mod test_reply_tests {
-    use super::*;
-
-    fn passed() -> Reply {
-        Reply {
-            kind: "ai.test_connection".into(),
-            data: json!({"probe": {"status": "ok"}, "detected_api_format": "responses"}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-}
-
-#[cfg(test)]
 mod save_run_tests {
     use super::*;
 
