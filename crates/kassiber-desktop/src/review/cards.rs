@@ -3,6 +3,7 @@
 //! owner and how many only wait, one card per cause with what was seen, what to do and its
 //! transactions or pairs, and on request the rows that only wait on a cause.
 
+use crate::gpu::Privacy;
 use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::Value;
@@ -1059,7 +1060,7 @@ fn transaction_list(
                     tk.r(0.875),
                     tone,
                 )
-                .blur(3.5)
+                .privacy(true)
             } else {
                 ic(
                     if it.direction == "outbound" {
@@ -1137,7 +1138,7 @@ fn transaction_list(
                 })
                 .build(&form)
                 .key(format!("{key_id}-price-{}", it.id))
-                .blur(if hidden { 3.5 } else { 0.0 });
+                .privacy(hidden);
             let mut cell = col().py(tk.r(0.25)).gap(tk.r(0.125)).items_end().child(
                 crate::txdetail::widgets::field(tk, input)
                     .border(1.0, if invalid { tk.destructive } else { tk.input }),

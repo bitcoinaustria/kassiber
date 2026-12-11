@@ -6,6 +6,7 @@
 //! Both modes stay in state while the other shows, so switching keeps a pasted list, a loaded
 //! CSV and their results.
 
+use crate::gpu::Privacy;
 use std::collections::HashSet;
 
 use rune::{Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
@@ -795,7 +796,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .build(&k)
         .key("rc-input")
         .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }))
-        .blur(if hidden { 3.5 } else { 0.0 });
+        .privacy(hidden);
     let mut sec = surface(tk)
         .key("rc-input-section")
         .role("region")

@@ -3,6 +3,7 @@
 //! (hover, click or Enter to copy a leg's reference), plus the legend, the hover card and the
 //! 2D/3D switch.
 
+use crate::gpu::Privacy;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, Cx, El, Key, Phase, Tx, canvas, col, el, row, text};
@@ -364,7 +365,7 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
                 text(r)
                     .font(tk.txs(400.0).mono())
                     .color(Color::WHITE.alpha(0.7))
-                    .blur(if c.hide { 3.5 } else { 0.0 }),
+                    .privacy(c.hide),
             );
     }
     col()
@@ -384,7 +385,7 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
                 .font(tk.txs(500.0))
                 .color(Color::WHITE)
                 .truncate()
-                .blur(if c.hide { 3.5 } else { 0.0 })
+                .privacy(c.hide)
                 .label(if c.hide {
                     MASK.to_owned()
                 } else {

@@ -1,6 +1,7 @@
 //! The Details, Classify and Pricing tabs (TransactionDetailsTab.tsx, TransactionClassifyTab.tsx,
 //! TransactionPricingTab.tsx). All edits change the draft only; Save writes them.
 
+use crate::gpu::Privacy;
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
@@ -543,7 +544,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .on_change(|a: &mut App, _: &mut Tx| sync_text_fields(a))
         .build(&k)
         .key("txd-note");
-    let note = if hide { note.blur(3.5) } else { note };
+    let note = note.privacy(hide);
     let note = super::widgets::field(tk, note.min_h(tk.r(4.0)));
     let mut body = col()
         .key("txd-classify")
@@ -1044,7 +1045,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                             "txd-manual-source",
                             Some(t("transactions:pricing.evidencePlaceholder")),
                         )
-                        .blur(if hide { 3.5 } else { 0.0 }),
+                        .privacy(hide),
                     ),
             );
         body = body.child(editor);

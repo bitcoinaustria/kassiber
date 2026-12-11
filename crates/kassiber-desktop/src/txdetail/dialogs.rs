@@ -3,6 +3,7 @@
 //! confirmation, and the split payout card (TransactionSplitPayoutCard.tsx).
 
 use crate::gpu::Frost;
+use crate::gpu::Privacy;
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
@@ -616,7 +617,7 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                             .select_trigger(o.select == Some(Select::ReuseSource), |a: &mut App| {
                                 toggle_select(a, Select::ReuseSource)
                             })
-                            .blur(if hide { 3.5 } else { 0.0 }),
+                            .privacy(hide),
                         ),
                 )
                 .child(

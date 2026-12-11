@@ -56,10 +56,20 @@ pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: b
     let s = s.into();
     if hidden {
         let name = masked_name(&s);
-        text(s)
+        // The CPU renderer draws a layer blur in the clear (`crate::gpu`): there the value is
+        // bullets, one per character, and never drawn.
+        let masked = if crate::gpu::cpu_safe() {
+            text(
+                s.chars()
+                    .map(|c| if c.is_whitespace() { c } else { '•' })
+                    .collect::<String>(),
+            )
+        } else {
+            text(s).blur(crate::gpu::PRIVACY_BLUR)
+        };
+        masked
             .font(style)
             .color(color.alpha(color.a * 0.85))
-            .blur(3.5)
             .label(name)
     } else {
         text(s).font(style).color(color)

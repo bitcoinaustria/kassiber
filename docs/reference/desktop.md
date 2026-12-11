@@ -410,7 +410,7 @@ its row into view, unfolding its column if needed (the fee and a folded
 The glass view renders on the GPU through Rune's compositor
 (`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
-compositor is available or the window draws reduced effects (below). The
+compositor is available or the window keeps to the CPU renderer (below). The
 header's amount and the listed legs and totals follow the app's bitcoin/fiat
 switch, and clicking an amount flips it;
 legs are priced at the transaction's own price and stay in bitcoin without one,
@@ -1094,16 +1094,23 @@ and replace one another cleanly because both intentionally provide the
 `/usr/bin/kassiber` command; the desktop package depends on the display, input
 and Vulkan libraries the app draws with, while `kassiber-cli` does not.
 
-On Linux the app draws only through Vulkan; Rune has no OpenGL fallback there.
-A machine without a hardware Vulkan driver (a virtual machine, an older Intel
-or AMD GPU, nouveau without NVK) draws on Mesa's lavapipe, which runs on the CPU
-and redraws the whole window each frame. When the adapter is a CPU one the app
-draws reduced effects (`src/gpu.rs`): no backdrop blur, with glass surfaces
-nearly opaque instead, reduced motion, and the transaction graph's 2.5D drawing.
-`KASSIBER_REDUCED_EFFECTS=1` forces that on any GPU and `=0` turns it off. Log
-exports and support bundles name the adapter. To diagnose a slow window, start
-`RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it prints the chosen adapter and
-why Rune picked it. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the
+Rune opens the window on its CPU renderer and hands it to the GPU once one is
+ready. On Linux the GPU is Vulkan only, with no OpenGL fallback. A machine whose
+only Vulkan device is a software one (Mesa's lavapipe: a virtual machine, an
+older Intel or AMD GPU, nouveau without NVK) or a Mac without a Metal device
+stays on the CPU renderer, which repaints only what changed, until a frame needs
+something only the GPU draws; on Linux that frame moves the window to lavapipe,
+which redraws all of it every frame. So while the CPU renderer draws, the app
+keeps to what it draws (`src/gpu.rs`): hidden amounts are masked (bullets, or
+not drawn) instead of blurred, which the CPU renderer would draw in the clear;
+turns snap to quarter turns; and the transaction graph draws its 2.5D view. A
+window that does draw on a software GPU also gets reduced effects: no backdrop
+blur (glass surfaces go nearly opaque instead) and reduced motion.
+`KASSIBER_REDUCED_EFFECTS=1` turns both on with any renderer and `=0` turns
+both off. Log exports and support bundles name the renderer and adapter. To
+diagnose a slow window, start `RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it
+prints the chosen adapter and why Rune picked it, and names any element that
+needed the GPU. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the
 name>` or `WGPU_POWER_PREF=high` overrides the pick.
 
 Package managers can link the bundled launcher at

@@ -3,6 +3,7 @@
 //! capital-gain explanation page `/reports?result=<reference>` (CapitalGainExplanation.tsx's
 //! `ExplanationBody`, the link target of an explained result).
 
+use crate::gpu::Privacy;
 use rune::{Color, Cx, El, TextStyle, col, row, text};
 use serde_json::Value;
 
@@ -631,7 +632,7 @@ pub fn explanation_body(app: &App, tk: &Tk, d: &Value, reference: &Value) -> El 
     }
     let hidden = app.prefs.hide_sensitive();
     let out = out.child(custody);
-    if hidden { out.blur(3.5) } else { out }
+    out.privacy(hidden)
 }
 
 #[allow(clippy::too_many_arguments)]

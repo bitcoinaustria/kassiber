@@ -1,18 +1,29 @@
-//! Which GPU draws the window, and the reduced effects a software one gets.
+//! What draws the window, and what the view leaves out for it.
 //!
-//! On Linux, Rune draws only through Vulkan. A machine without a hardware Vulkan driver (a
-//! virtual machine, an old Intel or AMD GPU, nouveau without NVK) draws on Mesa's lavapipe,
-//! which runs the GPU's work on the CPU and redraws the whole window every frame. The glass
-//! surfaces' backdrop blurs are then the costliest part of each frame. So a CPU adapter turns on
-//! reduced effects: no backdrop blur (the glass surfaces go nearly opaque to stay readable),
-//! reduced motion, and the transaction graph's 2.5D fallback instead of the 3D view.
+//! Rune opens a window on its CPU renderer (`CpuPainter`) and hands it to the GPU once one is
+//! made. On a machine whose only GPU is a software one (Mesa's lavapipe on Linux, no Metal device
+//! on macOS) the window stays on the CPU renderer, which repaints only the tiles that changed,
+//! until a frame needs something only the GPU draws: a layer blur (`El::blur`), a layer turned by
+//! anything but a multiple of 90°, a backdrop blur inside a layer, or a compositor effect slot.
+//! On Linux that frame hands the window to lavapipe for good, which redraws the whole window on
+//! the CPU every frame; on macOS the CPU renderer draws it without the effect, which would show a
+//! blurred hidden amount in the clear.
 //!
-//! The adapter is read from the device Rune hands the compositor each frame
-//! (`txdetail::graph::gpu`), so the first frame draws in full and the next applies the result.
-//! `KASSIBER_REDUCED_EFFECTS=1` forces reduced effects on any GPU, `=0` keeps full effects on a
-//! software one. The chosen adapter goes into log exports and support bundles (`summary`).
+//! So while the CPU renderer draws (`Cx::renderer_kind`, recorded by the root view each run), the
+//! view stays within what it draws ([`cpu_safe`]): hidden values are masked rather than blurred
+//! (`Privacy`, `ui::sensitive`), turns snap to quarter turns ([`turn`]), and the transaction
+//! graph draws its 2.5D fallback. On a machine with a hardware GPU that lasts only until the
+//! hand-over shortly after launch.
+//!
+//! A window that does draw on a software GPU (read from the device Rune hands the compositor,
+//! `txdetail::graph::gpu`) also gets reduced effects ([`reduced_effects`]): no backdrop blur
+//! (glass surfaces go nearly opaque to stay readable) and reduced motion, since every frame
+//! there redraws the whole window.
+//!
+//! `KASSIBER_REDUCED_EFFECTS=1` turns both on with any renderer and `=0` turns both off. The
+//! renderer and adapter go into log exports and support bundles ([`summary`]).
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use rune::{Color, El};
@@ -21,12 +32,17 @@ const UNKNOWN: u8 = 0;
 const HARDWARE: u8 = 1;
 const SOFTWARE: u8 = 2;
 
+/// The adapter kind the compositor last saw.
 static KIND: AtomicU8 = AtomicU8::new(UNKNOWN);
 static SUMMARY: Mutex<String> = Mutex::new(String::new());
+/// Whether the CPU renderer draws the window, as the root view last saw it.
+static CPU_RENDERER: AtomicBool = AtomicBool::new(false);
 
 /// The opacity a glass surface's fill takes when its blur is off: enough that text behind a
 /// dialog doesn't read through it.
 const SOLID: f32 = 0.97;
+/// The privacy modes' blur, in points (`.sensitive`).
+pub const PRIVACY_BLUR: f32 = 3.5;
 
 /// `KASSIBER_REDUCED_EFFECTS`, read once: `Some(true)` for 1/true/on, `Some(false)` for
 /// 0/false/off, None when unset or anything else.
@@ -43,11 +59,17 @@ fn parse_override(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Records the adapter `device` was made on. True when that changed whether effects are
-/// reduced, so the caller invalidates the view.
+/// Records which renderer draws this run of the view (the root view, every run). Rune runs the
+/// view again when it changes.
+pub fn observe_renderer(kind: rune::RendererKind) {
+    CPU_RENDERER.store(kind.is_cpu(), Ordering::Relaxed);
+}
+
+/// Records the adapter `device` was made on. True when that changed what the view draws, so the
+/// caller invalidates it.
 pub fn observe(device: &wgpu::Device) -> bool {
     let info = device.adapter_info();
-    let before = reduced_effects();
+    let before = (reduced_effects(), cpu_safe());
     let kind = if info.device_type == wgpu::DeviceType::Cpu {
         SOFTWARE
     } else {
@@ -56,7 +78,7 @@ pub fn observe(device: &wgpu::Device) -> bool {
     KIND.store(kind, Ordering::Relaxed);
     *SUMMARY.lock().unwrap_or_else(|e| e.into_inner()) =
         describe(&info.name, info.backend, info.device_type);
-    reduced_effects() != before
+    (reduced_effects(), cpu_safe()) != before
 }
 
 fn describe(name: &str, backend: wgpu::Backend, device_type: wgpu::DeviceType) -> String {
@@ -69,24 +91,36 @@ fn describe(name: &str, backend: wgpu::Backend, device_type: wgpu::DeviceType) -
     format!("{name} ({backend:?}, {device_type:?})")
 }
 
-/// Whether the window draws reduced effects: the env override, else a software adapter.
-pub fn reduced_effects() -> bool {
-    env_override().unwrap_or_else(|| KIND.load(Ordering::Relaxed) == SOFTWARE)
+fn software_adapter() -> bool {
+    KIND.load(Ordering::Relaxed) == SOFTWARE
 }
 
-/// The adapter the window draws on, for diagnostics; "unknown" before the first frame.
+/// Whether the window draws reduced effects (no backdrop blur, reduced motion): the env
+/// override, else a software adapter.
+pub fn reduced_effects() -> bool {
+    env_override().unwrap_or_else(software_adapter)
+}
+
+/// Whether the view keeps to what Rune's CPU renderer draws (no layer blur, quarter turns only,
+/// no compositor effect slots): the env override, else the CPU renderer or a software adapter.
+pub fn cpu_safe() -> bool {
+    env_override().unwrap_or_else(|| CPU_RENDERER.load(Ordering::Relaxed) || software_adapter())
+}
+
+/// What draws the window, for diagnostics.
 pub fn summary() -> String {
     let adapter = SUMMARY.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let adapter = if adapter.is_empty() {
+    let mut out = if CPU_RENDERER.load(Ordering::Relaxed) {
+        "CPU renderer".to_owned()
+    } else if adapter.is_empty() {
         "unknown".to_owned()
     } else {
         adapter
     };
     if reduced_effects() {
-        format!("{adapter}; reduced effects")
-    } else {
-        adapter.to_owned()
+        out.push_str("; reduced effects");
     }
+    out
 }
 
 /// A backdrop blur's radius: none under reduced effects. For scrims, whose fill is meant to
@@ -116,9 +150,56 @@ fn frost_values(fill: Color, sigma: f32, reduced: bool) -> (Color, f32) {
     }
 }
 
+/// How a privacy mode hides an element when `hidden`: blurred, or (while the view keeps to the
+/// CPU renderer, which would draw a blur in the clear) not drawn at all, keeping its place.
+pub trait Privacy {
+    fn privacy(self, hidden: bool) -> Self;
+}
+
+impl Privacy for El {
+    fn privacy(self, hidden: bool) -> El {
+        match privacy_mask(hidden, cpu_safe()) {
+            Mask::Shown => self,
+            Mask::Blur => self.blur(PRIVACY_BLUR),
+            Mask::Blank => self.opacity(0.0),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mask {
+    Shown,
+    Blur,
+    Blank,
+}
+
+fn privacy_mask(hidden: bool, cpu_safe: bool) -> Mask {
+    match (hidden, cpu_safe) {
+        (false, _) => Mask::Shown,
+        (true, false) => Mask::Blur,
+        (true, true) => Mask::Blank,
+    }
+}
+
+/// A turn of `angle` radians, snapped to the nearest quarter turn while the view keeps to the
+/// CPU renderer.
+pub fn turn(angle: f32) -> f32 {
+    snap_turn(angle, cpu_safe())
+}
+
+fn snap_turn(angle: f32, cpu_safe: bool) -> f32 {
+    if cpu_safe {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        (angle / quarter).round() * quarter
+    } else {
+        angle
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::{FRAC_PI_2, PI};
 
     #[test]
     fn the_override_reads_common_spellings_and_ignores_the_rest() {
@@ -140,6 +221,24 @@ mod tests {
         assert_eq!(solid.a, SOLID);
         let opaque = Color::WHITE;
         assert_eq!(frost_values(opaque, 12.0, true).0.a, 1.0);
+    }
+
+    #[test]
+    fn a_hidden_value_is_never_drawn_unblurred() {
+        assert_eq!(privacy_mask(false, false), Mask::Shown);
+        assert_eq!(privacy_mask(false, true), Mask::Shown);
+        assert_eq!(privacy_mask(true, false), Mask::Blur);
+        // The CPU renderer draws `El::blur` in the clear: the value isn't drawn at all.
+        assert_eq!(privacy_mask(true, true), Mask::Blank);
+    }
+
+    #[test]
+    fn turns_snap_to_quarter_turns_only_for_the_cpu_renderer() {
+        assert_eq!(snap_turn(0.3, false), 0.3);
+        assert_eq!(snap_turn(0.3, true), 0.0);
+        assert_eq!(snap_turn(1.2, true), FRAC_PI_2);
+        assert_eq!(snap_turn(PI, true), PI);
+        assert_eq!(snap_turn(-FRAC_PI_2, true), -FRAC_PI_2);
     }
 
     #[test]

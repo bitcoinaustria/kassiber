@@ -37,11 +37,9 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the GPU view draws (a compositor is installed, its pipelines built, and the window
-/// isn't on reduced effects: a software adapter, `crate::gpu`).
+/// doesn't keep to the CPU renderer, `crate::gpu`).
 pub fn available() -> bool {
-    INSTALLED.load(Ordering::Relaxed)
-        && !FAILED.load(Ordering::Relaxed)
-        && !crate::gpu::reduced_effects()
+    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed) && !crate::gpu::cpu_safe()
 }
 
 /// What one view asks the compositor to draw.
@@ -999,8 +997,9 @@ impl Compositor<App> for GlassCompositor {
                 f.rt.invalidate();
             }
         }
-        // Under reduced effects the views draw the 2.5D fallback (`available`): no pipelines.
-        if crate::gpu::reduced_effects() {
+        // While the view keeps to the CPU renderer (a software adapter here) the views draw the
+        // 2.5D fallback (`available`): no pipelines.
+        if crate::gpu::cpu_safe() {
             self.pipes = None;
             self.views.clear();
             f.draw_ui();

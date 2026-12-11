@@ -3,6 +3,7 @@
 //! money in and out. Both mask their amounts while amounts are hidden;
 //! "Hide all" also drops the monthly bars, whose heights tell how money moved.
 
+use crate::gpu::Privacy;
 use rune::{Color, El, col, el, row, text};
 
 use super::holdings::now_secs;
@@ -337,7 +338,7 @@ pub fn flows(app: &App, tk: &Tk, s: &Snapshot, slot: &Slot) -> El {
             );
         bars = bars.child(column);
     }
-    let bars = if hide { bars.blur(3.5) } else { bars };
+    let bars = bars.privacy(hide);
     let value_style = if large {
         frame::figure(tk, 1.5)
     } else {
