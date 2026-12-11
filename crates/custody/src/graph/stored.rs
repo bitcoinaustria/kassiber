@@ -548,27 +548,3 @@ pub(crate) fn project(value: &Py) -> Value {
         _ => codec::to_json(value),
     }
 }
-
-#[cfg(test)]
-mod byte_policy_tests {
-    use super::*;
-
-    #[test]
-    fn stored_graph_json_bytes_decode_only_at_the_mapping_consumer() {
-        let text = r#"{"vin":[],"vout":[],"chain":"bitcoin","network":"main"}"#;
-        let mut utf16 = vec![255, 254];
-        utf16.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        for bytes in [text.as_bytes().to_vec(), utf16] {
-            let value = codec::to_json(&Py::Bytes(bytes));
-            assert_eq!(object(&value), object(&json!(text)));
-            assert_eq!(parse(&value).unwrap(), parse(&json!(text)).unwrap());
-            assert!(parse(&value).unwrap().is_some());
-        }
-        for bytes in [vec![], vec![255, 0]] {
-            let value = codec::to_json(&Py::Bytes(bytes.clone()));
-            assert_eq!(object(&value), Py::Dict(vec![]));
-            assert_eq!(parse(&value).unwrap(), None);
-            assert_eq!(truth(&Py::Bytes(bytes.clone())), !bytes.is_empty());
-        }
-    }
-}

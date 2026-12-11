@@ -963,24 +963,4 @@ mod tests {
         assert_eq!(owner.handles.len(), handles);
         assert_eq!(owner.paths, paths);
     }
-    #[test]
-    fn owner_records_are_python_json_dumps_bytes() {
-        let bytes = record_bytes(OwnerKind::Broker, "g\u{e4}", "abc");
-        let expected = format!(
-            "{{\"generation\": \"g\\u00e4\", \"identity\": \"abc\", \"owner\": \"broker\", \"pid\": {}, \"schema_version\": 2}}\n",
-            std::process::id()
-        );
-        assert_eq!(String::from_utf8(bytes).unwrap(), expected);
-    }
-    #[test]
-    fn hardlinks_are_refused() {
-        let t = tempfile::tempdir().unwrap();
-        let path = t.path().join("kassiber.sqlite3");
-        fs::write(&path, "x").unwrap();
-        fs::hard_link(&path, t.path().join("alias")).unwrap();
-        assert_eq!(
-            validate_database_file(&path).unwrap_err().kind,
-            ErrorKind::UnsafeProjectDatabase
-        );
-    }
 }

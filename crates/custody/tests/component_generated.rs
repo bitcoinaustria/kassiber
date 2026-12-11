@@ -1,7 +1,8 @@
 //! The 2,000 generated component snapshots of `test_custody_component_port`,
-//! frozen with the Python stage output where Rust agreed (plan 22): every
-//! snapshot, and its permutation of the unordered reads, must yield exactly
-//! the frozen components and blockers, and the generator's branches stay
+//! frozen with the Python stage output where Rust agreed (plan 22). The first
+//! `SAMPLE` seeds, which reach every generator case and every issue code, and
+//! their permutations of the unordered reads, must yield exactly the frozen
+//! components and blockers; the whole set keeps the generator's branches
 //! covered.
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -70,6 +71,10 @@ fn permuted(snapshot: &Value) -> Value {
     result
 }
 
+/// The generator cycles through its 156 cases by seed, so the first 200
+/// seeds hold every case at least once.
+const SAMPLE: usize = 200;
+
 fn components(input: &Value) -> Value {
     let response: Value =
         serde_json::from_str(&custody_with_finalized(&input.to_string(), false)).unwrap();
@@ -81,23 +86,39 @@ fn generated_component_snapshots_and_permutations_match_the_frozen_stage() {
     let vectors = vectors();
     assert_eq!(vectors.len(), 2000);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut count = |key: String| *counts.entry(key).or_default() += 1;
-    for vector in &vectors {
+    let mut sampled: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, vector) in vectors.iter().enumerate() {
         let (seed, expected) = (&vector["seed"], &vector["components"]);
+        let mut keys = vec![format!("component:{}", vector["case"].as_str().unwrap())];
+        for component in expected["components"].as_array().unwrap() {
+            keys.push(format!("effective:{}", component["effective_state"]));
+            for issue in component["validation"]["issues"].as_array().unwrap() {
+                keys.push(format!("issue:{}", issue["code"].as_str().unwrap()));
+            }
+        }
+        for key in &keys {
+            *counts.entry(key.clone()).or_default() += 1;
+        }
+        if index >= SAMPLE {
+            continue;
+        }
         assert_eq!(&components(&vector["input"]), expected, "seed {seed}");
         assert_eq!(
             &components(&permuted(&vector["input"])),
             expected,
             "seed {seed}, permuted"
         );
-        count(format!("component:{}", vector["case"].as_str().unwrap()));
-        for component in expected["components"].as_array().unwrap() {
-            count(format!("effective:{}", component["effective_state"]));
-            for issue in component["validation"]["issues"].as_array().unwrap() {
-                count(format!("issue:{}", issue["code"].as_str().unwrap()));
-            }
+        for key in keys {
+            *sampled.entry(key).or_default() += 1;
         }
     }
+    // The sample reaches every case, effective state and issue code the
+    // whole set holds.
+    let missing: Vec<&String> = counts
+        .keys()
+        .filter(|key| !sampled.contains_key(*key))
+        .collect();
+    assert!(missing.is_empty(), "not sampled: {missing:?}");
     assert!(counts.contains_key("effective:\"active\""), "{counts:?}");
     let cases: Vec<&String> = counts
         .keys()

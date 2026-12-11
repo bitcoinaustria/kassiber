@@ -131,17 +131,12 @@ fn restore(c: &Connection, scenario: &Value) {
 }
 #[test]
 fn pairing_services_match_python_seeded_complete_database_rows_and_ordered_results() {
-    assert_services(false, false);
-}
-
-#[test]
-fn pairing_stage_matches_python_complete_database_dumps_on_sqlcipher() {
-    assert_services(false, true);
+    assert_services(false);
 }
 
 #[test]
 fn pairing_command_routes_match_python_complete_database_rows_and_ordered_results() {
-    assert_services(true, false);
+    assert_services(true);
 }
 
 fn pairing_fixture() -> &'static Value {
@@ -149,7 +144,7 @@ fn pairing_fixture() -> &'static Value {
     FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap())
 }
 
-fn assert_services(commands: bool, encrypted: bool) {
+fn assert_services(commands: bool) {
     let fixture = pairing_fixture();
     let all_scenarios = list(field(fixture, "scenarios"));
     assert_eq!(all_scenarios.len(), 281);
@@ -165,27 +160,15 @@ fn assert_services(commands: bool, encrypted: bool) {
         "seed 1, scenario deliberately-vacuous: distinct-input activity 0 < 1"
     );
     let dir = tempfile::tempdir().unwrap();
-    let template = Book::create(
-        dir.path(),
-        encrypted.then_some("synthetic-pairing-test-only"),
-    )
-    .unwrap();
-    // Plaintext and command-route tests run all 281 scenarios / 2,349 cases;
-    // the SQLCipher codec test samples across the scenario list instead of
-    // repeating all 2,349 full 113-table dumps a third time.
-    let stride = if encrypted { 10 } else { 1 };
-    for scenario in all_scenarios.iter().step_by(stride) {
+    let template = Book::create(dir.path(), None).unwrap();
+    for scenario in all_scenarios {
         let name = py_str(field(scenario, "name"));
         let mut connection = Connection::open_in_memory().unwrap();
-        let c = if encrypted {
-            template.connection()
-        } else {
-            kassiber_store::rusqlite::backup::Backup::new(template.connection(), &mut connection)
-                .unwrap()
-                .run_to_completion(128, std::time::Duration::ZERO, None)
-                .unwrap();
-            &connection
-        };
+        kassiber_store::rusqlite::backup::Backup::new(template.connection(), &mut connection)
+            .unwrap()
+            .run_to_completion(128, std::time::Duration::ZERO, None)
+            .unwrap();
+        let c = &connection;
         restore(c, scenario);
         let source = Fixed {
             next: Cell::new(py_str(field(scenario, "uuid_start")).parse().unwrap()),

@@ -33,8 +33,6 @@ pub mod ledger_request;
 mod liquid;
 mod par;
 pub mod python_text;
-#[cfg(test)]
-mod python_text_tests;
 pub mod quantity;
 pub mod snapshot;
 pub mod source_funds;

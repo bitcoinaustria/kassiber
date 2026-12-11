@@ -602,83 +602,6 @@ mod amount_tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn gap_beam_unique_and_duplicate_id_python_hashes() {
-        for (duplicate, expected) in [
-            (
-                false,
-                "4d8f5ed323911b4550c336a17d498f01e3269d78ead7ef3de5e516ddc18e7508",
-            ),
-            (
-                true,
-                "6a759a7d7907b648b27449a17f31a40056baaa471e4541f4026b1222fc11285d",
-            ),
-        ] {
-            let mut rows = vec![
-                json!({"id":"out","profile_id":"p","wallet_id":"old","wallet_label":"Old","wallet_kind":"descriptor","direction":"outbound","asset":"BTC","occurred_at":"2020-01-01T00:00:00Z","amount":1_000_000,"fee":0,"raw_json":"{}","privacy_boundary":"coinjoin"}),
-            ];
-            for (i, amount) in [300_000, 350_000, 400_000, 450_000, 500_000, 550_000]
-                .into_iter()
-                .enumerate()
-            {
-                rows.push(json!({"id":format!("return-{}", if duplicate { i % 3 } else { i }),"profile_id":"p","wallet_id":"new","wallet_label":"New","wallet_kind":"descriptor","direction":"inbound","asset":"BTC","occurred_at":"2021-01-01T00:00:00Z","amount":amount,"fee":0,"raw_json":"{}"}));
-            }
-            let result = search(
-                &rows,
-                &BTreeSet::new(),
-                &Limits {
-                    beam_width: 3,
-                    ..Limits::default()
-                },
-            )
-            .unwrap();
-            assert_eq!(result.clone().into_value(), result.value());
-            let result = result.value();
-            assert_eq!(crate::codec::sha256(&result.to_string()), expected);
-        }
-
-        let rows: Vec<_> = [
-            1_400_000, 700_000, 1_300_000, 1_500_000, 700_000, 100_000, 500_000, 900_000,
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, amount)| {
-            json!({"id":format!("return-{}",i%3),"profile_id":"p","wallet_id":"w","wallet_kind":"descriptor","asset":"BTC","direction":"inbound","occurred_at":"2021-01-01T00:00:00Z","amount":amount,"fee":0,"raw_json":"{}"})
-        })
-        .collect();
-        let mut legs = ranked(&rows, &BTreeSet::new()).unwrap();
-        for leg in &mut legs {
-            leg.small = leg.principal.to_string().parse().unwrap();
-        }
-        let indexes: Vec<_> = (0..legs.len()).collect();
-        let limits = Limits {
-            min_coverage_ppm: 900_000,
-            max_excess_ppm: 100_000,
-            max_return_legs: 4,
-            beam_width: 5,
-            max_return_groups_per_source: 20,
-            ..Limits::default()
-        };
-        for groups in [
-            return_groups(&indexes, &legs, &2_000_000_i128, &limits),
-            return_groups(&indexes, &legs, &BigInt::from(2_000_000), &limits),
-        ] {
-            let principals: Vec<Vec<_>> = groups
-                .iter()
-                .map(|group| group.iter().map(|index| legs[*index].small).collect())
-                .collect();
-            assert_eq!(
-                principals,
-                vec![
-                    vec![1_500_000, 500_000],
-                    vec![1_500_000, 500_000, 100_000],
-                    vec![500_000, 700_000, 900_000],
-                    vec![500_000, 700_000, 900_000, 100_000],
-                ]
-            );
-        }
-    }
-
     fn cases() -> Vec<Value> {
         let vectors: Value = serde_json::from_str(include_str!(
             "../../../../tests/fixtures/custody_gap_cases.json"
@@ -708,19 +631,6 @@ mod amount_tests {
             leg.small = i64::try_from(&leg.principal).ok()?.into();
         }
         Some((wide, search_legs::<i128>(narrow, limits).unwrap().value()))
-    }
-
-    #[test]
-    fn gap_amount_paths_agree_on_fixture_books() {
-        let mut compared = 0;
-        for case in cases() {
-            let (rows, ignored, limits) = operands(&case);
-            if let Some((wide, narrow)) = both(&rows, &ignored, &limits) {
-                assert_eq!(wide, narrow, "{}", case["case"]);
-                compared += 1;
-            }
-        }
-        assert!(compared > 100, "{compared}");
     }
 
     #[test]

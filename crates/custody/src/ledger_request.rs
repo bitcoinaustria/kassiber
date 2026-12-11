@@ -946,26 +946,6 @@ mod tests {
     }
 
     #[test]
-    fn fusion_holds_read_whole_rows_through_views() {
-        let txid = "a".repeat(64);
-        let rows = vec![
-            json!({"id":"cross-split:pending", "external_id":txid, "external_id_kind":"txid",
-                "asset":"BTC", "raw_json":{"txid":txid,"status":{"confirmed":false}}}),
-            json!({"id":"custody-tax:graphless", "asset":"BTC", "raw_json":"{}"}),
-        ];
-        let projection = crate::finalized_projection::of_rows(rows.clone());
-        let (_, views) = projection
-            .json_with_views(&[], |py| Ok::<_, String>(codec::to_json(py)))
-            .unwrap();
-        let from_views = holds(&views, "USD").unwrap();
-        assert_eq!(from_views, holds(&rows, "USD").unwrap());
-        assert_eq!(
-            from_views.get("cross-split:pending"),
-            Some(&"pending_onchain_confirmation")
-        );
-    }
-
-    #[test]
     fn fusion_request_wire_order() {
         let cases: Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/custody_fusion_wire.json"

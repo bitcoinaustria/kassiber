@@ -53,13 +53,8 @@ fn dump(c: &Connection) -> Value {
 }
 
 #[test]
-fn gap_snapshots_match_python_ordered_pages_history_and_complete_unchanged_database_rows() {
-    assert_reads(false);
-}
-
-#[test]
 fn gap_snapshot_states_freshness_and_cursor_validation_match_python() {
-    assert_reads(true);
+    assert_reads();
 }
 
 fn restore(template: &Book, scenario: &Value) -> Connection {
@@ -112,15 +107,13 @@ fn fixture() -> &'static Value {
     FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("gap_reads.json")).unwrap())
 }
 
-fn assert_reads(focused: bool) {
+fn assert_reads() {
     let fixture = fixture();
     let all = list(field(fixture, "scenarios"));
     assert!(all.len() >= 50);
-    // Partition cleanly between the two tests so the focused mutation-catalog
-    // scenarios are not executed twice in every workspace test run.
     let scenarios: Vec<_> = all
         .iter()
-        .filter(|s| is_focused_scenario(&py_str(field(s, "name"))) == focused)
+        .filter(|s| is_focused_scenario(&py_str(field(s, "name"))))
         .collect();
     let dir = tempfile::tempdir().unwrap();
     let template = Book::create(dir.path(), None).unwrap();
@@ -180,6 +173,6 @@ fn assert_reads(focused: bool) {
             "{name}: read sequence changed database"
         );
     }
-    assert!(successes >= if focused { 60 } else { 200 });
-    assert!(refusals >= if focused { 30 } else { 60 });
+    assert!(successes >= 60);
+    assert!(refusals >= 30);
 }

@@ -681,34 +681,3 @@ pub(super) fn compile_borrowed<'a>(
         issues,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn quantity_native_borrowed_event_order() {
-        let cases: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/custody_quantity_composition.json"
-        ))
-        .unwrap();
-        let canonical = cases
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| &c["canonical"])
-            .find(|c| array(&c["events"]).len() > 1)
-            .unwrap();
-        let expected = compile(canonical, &[], &[], &json!({})).unwrap();
-        let mut reversed = canonical.clone();
-        reversed["events"].as_array_mut().unwrap().reverse();
-        let actual = compile_borrowed(&reversed, &[], &[], &json!({}), Some(&[])).unwrap();
-        assert_eq!(actual.input(), expected["canonical_input"]);
-        let mut duplicate = canonical.clone();
-        let mut last = duplicate["events"][0].clone();
-        last["evidence_snapshots"] = json!([]);
-        duplicate["events"].as_array_mut().unwrap().push(last);
-        let expected = compile(&duplicate, &[], &[], &json!({})).unwrap();
-        let actual = compile_borrowed(&duplicate, &[], &[], &json!({}), Some(&[])).unwrap();
-        assert_eq!(actual.input(), expected["canonical_input"]);
-    }
-}

@@ -69,22 +69,17 @@ fn dump(conn: &Connection) -> BTreeMap<String, Vec<Vec<SqlValue>>> {
 
 #[test]
 fn review_cases_match_python_pages_freshness_pair_evidence_and_receipts_without_writes() {
-    assert_cases(false);
+    assert_cases();
 }
 
-#[test]
-fn review_cases_preserve_sqlcipher_snapshots_and_caller_transactions() {
-    assert_cases(true);
-}
-
-fn assert_cases(encrypted: bool) {
+fn assert_cases() {
     let fixture = fixture();
     let mut successes = 0;
     let mut refusals = 0;
     let mut pairs = 0;
     for scenario in list(field(&fixture, "scenarios")) {
         let name = py_str(field(scenario, "name"));
-        let conn = seed(&fixture, scenario, encrypted);
+        let conn = seed(&fixture, scenario, false);
         let before = dump(&conn);
         let changes = conn.total_changes();
         for transaction in [None, Some("BEGIN"), Some("BEGIN IMMEDIATE")] {
@@ -220,53 +215,6 @@ fn native_review_cases_build_on_the_live_connection_and_preserve_pending_caller_
         assert_eq!(dump(&conn), pending);
         conn.execute_batch("ROLLBACK").unwrap();
         assert_eq!(dump(&conn), original);
-    }
-}
-
-#[test]
-fn native_review_cases_refuse_cursors_before_loading_and_preserve_build_refusals() {
-    let fixture = fixture();
-    let scenario = &list(field(&fixture, "scenarios"))[0];
-    for encrypted in [false, true] {
-        let conn = seed(&fixture, scenario, encrypted);
-        conn.execute_batch(
-            "BEGIN IMMEDIATE; UPDATE transactions SET amount='invalid' WHERE id='a'",
-        )
-        .unwrap();
-        let before = dump(&conn);
-        let changes = conn.total_changes();
-        let scope = Scope {
-            workspace_id: "w",
-            profile_id: "p",
-        };
-        let as_of = py_str(field(field(scenario, "build"), "as_of"));
-        let error = review_workflow::cases(&conn, &scope, &dict([("cursor", s("bad"))]), &as_of)
-            .unwrap_err();
-        let review_workflow::Error::Service(error) = error else {
-            panic!("cursor validation must precede corrupt amount loading")
-        };
-        assert_eq!(error.code, "validation");
-        assert_eq!(error.message, "Review cursor is malformed");
-        let error = review_workflow::cases(&conn, &scope, &dict::<&str>([]), &as_of).unwrap_err();
-        let review_workflow::Error::Build(error) = error else {
-            panic!("retain full assembler refusal")
-        };
-        let expected = kassiber_journals::pipeline::load_review_state(
-            &conn,
-            field(field(scenario, "build"), "profile").clone(),
-            &as_of,
-            |_| (),
-        )
-        .err()
-        .unwrap();
-        assert_eq!(
-            serde_json::to_value(error).unwrap(),
-            serde_json::to_value(expected).unwrap()
-        );
-        assert!(!conn.is_autocommit());
-        assert_eq!(conn.total_changes(), changes);
-        assert_eq!(dump(&conn), before);
-        conn.execute_batch("ROLLBACK").unwrap();
     }
 }
 

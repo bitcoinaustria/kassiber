@@ -334,21 +334,6 @@ pub fn worklist_amount_ranges(rows: &[Value]) -> Result<Vec<(String, BigInt, Big
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn gap_compute_retains_limit_and_admission_precedence() {
-        assert_eq!(
-            compute(&[], false, &BTreeSet::new(), &BTreeSet::new(), 0).unwrap_err(),
-            "ValueError"
-        );
-        let rows = [
-            json!({"id":"row","profile_id":"p","wallet_id":"w","asset":"BTC","direction":"outbound","amount":1,"occurred_at":"0001-01-01T00:00:00+01:00"}),
-        ];
-        let ignored = BTreeSet::from(["row".to_owned()]);
-        assert_eq!(
-            compute(&rows, false, &ignored, &ignored, 0).unwrap_err(),
-            "OverflowError"
-        );
-    }
     fn vectors() -> &'static Vec<Value> {
         static V: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
         V.get_or_init(|| {

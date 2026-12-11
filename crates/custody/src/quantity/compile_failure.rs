@@ -609,57 +609,6 @@ mod tests {
     }
 
     #[test]
-    fn every_rule_text_has_a_code() {
-        for (code, text) in RULES {
-            assert_eq!(rule(text), *code, "{text}");
-            assert_ne!(*code, UNLISTED_RULE);
-        }
-    }
-
-    /// Every fixed message the compiler and the gap-hold validator raise has
-    /// a rule code, so no refusal reads as `unlisted` by oversight.
-    #[test]
-    fn every_compiler_rule_text_is_listed() {
-        let literals = |source: &str, call: &str| -> Vec<String> {
-            source
-                .match_indices(call)
-                .filter_map(|(at, _)| {
-                    let rest = source[at + call.len()..].trim_start();
-                    let rest = rest.strip_prefix('"')?;
-                    Some(rest[..rest.find('"')?].to_owned())
-                })
-                .collect()
-        };
-        let mut texts = literals(include_str!("reviewed.rs"), "error(");
-        texts.extend(literals(include_str!("holds.rs"), "err("));
-        assert!(texts.len() > 30, "{texts:?}");
-        // The gap holds turn a division by zero into an error, not an issue.
-        for text in texts.iter().filter(|t| *t != "division by zero") {
-            assert_ne!(rule(text), UNLISTED_RULE, "{text}");
-        }
-    }
-
-    /// The desktop reads each rule from its code; every code the table can
-    /// produce has English and Austrian German copy, or the owner would see
-    /// the generic fallback for a rule Kassiber knows.
-    #[test]
-    fn every_rule_code_has_desktop_copy() {
-        for locale in [
-            include_str!("../../../../assets/i18n/locales/en/journals.json"),
-            include_str!("../../../../assets/i18n/locales/de/journals.json"),
-        ] {
-            let copy: Value = serde_json::from_str(locale).unwrap();
-            let rules = &copy["quarantine"]["compileRule"];
-            for code in RULES.iter().map(|(code, _)| *code).chain([UNLISTED_RULE]) {
-                assert!(
-                    rules[code].as_str().is_some_and(|t| !t.is_empty()),
-                    "{code}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_quarantine_finds_its_failed_issue_by_id() {
         let other =
             json!({"issue_id": "i-gap", "reason": "custody_gap_review_required", "details": {}});

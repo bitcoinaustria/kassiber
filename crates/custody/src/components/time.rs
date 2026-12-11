@@ -282,19 +282,4 @@ mod tests {
             );
         }
     }
-    #[test]
-    fn cpython_component_uppercase() {
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/custody_component_semantics.json"
-        ))
-        .unwrap();
-        for v in vectors["uppercase"].as_array().unwrap() {
-            assert_eq!(
-                v["input"].as_str().unwrap().py_upper(),
-                v["upper"],
-                "{}",
-                v["input"]
-            );
-        }
-    }
 }

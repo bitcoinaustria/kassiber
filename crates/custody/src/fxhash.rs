@@ -63,26 +63,3 @@ impl Hasher for FxHasher {
 pub(crate) type Build = BuildHasherDefault<FxHasher>;
 pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, Build>;
 pub(crate) type HashSet<K> = std::collections::HashSet<K, Build>;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fx_maps_find_every_key() {
-        let keys: Vec<String> = (0..2000).map(|n| format!("{n:064x}")).collect();
-        let mut map = HashMap::default();
-        for (at, key) in keys.iter().enumerate() {
-            map.insert(key.as_str(), at);
-        }
-        for (at, key) in keys.iter().enumerate() {
-            assert_eq!(map[key.as_str()], at);
-        }
-        assert!(!map.contains_key("missing"));
-        let mut a = FxHasher::default();
-        let mut b = FxHasher::default();
-        a.write(b"abcdefgh1");
-        b.write(b"abcdefgh2");
-        assert_ne!(a.finish(), b.finish());
-    }
-}

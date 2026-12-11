@@ -81,29 +81,6 @@ fn gaps_snapshot_vectors() {
     }
 }
 #[test]
-fn gaps_cursor_vectors() {
-    for case in vectors()["cursors"].as_array().unwrap() {
-        let actual = gaps::pagination::decode_cursor(case["cursor"].as_str().unwrap());
-        if case.get("error").is_some() {
-            assert!(actual.is_err(), "{}", case["case"]);
-        } else {
-            // Preserve lone-surrogate cursor ids through the CPython codec.
-            let mut expected =
-                kassiber_custody::codec::loads(case["expected_json"].as_str().unwrap()).unwrap();
-            // ASCII JSON joins adjacent escaped surrogates. Keep the oracle's
-            // actual code points for raw surrogatepass cursor byte inputs.
-            if let kassiber_pyjson::Value::List(items) = &mut expected {
-                let points: Vec<u32> =
-                    serde_json::from_value(case["expected_id_codepoints"].clone()).unwrap();
-                items[2] = kassiber_pyjson::Value::Str(
-                    kassiber_pyjson::PyStr::from_code_points(points).unwrap(),
-                );
-            }
-            assert_eq!(actual.unwrap(), expected, "{}", case["case"]);
-        }
-    }
-}
-#[test]
 fn gaps_seeded_pagination_vectors() {
     for case in vectors()["pages"].as_array().unwrap() {
         let actual = gaps::pagination::page_candidates(

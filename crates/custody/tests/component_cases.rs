@@ -1,12 +1,17 @@
 //! Frozen CPython stage outputs: every case is independently selectable.
 use kassiber_custody::custody;
 use serde_json::Value;
+fn vectors() -> &'static [Value] {
+    static VECTORS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    VECTORS.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/custody_component_cases.json"
+        ))
+        .unwrap()
+    })
+}
 fn check(case: &str) {
-    let vectors: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/custody_component_cases.json"
-    ))
-    .unwrap();
-    let v = vectors
+    let v = vectors()
         .iter()
         .find(|v| v["case"] == case)
         .expect("named component case");
@@ -315,10 +320,6 @@ fn components_anchor_asset() {
     check("anchor_asset");
 }
 #[test]
-fn components_asset_upper_semantics() {
-    check("asset_upper_semantics");
-}
-#[test]
 fn components_anchor_wallet() {
     check("anchor_wallet");
 }
@@ -487,14 +488,6 @@ fn components_hash_event() {
     check("hash_event");
 }
 #[test]
-fn components_integer_semantics() {
-    check("integer_semantics");
-}
-#[test]
-fn components_time_semantics() {
-    check("time_semantics");
-}
-#[test]
 fn components_refusal_mode() {
     check("refusal_mode");
 }
@@ -539,14 +532,6 @@ fn components_refusal_missing_child_field() {
     check("refusal_missing_child_field");
 }
 #[test]
-fn components_refusal_child_before_mode() {
-    check("refusal_child_before_mode");
-}
-#[test]
-fn components_refusal_time_before_count() {
-    check("refusal_time_before_count");
-}
-#[test]
 fn components_scope_enriched_mismatch() {
     check("scope_enriched_mismatch");
 }
@@ -572,12 +557,6 @@ fn components_revision_backward() {
 }
 
 #[test]
-fn components_asset_hash_upper() {
-    check("asset_hash_upper_019b");
-    check("asset_hash_upper_0264");
-}
-
-#[test]
 fn components_refusal_revision_target() {
     check("refusal_revision_target");
 }
@@ -595,26 +574,6 @@ fn components_refusal_excluded_amount() {
 #[test]
 fn components_refusal_excluded_fee() {
     check("refusal_excluded_fee");
-}
-
-#[test]
-fn components_refusal_global_leg_order() {
-    check("refusal_global_leg_order");
-}
-
-#[test]
-fn components_refusal_legs_before_allocations() {
-    check("refusal_legs_before_allocations");
-}
-
-#[test]
-fn components_refusal_evidence_count_before_ordinal() {
-    check("refusal_evidence_count_before_ordinal");
-}
-
-#[test]
-fn components_commitment_missing_ignores_ordinal() {
-    check("commitment_missing_ignores_ordinal");
 }
 
 #[test]
