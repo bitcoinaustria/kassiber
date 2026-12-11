@@ -42,6 +42,9 @@ UPDATE transactions SET pricing_quality='coarse_fallback' WHERE id IN ('a','b','
 UPDATE transactions SET excluded=1 WHERE id='g';
 "#;
 
+const NO_CONTEXT: &str =
+    "DELETE FROM settings WHERE key IN ('context_workspace','context_profile');";
+
 const POLICIES: &[&str] = &[
     "",
     "INSERT INTO settings(key,value) VALUES('ai.auto_sync_before_report_reads.profile.p',' Yes ');",
@@ -62,6 +65,22 @@ const READ_ARGS: &[Option<&str>] = &[
     Some("3"),
     Some("{}"),
     Some("{\"unexpected\": true}"),
+];
+
+const CONFIGURE_REFUSALS: &[Option<&str>] = &[
+    Some("[]"),
+    Some("\"x\""),
+    Some(r#"{"bogus": 1, "also": 2, "source_classes": {}}"#),
+    Some(r#"{"source_classes": []}"#),
+    Some(r#"{"source_classes": "x"}"#),
+    Some(r#"{"market_rate_provider": 3}"#),
+    Some(r#"{"market_rate_provider": ["a"]}"#),
+    Some(r#"{"auto_sync_before_report_reads": 1}"#),
+    Some(r#"{"auto_sync_before_report_reads": "yes"}"#),
+    Some(r#"{"market_rate_provider": "kraken-csv"}"#),
+    Some(r#"{"market_rate_provider": "\ud800"}"#),
+    Some(r#"{"source_classes": {"onchain_wallet": true, "bogus": true}}"#),
+    Some(r#"{"market_rate_provider": "mempool", "source_classes": {"bogus": 1}}"#),
 ];
 
 const CONFIGURE_WRITES: &[Option<&str>] = &[
@@ -150,6 +169,58 @@ fn settings_status_reads_match_wire_bytes_across_policies() {
 }
 
 #[test]
+fn settings_status_without_or_with_mismatched_context() {
+    let mut desk = settings_desk("settings_status_without_or_with_mismatched_context");
+    desk.change("UPDATE settings SET value='foreign' WHERE key='context_profile';");
+    desk.session(MAINTENANCE, &[Some("{}")], false);
+    desk.session(STATUS, &[Some("{}")], false);
+    desk.change(
+        "INSERT INTO workspaces(id,label,created_at) VALUES('w2','','2025');\
+         UPDATE settings SET value='w2' WHERE key='context_workspace';",
+    );
+    desk.session(MAINTENANCE, &[Some("{}")], false);
+    desk.session(STATUS, &[Some("{}")], false);
+    desk.change(NO_CONTEXT);
+    for kind in [
+        STATUS,
+        MAINTENANCE,
+        "ui.freshness.configure",
+        "ui.maintenance.configure",
+    ] {
+        desk.session(
+            kind,
+            &[
+                Some("{}"),
+                Some(r#"{"bogus": 1}"#),
+                Some(r#"{"require_coarse_review": 3}"#),
+            ],
+            false,
+        );
+    }
+    desk.check();
+}
+
+#[test]
+fn settings_configure_refusals_leave_every_table_unchanged() {
+    let mut desk = settings_desk("settings_configure_refusals_leave_every_table_unchanged");
+    for kind in ["ui.freshness.configure", "ui.maintenance.configure"] {
+        let responses = desk.session(kind, CONFIGURE_REFUSALS, false);
+        assert!(responses.iter().all(|r| kind_of(r) == "error"));
+    }
+    desk.session(
+        "ui.maintenance.configure",
+        &[
+            Some(r#"{"require_coarse_review": 1}"#),
+            Some(r#"{"bitcoin_rail_carrying_value": "no"}"#),
+            Some(r#"{"require_coarse_review": true, "bitcoin_rail_carrying_value": 0}"#),
+            Some(r#"{"require_coarse_review": null, "source_classes": 1}"#),
+        ],
+        false,
+    );
+    desk.check();
+}
+
+#[test]
 fn settings_configure_writes_match_bytes_and_tables() {
     let mut desk = settings_desk("settings_configure_writes_match_bytes_and_tables");
     for kind in ["ui.freshness.configure", "ui.maintenance.configure"] {
@@ -157,6 +228,26 @@ fn settings_configure_writes_match_bytes_and_tables() {
         assert!(responses.iter().all(|r| kind_of(r) == kind));
         desk.session(STATUS, &READ_ARGS[..2], false);
     }
+    desk.check();
+}
+
+#[test]
+fn settings_maintenance_profile_flags_commit_before_policy_validation() {
+    let mut desk =
+        settings_desk("settings_maintenance_profile_flags_commit_before_policy_validation");
+    desk.session(
+        "ui.maintenance.configure",
+        &[
+            Some(r#"{"require_coarse_review": true, "bitcoin_rail_carrying_value": false}"#),
+            Some(r#"{"require_coarse_review": true}"#),
+            Some(r#"{"require_coarse_review": false, "market_rate_provider": "bogus"}"#),
+            Some(r#"{"bitcoin_rail_carrying_value": true, "source_classes": {"bogus": true}}"#),
+            Some(
+                r#"{"bitcoin_rail_carrying_value": false, "auto_sync_before_report_reads": true, "market_rate_provider": "mempool"}"#,
+            ),
+        ],
+        true,
+    );
     desk.check();
 }
 
@@ -441,6 +532,13 @@ fn lightning_cases(kind: &str) -> Vec<Value> {
     ]
 }
 
+fn key_text(key: &kassiber_pyjson::Key) -> String {
+    match key {
+        kassiber_pyjson::Key::Str(text) => text.as_str().unwrap().to_owned(),
+        other => panic!("not a string key: {other:?}"),
+    }
+}
+
 /// `json.dumps(value)`.
 fn dumps(value: &Value) -> String {
     kassiber_pyjson::dumps(value, &kassiber_pyjson::Options::new()).unwrap()
@@ -519,6 +617,49 @@ fn lightning_refusals_and_non_lightning_backends_make_no_node_traffic() {
     assert_eq!(
         path(&responses[10], &["data", "error", "code"]).and_then(text),
         Some("lightning_adapter_unavailable")
+    );
+    desk.check();
+}
+
+#[test]
+fn lightning_lnd_node_fields_follow_the_reference_coercions() {
+    let mut desk = lightning_desk("lightning_lnd_node_fields_follow_the_reference_coercions");
+    let base = &lightning_cases("lnd")[0];
+    let infos = [
+        r#"{"alias": "Synthetic Node", "num_peers": "7", "block_height": 812345, "chains": [{"chain": "bitcoin", "network": " REGTEST "}]}"#,
+        r#"{"alias": 5, "num_peers": "x", "block_height": 0, "testnet": true}"#,
+        r#"{"alias": "", "num_peers": 2.9, "block_height": "17", "chains": [{"network": ""}, {"network": "sig"}]}"#,
+        r#"{"testnet": "Signet", "chains": "bitcoin"}"#,
+        r#"{"testnet": false}"#,
+    ];
+    let mut last = Vec::new();
+    for info in infos {
+        let mut calls = items(get(base, "calls").unwrap()).to_vec();
+        let Value::Dict(info) = kassiber_pytext::loads(info).unwrap() else {
+            panic!("info")
+        };
+        let mut response = get(&calls[0], "response").unwrap().clone();
+        for (key, value) in info {
+            kassiber_envelope::set(&mut response, &key_text(&key), value);
+        }
+        kassiber_envelope::set(&mut calls[0], "response", response);
+        let node = lnd_node(&calls);
+        desk.replacements.truncate(1);
+        desk.replacements
+            .push((node.base().to_owned(), "$NODE".to_owned()));
+        desk.change(
+            &("DELETE FROM backends;".to_owned()
+                + &insert_backend("node", "lnd", node.base(), "aabb", "{}")),
+        );
+        last = desk.session(LIGHTNING, &[Some(r#"{"backend": "node"}"#)], false);
+        assert_eq!(path(&last[0], &["data", "ok"]), Some(&Value::Bool(true)));
+        for hit in node_hits(&node) {
+            desk.golden.line(&format!("node {hit}"));
+        }
+    }
+    assert_eq!(
+        path(&last[0], &["data", "network"]).and_then(text),
+        Some("mainnet")
     );
     desk.check();
 }

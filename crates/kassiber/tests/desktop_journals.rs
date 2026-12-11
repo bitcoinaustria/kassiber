@@ -103,6 +103,17 @@ fn journals_desktop_arguments_cannot_change_scope_or_pairing_authority() {
     desk.check();
 }
 
+#[test]
+fn journals_desktop_unresolved_active_profile_matches_python_plain_resolution() {
+    let mut desk = journal_desk(
+        "journals_desktop_unresolved_active_profile_matches_python_plain_resolution",
+        "auto-exact",
+    );
+    desk.change("DELETE FROM settings WHERE key IN ('context_workspace','context_profile')");
+    process(&mut desk, None, true);
+    desk.check();
+}
+
 /// The native worker pauses at `phase` until a release file appears; none
 /// does here, so only a cancel or a retirement ends it.
 fn paused(desk: &Desk, phase: &str) -> [(String, String); 2] {

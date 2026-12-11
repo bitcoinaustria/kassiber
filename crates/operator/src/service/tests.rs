@@ -2402,6 +2402,26 @@ fn test_scoped_command_without_explicit_book_fails_closed() {
 }
 
 #[test]
+fn test_context_set_needs_one_scope_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    unlock(&service, &root(&tmp)).unwrap();
+    let error = submit(&service, &root(&tmp), argv(&["context", "set"])).unwrap_err();
+    let details = error.app().unwrap().details.clone().unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&details, "missing"),
+        Some(&Value::List(vec![s("workspace_or_profile")]))
+    );
+    submit(
+        &service,
+        &root(&tmp),
+        argv(&["context", "set", "--profile", "book-a"]),
+    )
+    .unwrap();
+}
+
+#[test]
 fn test_context_workspace_change_does_not_inject_the_old_profile() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -3024,6 +3044,19 @@ fn test_pinning_strips_every_project_locator() {
     assert_eq!(
         pin_project_arguments(&argv(&["status", "--project"]), "/c"),
         argv(&["--data-root", "/c", "status"])
+    );
+}
+
+#[test]
+fn test_fingerprints_follow_python_json() {
+    // json.dumps([["status"], null, false], separators=(",", ":"))
+    assert_eq!(
+        request_fingerprint(&argv(&["status"]), None, false),
+        sha256_hex(b"[[\"status\"],null,false]")
+    );
+    assert_eq!(
+        request_fingerprint(&argv(&["\u{e4}"]), Some("/w"), true),
+        sha256_hex(b"[[\"\\u00e4\"],\"/w\",true]")
     );
 }
 

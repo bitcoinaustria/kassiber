@@ -64,6 +64,26 @@ fn vectors(group: &str) {
 }
 
 #[test]
+fn desktop_filters_preserve_wallet_population_query_ids_and_exact_instants() {
+    vectors("filters");
+}
+#[test]
+fn desktop_flow_payment_network_fee_quick_and_status_filters_match_python() {
+    vectors("flows");
+}
+#[test]
+fn desktop_pages_preserve_all_orders_nulls_totals_and_bound_cursors() {
+    vectors("pages");
+}
+#[test]
+fn desktop_extremes_apply_filters_before_both_amount_limits() {
+    vectors("extremes");
+}
+#[test]
+fn desktop_pairs_preserve_group_totals_queue_scope_and_pending_cursor_pairs() {
+    vectors("pairs");
+}
+#[test]
 fn desktop_freshness_requires_processed_count_version_and_timestamp() {
     vectors("freshness");
 }
@@ -71,6 +91,11 @@ fn desktop_freshness_requires_processed_count_version_and_timestamp() {
 #[test]
 fn desktop_moves_use_stored_decisions_and_journal_fallback_without_inventing_fees() {
     vectors("moves");
+}
+
+#[test]
+fn desktop_resolve_preserves_alias_precedence_focused_principal_and_queue_status() {
+    vectors("resolve");
 }
 
 #[test]

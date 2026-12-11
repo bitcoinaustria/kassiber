@@ -3,6 +3,7 @@ use kassiber_pyjson::Value;
 use kassiber_store::{rusqlite::params, Book};
 use kassiber_transactions::{
     listing::{list, Options},
+    metadata::{execute, Command, HistoryOptions, RecordOptions},
     Scope,
 };
 
@@ -25,6 +26,7 @@ fn book() -> (tempfile::TempDir, Book) {
         ("later", "2025-02-01T00:00:02Z"),
     ] {
         book.connection().execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at) VALUES(?,'w','p','wal',?,'BTC','inbound',1,0,?,?)", params![id,id,stamp,stamp]).unwrap();
+        book.connection().execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,source,changed_at) VALUES(?,'w','p',?,'wal','cli',?)", params![id,id,stamp]).unwrap();
     }
     (tmp, book)
 }
@@ -41,6 +43,54 @@ fn ids(page: &Value, family: &str, key: &str) -> Vec<String> {
             value.as_str().unwrap().to_owned()
         })
         .collect()
+}
+
+const BOUNDS: &[&str] = &[
+    "2025-02-01T00:00:00.5Z",
+    "2025-02-01T00:00:00.000001Z",
+    "2025-02-01T00:00:00.999999Z",
+    "2025-02-01T01:00:00.5+01:00",
+];
+
+#[test]
+fn metadata_record_and_history_bounds_keep_exact_microseconds() {
+    let (_tmp, book) = book();
+    for bound in BOUNDS {
+        for start in [true, false] {
+            let (lower, upper) = if start {
+                (Some((*bound).into()), None)
+            } else {
+                (None, Some((*bound).into()))
+            };
+            let record = execute(
+                book.connection(),
+                &scope(),
+                &Command::Records(RecordOptions {
+                    start: lower.clone(),
+                    end: upper.clone(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let history = execute(
+                book.connection(),
+                &scope(),
+                &Command::History(HistoryOptions {
+                    start: lower,
+                    end: upper,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let expected = if start {
+                vec!["later", "after"]
+            } else {
+                vec!["before"]
+            };
+            assert_eq!(ids(&record, "records", "transaction_id"), expected);
+            assert_eq!(ids(&history, "events", "id"), expected);
+        }
+    }
 }
 
 #[test]

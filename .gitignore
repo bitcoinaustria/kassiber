@@ -73,6 +73,7 @@ log/
 /crates/kassiber/tests/data/sessions/journals_desktop_cancellation_before_commit_rolls_back_pairs_and_every_journal_write.txt
 /crates/kassiber/tests/data/sessions/journals_desktop_closed_terminal_output_preserves_committed_book_and_stops.txt
 /crates/kassiber/tests/data/sessions/journals_desktop_match_ordered_envelopes_events_and_all_tables.txt
+/crates/kassiber/tests/data/sessions/journals_desktop_unresolved_active_profile_matches_python_plain_resolution.txt
 /crates/kassiber/tests/data/sessions/journals_desktop_without_auto_pair_recount_like_python.txt
 /crates/kassiber/tests/data/sessions/journals_quarantine_pair_evidence_and_refresh_error_match_python.txt
 /crates/kassiber/tests/data/sessions/journals_quarantine_resolve_matches_python_envelope_and_book_exclude.txt
@@ -87,6 +88,7 @@ log/
 /crates/kassiber/tests/data/sessions/journals_resolve_by_group_reports_the_same_effect_and_book_root_unmeasured.txt
 /crates/kassiber/tests/data/sessions/journals_resolve_by_group_reports_the_same_effect_and_book_transaction_reprocess.txt
 /crates/kassiber/tests/data/sessions/journals_views_malformed_freshness_markers_match_python.txt
+/crates/kassiber/tests/data/sessions/lightning_lnd_node_fields_follow_the_reference_coercions.txt
 /crates/kassiber/tests/data/sessions/lightning_refusals_and_non_lightning_backends_make_no_node_traffic.txt
 /crates/kassiber/tests/data/sessions/onboarding_analyze_uploads_tokens_and_refusals_match_python.txt
 /crates/kassiber/tests/data/sessions/onboarding_detection_fallbacks_and_refusals_match_wire_bytes.txt
@@ -107,8 +109,11 @@ log/
 /crates/kassiber/tests/data/sessions/review_count_journal_runs_recount_and_badges_match_python.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_matches_python.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_stores_the_same_rows_on_every_run.txt
+/crates/kassiber/tests/data/sessions/settings_configure_refusals_leave_every_table_unchanged.txt
 /crates/kassiber/tests/data/sessions/settings_configure_writes_match_bytes_and_tables.txt
+/crates/kassiber/tests/data/sessions/settings_maintenance_profile_flags_commit_before_policy_validation.txt
 /crates/kassiber/tests/data/sessions/settings_status_reads_match_wire_bytes_across_policies.txt
+/crates/kassiber/tests/data/sessions/settings_status_without_or_with_mismatched_context.txt
 /crates/kassiber/tests/data/sessions/utxos_every_support_branch_and_inventory_matches_wire_bytes.txt
 /crates/mcp/tests/data/registry.json
 /crates/operator/tests/data/protocol_corpus.json

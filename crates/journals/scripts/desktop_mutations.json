@@ -80,6 +80,16 @@
     "rule": "Stop after the worker cannot publish its committed journal terminal response."
   },
   {
+    "id": "JDESKTOP-unresolved-context",
+    "file": "crates/kassiber/src/real_store/journals.rs",
+    "find": "    let result = if profile.is_empty() {",
+    "replace": "    let result = if false {",
+    "expect_failing": [
+      "journals_desktop_unresolved_active_profile_matches_python_plain_resolution"
+    ],
+    "rule": "An unresolved active profile takes Python's plain-processing resolution, not the scoped refresh."
+  },
+  {
     "id": "JAI-no-pairing",
     "file": "crates/daemon/src/test_kinds.rs",
     "find": "            let auto_pair = matches!(\n                args.and_then(|v| get(v, \"auto_pair\")),\n                Some(Value::Bool(true))\n            );",

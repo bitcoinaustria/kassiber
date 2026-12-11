@@ -54,6 +54,8 @@ mod report_read_sync;
 mod review_context;
 #[path = "black_box/shell.rs"]
 mod shell;
+#[path = "black_box/transaction_dashboard.rs"]
+mod transaction_dashboard;
 #[path = "black_box/transaction_graph.rs"]
 mod transaction_graph;
 #[path = "black_box/wallet_completeness.rs"]

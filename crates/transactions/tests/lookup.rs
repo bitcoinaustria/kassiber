@@ -74,3 +74,40 @@ fn lookup_find_matches_python_for_every_reference_and_direction() {
         find_transaction(book.connection(), "profile", reference, direction)
     });
 }
+
+/// `ui.transactions.resolve` on the shared-txid book: the qualified fallback
+/// and the rows sharing the shown row's txid.
+#[test]
+fn lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python() {
+    let vectors = vectors();
+    let (_tmp, book) = book(&vectors);
+    let scope = kassiber_transactions::Scope {
+        workspace_id: "ws",
+        profile_id: "profile",
+    };
+    let mut compared = 0;
+    for case in list(get(&vectors, "snapshots").unwrap()) {
+        let args = dict([("query", get(case, "query").unwrap().clone())]);
+        let actual = kassiber_transactions::desktop::execute(
+            book.connection(),
+            &scope,
+            kassiber_transactions::desktop::Projection::Resolve,
+            Some(&args),
+            &|_, _| {
+                Ok(dict([
+                    ("reviewPairId", Value::Null),
+                    ("pairFingerprint", Value::Null),
+                ]))
+            },
+        )
+        .unwrap_or_else(|error| error.envelope(None));
+        assert_eq!(
+            &actual,
+            get(case, "expected").unwrap(),
+            "{}",
+            py_repr(&args)
+        );
+        compared += 1;
+    }
+    assert!(compared >= 12);
+}

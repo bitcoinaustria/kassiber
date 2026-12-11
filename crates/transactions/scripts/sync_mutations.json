@@ -148,5 +148,25 @@
    "lookup_find_matches_python_for_every_reference_and_direction"
   ],
   "rule": "'inbound' is a direction qualifier as well as 'in'."
+ },
+ {
+  "id": "resolve-qualified-fallback",
+  "file": "crates/transactions/src/desktop/resolve.rs",
+  "find": "    if selected.is_none() && query.contains(':') {",
+  "replace": "    if selected.is_none() && query.contains('\\u{0}') {",
+  "expect_failing": [
+   "lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python"
+  ],
+  "rule": "ui.transactions.resolve falls back to the qualified lookup when nothing matched exactly."
+ },
+ {
+  "id": "resolve-shared-excludes-shown",
+  "file": "crates/transactions/src/desktop/resolve.rs",
+  "find": "            .filter(|item| val(item, \"id\") != val(row, \"id\"))",
+  "replace": "            .filter(|_| true)",
+  "expect_failing": [
+   "lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python"
+  ],
+  "rule": "sharedExternalIdMatches omits the row being shown."
  }
 ]

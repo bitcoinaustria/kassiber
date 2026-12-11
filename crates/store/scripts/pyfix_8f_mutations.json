@@ -251,5 +251,15 @@
       "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
     ],
     "rule": "A non-finite tool value cell makes only its row not comparable (57d07e07e)."
+  },
+  {
+    "id": "reports-report-csv-parent",
+    "file": "crates/store/src/layout.rs",
+    "find": "    std::fs::create_dir_all(parent_directory(path))?;\n    // Like `open(\"w\")`",
+    "replace": "    // Like `open(\"w\")`",
+    "expect_failing": [
+      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
+    ],
+    "rule": "The report CSV writer creates the requested parent directory (88a46b51e)."
   }
 ]

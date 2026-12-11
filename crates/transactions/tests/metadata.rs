@@ -46,6 +46,17 @@ fn count(book: &Book, table: &str) -> i64 {
         })
         .unwrap()
 }
+fn tag(book: &Book, remove: bool) -> Value {
+    run(
+        book,
+        Command::Tag {
+            transaction: "tx".into(),
+            tag: "special".into(),
+            remove,
+            reason: None,
+        },
+    )
+}
 
 fn grouped() -> kassiber_transactions::metadata::GroupedUpdate {
     kassiber_transactions::metadata::GroupedUpdate {
@@ -614,6 +625,37 @@ fn notes_append_exact_json_and_noops_do_not_invalidate() {
 }
 
 #[test]
+fn duplicate_case_labels_already_attached_are_a_canonical_noop() {
+    let (_tmp, book) = book();
+    run(
+        &book,
+        Command::CreateTag {
+            code: "special".into(),
+            label: "Receipt".into(),
+        },
+    );
+    run(
+        &book,
+        Command::CreateTag {
+            code: "second".into(),
+            label: "receipt".into(),
+        },
+    );
+    book.connection()
+        .execute(
+            "INSERT INTO transaction_tags(transaction_id,tag_id) SELECT 'tx',id FROM tags",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        get(&tag(&book, false), "updated"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(count(&book, "transaction_edit_events"), 0);
+    assert_eq!(count(&book, "transaction_tags"), 2);
+}
+
+#[test]
 fn kind_requires_direction_and_preserves_observed_kind() {
     let (_tmp, book) = book();
     let cmd = |tx: &str, kind: Option<&str>| Command::Kind {
@@ -703,6 +745,125 @@ fn revert(book: &Book, event: &str, field: Option<&str>) -> Value {
             reason: None,
         },
     )
+}
+
+#[test]
+fn record_pages_bind_filters_and_keep_all_three_descending_tiebreakers() {
+    use kassiber_transactions::metadata::RecordOptions;
+    let (_tmp, book) = book();
+    book.connection()
+        .execute(
+            "UPDATE transactions SET created_at='2026' WHERE id='other'",
+            [],
+        )
+        .unwrap();
+    let options = || RecordOptions {
+        limit: Some(1),
+        ..Default::default()
+    };
+    let first = run(&book, Command::Records(options()));
+    assert_eq!(
+        get(&list_values(&first, "records")[0], "transaction_id"),
+        Some(&s("other"))
+    );
+    let cursor = cursor_text(&first);
+    let second = run(
+        &book,
+        Command::Records(RecordOptions {
+            cursor: Some(cursor.clone()),
+            ..options()
+        }),
+    );
+    assert_eq!(
+        get(&list_values(&second, "records")[0], "transaction_id"),
+        Some(&s("tx"))
+    );
+    let third = run(
+        &book,
+        Command::Records(RecordOptions {
+            cursor: Some(cursor_text(&second)),
+            ..options()
+        }),
+    );
+    assert_eq!(
+        get(&list_values(&third, "records")[0], "transaction_id"),
+        Some(&s("dup2"))
+    );
+    assert_eq!(
+        execute(
+            book.connection(),
+            &scope(),
+            &Command::Records(RecordOptions {
+                cursor: Some(cursor),
+                excluded: Some(false),
+                ..options()
+            })
+        )
+        .unwrap_err()
+        .code,
+        "validation"
+    );
+    note(&book, Some(""));
+    let without = run(
+        &book,
+        Command::Records(RecordOptions {
+            has_note: Some(false),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(list_values(&without, "records").len(), 4);
+    note(&book, Some("Receipt"));
+    let with = run(
+        &book,
+        Command::Records(RecordOptions {
+            has_note: Some(true),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(list_values(&with, "records").len(), 1);
+    assert_eq!(
+        get(&list_values(&with, "records")[0], "amount_msat"),
+        Some(&Value::Int(100000000001i64.into()))
+    );
+    for limit in [0, 1001] {
+        assert!(execute(
+            book.connection(),
+            &scope(),
+            &Command::Records(RecordOptions {
+                limit: Some(limit),
+                ..Default::default()
+            })
+        )
+        .is_err());
+    }
+    run(
+        &book,
+        Command::CreateTag {
+            code: "receipt".into(),
+            label: "Receipt".into(),
+        },
+    );
+    run(
+        &book,
+        Command::Tag {
+            transaction: "tx".into(),
+            tag: "receipt".into(),
+            remove: false,
+            reason: None,
+        },
+    );
+    let tagged = run(
+        &book,
+        Command::Records(RecordOptions {
+            tag: Some("Receipt".into()),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(list_values(&tagged, "records").len(), 1);
+    assert_eq!(
+        get(&list_values(&tagged, "records")[0], "transaction_id"),
+        Some(&s("tx"))
+    );
 }
 
 #[test]

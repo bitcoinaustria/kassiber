@@ -317,6 +317,16 @@
     "rule": "Every declared scope flag must be given explicitly."
   },
   {
+    "id": "context-set-scope",
+    "file": "crates/operator/src/service/mod.rs",
+    "find": "        if workspace.is_some() || profile.is_some() {",
+    "replace": "        if workspace.is_some() {",
+    "expect_failing": [
+      "test_context_set_needs_one_scope_flag"
+    ],
+    "rule": "context set accepts either scope flag."
+  },
+  {
     "id": "project-mismatch",
     "file": "crates/operator/src/service/mod.rs",
     "find": "            if requested_project.identity != project.identity {",
@@ -335,6 +345,16 @@
       "test_operation_id_replay_must_repeat_the_callers_directory"
     ],
     "rule": "A replayed operation id must repeat the caller's egress switch."
+  },
+  {
+    "id": "fingerprint-context",
+    "file": "crates/operator/src/service/mod.rs",
+    "find": "        Value::Bool(no_egress),\n    ]);",
+    "replace": "        Value::Bool(false),\n    ]);",
+    "expect_failing": [
+      "test_fingerprints_follow_python_json"
+    ],
+    "rule": "Tombstone fingerprints bind the caller context."
   },
   {
     "id": "tombstone-conflict",

@@ -11,6 +11,7 @@ use crate::support::{Sandbox, Transcript};
 
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 pub const ACTIVITY: &str = include_str!("sql/activity.sql");
+pub const DECADE: &str = include_str!("sql/decade.sql");
 pub const CURRENT: &str = include_str!("sql/current.sql");
 pub const CAPITAL_BOOK: &str = include_str!("../../../reports/tests/data/book.sql");
 pub const CAPITAL_BASE: &str = include_str!("sql/capital_gains_base.sql");

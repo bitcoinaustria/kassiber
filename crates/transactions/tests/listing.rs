@@ -51,6 +51,10 @@ fn filtered(book: &Book, key: &str, val: &str) -> Vec<String> {
     let mut options = Options::default();
     *match key {
         "flow" => &mut options.flow,
+        "status" => &mut options.status,
+        "quick" => &mut options.quick,
+        "payment" => &mut options.payment_method,
+        "network" => &mut options.network,
         _ => panic!("filter"),
     } = Some(val.into());
     ids(&run(book, &options))
@@ -273,6 +277,64 @@ fn transaction_filters_keep_profile_wallet_dates_assets_and_normalized_ids() {
         .message,
         "Wallet label 'Cold' is ambiguous"
     );
+}
+
+#[test]
+fn transaction_quick_status_and_price_filters_keep_quarantine_precedence() {
+    let (_tmp, book) = book();
+    book.connection().execute_batch("UPDATE transactions SET review_status='complete',confirmed_at=NULL,fee=0 WHERE id='a';
+        UPDATE transactions SET review_status='FAILED',fiat_value=NULL,fiat_rate_exact='0.00001' WHERE id='b';
+        UPDATE transactions SET review_status='completed',fiat_value=0,fiat_rate=0,fiat_value_exact='0' WHERE id='c';
+        UPDATE transactions SET confirmed_at=NULL,external_id='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' WHERE id='d';
+        INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('c','w','p','blocked','2025');").unwrap();
+    for (status, expected) in [
+        ("completed", vec!["a"]),
+        ("pending", vec!["d"]),
+        ("review", vec!["c"]),
+        ("failed", vec!["b"]),
+    ] {
+        assert_eq!(filtered(&book, "status", status), expected);
+    }
+    assert_eq!(filtered(&book, "quick", "review_queue"), ["b", "c", "d"]);
+    assert_eq!(filtered(&book, "quick", "failed_import"), ["b"]);
+    assert_eq!(filtered(&book, "quick", "missing_price"), ["c"]);
+    assert_eq!(filtered(&book, "quick", "no_explorer_id"), ["b", "a", "c"]);
+    assert_eq!(
+        ids(&run(
+            &book,
+            &Options {
+                with_fees: true,
+                ..Default::default()
+            }
+        )),
+        ["b", "c", "d"]
+    );
+    book.connection()
+        .execute("UPDATE transactions SET kind='transfer' WHERE id='a'", [])
+        .unwrap();
+    assert_eq!(filtered(&book, "quick", "external_flow"), ["b", "c", "d"]);
+}
+
+#[test]
+fn transaction_payment_and_network_filters_keep_family_precedence_and_json_guards() {
+    let (_tmp, book) = book();
+    book.connection().execute_batch("UPDATE transactions SET wallet_id='ln' WHERE id='b'; UPDATE transactions SET wallet_id='exchange' WHERE id='c'; UPDATE transactions SET wallet_id='liquid' WHERE id='d';
+        UPDATE wallets SET config_json='{\"network\":\"RegTest\",\"chain\":\"bitcoin\"}' WHERE id='wal';").unwrap();
+    for (method, expected) in [
+        ("On-chain", vec!["a"]),
+        ("Exchange", vec!["c"]),
+        ("Lightning", vec!["b"]),
+        ("Liquid", vec!["d"]),
+    ] {
+        assert_eq!(filtered(&book, "payment", method), expected);
+        assert_eq!(filtered(&book, "network", method), expected);
+    }
+    assert_eq!(filtered(&book, "network", " regtest "), ["a"]);
+    assert_eq!(filtered(&book, "network", "BITCOIN"), ["a"]);
+    assert_eq!(filtered(&book, "network", "btc"), ["b", "a", "c", "d"]);
+    book.connection().execute_batch("UPDATE transactions SET asset='LBTC' WHERE id='b'; UPDATE wallets SET config_json='malformed' WHERE id='wal';").unwrap();
+    assert_eq!(filtered(&book, "payment", "Liquid"), ["b", "d"]);
+    assert_eq!(filtered(&book, "network", "regtest"), Vec::<String>::new());
 }
 
 #[test]

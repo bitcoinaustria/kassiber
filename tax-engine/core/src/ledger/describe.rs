@@ -185,6 +185,7 @@ pub(crate) fn transfer_leg_description(leg: &TransferLeg) -> String {
 mod tests {
     use super::*;
     use crate::austria;
+    use crate::ledger::response::Flows;
 
     fn event(description: &str) -> EventNotes<'_> {
         EventNotes {
@@ -252,5 +253,111 @@ mod tests {
             austria::swap_link_id(&notes).unwrap().as_deref(),
             Some("swap-1")
         );
+    }
+
+    #[test]
+    fn move_notes_put_the_regime_and_pool_before_the_proof_and_the_text() {
+        let notes = TransferNotes {
+            regime: Some("neu"),
+            pool: Some("global"),
+            pairing_source: Some("reviewed_custody_component"),
+            description: "move-out via Exchange",
+        };
+        // What design §10's `desc.py` rerun printed for an Austrian move and
+        // a generic one, whose moves carry no regime.
+        assert_eq!(
+            transfer_notes(&notes, true),
+            "at_regime=neu at_pool=default move-out via Exchange"
+        );
+        let generic = TransferNotes {
+            regime: None,
+            ..notes
+        };
+        assert_eq!(transfer_notes(&generic, false), "move-out via Exchange");
+        assert_eq!(
+            transfer_notes(&notes, false),
+            "at_regime=neu move-out via Exchange"
+        );
+        for (source, phrase) in [
+            (
+                "ownership_derived",
+                "self-transfer proven by address ownership",
+            ),
+            (
+                "recorded_fanout",
+                "self-transfer proven by complete wallet observations",
+            ),
+            (
+                "multi_source_consolidation",
+                "self-transfer from multi-wallet consolidation",
+            ),
+        ] {
+            let proven = TransferNotes {
+                pairing_source: Some(source),
+                ..notes
+            };
+            assert_eq!(
+                transfer_notes(&proven, true),
+                format!("at_regime=neu at_pool=default {phrase} move-out via Exchange")
+            );
+        }
+        assert_eq!(
+            transfer_notes(
+                &TransferNotes {
+                    description: "",
+                    ..generic
+                },
+                false
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn transfer_legs_describe_the_move_without_its_text() {
+        let flows = RegimeFlows {
+            out: Flows { alt: 7, neu: 3 },
+            inbound: Flows { alt: 5, neu: 3 },
+        };
+        let leg = TransferLeg {
+            regime: Some("neu"),
+            flows: Some(&flows),
+            pool: Some("default"),
+            from_label: Some("Exchange"),
+            to_label: Some("Hot"),
+            pairing_source: None,
+        };
+        assert_eq!(
+            transfer_leg_description(&leg),
+            "at_regime=neu at_alt_out=7 at_alt_in=5 at_pool=default Transfer Exchange -> Hot"
+        );
+        // Only `alt` or `neu` is written as a regime; a missing label is
+        // `None`, as an f-string writes it.
+        let bare = TransferLeg {
+            regime: Some("mixed"),
+            flows: None,
+            pool: None,
+            from_label: None,
+            to_label: Some("Hot"),
+            pairing_source: Some("reviewed_custody_component"),
+        };
+        assert_eq!(transfer_leg_description(&bare), "Transfer None -> Hot");
+        for (source, suffix) in [
+            ("ownership_derived", "(proven by address ownership)"),
+            (
+                "recorded_fanout",
+                "(proven by complete wallet observations)",
+            ),
+            ("multi_source_consolidation", "(multi-wallet consolidation)"),
+        ] {
+            let proven = TransferLeg {
+                pairing_source: Some(source),
+                ..bare
+            };
+            assert_eq!(
+                transfer_leg_description(&proven),
+                format!("Transfer None -> Hot {suffix}")
+            );
+        }
     }
 }

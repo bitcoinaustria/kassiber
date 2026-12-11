@@ -140,6 +140,16 @@
     ]
   },
   {
+    "id": "cli-list-annotated",
+    "rule": "wallets list carries completeness and scan bounds.",
+    "file": "crates/cli/src/wallets.rs",
+    "find": "\"list\" => Operation::ListWithCompleteness { profile_id },",
+    "replace": "\"list\" => Operation::List { profile_id },",
+    "expect_failing": [
+      "kassiber/black_box:test_cli_list_matches_every_format"
+    ]
+  },
+  {
     "id": "verify-fee-differs",
     "rule": "A recorded fee that differs from inputs minus outputs is a mismatch.",
     "file": "crates/journals/src/transaction_graph/verify.rs",
@@ -247,6 +257,46 @@
     "replace": "if operation == \"transactions.verify-unrouted\" {",
     "expect_failing": [
       "kassiber/black_box:test_stored_graphs_match_bytes"
+    ]
+  },
+  {
+    "id": "dashboard-four-year-period",
+    "rule": "The dashboard accepts the four-year range.",
+    "file": "crates/transactions/src/desktop/dashboard.rs",
+    "find": "| \"6m\" | \"1year\" | \"1years\" | \"1y\" | \"4years\" | \"4year\" | \"4y\" | \"5years\" | \"5year\"",
+    "replace": "| \"6m\" | \"1year\" | \"1years\" | \"1y\" | \"5years\" | \"5year\"",
+    "expect_failing": [
+      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
+    ]
+  },
+  {
+    "id": "dashboard-years-undated",
+    "rule": "The unknown-date sentinel is not a year.",
+    "file": "crates/transactions/src/desktop/dashboard.rs",
+    "find": "dated_bind.push(SqlValue::Text(\"1970-01-01T00:00:00Z\".into()));",
+    "replace": "dated_bind.push(SqlValue::Text(\"\".into()));",
+    "expect_failing": [
+      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
+    ]
+  },
+  {
+    "id": "dashboard-years-display-zone",
+    "rule": "Year bounds are the display calendar's new years in UTC.",
+    "file": "crates/transactions/src/desktop/dashboard.rs",
+    "find": "        Ok(local - offset)\n",
+    "replace": "        Ok(local)\n",
+    "expect_failing": [
+      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
+    ]
+  },
+  {
+    "id": "dashboard-years-inclusive-until",
+    "rule": "A year's until is its last whole second.",
+    "file": "crates/transactions/src/desktop/dashboard.rs",
+    "find": "(\"until\", s(utc_text(end - 1))),",
+    "replace": "(\"until\", s(utc_text(end))),",
+    "expect_failing": [
+      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
     ]
   },
   {

@@ -493,6 +493,26 @@
     "rule": "An elected regime's basis follows the regime in the notes."
   },
   {
+    "id": "describe-legs-write-any-regime",
+    "file": "tax-engine/core/src/ledger/describe.rs",
+    "find": "    if let Some(regime @ (\"alt\" | \"neu\")) = leg.regime {",
+    "replace": "    if let Some(regime) = leg.regime {",
+    "expect_failing": [
+      "ledger::describe::tests::transfer_legs_describe_the_move_without_its_text"
+    ],
+    "rule": "Transfer legs write only an `alt` or `neu` regime."
+  },
+  {
+    "id": "describe-move-notes-drop-the-proof",
+    "file": "tax-engine/core/src/ledger/describe.rs",
+    "find": "        Some(\"ownership_derived\") => {\n            tokens.push(String::from(\"self-transfer proven by address ownership\"))\n        }",
+    "replace": "        Some(\"ownership_derived\") => {}",
+    "expect_failing": [
+      "ledger::describe::tests::move_notes_put_the_regime_and_pool_before_the_proof_and_the_text"
+    ],
+    "rule": "A move proven by address ownership says so in its notes."
+  },
+  {
     "id": "normalize-values-acquisitions-at-the-price",
     "file": "tax-engine/core/src/ledger/normalize.rs",
     "find": "            None => fiat_value(row, &amount, &spot)?,\n",
