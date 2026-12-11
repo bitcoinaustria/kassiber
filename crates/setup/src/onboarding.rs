@@ -7,6 +7,8 @@ use super::*;
 
 const BITCOIN_PRESETS: [&str; 2] = ["mempool", "fulcrum"];
 const LIQUID_PRESETS: [&str; 2] = ["liquid", "liquid-blockstream"];
+/// The kinds a public server chosen in built-in setup may have.
+const PUBLIC_KINDS: [&str; 2] = ["electrum", "esplora"];
 
 /// `_optional_string_arg(args, key)`.
 fn optional_string(args: &Value, key: &str) -> Result<Option<String>> {
@@ -106,7 +108,12 @@ impl Config {
                 "backend_setup_mode must be default, custom, or skip",
             ));
         }
-        if requested.is_some() && ((mode == "custom") != backend_args.is_some()) {
+        // Built-in setup may name one public Bitcoin server in place of the
+        // bundled pair; offline setup never takes one.
+        if requested.is_some()
+            && ((mode == "custom" && backend_args.is_none())
+                || (mode == "skip" && backend_args.is_some()))
+        {
             return Err(AppError::new(
                 "validation",
                 "Custom backend setup requires one backend; other modes must not include one",
@@ -169,6 +176,30 @@ impl Config {
                 "Custom backend setup requires name, kind, and url",
             ));
         }
+        // The public server a built-in setup chose instead of the bundled pair.
+        let chosen = mode == "default" && backend_args.is_some();
+        if chosen {
+            let backend = backend_args.unwrap();
+            let chain = optional_string(backend, "chain")?;
+            let public_kind = kind
+                .as_deref()
+                .is_some_and(|k| PUBLIC_KINDS.contains(&kassiber_pytext::lower(k).as_str()));
+            // A built-in name would be recorded as removed with the pair it replaces.
+            let builtin_name = name.as_deref().is_some_and(|n| {
+                BUILTINS.contains(&kassiber_pytext::lower(kassiber_pytext::strip(n)).as_str())
+            });
+            if !complete
+                || !public_kind
+                || builtin_name
+                || chain.is_some_and(|c| kassiber_pytext::lower(&c) != "bitcoin")
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Built-in backend setup takes one Bitcoin Electrum or Esplora server",
+                )
+                .with_hint("Choose a public Bitcoin server, or use custom backend setup."));
+            }
+        }
         let mut pending = self.clone();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
         let staged = (|| -> Result<(bool, Value, Value, Value, Value)> {
@@ -204,7 +235,9 @@ impl Config {
                 // A further books set leaves the installation's backends, default and policy
                 // as they are; a custom backend is added beside them.
                 let backend = match (backend_args, &name) {
-                    (Some(backend_args), Some(n)) if complete => {
+                    // A server chosen in built-in setup is a policy choice, which this
+                    // installation keeps; a custom one is added.
+                    (Some(backend_args), Some(n)) if complete && mode == "custom" => {
                         // A preset, an environment server or a removed one keeps its name:
                         // taking it would change what that name resolves to, or restore it.
                         // Lowered as `create` and the runtime configuration lower names.
@@ -279,7 +312,15 @@ impl Config {
                     }
                     Ok(())
                 };
-                restore(conn, &BITCOIN_PRESETS)?;
+                if chosen {
+                    // The chosen server replaces the bundled Bitcoin pair.
+                    let mut removed = tombstones(conn)?;
+                    removed.extend(BITCOIN_PRESETS.iter().map(|n| (*n).to_owned()));
+                    save_tombstones(conn, &removed)?;
+                    clear_defaults(conn, &BITCOIN_PRESETS)?;
+                } else {
+                    restore(conn, &BITCOIN_PRESETS)?;
+                }
                 if include_liquid {
                     restore(conn, &LIQUID_PRESETS)?;
                 } else {

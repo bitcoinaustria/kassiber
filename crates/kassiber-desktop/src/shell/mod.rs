@@ -86,6 +86,8 @@ pub struct ShellUi {
     /// focus:not-sr-only`).
     pub skip_focused: bool,
     pub support_open: bool,
+    /// Support's "Donate sats" asks before it hands the donation page to the browser.
+    pub donate_confirm: bool,
     pub extras_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
@@ -133,6 +135,7 @@ impl Default for ShellUi {
             journals_failed: None,
             skip_focused: false,
             support_open: false,
+            donate_confirm: false,
             extras_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
@@ -1213,6 +1216,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     if app.shell.settings_open {
         crate::settings::modal(app, cx, tk, layer);
     }
+    sidebar::donate_dialog(app, tk, layer);
     overlays::toasts(app, tk, layer);
     root
 }

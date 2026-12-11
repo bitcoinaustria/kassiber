@@ -345,6 +345,9 @@ pub enum Rules {
     /// South Africa: CGT or income by years of assessment from 1 March
     /// (`docs/reference/tax-country-za.md`).
     SouthAfrica,
+    /// No tax residence: no capital gains tax, gains are informational
+    /// (`docs/reference/tax-country-none.md`).
+    NoTax,
 }
 
 /// The book's fiat currency.
@@ -1606,6 +1609,44 @@ const SOUTH_AFRICA: Country = Country {
     engine: Some(GENERIC_ENGINE_RULES),
 };
 
+/// No tax residence: `docs/reference/tax-country-none.md`.
+const NO_TAX_RESIDENCE: Country = Country {
+    code: "none",
+    iso: None,
+    name_en: "None (no tax residence)",
+    name_de: "Keine (kein Steuerwohnsitz)",
+    name_local: None,
+    // No country's law applies, so there is nothing for a tax professional
+    // to review.
+    preview: false,
+    rules: Rules::NoTax,
+    fiat: Fiat::Profile,
+    // No capital gains tax: no holding period decides anything. Gains are
+    // still computed, for information.
+    long_term: LongTerm::Never,
+    methods: &["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"],
+    default_method: "FIFO",
+    disposal_orders: &[],
+    pool_scopes: &["global", "wallet"],
+    default_pool_scope: "global",
+    locale: Locale::En,
+    timezone: UTC,
+    tax_year_start: (1, 1),
+    // The engine's rules country keeps the registry's tax year.
+    tax_year_editable: false,
+    zones: SUPPORTED_ZONES,
+    cross_asset_carry: false,
+    rail_decision_required: false,
+    // No capital gains report: only what the book holds.
+    report_generators: &["open_positions"],
+    // Received coins still get their value as cost basis, for a later
+    // residence.
+    income_categories: EARN_KINDS,
+    sources: &[],
+    tax_tables: &[],
+    engine: Some(GENERIC_ENGINE_RULES),
+};
+
 /// Every country, in the order pickers list them.
 pub const COUNTRIES: &[Country] = &[
     GENERIC,
@@ -1621,6 +1662,7 @@ pub const COUNTRIES: &[Country] = &[
     NEW_ZEALAND,
     INDIA,
     SOUTH_AFRICA,
+    NO_TAX_RESIDENCE,
 ];
 
 /// The country stored as `code` (already normalized by the caller).
@@ -1754,6 +1796,7 @@ impl Country {
                 Rules::NewZealand => "new_zealand",
                 Rules::India => "india",
                 Rules::SouthAfrica => "south_africa",
+                Rules::NoTax => "no_tax",
             },
             "fiat_currency": match self.fiat {
                 Fiat::Profile => Value::Null,
@@ -1944,7 +1987,8 @@ mod tests {
             );
             // A reviewed country names its sources; a preview country must
             // name them so its reviewer can check them.
-            if country.rules != Rules::Generic {
+            // No tax residence follows no law.
+            if !matches!(country.rules, Rules::Generic | Rules::NoTax) {
                 assert!(
                     !country.sources.is_empty(),
                     "{} has no sources",
@@ -1970,6 +2014,23 @@ mod tests {
                 country.code
             );
         }
+    }
+
+    #[test]
+    fn no_tax_residence_has_no_holding_period_and_no_gains_report() {
+        let none = lookup("none").unwrap();
+        assert!(!none.preview);
+        assert_eq!(none.iso, None);
+        assert_eq!(none.fiat, Fiat::Profile);
+        assert_eq!(none.long_term, LongTerm::Never);
+        assert_eq!(none.long_term.stored_days(Some(365)), i64::MAX);
+        assert_eq!(none.report_generators, ["open_positions"]);
+        assert!(none.allows_method_scope("MOVING_AVERAGE", "wallet"));
+        assert_eq!(
+            none.engine_country().unwrap().unwrap(),
+            json!({"kind": "rules", "timezone": "UTC", "holding": "never"})
+        );
+        assert_eq!(none.describe()["rules"], "no_tax");
     }
 
     #[test]
@@ -2381,7 +2442,7 @@ mod tests {
         assert_eq!(at.pool_scopes, ["global"]);
         assert_eq!(
             sorted_codes(),
-            "at, au, ch, de, es, gb, generic, ie, in, jp, nz, us, za"
+            "at, au, ch, de, es, gb, generic, ie, in, jp, none, nz, us, za"
         );
         for country in [generic, at] {
             assert!(!country.rail_decision_required && country.engine.is_none());

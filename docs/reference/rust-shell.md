@@ -16067,14 +16067,17 @@ CPython's operation order, BTC quantities stay integer msat until the final
 zero where the wire shows it.
 
 `ui.onboarding.complete` creates a book set and book in one `BEGIN IMMEDIATE`
-transaction through the existing setup services. On a fresh installation it
-also sets the backend policy; on one that already holds books it keeps the
-installation's backends, default (or its absence) and policy, only adds a
-custom backend, and reports `existing_installation: true`. A taken book set
-name is a `conflict`, and so is a custom backend named like a bundled,
-environment-defined or removed backend.
-Choosing bundled presets configures them and grants no consent to contact
-them. `ui.secrets.init` acquires exclusive maintenance before retiring the
+transaction through the existing setup services; choosing bundled presets
+configures them and grants no consent to contact them. On a fresh
+installation it also sets the backend policy: in `default` mode an optional
+`backend` (one Bitcoin Electrum or Esplora server, not named after a
+built-in) replaces the bundled `mempool` and `fulcrum` pair and becomes the
+default; `skip` still refuses one. On an installation that already holds
+books it keeps the installation's backends, default (or its absence) and
+policy, only adds a custom backend, and reports `existing_installation: true`.
+A taken book set name is a `conflict`, and so is a custom backend named like a
+bundled, environment-defined or removed backend.
+`ui.secrets.init` acquires exclusive maintenance before retiring the
 open connection, encrypts or creates the book with the desktop role retained,
 reopens it and migrates dotenv credentials unless `migrate_credentials` is
 `false`. The passphrase stays inside the secret seam.

@@ -341,10 +341,11 @@
   "connections": {
     "default": {
       "title": "Integrierte Bitcoin-Server",
-      "description": "Explorer API und Electrum / Fulcrum, betrieben von Bitcoin Austria.",
       "tradeoff": "Der Betreiber sieht, welche Adressen du abfragst.",
       "liquidLabel": "Auch Liquid-Server hinzufügen",
-      "liquidDescription": "Nur für Liquid-Wallets (L-BTC) nötig."
+      "liquidDescription": "Nur für Liquid-Wallets (L-BTC) nötig.",
+      "serverLabel": "Bitcoin-Server",
+      "pairOption": "Bitcoin Austria · Explorer API und Electrum / Fulcrum"
     },
     "custom": {
       "title": "Eigener Server",

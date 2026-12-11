@@ -288,6 +288,40 @@ fn test_onboarding_on_an_existing_installation_keeps_server_names_and_an_absent_
 }
 
 #[test]
+fn test_onboarding_on_an_existing_installation_keeps_its_built_in_server_choice() {
+    let sandbox = initialized();
+    let pairs = [
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "default"}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+        // A server chosen in built-in setup is the folder's policy, which stays.
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Second", "profile_label": "Book",
+                "backend_setup_mode": "default",
+                "backend": {"name": "esplora-mempool-space", "kind": "esplora",
+                    "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"}}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[2]["data"]["existing_installation"], true, "{}", r[2]);
+    assert_eq!(r[2]["data"]["backend"], Value::Null);
+    assert_eq!(
+        r[2]["data"]["default_backend"],
+        r[0]["data"]["default_backend"]
+    );
+    assert_eq!(r[3]["data"]["backends"], r[1]["data"]["backends"]);
+}
+
+#[test]
 fn test_onboarding_on_an_existing_installation_keeps_environment_server_names() {
     let sandbox = initialized();
     let env_file = sandbox.path("config/backends.env");

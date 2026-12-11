@@ -829,16 +829,52 @@ fn server_list(rows: &[&BackendRow]) -> Vec<(String, Option<String>)> {
     out
 }
 
+/// The Bitcoin server to sync from: Bitcoin Austria's pair, or one of the public servers setup
+/// offers in its place (`settings::backend::setup_servers`).
+fn public_servers(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    pair: &[&BackendRow],
+    chosen: Option<&'static str>,
+) -> El {
+    // Each server by its URL; the pair by both of its URLs once the daemon listed them.
+    let pair_urls: Vec<&str> = pair.iter().map(|b| b.url.as_str()).collect();
+    let mut options = vec![opt(
+        "",
+        if pair_urls.is_empty() {
+            t("onboarding:connections.default.pairOption")
+        } else {
+            pair_urls.join(" + ")
+        },
+    )];
+    for p in crate::settings::backend::setup_servers() {
+        options.push(opt(p.id, p.url));
+    }
+    f::select(
+        app,
+        tk,
+        layer,
+        "onb-public-server",
+        &t("onboarding:connections.default.serverLabel"),
+        chosen.unwrap_or(""),
+        options,
+        None,
+        |a: &mut App, v: &str| {
+            a.onboarding.form.public_server =
+                crate::settings::backend::setup_server(v).map(|p| p.id);
+        },
+    )
+}
+
 /// `ConnectionsFields`.
 fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
     let defaults: Vec<BackendRow> = ui.defaults.clone().unwrap_or_default();
     let liquid: Vec<&BackendRow> = defaults.iter().filter(|b| b.liquid_opt_in).collect();
-    let shown: Vec<&BackendRow> = defaults
-        .iter()
-        .filter(|b| form.include_liquid || !b.liquid_opt_in)
-        .collect();
+    let built_in = form.built_in_rows(&defaults);
+    let shown: Vec<&BackendRow> = built_in.iter().collect();
     let custom = form.backend_mode == Some(BackendMode::Custom);
     let electrum = custom && form.backend_kind == BackendKind::Electrum;
     let electrum_url = m::electrum_url(
@@ -864,32 +900,26 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         None
     };
 
-    // Built-in servers.
-    let mut default_children = vec![];
-    if !liquid.is_empty() {
-        let i = ink(tk);
-        let mut d = col().gap(tk.r(0.25)).child(f::check_desc(
+    // Built-in servers: Bitcoin Austria's pair or one public server in its place, then the
+    // optional Liquid servers.
+    // A folder that already holds books keeps its servers: there is nothing to pick.
+    let active = form.backend_mode == Some(BackendMode::Default);
+    let kept = form.folder.has_books();
+    let mut default_children = Vec::new();
+    if !kept {
+        default_children.push(public_servers(
+            app,
             tk,
-            &t("onboarding:connections.default.liquidDescription"),
+            layer,
+            &defaults
+                .iter()
+                .filter(|b| !b.liquid_opt_in)
+                .collect::<Vec<_>>(),
+            form.public_server,
         ));
-        for (h, l) in server_list(&liquid) {
-            d = d.child(
-                row()
-                    .gap(tk.r(1.0))
-                    .child(
-                        text(h)
-                            .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
-                            .color(i.ink2)
-                            .w(tk.r(15.0))
-                            .wrap(),
-                    )
-                    .child(
-                        text(l.unwrap_or_default())
-                            .font(tk.t2xs(400.0).lh(tk.r(1.25)))
-                            .color(i.ink3),
-                    ),
-            );
-        }
+    }
+    if !liquid.is_empty() && !kept {
+        let d = f::check_desc(tk, &t("onboarding:connections.default.liquidDescription"));
         default_children.push(f::check_row(
             tk,
             "include-liquid-backends",
@@ -903,16 +933,17 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         Choice {
             key: "onb-sync-default",
-            active: form.backend_mode == Some(BackendMode::Default),
+            active,
             glyph: Some(&I::EARTH),
             title: t("onboarding:connections.default.title"),
-            description: t("onboarding:connections.default.description"),
-            detail: Some(t("onboarding:connections.default.tradeoff")),
+            description: t("onboarding:connections.default.tradeoff"),
+            detail: None,
             network: Some(m::Network {
                 reach: Reach::Internet,
                 label: f::reach_label(Reach::Internet, "sync"),
-                hosts: server_list(&shown),
-                pending: Some(t("onboarding:network.loadingServers")),
+                // Open, the card lists its servers itself.
+                hosts: if active { vec![] } else { server_list(&shown) },
+                pending: (!active).then(|| t("onboarding:network.loadingServers")),
             }),
             warning: false,
             on_press: |a| {
@@ -1626,9 +1657,8 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         _ => None,
     };
     let sync_details = if form.backend_mode == Some(BackendMode::Default) && !kept_servers {
-        defaults
+        form.built_in_rows(&defaults)
             .iter()
-            .filter(|b| form.include_liquid || !b.liquid_opt_in)
             .map(|b| {
                 (
                     format!("{} ({})", b.name, m::kind_label(&b.kind)),
@@ -1862,9 +1892,12 @@ fn review_step(app: &App, tk: &Tk) -> El {
             if !r.details.is_empty() {
                 let mut list = col().w_full().gap(tk.r(0.125));
                 for (l, v) in &r.details {
+                    // A backend name can outgrow the 10 rem column: it wraps there rather than
+                    // run under the value.
                     let lt = text(l.clone())
                         .font(tk.txs(400.0).lh(tk.r(1.0)))
-                        .color(i.ink2);
+                        .color(i.ink2)
+                        .wrap_anywhere();
                     let vt = text(v.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)

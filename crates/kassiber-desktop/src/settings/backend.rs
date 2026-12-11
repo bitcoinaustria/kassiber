@@ -30,6 +30,17 @@ pub struct Preset {
     /// The network the endpoint serves (`main`, `test`, `testnet4`, `signet`, `liquidv1`). The public
     /// server list shows only the presets for the book's network.
     pub network: &'static str,
+    /// Setup offers it in place of Bitcoin Austria's built-in pair ([`setup_servers`]).
+    pub in_setup: bool,
+}
+
+impl Preset {
+    const fn in_setup(self) -> Self {
+        Self {
+            in_setup: true,
+            ..self
+        }
+    }
 }
 
 pub struct Type {
@@ -59,6 +70,7 @@ const fn p(
         provider,
         public,
         network: "main",
+        in_setup: false,
     }
 }
 
@@ -79,6 +91,7 @@ const fn electrum(
         provider: Some(provider),
         public: true,
         network,
+        in_setup: false,
     }
 }
 
@@ -113,14 +126,16 @@ pub static TYPES: [Type; 4] = [
                 "ssl://electrum.blockstream.info:50002",
                 "Blockstream",
                 "main",
-            ),
+            )
+            .in_setup(),
             electrum(
                 "electrum-emzy",
                 "Emzy Electrum",
                 "ssl://electrum.emzy.de:50002",
                 "Emzy",
                 "main",
-            ),
+            )
+            .in_setup(),
             electrum(
                 "fulcrum-sethforprivacy",
                 "Seth for Privacy Fulcrum",
@@ -199,6 +214,26 @@ pub static TYPES: [Type; 4] = [
                 Some("mempool.bitcoin-austria.at"),
                 true,
             ),
+            p(
+                "esplora-mempool-space",
+                "mempool.space Explorer API",
+                "https://mempool.space/api",
+                "esplora",
+                "Explorer API",
+                Some("mempool.space"),
+                true,
+            )
+            .in_setup(),
+            p(
+                "esplora-blockstream",
+                "Blockstream Explorer API",
+                "https://blockstream.info/api",
+                "esplora",
+                "Explorer API",
+                Some("Blockstream"),
+                true,
+            )
+            .in_setup(),
             p(
                 "core",
                 "Bitcoin Core RPC",
@@ -291,6 +326,17 @@ pub static TYPES: [Type; 4] = [
 
 fn ty(id: &str) -> &'static Type {
     TYPES.iter().find(|x| x.id == id).unwrap_or(&TYPES[0])
+}
+
+/// The public mainnet Bitcoin servers setup offers in place of Bitcoin Austria's built-in pair,
+/// in catalog order. Settings lists every preset.
+pub fn setup_servers() -> Vec<&'static Preset> {
+    TYPES[0].presets.iter().filter(|p| p.in_setup).collect()
+}
+
+/// A server [`setup_servers`] offers, by preset id.
+pub fn setup_server(id: &str) -> Option<&'static Preset> {
+    setup_servers().into_iter().find(|p| p.id == id)
 }
 
 fn public_presets(tp: &Type) -> Vec<&'static Preset> {
@@ -2781,6 +2827,36 @@ mod tests {
         }
     }
 
+    /// Setup offers the mainnet public servers a first sync can reach as they are: not the
+    /// built-in pair it offers as one choice, nor the self-signed ones.
+    #[test]
+    fn setup_offers_public_mainnet_bitcoin_servers() {
+        let urls: Vec<&str> = setup_servers().iter().map(|p| p.url).collect();
+        assert_eq!(
+            urls,
+            [
+                "ssl://electrum.blockstream.info:50002",
+                "ssl://electrum.emzy.de:50002",
+                "https://mempool.space/api",
+                "https://blockstream.info/api",
+            ]
+        );
+        for p in setup_servers() {
+            assert!(
+                p.public && p.network == "main",
+                "{} is public mainnet",
+                p.id
+            );
+            assert!(matches!(p.protocol, "electrum" | "esplora"), "{}", p.id);
+        }
+        assert!(setup_server("electrum-c3soft").is_none());
+        assert!(setup_server("electrum").is_none());
+        assert_eq!(
+            setup_server("esplora-blockstream").map(|p| p.protocol),
+            Some("esplora")
+        );
+    }
+
     /// Each book network offers only its own public servers; the custom endpoint-type choice
     /// lists each protocol once.
     #[test]
@@ -2800,6 +2876,8 @@ mod tests {
                 "ssl://electrum.bitaroo.net:50002",
                 "ssl://blackie.c3-soft.com:57002",
                 "https://mempool.bitcoin-austria.at/api",
+                "https://mempool.space/api",
+                "https://blockstream.info/api",
             ]
         );
         assert_eq!(

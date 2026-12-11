@@ -44,6 +44,8 @@
       "title": "Support",
       "bugReport": "Bug report",
       "donateSats": "Donate sats",
+      "donateConfirm": "Open the donation page? Your browser opens Bitcoin Austria's BTCPay page on {{host}} and connects to that server. Kassiber itself sends nothing.",
+      "donateOpen": "Open page",
       "discussions": "Discussions"
     },
     "extras": {
