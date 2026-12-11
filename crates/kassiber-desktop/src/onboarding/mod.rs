@@ -10,8 +10,11 @@
 //!   book is named there by its book key, and its path lives only in the approved-projects
 //!   store (`projects`).
 //! - Nothing here reaches the network on its own: Welcome reads nothing from the book; setup
-//!   reads the built-in server list from the local daemon; the only egress is the Electrum
-//!   "Test connection" button, sent on its press, as the web does.
+//!   reads the built-in server list and the data folder's `status` from the local daemon; the
+//!   only egress is the Electrum "Test connection" button, sent on its press, as the web does.
+//! - Setup on a data folder that already holds books adds a books set beside them: the folder
+//!   keeps its servers and its encryption (a locked folder is unlocked with its passphrase).
+//!   Once the books exist, Finish after a failed later step continues from that step.
 //! - The regtest demo tile is the web's dev-build feature: it shows only when the app was
 //!   launched on an explicit data root (`--data-root` / `KASSIBER_DEMO_DATA_ROOT`, the dev
 //!   bridge's `KASSIBER_DEV_DATA_ROOT` here) whose `status` names the regtest demo, and then it
@@ -32,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Reply, Route};
 use crate::i18n::t;
-use model::{AiMode, BackendKind, BackendMode, DbMode, Form, Identity};
+use model::{AiMode, BackendKind, BackendMode, DbMode, Folder, Form, Identity};
 use projects::{Approved, Selection};
 
 pub use scenes::SCENES;
@@ -71,12 +74,25 @@ pub enum Test {
 /// Where `finish` is.
 #[derive(Clone, Debug, PartialEq)]
 enum Finish {
+    /// Reading the data folder's state, when setup's own read had not answered.
+    Inspect,
+    /// Unlocking the folder's encrypted books with the passphrase setup asked for.
+    Unlock,
     Secrets,
     Complete,
     AiCreate(Value),
     AiUpdate(Value),
     AiKey(Value),
     AiDefault,
+}
+
+/// What follows once the folder's books set names are read after unlocking it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterNames {
+    /// The security step unlocked the folder: on to Review, or back to the name if it is taken.
+    Review,
+    /// Finishing unlocked it: create the books, unless the name is taken.
+    Complete,
 }
 
 /// What the finished setup recorded, until the last request answers.
@@ -90,6 +106,10 @@ struct Finished {
     /// The passphrase `ui.secrets.init` was sent with, when Setup asked for Touch ID: the form
     /// stays editable while the request runs, so it is taken at submit, not from the reply.
     touch_id: Option<SubmittedPassphrase>,
+    /// Whether the books end up encrypted (the folder's storage, or setup's choice).
+    encrypted: bool,
+    /// The books set and book `ui.onboarding.complete` created, as it named them.
+    created: Option<(String, String)>,
 }
 
 /// The passphrase Setup saves for Touch ID, taken when `ui.secrets.init` is sent.
@@ -120,6 +140,13 @@ pub struct Ui {
     pub submitting: bool,
     pub finish_error: Option<String>,
     finishing: Option<Finished>,
+    /// `ui.onboarding.complete` succeeded but a later step failed: Finish again continues from
+    /// the assistant step instead of creating the books a second time.
+    created: Option<Finished>,
+    /// The data folder's `status` read setup sent, until it answers.
+    folder_read: Option<String>,
+    /// Waiting for the folder's names after an unlock.
+    after_names: Option<AfterNames>,
     pub import_selection: Option<Selection>,
     /// The opened folder's `ui.profiles.snapshot`.
     pub import_snapshot: Option<Value>,
@@ -168,6 +195,10 @@ pub struct Ui {
 /// Tags this module sends with.
 const TAG_REGTEST: &str = "onboarding.regtest_status";
 const TAG_DEFAULTS: &str = "onboarding.defaults";
+const TAG_FOLDER: &str = "onboarding.folder_status";
+const TAG_NAMES: &str = "onboarding.folder_names";
+const TAG_FOLDER_UNLOCK: &str = "onboarding.folder_unlock";
+const TAG_STEP_UNLOCK: &str = "onboarding.folder_step_unlock";
 const TAG_SECRETS: &str = "onboarding.secrets_init";
 const TAG_COMPLETE: &str = "onboarding.complete";
 const TAG_AI: &str = "onboarding.ai";
@@ -435,7 +466,27 @@ pub fn begin_setup(app: &mut App) {
     ui.finish_error = None;
     ui.import_error = None;
     ui.flow = Flow::Setup;
+    ui.form.localize_default_name();
     request_defaults(app);
+    request_folder(app);
+}
+
+/// The data folder's `status` (local, like the server list): whether it already holds books,
+/// and whether it is encrypted.
+fn request_folder(app: &mut App) {
+    if app.onboarding.created.is_some() {
+        return;
+    }
+    app.onboarding.form.folder = Folder::Unknown;
+    app.onboarding.folder_read = app.send("status", Value::Null, TAG_FOLDER);
+}
+
+/// The folder's state from a `status` payload.
+fn folder_from_status(status: &Value) -> Folder {
+    Folder::Known {
+        books: status["workspaces"].as_u64().is_some_and(|n| n > 0),
+        encrypted: status["database_encrypted"] == true,
+    }
 }
 
 /// `ui.backends.public_defaults` (`refetchOnMount: "always"` while setup is up): local.
@@ -470,6 +521,13 @@ pub fn submit(app: &mut App) {
     ui.finish_error = None;
     ui.select = None;
     if !ui.form.step_complete(ui.step) {
+        return;
+    }
+    // A locked folder is unlocked here, so its books set names are known before Review.
+    if ui.step == SECURITY_STEP && ui.form.folder == Folder::Locked {
+        ui.submitting = true;
+        let args = json!({"auth_response": {"passphrase_secret": ui.form.passphrase.text}});
+        app.send("daemon.unlock", args, TAG_STEP_UNLOCK);
         return;
     }
     if ui.step + 1 < STEPS.len() {
@@ -522,28 +580,91 @@ fn finish(app: &mut App) -> Result<(), String> {
             return Err(t("settings:privacy.updatesSaveFailedBody"));
         }
     }
-    let encrypted = app.onboarding.form.db_mode == DbMode::Sqlcipher;
-    let touch_id = setup_touch_id(&app.onboarding.form);
+    // The books exist already (a later step failed): continue with the assistant.
+    if let Some(mut done) = app.onboarding.created.take() {
+        done.ai_mode = ai_mode;
+        app.onboarding.finishing = Some(done);
+        after_complete(app);
+        return Ok(());
+    }
     app.onboarding.finishing = Some(Finished {
-        stage: if encrypted {
-            Finish::Secrets
-        } else {
-            Finish::Complete
-        },
+        stage: Finish::Inspect,
         mode,
         ai_mode,
         gains,
         days,
-        touch_id,
+        touch_id: None,
+        encrypted: false,
+        created: None,
     });
-    if encrypted {
+    if app.onboarding.form.folder == Folder::Unknown {
+        // Setup's own read failed or has not answered: the folder decides what happens next.
+        app.onboarding.folder_read = app.send("status", Value::Null, TAG_FOLDER);
+        if app.onboarding.folder_read.is_none() {
+            app.onboarding.finishing = None;
+            return Err(t("onboarding:shell.finishError"));
+        }
+        return Ok(());
+    }
+    store_books(app);
+    Ok(())
+}
+
+/// The folder opened with its passphrase: its state, then its books set names.
+fn after_unlock(app: &mut App, r: &Reply, then: AfterNames) {
+    let ui = &mut app.onboarding;
+    ui.form.folder = folder_from_status(&r.data["status"]);
+    // The passphrase opened the folder; the form keeps no copy of it.
+    ui.form.passphrase = TextEdit::new("");
+    ui.after_names = Some(then);
+    app.send("ui.profiles.snapshot", Value::Null, TAG_NAMES);
+}
+
+/// After the folder is known: unlock it, encrypt it, or create the books.
+fn store_books(app: &mut App) {
+    let folder = app.onboarding.form.folder;
+    let f = &app.onboarding.form;
+    let encrypted = folder.encrypted(f.db_mode);
+    // Only a new, unencrypted folder takes setup's storage choice.
+    let init = !folder.keeps_storage() && encrypted;
+    let touch_id = if init { setup_touch_id(f) } else { None };
+    let Some(fin) = app.onboarding.finishing.as_mut() else {
+        return;
+    };
+    fin.encrypted = encrypted;
+    fin.touch_id = touch_id;
+    if folder == Folder::Locked {
+        fin.stage = Finish::Unlock;
+        let args =
+            json!({"auth_response": {"passphrase_secret": app.onboarding.form.passphrase.text}});
+        app.send("daemon.unlock", args, TAG_FOLDER_UNLOCK);
+    } else if init {
+        fin.stage = Finish::Secrets;
         let f = &app.onboarding.form;
         let args = json!({"auth_response": {"passphrase_secret": f.passphrase.text}, "migrate_credentials": f.migrate_credentials});
         app.send("ui.secrets.init", args, TAG_SECRETS);
     } else {
         send_complete(app);
     }
-    Ok(())
+}
+
+/// After `ui.onboarding.complete`: the assistant's provider, or the app.
+fn after_complete(app: &mut App) {
+    let ai_mode = app
+        .onboarding
+        .finishing
+        .as_ref()
+        .map(|f| f.ai_mode)
+        .unwrap_or(AiMode::Disabled);
+    match provider_args(app, ai_mode) {
+        Some(args) => {
+            if let Some(f) = app.onboarding.finishing.as_mut() {
+                f.stage = Finish::AiCreate(args.clone());
+            }
+            app.send("ai.providers.create", args, TAG_AI);
+        }
+        None => finish_done(app),
+    }
 }
 
 fn send_complete(app: &mut App) {
@@ -607,7 +728,11 @@ fn set_default_provider(app: &mut App, args: &Value) {
 }
 
 fn finish_failed(app: &mut App, msg: String) {
-    app.onboarding.finishing = None;
+    // Once the books exist, a retry picks up after them.
+    let finishing = app.onboarding.finishing.take();
+    if let Some(fin) = finishing.filter(|f| f.created.is_some()) {
+        app.onboarding.created = Some(fin);
+    }
     app.onboarding.submitting = false;
     app.onboarding.finish_error = Some(msg);
 }
@@ -618,19 +743,24 @@ fn finish_done(app: &mut App) {
         return;
     };
     let f = &app.onboarding.form;
-    let name = model::or(f.profile.trim(), "Private").to_owned();
+    let (workspace, name) = fin.created.clone().unwrap_or_else(|| {
+        (
+            model::or(f.workspace.text.trim(), model::DEFAULT_BOOKS_NAME).to_owned(),
+            model::or(f.profile.trim(), "Private").to_owned(),
+        )
+    });
     let identity = Identity {
         name: name.clone(),
-        workspace: model::or(f.workspace.text.trim(), "My Books").to_owned(),
+        workspace,
         country: model::iso(&f.tax_country).unwrap_or("Generic").to_owned(),
-        encrypted: f.db_mode == DbMode::Sqlcipher,
+        encrypted: fin.encrypted,
         profile: name,
         tax_country: Some(f.tax_country.clone()),
         fiat_currency: Some(f.fiat.clone()),
         tax_long_term_days: Some(fin.days),
         gains_algorithm: Some(fin.gains.clone()),
         database_mode: Some(
-            if f.db_mode == DbMode::Sqlcipher {
+            if fin.encrypted {
                 "sqlcipher"
             } else {
                 "plaintext"
@@ -643,6 +773,7 @@ fn finish_done(app: &mut App) {
     };
     // The passphrase leaves the UI's memory with the form.
     app.onboarding.form = Form::default();
+    app.onboarding.created = None;
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
@@ -1026,6 +1157,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 if let Some(SubmittedPassphrase(passphrase)) = submitted {
                     crate::secrets::enroll_after_setup(app, passphrase);
                 }
+                // The folder is encrypted now: a retry does not encrypt it again.
+                app.onboarding.form.folder = Folder::Known {
+                    books: false,
+                    encrypted: true,
+                };
                 send_complete(app);
             }
         },
@@ -1041,22 +1177,79 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or_else(|| t("onboarding:shell.finishError")),
             ),
             None => {
-                let ai_mode = app
-                    .onboarding
-                    .finishing
-                    .as_ref()
-                    .map(|f| f.ai_mode)
-                    .unwrap_or(AiMode::Disabled);
-                match provider_args(app, ai_mode) {
-                    Some(args) => {
-                        if let Some(f) = app.onboarding.finishing.as_mut() {
-                            f.stage = Finish::AiCreate(args.clone());
-                        }
-                        app.send("ai.providers.create", args, TAG_AI);
-                    }
-                    None => finish_done(app),
+                let name = |k: &str| r.data[k]["name"].as_str().unwrap_or_default().to_owned();
+                let created = (name("workspace"), name("profile"));
+                if let Some(f) = app.onboarding.finishing.as_mut() {
+                    f.created = Some(created);
                 }
+                after_complete(app);
             }
+        },
+        TAG_FOLDER => {
+            app.onboarding.folder_read = None;
+            let inspecting = app
+                .onboarding
+                .finishing
+                .as_ref()
+                .is_some_and(|f| f.stage == Finish::Inspect);
+            match &r.error {
+                None => {
+                    app.onboarding.form.folder = folder_from_status(&r.data);
+                    // The names already in use, so the books set name can be checked as typed.
+                    if app.onboarding.form.folder.has_books() && !inspecting {
+                        app.onboarding.form.ask_for_name();
+                        app.send("ui.profiles.snapshot", Value::Null, TAG_NAMES);
+                    }
+                }
+                Some(_) if inspecting => {
+                    let msg = r.error_detail["message"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| t("onboarding:shell.finishError"));
+                    finish_failed(app, msg);
+                    return;
+                }
+                // Not evidence either way: finishing reads it again.
+                Some(_) => {}
+            }
+            if inspecting {
+                store_books(app);
+            }
+        }
+        TAG_NAMES => {
+            if r.error.is_none() {
+                app.onboarding.form.taken = r.data["workspaces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| w["name"].as_str().map(str::to_owned))
+                    .collect();
+            }
+            // A failed read is not evidence: the daemon still refuses a taken name.
+            let taken = app.onboarding.form.name_taken();
+            match app.onboarding.after_names.take() {
+                Some(AfterNames::Review) => {
+                    app.onboarding.submitting = false;
+                    app.onboarding.step = if taken { 0 } else { SECURITY_STEP + 1 };
+                }
+                Some(AfterNames::Complete) if taken => {
+                    finish_failed(app, t("onboarding:essentials.booksNameTaken"));
+                    app.onboarding.step = 0;
+                }
+                Some(AfterNames::Complete) => send_complete(app),
+                None => {}
+            }
+        }
+        TAG_STEP_UNLOCK => match &r.error {
+            Some(_) => {
+                app.onboarding.submitting = false;
+                app.onboarding.finish_error = Some(crate::app::unlock_failure(r));
+            }
+            None => after_unlock(app, r, AfterNames::Review),
+        },
+        TAG_FOLDER_UNLOCK => match &r.error {
+            Some(_) => finish_failed(app, crate::app::unlock_failure(r)),
+            None => after_unlock(app, r, AfterNames::Complete),
         },
         TAG_AI => {
             let stage = app.onboarding.finishing.as_ref().map(|f| f.stage.clone());
@@ -1255,6 +1448,11 @@ pub fn poll(app: &mut App) -> bool {
         app.lock = Default::default();
         app.daemon_auth_required = false;
         let msg = t("onboarding:shell.passphraseRequired");
+        // The folder's `status` answered with its passphrase challenge: its books are encrypted.
+        if app.onboarding.folder_read.take().is_some() {
+            app.onboarding.form.folder = Folder::Locked;
+            app.onboarding.form.ask_for_name();
+        }
         if app.onboarding.submitting {
             finish_failed(app, msg);
         } else if app.onboarding.loading_profiles {
@@ -1411,5 +1609,333 @@ mod touch_id_tests {
         assert!(!format!("{taken:?}").contains("submitted"));
         form.db_mode = DbMode::Plaintext;
         assert!(setup_touch_id(&form).is_none());
+    }
+}
+
+/// Setup on a data folder that already holds books, and a Finish retried after the books exist.
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+    use crate::app::tests::{drop_answers, quiet_app};
+
+    fn reply(kind: &str, data: Value, error: Option<Value>) -> Reply {
+        Reply {
+            kind: kind.into(),
+            data,
+            error: error
+                .as_ref()
+                .map(|e| e["message"].as_str().unwrap_or("").to_owned()),
+            error_detail: error.unwrap_or(Value::Null),
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    fn sent(app: &App, kind: &str) -> usize {
+        app.pending.values().filter(|(_, k, _)| k == kind).count()
+    }
+
+    /// An app on setup's review step, offline (no update consent is saved by a test run).
+    fn at_review(folder: Folder, db_mode: DbMode) -> App {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        drop_answers(&mut app);
+        app.pending.clear();
+        let f = &mut app.onboarding.form;
+        f.backend_mode = Some(BackendMode::Skip);
+        f.workspace = rune::TextEdit::new("Second");
+        f.db_mode = db_mode;
+        f.passphrase = rune::TextEdit::new("correct horse battery staple");
+        f.confirm = rune::TextEdit::new("correct horse battery staple");
+        f.recovery_ack = true;
+        f.plaintext_ack = true;
+        f.folder = folder;
+        app.onboarding.step = STEPS.len() - 1;
+        app
+    }
+
+    fn created(app: &mut App) {
+        let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"}});
+        on_reply(
+            app,
+            TAG_COMPLETE,
+            &reply("ui.onboarding.complete", data, None),
+        );
+    }
+
+    #[test]
+    fn setup_reads_whether_the_folder_already_holds_books() {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        assert_eq!(sent(&app, "status"), 1);
+        assert_eq!(app.onboarding.form.folder, Folder::Unknown);
+        let status = json!({"workspaces": 2, "database_encrypted": false});
+        on_reply(&mut app, TAG_FOLDER, &reply("status", status, None));
+        let folder = app.onboarding.form.folder;
+        assert_eq!(
+            folder,
+            Folder::Known {
+                books: true,
+                encrypted: false
+            }
+        );
+        assert!(folder.has_books() && folder.keeps_storage());
+        // The storage choice does not apply, so it does not hold the step back.
+        app.onboarding.form.db_mode = DbMode::Sqlcipher;
+        assert!(app.onboarding.form.security_complete());
+        assert!(!folder.encrypted(DbMode::Sqlcipher));
+    }
+
+    #[test]
+    fn a_new_books_set_beside_existing_ones_is_named_by_the_user() {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        assert_eq!(app.onboarding.form.workspace.text, "My Books");
+        let status = json!({"workspaces": 2, "database_encrypted": false});
+        on_reply(&mut app, TAG_FOLDER, &reply("status", status, None));
+        assert_eq!(sent(&app, "ui.profiles.snapshot"), 1);
+        let snapshot = json!({"workspaces": [{"name": "My Books"}, {"name": "Company"}]});
+        on_reply(
+            &mut app,
+            TAG_NAMES,
+            &reply("ui.profiles.snapshot", snapshot, None),
+        );
+        // The default is cleared: the field is required, as Sparrow's wallet name is.
+        let f = &mut app.onboarding.form;
+        assert_eq!(f.workspace.text, "");
+        assert!(!f.essentials_complete());
+        assert!(!f.name_taken(), "empty is missing, not taken");
+        // A taken name typed by hand holds the step back too.
+        f.workspace = rune::TextEdit::new(" Company ");
+        assert!(f.name_taken() && !f.essentials_complete());
+        f.workspace = rune::TextEdit::new("Family");
+        assert!(f.essentials_complete());
+    }
+
+    #[test]
+    fn a_typed_name_survives_and_the_default_follows_the_language() {
+        let mut form = Form {
+            workspace: rune::TextEdit::new("Meine Bücher"),
+            ..Form::default()
+        };
+        assert!(form.name_is_default());
+        form.ask_for_name();
+        assert_eq!(form.workspace.text, "");
+        form.workspace = rune::TextEdit::new("Holding");
+        form.ask_for_name();
+        form.localize_default_name();
+        assert_eq!(form.workspace.text, "Holding");
+    }
+
+    #[test]
+    fn a_folder_with_books_keeps_its_storage() {
+        // Encrypted asked for, but the folder's unencrypted books stay as they are.
+        let mut app = at_review(
+            Folder::Known {
+                books: true,
+                encrypted: false,
+            },
+            DbMode::Sqlcipher,
+        );
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.secrets.init"), 0);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        created(&mut app);
+        let identity = app.onboarding.identity.clone().expect("in the app");
+        assert_eq!(identity.workspace, "Second");
+        assert!(!identity.encrypted);
+        assert_eq!(identity.database_mode.as_deref(), Some("plaintext"));
+    }
+
+    #[test]
+    fn a_new_folder_is_encrypted_once() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Sqlcipher,
+        );
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.secrets.init"), 1);
+        on_reply(
+            &mut app,
+            TAG_SECRETS,
+            &reply("ui.secrets.init", json!({}), None),
+        );
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        let failed = json!({"code": "internal_error", "message": "disk full"});
+        on_reply(
+            &mut app,
+            TAG_COMPLETE,
+            &reply("error", Value::Null, Some(failed)),
+        );
+        assert_eq!(app.onboarding.finish_error.as_deref(), Some("disk full"));
+        // Finish again: the folder is encrypted now, so only the books are created.
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.secrets.init"), 0);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        created(&mut app);
+        assert!(
+            app.onboarding
+                .identity
+                .as_ref()
+                .is_some_and(|i| i.encrypted)
+        );
+    }
+
+    #[test]
+    fn finish_after_a_later_failure_does_not_create_the_books_again() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        // The books exist; the assistant's provider then fails.
+        let args = json!({"name": "local"});
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.ai_mode = AiMode::Local;
+            f.created = Some(("Second".into(), "Private".into()));
+            f.stage = Finish::AiCreate(args);
+        }
+        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
+        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        assert!(app.onboarding.identity.is_none());
+        assert!(app.onboarding.created.is_some());
+        // Renaming the books after the failure does not rename what was created.
+        app.onboarding.form.workspace = rune::TextEdit::new("Renamed");
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        let identity = app.onboarding.identity.clone().expect("in the app");
+        assert_eq!(identity.workspace, "Second");
+        assert!(app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn a_locked_folder_is_unlocked_on_the_security_step_and_its_names_checked() {
+        let mut app = at_review(Folder::Locked, DbMode::Plaintext);
+        app.onboarding.form.workspace = rune::TextEdit::new("My Books");
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        app.onboarding.step = SECURITY_STEP;
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        // A wrong passphrase stays on the step, with the lock screen's words.
+        let denied =
+            json!({"code": "local_auth_denied", "message": "passphrase verification failed"});
+        on_reply(
+            &mut app,
+            TAG_STEP_UNLOCK,
+            &reply("error", Value::Null, Some(denied)),
+        );
+        assert!(!app.onboarding.submitting);
+        assert_eq!(
+            app.onboarding.finish_error,
+            Some(t("chrome:lock.passphraseFailed"))
+        );
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        submit(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        on_reply(
+            &mut app,
+            TAG_STEP_UNLOCK,
+            &reply("daemon.unlock", status, None),
+        );
+        assert_eq!(app.onboarding.form.passphrase.text, "", "no copy kept");
+        assert_eq!(sent(&app, "ui.profiles.snapshot"), 1);
+        // The name is taken: back to the first step, where the field says so.
+        let names = json!({"workspaces": [{"name": "My Books"}]});
+        on_reply(
+            &mut app,
+            TAG_NAMES,
+            &reply("ui.profiles.snapshot", names, None),
+        );
+        assert_eq!(app.onboarding.step, 0);
+        assert!(app.onboarding.form.name_taken());
+        // Renamed, the unlocked folder needs no passphrase again.
+        app.onboarding.form.workspace = rune::TextEdit::new("Family");
+        assert!(app.onboarding.form.security_complete());
+        app.onboarding.step = STEPS.len() - 1;
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 0);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 1);
+        created(&mut app);
+        assert!(
+            app.onboarding
+                .identity
+                .as_ref()
+                .is_some_and(|i| i.encrypted)
+        );
+    }
+
+    #[test]
+    fn a_locked_folder_is_unlocked_with_its_passphrase() {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        // The folder's `status` answered with its challenge: the app locked, and Welcome
+        // takes the lock back.
+        app.locked = true;
+        poll(&mut app);
+        assert!(!app.locked);
+        assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        app.onboarding.form.passphrase = rune::TextEdit::new("");
+        assert!(!app.onboarding.form.security_complete());
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        assert!(app.onboarding.form.security_complete());
+        // Finishing unlocks the folder, then creates the books in it.
+        let folder = app.onboarding.form.passphrase.clone();
+        let mut app2 = at_review(Folder::Locked, DbMode::Plaintext);
+        app2.onboarding.form.passphrase = folder;
+        submit(&mut app2);
+        assert_eq!(sent(&app2, "ui.secrets.init"), 0);
+        assert_eq!(sent(&app2, "daemon.unlock"), 1);
+        assert_eq!(sent(&app2, "ui.onboarding.complete"), 0);
+        let denied =
+            json!({"code": "local_auth_denied", "message": "passphrase verification failed"});
+        on_reply(
+            &mut app2,
+            TAG_FOLDER_UNLOCK,
+            &reply("error", Value::Null, Some(denied)),
+        );
+        assert_eq!(
+            app2.onboarding.finish_error,
+            Some(t("chrome:lock.passphraseFailed"))
+        );
+        app2.pending.clear();
+        submit(&mut app2);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        on_reply(
+            &mut app2,
+            TAG_FOLDER_UNLOCK,
+            &reply("daemon.unlock", status, None),
+        );
+        // The folder's names first: the books are created only under a free name.
+        assert_eq!(sent(&app2, "ui.onboarding.complete"), 0);
+        let names = json!({"workspaces": [{"name": "My Books"}]});
+        on_reply(
+            &mut app2,
+            TAG_NAMES,
+            &reply("ui.profiles.snapshot", names, None),
+        );
+        assert_eq!(sent(&app2, "ui.onboarding.complete"), 1);
+        created(&mut app2);
+        assert!(
+            app2.onboarding
+                .identity
+                .as_ref()
+                .is_some_and(|i| i.encrypted)
+        );
     }
 }

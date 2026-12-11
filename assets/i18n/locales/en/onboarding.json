@@ -270,7 +270,8 @@
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
       "plaintext": "Not encrypted",
-      "aiLater": "Later"
+      "aiLater": "Later",
+      "keptBackends": "This folder's servers"
     }
   },
   "steps": {
@@ -406,7 +407,11 @@
     "accountingMethod": "Accounting method",
     "lotSelection": "Lot selection",
     "longTermDays": "Long-term holding days",
-    "longTermDaysPlaceholder": "365"
+    "longTermDaysPlaceholder": "365",
+    "booksNameTaken": "A books set with this name already exists in this data folder.",
+    "booksNameDefault": "My Books",
+    "booksNamePlaceholderExisting": "e.g. Company, Family",
+    "booksNameRequired": "Name these books."
   },
   "security": {
     "title": "Protect your books",
@@ -442,13 +447,19 @@
     "migrateCredentials": "Move saved backend credentials into the encrypted database.",
     "migrateCredentialsDescription": "For an existing CLI setup: reads them from backends.env.",
     "plaintextAck": "I understand plaintext mode is not for real wallet data.",
-    "plaintextAckDescription": "Balances, addresses and labels are readable from disk."
+    "plaintextAckDescription": "Balances, addresses and labels are readable from disk.",
+    "existing": {
+      "encrypted": "The books in this data folder are already encrypted. The new books are stored with them, under the same passphrase.",
+      "plaintext": "This data folder already holds unencrypted books. The new books are stored with them, unencrypted.",
+      "locked": "The books in this data folder are encrypted. Enter their passphrase to add the new books."
+    }
   },
   "sync": {
     "title": "Choose sync connections",
     "updateChecksHeading": "App updates",
     "updateChecks": "Check GitHub for updates",
-    "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time."
+    "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time.",
+    "existingFolder": "This data folder already holds books. Its servers stay as they are; a custom server you set up here is added for all of its books."
   },
   "aiStep": {
     "title": "Set up the assistant"
@@ -483,7 +494,9 @@
       "valueCustom": "{{name}} ({{detail}})",
       "customFallbackName": "Custom backend",
       "noteDefaultLoading": "Backend addresses are loading from Kassiber.",
-      "noteCustomProxy": "Routed through its proxy."
+      "noteCustomProxy": "Routed through its proxy.",
+      "valueKept": "This folder's servers, unchanged",
+      "noteAdded": "Added beside this folder's servers."
     },
     "ai": {
       "valueDisabled": "Disabled",
@@ -502,7 +515,8 @@
       "noteEncrypted": "Passphrase required. Touch ID {{touchId}}. A lost passphrase cannot be recovered.",
       "touchIdEnabled": "enabled",
       "touchIdNotEnabled": "not enabled",
-      "notePlaintext": "Readable by anyone with disk access."
+      "notePlaintext": "Readable by anyone with disk access.",
+      "noteExisting": "Shared with the books already in this data folder."
     },
     "secrets": {
       "valueEncrypted": "Encrypted credential storage",
