@@ -119,8 +119,7 @@ fn supplemental_csvs_count_other_assets_in_the_bitcoin_scope_and_keep_them_in_cr
 /// A Coinfinity row in LBTC is Bitcoin (plan 24's Bitcoin family is BTC and
 /// LBTC): a wallet import keeps it in either scope and counts nothing as
 /// skipped. The reference read only BTC and left such a row out; the
-/// recorded session that pinned that reading is dropped
-/// (tests/data/sessions/dropped.tsv).
+/// recorded session that pinned that reading was dropped.
 #[test]
 fn coinfinity_keeps_an_lbtc_row_as_bitcoin_in_either_scope() {
     // The same order in BTC and in LBTC books the same way.

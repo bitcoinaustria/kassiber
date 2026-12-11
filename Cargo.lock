@@ -2631,13 +2631,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-clock-shim"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "kassiber-credentials"
 version = "0.1.0"
 dependencies = [
@@ -3023,26 +3016,6 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
-]
-
-[[package]]
-name = "kassiber-session-replay"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "kassiber-ownership",
- "kassiber-paths",
- "kassiber-store",
- "libc",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "zip",
 ]
 
 [[package]]

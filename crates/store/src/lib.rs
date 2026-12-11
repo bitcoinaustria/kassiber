@@ -39,8 +39,7 @@ pub use write_lock::{
 
 /// Seed SQLite's random generator (`randomblob`, which every random row id
 /// comes from) from `KASSIBER_TEST_SQLITE_SEED`, once per process, so a
-/// recorded test session replays with the very ids it generated
-/// (crates/session-replay). Only with the `test-hooks` feature; a product
+/// test run can reproduce the ids it generated. Only with the `test-hooks` feature; a product
 /// build never reads the variable. Then completes SQLite's initialization
 /// ([`initialize`]), which every build needs before a connection opens.
 pub fn seed_test_prng() {

@@ -89,7 +89,7 @@ jobs:
 
       - name: Fetch pinned test data
         shell: bash
-        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
+        run: scripts/fetch-test-data.sh
 
       # rust-toolchain.toml pins one toolchain for every crate and workflow.
       - name: Set up Rust
@@ -213,7 +213,7 @@ jobs:
       - name: Fetch pinned test data
         if: steps.observer_paths.outputs.run == 'true'
         shell: bash
-        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
+        run: scripts/fetch-test-data.sh
 
       - name: Set up Rust
         if: steps.observer_paths.outputs.run == 'true'

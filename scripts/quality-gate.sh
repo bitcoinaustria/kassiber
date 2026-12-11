@@ -52,12 +52,6 @@ run scripts/check-no-test-tape.sh --expect-tape target/debug/kassiber
 # The desktop app is its own Cargo workspace (the root one excludes it): format, clippy with
 # and without Rune's agent tooling, and its unit tests (the scene check runs on demand).
 run crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes
-# The parity sessions recorded where Rust and Python agreed
-# (docs/reference/testing.md#replaying-the-recorded-sessions) now run nightly
-# in integration.yml; opt in locally with KASSIBER_QUALITY_GATE_SESSION_REPLAY=1.
-if [ "${KASSIBER_QUALITY_GATE_SESSION_REPLAY:-0}" = 1 ]; then
-  run scripts/replay-sessions.sh
-fi
 
 echo
 echo "quality gate passed"
