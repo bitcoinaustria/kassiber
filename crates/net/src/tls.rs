@@ -357,6 +357,7 @@ fn verifier(
             Ok(Arc::new(PinnedVerifier {
                 pins: snapshot.certificates.clone(),
                 fallback: None,
+                shipped: false,
                 provider,
             }))
         }
@@ -389,6 +390,7 @@ fn shipped_verifier(
     Ok(Arc::new(PinnedVerifier {
         pins: Arc::from([leaf.clone()]),
         fallback: Some(webpki_verifier(roots, provider.clone())?),
+        shipped: true,
         provider,
     }))
 }
@@ -499,6 +501,7 @@ fn backend_verifier(
     Ok(Arc::new(PinnedVerifier {
         pins,
         fallback: Some(fallback),
+        shipped: false,
         provider,
     }))
 }
@@ -527,6 +530,16 @@ impl fmt::Display for TrustFailure {
 }
 
 impl std::error::Error for TrustFailure {}
+
+/// The trust failure a verifier error carries, if any.
+fn failure_of(error: &rustls::Error) -> Option<TrustFailure> {
+    match error {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) => {
+            other.0.downcast_ref::<TrustFailure>().copied()
+        }
+        _ => None,
+    }
+}
 
 fn trust_failure(failure: TrustFailure) -> rustls::Error {
     rustls::Error::InvalidCertificate(rustls::CertificateError::Other(rustls::OtherError(
@@ -631,6 +644,9 @@ struct PinnedVerifier {
     /// The pins as CA roots for other leaves (a backend `certificate` file of
     /// the user's own); `None` for an exact-leaf pin, which accepts nothing else.
     fallback: Option<Arc<rustls::client::WebPkiServerVerifier>>,
+    /// The pin is a shipped certificate: whatever the fallback refuses (an
+    /// unknown issuer, another host's name) replaced it, unless it ran out.
+    shipped: bool,
     provider: Arc<CryptoProvider>,
 }
 
@@ -663,7 +679,14 @@ impl ServerCertVerifier for PinnedVerifier {
         } else if let Some(fallback) = &self.fallback {
             fallback
                 .verify_server_cert(cert, intermediates, name, ocsp, now)
-                .map_err(|error| classify(error, cert, true))
+                .map_err(|error| {
+                    let classified = classify(error, cert, true);
+                    if self.shipped && failure_of(&classified) != Some(TrustFailure::Expired) {
+                        trust_failure(TrustFailure::Changed)
+                    } else {
+                        classified
+                    }
+                })
         } else {
             // An exact-leaf pin: any other certificate, whoever signed it, is
             // a changed certificate (or an expired one).

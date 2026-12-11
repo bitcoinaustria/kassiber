@@ -877,8 +877,13 @@ impl Form {
             defaults
                 .iter()
                 // A chosen server replaces only the pair (the daemon's
-                // `BITCOIN_PRESETS`); other configured backends stay.
-                .filter(|b| chosen.is_none() || !["mempool", "fulcrum"].contains(&b.name.as_str()))
+                // `BITCOIN_PRESETS`) and a configured backend of its name, which
+                // the saved row overrides; other configured backends stay.
+                .filter(|b| {
+                    chosen.is_none_or(|p| {
+                        !["mempool", "fulcrum"].contains(&b.name.as_str()) && b.name != p.id
+                    })
+                })
                 .filter(|b| self.include_liquid || !b.liquid_opt_in)
                 .cloned(),
         );
@@ -1350,6 +1355,7 @@ mod tests {
             row("mempool", "bitcoin", false),
             row("fulcrum", "bitcoin", false),
             row("home", "bitcoin", false),
+            row("esplora-mempool-space", "bitcoin", false),
             row("liquid", "liquid", true),
         ];
         let names = |f: &Form| -> Vec<String> {
@@ -1360,10 +1366,14 @@ mod tests {
         };
         let mut f = form();
         f.backend_mode = Some(BackendMode::Default);
-        assert_eq!(names(&f), ["mempool", "fulcrum", "home"]);
+        assert_eq!(
+            names(&f),
+            ["mempool", "fulcrum", "home", "esplora-mempool-space"]
+        );
         f.public_server = Some("esplora-mempool-space");
         f.include_liquid = true;
-        // A configured backend of the dotenv stays, as completion keeps it.
+        // A configured backend of the dotenv stays, as completion keeps it; one
+        // named like the chosen preset gives way to the saved preset row.
         assert_eq!(names(&f), ["esplora-mempool-space", "home", "liquid"]);
         let a = f.complete_args(BackendMode::Default, 0, "FIFO");
         assert_eq!(a["backend_setup_mode"], "default");

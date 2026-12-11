@@ -1165,14 +1165,32 @@ fn a_shipped_certificate_connects_as_its_exact_leaf_or_through_the_default_roots
         b"ok"
     );
     handle.join().unwrap();
-    // Any other certificate has changed and gets no application data.
+    // Any other certificate has changed and gets no application data: one
+    // the default roots do not know, or one they issued for another name.
+    for (pem, key, host) in [
+        (CN_ONLY.0, CN_ONLY.1, "localhost"),
+        (LND_LEAF.0, LND_LEAF.1, "127.0.0.1"),
+    ] {
+        let (server, port) = listener();
+        let handle = tls_session(server, pem, key, false);
+        let gate = test_gate(|| Offline::Online);
+        let Err(error) = https_get(&gate, host, port, shipped(OPENSSL.0)) else {
+            panic!("a changed certificate connected");
+        };
+        assert!(
+            matches!(error, Error::CertificateChanged),
+            "{host}: {error}"
+        );
+        assert!(!handle.join().unwrap());
+    }
+    // A replacement that ran out is expired, not changed.
     let (server, port) = listener();
-    let handle = tls_session(server, CN_ONLY.0, CN_ONLY.1, false);
+    let handle = tls_session(server, EXPIRED.0, EXPIRED.1, false);
     let gate = test_gate(|| Offline::Online);
     let Err(error) = https_get(&gate, "localhost", port, shipped(OPENSSL.0)) else {
-        panic!("a changed certificate connected");
+        panic!("an expired certificate connected");
     };
-    assert!(matches!(error, Error::CertificateChanged), "{error}");
+    assert!(matches!(error, Error::CertificateExpired), "{error}");
     assert!(!handle.join().unwrap());
     // The shipped certificate anchors nothing: a leaf it signed has changed.
     let (server, port) = listener();
