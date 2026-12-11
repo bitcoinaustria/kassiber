@@ -21,6 +21,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return false;
     }
     match &ev.key {
+        Key::Escape if app.shell.donate_confirm => {
+            app.shell.donate_confirm = false;
+            true
+        }
         Key::Escape if app.shell.settings_open => {
             app.shell.settings_open = false;
             true

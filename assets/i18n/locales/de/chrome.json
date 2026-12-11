@@ -44,6 +44,8 @@
       "title": "Support",
       "bugReport": "Fehlerbericht",
       "donateSats": "Sats spenden",
+      "donateConfirm": "Spendenseite öffnen? Dein Browser öffnet die BTCPay-Seite von Bitcoin Austria auf {{host}} und verbindet sich mit diesem Server. Kassiber selbst sendet nichts.",
+      "donateOpen": "Seite öffnen",
       "discussions": "Diskussionen"
     },
     "extras": {
