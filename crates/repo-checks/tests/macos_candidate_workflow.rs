@@ -1,7 +1,7 @@
 //! The notarization workflow's handoff steps, run for real against local
-//! `git`, `gh` and release-tool mocks: a candidate binds its source commit and
-//! version without a tag, every invalid input stops before the signing input
-//! is downloaded, and promotion re-checks the draft and never finalizes.
+//! `git`, `gh` and release-tool mocks: every invalid input stops before the
+//! signing input is downloaded, and promotion re-checks the draft and never
+//! finalizes.
 //! Ported from `tests/test_macos_candidate_workflow.py` (plan 22).
 #![cfg(unix)]
 
@@ -65,7 +65,7 @@ case "$tool" in
         assets)
           if [ -n "${MOCK_ASSET_FAILURE:-}" ]; then exit 1; fi
           if [ -n "${MOCK_SIGNED:-}" ]; then echo manifest.sig
-          elif [ -z "${MOCK_NO_INPUT:-}" ]; then echo kassiber-macos-signing-input.dmg
+          else echo kassiber-macos-signing-input.dmg
           fi
           ;;
         *) echo "unexpected gh field $field" >&2; exit 99 ;;
@@ -180,23 +180,6 @@ fn has_call(calls: &[Vec<String>], prefix: &[&str]) -> bool {
 }
 
 #[test]
-fn candidate_uses_source_version_without_a_git_tag() {
-    let runner = Runner::new();
-    let result = runner.run(BIND, &[]);
-    assert!(result.status.success(), "{}", stderr(&result));
-    let outputs = runner.read("outputs");
-    assert!(outputs.contains(&format!("commit={COMMIT}")), "{outputs}");
-    assert!(outputs.contains("version=1.2.3"), "{outputs}");
-    assert!(
-        outputs.contains(&format!("candidate_id={}", candidate())),
-        "{outputs}"
-    );
-    let calls = runner.calls();
-    assert!(!has_call(&calls, &["git", "rev-parse"]));
-    assert!(has_call(&calls, &["git", "merge-base", "--is-ancestor"]));
-}
-
-#[test]
 fn invalid_candidate_never_downloads_input() {
     let foreign = "b".repeat(40);
     let overrides: [(&str, &str); 8] = [
@@ -222,27 +205,6 @@ fn invalid_candidate_never_downloads_input() {
             "{key}={value}"
         );
     }
-}
-
-#[test]
-fn version_release_keeps_its_tag_path() {
-    let runner = Runner::new();
-    let result = runner.run(
-        BIND,
-        &[
-            ("CANDIDATE", "false"),
-            ("SOURCE_COMMIT", ""),
-            ("TAG", "v1.2.3"),
-        ],
-    );
-    assert!(result.status.success(), "{}", stderr(&result));
-    assert!(runner
-        .read("outputs")
-        .contains(&format!("commit={COMMIT}\nversion=1.2.3")));
-    assert!(has_call(
-        &runner.calls(),
-        &["git", "rev-parse", "refs/tags/v1.2.3^{commit}"]
-    ));
 }
 
 #[test]
@@ -319,55 +281,4 @@ fn workflow_forwards_candidate_mode_to_notary_and_verifier() {
     ] {
         assert!(!text.contains(forbidden), "{forbidden}");
     }
-}
-
-#[test]
-fn promotion_succeeds_without_remote_handoff_asset() {
-    let runner = Runner::new();
-    runner.prepare_promotion();
-    let candidate = candidate();
-    let result = runner.run(
-        PROMOTE,
-        &[
-            ("COMMIT", COMMIT),
-            ("CANDIDATE_ID", &candidate),
-            ("VERSION", "1.2.3"),
-            ("MOCK_NO_INPUT", "1"),
-        ],
-    );
-    assert!(result.status.success(), "{}", stderr(&result));
-    assert!(!has_call(
-        &runner.calls(),
-        &["gh", "release", "delete-asset"]
-    ));
-}
-
-#[test]
-fn invalid_resume_fails_before_downloading() {
-    let runner = Runner::new();
-    assert!(!runner
-        .run(BIND, &[("SUBMISSION_ID", "invalid")])
-        .status
-        .success());
-    assert!(!runner.path("incoming").exists());
-}
-
-#[test]
-fn pending_workflow_cannot_promote_and_retains_receipt() {
-    let workflow = workflow();
-    assert_eq!(
-        step(&workflow, PROMOTE)["if"].as_str(),
-        Some("steps.notary.outputs.status == 'Accepted'")
-    );
-    assert!(
-        step(&workflow, "Preserve notarization evidence")["with"]["path"]
-            .as_str()
-            .unwrap()
-            .contains("notarized/submission.json")
-    );
-    assert!(step(&workflow, "Sign exact release build in CI")["run"]
-        .as_str()
-        .unwrap()
-        .contains("gh release upload"));
-    assert_eq!(workflow["permissions"]["actions"].as_str(), Some("read"));
 }

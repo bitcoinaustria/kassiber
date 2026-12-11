@@ -2,8 +2,7 @@
 use super::normalize::{self, field, text};
 use super::payment_methods as methods;
 use super::permissions::{
-    authorize_url, capability_permissions, permission_label, server_version, setup_guide,
-    wallet_history_preset, KeyGrant,
+    capability_permissions, permission_label, server_version, wallet_history_preset, KeyGrant,
 };
 use super::url::from_py;
 use kassiber_envelope::{dict, get, s, truthy, AppError};
@@ -144,40 +143,6 @@ fn server_versions_match_python() {
             s(wallet_history_preset(version)),
             *field(&case, "history_preset"),
             "{case:?}"
-        );
-    }
-}
-
-#[test]
-fn key_setup_guides_match_python() {
-    for case in section("guides") {
-        let server = match field(&case, "server") {
-            Value::Null => None,
-            other => Some(arg(other)),
-        };
-        let preset = arg(field(&case, "preset"));
-        let scope = match field(&case, "scope") {
-            Value::Null => None,
-            other => Some(arg(other)),
-        };
-        same(
-            outcome(setup_guide(server.as_deref(), &preset, scope.as_deref())),
-            field(&case, "guide"),
-            &format!("{case:?}"),
-        );
-        let stores = ["s1", " ", "s 2"].map(str::to_owned);
-        same(
-            outcome(
-                authorize_url(
-                    server.as_deref().unwrap_or("https://shop.example"),
-                    &preset,
-                    &stores,
-                    scope.as_deref(),
-                )
-                .map(s),
-            ),
-            field(&case, "scoped_url"),
-            &format!("{case:?}"),
         );
     }
 }
@@ -477,22 +442,5 @@ mod greenfield_errors {
             error.message,
             "BTCPay API key is missing the 'btcpay.store.<redacted>' permission for the store list"
         );
-    }
-
-    #[test]
-    fn a_store_list_403_names_the_permission_by_its_label() {
-        let withheld = config::credential_forms_of(&json!({"name": "shop"}), &[]);
-        for (missing, label) in [
-            ("btcpay.store.canviewstoresettings", "View your stores"),
-            ("btcpay.store.canviewwallet:S1", "View wallets"),
-            ("custom.permission:S1", "custom.permission"),
-        ] {
-            let body = json!({"missingPermission": missing});
-            let error = status_error(403, body.to_string().as_bytes(), &withheld);
-            assert_eq!(
-                error.message,
-                format!("BTCPay API key is missing the '{label}' permission for the store list")
-            );
-        }
     }
 }

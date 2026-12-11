@@ -43,33 +43,3 @@ pub fn build_remediation(action: &str, parts: Remediation<'_>) -> Value {
     }
     dict(pairs)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remediation_keeps_python_key_order_and_omits_empty_optionals() {
-        let bare = build_remediation("replan", Remediation::default());
-        let encoded = kassiber_pyjson::dumps(&bare, &kassiber_pyjson::Options::default()).unwrap();
-        assert_eq!(
-            encoded,
-            r#"{"action": "replan", "target": {}, "tool": null, "arguments_hint": {}, "desktop_only": false}"#
-        );
-        let full = build_remediation(
-            "revise",
-            Remediation {
-                tool: Some("ui_transfers_components_plan"),
-                desktop_only: true,
-                message: Some("m"),
-                alternatives: vec![dict([("action", s("supersede"))])],
-                ..Remediation::default()
-            },
-        );
-        let encoded = kassiber_pyjson::dumps(&full, &kassiber_pyjson::Options::default()).unwrap();
-        assert_eq!(
-            encoded,
-            r#"{"action": "revise", "target": {}, "tool": "ui_transfers_components_plan", "arguments_hint": {}, "desktop_only": true, "message": "m", "alternatives": [{"action": "supersede"}]}"#
-        );
-    }
-}

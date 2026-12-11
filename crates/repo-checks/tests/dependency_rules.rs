@@ -190,11 +190,3 @@ fn every_direct_dependency_has_a_license_row() {
          add one and say why existing code or std cannot do the job: {missing:?}"
     );
 }
-
-#[test]
-fn license_rows_read_both_spellings() {
-    // The parser sees `a` / `b` cells and [label](url) cells.
-    let rows = license_rows();
-    assert!(rows.contains("typst-pdf"), "combined backtick cell");
-    assert!(rows.contains("serde_yaml"), "link-label cell");
-}

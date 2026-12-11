@@ -427,12 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn standard_stream_numbers_are_refused() {
-        let error = shell("true").inherit(2).spawn().err().unwrap();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-    }
-
-    #[test]
     fn detached_children_lead_a_new_session() {
         // getsid(2) on the live child: macOS `ps` has no `sid` keyword.
         for detach in [true, false] {

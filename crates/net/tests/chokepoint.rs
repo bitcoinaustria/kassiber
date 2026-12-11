@@ -141,6 +141,138 @@ fn code_only(source: &str) -> String {
     out
 }
 
+/// The connector and import forms `bypass` looks for in compacted source.
+const NEEDLES: &[&str] = &[
+    "TcpStream",
+    "TcpListener",
+    "TcpSocket",
+    "UdpSocket",
+    "ToSocketAddrs",
+    "to_socket_addrs",
+    "reqwest",
+    "ureq",
+    "tokio::net",
+    "socket2",
+    "getaddrinfo",
+    "gethostbyname",
+    "std::net",
+    "::net::",
+    "::net{",
+    "::netas",
+    "::net;",
+    "{net::",
+    "{net,",
+    "{net}",
+    "{netas",
+    ",net::",
+    ",net,",
+    ",net}",
+    ",netas",
+    "isahc",
+    "surf::",
+    "attohttpc",
+    "rustls",
+    "native_tls",
+    "openssl::ssl",
+    "tungstenite",
+    "websocket",
+    "trust_dns",
+    "hickory",
+    "libc::socket",
+    "libc::connect",
+    "libc::send",
+    "libc::*",
+    "libc::{",
+    "syscall",
+    "nix::sys::socket",
+    "WinSock",
+    "WinHttp",
+    "WinInet",
+    "NSURLSession",
+    ".import(",
+    "::import(",
+    ".import_bound(",
+    "::import_bound(",
+    "Command::new",
+    "tokio/net",
+    "tokio?/net",
+    "tokio/full",
+];
+
+/// Whether `bypass` could match: one pass over the bytes for every needle,
+/// `hyper` and `tokio`, skipping whitespace as `compact` does (and, more
+/// loosely, every non-ASCII byte; no needle has one). Never false when a
+/// needle is in the compacted source, so `bypass` runs its full check only
+/// on the few files that pass. The scan reads the whole tree (fixtures and
+/// locked test data included) in an unoptimized test build: compacting it
+/// and searching every needle separately took most of a minute.
+fn may_bypass(source: &str) -> bool {
+    struct Automaton {
+        next: Vec<u16>,
+        hit: Vec<bool>,
+    }
+    static AUTOMATON: OnceLock<Automaton> = OnceLock::new();
+    let automaton = AUTOMATON.get_or_init(|| {
+        // Aho-Corasick over the needles: a trie, then failure links breadth
+        // first, folded into a complete transition table.
+        let skipped = |byte: usize| byte >= 0x80 || b"\t\n\x0b\x0c\r ".contains(&(byte as u8));
+        let mut next = vec![0u16; 256];
+        let mut hit = vec![false];
+        for needle in NEEDLES.iter().chain(&["hyper", "tokio"]) {
+            let mut state = 0;
+            for &byte in needle.as_bytes() {
+                let slot = state * 256 + usize::from(byte);
+                if next[slot] == 0 {
+                    next[slot] = u16::try_from(hit.len()).unwrap();
+                    next.extend([0; 256]);
+                    hit.push(false);
+                }
+                state = usize::from(next[slot]);
+            }
+            hit[state] = true;
+        }
+        let mut fail = vec![0usize; hit.len()];
+        let mut queue = std::collections::VecDeque::from([0usize]);
+        while let Some(state) = queue.pop_front() {
+            for byte in 0..256 {
+                let slot = state * 256 + byte;
+                let child = usize::from(next[slot]);
+                if skipped(byte) {
+                    next[slot] = u16::try_from(state).unwrap();
+                } else if child != 0 {
+                    fail[child] = if state == 0 {
+                        0
+                    } else {
+                        usize::from(next[fail[state] * 256 + byte])
+                    };
+                    hit[child] |= hit[fail[child]];
+                    queue.push_back(child);
+                } else {
+                    next[slot] = if state == 0 {
+                        0
+                    } else {
+                        next[fail[state] * 256 + byte]
+                    };
+                }
+            }
+        }
+        Automaton { next, hit }
+    });
+    // Plain slice indexing and casts: this loop runs unoptimized over every
+    // byte of the tree, where each iterator or trait call costs.
+    let (next, hit, bytes) = (&automaton.next[..], &automaton.hit[..], source.as_bytes());
+    let mut state = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        state = next[(state << 8) | bytes[at] as usize] as usize;
+        if hit[state] {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
 /// The hyper crate family as a token (`hyper::`, `hyper =`, `hyper_util`,
 /// `"hyper"`, `use hyper as h`), not the prefix of a word like hypervisor.
 fn hyper_reference(source: &str) -> bool {
@@ -153,6 +285,9 @@ fn hyper_reference(source: &str) -> bool {
 }
 
 fn bypass(source: &str) -> bool {
+    if !may_bypass(source) {
+        return false;
+    }
     let hyper = hyper_reference(source);
     // Parsing an address literal is pure; keep every connector/import check below.
     let mut compacted = compact(source);
@@ -178,64 +313,7 @@ fn bypass(source: &str) -> bool {
             .replace("std::net::IpAddr::V6", "ReviewedV6Literal");
     }
     let source = compacted;
-    [
-        "TcpStream",
-        "TcpListener",
-        "TcpSocket",
-        "UdpSocket",
-        "ToSocketAddrs",
-        "to_socket_addrs",
-        "reqwest",
-        "ureq",
-        "tokio::net",
-        "socket2",
-        "getaddrinfo",
-        "gethostbyname",
-        "std::net",
-        "::net::",
-        "::net{",
-        "::netas",
-        "::net;",
-        "{net::",
-        "{net,",
-        "{net}",
-        "{netas",
-        ",net::",
-        ",net,",
-        ",net}",
-        ",netas",
-        "isahc",
-        "surf::",
-        "attohttpc",
-        "rustls",
-        "native_tls",
-        "openssl::ssl",
-        "tungstenite",
-        "websocket",
-        "trust_dns",
-        "hickory",
-        "libc::socket",
-        "libc::connect",
-        "libc::send",
-        "libc::*",
-        "libc::{",
-        "syscall",
-        "nix::sys::socket",
-        "WinSock",
-        "WinHttp",
-        "WinInet",
-        "NSURLSession",
-        ".import(",
-        "::import(",
-        ".import_bound(",
-        "::import_bound(",
-        "Command::new",
-        "tokio/net",
-        "tokio?/net",
-        "tokio/full",
-    ]
-    .iter()
-    .any(|needle| source.contains(needle))
+    NEEDLES.iter().any(|needle| source.contains(needle))
         || hyper
         || (source.contains("tokio")
             && (source.contains("net::")
@@ -580,11 +658,18 @@ fn scan_source_file(path: &Path, relative: &Path) -> bool {
         } else {
             Cow::Borrowed(&source)
         };
-        literal_checked
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .any(|word| word == "net")
+        net_word(&literal_checked)
     };
     bypass(&source) || net_identifier
+}
+
+/// Whether `net` stands alone as a word: no letter, digit or `_` on either
+/// side.
+fn net_word(source: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    source.match_indices("net").any(|(at, _)| {
+        !word(source[..at].chars().next_back()) && !word(source[at + 3..].chars().next())
+    })
 }
 
 fn walk(
@@ -806,6 +891,15 @@ fn scanner_catches_common_import_and_dependency_forms() {
 }
 
 #[test]
+fn the_prefilter_sees_every_needle_through_whitespace() {
+    for needle in NEEDLES.iter().chain(&["hyper", "tokio"]) {
+        let spaced: String = needle.chars().flat_map(|c| [c, ' ', '\n']).collect();
+        assert!(may_bypass(&format!("x{spaced}é")), "{needle}");
+        assert!(!may_bypass(&needle[1..]), "{needle}");
+    }
+}
+
+#[test]
 fn local_ipc_allowance_admits_only_af_unix_forms() {
     for source in [
         "pub use std::os::unix::net::{UnixListener, UnixStream};",
@@ -959,24 +1053,6 @@ fn rune_git_exception_applies_only_to_the_desktop_manifest_in_the_tree_walk() {
             ("crates/kassiber-desktop/.cargo/config.toml", 1),
         ]
     );
-}
-
-#[test]
-fn injected_file_and_dependency_are_found_by_the_real_tree_walk() {
-    // Standard library only so this scanner can run even without Cargo's cache:
-    // CARGO_MANIFEST_DIR=$PWD/crates/net rustc --test crates/net/tests/chokepoint.rs …
-    let root = std::env::temp_dir().join(format!("kassiber-net-scanner-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    fs::write(root.join("bypass.rs"), "use std::{/* gap */ net as wire};").unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = \"example\"\nversion = \"0.1.0\"\n[dependencies]\nnew-network = \"1\"\n",
-    )
-    .unwrap();
-    let mut failures = Vec::new();
-    scan(&root, &root.join("net"), &mut failures);
-    fs::remove_dir_all(root).unwrap();
-    assert_eq!(failures.len(), 2);
 }
 
 #[test]

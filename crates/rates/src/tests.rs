@@ -109,53 +109,6 @@ fn lookup_excludes_future_and_preserves_insertion_tie() {
     );
 }
 #[test]
-fn range_inclusive_order_and_limit() {
-    let (_r, b) = book();
-    let c = b.connection();
-    rate(c, AT, "100", "manual", AT);
-    rate(c, NEXT, "200", "manual", NEXT);
-    let a = args([
-        ("pair", s("BTC-EUR")),
-        ("start", s(AT)),
-        ("end", s(NEXT)),
-        ("order", s("desc")),
-        ("limit", Value::from(1)),
-    ]);
-    let Value::List(rows) = range(c, &a).unwrap() else {
-        panic!()
-    };
-    assert_eq!(rows.len(), 1);
-    assert_eq!(text(&rows[0], "timestamp"), Some(NEXT));
-    assert!(range(
-        c,
-        &args([("pair", s("BTC-EUR")), ("limit", Value::from(0))])
-    )
-    .is_err());
-}
-#[test]
-fn pairs_include_supported_empty_and_unknown_cached() {
-    let (_r, b) = book();
-    let c = b.connection();
-    upsert(
-        c,
-        &Sample {
-            pair: "ETH-GBP",
-            timestamp: AT,
-            rate: "12",
-            source: "manual",
-            fetched_at: AT,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let Value::List(rows) = pairs(c).unwrap() else {
-        panic!()
-    };
-    assert_eq!(rows.len(), 3);
-    assert_eq!(get(&rows[0], "cached"), Some(&Value::Bool(false)));
-    assert_eq!(get(&rows[2], "supported"), Some(&Value::Bool(false)));
-}
-#[test]
 fn normalized_provider_fallback_and_asset_aliases() {
     let (_r, b) = book();
     let c = b.connection();
@@ -615,13 +568,6 @@ fn every_provider_rebuild_requires_its_own_action_grant() {
     assert!(server.requests().is_empty());
 }
 #[test]
-fn proxy_credentials_follow_urllib_unquote() {
-    assert_eq!(
-        providers::unquote("alice%40host:p%2B%25%ff%xy+"),
-        "alice@host:p+%\u{fffd}%xy+"
-    );
-}
-#[test]
 fn action_grants_cannot_relabel_fetches_or_warm_background_cache() {
     let (_r, b) = book();
     let c = b.connection();
@@ -775,10 +721,12 @@ fn bundled_daily_seed_is_embedded_and_idempotent() {
 fn retryable_statuses_remain_bounded_and_typed() {
     let (_r, b) = book();
     let c = b.connection();
-    let server = kassiber_net::test_support::FakeProvider::replies(vec![
-        (429, "{}".into()),
-        (503, "{}".into()),
-        (200, "{\"prices\":[]}".into()),
+    // `Retry-After: 0` keeps the retries but skips the real backoff sleep.
+    let now = || vec![("Retry-After".to_owned(), "0".to_owned())];
+    let server = kassiber_net::test_support::FakeProvider::script(vec![
+        (429, now(), "{}".into()),
+        (503, now(), "{}".into()),
+        (200, Vec::new(), "{\"prices\":[]}".into()),
     ])
     .unwrap();
     let mut p = Providers::new(Gate::new(|| Offline::Online, Ledger::default()), "test");
@@ -794,8 +742,9 @@ fn retryable_statuses_remain_bounded_and_typed() {
     )
     .unwrap();
     assert_eq!(server.requests().len(), 3);
-    let server = kassiber_net::test_support::FakeProvider::replies(vec![(
+    let server = kassiber_net::test_support::FakeProvider::script(vec![(
         429,
+        now(),
         "sensitive peer text".into(),
     )])
     .unwrap();

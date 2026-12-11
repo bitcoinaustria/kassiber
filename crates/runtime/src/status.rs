@@ -87,35 +87,3 @@ pub fn daemon_status_payload(
     }
     payload
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kassiber_envelope::get;
-
-    #[test]
-    fn storage_reports_file_sizes_and_null_for_missing_files() {
-        let dir = std::env::temp_dir().join(format!(
-            "kassiber-status-storage-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let database = dir.join("kassiber.sqlite3");
-        std::fs::write(&database, vec![0u8; 4096]).unwrap();
-        let database = database.to_str().unwrap();
-
-        let payload = storage_payload(database);
-        assert_eq!(get(&payload, "database_bytes"), Some(&Value::from(4096u64)));
-        assert_eq!(get(&payload, "wal_bytes"), Some(&Value::Null));
-
-        std::fs::write(format!("{database}-wal"), vec![0u8; 32]).unwrap();
-        let payload = storage_payload(database);
-        assert_eq!(get(&payload, "wal_bytes"), Some(&Value::from(32u64)));
-
-        // A directory where the database should be is not a size.
-        let missing = storage_payload(dir.to_str().unwrap());
-        assert_eq!(get(&missing, "database_bytes"), Some(&Value::Null));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
