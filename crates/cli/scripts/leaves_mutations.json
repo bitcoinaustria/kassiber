@@ -130,6 +130,16 @@
     "rule": "The processing status reports whether journals are current."
   },
   {
+    "id": "JT-tax-gate",
+    "file": "crates/journals/src/cli.rs",
+    "find": "    require_tax_processing(&profile)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/black_box:test_transfer_audit_tax_country_gate_matches_python"
+    ],
+    "rule": "An unsupported tax country refuses the transfer audit, as it refuses processing."
+  },
+  {
     "id": "JT-payout-amount",
     "file": "crates/journals/src/cli.rs",
     "find": "(\"payout_amount\", Py::Float(btc_of(&payout_amount)?)),",
@@ -138,6 +148,16 @@
       "kassiber/black_box:test_transfer_audit_matches_python_byte_for_byte"
     ],
     "rule": "Direct payouts report the payout leg's amount."
+  },
+  {
+    "id": "JQ-explained",
+    "file": "crates/journals/src/cli.rs",
+    "find": "            None => fields.push((key.clone(), value.clone())),",
+    "replace": "            None => {}",
+    "expect_failing": [
+      "kassiber/black_box:test_quarantine_reads_match_python_byte_for_byte"
+    ],
+    "rule": "Each held row carries its explained cause, root and actions."
   },
   {
     "id": "JC-invalidate",
@@ -158,6 +178,26 @@
       "kassiber/black_box:test_quarantine_clear_matches_python_envelope_and_book"
     ],
     "rule": "Only a held row can be cleared."
+  },
+  {
+    "id": "JR-no-price",
+    "file": "crates/journals/src/cli.rs",
+    "find": "            return Err(AppError::new(\"validation\", \"Provide a fiat rate or value\"));",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/black_box:test_quarantine_resolve_refusals_match_python_without_writes"
+    ],
+    "rule": "A price override needs a reviewed rate or value."
+  },
+  {
+    "id": "JR-both-value",
+    "file": "crates/journals/src/views.rs",
+    "find": "                Parsed::Finite(total) if !total.is_negative() => Ok((Some(rate), Some(total))),",
+    "replace": "                Parsed::Finite(total) => Ok((Some(rate), Some(total))),",
+    "expect_failing": [
+      "kassiber/black_box:test_quarantine_resolve_refusals_match_python_without_writes"
+    ],
+    "rule": "With both prices given, a negative value is still refused."
   },
   {
     "id": "JR-both-kept",

@@ -836,6 +836,16 @@
     "rule": "A shipped default backend the user never chose is not asked."
   },
   {
+    "id": "graph-public-txid-mismatch",
+    "file": "crates/journals/src/transaction_graph/public.rs",
+    "find": "    if string_or_none(g(&clean, \"txid\")).is_some_and(|id| lower(&id) != lower(txid)) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "test_explorer_failures_warn_like_python"
+    ],
+    "rule": "An explorer answer for another txid is a warning, not a graph."
+  },
+  {
     "id": "routing-sp-core-incomplete",
     "file": "crates/wallets/src/fetch/silent.rs",
     "find": "        let authoritative = (compatibility || self.kind == \"bitcoinrpc\")\n            && normalized.complete",
@@ -864,6 +874,26 @@
       "test_core_lookup_attaches_parents_like_python"
     ],
     "rule": "A Bitcoin Core backend answers the public lookup through getrawtransaction."
+  },
+  {
+    "id": "routing-graph-core-missing-continues",
+    "file": "crates/journals/src/transaction_graph/public.rs",
+    "find": "== Some(&Value::Int((-5).into())) => {}",
+    "replace": "== Some(&Value::Int((-6).into())) => {}",
+    "expect_failing": [
+      "test_core_parent_failures_continue_or_stop_like_python"
+    ],
+    "rule": "A missing parent (-5) does not stop the other parents."
+  },
+  {
+    "id": "routing-graph-core-inline-prevout",
+    "file": "crates/journals/src/transaction_graph/public.rs",
+    "find": "                set(&mut input, \"prevout\", core_vout(g(entry, \"prevout\")));",
+    "replace": "                let _ = core_vout(g(entry, \"prevout\"));",
+    "expect_failing": [
+      "test_core_inline_prevouts_need_no_parent_like_python"
+    ],
+    "rule": "An inlined (verbosity 2) prevout needs no parent request."
   },
   {
     "id": "routing-graph-core-value",
@@ -1024,6 +1054,36 @@
       "test_the_bark_wallet_books_like_python"
     ],
     "rule": "A row booked before its invoice moves to the payment's key."
+  },
+  {
+    "id": "routing-bark-no-legacy-path",
+    "file": "crates/chain/src/btcpay/fetch.rs",
+    "find": "                && method != methods::BARK_PAYMENT_METHOD_ID =>",
+    "replace": "                =>",
+    "expect_failing": [
+      "test_a_bark_wallet_whose_plugin_stops_serving_fails_like_python"
+    ],
+    "rule": "BTC-ARK never falls back to BTCPay 1.x's on-chain path."
+  },
+  {
+    "id": "routing-bark-settlement-gate",
+    "file": "crates/chain/src/btcpay/payment_methods.rs",
+    "find": "    if method == BARK_PAYMENT_METHOD_ID {\n        return Err(",
+    "replace": "    if false {\n        return Err(",
+    "expect_failing": [
+      "test_bark_cli_routes_like_python_attach_refused"
+    ],
+    "rule": "BTC-ARK cannot enrich another wallet."
+  },
+  {
+    "id": "routing-bark-discovery-probe",
+    "file": "crates/chain/src/btcpay/discovery.rs",
+    "find": "                        None => (Value::Bool(true), Value::Null),",
+    "replace": "                        None => (Value::Bool(false), Value::Null),",
+    "expect_failing": [
+      "test_bark_setup_and_inspection_like_python"
+    ],
+    "rule": "A plugin serving wallet history makes the Bark store a wallet source."
   },
   {
     "id": "routing-bark-amount-tiebreak",

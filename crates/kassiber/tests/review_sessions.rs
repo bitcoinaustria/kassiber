@@ -14,6 +14,63 @@ use support::{kind_of, list, path, text, Desk, MaskSpec};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
+/// `ReviewParity.seed` (tests/test_rust_review_workflow.py).
+fn review_seed() -> String {
+    let mut sql = format!(
+        "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Main','{NOW}');\
+         INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('profile','ws','Book','{NOW}');\
+         INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) \
+         VALUES('treasury','ws','profile','treasury','Treasury','asset','{NOW}');"
+    );
+    for (wallet, label) in [("source-wallet", "Source"), ("sink-wallet", "Sink")] {
+        sql += &format!(
+            "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) \
+             VALUES('{wallet}','ws','profile','{label}','custom','{{}}','{NOW}');"
+        );
+    }
+    for (tx, wallet, direction, amount, rate, occurred) in [
+        ("out", "source-wallet", "outbound", 100_000, "NULL", NOW),
+        ("in", "sink-wallet", "inbound", 99_000, "NULL", NOW),
+        (
+            "buy",
+            "sink-wallet",
+            "inbound",
+            5_000_000,
+            "NULL",
+            "2024-02-01T00:00:00Z",
+        ),
+        (
+            "sell",
+            "sink-wallet",
+            "outbound",
+            1_000_000,
+            "50000",
+            "2024-03-01T00:00:00Z",
+        ),
+        (
+            "gift",
+            "source-wallet",
+            "inbound",
+            7_000_000,
+            "40000",
+            "2023-06-01T00:00:00Z",
+        ),
+    ] {
+        sql += &format!(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,\
+             occurred_at,direction,asset,amount,fee,fiat_rate,created_at) \
+             VALUES('{tx}','ws','profile','{wallet}','fingerprint-{tx}','external-{tx}','{occurred}',\
+             '{direction}','BTC',{amount},0,{rate},'{occurred}');"
+        );
+    }
+    sql + "INSERT INTO settings(key,value) VALUES('context_workspace','ws'),('context_profile','profile');"
+}
+
+const COARSE: &str = "UPDATE profiles SET require_coarse_review=1;\
+     UPDATE transactions SET fiat_rate=40000.0,fiat_rate_exact='40000',\
+     pricing_quality='coarse_fallback',pricing_source_kind='fmv_provider',\
+     pricing_granularity='daily' WHERE id IN ('buy','gift');";
+
 fn review_desk(golden: &str, sql: &str) -> Desk {
     let desk = Desk::with_seed(golden, None);
     desk.change(sql);
@@ -56,6 +113,10 @@ fn plan(operations: &[String], version: i64) -> String {
     )
 }
 
+fn accept(extra: &str) -> String {
+    format!(r#"{{"type": "accept_coarse_prices", "reason": "Daily averages reviewed"{extra}}}"#)
+}
+
 fn dumps(value: &Value) -> String {
     kassiber_pyjson::dumps(value, &kassiber_pyjson::Options::new()).unwrap()
 }
@@ -65,6 +126,67 @@ fn planned(desk: &Desk, operations: &[String]) -> Value {
     let plan = desk.ask("ui.review.plan", &plan(operations, input_version(desk)));
     assert_eq!(kind_of(&plan), "ui.review.plan", "{plan:?}");
     get(&plan, "data").unwrap().clone()
+}
+
+fn argv(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| (*a).to_owned()).collect()
+}
+
+#[test]
+fn review_coarse_cases_offer_acceptance_and_plans_name_the_cases() {
+    let mut desk = review_desk(
+        "review_coarse_cases_offer_acceptance_and_plans_name_the_cases",
+        &(review_seed() + COARSE),
+    );
+    let cases = desk.session("ui.review.cases", &[Some("{}")], false);
+    assert_eq!(
+        path(&cases[0], &["data", "fiat_currency"]).and_then(text),
+        Some("USD")
+    );
+    let version = input_version(&desk);
+    let plans: Vec<String> = [
+        vec![accept("")],
+        vec![accept(r#", "transaction_ids": ["buy"]"#)],
+        vec![accept(r#", "transaction_ids": ["buy", "sell"]"#)],
+        vec![
+            r#"{"type": "exclude", "transaction_id": "buy", "reason": "x"}"#.to_owned(),
+            accept(""),
+        ],
+        vec![accept(""), accept("")],
+        vec![
+            r#"{"type": "price_override", "transaction_id": "buy", "reason": "x", "fiat_rate": "41000"}"#
+                .to_owned(),
+            accept(r#", "transaction_ids": ["buy"]"#),
+        ],
+    ]
+    .iter()
+    .map(|operations| plan(operations, version))
+    .collect();
+    let args: Vec<Option<&str>> = plans.iter().map(|p| Some(p.as_str())).collect();
+    let responses = desk.session("ui.review.plan", &args, false);
+    let operation = &list(&responses[0], &["data", "operations"])[0];
+    assert!(get(operation, "transaction_ids").is_some());
+    desk.check();
+}
+
+#[test]
+fn review_count_journal_runs_recount_and_badges_match_python() {
+    let since = support::started();
+    let mut desk = review_desk(
+        "review_count_journal_runs_recount_and_badges_match_python",
+        &review_seed(),
+    );
+    desk.setup_cli(&["transfers", "pair", "--tx-out", "out", "--tx-in", "in"]);
+    mask_generated(&mut desk, &since);
+    desk.session("ui.review.badges", &[Some("{}"), None], false);
+    desk.cli(
+        &[argv(&["journals", "process"]), argv(&["review", "cases"])],
+        true,
+    );
+    desk.session("ui.review.badges", &[Some("{}")], false);
+    desk.cli(&[argv(&["journals", "process", "--auto-pair"])], true);
+    desk.session("ui.review.badges", &[Some("{}")], false);
+    desk.check();
 }
 
 /// `AustrianTaxDeltaParity.seed`.

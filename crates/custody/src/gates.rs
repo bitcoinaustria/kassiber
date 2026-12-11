@@ -8,6 +8,8 @@ mod network;
 use crate::python_text::strip;
 use crate::python_text::PythonText;
 use crate::snapshot::BookSnapshot as Snapshot;
+#[cfg(test)]
+use serde_json::json;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -273,4 +275,46 @@ fn rate_row(row: &crate::snapshot::RateRow, seen: &mut BTreeSet<String>) -> Resu
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_rate_records_gate_as_typed_rows() {
+        let rows = [
+            json!({"asset": "BTC", "fiat_rate": "1.5", "fiat_value": null, "amount": 1}),
+            json!({"asset": "BTC", "fiat_rate": "bad", "fiat_value": "bad", "amount": 1}),
+            json!({"asset": "EUR", "fiat_rate": null, "fiat_value": "2", "amount": 0}),
+            json!({"asset": "EUR", "fiat_rate": null, "fiat_value": "3", "amount": "x"}),
+            json!({"asset": "EUR", "fiat_rate": null, "fiat_value": "4", "amount": 2}),
+            json!({"asset": "EUR", "fiat_rate": "bad", "fiat_value": "bad", "amount": 2}),
+            json!({"asset": 7, "fiat_rate": "1", "fiat_value": null, "amount": 1}),
+            json!({"asset": 7, "fiat_rate": "bad", "fiat_value": null, "amount": 1}),
+            json!({"asset": "ü\"", "fiat_rate": "1", "fiat_value": null, "amount": 1}),
+            json!({"asset": "ü\"", "fiat_rate": "bad", "fiat_value": null, "amount": 1}),
+            json!({"asset": "LBTC", "fiat_rate": null, "fiat_value": null, "amount": 1}),
+            json!({"asset": "LBTC", "fiat_rate_exact": "1e999999999", "fiat_value": null, "amount": 1}),
+            json!({"fiat_rate": "1", "fiat_value": null, "amount": 1}),
+            json!({"asset": "USD", "fiat_value": null, "amount": 1}),
+            json!({"asset": "USD", "fiat_rate": "bad", "fiat_value": null, "amount": 1}),
+        ];
+        // Every prefix, so each row is the last one read at least once.
+        for end in 0..=rows.len() {
+            let records: Vec<crate::snapshot::Record> = rows[..end]
+                .iter()
+                .map(|row| serde_json::from_value(row.clone()).unwrap())
+                .collect();
+            let typed: Vec<crate::snapshot::RateRow> = records
+                .iter()
+                .map(|record| record.typed().unwrap())
+                .collect();
+            assert_eq!(
+                require_rate_records(&records).unwrap(),
+                require_rate_rows(&typed),
+                "{end}"
+            );
+        }
+    }
 }

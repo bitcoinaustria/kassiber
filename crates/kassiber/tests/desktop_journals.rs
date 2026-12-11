@@ -353,6 +353,17 @@ fn views(desk: &mut Desk) -> Vec<Value> {
 }
 
 #[test]
+fn journals_views_malformed_freshness_markers_match_python() {
+    let mut desk = journal_desk(
+        "journals_views_malformed_freshness_markers_match_python",
+        "plain-changed-processed",
+    );
+    desk.change("UPDATE profiles SET journal_input_version=journal_input_version+1");
+    views(&mut desk);
+    desk.check();
+}
+
+#[test]
 fn journals_quarantine_pair_evidence_and_refresh_error_match_python() {
     let mut desk = journal_desk(
         "journals_quarantine_pair_evidence_and_refresh_error_match_python",
@@ -417,6 +428,20 @@ fn resolve_desk(golden: &str, book: &str, sql: &str) -> Desk {
     desk
 }
 
+fn quarantined(golden: &str) -> Desk {
+    let desk = resolve_desk(
+        golden,
+        "plain-blocked-processed",
+        "UPDATE transactions SET external_id='ext-a' WHERE id='a'",
+    );
+    let count: i64 = desk
+        .connection()
+        .query_row("SELECT COUNT(*) FROM journal_quarantines", [], |r| r.get(0))
+        .unwrap();
+    assert!(count > 0);
+    desk
+}
+
 /// Open the book, then one `kind` request per argument (`None` omits it).
 fn reads(kind: &str, args: &[Option<&str>]) -> Vec<String> {
     let mut requests = vec![OPEN.to_owned()];
@@ -429,6 +454,39 @@ fn reads(kind: &str, args: &[Option<&str>]) -> Vec<String> {
         });
     }
     requests
+}
+
+#[test]
+fn journals_quarantine_resolve_matches_python_envelope_and_book() {
+    for (name, request) in [
+        (
+            "rate",
+            r#""action": "price_override", "fiat_rate": "41234.5""#,
+        ),
+        (
+            "float_rate",
+            r#""action": "price_override", "fiat_rate": 41234.5"#,
+        ),
+        (
+            "value",
+            r#""action": "price_override", "fiat_value": "4123.45678901234567890123456789""#,
+        ),
+        ("exclude", r#""action": "exclude""#),
+    ] {
+        let mut desk = quarantined(&format!(
+            "journals_quarantine_resolve_matches_python_envelope_and_book_{name}"
+        ));
+        let args = format!(
+            r#"{{"transaction": " ext-a ", "reason": " reviewed receipt ", "reprocess": false, {request}}}"#
+        );
+        let rows = desk.raw_session(RESOLVE, &reads(RESOLVE, &[Some(&args)]), true);
+        assert_eq!(kind_of(&rows[1]), RESOLVE, "{name}");
+        assert_eq!(
+            path(&rows[1], &["data", "reprocessed"]),
+            Some(&Value::Bool(false))
+        );
+        desk.check();
+    }
 }
 
 // --- quarantine root causes (tests/test_rust_quarantine_groups.py) ---
@@ -448,6 +506,52 @@ UPDATE profiles SET fiat_currency='eur';
 
 fn held(golden: &str) -> Desk {
     resolve_desk(golden, "plain-unchanged", HELD)
+}
+
+#[test]
+fn journals_quarantine_summary_carries_currency_and_definitions() {
+    let mut desk = held("journals_quarantine_summary_carries_currency_and_definitions");
+    let rows = desk.raw_session(
+        "ui.journals.quarantine",
+        &reads(
+            "ui.journals.quarantine",
+            &[
+                Some("{}"),
+                Some(r#"{"scope": "attention"}"#),
+                Some(r#"{"scope": "waiting", "limit": 1}"#),
+                Some(r#"{"offset": 3}"#),
+            ],
+        ),
+        false,
+    );
+    let summary = path(&rows[1], &["data", "summary"]).unwrap();
+    assert_eq!(
+        path(summary, &["fiat_currency"]).and_then(text),
+        Some("EUR")
+    );
+    let Some(Value::Dict(definitions)) = path(summary, &["definitions"]) else {
+        panic!("definitions")
+    };
+    let keys: Vec<String> = definitions
+        .iter()
+        .map(|(k, _)| match k {
+            kassiber_pyjson::Key::Str(k) => k.as_str().unwrap().to_owned(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "count",
+            "by_reason",
+            "attention_count",
+            "waiting_count",
+            "blocking_count",
+            "scope_count",
+            "group_count"
+        ]
+    );
+    desk.check();
 }
 
 #[test]

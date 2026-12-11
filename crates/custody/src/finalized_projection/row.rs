@@ -54,6 +54,35 @@ impl Field<'_> {
     }
 }
 
+/// The generated field names the projection writes, in key order.
+#[cfg(test)]
+const NAMES: [&str; 24] = [
+    "_closed_confirmation_observation",
+    "amount",
+    "amount_includes_fee",
+    "asset",
+    "custody_chain_order",
+    "custody_external_economic_subtype",
+    "custody_finalized_tax_projection",
+    "custody_quantity_hash",
+    "custody_slice_end_msat",
+    "custody_slice_start_msat",
+    "direction",
+    "external_id",
+    "fee",
+    "fiat_rate",
+    "fiat_rate_exact",
+    "fiat_value",
+    "fiat_value_exact",
+    "id",
+    "journal_transaction_id",
+    "kind",
+    "occurred_at",
+    "privacy_boundary",
+    "raw_json",
+    "wallet_id",
+];
+
 /// The position of `key` in `NAMES`, or `NONE`; ranks order as their names.
 fn rank(key: &str) -> u16 {
     match key {
@@ -684,5 +713,156 @@ impl serde::Serialize for FinalizedRow<'_> {
             map.serialize_entry(key, value)?;
         }
         map.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn many_overrides_keep_their_values_and_key_order() {
+        // More names than the inline ranks hold, known and unknown, set out
+        // of order and some twice.
+        const EXTRA: [&str; 12] = [
+            "zz",
+            "a",
+            "b_unknown",
+            "m",
+            "y",
+            "c",
+            "q",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+        ];
+        let mut row = FinalizedRow::owned(json!({"id": "source", "zz": 0, "kept": 1}));
+        let names: Vec<&'static str> = EXTRA.iter().chain(NAMES.iter().rev()).copied().collect();
+        for (at, name) in names.iter().enumerate() {
+            row.set(name, json!(at));
+        }
+        row.set("id", json!("again"));
+        row.set_int("amount", 7);
+        for (at, name) in names.iter().enumerate() {
+            let expected = match *name {
+                "id" => json!("again"),
+                "amount" => json!(7),
+                _ => json!(at),
+            };
+            assert_eq!(row[name], expected, "{name}");
+        }
+        assert_eq!(row["kept"], json!(1));
+        let written = row.clone().into_json();
+        let python = row.into_python().unwrap();
+        assert_eq!(crate::codec::to_json(&python), written);
+        // The Python dict lists the merged fields in key order.
+        let Py::Dict(items) = python else {
+            panic!("a dict")
+        };
+        let keys: Vec<String> = items
+            .iter()
+            .map(|(key, _)| match key {
+                kassiber_pyjson::Key::Str(key) => key.as_str().unwrap().to_owned(),
+                _ => panic!("text keys"),
+            })
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+        assert_eq!(keys.len(), names.len() + 1);
+    }
+
+    use super::*;
+
+    #[test]
+    fn finalized_rows_without_source_keep_generated_fields() {
+        let mut row = FinalizedRow::borrowed(&Value::Null);
+        row["id"] = json!("generated");
+        row["amount"] = json!(0);
+        let emitted = row.into_python().unwrap();
+        assert_eq!(
+            codec::dumps(&emitted, true).unwrap(),
+            r#"{"amount":0,"id":"generated"}"#
+        );
+    }
+
+    #[test]
+    fn views_read_the_fields_json_with_writes() {
+        use crate::snapshot::Record;
+        let source: serde_json::Map<String, Value> = serde_json::from_str(
+            r#"{"amount": 5, "custody_x": 1, "fee": 1.5, "id": "s", "kept": "k", "zz": 2.25}"#,
+        )
+        .unwrap();
+        let records = vec![Record::from(source)];
+        let owned = json!({"a": 1, "fiat_rate": 0.5, "id": "o"});
+        static FIXED: Value = Value::Null;
+        let build = |of: RowRef<'_>| {
+            let mut row = FinalizedRow::of(of);
+            row.set("id", json!("generated"));
+            row.set("fiat_value", json!(1.25));
+            row.set_int("amount", 7);
+            row.set_int("custody_slice_end_msat", 9);
+            row.set_static("privacy_boundary", &FIXED);
+            row.set("b_unknown", json!(["x", 3.5]));
+            row.detach(&records, None)
+        };
+        // `plain` JSON is its own conversion; any other value converts to a
+        // tagged copy, and 1.5 and 2.25 fail: the first in key order wins.
+        let exact = |v: &Value| -> Result<Value, String> {
+            if crate::quantity::runtime::plain(v) {
+                Ok(v.clone())
+            } else if v == &json!(1.5) || v == &json!(2.25) {
+                Err(format!("cannot convert {v}"))
+            } else {
+                Ok(json!({"converted": v}))
+            }
+        };
+        let built = |v: &Value| -> Result<Option<Value>, String> {
+            if crate::quantity::runtime::plain(v) {
+                Ok(None)
+            } else {
+                exact(v).map(Some)
+            }
+        };
+        for detached in [
+            build(RowRef::Record(&records[0])),
+            build(RowRef::Value(&owned)),
+        ] {
+            let json = detached.json_with(&records, None, &exact);
+            let view = RowView::new(&detached, &records, None, &built);
+            let (json, view) = match (json, view) {
+                (Err(a), Err(b)) => {
+                    assert_eq!(a, b);
+                    assert_eq!(a, "cannot convert 1.5");
+                    continue;
+                }
+                (Ok(json), Ok(view)) => (json, view),
+                (json, view) => panic!("{json:?} / {view:?}"),
+            };
+            assert_eq!(view.json(), json);
+            let object = json.as_object().unwrap();
+            for (key, value) in object {
+                assert_eq!(view.get(key), Some(value), "{key}");
+            }
+            assert_eq!(view.get("absent"), None);
+            assert_eq!(view.get("custody_slice_start_msat"), None);
+            for prefix in ["custody_", "kept", "b_", "missing"] {
+                assert_eq!(
+                    view.any_key(|k| k.starts_with(prefix)),
+                    object.keys().any(|k| k.starts_with(prefix)),
+                    "{prefix}"
+                );
+            }
+            assert_eq!(view.get("amount"), Some(&json!(7)));
+            assert_eq!(view.get("fiat_value"), Some(&json!({"converted": 1.25})));
+        }
+        // The record source fails on its own fields `fee` and `zz`; without
+        // them it gives a view.
+        let mut source = records[0].clone().into_map();
+        source.remove("fee");
+        source.remove("zz");
+        let records = vec![Record::from(source)];
+        let detached = build(RowRef::Record(&records[0]));
+        assert!(RowView::new(&detached, &records, None, &built).is_ok());
     }
 }

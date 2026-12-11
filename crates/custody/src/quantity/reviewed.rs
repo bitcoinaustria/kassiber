@@ -759,3 +759,27 @@ pub fn outcome(component: &Value, observations: &Value) -> Value {
         Err(error) => json!({"error":error.code}),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observation_lookups_take_last_keys_and_first_hashes() {
+        let rows: Vec<Value> = (0..4)
+            .map(|at| json!({"n": at, "quantity_hash": if at < 2 { "h1" } else { "h2" }}))
+            .collect();
+        let entries = vec![
+            ("a".to_owned(), LegRef::Json(&rows[0])),
+            ("b".to_owned(), LegRef::Json(&rows[1])),
+            ("a".to_owned(), LegRef::Json(&rows[2])),
+            ("b".to_owned(), LegRef::Json(&rows[3])),
+        ];
+        let observations = Observations::new(entries);
+        assert_eq!(observations.last("a").unwrap()["n"], 2);
+        assert_eq!(observations.last("b").unwrap()["n"], 3);
+        assert!(observations.last("c").is_none());
+        assert_eq!(observations.first_with_hash("h1").unwrap()["n"], 0);
+        assert_eq!(observations.first_with_hash("h2").unwrap()["n"], 2);
+    }
+}

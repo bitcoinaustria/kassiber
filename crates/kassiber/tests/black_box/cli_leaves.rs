@@ -384,6 +384,20 @@ fn test_transfer_audit_matches_python_byte_for_byte() {
     t.finish();
 }
 
+#[test]
+fn test_transfer_audit_tax_country_gate_matches_python() {
+    let mut t = Transcript::new("cli_leaves/transfer_audit_tax_country_gate");
+    for country in ["unsupported", "AT", ""] {
+        let sandbox = transfer_book(country);
+        t.note(&format!("tax_country={country:?}"));
+        let out = t.machine(&sandbox, &["journals", "transfers", "list"]);
+        if country == "unsupported" {
+            assert_eq!(out.code, 1, "an unsupported country refuses the audit");
+        }
+    }
+    t.finish();
+}
+
 const QUARANTINES: &str = "
 INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at) VALUES
  ('a','w','p','missing_spot_price','{}','2024-05-01T00:00:00Z'),
@@ -401,6 +415,58 @@ fn held_book() -> Sandbox {
          UPDATE profiles SET fiat_currency='eur';"
     ));
     sandbox
+}
+
+#[test]
+fn test_quarantine_reads_match_python_byte_for_byte() {
+    let sandbox = held_book();
+    let before = sandbox.dump();
+    let mut t = Transcript::new("cli_leaves/quarantine_reads");
+    let listed = t.machine(&sandbox, &["journals", "quarantined"]).json();
+    let order: Vec<&str> = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["transaction_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["t", "i", "s", "b", "a"]);
+    for row in listed["data"].as_array().unwrap() {
+        for key in ["category", "root", "actions"] {
+            assert!(row.get(key).is_some(), "{row}");
+        }
+    }
+    for tx in ["a", "b", "s", "i", "t", "ext-a", "missing", ""] {
+        t.machine(
+            &sandbox,
+            &["journals", "quarantine", "show", "--transaction", tx],
+        );
+    }
+    t.machine(
+        &sandbox,
+        &["journals", "quarantined", "--profile", "missing"],
+    );
+    for fmt in ["table", "plain", "csv"] {
+        t.run(&sandbox, &["--format", fmt, "journals", "quarantined"]);
+        t.run(
+            &sandbox,
+            &[
+                "--format",
+                fmt,
+                "journals",
+                "quarantine",
+                "show",
+                "--transaction",
+                "b",
+            ],
+        );
+    }
+    assert_eq!(sandbox.dump(), before);
+    sandbox.sql("DELETE FROM journal_quarantines WHERE transaction_id='t'");
+    t.machine(
+        &sandbox,
+        &["journals", "quarantine", "show", "--transaction", "t"],
+    );
+    t.finish();
 }
 
 #[test]
@@ -494,6 +560,90 @@ fn test_quarantine_resolve_matches_python_envelope_and_book() {
         );
         t.changes(&sandbox, &before, "after the resolution");
     }
+    t.finish();
+}
+
+const REFUSED: &[&[&str]] = &[
+    &["price-override", "--transaction", "a"],
+    &["price-override", "--transaction", "a", "--fiat-rate", "abc"],
+    &["price-override", "--transaction", "a", "--fiat-rate", "-1"],
+    &["price-override", "--transaction", "a", "--fiat-rate", "0"],
+    &["price-override", "--transaction", "a", "--fiat-rate", ""],
+    &["price-override", "--transaction", "a", "--fiat-rate", "NaN"],
+    &[
+        "price-override",
+        "--transaction",
+        "a",
+        "--fiat-value",
+        "Infinity",
+    ],
+    &["price-override", "--transaction", "a", "--fiat-value", "-5"],
+    &[
+        "price-override",
+        "--transaction",
+        "a",
+        "--fiat-rate",
+        "1",
+        "--fiat-value",
+        "-5",
+    ],
+    &[
+        "price-override",
+        "--transaction",
+        "a",
+        "--fiat-rate",
+        "-1",
+        "--fiat-value",
+        "abc",
+    ],
+    &[
+        "price-override",
+        "--transaction",
+        "a",
+        "--fiat-rate",
+        "abc",
+        "--fiat-value",
+        "-1",
+    ],
+    &[
+        "price-override",
+        "--transaction",
+        "a",
+        "--fiat-rate",
+        "1",
+        "--fiat-value",
+        "NaN",
+    ],
+    &["price-override", "--group-id", "root:b", "--fiat-rate", "1"],
+    &[
+        "price-override",
+        "--group-id",
+        "reason:missing_spot_price",
+        "--fiat-rate",
+        "1",
+    ],
+    &["exclude", "--group-id", ""],
+    &["exclude", "--transaction", "missing"],
+    &["exclude", "--transaction", "missing", "--reprocess"],
+    &["exclude", "--transaction", "a", "--workspace", "missing"],
+    &["exclude", "--transaction", "a", "--fiat-rate", "1"],
+    &["exclude"],
+    &["exclude", "--transaction", "a", "--group-id", "root:a"],
+];
+
+#[test]
+fn test_quarantine_resolve_refusals_match_python_without_writes() {
+    let sandbox = held_book();
+    let before = sandbox.dump();
+    let mut t = Transcript::new("cli_leaves/quarantine_resolve_refusals");
+    for argv in REFUSED {
+        let out = t.machine(
+            &sandbox,
+            &[&["journals", "quarantine", "resolve"][..], argv].concat(),
+        );
+        assert_ne!(out.code, 0, "{argv:?} is refused");
+    }
+    assert_eq!(sandbox.dump(), before);
     t.finish();
 }
 

@@ -146,6 +146,11 @@ fn test_product_selection_refuses_whole_invocation_without_effects() {
 }
 
 #[test]
+fn test_journal_job_pairing_and_caller_authority() {
+    replays::test_journal_job_pairing_and_caller_authority();
+}
+
+#[test]
 fn test_journal_refusal_census_and_hybrid_only_replay() {
     replays::test_journal_refusal_census_and_hybrid_only_replay();
 }

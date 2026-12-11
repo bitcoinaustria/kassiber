@@ -1631,6 +1631,46 @@
     "rule": "Malformed persisted rate facts refuse before any component conversion."
   },
   {
+    "id": "I-shared-aliases",
+    "file": "crates/custody/src/interpretation/mod.rs",
+    "find": ".flat_map(|event| event.aliases())",
+    "replace": ".flat_map(|event| event.aliases().iter().take(1))",
+    "expect_failing": [
+      "json_aliases_resolve_as_typed_aliases"
+    ],
+    "rule": "Every canonical alias resolves to its selected keeper observation."
+  },
+  {
+    "id": "I-shared-reservations",
+    "file": "crates/custody/src/interpretation/mod.rs",
+    "find": "\"excluded_transaction_ids\": context.excluded,",
+    "replace": "\"excluded_transaction_ids\": Vec::<String>::new(),",
+    "expect_failing": [
+      "interpretation_shared_reservations"
+    ],
+    "rule": "Authored components reserve their anchors even when later interpreters might infer a route."
+  },
+  {
+    "id": "I-samourai-remix",
+    "file": "crates/custody/src/interpretation/samourai.rs",
+    "find": "out_sections.contains(\"postmix\") && in_sections.contains(\"postmix\")",
+    "replace": "out_sections.contains(\"postmix\") && in_sections.contains(\"premix\")",
+    "expect_failing": [
+      "interpretation_samourai_remix"
+    ],
+    "rule": "Postmix to postmix preserves remix custody."
+  },
+  {
+    "id": "I-samourai-badbank",
+    "file": "crates/custody/src/interpretation/samourai.rs",
+    "find": "in_sections.contains(\"badbank\")",
+    "replace": "in_sections.contains(\"other\")",
+    "expect_failing": [
+      "interpretation_samourai_badbank"
+    ],
+    "rule": "Tx0 badbank returns remain owned lifecycle sinks."
+  },
+  {
     "id": "I-samourai-slice",
     "file": "crates/custody/src/interpretation/claims.rs",
     "find": "\"end_msat\":end",
@@ -1639,6 +1679,36 @@
       "interpretation_samourai_exact_msat"
     ],
     "rule": "Quantity slices conserve exact integer msat endpoints."
+  },
+  {
+    "id": "J-recorded-zero-placeholder",
+    "file": "crates/custody/src/interpretation/recorded.rs",
+    "find": ".filter(|r| r.at(\"direction\") == \"inbound\")\n            .map(|r| Ok(positive(r)?.then_some(r)))",
+    "replace": ".filter(|r| r.at(\"direction\") == \"inbound\")\n            .map(|r| Ok::<_, String>(Some(r)))",
+    "expect_failing": [
+      "interpretation_recorded_nonpositive_placeholder"
+    ],
+    "rule": "Zero-value placeholder receipts must not obscure a real pair."
+  },
+  {
+    "id": "J-recorded-ln-principal",
+    "file": "crates/custody/src/interpretation/recorded.rs",
+    "find": "super::integer_or_zero(out.at(\"amount\"))?\n            != super::integer_or_zero(incoming.at(\"amount\"))?",
+    "replace": "false",
+    "expect_failing": [
+      "interpretation_recorded_lightning_shortfall"
+    ],
+    "rule": "A native Lightning self-payment must conserve whole principal."
+  },
+  {
+    "id": "J-recorded-ln-network",
+    "file": "crates/custody/src/interpretation/recorded.rs",
+    "find": "(canonical_hash(row.at(\"payment_hash\")), network_domain(row))",
+    "replace": "(canonical_hash(row.at(\"payment_hash\")), network_domain(row).or_else(||Some(\"main\".into())))",
+    "expect_failing": [
+      "interpretation_recorded_lightning_no_network"
+    ],
+    "rule": "Lightning matching requires explicit reliable network evidence."
   },
   {
     "id": "J-scope-nonfinite-presence",
@@ -1699,6 +1769,36 @@
       "interpretation_fanout_value_pricing"
     ],
     "rule": "Split legs clear absolute fiat value to avoid duplicating the full source valuation."
+  },
+  {
+    "id": "J-fanout-clear-exact-value",
+    "file": "crates/custody/src/interpretation/fanout.rs",
+    "find": "base[\"fiat_value_exact\"] = Value::Null;",
+    "replace": "base[\"fiat_value_exact\"] = row.at(\"fiat_value_exact\").clone();",
+    "expect_failing": [
+      "interpretation_fanout_exact_value_pricing"
+    ],
+    "rule": "Split legs clear exact absolute fiat value after preserving per-unit evidence."
+  },
+  {
+    "id": "J-fanout-leg-amount",
+    "file": "crates/custody/src/interpretation/fanout.rs",
+    "find": "base[\"amount\"] = number(amount_msat);",
+    "replace": "base[\"amount\"] = row.at(\"amount\").clone();",
+    "expect_failing": [
+      "interpretation_fanout_bitcoin"
+    ],
+    "rule": "Every synthetic source row carries only its allocated destination amount."
+  },
+  {
+    "id": "J-fanout-leg-fee",
+    "file": "crates/custody/src/interpretation/fanout.rs",
+    "find": "base[\"fee\"] = number(fee);",
+    "replace": "base[\"fee\"] = row.at(\"fee\").clone();",
+    "expect_failing": [
+      "interpretation_fanout_bitcoin"
+    ],
+    "rule": "The second and subsequent source legs carry zero fee."
   },
   {
     "id": "R2c-audit-recorded-raw-type",
@@ -4969,6 +5069,36 @@
     "rule": "Quarantine detail remains byte-exact sorted CPython JSON."
   },
   {
+    "id": "R2c-pipeline-samourai-reservation",
+    "file": "crates/custody/src/interpretation/pipeline.rs",
+    "find": "array(&samourai[\"touched_ids\"])",
+    "replace": "array(&json!([]))",
+    "expect_failing": [
+      "interpretation_pipeline_projection"
+    ],
+    "rule": "Proved Samourai lifecycle rows reserve their event before graph derivation."
+  },
+  {
+    "id": "R2c-pipeline-normalization-proof",
+    "file": "crates/custody/src/interpretation/pipeline.rs",
+    "find": ".is_some_and(|observation| observation[\"fee_attribution\"] == \"exact\")",
+    "replace": ".is_some_and(|_| true)",
+    "expect_failing": [
+      "interpretation_pipeline_projection"
+    ],
+    "rule": "Canonical fee attribution must be exact before normalizing a producer row."
+  },
+  {
+    "id": "R2c-pipeline-normalization-attribution",
+    "file": "crates/custody/src/interpretation/pipeline.rs",
+    "find": "row[\"observation_fee_attribution\"] = json!(\"exact\");",
+    "replace": "row[\"observation_fee_attribution\"] = json!(\"implicit_wallet_delta\");",
+    "expect_failing": [
+      "interpretation_pipeline_projection"
+    ],
+    "rule": "Normalized internal rows carry exact fee attribution."
+  },
+  {
     "id": "R2c-safety-positive",
     "file": "crates/custody/src/interpretation/holds.rs",
     "find": "ordering.is_gt()",
@@ -8171,6 +8301,56 @@
       "native_matcher_helper_vectors"
     ],
     "rule": "Preserve matcher method rank."
+  },
+  {
+    "id": "native11-reserve-roles",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "occupied.extend(channel_roles.keys().cloned());",
+    "replace": "occupied.extend(std::iter::empty::<String>());",
+    "expect_failing": [
+      "interpretation_native_projection"
+    ],
+    "rule": "Compose native reserve roles in Python order."
+  },
+  {
+    "id": "native11-reserve-reviewed",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "let mut occupied = context.excluded.clone();",
+    "replace": "let mut occupied = Ids::new();",
+    "expect_failing": [
+      "interpretation_native_projection"
+    ],
+    "rule": "Compose native reserve reviewed in Python order."
+  },
+  {
+    "id": "native11-reserve-recorded",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "occupied.extend(recorded::resolved_ids(&auto, context, true));",
+    "replace": "occupied.extend(Ids::new());",
+    "expect_failing": [
+      "interpretation_native_projection"
+    ],
+    "rule": "Compose native reserve recorded in Python order."
+  },
+  {
+    "id": "native11-reserve-samourai",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "occupied.extend(ids(&samourai[\"touched_ids\"]));",
+    "replace": "occupied.extend(Ids::new());",
+    "expect_failing": [
+      "interpretation_native_projection"
+    ],
+    "rule": "Compose native reserve samourai in Python order."
+  },
+  {
+    "id": "native11-native-derivation",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "reserved.extend(native_blocked.iter().cloned());",
+    "replace": "reserved.extend(std::iter::empty::<String>());",
+    "expect_failing": [
+      "interpretation_native_projection"
+    ],
+    "rule": "Compose native native derivation in Python order."
   },
   {
     "id": "native11-union-roots",
@@ -20404,6 +20584,16 @@
     "rule": "The Python-value adapter explicitly blocks each held transaction."
   },
   {
+    "id": "R4-row-unknown-order",
+    "file": "crates/custody/src/snapshot/rows.rs",
+    "find": "row.order.push($key::Unknown);",
+    "replace": "let _ = &$key::Unknown;",
+    "expect_failing": [
+      "typed_rows_keep_presence_order_unknown_columns_and_storage_classes"
+    ],
+    "rule": "Retain unknown columns as ordered input facts."
+  },
+  {
     "id": "R4-network-conflicts",
     "file": "crates/custody/src/gates/network.rs",
     "find": "if conflict || environments.len() > 1 || instances.len() > 1 {",
@@ -20434,6 +20624,16 @@
     "rule": "A policy epoch with a source is evidence even without private material."
   },
   {
+    "id": "R4-network-inventory-type",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "return Err(crate::Refusal::new(\n            \"components\",\n            \"custody_snapshot_invalid\",\n            \"missing network observations\",\n        ));",
+    "replace": "return Ok(());",
+    "expect_failing": [
+      "typed_network_containers_wait_for_accounting_admission"
+    ],
+    "rule": "Malformed network inventories refuse in accounting admission before components."
+  },
+  {
     "id": "R4-network-payload-domain",
     "file": "crates/custody/src/gates/network.rs",
     "find": "valid && instances.len() <= 1",
@@ -20442,6 +20642,46 @@
       "typed_network_evidence_matches_historical_semantics"
     ],
     "rule": "Invalid or conflicting network payloads remain invalid."
+  },
+  {
+    "id": "R4-network-payload-object",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "            SqlValue::Text(s) if !s.trim_start().starts_with('{') => Self::default(),",
+    "replace": "",
+    "expect_failing": [
+      "typed_network_payload_arrays_are_not_object_facts"
+    ],
+    "rule": "Only JSON objects contribute embedded network facts; positional arrays are ignored."
+  },
+  {
+    "id": "PERF-HOLDS-GRAPH",
+    "file": "crates/custody/src/interpretation/holds.rs",
+    "find": "|| hints.vin.is_some()\n        || hints.vout.is_some()",
+    "replace": "|| false",
+    "rule": "Graph-bearing records use the complete decoder.",
+    "expect_failing": [
+      "graphless_confirmation_facts_preserve_full_decoder"
+    ]
+  },
+  {
+    "id": "PERF-HOLDS-STATUS",
+    "file": "crates/custody/src/interpretation/holds.rs",
+    "find": "|| hints.status.is_some()",
+    "replace": "|| false",
+    "rule": "Explicit status cannot enter the graphless shortcut.",
+    "expect_failing": [
+      "graphless_confirmation_facts_preserve_full_decoder"
+    ]
+  },
+  {
+    "id": "PERF-GAP-DUPLICATE-IDS",
+    "file": "crates/custody/src/gaps/search.rs",
+    "find": "if !seen.insert(legs[row].rank) {",
+    "replace": "if false && !seen.insert(legs[row].rank) {",
+    "rule": "Repeated return ids retain ordered beam de-duplication.",
+    "expect_failing": [
+      "gap_beam_unique_and_duplicate_id_python_hashes"
+    ]
   },
   {
     "id": "quantity-perf-issue-barrier",
@@ -20462,6 +20702,16 @@
       "quantity_arbitration_vectors"
     ],
     "rule": "The ASCII SHA-256 shortcut must reject uppercase hashes through the general constructor."
+  },
+  {
+    "id": "quantity-perf-native-event-order",
+    "file": "crates/custody/src/quantity/native.rs",
+    "find": "event_key(&pair[0]) < event_key(&pair[1])",
+    "replace": "true",
+    "expect_failing": [
+      "quantity_native_borrowed_event_order"
+    ],
+    "rule": "Borrowed native input must retain sorted event order and last-key-wins duplicate admission."
   },
   {
     "id": "quantity-perf-default-decision-state",
@@ -20625,6 +20875,16 @@
     "rule": "Fee-inclusive support capacity counts principal once."
   },
   {
+    "id": "native-support-replacement",
+    "file": "crates/custody/src/components/commitments.rs",
+    "find": "observations[at] = o;",
+    "replace": "drop(o);",
+    "expect_failing": [
+      "native_support_keeps_replacement_slots_and_refusal_order"
+    ],
+    "rule": "Later valid observations replace facts without moving the first slot."
+  },
+  {
     "id": "native-support-id",
     "file": "crates/custody/src/components/commitments.rs",
     "find": "&& !transaction.is_empty()\n                && !anchor.is_empty()",
@@ -20713,6 +20973,16 @@
       "native_support_preserves_observation_admission_and_hashes"
     ],
     "rule": "Included fees cannot exceed observed quantities."
+  },
+  {
+    "id": "projection-row-overlay-missing",
+    "file": "crates/custody/src/finalized_projection/row.rs",
+    "find": "for (key, value) in overrides {\n            fields.push((",
+    "replace": "for (key, value) in overrides {\n            if source.is_null() { continue; }\n            fields.push((",
+    "expect_failing": [
+      "finalized_rows_without_source_keep_generated_fields"
+    ],
+    "rule": "A generated row without an observed source retains every generated field."
   },
   {
     "id": "projection-empty-conversion-pairs",
@@ -20875,6 +21145,26 @@
     "rule": "Only rows with closed authority carry chain order evidence."
   },
   {
+    "id": "native-shared-enrichment-provenance",
+    "file": "crates/custody/src/components/commitments.rs",
+    "find": "                && r.get(\"observation_authority_version\")\n                    .is_none_or(Value::is_null)",
+    "replace": "                && true",
+    "expect_failing": [
+      "native_support_shares_evidence_enrichment"
+    ],
+    "rule": "Evidence enrichment is shared only by rows without closed provenance."
+  },
+  {
+    "id": "native-shared-enrichment-order",
+    "file": "crates/custody/src/components/commitments.rs",
+    "find": "        rows.sort_by_cached_key(|at| order_ref(&records[*at]));",
+    "replace": "        rows.reverse();",
+    "expect_failing": [
+      "native_support_shares_evidence_enrichment"
+    ],
+    "rule": "Shared native observations keep the authoring row order and replacement slots."
+  },
+  {
     "id": "canonical-leg-index",
     "file": "crates/custody/src/evidence/canonical.rs",
     "find": "                Some(at) => &self.fields[at],",
@@ -20973,6 +21263,16 @@
       "typed_network_inventory_admission"
     ],
     "rule": "Non-text wallet ids compare by their JSON."
+  },
+  {
+    "id": "evidence-computed-key-slot",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        Ok(self.computed[at].get_or_init(|| key).clone())",
+    "replace": "        Ok(self.computed[0].get_or_init(|| key).clone())",
+    "expect_failing": [
+      "native_support_shares_evidence_enrichment"
+    ],
+    "rule": "A computed event key is cached for its own row."
   },
   {
     "id": "holds-txid-fast-path",
@@ -21115,6 +21415,16 @@
     "rule": "Each source keeps at most its limit of return groups."
   },
   {
+    "id": "network-config-cache-hit",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "    if let Some(payload) = configs.get(&**text) {\n        return payload.clone();\n    }",
+    "replace": "    if let Some(_) = configs.get(&**text) {\n        return Payload::default();\n    }",
+    "expect_failing": [
+      "network_config_cache_reads_as_parse"
+    ],
+    "rule": "A cached configuration reads as its parse."
+  },
+  {
     "id": "stable-payload-volatile",
     "file": "crates/custody/src/components/commitments.rs",
     "find": "    const VOLATILE: [&[u8]; 4] = [b\"fingerprint\", b\"occurred_at\", b\"confirmed_at\", b\"raw_json\"];",
@@ -21248,6 +21558,16 @@
     "rule": "A typed observation's domain rail is its event key's chain."
   },
   {
+    "id": "raw-object-shape",
+    "file": "crates/custody/src/graph.rs",
+    "find": "pub(crate) fn raw_object<'a>(raw: &std::sync::Arc<RawText>) -> TransferValue<'a> {\n    if raw.is_object() {",
+    "replace": "pub(crate) fn raw_object<'a>(raw: &std::sync::Arc<RawText>) -> TransferValue<'a> {\n    if true {",
+    "expect_failing": [
+      "raw_fields_match_decoded_objects"
+    ],
+    "rule": "A loaded raw text stands for an object only when it is one."
+  },
+  {
     "id": "gap-samourai-config",
     "file": "crates/custody/src/gaps/normalize.rs",
     "find": "    let samourai = config.field(\"samourai\");",
@@ -21256,6 +21576,16 @@
       "gaps_search_vectors"
     ],
     "rule": "Gap legs read Samourai policy from the wallet configuration."
+  },
+  {
+    "id": "rate-records-error",
+    "file": "crates/custody/src/gates.rs",
+    "find": "            return Ok(Err(error));",
+    "replace": "            return Ok(Ok(()));",
+    "expect_failing": [
+      "lazy_rate_records_gate_as_typed_rows"
+    ],
+    "rule": "A rate record's refusal is the gate's refusal."
   },
   {
     "id": "event-groups-same-key",
@@ -21358,6 +21688,56 @@
     "rule": "An external slice row covers its decision's source bounds."
   },
   {
+    "id": "network-remembered-key",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "self.seen.iter().find(|(known, _)| *known == key)",
+    "replace": "self.seen.iter().find(|_| true)",
+    "expect_failing": [
+      "remembered_evidence_matches_each_row"
+    ],
+    "rule": "Remembered network evidence answers only its own columns."
+  },
+  {
+    "id": "loaded-network-text-wallet",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "                Value::String(a) => wallet_id.as_str() == Some(a.as_str()),",
+    "replace": "                Value::String(_) => true,",
+    "expect_failing": [
+      "loaded_network_json_gates_as_typed"
+    ],
+    "rule": "A text wallet column names only its own wallet."
+  },
+  {
+    "id": "loaded-network-non-object",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "        Some(_) => return missing(),",
+    "replace": "        Some(_) => return Ok(()),",
+    "expect_failing": [
+      "loaded_network_json_gates_as_typed"
+    ],
+    "rule": "A non-object network document is refused."
+  },
+  {
+    "id": "loaded-network-payload",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "        if !empty_value_payload(column(\"raw_json\")) {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "loaded_network_json_gates_as_typed"
+    ],
+    "rule": "Observations with payloads are never answered from remembered columns."
+  },
+  {
+    "id": "loaded-network-key-columns",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "const COLUMNS: [&str; 9] = [\n    \"config_json\",",
+    "replace": "const COLUMNS: [&str; 9] = [\n    \"asset\",",
+    "expect_failing": [
+      "loaded_network_json_gates_as_typed"
+    ],
+    "rule": "Remembered loaded evidence is keyed by every column it reads."
+  },
+  {
     "id": "exact-amount-negative",
     "file": "crates/custody/src/evidence/observation.rs",
     "find": "        if *amount < zero {",
@@ -21408,6 +21788,16 @@
     "rule": "An alias array names its leg's quantity hash."
   },
   {
+    "id": "typed-alias-replace",
+    "file": "crates/custody/src/quantity/runtime.rs",
+    "find": "                if let Some(&at) = positions.get(id) {\n                    result[at].1 = o;",
+    "replace": "                if let Some(&at) = positions.get(id) {\n                    let _ = (at, o);",
+    "expect_failing": [
+      "typed_aliases_resolve_as_json_aliases"
+    ],
+    "rule": "A later alias of a transaction replaces its observation."
+  },
+  {
     "id": "typed-alias-orders",
     "file": "crates/custody/src/quantity/runtime.rs",
     "find": "                    let hash = text(&event.leg(alias.leg)[\"quantity_hash\"]);",
@@ -21416,6 +21806,16 @@
       "quantity_operator_audit_vectors"
     ],
     "rule": "Pool orders map aliases to their legs' quantity hashes."
+  },
+  {
+    "id": "network-last-hit",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "            if *known == key {\n                return evidence.clone();",
+    "replace": "            if *known != key {\n                return evidence.clone();",
+    "expect_failing": [
+      "loaded_network_json_gates_as_typed"
+    ],
+    "rule": "The last-hit shortcut answers only equal columns."
   },
   {
     "id": "exact-normalize",
@@ -21528,6 +21928,16 @@
     "rule": "A trailing Z reads as UTC."
   },
   {
+    "id": "override-inline-overflow",
+    "file": "crates/custody/src/finalized_projection/row.rs",
+    "find": "                    .map(|at| at + inline)",
+    "replace": "                    .map(|at| at)",
+    "expect_failing": [
+      "many_overrides_keep_their_values_and_key_order"
+    ],
+    "rule": "Fields past the inline ranks are found at their own positions."
+  },
+  {
     "id": "balance-small-sum",
     "file": "crates/custody/src/quantity/arbitration.rs",
     "find": "        *sum = sum.checked_add(amount)?;",
@@ -21598,6 +22008,26 @@
     "rule": "A new unscoped key opens a group."
   },
   {
+    "id": "reviewed-last-position",
+    "file": "crates/custody/src/quantity/reviewed.rs",
+    "find": "        let at = *self.positions.get(key)?.last()?;",
+    "replace": "        let at = *self.positions.get(key)?.first()?;",
+    "expect_failing": [
+      "observation_lookups_take_last_keys_and_first_hashes"
+    ],
+    "rule": "A key resolves to its last observation."
+  },
+  {
+    "id": "reviewed-first-hash",
+    "file": "crates/custody/src/quantity/reviewed.rs",
+    "find": "                first_hash.entry(hash).or_insert(at);",
+    "replace": "                first_hash.insert(hash, at);",
+    "expect_failing": [
+      "observation_lookups_take_last_keys_and_first_hashes"
+    ],
+    "rule": "A quantity hash resolves to its first observation."
+  },
+  {
     "id": "R4-evidence-alias-slot-index",
     "file": "crates/custody/src/evidence.rs",
     "find": "selected[*index] = keeper;",
@@ -21616,6 +22046,17 @@
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Integer fields of a row view read as their JSON numbers."
+  },
+  {
+    "id": "VIEW-row-convert",
+    "file": "crates/custody/src/finalized_projection/row.rs",
+    "find": "                    if let Some(value) = exact(value)? {",
+    "replace": "                    if let Some(value) = exact(value).ok().flatten() {",
+    "expect_failing": [
+      "views_read_the_fields_json_with_writes",
+      "json_with_views_converts_in_json_with_order"
+    ],
+    "rule": "A failing field conversion fails the row view."
   },
   {
     "id": "VIEW-row-built-first",
@@ -21658,6 +22099,26 @@
     "rule": "Observation fields of a row view read their own slot."
   },
   {
+    "id": "VIEW-row-any-key",
+    "file": "crates/custody/src/finalized_projection/row.rs",
+    "find": "        self.overrides.iter().any(|(name, _)| test(name))\n            || self.source",
+    "replace": "        self.overrides.iter().any(|(name, _)| test(name))\n            && self.source",
+    "expect_failing": [
+      "views_read_the_fields_json_with_writes"
+    ],
+    "rule": "A row has a field when its source or its overrides have it."
+  },
+  {
+    "id": "VIEW-row-json-built",
+    "file": "crates/custody/src/finalized_projection/row.rs",
+    "find": "        for (key, value) in &self.built {\n            fields.insert((*key).to_owned(), value.clone());\n        }",
+    "replace": "",
+    "expect_failing": [
+      "views_read_the_fields_json_with_writes"
+    ],
+    "rule": "A row view writes its converted fields."
+  },
+  {
     "id": "FUSION-row-any-key",
     "file": "crates/custody/src/ledger_request.rs",
     "find": "        self.as_object().is_some_and(|m| m.keys().any(|k| test(k)))",
@@ -21668,6 +22129,16 @@
     "rule": "Any custody component field refuses a request row."
   },
   {
+    "id": "FUSION-view-json",
+    "file": "crates/custody/src/ledger_request.rs",
+    "find": "        Cow::Owned(crate::finalized_projection::RowView::json(self))",
+    "replace": "        Cow::Owned(Value::Null)",
+    "expect_failing": [
+      "fusion_holds_read_whole_rows_through_views"
+    ],
+    "rule": "Hold detection reads the whole projection row."
+  },
+  {
     "id": "QVIEW-views-canonical",
     "file": "crates/custody/src/quantity/runtime.rs",
     "find": "        let (value, views) = self.json_parts(false, convert, true)?;",
@@ -21676,6 +22147,26 @@
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Quantity views leave out the canonical input."
+  },
+  {
+    "id": "QVIEW-posting-kind",
+    "file": "crates/custody/src/quantity/arbitration.rs",
+    "find": "            \"location_kind\" => kind,",
+    "replace": "            \"location_kind\" => id,",
+    "expect_failing": [
+      "posting_views_read_what_postings_json_writes"
+    ],
+    "rule": "A read posting names its location kind."
+  },
+  {
+    "id": "QVIEW-posting-amount",
+    "file": "crates/custody/src/quantity/arbitration.rs",
+    "find": "            \"amount_msat\" => amount,",
+    "replace": "            \"amount_msat\" => &NULL,",
+    "expect_failing": [
+      "posting_views_read_what_postings_json_writes"
+    ],
+    "rule": "A read posting holds its amount."
   },
   {
     "id": "S3-builder-ignores-acceptance",
@@ -22035,6 +22526,16 @@
     "rule": "A Binance internal transfer takes no physical scope whatever its network."
   },
   {
+    "id": "graph-binance-unnamed-rail",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || kind == \"binance\" && !evidence::binance_chain_rail(&raw.field(\"network\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_rows_take_a_physical_scope_only_on_the_chain_rail"
+    ],
+    "rule": "A Binance row naming no on-chain rail takes no physical scope."
+  },
+  {
     "id": "graph-binance-rail-network",
     "file": "crates/custody/src/graph.rs",
     "find": "        if rail && evidence::binance_chain_rail(&payload[\"network\"])\n            ||",
@@ -22243,6 +22744,16 @@
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
     "rule": "The physical scope refuses a Coinbase network object naming no bitcoin network, as the evidence scope does."
+  },
+  {
+    "id": "gate-coinbase-bitcoin-object-mainnet",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "            SqlValue::Text(\"main\".into())\n        } else {\n            SqlValue::Null\n        };",
+    "replace": "            SqlValue::Null\n        } else {\n            SqlValue::Null\n        };",
+    "expect_failing": [
+      "a_coinbase_object_naming_bitcoin_is_mainnet_evidence"
+    ],
+    "rule": "A Coinbase BTC row's network object naming bitcoin is mainnet evidence at the journal's network gate."
   },
   {
     "id": "evidence-binance-lightning-rail",

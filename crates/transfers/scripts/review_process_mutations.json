@@ -1,5 +1,25 @@
 [
  {
+  "id": "S4-cases-offer-acceptance",
+  "file": "crates/transfers/src/review_cases.rs",
+  "find": "vec![s(\"accept_coarse_prices\"), s(\"price_override\")]",
+  "replace": "vec![s(\"price_override\")]",
+  "expect_failing": [
+   "review_coarse_cases_offer_acceptance_and_plans_name_the_cases"
+  ],
+  "rule": "A case held for its own coarse price offers accept_coarse_prices (#708)."
+ },
+ {
+  "id": "S4-badges-review-count",
+  "file": "crates/workspace/src/readiness.rs",
+  "find": "        Value::Int(swaps) => Value::Int(swaps + attention),\n",
+  "replace": "        Value::Int(swaps) => Value::Int(swaps.clone()),\n",
+  "expect_failing": [
+   "review_count_journal_runs_recount_and_badges_match_python"
+  ],
+  "rule": "The review count is the attention count plus the cached moves (#707)."
+ },
+ {
   "id": "S4-refresh-recounts",
   "file": "crates/journals/src/process/refresh.rs",
   "find": "    if paired.unwrap_or(true) {\n",

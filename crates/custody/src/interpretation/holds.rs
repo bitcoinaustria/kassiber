@@ -1010,6 +1010,42 @@ pub(super) fn compute<R: Row, D: Row>(input: Inputs<'_, R, D>) -> Result<Holds, 
 mod tests {
     use super::*;
     use crate::interpretation::array;
+    #[test]
+    fn graphless_confirmation_facts_preserve_full_decoder() {
+        let mut inputs = vec![
+            r#"{"txid":"csv-id","amount":"1","asset":"BTC"}"#.to_owned(),
+            r#"{"txid":"csv-id","vin":[],"vout":[]}"#.to_owned(),
+            r#"{"txid":"csv-id","status":{"confirmed":false}}"#.to_owned(),
+            r#"{"txid":"csv-id","tx":{"vin":[],"vout":[]}}"#.to_owned(),
+            r#"{"txid":"csv-id","ownership_graph":{"vin":[],"vout":[]}}"#.to_owned(),
+            r#"{"txid":"csv-id","chain":"liquid","raw_hex":"00"}"#.to_owned(),
+            r#"{"txid":"csv-id","txid":""}"#.to_owned(),
+            r#"{"txid":"csv-id","unrelated":NaN}"#.to_owned(),
+            r#"{"txid":"csv-id","unrelated":"\ud800"}"#.to_owned(),
+        ];
+        inputs.push(format!(
+            "{{\"txid\":\"csv-id\",\"unrelated\":{}}}",
+            "1".repeat(4301)
+        ));
+        inputs.push(format!("{{\"txid\":\"{}\"}}", "a".repeat(64)));
+        let mut shortcuts = 0;
+        for raw in inputs {
+            let row = json!({"id":"row","external_id":"a".repeat(64),"external_id_kind":"txid","asset":"BTC","raw_json":raw});
+            shortcuts += usize::from(graphless_facts(&row).is_some());
+            let actual = facts(std::slice::from_ref(&row)).pop().unwrap();
+            let parsed = stored::parse(&row["raw_json"]);
+            let scope = parsed
+                .as_ref()
+                .ok()
+                .and_then(|parsed| conflict_scope(&row, parsed.as_ref()));
+            assert_eq!(actual.parsed, parsed);
+            assert_eq!(actual.scope, scope);
+            assert_eq!(actual.transfer_scope, graph::onchain_scope(&row));
+            assert!(!invalid_transfer_identity(&row) || graph::onchain_scope(&row).is_none());
+            assert_eq!(actual.explicit, explicit(&payload(&row, true)));
+        }
+        assert_eq!(shortcuts, 2);
+    }
     fn check(op: &str) {
         let vectors: Vec<Value> = serde_json::from_str(include_str!(
             "../../../../tests/fixtures/custody_safety_helpers.json"

@@ -1170,7 +1170,8 @@
     "crates/wallets/scripts/freshness_progress_mutations.json",
     "crates/wallets/scripts/freshness_lifecycle_mutations.json",
     "crates/wallets/scripts/freshness_graph_mutations.json",
-    "crates/wallets/scripts/freshness_product_mutations.json"
+    "crates/wallets/scripts/freshness_product_mutations.json",
+    "crates/wallets/scripts/freshness_journal_mutations.json"
    ],
    "cargo": [
     "-p",

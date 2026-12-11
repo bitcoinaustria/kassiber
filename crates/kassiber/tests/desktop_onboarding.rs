@@ -15,7 +15,11 @@ use support::{kind_of, list, path, text, Desk, DESKTOP_SQL};
 
 const XPUB: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+const TPUB: &str = "tpubD6NzVbkrYhZ4XgiXtGrdW5XDAPFCL9h7we1vwNCpn8tGbBcgfVYjXyhWo4E1xkh56hjod1RhGjxbaTLV3X4FyWuejifB9jusQ46QzG87VKp";
 const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+const BOLT11: &str = "lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql";
+/// `tests/test_silent_payments.py::_BASE`.
+const SP_BASE: &str = "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv";
 const LISTED: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
 
 fn json_str(text: &str) -> String {
@@ -23,6 +27,75 @@ fn json_str(text: &str) -> String {
 }
 
 // --- identification (tests/test_rust_wallet_onboarding.py) ---
+
+#[test]
+fn onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes() {
+    let golden = "onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes";
+    let mut desk = Desk::from_book(golden, "identify-onboarding");
+    desk.change("DELETE FROM settings WHERE key='context_profile';");
+    let listed = format!(r#"{{"candidates": [{}]}}"#, json_str(LISTED));
+    desk.session(
+        "ui.wallets.identify",
+        &[Some(&listed), Some("\"bad\"")],
+        false,
+    );
+    desk.change("INSERT INTO settings(key,value) VALUES('context_profile','p');");
+    desk.encrypt("synthetic identify key");
+    let candidates = format!(
+        r#"{{"candidates": [{}, {}, {}]}}"#,
+        json_str(LISTED),
+        json_str(BOLT11),
+        json_str(SP_BASE)
+    );
+    desk.session("ui.wallets.identify", &[Some(&candidates)], false);
+    desk.check();
+}
+
+#[test]
+fn onboarding_ledger_preview_sqlcipher_matches_wire_bytes() {
+    let mut desk = Desk::new("onboarding_ledger_preview_sqlcipher_matches_wire_bytes");
+    desk.encrypt("synthetic preview key");
+    // base64 of "Date,Amount\n2025-01-01,1\n"
+    desk.session(
+        "ui.wallets.ledger_preview",
+        &[Some(
+            r#"{"source_bytes_base64": "RGF0ZSxBbW91bnQKMjAyNS0wMS0wMSwxCg=="}"#,
+        )],
+        false,
+    );
+    desk.check();
+}
+
+#[test]
+fn onboarding_detection_fallbacks_and_refusals_match_wire_bytes() {
+    let mut desk = Desk::new("onboarding_detection_fallbacks_and_refusals_match_wire_bytes");
+    let material =
+        |extra: &str, value: &str| format!(r#"{{"wallet_material": {}{extra}}}"#, json_str(value));
+    let args: Vec<String> = vec![
+        material("", " "),
+        r#"{"wallet_material": 3}"#.to_owned(),
+        material("", XPRV),
+        material("", &format!("wpkh({XPUB}/0/*)")),
+        material("", "xpubbogus"),
+        material("", XPUB),
+        material(r#", "chain": 3"#, XPUB),
+        material(r#", "network": []"#, XPUB),
+        material(r#", "backend": "nope""#, XPUB),
+        material(r#", "backend": " FULCRUM ""#, XPUB),
+        material(r#", "backend": "liquid""#, XPUB),
+        material(r#", "backend": "mempool""#, XPUB),
+        material("", TPUB),
+        material(r#", "network": "signet", "backend": "nope""#, TPUB),
+        material(r#", "chain": "doge""#, XPUB),
+        material(r#", "chain": "liquid""#, XPUB),
+        material(r#", "network": "bogus""#, XPUB),
+        material(r#", "network": "testnet""#, XPUB),
+    ];
+    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("[]"), Some("{}")];
+    all.extend(args.iter().map(|a| Some(a.as_str())));
+    desk.session("ui.wallets.detect_script_types", &all, false);
+    desk.check();
+}
 
 // --- on-chain identification (tests/test_rust_wallet_identify_onchain.py) ---
 
@@ -316,6 +389,39 @@ fn import(desk: &mut Desk, args: &str) {
 
 fn file_arg(files: &std::path::Path, name: &str) -> String {
     json_str(&files.join(name).to_string_lossy())
+}
+
+#[test]
+fn onboarding_import_refusals_keep_the_session_and_match_python() {
+    let (mut desk, files) =
+        import_desk("onboarding_import_refusals_keep_the_session_and_match_python");
+    let csv = file_arg(&files, "rows.csv");
+    let ledger = file_arg(&files, "ledger.csv");
+    let args = [
+        r#"{"source_format": 3}"#.to_owned(),
+        r#"{"source_format": " "}"#.to_owned(),
+        r#"{"source_format": "csv"}"#.to_owned(),
+        r#"{"source_format": "csv", "source_file": 4}"#.to_owned(),
+        r#"{"source_format": "csv", "source_file": "/no/such/export.csv"}"#.to_owned(),
+        format!(r#"{{"source_format": "pdf", "source_file": {csv}, "wallet": "imports"}}"#),
+        r#"{"source_format": "csv", "source_bundle": {}}"#.to_owned(),
+        r#"{"source_format": "wasabi_bundle", "source_bundle": {}}"#.to_owned(),
+        r#"{"source_format": "wasabi_bundle", "source_bundle": {}, "wallet": "absent"}"#.to_owned(),
+        format!(r#"{{"source_format": "csv", "source_file": {csv}}}"#),
+        format!(r#"{{"source_format": "csv", "source_file": {csv}, "wallet": "absent"}}"#),
+        format!(
+            r#"{{"source_format": "generic_ledger", "source_file": {ledger}, "wallet": "imports", "column_map": []}}"#
+        ),
+        format!(
+            r#"{{"source_format": "generic_ledger", "source_file": {ledger}, "wallet": "imports", "column_map": {{"date": "Nope", "amount": "Menge"}}}}"#
+        ),
+        format!(r#"{{"source_format": "bullbitcoin_csv", "source_file": {csv}, "mode": "bogus"}}"#),
+        format!(r#"{{"source_format": "strike_csv", "source_file": {csv}, "wallet": "imports"}}"#),
+    ];
+    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("[]"), Some("{}")];
+    all.extend(args.iter().map(|a| Some(a.as_str())));
+    desk.session("ui.wallets.import_file", &all, false);
+    desk.check();
 }
 
 #[test]

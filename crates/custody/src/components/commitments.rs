@@ -868,4 +868,112 @@ mod tests {
             assert_eq!(stable_payload(text), None, "{text}");
         }
     }
+
+    #[test]
+    fn native_support_shares_evidence_enrichment() {
+        let mut shared_books = 0;
+        for fixture in [
+            include_str!("../../../../tests/fixtures/custody_evidence_cases.json"),
+            include_str!("../../../../tests/fixtures/custody_graph_cases.json"),
+            include_str!("../../../../tests/fixtures/custody_component_cases.json"),
+            include_str!("../../../../tests/fixtures/custody_interpretation_cases.json"),
+        ] {
+            let cases: Vec<Value> = serde_json::from_str(fixture).unwrap();
+            for case in cases {
+                let Ok(snapshot) = serde_json::from_value::<Snapshot>(case["input"].clone()) else {
+                    continue;
+                };
+                if snapshot.profile.get("id").is_none()
+                    || snapshot.transactions.iter().any(|r| {
+                        ["occurred_at", "created_at", "id", "excluded"]
+                            .iter()
+                            .any(|k| r.get(k).is_none())
+                    })
+                {
+                    continue;
+                }
+                let Ok(prepared) = crate::evidence::prepare(&snapshot) else {
+                    continue;
+                };
+                let facts = |o: &Observation| {
+                    (
+                        o.transaction.to_string(),
+                        (*o.event).clone(),
+                        o.amount.clone(),
+                        o.fee.clone(),
+                        o.hash().to_owned(),
+                    )
+                };
+                let outcome = |result: Result<Vec<Observation>, Error>| {
+                    result
+                        .map(|o| o.iter().map(facts).collect::<Vec<_>>())
+                        .map_err(|e| (e.code, e.message))
+                };
+                let profile = json!(pystr(&snapshot.profile["id"]));
+                shared_books +=
+                    usize::from(shared_enrichment(&snapshot, &profile, Some(&prepared)).is_some());
+                assert_eq!(
+                    outcome(native_context(&snapshot, Some(&prepared))),
+                    outcome(native_context(&snapshot, None)),
+                    "{}",
+                    case["case"]
+                );
+            }
+        }
+        assert!(shared_books > 20, "{shared_books}");
+    }
+
+    #[test]
+    fn native_support_keeps_replacement_slots_and_refusal_order() {
+        let mut snapshot = Snapshot {
+            profile: serde_json::from_value(json!({"id":"profile"})).unwrap(),
+            ..Default::default()
+        };
+        for (id, event, created, raw) in [
+            ("a", "old", "1", "{}"),
+            ("b", "other", "2", "{}"),
+            ("a", "new", "3", "{}"),
+            ("a", "ignored", "4", "{\"memo\":\"\\ud800\"}"),
+        ] {
+            let mut r = row();
+            r["id"] = json!(id);
+            r["external_id"] = json!(event);
+            r["created_at"] = json!(created);
+            r["raw_json"] = json!(raw);
+            snapshot
+                .transactions
+                .push(serde_json::from_value(r).unwrap());
+        }
+        let observations = native_context(&snapshot, None).unwrap();
+        // Evidence's enrichment yields the same authoring observations.
+        let prepared = crate::evidence::prepare(&snapshot).unwrap();
+        let shared = native_context(&snapshot, Some(&prepared)).unwrap();
+        let facts = |o: &Observation| {
+            (
+                o.transaction.to_string(),
+                (*o.event).clone(),
+                o.amount.clone(),
+                o.fee.clone(),
+                o.hash().to_owned(),
+            )
+        };
+        assert_eq!(
+            observations.iter().map(facts).collect::<Vec<_>>(),
+            shared.iter().map(facts).collect::<Vec<_>>()
+        );
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0].transaction.as_ref(), "a");
+        assert_eq!(observations[0].event.native_event_id, "new");
+        assert_eq!(observations[1].transaction.as_ref(), "b");
+        assert!(Rc::ptr_eq(&observations[0].wallet, &observations[1].wallet));
+        let mut r = row();
+        r["amount"] = serde_json::from_str("1e999").unwrap();
+        snapshot
+            .transactions
+            .push(serde_json::from_value(r).unwrap());
+        assert_eq!(
+            native_context(&snapshot, None).err().unwrap().code,
+            "OverflowError"
+        );
+    }
 }

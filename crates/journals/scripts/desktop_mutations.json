@@ -90,6 +90,16 @@
     "rule": "The assistant tool's journal step never authors transfer pairs."
   },
   {
+    "id": "JVIEW-input-version",
+    "file": "crates/journals/src/views.rs",
+    "find": "    } else if input_version != processed_version {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "journals_views_malformed_freshness_markers_match_python"
+    ],
+    "rule": "A changed journal input version makes the projection stale."
+  },
+  {
     "id": "JQUAR-pair-fingerprint",
     "file": "crates/journals/src/quarantine.rs",
     "find": "            .separators(\",\", \":\")",
@@ -110,6 +120,16 @@
     "rule": "A reported refresh error message is redacted."
   },
   {
+    "id": "JQRES-precision",
+    "file": "crates/journals/src/views.rs",
+    "find": "    let context = Context::RP2;",
+    "replace": "    let context = Context::new(28, kassiber_pydecimal::Rounding::HalfEven);",
+    "expect_failing": [
+      "journals_quarantine_resolve_matches_python_envelope_and_book"
+    ],
+    "rule": "Derived override prices use Kassiber's 32-digit default decimal context."
+  },
+  {
     "id": "S5-resolve-group-unsupported",
     "file": "crates/kassiber/src/real_store/journals.rs",
     "find": "        \"transaction\",\n        \"group_id\",\n        \"action\",",
@@ -128,6 +148,16 @@
       "journals_resolve_by_group_reports_the_same_effect_and_book"
     ],
     "rule": "Resolve reports which waiting rows cleared, or that the effect is unmeasured."
+  },
+  {
+    "id": "S5-summary-freshness-ignores-semantics",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "                required == BigInt::from(0) || (built == version && built >= required)\n",
+    "replace": "                true || required == BigInt::from(0) || (built == version && built >= required)\n",
+    "expect_failing": [
+      "journals_quarantine_summary_carries_currency_and_definitions"
+    ],
+    "rule": "The quarantine summary's freshness includes the calculation-semantics term."
   },
   {
     "id": "JQUAR-authority-conflict-decision",

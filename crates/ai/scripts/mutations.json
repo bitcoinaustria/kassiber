@@ -1660,6 +1660,16 @@
     "rule": "The chat worker's book forwards writes to the request loop."
   },
   {
+    "id": "wire-quarantine-groups-read",
+    "file": "crates/journals/src/views.rs",
+    "find": "        \"ui.journals.quarantine.groups\" => crate::quarantine::groups::snapshot(conn, args),\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/black_box:test_formerly_refused_tools_match_python"
+    ],
+    "rule": "The assistant reads quarantine root-cause groups natively."
+  },
+  {
     "id": "cli-proxy-codex-speaks-responses",
     "file": "crates/ai/src/providers/cli_proxy.rs",
     "find": "    (\"openai\", API_FORMAT_RESPONSES),",

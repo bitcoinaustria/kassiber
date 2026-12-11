@@ -68,3 +68,8 @@ required-features = ["test-harness"]
 [[example]]
 name = "journals-bench"
 required-features = ["timing"]
+
+# It reads the loaded custody snapshot, which only the harness exposes.
+[[test]]
+name = "btcpay_chain_wallet"
+required-features = ["test-harness"]

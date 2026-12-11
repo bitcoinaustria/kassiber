@@ -1,0 +1,12 @@
+[
+ {
+  "id": "journal-caller-pairing",
+  "file": "crates/kassiber/src/real_store/journals.rs",
+  "find": "auto_pair: get(payload, \"auto_pair\").is_some_and(truthy),",
+  "replace": "auto_pair: true,",
+  "expect_failing": [
+   "test_journal_job_pairing_and_caller_authority"
+  ],
+  "rule": "Freshness without automatic-pair authority must not author transaction pairs."
+ }
+]

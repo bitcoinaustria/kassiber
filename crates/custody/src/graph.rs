@@ -1295,6 +1295,70 @@ pub(crate) fn reconcile_receipts<R: crate::fields::Row>(
 mod semantic_tests {
     use super::*;
 
+    /// A Binance row takes a physical scope only on its on-chain rail; one
+    /// naming no rail, Lightning or a token network takes none, whatever
+    /// txid it names.
+    #[test]
+    fn binance_rows_take_a_physical_scope_only_on_the_chain_rail() {
+        let txid = "ab".repeat(32);
+        let scope = |network: Option<&str>| {
+            let mut raw = json!({"coin": "BTC", "txId": txid, "txid": txid, "transferType": 0});
+            if let Some(network) = network {
+                raw["network"] = json!(network);
+            }
+            clear_scopes();
+            onchain_scope(&json!({"wallet_kind": "binance", "asset": "BTC",
+                "external_id": "4711", "raw_json": raw.to_string(), "config_json": "{}"}))
+        };
+        assert!(scope(Some("BTC")).is_some());
+        assert!(scope(Some("SEGWITBTC")).is_some());
+        for network in [None, Some("LIGHTNING"), Some("BSC")] {
+            assert!(scope(network).is_none(), "{network:?}");
+        }
+    }
+
+    #[test]
+    fn raw_fields_match_decoded_objects() {
+        let texts = [
+            r#"{"chain":"liquid","chain":"bitcoin","txid":"a","n":NaN}"#,
+            r#"{"tx":{"txid":"b"},"network":Infinity,"x":[1,2.5]}"#,
+            r#"[{"chain":"bitcoin"}]"#,
+            r#""chain""#,
+            r#"{"chain":"\ud800","network":"main"}"#,
+            "not json",
+            "",
+        ];
+        for text in texts {
+            for decoded_first in [false, true] {
+                codec::clear_memos();
+                let value = json!(text);
+                let object = transfer_object_ref(&value);
+                if decoded_first {
+                    let _ = &*object;
+                }
+                let keys = ["chain", "network", "txid", "tx", "n", "x", "missing"];
+                let fields: Vec<Value> = keys
+                    .iter()
+                    .map(|key| object.field(key).into_owned())
+                    .collect();
+                for (key, field) in keys.iter().zip(fields) {
+                    assert_eq!(
+                        field,
+                        transfer_object(&value)[*key],
+                        "{text} {key} {decoded_first}"
+                    );
+                }
+            }
+            // A loaded text stands for the same object as its string.
+            codec::clear_memos();
+            assert_eq!(
+                *raw_object(&raw_text(text)),
+                transfer_object(&json!(text)),
+                "{text}"
+            );
+        }
+        codec::clear_memos();
+    }
     #[test]
     fn cpython_onchain_scopes() {
         let vectors: Vec<Value> = serde_json::from_str(include_str!(

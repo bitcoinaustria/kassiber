@@ -179,6 +179,22 @@ fn run_all(
 }
 
 #[test]
+fn test_formerly_refused_tools_match_python() {
+    let mut t = transcript("ai_tools/formerly_refused_tools");
+    let results = run_all(
+        &mut t,
+        include_str!("ai/formerly_refused_tools_match_python.json"),
+        |_| {},
+    );
+    for (_, records) in &results {
+        for record in records {
+            assert_ne!(tool_result(record)["reason"], "not_implemented", "{record}");
+        }
+    }
+    t.finish();
+}
+
+#[test]
 fn test_custody_writes_are_audited_or_rolled_back() {
     let mut t = transcript("ai_tools/custody_writes_audited_or_rolled_back");
     run_all(

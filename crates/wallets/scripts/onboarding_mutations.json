@@ -270,6 +270,36 @@
     "rule": "Detection applies only to bare xpub/tpub keys."
   },
   {
+    "id": "REG-identify",
+    "file": "crates/daemon/src/lib.rs",
+    "find": "    kinds.push(\"ui.wallets.identify\");\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes"
+    ],
+    "rule": "The daemon advertises native identification."
+  },
+  {
+    "id": "REG-ledger-preview",
+    "file": "crates/daemon/src/lib.rs",
+    "find": "    kinds.push(\"ui.wallets.ledger_preview\");\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_ledger_preview_sqlcipher_matches_wire_bytes"
+    ],
+    "rule": "The daemon advertises the native ledger preview."
+  },
+  {
+    "id": "REG-detection",
+    "file": "crates/daemon/src/lib.rs",
+    "find": "    kinds.push(\"ui.wallets.detect_script_types\");\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_detection_fallbacks_and_refusals_match_wire_bytes"
+    ],
+    "rule": "The daemon advertises native detection."
+  },
+  {
     "id": "OC-cancel-before-lookup",
     "file": "crates/wallets/src/identify.rs",
     "find": "            if cancelled() {",
@@ -378,6 +408,16 @@
       "kassiber/desktop_onboarding:onboarding_import_json_runs_the_journal_step"
     ],
     "rule": "A committed desktop import ends the daemon session like Python."
+  },
+  {
+    "id": "IM-wallet-required",
+    "file": "crates/daemon/src/onboarding.rs",
+    "find": "        _ => {\n            let wallet = required(\"wallet\", \"Wallet\")?;",
+    "replace": "        _ => {\n            let wallet = optional_string(args, \"wallet\")?.unwrap_or_default();",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_import_refusals_keep_the_session_and_match_python"
+    ],
+    "rule": "Ordinary file formats need an explicit wallet."
   },
   {
     "id": "IM-inline-source",
