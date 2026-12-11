@@ -966,8 +966,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("detail-reuse", |a| {
         txdetail::scene_open(a, "details", |_| true);
-        let c = txdetail::dialogs::reuse_candidates(a);
-        txdetail::actions::open_reuse(a, &c);
+        txdetail::actions::open_reuse(a);
         txdetail::settle(a);
         for _ in 0..100 {
             a.pump();

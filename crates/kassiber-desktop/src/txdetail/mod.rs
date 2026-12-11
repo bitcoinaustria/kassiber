@@ -129,6 +129,9 @@ pub struct ReviewHost {
 }
 
 pub struct Reuse {
+    /// Freeze the option order for this dialog. A refresh must never retarget a focused
+    /// ordinal to another transaction. Apply privacy when rendering, even mid-dialog.
+    pub candidates: Vec<(String, String)>,
     pub source: Option<String>,
     pub list: Option<Vec<Value>>,
     pub selected: Vec<String>,

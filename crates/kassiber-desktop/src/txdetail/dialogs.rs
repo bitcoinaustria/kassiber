@@ -448,7 +448,7 @@ fn private_reuse_choices_are_distinct_without_the_transaction_label() {
 }
 
 /// Every loaded row except the current one, with its display label.
-pub fn reuse_candidates(app: &App) -> Vec<(String, String)> {
+pub(super) fn reuse_candidates(app: &App) -> Vec<(String, String)> {
     let current = app
         .detail
         .open
@@ -464,31 +464,94 @@ pub fn reuse_candidates(app: &App) -> Vec<(String, String)> {
         .chain(sn.activity_txs.iter().rev())
         .filter(|t| t.id != current && seen.insert(t.id.clone()))
         .take(200)
-        .enumerate()
-        .map(|(index, t)| {
-            let label = reuse_label(index, app.prefs.hide_sensitive(), || {
-                let txn = if t.external_id.is_empty() {
-                    &t.id
-                } else {
-                    &t.external_id
-                };
-                let date = crate::format::tx_date(&t.date, t.conf > 0.0);
-                format!("{txn} · {date} · {}", t.account)
-            });
-            (t.id.clone(), label)
+        .map(|t| {
+            let txn = if t.external_id.is_empty() {
+                &t.id
+            } else {
+                &t.external_id
+            };
+            let date = crate::format::tx_date(&t.date, t.conf > 0.0);
+            (t.id.clone(), format!("{txn} · {date} · {}", t.account))
         })
         .collect()
+}
+
+#[test]
+fn reuse_keeps_focused_ordinals_bound_to_the_same_source_until_reopened() {
+    use crate::{app::Load, model::Snapshot};
+    use rune::{AppSpec, Env, Key, KeyEvent};
+    let size = (1024.0, 900.0);
+    let spec = AppSpec::new("reuse", size, crate::app::tests::quiet_app, |app, _| {
+        let mut layer = Vec::new();
+        reuse(
+            app,
+            &app.tk(),
+            app.detail.open.as_ref().unwrap(),
+            &mut layer,
+        );
+        rune_kit::root(col(), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.0));
+    let snapshot = |ids: &[&str]| {
+        Load::Ready(Snapshot {
+            txs: ids
+                .iter()
+                .map(|id| crate::model::Tx {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    super::open(&mut rt.state, "target", "details");
+    rt.state.overview = snapshot(&["tx-first", "tx-focused"]);
+    super::actions::open_reuse(&mut rt.state);
+    toggle_select(&mut rt.state, Select::ReuseSource);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    rt.state.overview = snapshot(&["tx-new", "tx-first", "tx-focused"]);
+    rt.state.prefs.privacy = crate::app::Privacy::HideAmounts;
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("tx-focused") && !tree.contains("tx-first"));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    let source = |a: &App| {
+        a.detail
+            .open
+            .as_ref()
+            .unwrap()
+            .reuse
+            .as_ref()
+            .unwrap()
+            .source
+            .clone()
+    };
+    assert_eq!(source(&rt.state).as_deref(), Some("tx-focused"));
+    close_reuse(&mut rt.state);
+    super::actions::open_reuse(&mut rt.state);
+    assert_eq!(source(&rt.state).as_deref(), Some("tx-new"));
 }
 
 fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let hide = app.prefs.hide_sensitive();
     let Some(re) = &o.reuse else { return };
-    let cands = reuse_candidates(app);
     let current = re.source.clone().unwrap_or_default();
-    let current_label = cands
+    let current_label = re
+        .candidates
         .iter()
-        .find(|c| c.0 == current)
-        .map(|c| c.1.clone())
+        .enumerate()
+        .find(|(_, c)| c.0 == current)
+        .map(|(i, c)| reuse_label(i, hide, || c.1.clone()))
         .unwrap_or_else(|| t("transactions:evidenceReuse.chooseTransaction"));
     // The open list mounts above the dialog (after it), or its modal would cover it.
     let mut popups = Vec::new();
@@ -497,7 +560,11 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
             tk,
             &mut popups,
             "txd-reuse-source",
-            cands.clone(),
+            re.candidates
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label))| (id.clone(), reuse_label(i, hide, || label.clone())))
+                .collect(),
             &current,
             super::actions::pick_reuse_source,
         );
