@@ -564,9 +564,12 @@ pub fn go_back(app: &mut App) {
     ui.folder_read = None;
     ui.folder_request = None;
     ui.after_names = None;
-    // Leaving Setup ends a Finish that created its books and then failed: "Create new books"
-    // next starts another books set. The created one opens from Welcome like any other.
+    // Leaving Setup ends its Finish, running or failed after creating the books: "Create new
+    // books" next starts another books set, and a late answer finds nothing to continue. Books
+    // already created open from Welcome like any other.
+    ui.finishing = None;
     ui.created = None;
+    ui.submitting = false;
 }
 
 pub fn jump(app: &mut App, index: usize) {
@@ -803,6 +806,10 @@ fn set_default_provider(app: &mut App, args: &Value) {
 }
 
 fn finish_failed(app: &mut App, msg: String) {
+    // A Finish the user left answers nobody.
+    if app.onboarding.finishing.is_none() && !app.onboarding.submitting {
+        return;
+    }
     // Once the books exist, a retry picks up after them.
     let finishing = app.onboarding.finishing.take();
     if let Some(fin) = finishing.filter(|f| f.created.is_some()) {
@@ -2153,7 +2160,7 @@ mod folder_tests {
     }
 
     #[test]
-    fn reopening_setup_while_finish_runs_keeps_what_it_knew_of_the_folder() {
+    fn leaving_setup_while_finish_creates_the_books_abandons_that_finish() {
         let mut app = at_review(
             Folder::Known {
                 books: false,
@@ -2167,11 +2174,12 @@ mod folder_tests {
         for _ in 0..STEPS.len() {
             go_back(&mut app);
         }
+        assert!(!app.onboarding.submitting && app.onboarding.finishing.is_none());
         app.pending.clear();
         begin_setup(&mut app);
-        // No new inspection while the books are being created.
-        assert_eq!(sent(&app, "status"), 0);
-        assert_eq!(app.onboarding.form.books_before, Some(false));
+        // A new Setup reads the folder afresh.
+        assert_eq!(sent(&app, "status"), 1);
+        // The left Finish's late answer neither continues it nor enters the app.
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"},
             "existing_installation": false});
         on_reply(
@@ -2179,7 +2187,35 @@ mod folder_tests {
             TAG_COMPLETE,
             &reply("ui.onboarding.complete", data, None),
         );
-        assert_eq!(sent(&app, "ai.providers.create"), 1);
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        assert!(app.onboarding.identity.is_none() && app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn a_late_failure_after_leaving_setup_does_not_restore_its_books() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.created = Some(("Second".into(), "Private".into()));
+            f.stage = Finish::AiCreate(json!({"name": "local"}));
+        }
+        // Left while the provider was being created; its failure arrives afterwards.
+        for _ in 0..STEPS.len() {
+            go_back(&mut app);
+        }
+        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
+        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        assert!(app.onboarding.created.is_none());
+        assert!(app.onboarding.finish_error.is_none());
+        app.pending.clear();
+        begin_setup(&mut app);
+        assert_eq!(sent(&app, "status"), 1);
     }
 
     #[test]
