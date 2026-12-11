@@ -918,7 +918,7 @@ fn open_link(app: &mut App, tx: &mut rune::Tx, url: &str) {
 /// "Donate sats" confirmation: names the page and its server before the browser opens it.
 /// Cancel, Escape and the backdrop close it.
 pub fn donate_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    if !app.shell.donate_confirm {
+    if !app.shell.donate_confirm || app.locked {
         return;
     }
     use crate::ui::button::{Size, Variant, button};
