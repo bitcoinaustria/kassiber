@@ -20,8 +20,16 @@ work in or hold citizenship of, which Kassiber does not answer.
 | `timezone`, `tax_year_start` | UTC, 01-01, locked | a book may choose another zone; the year stays the calendar year, which the engine's rules country keeps |
 | `engine` | generic rules | fee units as basis, swaps at their own values, gifts quarantined |
 | `income_categories` | RP2's earn types | received coins still get their value as cost basis, for a later residence |
-| `report_generators` | `open_positions` | no capital gains report is offered |
+| `report_generators` | `open_positions` | the only generator the country lists; the list is descriptive, so `reports capital-gains` and `reports summary` still run |
 
 Disposals are still computed, so a book that later moves to a residence
 with a capital gains tax keeps its lots and cost basis. Those gains are
-informational: nothing in this book is taxable.
+informational: nothing in this book is taxable. `reports capital-gains`
+lists them, and the summary's method section says no capital gains tax
+applies. The exit-tax estimate (`reports exit-tax`, its exports and the
+desktop's Exit tax screen) is refused: a book without a tax residence has no
+exit tax, and its lots would otherwise read as taxable gains.
+
+An older build that does not know `none` refuses a workspace holding such a
+book, as it would any newer country; switch the book's country with a build
+that knows it before going back to an older one.
