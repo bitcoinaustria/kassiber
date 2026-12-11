@@ -1133,6 +1133,67 @@ fn an_exact_leaf_pin_accepts_that_certificate_and_no_leaf_it_signed() {
 }
 
 #[test]
+fn a_shipped_certificate_connects_as_its_exact_leaf_or_through_the_default_roots() {
+    // lnd-ca stands in for the default roots, so a leaf it issued is the
+    // operator's publicly trusted replacement for the shipped certificate.
+    let dir = tempfile::tempdir().unwrap();
+    let roots = dir.path().join("roots.pem");
+    std::fs::write(&roots, LND.0).unwrap();
+    let shipped =
+        |pem: &[u8]| TlsTrust::shipped_leaf(pem, TlsTrust::ca_file(&roots).unwrap()).unwrap();
+    // The shipped certificate itself, by any address.
+    for host in ["localhost", "127.0.0.1"] {
+        let (server, port) = listener();
+        let handle = tls_session(server, OPENSSL.0, OPENSSL.1, true);
+        let gate = test_gate(|| Offline::Online);
+        assert_eq!(
+            https_get(&gate, host, port, shipped(OPENSSL.0))
+                .unwrap()
+                .body,
+            b"ok"
+        );
+        handle.join().unwrap();
+    }
+    // A chain the default roots accept: the operator moved to a trusted CA.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, true);
+    let gate = test_gate(|| Offline::Online);
+    assert_eq!(
+        https_get(&gate, "localhost", port, shipped(OPENSSL.0))
+            .unwrap()
+            .body,
+        b"ok"
+    );
+    handle.join().unwrap();
+    // Any other certificate has changed and gets no application data.
+    let (server, port) = listener();
+    let handle = tls_session(server, CN_ONLY.0, CN_ONLY.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let Err(error) = https_get(&gate, "localhost", port, shipped(OPENSSL.0)) else {
+        panic!("a changed certificate connected");
+    };
+    assert!(matches!(error, Error::CertificateChanged), "{error}");
+    assert!(!handle.join().unwrap());
+    // The shipped certificate anchors nothing: a leaf it signed has changed.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let trust = TlsTrust::shipped_leaf(LND.0, TlsTrust::BundledRoots).unwrap();
+    let Err(error) = https_get(&gate, "localhost", port, trust) else {
+        panic!("a shipped certificate anchored a leaf it signed");
+    };
+    assert!(matches!(error, Error::CertificateChanged), "{error}");
+    assert!(!handle.join().unwrap());
+    // One certificate before default roots, and not a backend setting.
+    let bundle = [LND.0, OPENSSL.0].concat();
+    assert!(TlsTrust::shipped_leaf(&bundle, TlsTrust::BundledRoots).is_err());
+    assert!(TlsTrust::shipped_leaf(OPENSSL.0, TlsTrust::backend_pem(LND.0).unwrap()).is_err());
+    let trust = shipped(OPENSSL.0);
+    assert!(trust.is_shipped() && !trust.is_exact_leaf());
+    assert!(trust.backend_pin_ders().is_empty());
+}
+
+#[test]
 fn an_expired_certificate_is_its_own_error_and_never_connects() {
     // Unconfigured, pinned elsewhere, or pinned itself: an expired self-signed
     // certificate is refused and named, not a generic TLS failure, and never

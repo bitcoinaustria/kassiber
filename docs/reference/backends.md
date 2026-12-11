@@ -83,12 +83,13 @@ certificates of `electrum.emzy.de`, `bitcoin.lu.ke`, `electrum.bitaroo.net`
 and `testnet.aranguren.org` (`crates/chain/certificates/`), captured from
 each server and pinned in tests, so they connect without a trust prompt. A
 backend on one of those endpoints with no `CERTIFICATE` and no `INSECURE`
-setting of its own accepts exactly the shipped certificate, as if you had
-pinned it with the [trust flow](#self-signed-certificates), and syncs through
-Kassiber's own Electrum client, which can pin it, rather than BDK. If an
-operator replaces the certificate, sync fails with `tls_certificate_changed`;
-trusting the new one pins it in the backend's `CERTIFICATE`, which then takes
-precedence. `fulcrum.sethforprivacy.com` was unreachable when the others were
+setting of its own accepts the shipped certificate exactly (in date, and
+anchoring nothing it signed), or a chain the default trust accepts, so the
+operator can move to a publicly trusted certificate. It syncs through
+Kassiber's own Electrum client, which can pin it, rather than BDK. Any other
+certificate fails with `tls_certificate_changed`; trusting it with the
+[trust flow](#self-signed-certificates) pins it in the backend's
+`CERTIFICATE`, which then takes precedence. `fulcrum.sethforprivacy.com` was unreachable when the others were
 captured: its connection test fails with an untrusted certificate until you
 trust it from the form. The form does not offer the unsafe **Disable TLS
 certificate verification** switch for listed servers. For a server you do not

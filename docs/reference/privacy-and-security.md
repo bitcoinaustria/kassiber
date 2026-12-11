@@ -38,7 +38,8 @@ server from the Settings presets: `electrum.blockstream.info:50002`,
 `electrum.emzy.de:50002`, or the `mempool.space` or `blockstream.info`
 Explorer API. Only the chosen server is then added for Bitcoin, and it sees
 the addresses you sync, as the pair's operator would. Emzy's certificate is
-self-signed; Kassiber ships it and accepts only that exact certificate (see
+self-signed; Kassiber ships it and accepts that exact certificate, or a
+publicly trusted one should the operator switch (see
 [built-in defaults](backends.md#built-in-defaults)).
 
 Two Liquid presets are added only when the user also ticks **Also add Liquid
@@ -1131,10 +1132,10 @@ Export performs no network I/O.
   For a public server you do not run (some listed servers use self-signed
   certificates), compare it with a fingerprint the operator publishes, not
   with what the same connection shows. Kassiber ships the certificates of
-  the listed self-signed servers it could capture; each is an exact pin
-  like one the trust flow writes, used only while the backend sets no
-  certificate or `INSECURE` of its own, and a replaced certificate fails as
-  changed rather than being accepted. With verification on, an expired
+  the listed self-signed servers it could capture, used only while the
+  backend sets no certificate or `INSECURE` of its own. The server may
+  present that exact certificate or a chain the default trust accepts; any
+  other certificate fails as changed rather than being accepted. With verification on, an expired
   certificate is never accepted, pinned or not (`tls_certificate_expired`);
   `INSECURE=1` skips every certificate check, dates included. A pin the
   trust flow wrote accepts only that exact certificate, never another leaf

@@ -24,6 +24,13 @@ enum RootSource {
     /// A backend pin the confirmed trust flow wrote: that one certificate is
     /// accepted as the server's leaf and never as an anchor for another.
     BackendLeaf,
+    /// A certificate Kassiber ships for a listed public server (the first
+    /// certificate), accepted as that exact leaf, or else a chain the bundled
+    /// Mozilla roots accept. The shipped leaf anchors nothing.
+    ShippedBundled,
+    /// As `ShippedBundled`, with the operator or host roots that follow the
+    /// shipped leaf in place of the bundled ones.
+    ShippedRoots,
 }
 
 #[derive(Default)]
@@ -220,6 +227,45 @@ impl TlsTrust {
         }
     }
 
+    /// A certificate Kassiber ships for a listed public server whose own
+    /// certificate is self-signed: the server may present exactly this leaf,
+    /// in date, or a chain `fallback` (the default trust, resolved by the
+    /// caller) accepts, so the operator can move to a publicly trusted
+    /// certificate. Any other certificate fails as changed. Refuses a PEM that
+    /// is not one certificate, and a fallback that is not default roots.
+    pub fn shipped_leaf(pem: &[u8], fallback: Self) -> Result<Self, Error> {
+        let Self::Roots(shipped) = Self::from_pem(pem, RootSource::BackendLeaf)? else {
+            return Err(Error::TrustInvalid);
+        };
+        let [leaf] = &shipped.certificates[..] else {
+            return Err(Error::TrustInvalid);
+        };
+        let (source, certificates) = match fallback {
+            Self::BundledRoots => (RootSource::ShippedBundled, vec![leaf.clone()]),
+            Self::Roots(roots)
+                if matches!(roots.source, RootSource::Host | RootSource::Operator) =>
+            {
+                (
+                    RootSource::ShippedRoots,
+                    std::iter::once(leaf.clone())
+                        .chain(roots.certificates.iter().cloned())
+                        .collect(),
+                )
+            }
+            _ => return Err(Error::TrustInvalid),
+        };
+        Ok(Self::Roots(RootCertificates {
+            source,
+            certificates: certificates.into(),
+            configs: Arc::new(ConfigCache::default()),
+        }))
+    }
+
+    /// Whether this trust carries a certificate Kassiber ships.
+    pub fn is_shipped(&self) -> bool {
+        matches!(self, Self::Roots(snapshot) if matches!(snapshot.source, RootSource::ShippedBundled | RootSource::ShippedRoots))
+    }
+
     /// Accept PEM contents separately from the path for stored backend settings.
     pub fn backend_pem(pem: &[u8]) -> Result<Self, Error> {
         Self::from_pem(pem, RootSource::Backend)
@@ -277,6 +323,15 @@ fn verifier(
     trust: &TlsTrust,
     provider: Arc<CryptoProvider>,
 ) -> Result<Arc<dyn ServerCertVerifier>, Error> {
+    if let TlsTrust::Roots(snapshot) = trust {
+        if let Some(bundled) = match snapshot.source {
+            RootSource::ShippedBundled => Some(true),
+            RootSource::ShippedRoots => Some(false),
+            _ => None,
+        } {
+            return shipped_verifier(snapshot, bundled, provider);
+        }
+    }
     let mut roots = RootCertStore::empty();
     let snapshot = match trust {
         TlsTrust::Plaintext => return Err(Error::TrustInvalid),
@@ -309,6 +364,33 @@ fn verifier(
             roots, provider,
         )?))),
     }
+}
+
+/// A shipped leaf, then the default roots for any other chain. The leaf is
+/// never added to those roots: it anchors no certificate it signed.
+fn shipped_verifier(
+    snapshot: &RootCertificates,
+    bundled: bool,
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<dyn ServerCertVerifier>, Error> {
+    let Some((leaf, rest)) = snapshot.certificates.split_first() else {
+        return Err(Error::TrustInvalid);
+    };
+    let mut roots = RootCertStore::empty();
+    if bundled {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    } else {
+        for certificate in rest {
+            roots
+                .add(certificate.clone())
+                .map_err(|_| Error::TrustInvalid)?;
+        }
+    }
+    Ok(Arc::new(PinnedVerifier {
+        pins: Arc::from([leaf.clone()]),
+        fallback: Some(webpki_verifier(roots, provider.clone())?),
+        provider,
+    }))
 }
 
 fn webpki_verifier(

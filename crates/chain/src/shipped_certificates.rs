@@ -1,11 +1,11 @@
 //! Certificates Kassiber ships for listed public Electrum servers that present
 //! a self-signed one (docs/reference/backends.md#built-in-defaults). A backend
 //! on one of these endpoints, with no `certificate` and no `insecure` setting
-//! of its own, trusts exactly the shipped certificate, as if the user had
-//! confirmed it with the trust flow: the server must present that one
-//! certificate, in date. A certificate the operator replaces is refused as
-//! changed, and the trust flow can then pin the new one, which takes
-//! precedence. Nothing here connects.
+//! of its own, accepts the shipped certificate exactly (in date, anchoring
+//! nothing it signed), or a chain the default trust accepts, so an operator
+//! can move to a publicly trusted certificate. Any other certificate is
+//! refused as changed; the trust flow can then pin it in the backend's
+//! `certificate`, which takes precedence. Nothing here connects.
 //!
 //! Each file is the leaf the server presented when it was added, captured with
 //! `openssl s_client -connect <host:port>`; its SHA-256 is pinned in the tests.
@@ -42,9 +42,10 @@ fn pem(host: &str, port: u16) -> Option<&'static str> {
         .map(|(_, _, pem)| *pem)
 }
 
-/// The shipped certificate for an Electrum TLS endpoint, as exact-leaf trust.
+/// The shipped certificate for an Electrum TLS endpoint, before the default
+/// trust (`TlsTrust::python_default`, bounded local reads only).
 pub(crate) fn trust(host: &str, port: u16) -> Option<Result<TlsTrust, kassiber_net::Error>> {
-    pem(host, port).map(|pem| TlsTrust::backend_pem(pem.as_bytes())?.into_exact_leaf())
+    pem(host, port).map(|pem| TlsTrust::shipped_leaf(pem.as_bytes(), TlsTrust::python_default()?))
 }
 
 /// Whether an Electrum backend URL (`ssl://host:port`) has a shipped
@@ -72,8 +73,14 @@ mod tests {
         ];
         for ((host, port, _), sha) in SHIPPED.iter().zip(expected) {
             let trust = trust(host, *port).expect("shipped").expect("parses");
-            assert!(trust.is_exact_leaf(), "{host}");
-            let [der] = trust.backend_pin_ders()[..] else {
+            // Shipped, not a backend setting: no pin the trust flow would replace.
+            assert!(
+                trust.is_shipped() && trust.backend_pin_ders().is_empty(),
+                "{host}"
+            );
+            let pem = pem(host, *port).unwrap();
+            let parsed = TlsTrust::backend_pem(pem.as_bytes()).unwrap();
+            let [der] = parsed.backend_pin_ders()[..] else {
                 panic!("{host}: one certificate");
             };
             let digest: String = Sha256::digest(der)
