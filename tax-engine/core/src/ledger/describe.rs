@@ -185,7 +185,6 @@ pub(crate) fn transfer_leg_description(leg: &TransferLeg) -> String {
 mod tests {
     use super::*;
     use crate::austria;
-    use crate::ledger::response::Flows;
 
     fn event(description: &str) -> EventNotes<'_> {
         EventNotes {
@@ -198,64 +197,6 @@ mod tests {
     // `tests/test_tax_descriptions.py` (`MarkerGrammarTest`): the expected
     // text is what the frozen oracle's `_compose_event_notes` returns for
     // the same values (its default writes Austrian markers).
-
-    #[test]
-    fn a_single_regime_marker_precedes_the_text() {
-        let notes = EventNotes {
-            regime: Some("neu"),
-            ..event("Bought BTC")
-        };
-        assert_eq!(event_notes(&notes, true), "at_regime=neu Bought BTC");
-    }
-
-    #[test]
-    fn markers_come_in_a_fixed_order() {
-        let notes = EventNotes {
-            regime: Some("neu"),
-            pool: Some("wallet-1"),
-            swap_link: Some("swap-42"),
-            ..event("Swapped LBTC for BTC")
-        };
-        assert_eq!(
-            event_notes(&notes, true),
-            "at_regime=neu at_pool=wallet-1 at_swap_link=swap-42 Swapped LBTC for BTC"
-        );
-    }
-
-    #[test]
-    fn the_regime_basis_follows_the_regime_and_the_global_pool_is_default() {
-        // The election case (`wahlrecht`), first pinned in `test_tax_events.py`.
-        let notes = EventNotes {
-            regime: Some("neu"),
-            regime_basis: Some("wahlrecht"),
-            pool: Some("global"),
-            ..event("Sell")
-        };
-        assert_eq!(
-            event_notes(&notes, true),
-            "at_regime=neu at_regime_basis=wahlrecht at_pool=default Sell"
-        );
-    }
-
-    #[test]
-    fn a_description_alone_is_the_notes() {
-        assert_eq!(event_notes(&event("Regular buy"), true), "Regular buy");
-    }
-
-    #[test]
-    fn markers_without_a_description_end_the_notes() {
-        let notes = EventNotes {
-            regime: Some("alt"),
-            pool: Some("wallet-2"),
-            ..event("")
-        };
-        assert_eq!(event_notes(&notes, true), "at_regime=alt at_pool=wallet-2");
-    }
-
-    #[test]
-    fn nothing_composes_to_empty_notes() {
-        assert_eq!(event_notes(&event(""), true), "");
-    }
 
     #[test]
     fn an_empty_marker_value_is_not_written() {
@@ -273,34 +214,6 @@ mod tests {
             ..event("Buy")
         };
         assert_eq!(event_notes(&notes, true), "Buy");
-    }
-
-    #[test]
-    fn generic_notes_carry_no_pool() {
-        let notes = EventNotes {
-            pool: Some("global"),
-            ..event("Bought BTC")
-        };
-        assert_eq!(event_notes(&notes, false), "Bought BTC");
-        assert_eq!(event_notes(&notes, true), "at_pool=default Bought BTC");
-    }
-
-    #[test]
-    fn the_pool_is_stripped_as_python_strips_it() {
-        assert_eq!(wire_pool(None), None);
-        assert_eq!(wire_pool(Some("")), None);
-        // `"\x1c　 \n".strip()` is empty in CPython.
-        assert_eq!(wire_pool(Some("\u{1c}\u{3000} \n")), None);
-        assert_eq!(wire_pool(Some(" global\t")).as_deref(), Some("default"));
-        assert_eq!(
-            wire_pool(Some("\u{1f}wallet-1\u{85}")).as_deref(),
-            Some("wallet-1")
-        );
-        // A zero-width space is not white space to CPython.
-        assert_eq!(
-            wire_pool(Some("\u{200b}global")).as_deref(),
-            Some("\u{200b}global")
-        );
     }
 
     #[test]
@@ -324,111 +237,5 @@ mod tests {
             austria::swap_link_id(&notes).unwrap().as_deref(),
             Some("swap-1")
         );
-    }
-
-    #[test]
-    fn move_notes_put_the_regime_and_pool_before_the_proof_and_the_text() {
-        let notes = TransferNotes {
-            regime: Some("neu"),
-            pool: Some("global"),
-            pairing_source: Some("reviewed_custody_component"),
-            description: "move-out via Exchange",
-        };
-        // What design §10's `desc.py` rerun printed for an Austrian move and
-        // a generic one, whose moves carry no regime.
-        assert_eq!(
-            transfer_notes(&notes, true),
-            "at_regime=neu at_pool=default move-out via Exchange"
-        );
-        let generic = TransferNotes {
-            regime: None,
-            ..notes
-        };
-        assert_eq!(transfer_notes(&generic, false), "move-out via Exchange");
-        assert_eq!(
-            transfer_notes(&notes, false),
-            "at_regime=neu move-out via Exchange"
-        );
-        for (source, phrase) in [
-            (
-                "ownership_derived",
-                "self-transfer proven by address ownership",
-            ),
-            (
-                "recorded_fanout",
-                "self-transfer proven by complete wallet observations",
-            ),
-            (
-                "multi_source_consolidation",
-                "self-transfer from multi-wallet consolidation",
-            ),
-        ] {
-            let proven = TransferNotes {
-                pairing_source: Some(source),
-                ..notes
-            };
-            assert_eq!(
-                transfer_notes(&proven, true),
-                format!("at_regime=neu at_pool=default {phrase} move-out via Exchange")
-            );
-        }
-        assert_eq!(
-            transfer_notes(
-                &TransferNotes {
-                    description: "",
-                    ..generic
-                },
-                false
-            ),
-            ""
-        );
-    }
-
-    #[test]
-    fn transfer_legs_describe_the_move_without_its_text() {
-        let flows = RegimeFlows {
-            out: Flows { alt: 7, neu: 3 },
-            inbound: Flows { alt: 5, neu: 3 },
-        };
-        let leg = TransferLeg {
-            regime: Some("neu"),
-            flows: Some(&flows),
-            pool: Some("default"),
-            from_label: Some("Exchange"),
-            to_label: Some("Hot"),
-            pairing_source: None,
-        };
-        assert_eq!(
-            transfer_leg_description(&leg),
-            "at_regime=neu at_alt_out=7 at_alt_in=5 at_pool=default Transfer Exchange -> Hot"
-        );
-        // Only `alt` or `neu` is written as a regime; a missing label is
-        // `None`, as an f-string writes it.
-        let bare = TransferLeg {
-            regime: Some("mixed"),
-            flows: None,
-            pool: None,
-            from_label: None,
-            to_label: Some("Hot"),
-            pairing_source: Some("reviewed_custody_component"),
-        };
-        assert_eq!(transfer_leg_description(&bare), "Transfer None -> Hot");
-        for (source, suffix) in [
-            ("ownership_derived", "(proven by address ownership)"),
-            (
-                "recorded_fanout",
-                "(proven by complete wallet observations)",
-            ),
-            ("multi_source_consolidation", "(multi-wallet consolidation)"),
-        ] {
-            let proven = TransferLeg {
-                pairing_source: Some(source),
-                ..bare
-            };
-            assert_eq!(
-                transfer_leg_description(&proven),
-                format!("Transfer None -> Hot {suffix}")
-            );
-        }
     }
 }

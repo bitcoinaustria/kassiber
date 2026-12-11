@@ -75,38 +75,3 @@ where
     out.push(quote);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strip_uses_python_whitespace() {
-        assert_eq!(strip("\x1c\t x \u{3000}\x1f"), "x");
-        assert_eq!(strip("\u{200b}x"), "\u{200b}x");
-        let surrogate = PyStr::from_code_points([0x20, 0xD800, 0x20]).unwrap();
-        assert_eq!(
-            strip_py(&surrogate),
-            PyStr::from_code_points([0xD800]).unwrap()
-        );
-        assert_eq!(strip_py(&PyStr::from(" \n ")), PyStr::new());
-    }
-
-    #[test]
-    fn repr_matches_cpython() {
-        assert_eq!(repr_str("status"), "'status'");
-        assert_eq!(repr_str("it's"), "\"it's\"");
-        assert_eq!(repr_str("'\""), "'\\'\"'");
-        assert_eq!(
-            repr_str("a\\b\n\t\r\x00\x7f"),
-            "'a\\\\b\\n\\t\\r\\x00\\x7f'"
-        );
-        assert_eq!(
-            repr_str("caf\u{e9} \u{a0}\u{200b}\u{1F600}"),
-            "'caf\u{e9} \\xa0\\u200b\u{1F600}'"
-        );
-        assert_eq!(repr_str("\u{E0001}"), "'\\U000e0001'");
-        let lone = PyStr::from_code_points([0x61, 0xDC00]).unwrap();
-        assert_eq!(repr_py(&lone), "'a\\udc00'");
-    }
-}

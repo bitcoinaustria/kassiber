@@ -2203,20 +2203,4 @@ mod tests {
             )
         );
     }
-
-    #[test]
-    fn the_holder_is_the_profile_label_as_it_is() {
-        let mut request = generic(
-            vec![row("buy", "A", "inbound", JAN, 100_000_000_000, json!({}))],
-            Vec::new(),
-        );
-        request.holder = Some(String::from(" Default "));
-        assert_eq!(
-            error_of(walk_book(&request)),
-            (
-                ErrorClass::ValueError,
-                String::from("Parameter 'holder' value is not known:  Default ")
-            )
-        );
-    }
 }

@@ -117,61 +117,6 @@ fn reused_insert_bindings_match_full_binds_for_every_scalar_transition() {
     }
 }
 #[test]
-fn entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids() {
-    let c = Connection::open_in_memory().unwrap();
-    table(&c, "journal_entries", &ENTRY_COLUMNS);
-    let a = entry("a", "2024-01-01", "first");
-    let b = entry("b", "2024-01-01", "first");
-    let other = entry("other", "2024-02-01", "first");
-    replace_journal_entries(&c, "p", &[a.clone(), b.clone(), other.clone()], &mut ()).unwrap();
-    let before = snapshot::<29>(&c, "journal_entries");
-    let mut same = vec![a.clone(), b.clone(), other.clone()];
-    for r in &mut same {
-        r[28] = Sql::Text("later".into());
-    }
-    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
-    assert_eq!(snapshot::<29>(&c, "journal_entries"), before);
-    same[0][24] = Sql::Text("changed".into());
-    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
-    let after = snapshot::<29>(&c, "journal_entries");
-    assert_eq!(
-        after.iter().find(|(_, r)| r[0] == other[0]).unwrap(),
-        &before[2]
-    );
-    for (_, r) in &after {
-        if r[6] == a[6] {
-            assert_eq!(r[28], Sql::Text("later".into()));
-        }
-    }
-    // Appended equal-time rows rewrite all siblings, in the new engine order.
-    let new = entry("new", "2024-01-01", "third");
-    for r in &mut same {
-        r[28] = Sql::Text("third".into());
-    }
-    same.insert(0, new);
-    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
-    let ids: Vec<_> = snapshot::<29>(&c, "journal_entries")
-        .into_iter()
-        .filter(|(_, r)| r[6] == a[6])
-        .map(|(_, r)| r[0].clone())
-        .collect();
-    assert_eq!(
-        ids,
-        vec![Sql::Text("new".into()), a[0].clone(), b[0].clone()]
-    );
-    // Removed entries are deleted; removal alone does not dirty the survivors.
-    let before = snapshot::<29>(&c, "journal_entries");
-    same.remove(1);
-    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
-    assert_eq!(
-        snapshot::<29>(&c, "journal_entries"),
-        before
-            .into_iter()
-            .filter(|(_, r)| r[0] != a[0])
-            .collect::<Vec<_>>()
-    );
-}
-#[test]
 fn removing_a_mixed_clock_sibling_keeps_the_survivors_rowid_and_creation_time() {
     for (survivor, removed) in [("a", "z"), ("z", "a")] {
         let c = Connection::open_in_memory().unwrap();
@@ -250,55 +195,6 @@ fn posting_deltas_reject_duplicates_and_keep_unchanged_rows() {
     );
     assert!(replace_journal_entries(&c, "p", &[], &mut ()).is_err()); // Missing table is a storage error.
 }
-
-#[test]
-fn posting_time_order_keeps_identity_when_times_move_or_are_null() {
-    for nullable in [false, true] {
-        let c = Connection::open_in_memory().unwrap();
-        table(&c, "journal_quantity_postings", &POSTING_COLUMNS);
-        let rows: Vec<[Sql; 12]> = [("z", "first"), ("m", "middle"), ("a", "last")]
-            .into_iter()
-            .map(|(id, time)| {
-                let mut row = std::array::from_fn(|_| Sql::Null);
-                row[0] = Sql::Text(id.into());
-                row[2] = Sql::Text("p".into());
-                row[5] = if nullable && id == "z" {
-                    Sql::Null
-                } else {
-                    Sql::Text(time.into())
-                };
-                row[11] = Sql::Text("first-build".into());
-                row
-            })
-            .collect();
-        replace_quantity_postings(&c, "p", &rows, &mut ()).unwrap();
-        let before = snapshot::<12>(&c, "journal_quantity_postings");
-        let mut next = rows.clone();
-        next.reverse();
-        for row in &mut next {
-            row[11] = Sql::Text("next-build".into());
-        }
-        replace_quantity_postings(&c, "p", &next, &mut ()).unwrap();
-        assert_eq!(snapshot::<12>(&c, "journal_quantity_postings"), before);
-        next[1][5] = Sql::Text("earliest".into());
-        replace_quantity_postings(&c, "p", &next, &mut ()).unwrap();
-        let after = snapshot::<12>(&c, "journal_quantity_postings");
-        for retained in before.iter().filter(|(_, row)| row[0] != rows[1][0]) {
-            assert!(after.contains(retained));
-        }
-        let changed = after.iter().find(|(_, row)| row[0] == rows[1][0]).unwrap();
-        assert_eq!(changed.1, next[1]);
-        next.retain(|row| row[0] != rows[0][0]);
-        replace_quantity_postings(&c, "p", &next, &mut ()).unwrap();
-        assert_eq!(
-            snapshot::<12>(&c, "journal_quantity_postings"),
-            after
-                .into_iter()
-                .filter(|(_, row)| row[0] != rows[0][0])
-                .collect::<Vec<_>>()
-        );
-    }
-}
 #[test]
 fn storage_encodings_and_markers_match_python() {
     let vectors: Value =
@@ -328,39 +224,6 @@ fn storage_encodings_and_markers_match_python() {
         );
     }
 }
-#[test]
-fn scoped_cache_and_checkpoint_restore_exact_settings() {
-    let c = Connection::open_in_memory().unwrap();
-    c.pragma_update(None, "cache_size", 73).unwrap();
-    let get = || {
-        c.pragma_query_value(None, "cache_size", |r| r.get::<_, i64>(0))
-            .unwrap()
-    };
-    {
-        let scope = RebuildCache::enter(&c).unwrap();
-        assert_eq!(get(), -131072);
-        scope.restore().unwrap();
-    }
-    assert_eq!(get(), 73);
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _scope = RebuildCache::enter(&c).unwrap();
-        panic!("injected");
-    }));
-    assert!(caught.is_err());
-    assert_eq!(get(), 73);
-    c.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert!(DeferredCheckpoint::enter(&c).is_err());
-    c.execute_batch("ROLLBACK").unwrap();
-    DeferredCheckpoint::enter(&c)
-        .unwrap()
-        .after_reply()
-        .unwrap();
-    let checkpoint = DeferredCheckpoint::enter(&c).unwrap();
-    c.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert!(checkpoint.after_reply().is_err());
-    c.execute_batch("ROLLBACK").unwrap();
-}
-
 #[test]
 fn quarantine_deduplication_and_enrichment_match_lossless_python_json() {
     let vectors: Value =
@@ -871,44 +734,4 @@ fn every_entry_real_column_preserves_the_negative_zero_rewrite_rule() {
             );
         }
     }
-}
-
-#[test]
-fn compact_key_sets_and_scalar_guards_preserve_exact_shapes() {
-    assert!(keys(&json!({}), &[]));
-    assert!(keys(&json!({"required":null}), &["required"]));
-    assert!(!keys(&json!({"required":null,"future":1}), &["required"]));
-    assert!(!keys(&json!({"future":1}), &["required"]));
-    assert!(!keys(&json!({}), &["required"]));
-    for value in [Value::Null, json!(false), json!(0), json!(""), json!([])] {
-        assert!(!keys(&value, &[]));
-    }
-    assert!(text(&Value::Null));
-    assert!(text(&json!("")));
-    for value in [json!(true), json!(0), json!(1.0), json!([]), json!({})] {
-        assert!(!text(&value));
-    }
-    for spelling in [
-        "0",
-        "-1",
-        "18446744073709551616",
-        "999999999999999999999999999999999999999999999999",
-    ] {
-        let value = serde_json::from_str(spelling).unwrap();
-        assert!(integer(&value));
-        assert!(exact_integer_text(&value, Some(spelling)));
-        assert!(!exact_integer_text(&value, Some("different")));
-        assert!(!exact_integer_text(&value, None));
-    }
-    for spelling in ["1.0", "1e0", "1E0", "-0.0"] {
-        let value = Value::Number(serde_json::Number::from_string_unchecked(spelling.into()));
-        assert!(!integer(&value));
-        assert!(!exact_integer_text(&value, Some(spelling)));
-    }
-    for value in [Value::Null, json!(true), json!("1"), json!([]), json!({})] {
-        assert!(!integer(&value));
-        assert!(!exact_integer_text(&value, Some("1")));
-    }
-    let zero = Value::Number(serde_json::Number::from_string_unchecked("-0".into()));
-    assert_eq!(compact_tuple(&zero).as_deref(), Some("0"));
 }

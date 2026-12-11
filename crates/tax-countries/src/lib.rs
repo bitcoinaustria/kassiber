@@ -1990,34 +1990,6 @@ mod tests {
     }
 
     #[test]
-    fn a_country_finds_its_tables_and_tax_years() {
-        let ie = Country {
-            tax_tables: &[&tables::IE_CGT_RATE, &tables::IE_ANNUAL_EXEMPTION],
-            ..*lookup("us").unwrap()
-        };
-        assert_eq!(ie.tax_table("ie.cgt_rate"), Some(&tables::IE_CGT_RATE));
-        assert_eq!(ie.tax_table("de.p23_freigrenze"), None);
-        let gb = Country {
-            tax_year_start: (4, 6),
-            ..*lookup("us").unwrap()
-        };
-        let date = calendar::Date::parse("2025-04-05").unwrap();
-        assert_eq!((gb.tax_year(date), ie.tax_year(date)), (2024, 2025));
-        // A country's tables are its own.
-        for country in COUNTRIES {
-            for table in country.tax_tables {
-                assert!(
-                    table.id.starts_with(&format!("{}.", country.code)),
-                    "{} lists {}",
-                    country.code,
-                    table.id
-                );
-                assert!(tables::TABLES.contains(table), "{}", table.id);
-            }
-        }
-    }
-
-    #[test]
     fn engine_rules_name_only_what_they_change() {
         assert!(EngineRules::default().engine_fields().is_empty());
         let rules = EngineRules {

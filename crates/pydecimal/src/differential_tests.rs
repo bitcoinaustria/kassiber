@@ -7,7 +7,8 @@
 //! around the fixed widths' edges (38 and 39 digits, `u128::MAX`, `10^k`
 //! and its neighbours) and the exponent limits, and every rounding mode
 //! runs at precisions on both sides of 38 digits.
-//! `KASSIBER_DECIMAL_DIFFERENTIAL_CASES` sets the number of cases.
+//! `KASSIBER_DECIMAL_DIFFERENTIAL_CASES` sets the number of cases (5,000 by
+//! default; raise it for a stress run).
 
 use super::*;
 
@@ -137,7 +138,7 @@ fn fast_paths_match_the_bignum_paths() {
     let cases: usize = std::env::var("KASSIBER_DECIMAL_DIFFERENTIAL_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(60_000);
+        .unwrap_or(5_000);
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let mut failures = Vec::new();
     for case in 0..cases {

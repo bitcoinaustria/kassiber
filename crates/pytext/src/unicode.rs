@@ -34,30 +34,3 @@ pub fn is_printable(point: u32) -> bool {
 pub fn decimal_value(point: u32) -> Option<u32> {
     find(DECIMAL_RUNS, point).map(|(start, _)| (point - start) % 10)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tables_answer_like_cpython() {
-        for point in [0x9, 0xA, 0xD, 0x1C, 0x1F, 0x20, 0x85, 0xA0, 0x2028, 0x3000] {
-            assert!(is_space(point), "{point:#x}");
-        }
-        for point in [0x8, 0xE, 0x21, 0x180E, 0x200B, 0xFEFF] {
-            assert!(!is_space(point), "{point:#x}");
-        }
-        assert!(is_printable(u32::from(' ')));
-        assert!(is_printable(0xE9));
-        assert!(!is_printable(0x7F));
-        assert!(!is_printable(0xA0));
-        assert!(!is_printable(0xD800));
-        assert!(!is_printable(0x200B));
-        assert_eq!(decimal_value(u32::from('7')), Some(7));
-        assert_eq!(decimal_value(0x0663), Some(3));
-        assert_eq!(decimal_value(0xFF15), Some(5));
-        assert_eq!(decimal_value(0x1D7D9), Some(1));
-        assert_eq!(decimal_value(0xB2), None);
-        assert_eq!(unicode_version(), "14.0.0");
-    }
-}

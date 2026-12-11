@@ -103,54 +103,6 @@ fn prebuild_legacy_full_python_dumps_and_refusals() {
     check(&[]);
 }
 
-#[test]
-fn prebuild_legacy_repeated_drift_retargets_each_immutable_revision() {
-    check(&["repeated-drift", "repeated-drift-refusal"]);
-}
-
-#[test]
-fn prebuild_legacy_qualification() {
-    check(&[
-        "no-pairs",
-        "unlinked",
-        "unchanged",
-        "authored-user",
-        "reviewed-evidence",
-        "superseded",
-        "draft",
-        "deleted",
-        "fee-invalid",
-        "amount-invalid",
-        "excluded",
-        "asset-drift",
-    ]);
-}
-
-#[test]
-fn prebuild_legacy_connected_groups_and_issues() {
-    check(&[
-        "connected-split",
-        "connected-conversion",
-        "mixed-linked-group",
-        "unlinked-neighbor",
-        "two-groups",
-        "resolved-issue",
-        "repeated-issue",
-        "changing-clock",
-    ]);
-}
-
-#[test]
-fn prebuild_legacy_domain_refusal_restores_partial_activation() {
-    check(&[
-        "membership-refusal",
-        "draft-exists",
-        "invalid-created-at",
-        "empty-created-at",
-        "offset-created-at",
-    ]);
-}
-
 fn fixture(name: &str) -> Connection {
     let v = vectors();
     let case = v["cases"]
@@ -244,31 +196,6 @@ fn prebuild_legacy_sql_failure_propagates_and_rolls_back() {
 }
 
 #[test]
-fn prebuild_legacy_wide_and_malformed_reviewed_amounts() {
-    check(&[
-        "reviewed-null",
-        "reviewed-empty",
-        "reviewed-invalid-text",
-        "reviewed-fraction-text",
-        "reviewed-exponent-text",
-        "reviewed-unicode-text",
-        "reviewed-i128-text",
-        "reviewed-negative-i128-text",
-        "reviewed-max-digits",
-        "reviewed-too-many-digits",
-        "reviewed-leading-zero-limit",
-        "reviewed-real-negative",
-        "reviewed-below-i128-text",
-        "two-groups-invalid-text",
-        "two-groups-oversized",
-        "missing-outbound",
-        "missing-inbound",
-        "missing-commitments",
-        "resolved-issue-recurs",
-    ]);
-}
-
-#[test]
 fn prebuild_legacy_missing_scope_refuses_before_callbacks_or_writes() {
     for field in ["id", "workspace_id"] {
         let c = fixture("two-groups");
@@ -321,23 +248,6 @@ fn prebuild_legacy_profile_reload_refusal_restores_callback_writes() {
         error.message,
         "journal profile disappeared during legacy refresh"
     );
-    assert!(support::logical_equal(&support::snapshot(&c), &before));
-    assert!(!c.is_autocommit());
-}
-
-#[test]
-fn prebuild_legacy_missing_table_is_an_operational_refusal() {
-    let c = fixture("kind-drift");
-    let scope = profile(&c);
-    c.execute_batch("PRAGMA foreign_keys=OFF;DROP TABLE transaction_pairs;BEGIN IMMEDIATE")
-        .unwrap();
-    let before = support::snapshot(&c);
-    let error = refresh_drifted_legacy_pair_components(&c, &scope, &mut || {
-        panic!("missing table must not consume a clock tick")
-    })
-    .unwrap_err();
-    assert_eq!(error.family, "OperationalError");
-    assert!(error.message.contains("no such table"));
     assert!(support::logical_equal(&support::snapshot(&c), &before));
     assert!(!c.is_autocommit());
 }

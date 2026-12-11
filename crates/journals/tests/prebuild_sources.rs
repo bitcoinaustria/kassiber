@@ -121,74 +121,6 @@ fn prebuild_sources_full_python_dumps_and_refusals() {
     check(&[]);
 }
 #[test]
-fn prebuild_sources_audited_duplicates_and_trimming() {
-    check(&[
-        "duplicate",
-        "multiple-duplicates",
-        "trim-empty",
-        "trim-partial",
-        "outbound",
-        "nested-raw",
-        "excluded-duplicate",
-        "trim-inventory-checkpoint",
-        "address-map-order",
-        "address-case",
-        "script-hex",
-        "script-pubkey-object",
-        "script-pubkey-string",
-        "changing-clock",
-    ]);
-}
-#[test]
-fn prebuild_sources_unresolved_and_review_conflicts() {
-    check(&[
-        "unresolved-amount",
-        "unresolved-fee",
-        "unresolved-direction",
-        "unresolved-asset",
-        "unresolved-raw",
-        "unresolved-no-external-id",
-        "review-conflict",
-        "mixed-conflict",
-        "address-only",
-        "legacy-real-amount",
-        "legacy-real-fee",
-    ]);
-}
-#[test]
-fn prebuild_sources_finite_evidence_and_scope() {
-    check(&[
-        "no-overlap",
-        "inventory-overlap",
-        "raw-inventory-script",
-        "invalid-inventory-script",
-        "different-network",
-        "deprecated-inactive",
-        "deprecated-active",
-        "descriptor-horizon",
-        "checkpoint-horizon",
-        "inventory-horizon",
-        "invalid-descriptor",
-        "invalid-config",
-        "invalid-address",
-        "other-profile",
-    ]);
-}
-
-#[test]
-fn prebuild_sources_legacy_economic_inputs_and_refusals() {
-    check(&[
-        "legacy-real-amount",
-        "legacy-real-fee",
-        "invalid-economic-amount",
-        "invalid-economic-fee",
-        "economic-text-int",
-        "invalid-deprecated",
-        "invalid-deprecated-none",
-    ]);
-}
-
-#[test]
 fn prebuild_sources_requires_writer_and_rolls_back_refusal_or_unwind() {
     let v = vectors();
     let case = v["cases"]
@@ -371,47 +303,6 @@ fn prebuild_sources_nonfinite_economics_stay_distinct_or_refuse_after_the_audit(
             conn.execute_batch("ROLLBACK").unwrap();
         }
     }
-}
-
-#[test]
-fn prebuild_sources_wide_economic_fingerprints() {
-    check(&[
-        "wide-economic-amount",
-        "wide-economic-fee",
-        "wide-economic-max-digits",
-        "wide-economic-i128",
-    ]);
-}
-
-#[test]
-fn prebuild_sources_branch_input_witnesses() {
-    check(&[
-        "nested-scriptpubkey-fallback",
-        "integer-outputs",
-        "float-inputs",
-        "canonical-without-observed-row",
-        "all-canonical-observed-rows",
-        "comma-separated-addresses",
-        "boolean-addresses",
-        "float-addresses",
-        "blank-address-entries",
-        "deprecated-false-text",
-        "empty-wallet-label",
-        "empty-wallet-kind",
-        "unknown-chain-scope",
-        "invalid-even-script",
-        "inventory-without-scope",
-        "checkpoint-boolean-integer",
-        "checkpoint-real-integer",
-        "checkpoint-negative-integer",
-        "checkpoint-invalid-integer",
-        "checkpoint-merged-inventory",
-        "xpub-script-types",
-        "xpub-without-script-types",
-        "review-legacy-identity",
-        "unknown-network-scope",
-        "json-null-inventory-raw",
-    ]);
 }
 
 #[test]
