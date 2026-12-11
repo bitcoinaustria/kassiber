@@ -207,6 +207,9 @@ pub struct Form {
     pub folder: Folder,
     /// The books set names the folder already holds (labels are unique, compared exactly).
     pub taken: Vec<String>,
+    /// Whether the folder held books before this Setup created its own: a read after that
+    /// finds them, and must not turn this folder into one whose assistant is kept.
+    pub books_before: Option<bool>,
 }
 
 /// The books set name setup starts with, before the app's language localizes it.
@@ -254,6 +257,7 @@ impl Default for Form {
             ai_off: false,
             folder: Folder::Unknown,
             taken: Vec::new(),
+            books_before: None,
         }
     }
 }
@@ -814,8 +818,13 @@ impl Form {
         }
     }
 
+    /// Whether the folder held books before this Setup: its AI providers and default are kept.
+    pub fn keeps_assistant(&self) -> bool {
+        self.books_before.unwrap_or_else(|| self.folder.has_books())
+    }
+
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.folder.has_books() {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.keeps_assistant() {
             return true;
         }
         let f = &self.ai;
@@ -849,7 +858,7 @@ impl Form {
     /// None on a folder that already holds books: its AI providers and default are the
     /// folder's, kept as they are.
     pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.folder.has_books() {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.keeps_assistant() {
             return None;
         }
         let f = &self.ai;
@@ -1024,7 +1033,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
-        2 if f.folder.has_books() => Some(t("onboarding:stepper.summary.keptAssistant")),
+        2 if f.keeps_assistant() => Some(t("onboarding:stepper.summary.keptAssistant")),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {

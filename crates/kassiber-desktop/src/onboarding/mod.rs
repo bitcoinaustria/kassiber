@@ -485,6 +485,7 @@ fn request_folder(app: &mut App) {
         return;
     }
     app.onboarding.form.folder = Folder::Unknown;
+    app.onboarding.form.books_before = None;
     app.onboarding.folder_request = None;
     app.onboarding.after_names = None;
     app.onboarding.folder_read = Some(app.send_ticket("status", Value::Null, TAG_FOLDER));
@@ -493,6 +494,17 @@ fn request_folder(app: &mut App) {
 /// Whether the answer being handled is the one `ticket` claims.
 fn claimed(app: &App, ticket: &Option<Ticket>) -> bool {
     ticket.as_ref().is_some_and(|t| t.answers(app))
+}
+
+/// What a read says of the folder. Until Setup's own books exist it also says whether the
+/// folder held books before; after, the books it finds are Setup's.
+fn set_folder(ui: &mut Ui, folder: Folder) {
+    let created =
+        ui.created.is_some() || ui.finishing.as_ref().is_some_and(|f| f.created.is_some());
+    if let (Folder::Known { books, .. }, false) = (folder, created) {
+        ui.form.books_before = Some(books);
+    }
+    ui.form.folder = folder;
 }
 
 /// The folder's state from a `status` payload.
@@ -649,7 +661,7 @@ fn finish(app: &mut App) -> Result<(), String> {
 /// The folder opened with its passphrase: its state, then its books set names.
 fn after_unlock(app: &mut App, r: &Reply, then: AfterNames) {
     let ui = &mut app.onboarding;
-    ui.form.folder = folder_from_status(&r.data["status"]);
+    set_folder(ui, folder_from_status(&r.data["status"]));
     // The passphrase opened the folder; the form keeps no copy of it.
     ui.form.passphrase = TextEdit::new("");
     ui.after_names = Some(then);
@@ -1240,7 +1252,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .is_some_and(|f| f.stage == Finish::Inspect);
             match &r.error {
                 None => {
-                    app.onboarding.form.folder = folder_from_status(&r.data);
+                    set_folder(&mut app.onboarding, folder_from_status(&r.data));
                     // The names already in use, so the books set name can be checked as typed.
                     if app.onboarding.form.folder.has_books() && !inspecting {
                         app.onboarding.form.ask_for_name();
@@ -1308,7 +1320,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             {
                 // The books exist: only the assistant's steps are left.
                 app.onboarding.folder_request = None;
-                app.onboarding.form.folder = folder_from_status(&r.data["status"]);
+                set_folder(&mut app.onboarding, folder_from_status(&r.data["status"]));
                 app.onboarding.form.passphrase = TextEdit::new("");
                 after_complete(app);
             }
@@ -2011,6 +2023,44 @@ mod folder_tests {
         assert_eq!(sent(&app, "ai.providers.create"), 0);
         assert_eq!(sent(&app, "ai.providers.set_default"), 0);
         assert!(app.onboarding.identity.is_some());
+    }
+
+    #[test]
+    fn a_new_folder_keeps_its_assistant_choice_after_unlocking_its_own_books() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: true,
+            },
+            DbMode::Plaintext,
+        );
+        app.onboarding.form.books_before = Some(false);
+        app.onboarding.form.backend_mode = Some(BackendMode::Default);
+        app.onboarding.form.update_checks = false;
+        app.onboarding.form.ai.route = Some("app");
+        app.onboarding.form.ai.agent = Some("claude");
+        app.onboarding.form.ai.remote_ack = true;
+        assert!(app.onboarding.form.ai_choice().is_some());
+        submit(&mut app);
+        // The books exist; the provider fails, and the folder locks again.
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.created = Some(("Second".into(), "Private".into()));
+            f.stage = Finish::AiCreate(json!({"name": "claude"}));
+        }
+        let failed = json!({"code": "internal_error", "message": "keychain unavailable"});
+        on_reply(&mut app, TAG_AI, &reply("error", Value::Null, Some(failed)));
+        app.onboarding.form.folder = Folder::Locked;
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        app.pending.clear();
+        submit(&mut app);
+        drop_answers(&mut app);
+        // Unlocked, the folder holds books now: Setup's own, so the assistant is still set up.
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_FOLDER_UNLOCK, status, None);
+        assert!(!app.onboarding.form.keeps_assistant());
+        assert_eq!(sent(&app, "ai.providers.create"), 1);
+        assert!(app.onboarding.identity.is_none());
     }
 
     #[test]

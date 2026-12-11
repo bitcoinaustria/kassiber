@@ -1292,7 +1292,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// contacts nothing; the choice is saved when setup finishes.
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
-    let content = if form.folder.has_books() {
+    let content = if form.keeps_assistant() {
         f::note(tk, &I::FOLDER_OPEN, &t("onboarding:ai.existingFolder"))
     } else if form.backend_mode == Some(BackendMode::Skip) {
         let i = ink(tk);
@@ -1651,7 +1651,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "sync",
         )
     };
-    let kept_ai = form.folder.has_books();
+    let kept_ai = form.keeps_assistant();
     let ai_off = offline || form.ai_off;
     let choice = if ai_off { None } else { form.ai_choice() };
     let ai_url = choice
