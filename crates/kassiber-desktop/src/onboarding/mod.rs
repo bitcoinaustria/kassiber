@@ -469,6 +469,7 @@ fn leave_to_welcome(app: &mut App) {
 /// "Create new books".
 pub fn begin_setup(app: &mut App) {
     let ui = &mut app.onboarding;
+    cancel_step_unlock(ui);
     ui.finish_error = None;
     ui.import_error = None;
     ui.flow = Flow::Setup;
@@ -508,9 +509,19 @@ fn request_defaults(app: &mut App) {
     app.send("ui.backends.public_defaults", Value::Null, TAG_DEFAULTS);
 }
 
+/// The security step's unlock, or the names read after it, left before it answered: its answer
+/// reaches nobody, so Setup is no longer busy with it. Finish's own requests are not touched.
+fn cancel_step_unlock(ui: &mut Ui) {
+    if ui.finishing.is_none() && ui.folder_request.take().is_some() {
+        ui.after_names = None;
+        ui.submitting = false;
+    }
+}
+
 pub fn go_back(app: &mut App) {
     let ui = &mut app.onboarding;
     ui.select = None;
+    cancel_step_unlock(ui);
     if ui.step > 0 {
         ui.step -= 1;
         return;
@@ -524,6 +535,7 @@ pub fn go_back(app: &mut App) {
 
 pub fn jump(app: &mut App, index: usize) {
     let ui = &mut app.onboarding;
+    cancel_step_unlock(ui);
     ui.finish_error = None;
     ui.select = None;
     ui.step = index;
@@ -1946,6 +1958,31 @@ mod folder_tests {
         assert_eq!(identity.tax_country, Some(committed));
         assert_eq!(identity.fiat_currency.as_deref(), Some("EUR"));
         assert!(app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn leaving_the_security_step_while_it_unlocks_leaves_setup_usable() {
+        let mut app = at_review(Folder::Locked, DbMode::Plaintext);
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        app.onboarding.step = SECURITY_STEP;
+        submit(&mut app);
+        assert!(app.onboarding.submitting);
+        // Back to Welcome's choices before the unlock answered, and into Setup again.
+        for _ in 0..=SECURITY_STEP {
+            go_back(&mut app);
+        }
+        assert_eq!(app.onboarding.flow, Flow::Start);
+        assert!(!app.onboarding.submitting);
+        begin_setup(&mut app);
+        assert!(!app.onboarding.submitting);
+        // The dropped unlock's answer reaches nobody; the step advances again.
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_STEP_UNLOCK, status, None);
+        assert_eq!(sent(&app, "ui.profiles.snapshot"), 0);
+        app.onboarding.step = 0;
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, 1);
     }
 
     #[test]
