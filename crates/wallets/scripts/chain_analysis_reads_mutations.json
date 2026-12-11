@@ -1,5 +1,15 @@
 [
   {
+    "id": "reads-case-integrity",
+    "file": "crates/wallets/src/analysis_index/reads.rs",
+    "find": "|| engine::digest(&result).map_err(|_| failed())? != text(row, \"result_digest\")",
+    "replace": "|| false",
+    "expect_failing": [
+      "chain_analysis_cases_verify_integrity_and_compare_all_surfaces"
+    ],
+    "rule": "Stored case reads verify the immutable result commitment."
+  },
+  {
     "id": "reads-page-cursor-profile",
     "file": "crates/wallets/src/analysis_index/reads.rs",
     "find": "v[0] != s(profile)",

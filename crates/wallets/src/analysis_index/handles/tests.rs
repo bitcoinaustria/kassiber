@@ -1,5 +1,9 @@
 use super::*;
 use crate::analysis_index::fixture::tables;
+use kassiber_pyjson::{dumps, Options};
+fn canonical(v: &Value) -> String {
+    dumps(v, &Options::new().sort_keys(true).compact()).unwrap()
+}
 fn database() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(include_str!(
@@ -9,6 +13,26 @@ fn database() -> Connection {
     conn.execute_batch(include_str!("../../../../reports/tests/data/book.sql"))
         .unwrap();
     conn
+}
+#[test]
+fn handles_match_python_tokens_and_replay_all_112_tables() {
+    let cases =
+        kassiber_pytext::loads(include_str!("../../../tests/data/analysis_handles.json")).unwrap();
+    assert!(list(&cases).len() >= 48);
+    for case in list(&cases) {
+        let conn = database();
+        conn.execute_batch(field(case, "sql").as_str().unwrap())
+            .unwrap();
+        let before = tables(&conn);
+        assert_eq!(
+            canonical(&evaluate_fixture(case, &conn).unwrap()),
+            canonical(field(case, "expected")),
+            "{}",
+            field(case, "name").as_str().unwrap()
+        );
+        assert_eq!(tables(&conn), before);
+        assert!(conn.is_autocommit());
+    }
 }
 #[test]
 fn handles_bind_process_profile_connection_and_book_identity() {

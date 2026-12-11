@@ -70,6 +70,26 @@
     "rule": "A published backup archive's rename is made durable by a directory sync."
   },
   {
+    "id": "rust-backoff-no-file-sync",
+    "file": "crates/operator/src/backoff.rs",
+    "find": "    file.write_all(bytes)?;\n    #[cfg(test)]\n    tests::SYNCED.with(|synced| synced.borrow_mut().push(path.to_owned()));\n    file.sync_all()\n",
+    "replace": "    file.write_all(bytes)\n",
+    "expect_failing": [
+      "persisted_counters_are_synced_before_and_after_the_rename"
+    ],
+    "rule": "The auth backoff file is flushed before its rename."
+  },
+  {
+    "id": "rust-backoff-no-directory-sync",
+    "file": "crates/operator/src/backoff.rs",
+    "find": "                let _ = sync_directory(parent);\n",
+    "replace": "                let _ = parent;\n",
+    "expect_failing": [
+      "persisted_counters_are_synced_before_and_after_the_rename"
+    ],
+    "rule": "The auth backoff rename is made durable by a directory sync."
+  },
+  {
     "id": "rust-report-writer-no-sync",
     "file": "crates/reports/src/export.rs",
     "find": "    file.write_all(bytes)?;\n    sync_written(&file, path)\n",

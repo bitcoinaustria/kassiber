@@ -15,6 +15,7 @@ use support::{kind_of, list, path, text, Desk, DESKTOP_SQL};
 
 const XPUB: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
 const LISTED: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
 
 fn json_str(text: &str) -> String {
@@ -339,6 +340,33 @@ fn onboarding_import_inline_wasabi_bundle() {
             r#"{{"source_format": "wasabi_bundle", "source_bundle": {WASABI}, "wallet": "imports"}}"#
         ),
     );
+    desk.check();
+}
+
+#[test]
+fn onboarding_samourai_refusals_match_python() {
+    let mut desk = Desk::with_seed("onboarding_samourai_refusals_match_python", None);
+    desk.set_seed(&format!(
+        "{DESKTOP_SQL}INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) \
+         VALUES('treasury','w','p','treasury','Treasury','asset','2025');"
+    ));
+    let args = [
+        r#"{"label": 3}"#.to_owned(),
+        r#"{"label": "S", "mnemonic": "abandon"}"#.to_owned(),
+        r#"{"label": "S", "backup_file": "", "source_file": "/x"}"#.to_owned(),
+        r#"{"label": "S", "source_set": []}"#.to_owned(),
+        r#"{"label": "S", "gap_limit": "20"}"#.to_owned(),
+        r#"{"label": "S", "gap_limit": 2.5}"#.to_owned(),
+        r#"{"label": "S", "account": 3}"#.to_owned(),
+        r#"{"label": "S"}"#.to_owned(),
+        format!(r#"{{"label": "S", "source_set": {{"deposit": {{"bip84": "{XPRV}"}}}}}}"#),
+        r#"{"label": "S", "source_set_file": "/no/such/set.json"}"#.to_owned(),
+        format!(r#"{{"label": "S", "source_set": {{"deposit": {{"bip84": "{XPUB}"}}}}}}"#),
+        format!(r#"{{"label": "S", "source_set": {{"xpubs": [{{"xpub": "{XPUB}"}}]}}}}"#),
+    ];
+    let mut all: Vec<Option<&str>> = vec![None, Some("null"), Some("{}")];
+    all.extend(args.iter().map(|a| Some(a.as_str())));
+    desk.session("ui.wallets.import_samourai", &all, false);
     desk.check();
 }
 

@@ -77,6 +77,10 @@ fn compare_in(data: &str, prefix: &str) {
 }
 
 #[test]
+fn chain_analysis_cases_verify_integrity_and_compare_all_surfaces() {
+    compare("cases");
+}
+#[test]
 fn chain_analysis_datasets_bind_cursors_state_and_visibility() {
     compare("datasets");
 }

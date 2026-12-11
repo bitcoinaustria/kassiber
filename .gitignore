@@ -91,6 +91,7 @@ log/
 /crates/kassiber/tests/data/sessions/onboarding_onchain_local_answers_refusals_and_lookups_match_python.txt
 /crates/kassiber/tests/data/sessions/onboarding_reveal_encrypted_books_require_a_fresh_passphrase.txt
 /crates/kassiber/tests/data/sessions/onboarding_reveal_plaintext_acknowledgement_and_material_match_python.txt
+/crates/kassiber/tests/data/sessions/onboarding_samourai_refusals_match_python.txt
 /crates/kassiber/tests/data/sessions/review_austrian_reviewed_prices_are_stored_in_the_book_currency.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_matches_python.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_stores_the_same_rows_on_every_run.txt

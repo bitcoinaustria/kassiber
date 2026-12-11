@@ -42,6 +42,16 @@
     "rule": "The registered route reads the current persisted offline policy before egress."
   },
   {
+    "id": "routing-missing-capability",
+    "file": "crates/runtime/src/store.rs",
+    "find": "Err(not_implemented(\"wallets\", \"wallet sync capability\"))",
+    "replace": "Ok(true)",
+    "expect_failing": [
+      "test_sync_cli_missing_capability_implementation_fails_closed"
+    ],
+    "rule": "A store without an implemented capability check fails closed instead of assuming support."
+  },
+  {
     "id": "routing-bdk-egress-envelope",
     "file": "crates/wallets/src/fetch.rs",
     "find": "        if self.reason.is_empty()\n            && !self.core\n            && self.plan.is_some()",

@@ -200,6 +200,12 @@ fn test_sync_cli_fixture_books_match_python_receive_change_wallet_electrum() {
     );
 }
 
+/// `tests/test_rust_wallet_sync_cli.py::test_sync_cli_missing_capability_implementation_fails_closed`
+#[test]
+fn test_sync_cli_missing_capability_implementation_fails_closed() {
+    replay("wallet_sync_cli/test_sync_cli_missing_capability_implementation_fails_closed");
+}
+
 /// `tests/test_rust_wallet_sync_cli.py::test_sync_cli_native_failure_never_falls_back[no-egress-electrum]`
 #[test]
 fn test_sync_cli_native_failure_never_falls_back_no_egress_electrum() {

@@ -420,6 +420,16 @@
     "rule": "Without a Type or direction column, row kinds come from the amount's sign and are flagged."
   },
   {
+    "id": "SM-forbidden",
+    "file": "crates/daemon/src/onboarding.rs",
+    "find": "get(args, key).is_some_and(|v| !matches!(v, Value::Null) && *v != s(\"\"))",
+    "replace": "false",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_samourai_refusals_match_python"
+    ],
+    "rule": "Samourai imports refuse backup and recovery material."
+  },
+  {
     "id": "DI-scope-bound",
     "file": "crates/daemon/src/documents_import.rs",
     "find": "                if session.workspace_id == scope.workspace_id",

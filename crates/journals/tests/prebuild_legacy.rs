@@ -103,6 +103,17 @@ fn prebuild_legacy_full_python_dumps_and_refusals() {
     check(&[]);
 }
 
+#[test]
+fn prebuild_legacy_domain_refusal_restores_partial_activation() {
+    check(&[
+        "membership-refusal",
+        "draft-exists",
+        "invalid-created-at",
+        "empty-created-at",
+        "offset-created-at",
+    ]);
+}
+
 fn fixture(name: &str) -> Connection {
     let v = vectors();
     let case = v["cases"]

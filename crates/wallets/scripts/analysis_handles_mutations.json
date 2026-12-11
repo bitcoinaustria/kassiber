@@ -1,5 +1,15 @@
 [
   {
+    "id": "handles-hmac-separator",
+    "file": "crates/wallets/src/analysis_index/handles.rs",
+    "find": "engine.input(&[0]);",
+    "replace": "engine.input(&[1]);",
+    "expect_failing": [
+      "handles_match_python_tokens_and_replay_all_112_tables"
+    ],
+    "rule": "HMAC commitment uses the exact scope and identifier separator."
+  },
+  {
     "id": "handles-revalidate",
     "file": "crates/wallets/src/analysis_index/handles.rs",
     "find": "if !view.has_subject(&subject)? {",
