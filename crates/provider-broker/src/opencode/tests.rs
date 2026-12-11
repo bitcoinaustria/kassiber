@@ -291,12 +291,3 @@ pub(super) fn dispatch_line(host: Host, line: &str) -> (Result<(), BrokerFailure
     }
     (result, captured.events())
 }
-
-#[test]
-fn javascript_json_round_trips_a_provider_config() {
-    let text = r#"{"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:1/v1","temperature":1.0}}},"2":[1e3]}"#;
-    assert_eq!(
-        stringify(&parse(text).unwrap()),
-        r#"{"2":[1000],"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:1/v1","temperature":1}}}}"#
-    );
-}

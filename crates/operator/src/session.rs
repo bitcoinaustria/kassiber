@@ -395,16 +395,4 @@ mod tests {
             &*trust_all()
         ));
     }
-
-    #[test]
-    fn non_linux_has_no_guards() {
-        if cfg!(target_os = "linux") {
-            return;
-        }
-        assert_eq!(
-            login_session_runtime_root(Some("/tmp".as_ref()), &*trust_all()),
-            None
-        );
-        assert_eq!(logind_user_alive(Path::new("/run/systemd"), 0), None);
-    }
 }

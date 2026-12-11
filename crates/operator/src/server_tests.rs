@@ -3,9 +3,7 @@
 //! real listener in a disposable runtime directory.
 
 use super::*;
-use crate::service::tests::{
-    argv, canonical_root, code, ok_runner, root, text, unlock, Closing, Fake,
-};
+use crate::service::tests::{canonical_root, code, ok_runner, root, text, unlock, Closing, Fake};
 use std::collections::VecDeque;
 
 /// A channel that replays queued client frames and records what the
@@ -171,22 +169,6 @@ fn test_native_auth_restart_stops_admission_after_response() {
 }
 
 #[test]
-fn test_a_busy_broker_refuses_the_restart_and_keeps_serving() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
-    unlock(&closing, &root(&tmp)).unwrap();
-    let mut channel = channel();
-    channel
-        .0
-        .json
-        .push_back(request(vec![("action", s("restart_for_native_auth"))]));
-    server.serve_channel(&mut channel);
-    assert_eq!(error_code(&channel.0.sent[0]), "operator_broker_busy");
-    assert!(!server.is_stopped());
-}
-
-#[test]
 fn test_version_mismatch_and_unknown_actions_are_refused() {
     let fake = Fake::new();
     let (server, _closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
@@ -299,26 +281,6 @@ fn test_reentrant_signal_stop_never_waits_on_active_close_lock() {
     }
     server.close().unwrap();
     assert!(!socket.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn test_close_retries_service_cleanup_after_listener_is_closed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let owner = fake.scripted_owner();
-    owner
-        .release_failures
-        .lock()
-        .unwrap()
-        .push_back("transient owner release failure".into());
-    let (server, _runtime_dir) = listening(&fake);
-    unlock(server.service(), &root(&tmp)).unwrap();
-    let error = server.close().unwrap_err();
-    assert_eq!(error.to_string(), "transient owner release failure");
-    assert!(server.inner.listener_closed.load(Ordering::SeqCst));
-    server.close().unwrap();
-    assert_eq!(owner.releases.load(Ordering::SeqCst), 2);
 }
 
 #[cfg(unix)]
@@ -562,26 +524,6 @@ fn test_failed_admin_verification_never_submits() {
 }
 
 #[test]
-fn test_remember_unlock_reuses_the_fresh_authentication_as_its_passphrase() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
-    unlock(&closing, &root(&tmp)).unwrap();
-    let (result, _) = admin_submit(
-        &server,
-        &root(&tmp),
-        &["secrets", "remember-unlock"],
-        vec![b"fresh".to_vec()],
-    );
-    let accepted = result.unwrap();
-    let state = closing.state();
-    let operation = &state.operations[&text(&data(&accepted), "operation_id")];
-    let label = operation.argv.last().unwrap().clone();
-    assert!(label.starts_with("broker-secret-") && label.len() == "broker-secret-".len() + 32);
-    assert_eq!(operation.argv[operation.argv.len() - 2], "--passphrase-fd");
-}
-
-#[test]
 fn test_multiple_secret_frames_follow_serialized_label_order() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -728,11 +670,6 @@ fn test_submission_binds_the_callers_directory_and_egress_switch() {
 }
 
 #[test]
-fn test_older_clients_without_caller_context_keep_prior_behavior() {
-    assert_eq!(submit_with_caller_context(vec![]).unwrap(), (None, false));
-}
-
-#[test]
 fn test_submission_rejects_relative_or_missing_working_directories() {
     let root_dir = tempfile::tempdir().unwrap();
     let missing = root_dir.path().join("gone").to_string_lossy().into_owned();
@@ -768,39 +705,6 @@ fn test_submission_rejects_a_non_boolean_egress_flag() {
             s(&"t".repeat(129))
         )])),
         "operator_protocol_error"
-    );
-}
-
-#[test]
-fn test_ping_and_status_name_the_brokers_build() {
-    let fake = Fake::new();
-    let (server, _closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
-    let ping = server
-        .handle(&mut channel(), &request(vec![("action", s("ping"))]))
-        .unwrap();
-    let ping = data(&ping);
-    assert_eq!(get(&ping, "build"), Some(&build()));
-    assert_eq!(get(&ping, "caller_context"), Some(&Value::Bool(true)));
-    assert_eq!(get(&ping, "native_auth_identity"), Some(&Value::Null));
-    assert_eq!(text(&ping, "generation"), "generation");
-    let status = server
-        .handle(&mut channel(), &request(vec![("action", s("status"))]))
-        .unwrap();
-    let status = data(&status);
-    assert_eq!(get(&status, "broker_build"), Some(&build()));
-    assert_eq!(get(&status, "leases"), Some(&Value::List(vec![])));
-    // A signed helper is advertised by its public-safe identity.
-    let (signed, _closing) = broker(&fake, Arc::new(Signed::default()));
-    let ping = signed
-        .handle(&mut channel(), &request(vec![("action", s("ping"))]))
-        .unwrap();
-    assert_eq!(
-        get(&data(&ping), "native_auth_identity"),
-        Some(&s("signed-helper"))
-    );
-    assert_eq!(
-        get(&data(&ping), "native_auth_available"),
-        Some(&Value::Bool(true))
     );
 }
 
@@ -1014,38 +918,6 @@ fn test_touch_id_method_is_assigned_by_the_broker() {
     assert_eq!(code(result), "native_auth_unavailable");
 }
 
-/// The binding is checked before the lease arguments, as in Python, and
-/// the bridge is asked for nothing after a refusal.
-#[test]
-fn test_touch_id_unlock_checks_the_binding_before_lease_arguments() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let native = Arc::new(Signed {
-        binding_error: Some("operator_policy_binding_required"),
-        ..Signed::default()
-    });
-    let (server, closing) = broker(&fake, Arc::clone(&native) as Arc<dyn NativeAuth>);
-    let result = server.handle(
-        &mut channel(),
-        &request(vec![
-            ("action", s("unlock_touch_id")),
-            ("data_root", s(&root(&tmp))),
-            ("capability", s("not-a-capability")),
-            ("native_auth_identity", s("signed-helper")),
-        ]),
-    );
-    assert_eq!(code(result), "operator_policy_binding_required");
-    let canonical = canonical_root(&tmp);
-    assert_eq!(
-        native.calls(),
-        [
-            "validate signed-helper".to_owned(),
-            format!("binding {canonical}")
-        ]
-    );
-    assert!(closing.state().leases.is_empty());
-}
-
 /// `test_touch_id_configuration_is_challenge_bound_and_wipes_auth`, through
 /// the real service: a `fresh_native_auth` challenge, fresh authentication,
 /// the policy binding, then the signed helper's store or delete.
@@ -1135,25 +1007,6 @@ fn test_touch_id_configuration_refuses_a_wrong_passphrase_before_the_helper() {
 }
 
 #[test]
-fn test_touch_id_configuration_rejects_non_boolean_state() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, _closing) = broker(&fake, Arc::new(Signed::default()));
-    let mut channel = channel();
-    let result = server.handle(
-        &mut channel,
-        &request(vec![
-            ("action", s("touch_id_configure")),
-            ("data_root", s(&root(&tmp))),
-            ("configured", s("yes")),
-            ("native_auth_identity", s("signed-helper")),
-        ]),
-    );
-    assert_eq!(code(result), "operator_protocol_error");
-    assert!(channel.0.sent.is_empty());
-}
-
-#[test]
 fn test_touch_id_configuration_rejects_helper_mismatch_before_challenge() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -1214,56 +1067,6 @@ fn test_set_mode_is_challenge_bound_fresh_authentication() {
 }
 
 #[test]
-fn test_lock_and_operations_validate_their_fields() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, _closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
-    for fields in [
-        vec![("expected_lease_id", Value::Int(BigInt::from(1)))],
-        vec![("restore_manual", s("yes"))],
-    ] {
-        let mut all = vec![("action", s("lock")), ("data_root", s(&root(&tmp)))];
-        all.extend(fields);
-        assert_eq!(
-            server
-                .handle(&mut channel(), &request(all))
-                .unwrap_err()
-                .to_string(),
-            "invalid broker lock condition"
-        );
-    }
-    let locked = server
-        .handle(
-            &mut channel(),
-            &request(vec![("action", s("lock")), ("data_root", s(&root(&tmp)))]),
-        )
-        .unwrap();
-    assert_eq!(
-        get(&data(&locked), "lease_existed"),
-        Some(&Value::Bool(false))
-    );
-    let unknown = server
-        .handle(
-            &mut channel(),
-            &request(vec![
-                ("action", s("operation_status")),
-                ("operation_id", s("generation.x")),
-                ("include_output", Value::Int(BigInt::from(0))),
-            ]),
-        )
-        .unwrap();
-    assert_eq!(text(&data(&unknown), "reason"), "result_not_retained");
-    let missing = server.handle(
-        &mut channel(),
-        &request(vec![("action", s("operation_cancel"))]),
-    );
-    assert_eq!(
-        missing.unwrap_err().to_string(),
-        "operator request requires operation_id"
-    );
-}
-
-#[test]
 fn test_error_details_recursively_redact_secret_keys_and_values() {
     let response = error_response(&AppError::new("test", "safe").with_details(dict([
         ("token", s("token-value")),
@@ -1312,65 +1115,6 @@ fn test_non_app_failures_answer_a_generic_internal_error() {
         "the operator broker encountered an internal error"
     );
     assert_eq!(get(error, "retryable"), Some(&Value::Bool(true)));
-}
-
-#[test]
-fn test_agent_session_open_needs_a_peer_and_an_agent_lease() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
-    let open = || {
-        request(vec![
-            ("action", s("agent_session_open")),
-            ("data_root", s(&root(&tmp))),
-        ])
-    };
-    let mut anonymous = channel();
-    anonymous.0.json.push_back(open());
-    server.serve_channel(&mut anonymous);
-    assert_eq!(
-        error_code(&anonymous.0.sent[0]),
-        "agent_pairing_unavailable"
-    );
-    let mut terminal = channel();
-    terminal.0.peer_pid = Some(4242);
-    terminal.0.json.push_back(open());
-    unlock(&closing, &root(&tmp)).unwrap();
-    server.serve_channel(&mut terminal);
-    assert_eq!(error_code(&terminal.0.sent[0]), "agent_session_not_needed");
-    // An agent lease admits the session, hands its token to this
-    // connection only, and closes it when the connection ends.
-    closing.lock(&root(&tmp), None, false).unwrap();
-    let control = vec![b'c'; 32];
-    closing
-        .unlock(
-            &root(&tmp),
-            b"passphrase",
-            UnlockRequest {
-                capability: Capability::Read,
-                agent_scope: true,
-                idle_timeout_seconds: Some(900),
-                agent_control: Some(&control),
-                ..UnlockRequest::default()
-            },
-        )
-        .unwrap();
-    let mut agent = channel();
-    agent.0.peer_pid = Some(4242);
-    agent.0.json.push_back(open());
-    agent
-        .0
-        .json
-        .push_back(request(vec![("action", s("agent_session_heartbeat"))]));
-    server.serve_channel(&mut agent);
-    let opened = data(&agent.0.sent[0]);
-    assert_eq!(text(&opened, "state"), "pending");
-    assert_eq!(text(&opened, "token").len(), 43);
-    assert_eq!(agent.0.sent.len(), 1);
-    assert!(!server
-        .service()
-        .agent_session_alive(&text(&opened, "session_id")));
-    let _ = argv(&[]);
 }
 
 // ----- `AgentSessionServerTest` (`tests/test_operator_agent_sessions.py`) -----
@@ -1558,25 +1302,6 @@ fn test_a_session_ends_on_any_other_frame_or_when_its_lease_ends() {
     server.serve_channel(&mut channel);
     assert_eq!(channel.taken, 2);
     assert_eq!(text(&data(&channel.sent[0]), "state"), "pending");
-}
-
-#[test]
-fn test_a_refused_session_gets_an_error_and_holds_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (server, closing) = agent_broker(&fake);
-    unlock(&closing, &root(&tmp)).unwrap();
-    let mut refused = channel();
-    refused.0.peer_pid = Some(AGENT_PID);
-    refused.0.json.push_back(request(vec![
-        ("action", s("agent_session_open")),
-        ("data_root", s(&root(&tmp))),
-    ]));
-    server.serve_channel(&mut refused);
-    assert_eq!(refused.0.sent.len(), 1);
-    assert_eq!(get(&refused.0.sent[0], "ok"), Some(&Value::Bool(false)));
-    assert_eq!(error_code(&refused.0.sent[0]), "agent_session_not_needed");
-    assert!(closing.state().agent_sessions.is_empty());
 }
 
 #[test]

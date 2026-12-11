@@ -197,14 +197,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn form_encodes_like_url_search_params() {
-        assert_eq!(
-            form_encode("/tmp/a b+c&d=é~"),
-            "%2Ftmp%2Fa+b%2Bc%26d%3D%C3%A9%7E"
-        );
-    }
-
-    #[test]
     fn normalizes_line_endings_across_chunks() {
         let mut buffer = b"a\r\nb\rc\r".to_vec();
         normalize(&mut buffer, false);

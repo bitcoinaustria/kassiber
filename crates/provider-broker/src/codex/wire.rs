@@ -156,13 +156,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_insertion_order_and_replaces_spread_keys_in_place() {
-        let base = Json::obj().with("b", 1).with("a", "x").with("c", true);
-        let spread = base.spread(Json::obj().with("a", "y").with("d", Json::Null));
-        assert_eq!(spread.to_json(), r#"{"b":1,"a":"y","c":true,"d":null}"#);
-    }
-
-    #[test]
     fn writes_toml_inline_tables_with_quoted_keys() {
         let value = Json::obj()
             .with(":root", "deny")

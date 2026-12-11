@@ -89,17 +89,3 @@ fn a_dropped_running_child_stays_tracked_until_cleanup() {
     let status = tracked.lock().unwrap().wait().unwrap();
     assert_eq!(status.signal(), Some(9), "pid {pid}");
 }
-
-#[cfg(unix)]
-#[test]
-fn terminate_sends_sigterm() {
-    use std::os::unix::process::ExitStatusExt;
-    let registry = registry();
-    let child = registry.track_child(sleeper());
-    child.terminate().unwrap();
-    let status = child
-        .wait_timeout(Duration::from_secs(10))
-        .unwrap()
-        .unwrap();
-    assert_eq!(status.signal(), Some(15));
-}

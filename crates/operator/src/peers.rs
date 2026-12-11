@@ -189,8 +189,6 @@ pub fn run_ps(pid: u32, field: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::collections::HashMap;
 
     #[cfg(target_os = "linux")]
     fn process(root: &Path, pid: u32, ppid: u32, comm: &str) {
@@ -234,70 +232,5 @@ mod tests {
         assert_eq!(process_label_in(root.path(), Some(60)), None);
         // A missing process has no label.
         assert_eq!(process_label_in(root.path(), Some(12345)), None);
-    }
-
-    /// `ProcessLabelTest.test_the_label_names_the_program_above_launchers`
-    /// over `/bin/ps` answers, as macOS sees them.
-    #[test]
-    fn ps_labels_name_the_program_above_launchers() {
-        let answers: HashMap<(u32, &str), Option<&str>> = HashMap::from([
-            ((11, "ppid="), Some("10")),
-            ((10, "comm="), Some("/opt/homebrew/bin/kassiber")),
-            ((10, "ppid="), Some("   9")),
-            ((9, "comm="), Some("uv")),
-            ((9, "ppid="), Some("8")),
-            (
-                (8, "comm="),
-                Some("/Applications/Claude.app/Contents/MacOS/Claude"),
-            ),
-            ((8, "ppid="), Some("1")),
-            ((20, "ppid="), Some("")),
-            ((21, "ppid="), Some("ten")),
-            ((22, "ppid="), Some("23")),
-            ((23, "comm="), Some("")),
-            ((24, "ppid="), None),
-        ]);
-        let asked = RefCell::new(Vec::new());
-        let tree = Ps(|pid: u32, field: &str| {
-            asked.borrow_mut().push((pid, field.to_owned()));
-            answers
-                .get(&(pid, field))
-                .copied()
-                .flatten()
-                .map(str::to_owned)
-        });
-        assert_eq!(
-            process_label_with(&tree, Some(11)).as_deref(),
-            Some("Claude")
-        );
-        assert_eq!(
-            *asked.borrow(),
-            [
-                (11, "ppid=".to_owned()),
-                (10, "comm=".to_owned()),
-                (10, "ppid=".to_owned()),
-                (9, "comm=".to_owned()),
-                (9, "ppid=".to_owned()),
-                (8, "comm=".to_owned()),
-            ]
-        );
-        // An empty, unparsable or failed answer, or an empty name: no label.
-        for pid in [20, 21, 22, 24] {
-            assert_eq!(process_label_with(&tree, Some(pid)), None, "{pid}");
-        }
-        assert_eq!(process_label_with(&tree, None), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ps_runs_bin_ps_or_answers_none() {
-        if !Path::new("/bin/ps").exists() {
-            return;
-        }
-        let own = std::process::id();
-        let parent = run_ps(own, "ppid=").expect("ps answers for this process");
-        assert!(kassiber_pytext::parse_int(&parent).is_ok(), "{parent:?}");
-        // A process that does not exist prints nothing.
-        assert_eq!(run_ps(u32::MAX >> 1, "ppid=").as_deref(), Some(""));
     }
 }

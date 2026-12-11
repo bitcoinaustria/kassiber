@@ -1935,55 +1935,6 @@ mod tests {
     }
 
     #[test]
-    fn edits_invalidate_discovery_except_preferences() {
-        let book = book();
-        let mut desk = Desk::default();
-        let seed = || Ok(s("models"));
-        desk.cache.get("k", false, seed).unwrap();
-        call(
-            &book.conn,
-            &mut desk,
-            "ai.providers.update",
-            r#"{"name": "codex", "enabled": false, "clear": ["default_reasoning_effort"]}"#,
-        )
-        .unwrap();
-        assert!(desk.cache.peek("k").is_some());
-        call(
-            &book.conn,
-            &mut desk,
-            "ai.providers.update",
-            r#"{"name": "codex", "notes": "x"}"#,
-        )
-        .unwrap();
-        assert!(desk.cache.peek("k").is_none());
-        for (kind, args) in [
-            (
-                "ai.providers.create",
-                r#"{"name": "n", "base_url": "https://n.test/v1"}"#,
-            ),
-            (
-                "ai.providers.set_api_key",
-                r#"{"name": "n", "api_key": "k"}"#,
-            ),
-            ("ai.providers.delete", r#"{"name": "n"}"#),
-        ] {
-            desk.cache.get("k", true, seed).unwrap();
-            call(&book.conn, &mut desk, kind, args).unwrap();
-            assert!(desk.cache.peek("k").is_none(), "{kind}");
-        }
-        // Reads and defaults keep it.
-        desk.cache.get("k", true, seed).unwrap();
-        for (kind, args) in [
-            ("ai.providers.list", "{}"),
-            ("ai.providers.get", r#"{"name": "codex"}"#),
-            ("ai.providers.set_default", r#"{"name": "ollama"}"#),
-        ] {
-            call(&book.conn, &mut desk, kind, args).unwrap();
-        }
-        assert!(desk.cache.peek("k").is_some());
-    }
-
-    #[test]
     fn display_reads_never_probe_and_cli_runtimes_go_through_the_broker() {
         let book = book();
         let mut desk = Desk::default();

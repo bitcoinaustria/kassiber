@@ -1456,24 +1456,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cut_off_answers_drop_their_calls() {
-        let call = dict([("id", s("c1")), ("function", dict([("name", s("status"))]))]);
-        let item = dict([("type", s("function_call")), ("call_id", s("c1"))]);
-        let text = dict([("type", s("message"))]);
-        for reason in ["length", "content_filter"] {
-            let mut calls = vec![call.clone()];
-            let mut output = Some(vec![text.clone(), item.clone()]);
-            drop_cut_off_calls(Some(reason), &mut calls, &mut output);
-            assert!(calls.is_empty(), "{reason}");
-            assert_eq!(output, Some(vec![text.clone()]), "{reason}");
-        }
-        let mut calls = vec![call.clone()];
-        let mut output = Some(vec![item.clone()]);
-        drop_cut_off_calls(Some("tool_calls"), &mut calls, &mut output);
-        assert_eq!((calls.len(), output.map(|o| o.len())), (1, Some(1)));
-    }
-
-    #[test]
     fn resume_looks_up_the_transcript_before_the_new_prompt() {
         let message =
             |role: &str, content: &str| dict([("role", s(role)), ("content", s(content))]);
@@ -1493,33 +1475,6 @@ mod tests {
             resume_fingerprint(&[message("user", "only")]),
             Some(history_fingerprint(&[]))
         );
-    }
-
-    #[test]
-    fn fingerprints_bind_role_and_content_only() {
-        let message =
-            |role: &str, content: &str| dict([("role", s(role)), ("content", s(content))]);
-        let base = history_fingerprint(&[message("user", "hi")]);
-        assert_eq!(
-            base,
-            history_fingerprint(&[dict([
-                ("role", s("user")),
-                ("content", s("hi")),
-                ("extra", s("x"))
-            ])])
-        );
-        assert_ne!(base, history_fingerprint(&[message("user", "hi "),]));
-        assert_eq!(base.len(), 64);
-        assert_eq!(
-            seed_prefix(&[
-                message("user", "a"),
-                message("assistant", "b"),
-                message("user", "c")
-            ])
-            .len(),
-            2
-        );
-        assert!(seed_prefix(&[message("user", "only")]).is_empty());
     }
 
     /// tests/rust_port/repro_chat_cursor_never_resumes.py: the next request

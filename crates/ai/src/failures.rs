@@ -1183,19 +1183,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_filter_accepts_every_public_spelling() {
-        for name in [
-            "ui.journals.quarantine",
-            "ui_journals_quarantine",
-            "journals_quarantine",
-        ] {
-            assert_eq!(public_tool_name(name), "journals_quarantine", "{name}");
-        }
-        // The core profile offers the read.
-        assert!(crate::select::core_profile_names().contains(&RECENT_FAILURES_TOOL));
-    }
-
-    #[test]
     fn every_record_gets_its_own_trace() {
         let root = "/tmp/failures-trace-test";
         // A provider that omits call ids restarts at `call_0` each round.

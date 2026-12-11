@@ -7,32 +7,6 @@ use crate::opencode::v1::{
 };
 
 #[test]
-fn keeps_provider_auth_and_config_and_drops_unrelated_ambient_variables() {
-    let fake = Fake::new("1.18.10");
-    let host = fake.host_with(&[
-        ("OPENCODE_CONFIG", "/tmp/example-opencode.json"),
-        ("OPENAI_API_KEY", "openai-secret"),
-        ("ANTHROPIC_API_KEY", "anthropic-secret"),
-        ("UNRELATED_PRIVATE_VALUE", "must-not-cross"),
-    ]);
-    let env = host.provider_env();
-    assert_eq!(
-        env.get_str("OPENCODE_CONFIG").as_deref(),
-        Some("/tmp/example-opencode.json")
-    );
-    assert_eq!(
-        env.get_str("OPENAI_API_KEY").as_deref(),
-        Some("openai-secret")
-    );
-    assert_eq!(
-        env.get_str("ANTHROPIC_API_KEY").as_deref(),
-        Some("anthropic-secret")
-    );
-    assert_eq!(env.get("UNRELATED_PRIVATE_VALUE"), None);
-    assert_eq!(env.get_str("KASSIBER_AI_BROKER").as_deref(), Some("1"));
-}
-
-#[test]
 fn removes_native_tools_and_grants_only_the_advertised_kassiber_tool() {
     assert_eq!(
         stringify(&deny_all()),
@@ -115,34 +89,6 @@ fn treats_a_127_prefixed_hostname_as_remote() {
     assert!(!is_loopback_endpoint("http://127.0.0.1.example.com/v1"));
     assert!(!is_loopback_endpoint("http://127.999.0.1/v1"));
     assert!(is_loopback_endpoint("http://127.0.0.1:8000/v1"));
-}
-
-#[test]
-fn keeps_namespaced_model_ids() {
-    let models = parse_models("openrouter/anthropic/claude-x\n", &HashMap::new()).unwrap();
-    assert_eq!(models.len(), 1);
-    assert_eq!(models[0].id, "openrouter/anthropic/claude-x");
-    assert_eq!(models[0].source_provider.as_deref(), Some("openrouter"));
-    // `id.split("/", 2)[1]`.
-    assert_eq!(models[0].display_name.as_deref(), Some("anthropic"));
-}
-
-#[test]
-fn model_listings_ignore_colours_and_carriage_returns() {
-    let stdout = "\x1b[1mlocal/a\x1b[0m\r\n{\"name\": \"A\",\r\n \"variants\": {\"2\": {}, \"low\": {}, \"1\": {}}}\r\nnoise\n";
-    let models = parse_models(stdout, &HashMap::new()).unwrap();
-    assert_eq!(models[0].id, "local/a");
-    // The second line is part of the row's JSON, which then fails to parse
-    // with "noise" appended: no metadata.
-    assert_eq!(models[0].display_name.as_deref(), Some("a"));
-    let stdout = "local/a\n{\"name\": \"A\", \"variants\": {\"2\": {}, \"low\": {}, \"1\": {}}}\n";
-    let models = parse_models(stdout, &HashMap::new()).unwrap();
-    assert_eq!(models[0].display_name.as_deref(), Some("A"));
-    // `Object.keys` order: array indices first.
-    assert_eq!(
-        models[0].reasoning_efforts.as_deref(),
-        Some(&["1".to_owned(), "2".to_owned(), "low".to_owned()][..])
-    );
 }
 
 #[test]

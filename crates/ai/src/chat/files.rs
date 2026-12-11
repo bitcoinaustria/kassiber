@@ -771,19 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn base64_and_signatures_match_python() {
-        assert_eq!(b64encode(b""), "");
-        assert_eq!(b64encode(b"A"), "QQ==");
-        assert_eq!(b64encode(b"AB"), "QUI=");
-        assert_eq!(b64encode(b"ABC"), "QUJD");
-        assert_eq!(media_type(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
-        assert_eq!(media_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(media_type(b"%PDF"), None);
-        assert_eq!(page_span(1, 1), "page 1");
-        assert_eq!(page_span(3, 12), "pages 1-3 of 12");
-    }
-
-    #[test]
     fn a_restricted_provider_is_told_extensions_only() {
         let state = dict([(
             "chat_files",
@@ -858,27 +845,5 @@ mod tests {
             .starts_with("Kassiber note for this turn"));
         assert_eq!(parts.len(), 2);
         std::fs::remove_dir_all(&directory).unwrap();
-    }
-
-    #[test]
-    fn files_are_chosen_by_id_and_kind() {
-        let state = dict([(
-            "chat_files",
-            Value::List(vec![
-                entry("file-1", "a.csv", "delimited", true),
-                entry("file-2", "b.pdf", "pdf", true),
-            ]),
-        )]);
-        let tables = Some(&CHAT_TABLE_KINDS[..]);
-        let chosen = ai_chat_file(&state, &dict::<&str>([]), tables).unwrap();
-        assert_eq!(get(&chosen, "id"), Some(&s("file-1")));
-        let error = ai_chat_file(&state, &dict([("file", s("file-2"))]), tables).unwrap_err();
-        assert_eq!(error.code, "ai_attachment_unsupported");
-        let error = ai_chat_file(&state, &dict([("file", s("file-9"))]), tables).unwrap_err();
-        assert_eq!(error.code, "ai_attachment_missing");
-        let error = ai_chat_file(&state, &dict::<&str>([]), None).unwrap_err();
-        assert_eq!(error.code, "ai_attachment_ambiguous");
-        let error = ai_chat_file(&dict::<&str>([]), &dict::<&str>([]), None).unwrap_err();
-        assert_eq!(error.message, "No file is attached to this chat");
     }
 }

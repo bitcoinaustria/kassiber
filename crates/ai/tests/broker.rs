@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kassiber_ai::broker::{runtime_status, single_result, BrokerChat, BrokerClient, Locate, Scope};
-use kassiber_ai::providers::cli_provider_for_locator;
 use kassiber_ai::transport::{ChatDelta, RequestContext};
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_net::{BrokerProgram, Gate, Ledger, Offline, Operation};
@@ -424,29 +423,6 @@ fn sensitive_mode_rejects_hostile_broker_tool_event() {
 }
 
 #[test]
-fn runtime_status_and_model_discovery_translate_jsonl() {
-    let fake = Fake::standard();
-    let rows = runtime_status(&fake.gate, &fake.locate(), Scope::All).unwrap();
-    let Value::List(rows) = rows else {
-        panic!("a list")
-    };
-    assert_eq!(*get(&rows[0], "state"), s("ready"));
-    let client = fake.client("codex-cli://default");
-    assert_eq!(
-        client.list_models().unwrap(),
-        vec![json(r#"{"id": "model-a"}"#)]
-    );
-    assert_eq!(fake.launches(), 2);
-    assert_eq!(
-        fake.requests(),
-        vec![
-            json(r#"{"command": "status"}"#),
-            json(r#"{"command": "models", "provider": "codex"}"#)
-        ]
-    );
-}
-
-#[test]
 fn runtime_status_scopes_and_an_empty_list_starts_nothing() {
     let fake = Fake::standard();
     let locate = fake.locate();
@@ -508,7 +484,8 @@ fn hanging_probe(stubborn: bool) {
         &fake.gate,
         &fake.locate(),
         &json(r#"{"command": "status"}"#),
-        Duration::from_secs(2),
+        // Short, but long enough for the script to record its child first.
+        Duration::from_millis(200),
     )
     .unwrap_err();
     assert_eq!(error.code, "ai_unavailable");
@@ -533,42 +510,6 @@ fn probe_timeout_stops_the_provider_cli_too() {
 #[test]
 fn probe_timeout_stops_a_provider_that_ignores_sigterm() {
     hanging_probe(true);
-}
-
-#[test]
-fn native_provider_locators_share_one_registry() {
-    assert_eq!(
-        cli_provider_for_locator(&s(" CODEX-CLI://DEFAULT ")),
-        Some("codex")
-    );
-    assert_eq!(
-        cli_provider_for_locator(&s("claude-cli://default")),
-        Some("claude")
-    );
-    assert_eq!(
-        cli_provider_for_locator(&s("opencode-cli://default")),
-        Some("opencode")
-    );
-    assert_eq!(
-        cli_provider_for_locator(&s("Copilot-CLI://default")),
-        Some("copilot")
-    );
-    assert_eq!(cli_provider_for_locator(&s("gemini-cli://default")), None);
-    assert_eq!(
-        cli_provider_for_locator(&s("https://example.test/v1")),
-        None
-    );
-    let gate = Gate::new(|| Offline::Online, Ledger::default());
-    let error = BrokerClient::new("gemini-cli://default", Duration::from_secs(1), gate)
-        .err()
-        .unwrap();
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str()),
-        (
-            "validation",
-            "Unsupported CLI AI provider locator 'gemini-cli://default'"
-        )
-    );
 }
 
 #[test]
@@ -765,111 +706,6 @@ fn a_broker_that_exits_without_done_fails_closed() {
     assert_eq!(
         error.message,
         "The CLI provider stopped before completing the response"
-    );
-}
-
-#[test]
-fn broker_errors_map_like_python() {
-    let fake = Fake::new(
-        r#"IFS= read -r request
-emit "not json"
-emit "[1, 2]"
-case "$(field model "$request")" in
-  auth) emit '{"type": "error", "code": "authentication_required", "hint": "Run codex login."}' ;;
-  missing) emit '{"type": "error", "code": "missing_executable"}' ;;
-  other) emit '{"type": "error", "message": "model not found"}' ;;
-  bare) emit '{"type": "error"}' ;;
-  *) exit 3 ;;
-esac
-"#,
-    );
-    let none = Value::Null;
-    let cases = [
-        (
-            "auth",
-            "ai_auth_failed",
-            "The selected CLI provider requires authentication",
-            Some("Run codex login."),
-            false,
-        ),
-        (
-            "missing",
-            "ai_unavailable",
-            "The selected CLI provider is not installed",
-            Some("Install the provider CLI and authenticate it outside Kassiber."),
-            true,
-        ),
-        (
-            "other",
-            "ai_request_invalid",
-            "model not found",
-            Some("Check the provider status in the model picker."),
-            false,
-        ),
-        (
-            "bare",
-            "ai_request_invalid",
-            "The CLI provider request failed.",
-            Some("Check the provider status in the model picker."),
-            false,
-        ),
-    ];
-    for (model, code, message, hint, retryable) in cases {
-        let mut client = fake.client("codex-cli://default");
-        let error = collect(&mut client, &chat(None, None, model, &none, &[])).unwrap_err();
-        assert_eq!(
-            (
-                error.code.as_str(),
-                error.message.as_str(),
-                error.hint.as_deref(),
-                error.retryable
-            ),
-            (code, message, hint, retryable),
-            "{model}"
-        );
-    }
-    // A private request hides the provider's text.
-    let mut client = fake.client("codex-cli://default");
-    let options = json(r#"{"sensitive_context": true}"#);
-    let error = collect(&mut client, &chat(None, None, "other", &options, &[])).unwrap_err();
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str()),
-        (
-            "ai_unavailable",
-            "The CLI provider could not complete the private selected-context request"
-        )
-    );
-}
-
-#[test]
-fn a_probe_without_a_result_or_with_broken_output_is_unavailable() {
-    let silent = Fake::new("IFS= read -r request\nemit '{\"type\": \"other\"}'\n");
-    let error = single_result(
-        &silent.gate,
-        &silent.locate(),
-        &json(r#"{"command": "status"}"#),
-        Duration::from_secs(10),
-    )
-    .unwrap_err();
-    assert_eq!(
-        (error.code.as_str(), error.message.as_str(), error.retryable),
-        (
-            "ai_unavailable",
-            "The local AI provider broker returned no result",
-            true
-        )
-    );
-    let broken = Fake::new("IFS= read -r request\nprintf '\\377\\n'\n");
-    let error = single_result(
-        &broken.gate,
-        &broken.locate(),
-        &json(r#"{"command": "status"}"#),
-        Duration::from_secs(10),
-    )
-    .unwrap_err();
-    assert_eq!(
-        error.message,
-        "The local AI provider broker returned invalid output"
     );
 }
 

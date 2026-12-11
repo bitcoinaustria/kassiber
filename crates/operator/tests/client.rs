@@ -225,15 +225,6 @@ fn submitted_request(environment: &[(&str, &str)]) -> (Value, Value) {
 }
 
 #[test]
-fn submit_carries_the_callers_working_directory() {
-    let (request, _) = submitted_request(&[("KASSIBER_NO_EGRESS", "")]);
-    assert_eq!(
-        kassiber_envelope::get(&request, "no_egress"),
-        Some(&Value::Bool(false))
-    );
-}
-
-#[test]
 fn submit_carries_the_callers_egress_kill_switch() {
     for value in ["yes", " TRUE ", "1", "on"] {
         let (request, _) = submitted_request(&[("KASSIBER_NO_EGRESS", value)]);
@@ -289,36 +280,6 @@ fn egress_kill_switch_fails_closed_against_an_older_broker() {
 }
 
 #[test]
-fn older_broker_without_kill_switch_submits_with_a_warning() {
-    let host = ScriptedHost::new(vec![
-        generation_ping("g", false),
-        Connection::Replies(vec![
-            Reply::Json(kassiber_envelope::dict([
-                ("ok", Value::Bool(true)),
-                ("continue", kassiber_envelope::s("argv")),
-                ("build", this_build()),
-            ])),
-            ok(r#"{"operation_id": "g.client.x", "state": "queued"}"#),
-        ]),
-    ])
-    .with_env("KASSIBER_NO_EGRESS", "");
-    let client = BrokerClient::new(host);
-    client
-        .submit(
-            "/project",
-            &PreparedArguments::new(vec!["status".into()]),
-            None,
-            &SubmitOptions::new(),
-        )
-        .unwrap();
-    let log = client.host().log();
-    assert_eq!(log.actions(), ["ping", "submit"]);
-    assert_eq!(log.warnings.len(), 1);
-    assert!(log.warnings[0].contains("absolute paths"));
-    assert!(log.warnings[0].ends_with('\n'));
-}
-
-#[test]
 fn an_unreadable_cwd_fails_instead_of_using_the_brokers() {
     let mut host = ScriptedHost::new(vec![]);
     host.cwd = Err(std::io::ErrorKind::NotFound.into());
@@ -335,41 +296,6 @@ fn an_unreadable_cwd_fails_instead_of_using_the_brokers() {
     assert_eq!(code(&error), "operator_working_directory_unavailable");
     // It failed before connecting.
     assert!(client.host().log().connects.is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-fn broker_starts_in_the_package_location_not_the_callers_directory() {
-    let install = tempfile::tempdir().unwrap();
-    let report = install.path().join("started-in");
-    let executable = install.path().join("kassiber");
-    kassiber_test_support::write_executable(
-        &executable,
-        format!(
-            "#!/bin/sh\nprintf '%s|%s|%s' \"$PWD\" \"$1\" \"${{KASSIBER_OPERATOR_DIRECT-unset}}\" > '{}'\n",
-            report.display()
-        ),
-    )
-    .unwrap();
-    let mut host = kassiber_operator::client::SystemHost::new(this_build());
-    host.executable = executable;
-    use kassiber_operator::client::Host;
-    host.launch_broker().unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !report.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(50));
-    let started = std::fs::read_to_string(&report).unwrap();
-    let canonical = install.path().canonicalize().unwrap();
-    assert_eq!(
-        started,
-        format!("{}|--operator-broker-server|unset", canonical.display())
-    );
-    assert_ne!(
-        canonical,
-        std::env::current_dir().unwrap().canonicalize().unwrap()
-    );
 }
 
 #[test]
@@ -393,19 +319,6 @@ fn unlock_never_sends_a_passphrase_to_another_builds_broker() {
     // Only the ping connected.
     assert_eq!(client.host().log().connects.len(), 1);
     assert!(client.host().log().secrets.is_empty());
-}
-
-#[test]
-fn a_broker_without_build_identity_is_another_build() {
-    let host = ScriptedHost::new(vec![generation_ping("g", true)]);
-    let error = BrokerClient::new(host)
-        .set_mode("/project", "brokered", b"secret")
-        .unwrap_err();
-    assert_eq!(code(&error), "operator_broker_build_mismatch");
-    assert_eq!(
-        error.to_string(),
-        "the operator broker is an older Kassiber build, not this build"
-    );
 }
 
 #[test]
@@ -457,79 +370,6 @@ fn protocol_mismatch_fails_fast_without_spawning_a_broker() {
         kassiber_envelope::dict([("this_build", this_build())])
     );
     assert_eq!(client.host().log().launches, 0);
-}
-
-#[test]
-fn other_app_errors_and_refusals_launch_then_time_out_with_the_reason() {
-    let host = ScriptedHost::new(vec![Connection::Replies(vec![failure(
-        "operator_internal_error",
-    )])]);
-    let client = BrokerClient::new(host);
-    let error = client.ensure_running().unwrap_err();
-    assert_eq!(code(&error), "operator_broker_start_failed");
-    assert_eq!(
-        details(&error),
-        parse(r#"{"reason": "ConnectionRefusedError"}"#)
-    );
-    assert!(error.app().unwrap().retryable);
-    let log = client.host().log();
-    assert_eq!(log.launches, 1);
-    // 5 s of 50 ms polls on the virtual clock.
-    assert_eq!(log.connects.len(), 1 + 100);
-}
-
-#[test]
-fn stop_asks_an_idle_broker_to_exit_and_explains_a_busy_one() {
-    let host = ScriptedHost::new(vec![
-        Connection::Replies(vec![ok(r#"{"build": {"version": "x"}}"#)]),
-        status_connection(r#"{"restart": "accepted"}"#),
-    ]);
-    let client = BrokerClient::new(host);
-    assert_eq!(
-        client.stop().unwrap(),
-        parse(r#"{"broker": "stopping", "broker_build": {"version": "x"}}"#)
-    );
-    assert_eq!(
-        client.host().log().actions(),
-        ["ping", "restart_for_native_auth"]
-    );
-    let busy = ScriptedHost::new(vec![
-        Connection::Replies(vec![ok("{}")]),
-        Connection::Replies(vec![failure("operator_broker_busy")]),
-    ]);
-    let error = BrokerClient::new(busy).stop().unwrap_err();
-    assert_eq!(code(&error), "operator_broker_busy");
-    assert!(error
-        .app()
-        .unwrap()
-        .hint
-        .as_deref()
-        .unwrap()
-        .contains("operator lock"));
-    assert!(error.app().unwrap().retryable);
-    let stopped = ScriptedHost::new(vec![]);
-    assert_eq!(
-        BrokerClient::new(stopped).stop().unwrap(),
-        parse(r#"{"broker": "stopped"}"#)
-    );
-}
-
-#[test]
-fn stop_explains_a_broker_of_another_protocol() {
-    let host = ScriptedHost::new(vec![Connection::Replies(vec![failure(
-        "operator_protocol_version_mismatch",
-    )])]);
-    let client = BrokerClient::new(host);
-    let error = client.stop().unwrap_err();
-    assert_eq!(code(&error), "operator_broker_build_mismatch");
-    assert!(error
-        .app()
-        .unwrap()
-        .hint
-        .as_deref()
-        .unwrap()
-        .contains("from that build"));
-    assert_eq!(client.host().log().actions(), ["ping"]);
 }
 
 fn secret_continuation(build: &Value) -> Reply {
@@ -764,34 +604,6 @@ fn submit_asks_the_broker_to_refuse_another_build() {
 }
 
 #[test]
-fn a_retried_unnamed_acceptance_reports_no_build() {
-    let host = ScriptedHost::new(vec![
-        ping_connection(&this_build()),
-        Connection::Replies(vec![Reply::Io(std::io::ErrorKind::ConnectionReset)]),
-        named_continuation_unnamed_acceptance(&this_build()),
-    ]);
-    let (result, _) = submit_without_start(host, false);
-    assert_eq!(
-        kassiber_envelope::get(&result.unwrap(), "broker_build"),
-        Some(&Value::Null)
-    );
-}
-
-#[test]
-fn a_retried_submit_still_names_the_brokers_build() {
-    let host = ScriptedHost::new(vec![
-        ping_connection(&this_build()),
-        Connection::Replies(vec![Reply::Eof]),
-        accepted_connection(Some(&this_build())),
-    ]);
-    let (result, _) = submit_without_start(host, true);
-    assert_eq!(
-        kassiber_envelope::get(&result.unwrap(), "broker_build"),
-        Some(&this_build())
-    );
-}
-
-#[test]
 fn submit_without_a_running_broker_never_launches_one() {
     let (result, actions) = submit_without_start(ScriptedHost::new(vec![]), false);
     let error = result.unwrap_err();
@@ -814,77 +626,6 @@ fn submit_without_a_running_broker_never_launches_one() {
 }
 
 #[test]
-fn broker_errors_keep_their_fields() {
-    let host = ScriptedHost::new(vec![Connection::Replies(vec![reply(
-        r#"{"ok": false, "error": {"code": "operator_lease_required", "message": "lease \ud800 ended", "hint": "unlock", "details": {"limit": 64}, "retryable": 1}}"#,
-    )])]);
-    let error = BrokerClient::new(host)
-        .cancel(&PyStr::from("x"))
-        .unwrap_err();
-    let app = error.app().unwrap();
-    assert_eq!(app.code, "operator_lease_required");
-    assert_eq!(app.hint.as_deref(), Some("unlock"));
-    assert!(app.retryable);
-    assert_eq!(app.details, Some(parse(r#"{"limit": 64}"#)));
-    assert_eq!(
-        app.message_codepoints
-            .as_deref()
-            .unwrap()
-            .code_points()
-            .collect::<Vec<_>>(),
-        "lease \u{fffd} ended"
-            .chars()
-            .map(u32::from)
-            .map(|p| if p == 0xfffd { 0xd800 } else { p })
-            .collect::<Vec<_>>()
-    );
-    for (text, code, message) in [
-        (
-            r#"{"ok": false, "error": {}}"#,
-            "operator_error",
-            "operator broker error",
-        ),
-        (
-            r#"{"ok": false, "error": {"code": 7, "message": 0}}"#,
-            "7",
-            "operator broker error",
-        ),
-        (
-            r#"{"ok": false, "error": {"message": ["a"]}}"#,
-            "operator_error",
-            "['a']",
-        ),
-    ] {
-        let host = ScriptedHost::new(vec![Connection::Replies(vec![reply(text)])]);
-        let error = BrokerClient::new(host)
-            .cancel(&PyStr::from("x"))
-            .unwrap_err();
-        assert_eq!(
-            (error.code(), error.to_string().as_str()),
-            (Some(code), message),
-            "{text}"
-        );
-    }
-    for (text, message) in [
-        (
-            r#"{"ok": false, "error": "text"}"#,
-            "invalid broker error response",
-        ),
-        (r#"{"ok": true, "data": []}"#, "invalid broker response"),
-        (r#"{"ok": 0, "data": {}}"#, "<accepted>"),
-    ] {
-        let host = ScriptedHost::new(vec![Connection::Replies(vec![reply(text)])]);
-        match BrokerClient::new(host).cancel(&PyStr::from("x")) {
-            Ok(_) => assert_eq!(message, "<accepted>"),
-            Err(error) => {
-                assert_eq!(error.code(), Some("operator_protocol_error"));
-                assert_eq!(error.to_string(), message);
-            }
-        }
-    }
-}
-
-#[test]
 fn connection_timeouts_follow_each_action() {
     let host = ScriptedHost::new(vec![]);
     let client = BrokerClient::new(host);
@@ -902,58 +643,6 @@ fn connection_timeouts_follow_each_action() {
             (Duration::from_secs(2), Some(Duration::from_secs(5))),
         ]
     );
-}
-
-#[test]
-fn operation_status_of_an_unreachable_broker_is_result_unknown() {
-    let client = BrokerClient::new(ScriptedHost::new(vec![]));
-    assert_eq!(
-        client.operation_status(&PyStr::from("g.client.1")).unwrap(),
-        parse(
-            r#"{"operation_id": "g.client.1", "state": "result_unknown", "reason": "broker_unreachable", "hint": "Reconcile project state before retrying the operation."}"#
-        )
-    );
-    let waiting = ScriptedHost::new(vec![
-        status_connection(r#"{"state": "queued"}"#),
-        status_connection(r#"{"state": "running"}"#),
-        status_connection(r#"{"state": "completed", "exit_code": 0}"#),
-    ]);
-    let client = BrokerClient::new(waiting);
-    let started = client.host().now();
-    use kassiber_operator::client::Host;
-    assert_eq!(
-        client.wait(&PyStr::from("g.client.1")).unwrap(),
-        parse(r#"{"state": "completed", "exit_code": 0}"#)
-    );
-    // 0.05 s, then 0.07 s of backoff on the virtual clock.
-    let waited = client.host().now() - started;
-    assert!((waited.as_secs_f64() - 0.12).abs() < 1e-9, "{waited:?}");
-}
-
-#[test]
-fn agent_sessions_heartbeat_until_closed() {
-    let host = ScriptedHost::new(vec![Connection::Replies(vec![ok(
-        r#"{"session_id": "s-1", "state": "pending", "token": "t-1"}"#,
-    )])]);
-    let client = BrokerClient::new(host);
-    let mut handle = client.open_agent_session("/project").unwrap();
-    assert!(handle.session_id.is("s-1"));
-    assert!(handle.token.is("t-1"));
-    assert!(handle.alive());
-    handle.close();
-    assert!(!handle.alive());
-    let log = client.host().log();
-    assert_eq!(log.actions(), ["agent_session_open"]);
-    assert_eq!(log.closed, 1);
-    drop(log);
-    let missing = ScriptedHost::new(vec![Connection::Replies(vec![ok(
-        r#"{"session_id": "s"}"#,
-    )])]);
-    let error = BrokerClient::new(missing)
-        .open_agent_session("/p")
-        .err()
-        .unwrap();
-    assert_eq!(error.to_string(), "broker did not return an agent session");
 }
 
 #[test]

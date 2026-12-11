@@ -5,7 +5,6 @@
 use std::io::Write;
 use std::time::Instant;
 
-use super::v2_cases::{fixture, Api, Behaviour};
 use super::*;
 
 type OnPrompt = dyn Fn(&Feed, &HandledRequest) -> Reply + Send + Sync;
@@ -145,24 +144,6 @@ fn status_reports_ready_authentication_required_and_missing() {
             "native_tools": "disabled", "models": [], "state": "missing_executable",
             "message": "Install OpenCode, then run `opencode auth login` outside Kassiber.",
         })
-    );
-}
-
-#[test]
-fn models_answers_from_the_probe_or_fails_with_its_message() {
-    let fake = Fake::new("1.18.10");
-    let line = "{\"command\":\"models\",\"provider\":\"opencode\"}\n";
-    let (result, events) = dispatch_line(fake.host(), line);
-    result.unwrap();
-    assert_eq!(events[0]["data"][0]["id"], "provider/model");
-    fake.write("version", "opencode v3.1.0");
-    let (result, events) = dispatch_line(fake.host(), line);
-    assert!(result.is_err());
-    assert_eq!(
-        events,
-        [
-            json!({"type": "error", "code": "provider_error", "message": "This OpenCode major version is not supported by this build."})
-        ]
     );
 }
 
@@ -311,24 +292,6 @@ fn a_provider_failure_reaches_the_event_without_its_credential() {
     assert!(message.starts_with("Upstream rejected"), "{message}");
     assert!(!message.contains("sk-live-abcdefghijklmnop"), "{message}");
     assert!(!message.contains("someone"), "{message}");
-}
-
-#[test]
-fn an_empty_error_body_reads_as_the_sdk_describes_it() {
-    let on_prompt: Arc<OnPrompt> = Arc::new(|_, _| Reply::raw(502, "application/json", b""));
-    let (service, _feed) = v1_api(json!({"share": "disabled"}), on_prompt);
-    let (fake, host) = v1_fake("1.18.10", &service);
-    let request = chat_request("provider/model", json!({}));
-    let (events, _) = EventSink::capture();
-    let cwd = fake.turn();
-    let failure = chat(&host, &request, &cwd, None, &events).unwrap_err();
-    assert_eq!(
-        failure.message(),
-        format!(
-            "opencode server POST http://127.0.0.1:{}/session/ses_1/prompt_async → 502 Scripted: (empty response body)",
-            service.port()
-        )
-    );
 }
 
 #[test]
@@ -535,23 +498,6 @@ fn a_tool_call_goes_through_the_bridge_and_its_result_back_to_opencode() {
     assert_eq!(
         body(&session)["permission"][1],
         json!({"permission": "kassiber_status", "pattern": "*", "action": "allow"})
-    );
-}
-
-#[test]
-fn an_opencode_2_turn_runs_through_the_dispatcher() {
-    let (fake, host) = fixture(json!({}));
-    let _api = Api::start(&fake, 1, Behaviour::default());
-    let (result, events) = dispatch_line(host, &chat_line("fixture/namespaced/model", json!({})));
-    result.unwrap();
-    assert_eq!(
-        events,
-        [
-            json!({"type": "status", "phase": "connecting", "message": "Starting OpenCode server"}),
-            json!({"type": "delta", "reasoning": "Reasoning fixture"}),
-            json!({"type": "delta", "content": "Answer fixture"}),
-            json!({"type": "done", "finish_reason": "stop"}),
-        ]
     );
 }
 

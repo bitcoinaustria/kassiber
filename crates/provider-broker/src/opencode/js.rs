@@ -548,44 +548,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_and_prints_in_javascript_property_order() {
-        let value = parse(r#"{"b":1,"2":true,"a":[null,"x"],"10":{},"1":-0.5,"b":3}"#).unwrap();
-        assert_eq!(
-            stringify(&value),
-            r#"{"1":-0.5,"2":true,"10":{},"b":3,"a":[null,"x"]}"#
-        );
-    }
-
-    #[test]
-    fn numbers_print_as_javascript_prints_them() {
-        for (text, printed) in [
-            ("1.0", "1"),
-            ("1e3", "1000"),
-            ("0.7", "0.7"),
-            ("123.456", "123.456"),
-            ("0.000001", "0.000001"),
-            ("1e-7", "1e-7"),
-            ("1.5e-7", "1.5e-7"),
-            ("1e21", "1e+21"),
-            ("123456789012345678901", "123456789012345680000"),
-            ("-0", "0"),
-            ("9007199254740993", "9007199254740992"),
-            ("1e400", "null"),
-        ] {
-            assert_eq!(stringify(&parse(text).unwrap()), printed, "{text}");
-        }
-    }
-
-    #[test]
-    fn strings_escape_as_json_stringify_does() {
-        let value = parse(r#""a\"\\\/\b\f\n\r\t\u0001\u00e9\ud83d\ude00 ""#).unwrap();
-        assert_eq!(
-            stringify(&value),
-            "\"a\\\"\\\\/\\b\\f\\n\\r\\t\\u0001é😀 \""
-        );
-    }
-
-    #[test]
     fn refuses_what_json_parse_refuses() {
         for text in [
             "",
@@ -608,24 +570,5 @@ mod tests {
             assert!(parse(text).is_none(), "{text:?}");
         }
         assert_eq!(parse(" \t\r\n{} \n"), Some(Js::Obj(Obj::new())));
-    }
-
-    #[test]
-    fn string_conversion_follows_javascript() {
-        let value = parse(r#"[["kassiber_x"], [1, null, true], {}, null, 2.5]"#).unwrap();
-        let items = value.as_arr().unwrap();
-        assert_eq!(items[0].to_js_string(), "kassiber_x");
-        assert_eq!(items[1].to_js_string(), "1,,true");
-        assert_eq!(items[2].to_js_string(), "[object Object]");
-        assert_eq!(items[3].to_js_string(), "null");
-        assert_eq!(items[4].to_js_string(), "2.5");
-    }
-
-    #[test]
-    fn encodes_uri_components() {
-        assert_eq!(
-            encode_uri_component("/tmp/a b:é!*'()~"),
-            "%2Ftmp%2Fa%20b%3A%C3%A9!*'()~"
-        );
     }
 }

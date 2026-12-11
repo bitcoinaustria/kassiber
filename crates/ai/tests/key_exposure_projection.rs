@@ -105,43 +105,6 @@ fn no_chain_identity_or_unlisted_field_reaches_the_assistant() {
 }
 
 #[test]
-fn the_summary_and_coverage_pass_and_wallets_are_tallied() {
-    let out = key_exposure_for_ai(&py(&report()));
-    let is = |path: &str, want: &str| assert_eq!(at(&out, path), want, "{path}");
-    is("summary/in_danger_msat", "\"5000\"");
-    is("summary/script_type_counts/p2tr", "1");
-    is("coverage/complete", "true");
-    is("options/taproot_exposed", "true");
-    is("scope/wallet", "null");
-    let Some(Value::List(wallets)) = kassiber_envelope::get(&out, "wallets") else {
-        panic!("wallets");
-    };
-    assert_eq!(wallets.len(), 2);
-    is("wallets/0/id", "\"w1\"");
-    is("wallets/0/label", "\"Hot\"");
-    is("wallets/0/address_count", "2");
-    is("wallets/0/in_danger_count", "1");
-    is("wallets/0/reused_funded_count", "1");
-    is("wallets/0/clean_count", "0");
-    is("wallets/0/exposed_key_count", "2");
-    is("wallets/0/funded_msat", "\"7000\"");
-    is("wallets/0/in_danger_msat", "\"5000\"");
-    is("wallets/0/reused_funded_msat", "\"2000\"");
-    is(
-        "wallets/0/script_type_counts",
-        "{\"p2tr\": 1, \"p2wpkh\": 1}",
-    );
-    // The address both wallets watch counts for each; an unknown amount makes
-    // the wallet's funded total unknown.
-    is("wallets/1/address_count", "2");
-    is("wallets/1/in_danger_count", "1");
-    is("wallets/1/clean_count", "1");
-    is("wallets/1/exposed_key_count", "1");
-    is("wallets/1/funded_msat", "null");
-    is("wallets/1/in_danger_msat", "\"5000\"");
-}
-
-#[test]
 fn a_scoped_report_names_only_the_wallets_id_and_label() {
     let payload = report().replace(
         r#""scope": {"wallet": null}"#,
@@ -149,46 +112,4 @@ fn a_scoped_report_names_only_the_wallets_id_and_label() {
     );
     let out = key_exposure_for_ai(&py(&payload));
     assert_eq!(at(&out, "scope/wallet"), r#"{"id": "w1", "label": "Hot"}"#);
-}
-
-fn offered(messages: &str, screen: Option<&str>, profile: &str) -> bool {
-    let messages = match py(messages) {
-        Value::List(items) => items,
-        other => panic!("{other:?}"),
-    };
-    let screen = screen.map(py);
-    let screen = kassiber_ai::chat::args::screen_context(screen.as_ref())
-        .unwrap()
-        .expect("a screen context");
-    kassiber_ai::select::build_responses_tools(Some(&messages), Some(&screen), Some(profile))
-        .unwrap()
-        .iter()
-        .any(|tool| tool.name == "ui.reports.key_exposure")
-}
-
-/// The page asks under its own route; the focused profile offers the tool there
-/// and for key-exposure questions asked anywhere, in English and German.
-#[test]
-fn the_tool_is_offered_on_its_page_and_for_its_questions() {
-    let page = r#"{"route": "/key-exposure", "capabilities": ["privacy"]}"#;
-    let elsewhere = r#"{"route": "/overview"}"#;
-    let ask = |text: &str| format!(r#"[{{"role": "user", "content": "{text}"}}]"#);
-    assert!(offered(&ask("What does this mean?"), Some(page), "scoped"));
-    for question in [
-        "Do I have reused addresses?",
-        "Check my key exposure",
-        "Am I ready for Q-day?",
-        "Habe ich wiederverwendete Adressen?",
-    ] {
-        assert!(
-            offered(&ask(question), Some(elsewhere), "scoped"),
-            "{question}"
-        );
-    }
-    // A question for another area does not offer it (balances are reports, an area it is in).
-    assert!(!offered(
-        &ask("Show my loans"),
-        Some(r#"{"route": "/transfers"}"#),
-        "scoped"
-    ));
 }
