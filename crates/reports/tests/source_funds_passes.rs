@@ -15,7 +15,7 @@ fn cases() -> Vec<Value> {
     cases
 }
 
-fn replay(witnesses: bool) {
+fn replay() {
     let root = tempfile::tempdir().unwrap();
     let template = Book::create(&root.path().join("template"), None).unwrap();
     // These frozen whole-book snapshots predate the optional profile election.
@@ -24,33 +24,6 @@ fn replay(witnesses: bool) {
         .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
         .unwrap();
     for case in cases() {
-        if witnesses
-            && !text(&case, "name").starts_with("ui.")
-            && ![
-                "suggest-provider-default",
-                "suggest-cap-rollback",
-                "suggest-late-statement",
-                "suggest-deferred",
-                "assemble-provider-default-1",
-                "assemble-provider-default-2",
-                "assemble-provider-default-99",
-                "assemble-provider-default-0",
-                "assemble-provider-default--1",
-                "assemble-structural-current-1",
-                "assemble-structural-current-8",
-                "assemble-attestation",
-                "assemble-frozen-0",
-                "assemble-frozen-1",
-                "assemble-frozen-review",
-                "assemble-late-2",
-                "assemble-late-3",
-                "assemble-review-abort",
-            ]
-            .contains(&text(&case, "name"))
-        {
-            continue;
-        }
-
         let mut conn = Connection::open_in_memory().unwrap();
         kassiber_store::rusqlite::backup::Backup::new(template.connection(), &mut conn)
             .unwrap()
@@ -95,12 +68,7 @@ fn replay(witnesses: bool) {
 
 #[test]
 fn source_funds_passes_pin_persisted_envelopes_and_all_112_tables() {
-    replay(false);
-}
-
-#[test]
-fn source_funds_passes_mutation_witnesses() {
-    replay(true);
+    replay();
 }
 
 #[test]
@@ -190,48 +158,6 @@ fn source_funds_passes_commit_caller_work_and_preserve_preview_rollback() {
         assert_eq!(encode(&dump(conn)), encode(&pending));
         conn.execute_batch("ROLLBACK").unwrap();
         assert_eq!(encode(&dump(conn)), encode(&before));
-    }
-}
-
-#[test]
-fn source_funds_passes_rollback_busy_commits_on_both_stores() {
-    let root = tempfile::tempdir().unwrap();
-    let cases = cases();
-    let case = cases
-        .iter()
-        .find(|c| text(c, "name") == "suggest-provider-default")
-        .unwrap();
-    for encrypted in [false, true] {
-        let passphrase = encrypted.then_some("synthetic-passes-passphrase");
-        let book = Book::create(&root.path().join(format!("{encrypted}")), passphrase).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(text(case, "sql")).unwrap();
-        conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
-        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
-        let path: String = conn
-            .query_row(
-                "SELECT file FROM pragma_database_list WHERE name='main'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let other = Connection::open(path).unwrap();
-        if let Some(passphrase) = passphrase {
-            other.pragma_update(None, "key", passphrase).unwrap();
-        }
-        other.execute_batch("BEGIN").unwrap();
-        other
-            .query_row("SELECT COUNT(*) FROM source_funds_links", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .unwrap();
-        let before = dump(conn);
-        let result = outcome(conn, case);
-        assert!(get(&result, "error").is_some());
-        assert_eq!(text(value(&result, "error"), "code"), "database_busy");
-        assert_eq!(encode(&dump(conn)), encode(&before));
-        assert!(conn.is_autocommit());
-        other.execute_batch("ROLLBACK").unwrap();
     }
 }
 

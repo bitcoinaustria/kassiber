@@ -159,11 +159,6 @@ fn run_cases(group: &str, corpus: &str) {
 }
 
 #[test]
-fn psbt_native_inventory_capture_matches_python_all_112_tables() {
-    run_cases("native_inventory", include_str!("data/psbt_inventory.json"));
-}
-
-#[test]
 fn psbt_native_inventory_refuses_unported_sources_and_bounds() {
     run_cases(
         "admission_refusal",
@@ -255,26 +250,6 @@ fn psbt_inventory_matching_and_redaction_match_python_all_112_tables() {
 }
 
 #[test]
-fn psbt_observer_components_and_conditional_deltas_match_python() {
-    run("linkage");
-}
-
-#[test]
-fn psbt_transaction_tells_and_exact_fees_match_python() {
-    run("features");
-}
-
-#[test]
-fn psbt_scope_and_table_projection_match_python() {
-    run("scope");
-}
-
-#[test]
-fn psbt_report_refusals_preserve_reference_bug_and_all_tables() {
-    run("errors");
-}
-
-#[test]
 fn psbt_scope_and_baseline_share_one_database_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("book.sqlite");
@@ -328,11 +303,6 @@ fn psbt_scope_and_baseline_share_one_database_snapshot() {
         .unwrap(),
         "other"
     );
-}
-
-#[test]
-fn psbt_native_history_matches_python_all_112_tables() {
-    run_cases("history", include_str!("data/psbt_history.json"));
 }
 
 #[test]

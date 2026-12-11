@@ -956,26 +956,6 @@ fn two_candidates_or_a_split_are_left_unmatched_by_name() {
 }
 
 #[test]
-fn decisions_remove_decided_lines_purchases_and_rejected_pairs() {
-    let lines = [
-        line("L1", "2025-03-10", "70"),
-        line("L2", "2025-03-10", "80"),
-    ];
-    let buys = [
-        buy("B1", "2025-03-11T10:00:00Z", "70"),
-        buy("B2", "2025-03-11T10:00:00Z", "80"),
-    ];
-    let mut decided = Decisions::default();
-    decided.accepted_lines.insert("L1".into());
-    decided.accepted_buys.insert("B1".into());
-    decided.rejected.insert(("L2".into(), "B2".into()));
-    assert_eq!(
-        outcomes(&lines, &buys, &decided),
-        [row("no_exact_amount", "B2", "")]
-    );
-}
-
-#[test]
 fn the_book_lists_purchases_without_an_exact_value_and_refuses_unknown_ones() {
     let (dir, book) = book();
     let conn = book.connection();

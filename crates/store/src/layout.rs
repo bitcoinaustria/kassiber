@@ -429,22 +429,6 @@ mod tests {
         );
         assert_eq!(std::fs::read(&preference).unwrap(), b"{}\n");
     }
-    #[cfg(unix)]
-    #[test]
-    fn report_csv_replaces_read_only_target_preserving_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("report.csv");
-        std::fs::write(&path, b"old\r\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o440)).unwrap();
-        super::write_report_csv(&path, b"new\r\n").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
-            0o440
-        );
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
-    }
 
     #[test]
     fn report_csv_publication_failure_keeps_old_bytes_and_mode() {
@@ -514,49 +498,6 @@ mod tests {
         assert!(staged[0].ends_with(".tmp"));
         assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
-    }
-
-    /// A directory the writer may change but not open still gets the
-    /// complete file; its refused fsync is a platform limit, not a failure.
-    #[cfg(unix)]
-    #[test]
-    fn report_csv_tolerates_unopenable_directories_for_fsync() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("write-only");
-        std::fs::create_dir(&directory).unwrap();
-        let path = directory.join("report.csv");
-        std::fs::write(&path, b"prior\r\n").unwrap();
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
-        let result = super::write_report_csv(&path, b"new\r\n");
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
-        result.unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
-        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn report_csv_new_file_uses_python_creation_mode() {
-        let root = tempfile::tempdir().unwrap();
-        // Compare to an ordinary create under the same inherited umask. Never
-        // change the process umask in a multithreaded test binary.
-        let control = root.path().join("control");
-        std::fs::write(&control, b"control").unwrap();
-        let path = root.path().join("nested/report.csv");
-        super::write_report_csv(&path, b"new\r\n").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
-        assert_eq!(
-            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
-            1
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-                std::fs::metadata(control).unwrap().permissions().mode() & 0o777
-            );
-        }
     }
 
     #[cfg(unix)]

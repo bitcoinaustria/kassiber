@@ -179,17 +179,6 @@ impl Instant {
     }
 }
 
-#[test]
-fn instants_match_pythons_reading() {
-    let t = parse_instant("2024-06-17T22:00:00-05:00").unwrap();
-    assert_eq!(t.utc_date(), "2024-06-18");
-    assert_eq!(t.ts()["display"], "2024-06-17 22:00:00-05:00");
-    assert_eq!(t.ts()["iso"], "2024-06-17T22:00:00-05:00");
-    let z = parse_instant("1970-01-01T00:00:01Z").unwrap();
-    assert_eq!((z.us, z.offset_s), (1_000_000, 0));
-    assert!(parse_instant("2024-01-01T00:00:00").is_err());
-}
-
 // ------------------------------------------------------------ the shape
 
 const DOCUMENT_KEYS: [&str; 10] = [

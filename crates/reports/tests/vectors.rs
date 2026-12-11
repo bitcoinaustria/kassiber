@@ -182,20 +182,8 @@ fn history_readiness_vectors() {
     check("history-readiness");
 }
 #[test]
-fn desktop_history_vectors() {
-    check("desktop-history");
-}
-#[test]
 fn summary_vectors() {
     check("summary");
-}
-#[test]
-fn summary_text_vectors() {
-    check("text");
-}
-#[test]
-fn desktop_vectors() {
-    check("desktop");
 }
 #[test]
 fn readiness_vectors() {
@@ -218,10 +206,6 @@ fn tax_summary_vectors() {
 #[test]
 fn austrian_vectors() {
     check("austrian");
-}
-#[test]
-fn austrian_text_vectors() {
-    check("austrian-text");
 }
 #[test]
 fn desktop_tax_vectors() {

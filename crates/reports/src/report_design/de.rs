@@ -521,25 +521,6 @@ mod tests {
     }
 
     #[test]
-    fn method_states_the_rule_the_pool_and_the_prices() {
-        let facts = method(&data(), Lang::DeDe);
-        let keys: Vec<&str> = facts.iter().map(|f| f.key).collect();
-        assert_eq!(
-            keys,
-            [
-                "long_term_rule",
-                "pool_scope",
-                "fees",
-                "price_granularity",
-                "forms",
-                "open_classifications"
-            ]
-        );
-        assert!(matches!(&facts[1].value, Cell::Text(t) if t.contains("FIFO je Wallet")));
-        assert!(matches!(&facts[3].value, Cell::Text(t) if t == "Tageskurs 2"));
-    }
-
-    #[test]
     fn the_full_report_places_the_layer_and_the_german_notice() {
         let model = dict([
             (

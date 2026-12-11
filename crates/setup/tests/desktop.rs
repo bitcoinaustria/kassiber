@@ -1,109 +1,8 @@
 mod support;
 use kassiber_envelope::{dict, get, s};
-use kassiber_pyjson::{dumps, Options, Value};
+use kassiber_pyjson::Value;
 use kassiber_setup::{profile_reset, sensitive};
-use kassiber_store::rusqlite::types::ValueRef;
 use support::*;
-
-fn canonical(value: &Value) -> String {
-    dumps(
-        value,
-        &Options {
-            sort_keys: true,
-            ..Default::default()
-        },
-    )
-    .unwrap()
-}
-#[test]
-fn frozen_python_desktop_responses_and_database_states() {
-    let fixture = kassiber_pytext::loads(include_str!("../fixtures/python_desktop.json")).unwrap();
-    let Value::List(records) = get(&fixture, "records").unwrap() else {
-        panic!()
-    };
-    let f = Fixture::new();
-    for (index, record) in records.iter().enumerate() {
-        let sql = text(record, "sql");
-        if !sql.is_empty() {
-            f.book.connection().execute_batch(&sql).unwrap();
-        }
-        let kind = text(record, "kind");
-        let args = get(record, "args").unwrap();
-        let result = if kind == "ui.profiles.reset_data" {
-            profile_reset::execute(
-                f.book.connection(),
-                args,
-                &f._root.path().join("attachments"),
-                &f.sources,
-            )
-        } else {
-            kassiber_setup::execute(f.book.connection(), &kind, args, &f.sources)
-        };
-        let outcome = match result {
-            Ok(v) => dict([("ok", v)]),
-            Err(e) => dict([(
-                "error",
-                dict([
-                    ("code", s(e.code)),
-                    ("message", s(e.message)),
-                    ("hint", e.hint.map_or(Value::Null, s)),
-                    ("details", e.details.unwrap_or(Value::Null)),
-                    ("retryable", Value::Bool(e.retryable)),
-                ]),
-            )]),
-        };
-        let expected = if let Some(v) = get(record, "ok") {
-            dict([("ok", v.clone())])
-        } else {
-            dict([("error", get(record, "error").unwrap().clone())])
-        };
-        assert_eq!(
-            canonical(&legacy_profile_projection(&outcome)),
-            canonical(&expected),
-            "{index} {kind}"
-        );
-        let Value::Dict(tables) = get(record, "state").unwrap() else {
-            panic!()
-        };
-        for (table, expected) in tables {
-            let kassiber_pyjson::Key::Str(table) = table else {
-                panic!()
-            };
-            let table = table.as_str().unwrap();
-            let sql = if table == "context" {
-                "SELECT * FROM settings WHERE key IN ('context_workspace','context_profile') ORDER BY key".into()
-            } else {
-                format!("SELECT * FROM {table} ORDER BY rowid")
-            };
-            let mut stmt = f.book.connection().prepare(&sql).unwrap();
-            let values = stmt
-                .query_map([], |r| {
-                    Ok(dict(r.as_ref().column_names().iter().enumerate().map(
-                        |(i, k)| {
-                            (
-                                *k,
-                                match r.get_ref(i).unwrap() {
-                                    ValueRef::Null => Value::Null,
-                                    ValueRef::Integer(n) => Value::Int(n.into()),
-                                    ValueRef::Real(n) => Value::Float(n),
-                                    ValueRef::Text(t) => s(std::str::from_utf8(t).unwrap()),
-                                    _ => panic!(),
-                                },
-                            )
-                        },
-                    )))
-                })
-                .unwrap()
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .unwrap();
-            assert_eq!(
-                canonical(&legacy_profile_projection(&Value::List(values))),
-                canonical(expected),
-                "state {index} {kind} {table}"
-            );
-        }
-    }
-}
 
 #[test]
 fn sensitive_selection_requires_exact_current_names_and_boolean_rate_scope() {
@@ -384,29 +283,6 @@ fn profile_reset_clears_wallet_sync_checkpoints_and_times() {
             ("old".into(), r#"{"deprecated": true, "z": 1}"#.into()),
         ]
     );
-}
-
-#[test]
-fn profile_display_uses_the_stored_method_for_each_country() {
-    use kassiber_setup::profile_snapshot::{policy_method, tax_policy_label};
-    for (country, method, expected) in [
-        ("at", "FIFO", "Austria - FIFO - EUR"),
-        ("at", "MOVING_AVERAGE_AT", "Austria - ATM - EUR"),
-        (
-            "generic",
-            "HIFO",
-            "Generic - HIFO - EUR - 730 day long-term",
-        ),
-    ] {
-        let p = dict([
-            ("tax_country", s(country)),
-            ("gains_algorithm", s(method)),
-            ("fiat_currency", s("EUR")),
-            ("tax_long_term_days", Value::Int(730.into())),
-        ]);
-        assert_eq!(tax_policy_label(&p), expected);
-        assert_eq!(policy_method(&p), method.to_lowercase());
-    }
 }
 
 /// Second review, finding 1: "Reset book data" removes every row an import

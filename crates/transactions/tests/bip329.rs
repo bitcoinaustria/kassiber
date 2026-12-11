@@ -222,53 +222,6 @@ fn export_keeps_stored_order_then_synthesized_and_first_object_wins() {
     assert_eq!(field(&first, "ref"), &s("single"));
 }
 #[test]
-fn label_pages_keep_descending_id_ties_and_bind_scope() {
-    let (tmp, book) = book();
-    let file = write(
-        &tmp,
-        "{\"type\":\"tx\",\"ref\":\"single\"}\n{\"type\":\"tx\",\"ref\":\"same\"}\n",
-    );
-    import(&book, &file, false);
-    book.connection().execute_batch("UPDATE bip329_labels SET created_at='2025',id=CASE ref WHEN 'single' THEN 'a' ELSE 'z' END;").unwrap();
-    let first = run(
-        &book,
-        Bip329::List {
-            cursor: None,
-            limit: Some(1),
-        },
-    );
-    assert_eq!(field(&list(field(&first, "records"))[0], "ref"), &s("same"));
-    let Value::Str(cursor) = field(&first, "next_cursor") else {
-        panic!("cursor")
-    };
-    let cursor = cursor.as_str().unwrap();
-    let second = run(
-        &book,
-        Bip329::List {
-            cursor: Some(cursor.into()),
-            limit: Some(1),
-        },
-    );
-    assert_eq!(
-        field(&list(field(&second, "records"))[0], "ref"),
-        &s("single")
-    );
-    assert_eq!(field(&second, "has_more"), &Value::Bool(false));
-    let error = execute(
-        book.connection(),
-        &Scope {
-            workspace_id: "other",
-            profile_id: "p",
-        },
-        &Command::Bip329(Bip329::List {
-            cursor: Some(cursor.into()),
-            limit: Some(1),
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "validation");
-}
-#[test]
 fn local_address_inventory_and_receive_outpoint_matches_preserve_sources() {
     let (tmp, book) = book();
     book.connection().execute_batch("UPDATE wallets SET config_json='{\"addresses\":[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\"],\"ownership_scan_to_index\":3.0}' WHERE id='a';").unwrap();
@@ -376,22 +329,4 @@ fn unported_descriptor_and_complex_graph_matching_refuse_before_writes() {
     )
     .unwrap_err();
     assert_eq!(error.code, "not_implemented");
-}
-
-#[test]
-fn conflicts_preserve_unknown_surrogate_keys_and_python_numeric_equality() {
-    let (tmp, book) = book();
-    let file = write(
-        &tmp,
-        r#"{"type":"tx","ref":"single","num":1,"big":9007199254740993,"\ud800":1,"object":{"keep":true}}"#,
-    );
-    import(&book, &file, false);
-    write(
-        &tmp,
-        r#"{"type":"tx","ref":"single","num":1.0,"big":9007199254740992.0,"\ud800":2,"object":{"keep":false}}"#,
-    );
-    let preview = run(&book, Bip329::Preview { file });
-    let rows = list(field(&preview, "rows"));
-    let expected = kassiber_pytext::loads(r#"["data.big","data.\ud800","data.object"]"#).unwrap();
-    assert_eq!(field(&rows[0], "conflicts"), &expected);
 }

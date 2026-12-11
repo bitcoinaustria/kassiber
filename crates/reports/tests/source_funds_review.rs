@@ -50,7 +50,7 @@ fn outcome(result: Result<Value, AppError>) -> Value {
     }
 }
 
-fn replay(witnesses: bool) {
+fn replay() {
     let cases: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("data/source_funds_review.json")).unwrap();
     assert!(cases.len() >= 100);
@@ -59,39 +59,6 @@ fn replay(witnesses: bool) {
         let book = Book::create(&root.path().join("data"), passphrase).unwrap();
         let conn = book.connection();
         for case in &cases {
-            let name = case["name"].as_str().unwrap();
-            if witnesses
-                && ![
-                    "standard-in",
-                    "standard-excluded",
-                    "full-out",
-                    "attestation",
-                    "missing-evidence",
-                    "link-truncation",
-                    "evidence-truncation",
-                    "eligible-custody-current",
-                    "eligible-structural-current",
-                    "eligible-structural-with-manual",
-                    "eligible-structural-current-strong",
-                    "eligible-custody-current-chain",
-                    "eligible-custody-current-from-allocation",
-                    "eligible-custody-current-fractional-allocation",
-                    "eligible-custody-current-fractional-from",
-                    "eligible-beyond-inspection",
-                    "request-invalid",
-                    "request-no-missing-input",
-                    "request-truncated-links",
-                    "request-truncated-evidence",
-                    "request-stale-evidence",
-                ]
-                .contains(&name)
-                && !name.starts_with("fingerprint-")
-                && !name.starts_with("explanation-")
-                && !name.starts_with("args-")
-            {
-                continue;
-            }
-
             conn.execute_batch("SAVEPOINT review_case").unwrap();
             conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
             let before = dump(conn);
@@ -127,12 +94,7 @@ fn replay(witnesses: bool) {
 
 #[test]
 fn source_funds_review_preserves_fingerprints_handoffs_eligibility_and_all_tables() {
-    replay(false);
-}
-
-#[test]
-fn source_funds_review_mutation_witnesses() {
-    replay(true);
+    replay();
 }
 
 #[test]

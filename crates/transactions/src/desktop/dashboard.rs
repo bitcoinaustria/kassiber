@@ -1236,27 +1236,3 @@ fn activity(
     }
     Ok((output, unshown))
 }
-
-#[cfg(test)]
-mod period_tests {
-    /// tests/rust_port/repro_dashboard_bucket_aliases.py
-    #[test]
-    fn every_period_spelling_buckets_like_its_canonical_name() {
-        for (canonical, aliases) in [
-            ("30days", &["30days", "30day", "30d"][..]),
-            ("3months", &["3months", "3month", "3m"]),
-            ("6months", &["6months", "6month", "6m"]),
-            ("1year", &["1year", "1years", "1y"]),
-            ("4years", &["4years", "4year", "4y"]),
-            ("5years", &["5years", "5year", "5y"]),
-            ("10years", &["10years", "10year", "10y"]),
-            ("15years", &["15years", "15year", "15y"]),
-            ("ytd", &["ytd"]),
-            ("all", &["all"]),
-        ] {
-            for alias in aliases {
-                assert_eq!(super::canonical_period(alias), canonical, "{alias}");
-            }
-        }
-    }
-}

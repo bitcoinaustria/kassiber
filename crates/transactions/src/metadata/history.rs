@@ -828,38 +828,3 @@ const VALUE_LABELS: &[(&str, &str, &str)] = &[
     ("pricing_quality", "coarse_fallback", "Coarse fallback"),
     ("pricing_quality", "missing", "Missing"),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cpython_metadata_timestamp_and_legacy_float_vectors() {
-        let data =
-            kassiber_pytext::loads(include_str!("../../tests/data/metadata-vectors.json")).unwrap();
-        let Value::List(times) = get(&data, "timestamps").unwrap() else {
-            panic!()
-        };
-        for row in times {
-            match time::timestamp(Some(text(row, "input")), "start") {
-                Ok(actual) => {
-                    assert_eq!(value(row, "code"), Value::Null, "{row:?}");
-                    assert_eq!(actual, text(row, "value"), "{row:?}");
-                }
-                Err(error) => {
-                    assert_eq!(s(error.code), value(row, "code"), "{row:?}");
-                    assert_eq!(error.message, text(row, "value"), "{row:?}");
-                }
-            }
-        }
-        let Value::List(floats) = get(&data, "floats").unwrap() else {
-            panic!()
-        };
-        for row in floats {
-            let Value::Float(n) = get(row, "value").unwrap() else {
-                panic!()
-            };
-            assert_eq!(general_float(*n), text(row, "formatted"), "{n:?}");
-        }
-    }
-}

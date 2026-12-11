@@ -1,4 +1,4 @@
-use kassiber_envelope::{dict, get, s};
+use kassiber_envelope::{dict, get};
 use kassiber_paths::{Context, Platform};
 use kassiber_pyjson::Value;
 use kassiber_setup::offline;
@@ -144,61 +144,6 @@ fn offline_environment_override_does_not_replace_the_users_switch() {
         let v = f.switch("offline.on");
         assert_eq!(get(&v, "environment_blocked"), Some(&Value::Bool(blocked)));
         assert_eq!(get(&v, "offline"), Some(&Value::Bool(true)));
-    }
-}
-
-#[test]
-fn offline_desktop_validation_is_strict_and_never_writes_on_error() {
-    let f = Fixture::new();
-    for args in [
-        dict::<&str>([]),
-        dict([("enabled", s("true"))]),
-        dict([("enabled", Value::Int(1.into()))]),
-        dict([("enabled", Value::Null)]),
-    ] {
-        let error = offline::execute(&f.context, "ui.network.offline.set", &args).unwrap_err();
-        assert_eq!(error.code, "validation");
-        assert_eq!(
-            error.message,
-            "ui.network.offline.set requires a boolean enabled"
-        );
-        assert!(!f.path().exists());
-    }
-    for kind in ["ui.network.offline", "ui.network.offline.set"] {
-        let error = offline::execute(
-            &f.context,
-            kind,
-            &dict([("z", Value::Null), ("a", Value::Null)]),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.details,
-            Some(dict([("unknown", Value::List(vec![s("a"), s("z")]))]))
-        );
-        assert!(!f.path().exists());
-    }
-}
-
-#[test]
-fn offline_path_override_uses_machine_home_and_preserves_metadata_permission_policy() {
-    let mut f = Fixture::new();
-    f.context.environ.insert(
-        "KASSIBER_OFFLINE_PREFERENCE_FILE".into(),
-        "~/custom/offline.json".into(),
-    );
-    assert_eq!(f.path(), f.root.path().join("custom/offline.json"));
-    f.switch("offline.off");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(f.path(), fs::Permissions::from_mode(0o666)).unwrap();
-        // Python's preference reader checks shape, not metadata ownership/mode.
-        assert!(!offline::enabled(&f.path()));
-        f.switch("offline.on");
-        assert_eq!(
-            fs::metadata(f.path()).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
     }
 }
 

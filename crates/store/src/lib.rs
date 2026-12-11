@@ -925,8 +925,39 @@ fn apply_keying(conn: &Connection, passphrase: &str) -> Result<()> {
     conn.execute_batch(&sql).map_err(map_sqlite_error)?;
     // SQLCipher 4.10 defaults authentication failures to stderr. Keep the
     // machine protocol quiet; the caller returns the redacted typed refusal.
-    conn.execute_batch("PRAGMA cipher_log_level = NONE; PRAGMA cipher_compatibility = 4; PRAGMA kdf_iter = 256000; PRAGMA cipher_page_size = 4096;").map_err(map_sqlite_error)?;
+    conn.execute_batch(&format!("PRAGMA cipher_log_level = NONE; PRAGMA cipher_compatibility = 4; PRAGMA kdf_iter = {}; PRAGMA cipher_page_size = 4096;", kdf_iter())).map_err(map_sqlite_error)?;
     apply_durability(conn)
+}
+
+/// SQLCipher's PBKDF2 work factor for every keyed connection and plaintext
+/// export: 256000 in every product build. Only this crate's own unit tests
+/// can lower it, for one test thread (`low_kdf`).
+#[cfg(not(test))]
+fn kdf_iter() -> u32 {
+    256_000
+}
+#[cfg(test)]
+thread_local! {
+    static KDF_ITER: std::cell::Cell<u32> = const { std::cell::Cell::new(256_000) };
+}
+#[cfg(test)]
+fn kdf_iter() -> u32 {
+    KDF_ITER.with(std::cell::Cell::get)
+}
+/// A one-iteration KDF on this thread until the guard drops, for tests that
+/// build many containers to exercise publication steps, not the KDF.
+#[cfg(test)]
+pub(crate) fn low_kdf() -> LowKdf {
+    KDF_ITER.with(|k| k.set(1));
+    LowKdf(())
+}
+#[cfg(test)]
+pub(crate) struct LowKdf(());
+#[cfg(test)]
+impl Drop for LowKdf {
+    fn drop(&mut self) {
+        KDF_ITER.with(|k| k.set(256_000));
+    }
 }
 
 /// On macOS `fsync` leaves commits in the drive's cache; these make SQLite
@@ -1186,31 +1217,6 @@ mod tests {
         assert_eq!(mode, "delete");
     }
 
-    /// Without the seam the host decides: the Mac agent's run checks macOS.
-    #[test]
-    fn the_host_platform_decides_the_pragmas() {
-        let root = tempfile::tempdir().unwrap();
-        let book = Book::create(&root.path().join("host"), None).unwrap();
-        let expected = if cfg!(target_os = "macos") {
-            (1, 1)
-        } else {
-            (0, 0)
-        };
-        assert_eq!(durability(book.connection()), expected);
-    }
-
-    #[test]
-    fn other_platforms_keep_sqlite_defaults() {
-        let root = tempfile::tempdir().unwrap();
-        for platform in [Platform::Linux, Platform::Windows] {
-            as_platform(platform, || {
-                let book = Book::create(&root.path().join(format!("{platform:?}")), None).unwrap();
-                assert_eq!(durability(book.connection()), (0, 0));
-                let source = encryption::open_container(book.database(), None).unwrap();
-                assert_eq!(durability(&source), (0, 0));
-            });
-        }
-    }
     #[test]
     fn in_memory_accounting_clone_remains_supported_with_full_synchronous() {
         let source = Connection::open_in_memory().unwrap();

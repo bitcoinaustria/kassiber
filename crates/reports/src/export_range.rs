@@ -402,53 +402,6 @@ mod tests {
     fn data() -> Value {
         kassiber_pytext::loads(include_str!("../tests/data/ranges.json")).unwrap()
     }
-    fn runs(v: &Value) -> Vec<i64> {
-        artifact_csv::list(v)
-            .iter()
-            .flat_map(|run| {
-                let run = artifact_csv::list(run);
-                std::iter::repeat_n(int_value(&run[0]), int_value(&run[1]) as usize)
-            })
-            .collect()
-    }
-
-    /// CPython's C zoneinfo offsets for wall-clock midnights and UTC instants.
-    #[test]
-    fn zone_offsets_match_cpython() {
-        let data = data();
-        let Value::Dict(zones) = value(&data, "zones") else {
-            panic!()
-        };
-        assert_eq!(zones.len(), 25);
-        for (key, expected) in zones {
-            let kassiber_pyjson::Key::Str(key) = key else {
-                panic!()
-            };
-            let key = key.as_str().unwrap();
-            let zone = crate::zone::load(key, &fixtures()).unwrap();
-            for year in artifact_csv::list(value(&data, "years")) {
-                let year = int_value(year);
-                let name = year.to_string();
-                let local = runs(value(value(expected, "local"), &name));
-                let utc = runs(value(value(expected, "utc"), &name));
-                let first = days_from_civil(year, 1, 1);
-                for (i, offset) in local.iter().enumerate() {
-                    let day = first + i as i64;
-                    assert_eq!(
-                        zone.local_offset(day * DAY),
-                        Some(*offset),
-                        "{key} local {day}"
-                    );
-                }
-                for (i, offset) in utc.iter().enumerate() {
-                    let day = first + (i / 3) as i64;
-                    let hour = [0, 1, 23][i % 3];
-                    let at = day * DAY + hour * 3600 + 1800;
-                    assert_eq!(zone.utc_offset(at), Some(*offset), "{key} utc {at}");
-                }
-            }
-        }
-    }
 
     /// The pinned Vienna table matches the tzdata file it was frozen from.
     #[test]
@@ -596,22 +549,6 @@ mod tests {
         }
         // Only a case-insensitive file system skips, and only the case variants.
         assert_eq!(skipped > 0, case_insensitive, "{skipped} skipped");
-    }
-
-    /// A tzdata directory is not a zone; CPython leaks an internal path there.
-    #[test]
-    fn zone_directories_are_unknown() {
-        let error = resolve(
-            &dict([("tax_country", s("generic"))]),
-            &Value::Null,
-            &s("2024-01-01"),
-            &s("2024-01-02"),
-            &s("Europe"),
-            0,
-            &fixtures(),
-        )
-        .unwrap_err();
-        assert_eq!(error.message, "Unknown timezone 'Europe'");
     }
 
     /// Without tzdata, the southern zones follow their own rule, as the

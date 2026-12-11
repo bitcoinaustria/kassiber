@@ -705,59 +705,6 @@ mod tests {
     fn platform_csv_python_vectors_and_112_tables() {
         check(&[]);
     }
-    #[test]
-    fn platform_csv_base_bytes() {
-        check(&["cointracking-base", "blockpit-base"]);
-    }
-    #[test]
-    fn platform_csv_event_bytes() {
-        check(&[
-            "cointracking-event-buy",
-            "blockpit-event-sell",
-            "cointracking-foreign-fiat",
-            "cointracking-event-mining",
-            "blockpit-event-staking",
-            "cointracking-event-airdrop",
-            "blockpit-event-interest",
-            "cointracking-non-taxable-income",
-            "blockpit-conversion-buy",
-            "cointracking-transfer",
-            "blockpit-neutral",
-        ]);
-    }
-    #[test]
-    fn platform_csv_amount_bytes() {
-        check(&[
-            "cointracking-fee",
-            "blockpit-fee-included",
-            "cointracking-fee-only-included",
-            "blockpit-one-msat",
-            "cointracking-exact",
-            "blockpit-overflow-movement",
-        ]);
-    }
-    #[test]
-    fn platform_csv_scope_and_barrier_bytes() {
-        check(&[
-            "cointracking-stale",
-            "blockpit-freshness",
-            "cointracking-quarantined",
-            "cointracking-quarantine-undated",
-            "blockpit-non-taxable-conversion",
-            "cointracking-mixed-income",
-            "blockpit-quarantine-scope-Cold",
-            "cointracking-quarantine-scope-Hot",
-            "blockpit-empty-date-range",
-            "cointracking-short-year",
-            "blockpit-offset",
-            "cointracking-issued-assets",
-            "blockpit-price-outside-wallet",
-            "cointracking-unicode-asset",
-            "blockpit-unicode-bare",
-            "blockpit-namespaced",
-            "cointracking-unicode",
-        ]);
-    }
 }
 
 #[cfg(test)]

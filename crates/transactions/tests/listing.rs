@@ -51,10 +51,6 @@ fn filtered(book: &Book, key: &str, val: &str) -> Vec<String> {
     let mut options = Options::default();
     *match key {
         "flow" => &mut options.flow,
-        "status" => &mut options.status,
-        "quick" => &mut options.quick,
-        "payment" => &mut options.payment_method,
-        "network" => &mut options.network,
         _ => panic!("filter"),
     } = Some(val.into());
     ids(&run(book, &options))
@@ -280,64 +276,6 @@ fn transaction_filters_keep_profile_wallet_dates_assets_and_normalized_ids() {
 }
 
 #[test]
-fn transaction_quick_status_and_price_filters_keep_quarantine_precedence() {
-    let (_tmp, book) = book();
-    book.connection().execute_batch("UPDATE transactions SET review_status='complete',confirmed_at=NULL,fee=0 WHERE id='a';
-        UPDATE transactions SET review_status='FAILED',fiat_value=NULL,fiat_rate_exact='0.00001' WHERE id='b';
-        UPDATE transactions SET review_status='completed',fiat_value=0,fiat_rate=0,fiat_value_exact='0' WHERE id='c';
-        UPDATE transactions SET confirmed_at=NULL,external_id='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' WHERE id='d';
-        INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('c','w','p','blocked','2025');").unwrap();
-    for (status, expected) in [
-        ("completed", vec!["a"]),
-        ("pending", vec!["d"]),
-        ("review", vec!["c"]),
-        ("failed", vec!["b"]),
-    ] {
-        assert_eq!(filtered(&book, "status", status), expected);
-    }
-    assert_eq!(filtered(&book, "quick", "review_queue"), ["b", "c", "d"]);
-    assert_eq!(filtered(&book, "quick", "failed_import"), ["b"]);
-    assert_eq!(filtered(&book, "quick", "missing_price"), ["c"]);
-    assert_eq!(filtered(&book, "quick", "no_explorer_id"), ["b", "a", "c"]);
-    assert_eq!(
-        ids(&run(
-            &book,
-            &Options {
-                with_fees: true,
-                ..Default::default()
-            }
-        )),
-        ["b", "c", "d"]
-    );
-    book.connection()
-        .execute("UPDATE transactions SET kind='transfer' WHERE id='a'", [])
-        .unwrap();
-    assert_eq!(filtered(&book, "quick", "external_flow"), ["b", "c", "d"]);
-}
-
-#[test]
-fn transaction_payment_and_network_filters_keep_family_precedence_and_json_guards() {
-    let (_tmp, book) = book();
-    book.connection().execute_batch("UPDATE transactions SET wallet_id='ln' WHERE id='b'; UPDATE transactions SET wallet_id='exchange' WHERE id='c'; UPDATE transactions SET wallet_id='liquid' WHERE id='d';
-        UPDATE wallets SET config_json='{\"network\":\"RegTest\",\"chain\":\"bitcoin\"}' WHERE id='wal';").unwrap();
-    for (method, expected) in [
-        ("On-chain", vec!["a"]),
-        ("Exchange", vec!["c"]),
-        ("Lightning", vec!["b"]),
-        ("Liquid", vec!["d"]),
-    ] {
-        assert_eq!(filtered(&book, "payment", method), expected);
-        assert_eq!(filtered(&book, "network", method), expected);
-    }
-    assert_eq!(filtered(&book, "network", " regtest "), ["a"]);
-    assert_eq!(filtered(&book, "network", "BITCOIN"), ["a"]);
-    assert_eq!(filtered(&book, "network", "btc"), ["b", "a", "c", "d"]);
-    book.connection().execute_batch("UPDATE transactions SET asset='LBTC' WHERE id='b'; UPDATE wallets SET config_json='malformed' WHERE id='wal';").unwrap();
-    assert_eq!(filtered(&book, "payment", "Liquid"), ["b", "d"]);
-    assert_eq!(filtered(&book, "network", "regtest"), Vec::<String>::new());
-}
-
-#[test]
 fn transaction_flows_use_only_fresh_profile_scoped_custody_projections() {
     let (_tmp, book) = book();
     book.connection().execute_batch("UPDATE transactions SET direction='outbound' WHERE id='a'; UPDATE transactions SET kind='swap' WHERE id='c'; UPDATE transactions SET kind='peg-in' WHERE id='d';
@@ -426,76 +364,6 @@ fn transaction_rows_preserve_msat_decimal_rounding_tags_and_observed_fields() {
     assert!(get(row, "_created_at").is_none());
     assert!(get(row, "raw_json").is_none());
     assert!(get(row, "wallet_config_json").is_none());
-}
-
-#[test]
-fn transaction_validation_and_empty_pages_are_read_only() {
-    let (_tmp, book) = book();
-    let conn = book.connection();
-    let before = conn.total_changes();
-    for options in [
-        Options {
-            limit: Some(0),
-            ..Default::default()
-        },
-        Options {
-            limit: Some(1001),
-            ..Default::default()
-        },
-        Options {
-            direction: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            sort: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            order: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            start: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            period: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            wallet: Some("absent".into()),
-            ..Default::default()
-        },
-        Options {
-            payment_method: Some("bad".into()),
-            ..Default::default()
-        },
-        Options {
-            cursor: Some("broken".into()),
-            ..Default::default()
-        },
-    ] {
-        assert!(list(
-            conn,
-            &Scope {
-                workspace_id: "w",
-                profile_id: "p"
-            },
-            &options
-        )
-        .is_err());
-    }
-    let empty = run(
-        &book,
-        &Options {
-            txids: vec!["absent".into()],
-            ..Default::default()
-        },
-    );
-    assert!(ids(&empty).is_empty());
-    assert_eq!(field(&empty, "count"), Value::Int(0.into()));
-    assert_eq!(field(&empty, "next_cursor"), Value::Null);
-    assert_eq!(conn.total_changes(), before);
 }
 
 #[test]

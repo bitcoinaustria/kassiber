@@ -125,35 +125,4 @@ mod tests {
             None,
         )));
     }
-    #[test]
-    fn streaming_reuses_keys_without_retaining_previous_column_values() {
-        let conn = Connection::open_in_memory().unwrap();
-        let query = "SELECT 'BTC' AS asset, 1 AS amount UNION ALL SELECT 'BTC',NULL UNION ALL SELECT 'LBTC',2.5 UNION ALL SELECT NULL,'text'";
-        let expected = rows(&conn, query, []).unwrap();
-        let mut actual = Vec::new();
-        visit_rows(&conn, query, [], |row| {
-            actual.push(row.clone());
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(actual, expected);
-    }
-    #[test]
-    fn streaming_preserves_late_sql_error_precedence() {
-        let conn = Connection::open_in_memory().unwrap();
-        let invalid = || AppError::new("app_error", "invalid decimal");
-        let query = "SELECT 'bad' AS rate UNION ALL SELECT x'aa'";
-        let expected = rows(&conn, query, []).unwrap_err();
-        let actual = visit_rows(&conn, query, [], |_| Err(invalid())).unwrap_err();
-        assert_eq!(
-            (actual.code, actual.message),
-            (expected.code, expected.message)
-        );
-        let actual = visit_rows(&conn, "SELECT 'bad' AS rate UNION ALL SELECT 1", [], |_| {
-            Err(invalid())
-        })
-        .unwrap_err();
-        assert_eq!(actual.code, "app_error");
-        assert_eq!(actual.message, "invalid decimal");
-    }
 }

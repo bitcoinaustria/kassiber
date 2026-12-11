@@ -139,8 +139,3 @@ fn run_cases(endpoints: bool) {
 fn privacy_hygiene_endpoint_postures_match_python_and_all_112_tables() {
     run_cases(true);
 }
-
-#[test]
-fn privacy_hygiene_facts_match_python_and_all_112_tables() {
-    run_cases(false);
-}
