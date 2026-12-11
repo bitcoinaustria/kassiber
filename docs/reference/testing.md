@@ -87,10 +87,9 @@ versions are refused.
 ### Stage comparison
 
 The field-by-field comparison of the engine's `prepare` stages with the
-oracle's intermediates was a pytest module and went with Python.
-`ledger_fixtures.rs` still requires the `prepare` operation to answer for
-every stored book, to agree with the ledger operation on the generic rail
-carry, and to list the stages it reached when it fails.
+oracle's intermediates was a pytest module and went with Python. The
+`prepare` operation has no production caller; `ledger_fixtures.rs` no longer
+checks it.
 
 ### Mutation checks
 

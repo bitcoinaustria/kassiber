@@ -170,7 +170,7 @@ build it once and use `target/debug/kassiber`. The daemon-backed preview and
 disposable regtest setup are documented in
 [Testing](docs/reference/testing.md). Keep development commands off real books.
 
-Generated test data (recorded sessions and frozen goldens) is fetched, not
+Generated test data (frozen goldens and recorded tapes) is fetched, not
 committed: run `scripts/fetch-test-data.sh` once after checkout and after the
 lock changes. See [generated test data](docs/reference/testing.md#generated-test-data).
 
@@ -180,7 +180,7 @@ During development, run the smallest relevant checks. For example:
 
 ```sh
 cargo test -p kassiber-journals --features test-harness
-scripts/replay-sessions.sh --only test_cli_smoke
+cargo test -p kassiber --features test-harness --test binary
 ```
 
 Desktop app checks, from `crates/kassiber-desktop/` (see its
@@ -211,16 +211,15 @@ ledger-feature and CLI-archive checks, the tooling tests, the egress observer
 (`--lib --test startup`) and `kassiber` test-harness tests, the check that a
 product build carries no test hooks, and the desktop app's format, clippy and
 unit-test checks (`crates/kassiber-desktop/packaging/ci/rune-checks.sh
---skip-scenes`). Set `KASSIBER_QUALITY_GATE_SESSION_REPLAY=1` to also run the
-recorded-session replay (`scripts/replay-sessions.sh`), which runs nightly and
-on demand in `.github/workflows/integration.yml`. The CI lanes, including the
+--skip-scenes`). The CI lanes, including the
 regtest integration lanes, are explained in
 [Testing](docs/reference/testing.md#pull-request-ci). The full gate is required
 before calling work push-ready.
 
 A change that moves or rewrites tests reruns the affected mutation catalogs
 with `cargo run -p kassiber-mutation-check -- run <suite>`; it must not lose
-kills. A change that alters a frozen golden or a recorded session follows the
+kills. Deleting a test that gives no clear signal is allowed: the catalog
+entries it alone killed go with it. A change that alters a frozen golden follows the
 [regeneration flow](docs/plan/22-python-removal.md#generators-become-frozen-goldens):
 rewrite through the tests' write mode, review the diff, publish the data, and
 bump `tests/test-data.lock` in the same change. Tax and journal numbers,
@@ -234,6 +233,12 @@ report deferred lower-severity concerns.
 
 Prefer existing behavior-pin and regression tests when they cover the change.
 Choose tests for contract and regression safety rather than coverage numbers.
+A test earns its run time by failing on a real defect. Avoid change detectors:
+exact copy and wording, layout numbers, colors, and whole-output byte goldens
+of shapes that are not money, stored data, or an export. Avoid tautologies,
+tests of test helpers, and a second test of a path another test already
+covers. Never sleep to wait for another thread; inject the interval or use a
+barrier.
 Shared changes need proof across the CLI, daemon, desktop, and applicable AI
 or provider projections, not only the surface that was edited.
 

@@ -360,8 +360,8 @@ pairs whose transactions may take further pairs). Both are read-only
 projections of the stored allocations and say nothing about tax or
 ownership: an uncovered amount is not a disposal, a fee or income, and how
 the journals treat it is read from the quarantine. Without `priced` the rows
-keep the shape the assistant and the recorded sessions read; `docs/reference/ai.md`
-describes the fields until the skill references can change. A further pair is
+keep the shape the assistant reads; `docs/reference/ai.md`
+describes the fields until the skill references change. A further pair is
 still planned and validated in full. `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
 transactions be paired before anything is planned: `policies` lists
@@ -1025,11 +1025,10 @@ inferring the book from its launch arguments or the project catalog.
 `status` with `args.storage: true` adds `storage: {database_bytes, wal_bytes}`,
 the on-disk size of the open book's database file and its write-ahead log
 (`null` when a file is absent). It stats local files only and is opt-in, so
-the default `status` payload, which the recorded sessions pin, is unchanged;
+the default `status` payload is unchanged;
 the AI `status` read never includes it. Settings → Data & storage asks for it.
-The CLI `status` does not offer it yet: a flag would change the recorded
-`status` and `commands describe` output, which needs a reviewed golden
-regeneration first.
+The CLI `status` does not offer it yet: a flag would change the
+`status` and `commands describe` output, which needs a golden update first.
 
 `status` with `args.revision: true` adds `revision`, an opaque token for the
 open book's committed state: it changes whenever a write commits through the

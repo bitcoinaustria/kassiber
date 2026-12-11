@@ -518,7 +518,9 @@ texts of engine failures").
 
 ### `prepare` and `manifest`
 
-`prepare` is a diagnostic for tests ([stage comparison](testing.md#stage-comparison)).
+`prepare` is a diagnostic with no production caller
+([stage comparison](testing.md#stage-comparison)); no test calls it either
+since the December 2026 test purge.
 It stops after the final prepare pass and returns, per asset:
 
 - the normalized stage (`ledger/normalize.rs`, `regimes.rs`): the events and
@@ -541,8 +543,6 @@ when the first pass after it succeeded.
 engine's names and tables (`manifest.rs`): its version, the kind tables,
 marker names, the Austrian cutoff, default pool, and categories, the entry
 types, and the quarantine reasons and detail kinds it emits.
-`tax-engine/core/tests/ledger_fixtures.rs` checks that the operation returns
-those tables.
 
 ## Countries and pool scopes
 
@@ -759,7 +759,7 @@ policy, not a defect. The linked sections own each rule.
 `entry.rs`), one call for each RP2 call the phase-3 adapter made. Journal
 processing does not call them: the `ledger` operation runs the same lot
 engine directly. They remain the core's interface for the RP2 fixtures
-below, which pin that lot engine (`tests/api.rs`, `engine_fixtures.rs`).
+below, which pin that lot engine (`engine_fixtures.rs`).
 The fixtures store their documents with the canonical decimal encoding, the
 timestamp fields as RP2 parses them, and the entry text; the Python helper
 that built them (`v1_request.py`) was removed with Python.
@@ -902,10 +902,6 @@ case and path. Larger stress sets in the same format can be checked through
 the RP2 responses now: a deliberate change follows the
 [frozen-golden flow](../plan/22-python-removal.md#generators-become-frozen-goldens)
 and needs the owner's sign-off.
-`tax-engine/core/tests/ledger_text.rs` checks the engine's own rendering of
-`str(transaction)` (`ledger::text`, which the `ledger` operation uses because
-it builds its entries without a request `text`) against the RP2 text these
-fixtures store.
 
 `ledger_fixtures.json`, frozen from the removed `gen_ledger_fixtures.py`, holds
 whole-ledger goldens: finalized projections with the frozen oracle's ledger,
@@ -914,11 +910,12 @@ makes of each, and the engine's response to each request
 ([projection goldens](testing.md#projection-goldens)).
 `tax-engine/core/tests/ledger_fixtures.rs` reads every stored request into
 the typed request and writes it back unchanged, replays every stored
-response, and checks that `prepare` answers for every book, agrees with
-`ledger` on the rail carry, and lists the stages a failed pass reached.
+response, and refuses other schema versions, unknown fields and a missing
+nullable field.
 
 `tax-engine/core/tests/ledger_properties.rs` checks invariants of the
-`ledger` operation on seeded generic and Austrian books (plan 20
+`ledger` operation on 60 seeded generic and Austrian books, plus the pinned
+seeds 61, 156 and 168 (plan 20
 Verification 1): the same request gives the same bytes; msat are conserved
 per asset and per move; every book succeeds and each wallet's journal
 replays to its holding without going below zero; and pricing an unpriced

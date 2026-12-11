@@ -351,8 +351,6 @@ import with explicit columns.
   row) and each `crypto`-scope refusal, the write-scope refusal, auth errors and echoed keys, throttling
   and its exhaustion, malformed pages, the BTC asset lookup, each refusal
   above, consent, offline and missing-key refusals before any request.
-- The recorded `test_rust_exchange_desktop` sessions
-  (`scripts/replay-sessions.sh`) replay the desktop's Bitpanda setup.
 - `crates/wallets/scripts/exchange_mutations.json`: the Bitpanda mutation
   entries, each killed by named tests (the `wallets-exchange` suite of
   `cargo run -p kassiber-mutation-check`).

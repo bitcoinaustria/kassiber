@@ -80,8 +80,8 @@ held writer, and reads do not wait behind one.
 The Python parity module `tests/test_rust_write_transaction_locks.py` held
 the writer from a second connection for 1 s before each write and required
 the binary to wait and succeed, on plaintext and SQLCipher books. It went with
-Python; its recorded sessions replay the flows' outputs
-(`scripts/replay-sessions.sh`) but not the concurrent writer, and its
+Python; its recorded sessions replayed the flows' outputs until the nightly
+session replay was retired, but never the concurrent writer, and its
 SQLCipher sessions were dropped (plan 22). It covered these flows:
 
 - daemon: document import, `ui.wallets.create`, metadata update, journals

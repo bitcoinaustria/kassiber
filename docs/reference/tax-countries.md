@@ -126,7 +126,7 @@ Vienna calendar (`timezone`), German reports (`locale`), cross-asset carry
 rules (`rules == Austria`: Alt/Neu, Kennzahlen, the E 1kv, the exit tax's
 regimes). For `generic` and `at` every answer equals the old branch, so
 numbers, stored rows and exports are unchanged; the parity suites checked it,
-and their frozen goldens and recorded sessions still do.
+and their frozen goldens still do.
 
 ### What reads it
 
