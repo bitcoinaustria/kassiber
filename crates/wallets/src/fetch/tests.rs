@@ -462,6 +462,10 @@ fn electrum_compatibility_reasons_follow_python_order() {
         (json!({"url": "ssl://electrum.emzy.de:50002"}), "custom_ca"),
         (json!({"url": "tcp://electrum.emzy.de:50001"}), ""),
         (
+            json!({"url": "ssl://electrum.emzy.de:50002", "insecure": true}),
+            "",
+        ),
+        (
             json!({"certificate": "/ca.pem", "proxy": "127.0.0.1:9050"}),
             "proxy_transport",
         ),

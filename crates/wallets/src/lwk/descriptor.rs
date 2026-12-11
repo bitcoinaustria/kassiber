@@ -237,9 +237,13 @@ pub fn compatibility_reason(backend: &Value, plan: &Plan) -> Result<Option<&'sta
     {
         return Ok(Some("proxy_transport"));
     }
+    if kind == "electrum" && value(backend, "certificate").is_some() {
+        return Ok(Some("custom_ca"));
+    }
+    // A shipped certificate is the trust only while `insecure` is off.
     if kind == "electrum"
-        && (value(backend, "certificate").is_some()
-            || kassiber_chain::shipped_certificates::covers(backend["url"].as_str().unwrap_or("")))
+        && !boolean(value(backend, "insecure"))?
+        && kassiber_chain::shipped_certificates::covers(backend["url"].as_str().unwrap_or(""))
     {
         return Ok(Some("custom_ca"));
     }

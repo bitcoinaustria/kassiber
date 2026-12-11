@@ -1374,6 +1374,16 @@ impl Fetch {
     }
 }
 
+/// Whether the backend's TLS trust is a shipped certificate: its endpoint has
+/// one and `insecure` (which `Backend::new` prefers) is off.
+fn shipped_certificate(backend: &Value) -> bool {
+    let insecure = [backend.get("insecure"), backend["config"].get("insecure")]
+        .into_iter()
+        .flatten()
+        .any(|v| crate::config::boolean(Some(v)).unwrap_or(true));
+    !insecure && kassiber_chain::shipped_certificates::covers(text(&backend["url"]))
+}
+
 /// `bdk_compatibility_reason` for a Bitcoin Electrum backend: `bdk_electrum`
 /// takes no proxy (Kassiber's `socks5h` keeps DNS inside Tor) and no custom
 /// trust store, so a server with a shipped certificate is `custom_ca` too.
@@ -1388,9 +1398,7 @@ fn electrum_reason(backend: &Value) -> &'static str {
     };
     if value("tor_proxy") || value("proxy") || onion(text(&backend["url"])) {
         "proxy_transport"
-    } else if value("certificate")
-        || kassiber_chain::shipped_certificates::covers(text(&backend["url"]))
-    {
+    } else if value("certificate") || shipped_certificate(backend) {
         "custom_ca"
     } else {
         ""
