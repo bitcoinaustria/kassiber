@@ -250,6 +250,21 @@ fn psbt_inventory_matching_and_redaction_match_python_all_112_tables() {
 }
 
 #[test]
+fn psbt_observer_components_and_conditional_deltas_match_python() {
+    run("linkage");
+}
+
+#[test]
+fn psbt_transaction_tells_and_exact_fees_match_python() {
+    run("features");
+}
+
+#[test]
+fn psbt_scope_and_table_projection_match_python() {
+    run("scope");
+}
+
+#[test]
 fn psbt_scope_and_baseline_share_one_database_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("book.sqlite");

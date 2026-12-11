@@ -186,6 +186,10 @@ fn summary_vectors() {
     check("summary");
 }
 #[test]
+fn desktop_vectors() {
+    check("desktop");
+}
+#[test]
 fn readiness_vectors() {
     check("readiness");
 }
@@ -206,6 +210,10 @@ fn tax_summary_vectors() {
 #[test]
 fn austrian_vectors() {
     check("austrian");
+}
+#[test]
+fn austrian_text_vectors() {
+    check("austrian-text");
 }
 #[test]
 fn desktop_tax_vectors() {

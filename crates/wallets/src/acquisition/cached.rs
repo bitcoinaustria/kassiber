@@ -924,6 +924,19 @@ mod tests {
         );
     }
     #[test]
+    fn compatibility_cached_indices_fail_closed_and_header_keys_normalize_like_python() {
+        let target = json!({"branch_index":0,"address_index":"٤"});
+        let mut cp = json!({"highest_used":{"0":2.9}});
+        highest(&mut cp, &target, true).unwrap();
+        assert_eq!(cp["highest_used"]["0"], 4);
+        assert!(highest(&mut json!({"highest_used":{"0":"invalid"}}), &target, true).is_err());
+        assert!(highest(&mut json!({}), &json!({"address_index":"invalid"}), true).is_err());
+        assert_eq!(
+            normalized_headers(&json!({"005":123,"٦":124,"invalid":125,"-1":126," 7 ":127})),
+            json!({"5":123,"6":124}).as_object().unwrap().clone()
+        );
+    }
+    #[test]
     fn compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});
         let tx = json!({"txid":"a".repeat(64),"vin":[],"vout":[{"scriptpubkey":"51","value":1}]});

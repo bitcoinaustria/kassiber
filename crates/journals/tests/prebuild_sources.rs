@@ -306,6 +306,37 @@ fn prebuild_sources_nonfinite_economics_stay_distinct_or_refuse_after_the_audit(
 }
 
 #[test]
+fn prebuild_sources_branch_input_witnesses() {
+    check(&[
+        "nested-scriptpubkey-fallback",
+        "integer-outputs",
+        "float-inputs",
+        "canonical-without-observed-row",
+        "all-canonical-observed-rows",
+        "comma-separated-addresses",
+        "boolean-addresses",
+        "float-addresses",
+        "blank-address-entries",
+        "deprecated-false-text",
+        "empty-wallet-label",
+        "empty-wallet-kind",
+        "unknown-chain-scope",
+        "invalid-even-script",
+        "inventory-without-scope",
+        "checkpoint-boolean-integer",
+        "checkpoint-real-integer",
+        "checkpoint-negative-integer",
+        "checkpoint-invalid-integer",
+        "checkpoint-merged-inventory",
+        "xpub-script-types",
+        "xpub-without-script-types",
+        "review-legacy-identity",
+        "unknown-network-scope",
+        "json-null-inventory-raw",
+    ]);
+}
+
+#[test]
 fn prebuild_sources_unknown_projection_refuses() {
     for invalid in [
         json!({"unexpected":true}),

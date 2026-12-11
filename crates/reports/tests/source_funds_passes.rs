@@ -15,7 +15,7 @@ fn cases() -> Vec<Value> {
     cases
 }
 
-fn replay() {
+fn replay(witnesses: bool) {
     let root = tempfile::tempdir().unwrap();
     let template = Book::create(&root.path().join("template"), None).unwrap();
     // These frozen whole-book snapshots predate the optional profile election.
@@ -24,6 +24,33 @@ fn replay() {
         .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
         .unwrap();
     for case in cases() {
+        if witnesses
+            && !text(&case, "name").starts_with("ui.")
+            && ![
+                "suggest-provider-default",
+                "suggest-cap-rollback",
+                "suggest-late-statement",
+                "suggest-deferred",
+                "assemble-provider-default-1",
+                "assemble-provider-default-2",
+                "assemble-provider-default-99",
+                "assemble-provider-default-0",
+                "assemble-provider-default--1",
+                "assemble-structural-current-1",
+                "assemble-structural-current-8",
+                "assemble-attestation",
+                "assemble-frozen-0",
+                "assemble-frozen-1",
+                "assemble-frozen-review",
+                "assemble-late-2",
+                "assemble-late-3",
+                "assemble-review-abort",
+            ]
+            .contains(&text(&case, "name"))
+        {
+            continue;
+        }
+
         let mut conn = Connection::open_in_memory().unwrap();
         kassiber_store::rusqlite::backup::Backup::new(template.connection(), &mut conn)
             .unwrap()
@@ -68,7 +95,12 @@ fn replay() {
 
 #[test]
 fn source_funds_passes_pin_persisted_envelopes_and_all_112_tables() {
-    replay();
+    replay(false);
+}
+
+#[test]
+fn source_funds_passes_mutation_witnesses() {
+    replay(true);
 }
 
 #[test]

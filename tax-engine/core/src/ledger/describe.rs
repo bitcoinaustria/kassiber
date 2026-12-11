@@ -199,6 +199,21 @@ mod tests {
     // the same values (its default writes Austrian markers).
 
     #[test]
+    fn the_regime_basis_follows_the_regime_and_the_global_pool_is_default() {
+        // The election case (`wahlrecht`), first pinned in `test_tax_events.py`.
+        let notes = EventNotes {
+            regime: Some("neu"),
+            regime_basis: Some("wahlrecht"),
+            pool: Some("global"),
+            ..event("Sell")
+        };
+        assert_eq!(
+            event_notes(&notes, true),
+            "at_regime=neu at_regime_basis=wahlrecht at_pool=default Sell"
+        );
+    }
+
+    #[test]
     fn an_empty_marker_value_is_not_written() {
         // A bare `at_swap_link=` would fail in the lot engine.
         let swap = EventNotes {

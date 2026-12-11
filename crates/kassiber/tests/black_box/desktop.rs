@@ -15,6 +15,7 @@ pub const CURRENT: &str = include_str!("sql/current.sql");
 pub const CAPITAL_BOOK: &str = include_str!("../../../reports/tests/data/book.sql");
 pub const CAPITAL_BASE: &str = include_str!("sql/capital_gains_base.sql");
 pub const SYNC_BOOK: &str = include_str!("sql/sync_book.sql");
+pub const LOANS: &str = include_str!("sql/loans.sql");
 pub const WALLETS: &str = include_str!("sql/wallets.sql");
 
 /// `tests/test_rust_report_blockers.py::BARRIERS`.

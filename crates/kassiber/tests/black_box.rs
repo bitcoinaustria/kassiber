@@ -28,6 +28,8 @@ mod audit_package;
 mod bank_statements;
 #[path = "black_box/cli_proxy.rs"]
 mod cli_proxy;
+#[path = "black_box/evidence_summary.rs"]
+mod evidence_summary;
 #[path = "black_box/hidden_home.rs"]
 mod hidden_home;
 #[path = "black_box/legacy_ledger.rs"]
@@ -48,7 +50,11 @@ mod release_cli;
 mod report_blockers;
 #[path = "black_box/report_read_sync.rs"]
 mod report_read_sync;
+#[path = "black_box/review_context.rs"]
+mod review_context;
 #[path = "black_box/shell.rs"]
 mod shell;
+#[path = "black_box/transaction_graph.rs"]
+mod transaction_graph;
 #[path = "black_box/wallet_completeness.rs"]
 mod wallet_completeness;

@@ -109,6 +109,11 @@ fn source_funds_suggest_preserves_preview_bytes_and_all_tables() {
 }
 
 #[test]
+fn source_funds_suggest_mutation_witnesses() {
+    replay();
+}
+
+#[test]
 fn source_funds_suggest_persists_without_a_preview_marker() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();

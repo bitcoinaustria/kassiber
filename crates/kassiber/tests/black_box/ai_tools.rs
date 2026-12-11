@@ -189,6 +189,33 @@ fn test_custody_writes_are_audited_or_rolled_back() {
     t.finish();
 }
 
+#[test]
+fn test_unreadable_wallet_config_refuses_wallet_sync_typed() {
+    let sessions = sessions(include_str!(
+        "ai/unreadable_wallet_config_refuses_wallet_sync_typed.json"
+    ));
+    assert_eq!(sessions.len(), 1);
+    let mut t = transcript("ai_tools/unreadable_wallet_config");
+    for stored in ["bad", "[]", "null", "\"text\""] {
+        t.note(&format!("config_json={stored}"));
+        let records = writes(&mut t, "desktop", &sessions[0], &|sandbox| {
+            sandbox.sql_raw(&format!(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) \
+                 VALUES('bad','w','p','Bad','custom','{}','2025-01-01T00:00:00Z')",
+                stored.replace('\'', "''")
+            ));
+        });
+        assert_eq!(records.len(), 3);
+        for record in &records {
+            assert!(
+                record.to_string().contains("invalid_wallet_config"),
+                "{record}"
+            );
+        }
+    }
+    t.finish();
+}
+
 const REMOTE: (&str, bool) = ("remote", false);
 const LOCAL: (&str, bool) = ("local", true);
 

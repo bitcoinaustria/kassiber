@@ -275,6 +275,114 @@ fn journals_ai_journal_step_never_pairs_and_matches_python() {
 
 // --- the registered reads (tests/test_rust_journal_views.py) ---
 
+const VIEW_KINDS: &[&str] = &[
+    "ui.journals.snapshot",
+    "ui.journals.events.list",
+    "ui.journals.transfers.list",
+    "ui.journals.quarantine",
+];
+
+const VIEW_ARGUMENTS: &[&str] = &[
+    "null",
+    "{}",
+    "[]",
+    "7",
+    "\"text\"",
+    r#"{"limit": 1}"#,
+    r#"{"limit": true}"#,
+    r#"{"limit": "2"}"#,
+    r#"{"limit": 2.9}"#,
+    r#"{"limit": 0}"#,
+    r#"{"limit": -3}"#,
+    r#"{"limit": "x"}"#,
+    r#"{"limit": null}"#,
+    r#"{"limit": [1]}"#,
+    r#"{"limit": 1000000000000000000000000000000}"#,
+    r#"{"limit": 9999}"#,
+    r#"{"unexpected": 1, "another": 2}"#,
+];
+
+const EVENT_ARGUMENTS: &[&str] = &[
+    r#"{"transaction": "a"}"#,
+    r#"{"transaction": "  a  "}"#,
+    r#"{"transaction": "   "}"#,
+    r#"{"transaction": "missing"}"#,
+    r#"{"transaction": 7}"#,
+    r#"{"transaction": null}"#,
+    r#"{"transaction": "a", "limit": 1}"#,
+];
+
+const QUARANTINE_ARGUMENTS: &[&str] = &[
+    r#"{"scope": "attention"}"#,
+    r#"{"scope": "waiting"}"#,
+    r#"{"scope": "all", "offset": 1}"#,
+    r#"{"scope": "x"}"#,
+    r#"{"scope": 7}"#,
+    r#"{"offset": -1}"#,
+    r#"{"offset": true}"#,
+    r#"{"offset": "1"}"#,
+    r#"{"offset": 1000000000000000000000000000000}"#,
+    r#"{"limit": 1, "offset": 2}"#,
+    r#"{"limit": 200, "scope": "waiting"}"#,
+];
+
+/// Every registered read once per argument, after opening the book; reads
+/// never write. Returns the terminal of every read.
+fn views(desk: &mut Desk) -> Vec<Value> {
+    let mut requests = vec![OPEN.to_owned()];
+    let mut add = |kind: &str, args: &str| {
+        let number = requests.len() - 1;
+        requests.push(format!(
+            r#"{{"kind": "{kind}", "request_id": "r{number}", "args": {args}}}"#
+        ));
+    };
+    for kind in VIEW_KINDS {
+        for args in VIEW_ARGUMENTS {
+            add(kind, args);
+        }
+    }
+    for args in EVENT_ARGUMENTS {
+        add("ui.journals.events.list", args);
+    }
+    for args in QUARANTINE_ARGUMENTS {
+        add("ui.journals.quarantine", args);
+    }
+    let mut rows = desk.raw_session("ui.journals.snapshot", &requests, false);
+    rows.remove(0);
+    rows
+}
+
+#[test]
+fn journals_quarantine_pair_evidence_and_refresh_error_match_python() {
+    let mut desk = journal_desk(
+        "journals_quarantine_pair_evidence_and_refresh_error_match_python",
+        "paired-short-processed",
+    );
+    desk.change(
+        "INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,last_error_at,\
+         last_error_code,last_error_message,last_success_at,updated_at) VALUES('p','journals:p','journals','Journals','error',\
+         '2099-01-01T00:00:00Z','journal_refresh_failed','failed for cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd','2020-01-01T00:00:00Z','2020')",
+    );
+    let rows = views(&mut desk);
+    let pages: Vec<&Value> = rows
+        .iter()
+        .filter(|row| kind_of(row) == "ui.journals.quarantine")
+        .filter_map(|row| path(row, &["data"]))
+        .collect();
+    assert!(pages
+        .iter()
+        .any(|page| path(page, &["summary", "freshness", "last_error"])
+            .is_some_and(kassiber_envelope::truthy)));
+    assert!(pages
+        .iter()
+        .any(|page| list(page, &["items"]).iter().any(|item| path(
+            item,
+            &["evidence", "pair_fingerprint"]
+        )
+        .is_some())));
+    desk.check();
+}
+
 // --- ui.journals.quarantine.resolve (tests/test_rust_journal_quarantine_resolve.py) ---
 
 const RESOLVE: &str = "ui.journals.quarantine.resolve";

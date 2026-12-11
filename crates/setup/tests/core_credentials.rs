@@ -1,4 +1,4 @@
-use kassiber_envelope::{get, s};
+use kassiber_envelope::{get, py_str, s};
 use kassiber_setup::core_credentials::{candidates, reference, resolve};
 #[test]
 fn core_references_reselect_current_local_credentials_without_password_in_identity() {
@@ -40,6 +40,84 @@ fn core_references_reselect_current_local_credentials_without_password_in_identi
     )
     .unwrap();
     assert!(candidates(root.path()).unwrap().is_empty());
+}
+
+#[test]
+fn core_candidate_alias_precedence_cookie_dedup_and_ipv6_match_python() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join(".bitcoin");
+    std::fs::create_dir_all(dir.join("testnet3")).unwrap();
+    std::fs::create_dir_all(dir.join("testnet4")).unwrap();
+    std::fs::write(dir.join("testnet3/.cookie"), "synthetic-cookie").unwrap();
+    std::fs::write(dir.join("testnet4/.cookie"), "synthetic-cookie").unwrap();
+    std::fs::write(dir.join("bitcoin.conf"),"rpcuser=alice\nrpcpassword=synthetic-secret\n[main]\nrpcconnect=[::1]:18445\n[test]\nrpcport=18333\n[testnet4]\nrpcport=18334\n").unwrap();
+    let found = candidates(root.path()).unwrap();
+    // `test` is testnet3 only: its own `[test]` section and `testnet3`
+    // cookie. Testnet4 is its own network with its own section and cookie.
+    let summary: Vec<_> = found
+        .iter()
+        .map(|c| {
+            (
+                py_str(get(c, "network").unwrap()),
+                py_str(get(c, "url").unwrap()),
+                py_str(get(c, "auth_source").unwrap()),
+                get(c, "cookiefile").map(py_str).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let cookie = |part: &str| {
+        dir.join(part)
+            .join(".cookie")
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert_eq!(
+        summary,
+        [
+            (
+                "main".into(),
+                "http://[::1]:18445".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "test".into(),
+                "http://127.0.0.1:18333".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "test".into(),
+                "http://127.0.0.1:18333".into(),
+                "cookiefile".into(),
+                cookie("testnet3")
+            ),
+            (
+                "testnet4".into(),
+                "http://127.0.0.1:18334".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "testnet4".into(),
+                "http://127.0.0.1:18334".into(),
+                "cookiefile".into(),
+                cookie("testnet4")
+            ),
+            (
+                "regtest".into(),
+                "http://127.0.0.1:18443".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "signet".into(),
+                "http://127.0.0.1:38332".into(),
+                "basic".into(),
+                String::new()
+            ),
+        ]
+    );
 }
 
 #[test]

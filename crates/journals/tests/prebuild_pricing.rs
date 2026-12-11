@@ -131,3 +131,19 @@ fn prebuild_pricing_ignores_malformed_rates_outside_the_lookup() {
         .unwrap();
     assert_eq!(selected, "90000");
 }
+
+#[test]
+fn prebuild_pricing_precedence_and_precision() {
+    check(&[
+        "legacy-exact-rate",
+        "legacy-exact-value",
+        "small-quantity",
+        "large-quantity",
+        "rate-tiny",
+        "unicode-decimal",
+        "signed-zero",
+        "negative-price",
+        "zero-price",
+        "empty-exact",
+    ]);
+}

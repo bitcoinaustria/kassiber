@@ -119,3 +119,39 @@ fn manifest_paths_schema_counts_and_declared_sidecars_match_python() {
     .unwrap();
     validate(root.path()).unwrap(); // This is the reference's count-only contract.
 }
+
+#[test]
+fn export_plaintext_refusal_keeps_the_python_message_hint_and_destination() {
+    let root = tempfile::tempdir().unwrap();
+    let context = kassiber_paths::Context::from_env().unwrap();
+    let paths = context
+        .resolve_for_bootstrap(&kassiber_paths::ResolveOptions {
+            data_root: Some(root.path().join("data")),
+            ..Default::default()
+        })
+        .unwrap();
+    fs::create_dir_all(&paths.data_root).unwrap();
+    let conn = kassiber_store::rusqlite::Connection::open(&paths.database).unwrap();
+    conn.execute("CREATE TABLE retained(value)", []).unwrap();
+    drop(conn);
+    let output = root.path().join("backup.kassiber");
+    fs::write(&output, b"old ciphertext").unwrap();
+    let error = match kassiber_backup::export(&paths, &output, None, Some("outer"), None, "test") {
+        Err(e) => e,
+        Ok(_) => panic!("plaintext export succeeded"),
+    };
+    assert_eq!(error.code, "plaintext_database");
+    assert_eq!(
+        error.message,
+        format!(
+            "refusing to back up plaintext database at {}",
+            paths.database.display()
+        )
+    );
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Run `kassiber secrets init` first.")
+    );
+    assert!(!error.retryable);
+    assert_eq!(fs::read(output).unwrap(), b"old ciphertext");
+}

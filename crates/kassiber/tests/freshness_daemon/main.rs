@@ -106,6 +106,11 @@ fn test_live_freshness_encrypted_graph_handoff_drops_on_lock() {
 }
 
 #[test]
+fn test_reference_source_control_checkpoint_repro_and_native_parity() {
+    lifecycle::test_reference_source_control_checkpoint_repro_and_native_parity();
+}
+
+#[test]
 fn test_native_graph_worker_controls_and_owned_connection() {
     graph::test_native_graph_worker_controls_and_owned_connection();
 }
@@ -133,6 +138,11 @@ fn test_native_graph_cancels_between_electrum_prevout_batches() {
 #[test]
 fn test_native_graph_encrypted_worker_handoff_and_cleanup() {
     graph::test_native_graph_encrypted_worker_handoff_and_cleanup();
+}
+
+#[test]
+fn test_product_selection_refuses_whole_invocation_without_effects() {
+    replays::test_product_selection_refuses_whole_invocation_without_effects();
 }
 
 #[test]

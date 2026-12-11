@@ -522,6 +522,23 @@ fn change_only_private_and_unsafe_legacy_reads_fail_closed() {
         );
     }
 }
+#[test]
+fn descriptor_list_default_gap_matches_reference() {
+    let conn = fixture();
+    let mut config = descriptor_config();
+    config.as_object_mut().unwrap().remove("gap_limit");
+    create(&conn, "Vault", config);
+    let Py::List(rows) = execute(
+        &conn,
+        Operation::List {
+            profile_id: "p".into(),
+        },
+    )
+    .unwrap() else {
+        panic!("list")
+    };
+    assert_eq!(field(&rows[0], "gap_limit"), Some(&Py::from(100)));
+}
 
 #[test]
 fn policy_rotation_preserves_existing_coverage() {

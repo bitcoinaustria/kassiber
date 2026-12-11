@@ -353,6 +353,25 @@ mod tests {
     }
 
     #[test]
+    fn shared_snapshot_wire_tags_reset_cached_rows() {
+        let mut snapshot = admitted();
+        snapshot.transactions = vec![serde_json::from_value(json!({
+            "note": {"$kassiber_bytes": "ff00"}
+        }))
+        .unwrap()];
+        let cached = snapshot.rows()[0].clone();
+        snapshot.escape_wire_tags();
+        assert_ne!(snapshot.rows()[0], cached);
+        assert_eq!(
+            crate::codec::from_json(&snapshot.rows()[0]["note"]).unwrap(),
+            kassiber_pyjson::Value::Dict(vec![(
+                kassiber_pyjson::Key::from("$kassiber_bytes"),
+                kassiber_pyjson::Value::from("ff00")
+            )])
+        );
+    }
+
+    #[test]
     fn shared_snapshot_keeps_exact_msat_admission() {
         for field in ["amount", "fee"] {
             for (text, valid) in [

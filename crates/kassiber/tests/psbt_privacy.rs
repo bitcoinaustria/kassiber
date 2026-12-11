@@ -69,7 +69,10 @@ fn psbt_cli_file_and_daemon_adapters_match_python_bytes_and_all_112_tables() {
     )
     .unwrap();
     assert_eq!(summary(&report, "decode_status"), s("decoded"));
-    assert_eq!(summary(&report, "known_owned_input_count"), Value::Int(2.into()));
+    assert_eq!(
+        summary(&report, "known_owned_input_count"),
+        Value::Int(2.into())
+    );
     assert_eq!(summary(&report, "finding_count"), Value::Int(2.into()));
     assert_eq!(
         kassiber_envelope::get(&report, "signing_supported"),
@@ -140,7 +143,10 @@ fn psbt_cli_file_and_daemon_adapters_match_python_bytes_and_all_112_tables() {
         ],
     )
     .unwrap();
-    assert_eq!(summary(&other, "known_owned_input_count"), Value::Int(0.into()));
+    assert_eq!(
+        summary(&other, "known_owned_input_count"),
+        Value::Int(0.into())
+    );
     let missing = cli(
         &mut book,
         &[

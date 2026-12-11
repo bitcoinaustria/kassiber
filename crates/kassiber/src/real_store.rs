@@ -3440,6 +3440,30 @@ impl Book for RealBook {
             |conn, name| kassiber_wallets::sync::resolve_backend(conn, &self.backends, name),
         )
     }
+    fn wallet_sync_supported(
+        &self,
+        profile_id: &str,
+        wallet: Option<&str>,
+        all: bool,
+        force_full: bool,
+    ) -> Result<bool, AppError> {
+        use kassiber_wallets::sync::{resolve_backend, Request, Sync};
+        match Sync::new(
+            self.conn()?,
+            &Request {
+                profile_id,
+                wallet,
+                all,
+                force_full,
+                version: crate::version::current(),
+            },
+            |conn, name| resolve_backend(conn, &self.backends, name),
+        ) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code == "native_fallback_required" => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
     fn freshness_execute(
         &mut self,
         plan: kassiber_wallets::freshness::planning::Plan,

@@ -929,6 +929,29 @@ fn json_import_identity_fee_relaxation_routing_and_atomicity() {
 }
 
 #[test]
+fn json_sqlcipher_binding_refusal_preserves_the_reference_driver_message() {
+    let conn = fixture_codec(true);
+    let error = import_kind(
+        &conn,
+        r#"[{"date":"2025-01-01","amount":1,"kind":[]}]"#,
+        Format::Json,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.message,
+        "Error binding parameter 29 - probably unsupported type."
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT journal_input_version FROM profiles WHERE id='p'"
+        ),
+        0
+    );
+}
+
+#[test]
 fn river_metadata_preserves_authored_notes_and_invalidates_once() {
     let conn = fixture();
     conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
@@ -4463,6 +4486,49 @@ fn wasabi_late_failure_rolls_back_transactions_metadata_inventory_and_readiness(
             let config:String=conn.query_row("SELECT config_json FROM wallets",[],|r|r.get(0)).unwrap();assert_eq!(config,"{}");
         }
     }
+}
+
+#[test]
+fn wasabi_bundle_metadata_vectors() {
+    let cases: Json = serde_json::from_str(include_str!(
+        "../../tests/vectors/python_wasabi_imports.json"
+    ))
+    .unwrap();
+    for case in cases.as_array().unwrap() {
+        let Some(expected) = case.get("bundle") else {
+            continue;
+        };
+        let file = std::env::temp_dir().join(format!("wasabi-bundle-{}.json", std::process::id()));
+        std::fs::write(&file, case["text"].as_str().unwrap()).unwrap();
+        let bundle = wasabi::load(file.to_str().unwrap()).unwrap();
+        std::fs::remove_file(file).unwrap();
+        let actual = dict([
+            ("coins", Py::List(bundle.coins)),
+            ("metadata", bundle.metadata),
+            ("coin_sections_present", Py::Bool(bundle.coin_sections)),
+            ("wallet_json_present", Py::Bool(bundle.wallet_json)),
+            ("listkeys_count", Py::from(bundle.keys as i64)),
+            ("payments_in_coinjoin", Py::List(bundle.payment_rows)),
+        ]);
+        assert_eq!(
+            kassiber_pytext::loads(&wasabi::dump(&actual).unwrap()).unwrap(),
+            kassiber_pytext::loads(&expected.to_string()).unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
+    let file = std::env::temp_dir().join(format!("wasabi-surrogate-{}.json", std::process::id()));
+    std::fs::write(
+        &file,
+        r#"{"listkeys":[{"keyState":"\ud800"},{"keyState":"\ud800"},{"keyState":""}]}"#,
+    )
+    .unwrap();
+    let bundle = wasabi::load(file.to_str().unwrap()).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(
+        bundle.metadata,
+        kassiber_pytext::loads(r#"{"keyStateCounts":{"\ud800":2}}"#).unwrap()
+    );
 }
 
 const WASABI_HISTORY: &str = r#"{"gethistory":[{"tx":"abababababababababababababababababababababababababababababababab","datetime":"2025-01-02","amount":12345,"label":"receipt","islikelycoinjoin":true}],"listcoins":[{"txid":"abababababababababababababababababababababababababababababababab","vout":0,"amount":12345,"keyPath":"m/84'/0'/0'/1/5","anonymityScore":12}],"wallet_json":{"EncryptedSecret":"secret","SegWitAccountKeyPath":"m/84'/0'/7'"}}"#;

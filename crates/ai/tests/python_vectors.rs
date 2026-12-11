@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use kassiber_ai::redact::{redact_ai_tool_result, redact_tool_arguments};
+use kassiber_ai::summary::summarize_tool_call;
 use kassiber_ai::validate::{validate_arguments, validate_schema_value};
 use kassiber_ai::{get_tool, ToolError};
 use kassiber_envelope::{dict, get, s, AppError};
@@ -122,6 +123,22 @@ fn redaction_matches_python() {
             field(case, "result"),
             "{value:?}"
         );
+    }
+}
+
+#[test]
+fn summaries_match_python() {
+    for case in section("summaries") {
+        let tool = get_tool(text(field(case, "tool"))).unwrap();
+        match summarize_tool_call(tool, field(case, "arguments")) {
+            Ok(summary) => assert_eq!(&Value::Str(summary), field(case, "summary"), "{case:?}"),
+            // A call the consent card cannot describe is refused.
+            Err(error) => assert_eq!(
+                &outcome(Err(ToolError::App(error))),
+                field(case, "outcome"),
+                "{case:?}"
+            ),
+        }
     }
 }
 

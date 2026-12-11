@@ -924,6 +924,58 @@ pub fn number(n: &BigInt) -> Value {
 }
 
 #[cfg(test)]
+mod byte_tests {
+    use super::*;
+    #[test]
+    fn raw_bytes_preserve_identity_truth_integer_and_literal_maps() {
+        for bytes in [
+            vec![],
+            vec![255, 0],
+            b"77".to_vec(),
+            b"{\"chain\":\"bitcoin\"}".to_vec(),
+        ] {
+            let value = Py::Bytes(bytes.clone());
+            let stored = to_json(&value);
+            assert_eq!(from_json(&stored).unwrap(), value);
+            assert_eq!(truth(&stored), !bytes.is_empty());
+            assert_eq!(pystr(&stored), kassiber_pyjson::bytes_repr(&bytes));
+            assert!(!lossless(&value));
+            assert_eq!(
+                kassiber_pyjson::dumps(&value, &Options::new()).unwrap_err(),
+                kassiber_pyjson::Error::BytesNotSerializable
+            );
+            let mut out = String::new();
+            assert_eq!(dumps_json_into(&stored, &Options::new(), 0, &mut out), None);
+        }
+        let Py::Str(raw) = load_json_bytes(b"\"\xed\xa0\x80\xed\xb0\x80\"").unwrap() else {
+            panic!("raw string")
+        };
+        assert_eq!(raw.code_points().collect::<Vec<_>>(), vec![0xd800, 0xdc00]);
+        let Py::Str(escaped) = load_json_bytes(br#""\ud800\udc00""#).unwrap() else {
+            panic!("escaped string")
+        };
+        assert_eq!(escaped.code_points().collect::<Vec<_>>(), vec![0x10000]);
+        assert_eq!(
+            integer(&to_json(&Py::Bytes(b"77".to_vec()))).unwrap(),
+            serde_json::json!(77)
+        );
+        assert!(integer(&to_json(&Py::Bytes("٧٧".as_bytes().to_vec()))).is_err());
+        for key in ["$kassiber_bytes", "$kassiber_dict", "$bytes"] {
+            let value = Py::Dict(vec![(Key::from(key), Py::from("ff00"))]);
+            assert_eq!(from_json(&to_json(&value)).unwrap(), value);
+        }
+        assert_eq!(
+            object(&to_json(&Py::Bytes(b"{\"chain\":\"bitcoin\"}".to_vec()))),
+            serde_json::json!({"chain":"bitcoin"})
+        );
+        assert_eq!(
+            object(&to_json(&Py::Bytes(vec![255, 0]))),
+            serde_json::json!({})
+        );
+    }
+}
+
+#[cfg(test)]
 mod byte_wire_tests {
     use super::*;
     #[test]

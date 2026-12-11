@@ -546,6 +546,75 @@ fn a_waiting_agent_is_told_to_ask_the_user() {
 }
 
 #[test]
+fn brokered_results_map_like_python() {
+    let id = PyStr::from("gen.op");
+    let completed = |text: &str| parse(text);
+    // An output error names the broker's code, or the default.
+    let error = brokered_result(&id, &completed(r#"{"state": "completed", "output_error": {"code": "operator_result_too_large", "message": "too big"}}"#)).unwrap_err();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("operator_result_too_large", "too big")
+    );
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Narrow the request with the tool's limit or filter arguments.")
+    );
+    let error = brokered_result(
+        &id,
+        &completed(r#"{"state": "completed", "output_error": {}}"#),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        (
+            "operator_output_unavailable",
+            "The operator result output is unavailable."
+        )
+    );
+    // Results are redacted again at this boundary.
+    let ok = brokered_result(
+        &id,
+        &completed(r#"{"state": "completed", "stdout": "{\"kind\": \"mcp.call\", \"data\": {\"data_root\": \"/home/user/book\", \"n\": 1}}"}"#),
+    )
+    .unwrap();
+    assert_eq!(get(&ok, "n"), Some(&Value::from(1)));
+    assert_ne!(get(&ok, "data_root"), Some(&s("/home/user/book")));
+    // Without a recognizable envelope, the state names the failure.
+    for (stdout, state, code, retryable) in [
+        (
+            "\"not json\"",
+            "\"cancelled\"",
+            "operator_operation_cancelled",
+            true,
+        ),
+        ("\"  \"", "\"failed\"", "operator_operation_failed", false),
+        (
+            "\"{\\\"kind\\\": \\\"mcp.call\\\", \\\"data\\\": []}\"",
+            "\"completed\"",
+            "operator_operation_completed",
+            false,
+        ),
+        ("null", "null", "operator_error", false),
+    ] {
+        let error = brokered_result(
+            &id,
+            &completed(&format!(r#"{{"state": {state}, "stdout": {stdout}}}"#)),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, code, "{stdout}");
+        assert_eq!(error.retryable, retryable, "{stdout}");
+        assert_eq!(
+            error.details,
+            Some(parse(&format!(
+                r#"{{"operation_id": "gen.op", "state": {state}}}"#
+            )))
+        );
+    }
+    let error = brokered_result(&id, &completed(r#"{"state": null}"#)).unwrap_err();
+    assert_eq!(error.message, "the brokered tool call ended as None");
+}
+
+#[test]
 fn cancelling_a_queued_call_cancels_its_operation() {
     let broker = endpoint(vec![
         status(r#"{"lease": "unlocked", "default_scope": {"workspace": "w", "profile": "p"}}"#),

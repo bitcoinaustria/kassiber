@@ -224,6 +224,18 @@ fn test_sync_cli_native_failure_never_falls_back_offline_esplora() {
     replay("wallet_sync_cli/test_sync_cli_native_failure_never_falls_back_offline_esplora");
 }
 
+/// `tests/test_rust_wallet_sync_cli.py::test_sync_cli_unsupported_capability_handoff_has_no_traffic[False]`
+#[test]
+fn test_sync_cli_unsupported_capability_handoff_has_no_traffic_false() {
+    replay("wallet_sync_cli/test_sync_cli_unsupported_capability_handoff_has_no_traffic_False");
+}
+
+/// `tests/test_rust_wallet_sync_cli.py::test_sync_cli_unsupported_capability_handoff_has_no_traffic[True]`
+#[test]
+fn test_sync_cli_unsupported_capability_handoff_has_no_traffic_true() {
+    replay("wallet_sync_cli/test_sync_cli_unsupported_capability_handoff_has_no_traffic_True");
+}
+
 /// `tests/test_rust_wallet_sync_gaps.py::test_address_list_rescan_after_apply_matches_python[esplora]`
 #[test]
 fn test_address_list_rescan_after_apply_matches_python_esplora() {
@@ -234,6 +246,12 @@ fn test_address_list_rescan_after_apply_matches_python_esplora() {
 #[test]
 fn test_address_list_wallet_esplora() {
     replay("wallet_sync_gaps/test_address_list_wallet_esplora");
+}
+
+/// `tests/test_rust_wallet_sync_gaps.py::test_descriptor_rescan_after_apply_matches_python[esplora]`
+#[test]
+fn test_descriptor_rescan_after_apply_matches_python_esplora() {
+    replay("wallet_sync_gaps/test_descriptor_rescan_after_apply_matches_python_esplora");
 }
 
 /// `tests/test_rust_wallet_sync_gaps.py::test_inventory_owner_trims_a_descriptor[esplora]`
@@ -322,6 +340,12 @@ fn test_scan_payload_shapes_match_python_range() {
 #[test]
 fn test_scan_payload_shapes_match_python_spend_only() {
     replay("wallet_sync_silent_payments/test_scan_payload_shapes_match_python_spend_only");
+}
+
+/// `tests/test_rust_wallet_sync_silent_payments.py::test_scanner_failures_match_python[mismatch]`
+#[test]
+fn test_scanner_failures_match_python_mismatch() {
+    replay("wallet_sync_silent_payments/test_scanner_failures_match_python_mismatch");
 }
 
 /// `tests/test_rust_wallet_sync_silent_payments.py::test_scanner_failures_match_python[symlink]`

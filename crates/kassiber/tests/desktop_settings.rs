@@ -42,6 +42,18 @@ UPDATE transactions SET pricing_quality='coarse_fallback' WHERE id IN ('a','b','
 UPDATE transactions SET excluded=1 WHERE id='g';
 "#;
 
+const POLICIES: &[&str] = &[
+    "",
+    "INSERT INTO settings(key,value) VALUES('ai.auto_sync_before_report_reads.profile.p',' Yes ');",
+    "INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p','[1]');",
+    "INSERT OR REPLACE INTO settings(key,value) VALUES('freshness.policy.profile.p',\
+     '{\"background_enabled\":1,\"source_classes\":{\"market_rates\":\"x\",\"bogus\":true,\"journals\":0}}');",
+    "INSERT OR REPLACE INTO settings(key,value) VALUES('market_rate_provider',' MEMPOOL ');",
+    "INSERT OR REPLACE INTO settings(key,value) VALUES('market_rate_provider','kraken-csv');",
+    "UPDATE profiles SET fiat_currency='usd ', require_coarse_review=1, bitcoin_rail_carrying_value=0 WHERE id='p';",
+    "UPDATE profiles SET fiat_currency='CHF' WHERE id='p';",
+];
+
 const READ_ARGS: &[Option<&str>] = &[
     None,
     Some("null"),
@@ -70,6 +82,8 @@ const CONFIGURE_WRITES: &[Option<&str>] = &[
 ];
 
 const STATUS: &str = "ui.freshness.status";
+const MAINTENANCE: &str = "ui.maintenance.settings";
+
 fn settings_desk(golden: &str) -> Desk {
     let desk = Desk::new(golden);
     desk.change(FRESHNESS);
@@ -115,6 +129,24 @@ fn offline_preference_override_blocks_backend_probes_after_a_cli_switch() {
     );
     daemon.step("stop", "daemon.shutdown", None);
     daemon.exit_cleanly();
+}
+
+#[test]
+fn settings_status_reads_match_wire_bytes_across_policies() {
+    let mut desk = settings_desk("settings_status_reads_match_wire_bytes_across_policies");
+    let mut responses = Vec::new();
+    for sql in POLICIES {
+        desk.change(sql);
+        responses = desk.session(STATUS, READ_ARGS, false);
+        assert!(responses.iter().all(|r| kind_of(r) == STATUS));
+        desk.session(MAINTENANCE, READ_ARGS, false);
+    }
+    let keys: Vec<&str> = list(&responses[0], &["data", "sources"])
+        .iter()
+        .map(|s| path(s, &["source_key"]).and_then(text).unwrap())
+        .collect();
+    assert_eq!(keys, ["market_rates:p", "onchain_wallet:cold"]);
+    desk.check();
 }
 
 #[test]

@@ -230,11 +230,28 @@ fn replay_held(module: &str, test: &str, hold: impl Fn(&str) -> Option<Hold>) {
     }
 }
 
+// tests/test_rust_freshness_queue.py
+#[test]
+fn test_freshness_queue_paused_enqueue_keeps_private_checkpoint() {
+    replay(
+        "queue",
+        "test_freshness_queue_paused_enqueue_keeps_private_checkpoint",
+    );
+}
+
 #[test]
 fn test_freshness_queue_recovery_excludes_graph_and_other_profiles() {
     replay(
         "queue",
         "test_freshness_queue_recovery_excludes_graph_and_other_profiles",
+    );
+}
+
+#[test]
+fn test_freshness_queue_policy_defaults_legacy_and_saved() {
+    replay(
+        "queue",
+        "test_freshness_queue_policy_defaults_legacy_and_saved",
     );
 }
 
@@ -278,6 +295,15 @@ fn test_freshness_admission_rejects_different_connection_and_backend() {
     );
 }
 
+// tests/test_rust_freshness_execution.py
+#[test]
+fn test_freshness_execution_success_checkpoint_and_progress() {
+    replay(
+        "execution",
+        "test_freshness_execution_success_checkpoint_and_progress",
+    );
+}
+
 #[test]
 fn test_freshness_execution_database_busy_rolls_back_and_retries() {
     replay(
@@ -299,6 +325,15 @@ fn test_freshness_execution_removed_job_never_resurrects_source() {
     replay(
         "execution",
         "test_freshness_execution_removed_job_never_resurrects_source",
+    );
+}
+
+// tests/test_rust_freshness_native.py: the native sync fixture on a taped chain
+#[test]
+fn test_native_freshness_full_book_execution_matches_python() {
+    replay(
+        "native",
+        "test_native_freshness_full_book_execution_matches_python",
     );
 }
 

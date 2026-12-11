@@ -2182,3 +2182,29 @@ mod source_funds_diagnostic_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn privacy_report_daemon_classifies_only_unhandled_failures() {
+        for kind in [
+            "ui.reports.privacy_hygiene",
+            "ui.reports.psbt_privacy",
+            "ui.reports.summary",
+            "ui.reports.privacy_mirror",
+        ] {
+            for code in ["internal_error", "validation", "database_busy", "app_error"] {
+                let failure = report_failure(kind, AppError::new(code, "failure"));
+                assert_eq!(
+                    matches!(failure, Failure::Unhandled(_)),
+                    matches!(
+                        kind,
+                        "ui.reports.privacy_hygiene" | "ui.reports.psbt_privacy"
+                    ) && code == "internal_error"
+                );
+            }
+        }
+    }
+}

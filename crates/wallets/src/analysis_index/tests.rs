@@ -5,6 +5,78 @@ use kassiber_store::rusqlite::Connection;
 fn canonical(v: &Value) -> String {
     dumps(v, &Options::new().sort_keys(true).compact()).unwrap()
 }
+fn run(group: &str) {
+    let cases =
+        kassiber_pytext::loads(include_str!("../../tests/data/analysis_index.json")).unwrap();
+    let mut selected = 0;
+    for case in list(&cases)
+        .iter()
+        .filter(|c| field(c, "group") == &s(group))
+    {
+        selected += 1;
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../reports/tests/data/privacy_hygiene_seed.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(include_str!("../../../reports/tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(field(case, "sql").as_str().unwrap_or(""))
+            .unwrap();
+        let before = tables(&conn);
+        conn.execute_batch("SAVEPOINT captured_read").unwrap();
+        let actual = fixture::evaluate(case, &conn).unwrap();
+        assert_eq!(
+            canonical(&actual),
+            canonical(field(case, "expected")),
+            "{}",
+            field(case, "name").as_str().unwrap()
+        );
+        assert_eq!(tables(&conn), before);
+        conn.execute_batch("ROLLBACK TO captured_read; RELEASE captured_read")
+            .unwrap();
+    }
+    assert!(selected > 20, "empty selection: {group}");
+}
+#[test]
+fn public_observer_matches_python_and_all_112_tables() {
+    run("observer");
+}
+
+#[test]
+fn confirmation_overlay_matches_python_and_all_112_tables() {
+    let cases =
+        kassiber_pytext::loads(include_str!("../../tests/data/analysis_ingestion.json")).unwrap();
+    let mut selected = 0;
+    for case in list(&cases)
+        .iter()
+        .filter(|c| field(c, "group") == &s("confirmations"))
+    {
+        selected += 1;
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../reports/tests/data/privacy_hygiene_seed.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(include_str!("../../../reports/tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(field(case, "sql").as_str().unwrap())
+            .unwrap();
+        let before = tables(&conn);
+        conn.execute_batch("SAVEPOINT confirmation_read").unwrap();
+        let actual = fixture::evaluate(case, &conn).unwrap();
+        assert_eq!(
+            canonical(&actual),
+            canonical(field(case, "expected")),
+            "{}",
+            field(case, "name").as_str().unwrap()
+        );
+        assert_eq!(tables(&conn), before);
+        conn.execute_batch("ROLLBACK TO confirmation_read; RELEASE confirmation_read")
+            .unwrap();
+    }
+    assert!(selected > 70);
+}
 
 #[test]
 fn observation_ingestion_matches_python_variants_and_all_112_tables() {
@@ -129,6 +201,44 @@ fn observation_ingestion_accepts_ignored_legacy_values_without_writes() {
 }
 
 #[test]
+fn sql_sources_match_python_variants_and_all_112_tables() {
+    let cases =
+        kassiber_pytext::loads(include_str!("../../tests/data/analysis_sources.json")).unwrap();
+    assert!(list(&cases).len() > 100);
+    for case in list(&cases) {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../reports/tests/data/privacy_hygiene_seed.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(include_str!("../../../reports/tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(field(case, "sql").as_str().unwrap())
+            .unwrap();
+        let before = tables(&conn);
+        conn.execute_batch("SAVEPOINT source_read").unwrap();
+        let actual = fixture::evaluate(case, &conn).unwrap();
+        let variants = list(field(case, "variants"));
+        let expected = if variants.is_empty() {
+            vec![field(case, "expected")]
+        } else {
+            variants.iter().collect()
+        };
+        assert!(
+            expected.iter().any(|v| canonical(v) == canonical(&actual)),
+            "{}\nactual={}\nexpected={}",
+            field(case, "name").as_str().unwrap(),
+            canonical(&actual),
+            canonical(expected[0])
+        );
+        assert_eq!(tables(&conn), before);
+        assert!(!conn.is_autocommit());
+        conn.execute_batch("ROLLBACK TO source_read; RELEASE source_read")
+            .unwrap();
+    }
+}
+
+#[test]
 fn legacy_sql_sources_match_python_bytes_and_all_112_tables() {
     assert!(run_legacy(&[]) > 400);
 }
@@ -248,6 +358,39 @@ fn sql_sources_refuse_malformed_dataset_mappings_without_writes() {
             assert!(conn.is_autocommit());
             assert_eq!(tables(&conn), before);
         }
+    }
+}
+
+#[test]
+fn sql_views_match_python_bytes_and_all_112_tables() {
+    let cases =
+        kassiber_pytext::loads(include_str!("../../tests/data/analysis_views.json")).unwrap();
+    for case in list(&cases) {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../reports/tests/data/privacy_hygiene_seed.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(include_str!("../../../reports/tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(field(case, "sql").as_str().unwrap())
+            .unwrap();
+        let before = tables(&conn);
+        conn.execute_batch("SAVEPOINT caller; UPDATE profiles SET label='Pending' WHERE id='p'")
+            .unwrap();
+        let pending = tables(&conn);
+        let actual = views::evaluate_fixture(case, &conn).unwrap();
+        assert_eq!(
+            canonical(&actual),
+            canonical(field(case, "expected")),
+            "{}",
+            field(case, "name").as_str().unwrap()
+        );
+        assert_eq!(tables(&conn), pending);
+        conn.execute_batch("ROLLBACK TO caller; RELEASE caller")
+            .unwrap();
+        assert_eq!(tables(&conn), before);
+        assert!(conn.is_autocommit());
     }
 }
 
