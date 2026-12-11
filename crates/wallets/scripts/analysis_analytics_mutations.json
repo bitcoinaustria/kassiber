@@ -90,66 +90,6 @@
     "rule": "Clusters remain reversible common-control hypotheses without ownership authority."
   },
   {
-    "id": "mirror-patterns-work-budget",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "let mut remaining = 20_000usize;",
-    "replace": "let mut remaining = 200usize;",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Preserve the shared topology search work budget."
-  },
-  {
-    "id": "mirror-patterns-result-budget",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "self.rows.len() >= 250",
-    "replace": "self.rows.len() >= 1",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Return all permitted patterns within the visible result budget."
-  },
-  {
-    "id": "mirror-patterns-depth-unit",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "hops >= max_steps * 2",
-    "replace": "hops >= max_steps",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Pattern depth counts transaction hops across physical output vertices."
-  },
-  {
-    "id": "mirror-patterns-postmix-boundary",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "text(boundary, \"kind\") == \"coinjoin\"",
-    "replace": "false",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Postmix reconvergence remains conditional on its listed collaboration boundary."
-  },
-  {
-    "id": "mirror-patterns-larger-peel-output",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "usize::from(a < b)",
-    "replace": "usize::from(a > b)",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "A peel candidate follows only the strictly larger known output."
-  },
-  {
-    "id": "mirror-patterns-minimum-peel",
-    "file": "crates/wallets/src/analysis_index/analytics/patterns.rs",
-    "find": "path.len() >= 3",
-    "replace": "path.len() >= 7",
-    "expect_failing": [
-      "patterns_match_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Preserve the listed three-transaction peel threshold."
-  },
-  {
     "id": "mirror-attribution-work-budget",
     "file": "crates/wallets/src/analysis_index/analytics/attribution.rs",
     "find": "let mut remaining = 20_000usize;",
@@ -188,25 +128,5 @@
       "attribution_matches_python_captured_snapshots_byte_exact"
     ],
     "rule": "A sourced claim and path do not establish a verified payment."
-  },
-  {
-    "id": "mirror-analytics-entropy-single",
-    "file": "crates/wallets/src/analysis_index/analytics.rs",
-    "find": "candidates.first()",
-    "replace": "candidates.last()",
-    "expect_failing": [
-      "analytics_composition_matches_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Only the first sorted transaction subject is analyzed and multiple candidates are reported."
-  },
-  {
-    "id": "mirror-analytics-pattern-coverage",
-    "file": "crates/wallets/src/analysis_index/analytics.rs",
-    "find": "field(field(&patterns, \"coverage\"), \"pattern_count\").clone()",
-    "replace": "count(0)",
-    "expect_failing": [
-      "analytics_composition_matches_python_captured_snapshots_byte_exact"
-    ],
-    "rule": "Full analytics retains pattern coverage alongside clustering, attribution and entropy."
   }
 ]

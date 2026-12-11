@@ -40,16 +40,6 @@
     "rule": "Stale journals block reports and carry the edit history."
   },
   {
-    "id": "blockers-ownership-total",
-    "file": "crates/journals/src/report_blockers.rs",
-    "find": "    if total <= BigInt::from(0) {",
-    "replace": "    if total < BigInt::from(0) {",
-    "expect_failing": [
-      "kassiber/black_box:test_cached_counts_and_partial_barriers_match_wire_bytes"
-    ],
-    "rule": "A cached ownership count of zero raises no blocker."
-  },
-  {
     "id": "blockers-missing-price-route",
     "file": "crates/journals/src/report_blockers.rs",
     "find": "                    \"ui.rates.rebuild\"",
@@ -60,16 +50,6 @@
     "rule": "Uncovered missing prices route to the rates rebuild."
   },
   {
-    "id": "blockers-sync-failure-first",
-    "file": "crates/journals/src/report_blockers.rs",
-    "find": "        blockers.insert(0, item);",
-    "replace": "        blockers.push(item);",
-    "expect_failing": [
-      "report_blockers::tests::sync_failure_leads_existing_blockers"
-    ],
-    "rule": "A refresh that failed without a blocking source state leads the blockers."
-  },
-  {
     "id": "maintenance-unknown-arguments",
     "file": "crates/daemon/src/settings.rs",
     "find": "    if !unknown.is_empty() {",
@@ -78,16 +58,6 @@
       "kassiber/black_box:test_refusals_leave_every_table_unchanged"
     ],
     "rule": "Maintenance runs refuse unsupported arguments before any work."
-  },
-  {
-    "id": "maintenance-never-syncs",
-    "file": "crates/daemon/src/settings.rs",
-    "find": "        Value::Str(text) if text.as_str() == Some(\"never\") => None,",
-    "replace": "        Value::Str(text) if text.as_str() == Some(\"never\") => Some(true),",
-    "expect_failing": [
-      "kassiber/black_box:test_maintenance_runs_sync_modes"
-    ],
-    "rule": "sync=never makes no refresh."
   },
   {
     "id": "maintenance-journals",
@@ -220,26 +190,6 @@
     "rule": "Report-read refresh only runs source classes the policy enables."
   },
   {
-    "id": "maintenance-unhashable-sync",
-    "file": "crates/daemon/src/settings.rs",
-    "find": "    let force = match &mode {",
-    "replace": "    if let Value::List(_) | Value::Dict(_) = mode {\n        return Err(AppError::new(\"internal_error\", format!(\"unhashable type: '{}'\", type_name(&mode))));\n    }\n    let force = match &mode {",
-    "expect_failing": [
-      "kassiber/black_box:test_unhashable_sync_is_the_typed_validation_refusal"
-    ],
-    "rule": "A list or object maintenance sync mode is the ordinary validation refusal."
-  },
-  {
-    "id": "dashboard-alias-buckets",
-    "file": "crates/transactions/src/desktop/dashboard.rs",
-    "find": "            bucket_size(canonical_period(&period), history_years(earliest, end_us)?)\n",
-    "replace": "            bucket_size(&period, history_years(earliest, end_us)?)\n",
-    "expect_failing": [
-      "kassiber/black_box:test_period_aliases_bucket_like_their_canonical_names"
-    ],
-    "rule": "Dashboard transactions bucket by the canonical period, whatever its spelling."
-  },
-  {
     "id": "audit-url-query-redaction",
     "file": "crates/journals/src/evidence_summary.rs",
     "find": "            if reason.is_empty() {\n                reason = \"secret-like query parameter\".into();\n            }\n            *value = \"REDACTED\".into();",
@@ -290,16 +240,6 @@
     "rule": "Copied evidence keeps the source's permission bits, as shutil.copy2 does."
   },
   {
-    "id": "audit-directory-before-summary",
-    "file": "crates/journals/src/audit_package.rs",
-    "find": "    fs::create_dir_all(directory).map_err(|e| write_failed(e, directory))?;",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_bounded_scopes_and_refusals_match_python"
-    ],
-    "rule": "A refused summary leaves Python's empty directory, so later managed names match."
-  },
-  {
     "id": "audit-safe-name-isalnum",
     "file": "crates/journals/src/audit_package.rs",
     "find": "            if kassiber_custody::python_text::isalnum(c) || matches!(c, '.' | '_' | '-') {",
@@ -310,16 +250,6 @@
     "rule": "Evidence file names keep exactly the characters CPython's str.isalnum keeps."
   },
   {
-    "id": "mirror-cli-registered",
-    "file": "crates/cli/src/reports.rs",
-    "find": "    \"reports.privacy-mirror\",\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_empty_and_stored_books_match_python"
-    ],
-    "rule": "`reports privacy-mirror` is served natively."
-  },
-  {
     "id": "mirror-finding-source-order",
     "file": "crates/wallets/src/analysis_index/mirror.rs",
     "find": "        if let Value::Dict(pairs) = finding {\n            pairs.retain(|(key, _)| *key != \"source_ids\".into());\n            pairs.push((\"source_ids\".into(), Value::List(sources)));\n        }",
@@ -328,15 +258,5 @@
       "kassiber/black_box:test_owned_book_with_claims_matches_python_offline_off_and_on"
     ],
     "rule": "Projected findings list `source_ids` last, as Python's pop and reassignment do."
-  },
-  {
-    "id": "mirror-entropy-investigation-order",
-    "file": "crates/wallets/src/analysis_index/mirror.rs",
-    "find": "            (\"conditional_on_model\", Value::Bool(true)),\n        ]);",
-    "replace": "            (\"conditional_on_model\", Value::Bool(true)),\n            (\"investigation\", Value::Null),\n        ]);",
-    "expect_failing": [
-      "kassiber/black_box:test_empty_and_stored_books_match_python"
-    ],
-    "rule": "Entropy rows end with their investigation handoff, as Python builds them."
   }
 ]

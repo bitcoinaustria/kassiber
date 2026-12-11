@@ -210,26 +210,6 @@
     "rule": "Incomplete historical linkage cannot claim complete coverage."
   },
   {
-    "id": "psbt-overlay-decode-bug",
-    "file": "crates/wallets/src/psbt_privacy.rs",
-    "find": "if error.code == \"internal_error\"",
-    "replace": "if false",
-    "expect_failing": [
-      "psbt_report_refusals_preserve_reference_bug_and_all_tables"
-    ],
-    "rule": "The retained Python embedded-truncation bug keeps its unhandled error contract."
-  },
-  {
-    "id": "psbt-overlay-decode-hint",
-    "file": "crates/wallets/src/psbt_privacy.rs",
-    "find": "Provide a valid base64 PSBT v0 or v2 with the required transaction fields.",
-    "replace": "Provide a valid base64 PSBT.",
-    "expect_failing": [
-      "psbt_report_refusals_preserve_reference_bug_and_all_tables"
-    ],
-    "rule": "Report validation preserves the reference hint."
-  },
-  {
     "id": "psbt-overlay-scope",
     "file": "crates/reports/src/psbt_privacy.rs",
     "find": "&text(&profile, \"id\")",

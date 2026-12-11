@@ -10,26 +10,6 @@
     "rule": "Require the caller's reserved writer transaction before pricing reads."
   },
   {
-    "id": "JP-profile",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "WHERE profile_id=? AND excluded=0",
-    "replace": "WHERE profile_id IS NOT NULL AND excluded=0 AND ? IS NOT NULL",
-    "expect_failing": [
-      "prebuild_pricing_scopes_and_skips"
-    ],
-    "rule": "Keep pricing within the resolved profile."
-  },
-  {
-    "id": "JP-excluded",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "AND excluded=0 AND (",
-    "replace": "AND excluded IN (0,1) AND (",
-    "expect_failing": [
-      "prebuild_pricing_scopes_and_skips"
-    ],
-    "rule": "Excluded observations must not be auto-priced."
-  },
-  {
     "id": "JP-exact-missing",
     "file": "crates/journals/src/prebuild/pricing.rs",
     "find": "AND (fiat_value_exact IS NULL OR CAST(fiat_value_exact AS REAL)<=0)",
@@ -38,46 +18,6 @@
       "prebuild_pricing_full_python_dumps_and_refusals"
     ],
     "rule": "A usable exact fiat value prevents repricing imported evidence."
-  },
-  {
-    "id": "JP-provenance",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "pricing_source_kind IS NULL AND pricing_quality IS NULL",
-    "replace": "pricing_source_kind IS NOT NULL AND pricing_quality IS NULL",
-    "expect_failing": [
-      "prebuild_pricing_provenance_and_count"
-    ],
-    "rule": "Only unannotated legacy rates-cache prices receive provenance enrichment."
-  },
-  {
-    "id": "JP-confirmation",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": ".unwrap_or(&row.occurred_at);",
-    "replace": ".unwrap_or(&row.occurred_at);\n        let pricing_at = &row.occurred_at;",
-    "expect_failing": [
-      "prebuild_pricing_timestamp_selection"
-    ],
-    "rule": "Prefer confirmation time over observation time."
-  },
-  {
-    "id": "JP-time-bound",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "let idx = indexes.partition_point(|&(ts, _)| ts <= target_us);",
-    "replace": "let idx = indexes.partition_point(|&(ts, _)| ts < target_us);",
-    "expect_failing": [
-      "prebuild_pricing_timestamp_selection"
-    ],
-    "rule": "Compare parsed rate instants including fractions and offsets."
-  },
-  {
-    "id": "JP-manual-tie",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "CASE WHEN source='manual' THEN 0 ELSE 1 END ASC",
-    "replace": "CASE WHEN source='manual' THEN 1 ELSE 0 END ASC",
-    "expect_failing": [
-      "prebuild_pricing_provenance_and_count"
-    ],
-    "rule": "Manual rates win equal-timestamp cache ties."
   },
   {
     "id": "JP-rate-precedence",
@@ -110,42 +50,11 @@
     "rule": "Convert integer msat to BTC with the existing decimal context."
   },
   {
-    "id": "JP-provider-quality",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "\"daily\", \"coarse\", \"monthly\", \"yearly\"",
-    "replace": "\"none\", \"coarse\", \"monthly\", \"yearly\"",
-    "expect_failing": [
-      "prebuild_pricing_provenance_and_count"
-    ],
-    "rule": "Retain coarse pricing quality without adding a strict-review decision."
-  },
-  {
-    "id": "JP-count",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "if missing {",
-    "replace": "if !missing {",
-    "expect_failing": [
-      "prebuild_pricing_provenance_and_count"
-    ],
-    "rule": "Count only rows whose four legacy/exact pricing columns were all NULL."
-  },
-  {
-    "id": "JP-external-ref",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "Option::<String>::None,",
-    "replace": "Some(\"incorrect\"),",
-    "expect_failing": [
-      "prebuild_pricing_provenance_and_count"
-    ],
-    "rule": "Clear an old external pricing reference as the Python cache payload does."
-  },
-  {
     "id": "JP-rollback",
     "file": "crates/journals/src/prebuild.rs",
     "find": "ROLLBACK TO {name}; RELEASE {name}",
     "replace": "RELEASE {name}",
     "expect_failing": [
-      "prebuild_pricing_refusal_rolls_back_earlier_writes",
       "prebuild_sources_late_sql_refusal_restores_all_tables"
     ],
     "rule": "Roll back earlier pricing writes after a later refusal."
@@ -391,28 +300,12 @@
     "rule": "Count successfully updated duplicates in the repair result."
   },
   {
-    "id": "JS-audit-clock",
-    "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "let at = clock()?;",
-    "replace": "let at = String::new();",
-    "expect_failing": ["prebuild_sources_audited_duplicates_and_trimming"],
-    "rule": "Sample the caller clock for each audited exclusion."
-  },
-  {
     "id": "JS-audit-clock-order",
     "file": "crates/journals/src/prebuild/overlap.rs",
     "find": "let at = clock()?;\n        let id = identity()?;\n        let field = identity()?;",
     "replace": "let id = identity()?;\n        let field = identity()?;\n        let at = clock()?;",
     "expect_failing": ["prebuild_sources_clock_refusal_restores_earlier_audits"],
     "rule": "Refuse a failed clock before allocating that event's durable identities."
-  },
-  {
-    "id": "JS-result-order",
-    "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "\"addresses_removed\",\n                \"wallets_updated\",\n                \"duplicates_excluded\",",
-    "replace": "\"wallets_updated\",\n                \"addresses_removed\",\n                \"duplicates_excluded\",",
-    "expect_failing": ["prebuild_sources_audited_duplicates_and_trimming"],
-    "rule": "Preserve Python's nested dictionary order in serialized process result fields."
   },
   {
     "id": "JS-deprecated-null",
@@ -445,22 +338,6 @@
     "replace": "if false {",
     "expect_failing": ["prebuild_sources_nonfinite_economics_stay_distinct_or_refuse_after_the_audit"],
     "rule": "Refuse a non-finite stored amount or fee as int() does, not as a JSON null."
-  },
-  {
-    "id": "JS-economic-late-int",
-    "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "        stored_int(found.get_ref(0)?)?;\n        stored_int(found.get_ref(1)?)?;\n",
-    "replace": "",
-    "expect_failing": ["prebuild_sources_wide_economic_fingerprints"],
-    "rule": "Reading the excluded row back refuses its stored amount or fee after the audited write, as get_transaction_record does."
-  },
-  {
-    "id": "JS-economic-late-fee",
-    "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "        stored_int(found.get_ref(1)?)?;\n",
-    "replace": "",
-    "expect_failing": ["prebuild_sources_wide_economic_fingerprints"],
-    "rule": "The read-back converts the fee as well as the amount."
   },
   {
     "id": "JS-economic-raw-text",

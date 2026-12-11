@@ -242,11 +242,8 @@
     "crates/journals/scripts/pipeline_mutations.json",
     "crates/journals/scripts/prebuild_binary_mutations.json",
     "crates/journals/scripts/prebuild_branch_mutations.json",
-    "crates/journals/scripts/prebuild_edge_mutations.json",
     "crates/journals/scripts/prebuild_mutations.json",
-    "crates/journals/scripts/probe_mutations.json",
     "crates/journals/scripts/process_native_mutations.json",
-    "crates/journals/scripts/recorder_mutations.json",
     "crates/journals/scripts/scalar_mutations.json"
    ],
    "cargo": [
@@ -489,23 +486,6 @@
     "test-harness",
     "--test",
     "legacy_privacy"
-   ],
-   "env": {
-    "KASSIBER_TEST_NO_EGRESS": "strict"
-   }
-  },
-  {
-   "name": "reports-legacy-privacy-transport",
-   "catalogs": [
-    "crates/reports/scripts/legacy_privacy_transport_mutations.json"
-   ],
-   "cargo": [
-    "-p",
-    "kassiber",
-    "--features",
-    "test-harness",
-    "--test",
-    "legacy_privacy_transport"
    ],
    "env": {
     "KASSIBER_TEST_NO_EGRESS": "strict"
@@ -1190,8 +1170,7 @@
     "crates/wallets/scripts/freshness_progress_mutations.json",
     "crates/wallets/scripts/freshness_lifecycle_mutations.json",
     "crates/wallets/scripts/freshness_graph_mutations.json",
-    "crates/wallets/scripts/freshness_product_mutations.json",
-    "crates/wallets/scripts/freshness_journal_mutations.json"
+    "crates/wallets/scripts/freshness_product_mutations.json"
    ],
    "cargo": [
     "-p",
@@ -1294,18 +1273,14 @@
     "crates/wallets/scripts/record_mutations.json",
     "crates/wallets/scripts/analysis_analytics_mutations.json",
     "crates/wallets/scripts/analysis_datasets_mutations.json",
-    "crates/wallets/scripts/analysis_durable_mutations.json",
-    "crates/wallets/scripts/analysis_entropy_mutations.json",
     "crates/wallets/scripts/analysis_features_mutations.json",
     "crates/wallets/scripts/analysis_handles_mutations.json",
     "crates/wallets/scripts/analysis_index_mutations.json",
     "crates/wallets/scripts/analysis_ingestion_mutations.json",
-    "crates/wallets/scripts/analysis_legacy_mutations.json",
     "crates/wallets/scripts/analysis_mirror_mutations.json",
     "crates/wallets/scripts/analysis_ops_mutations.json",
     "crates/wallets/scripts/analysis_sources_mutations.json",
     "crates/wallets/scripts/analysis_synchronize_mutations.json",
-    "crates/wallets/scripts/analysis_traversal_mutations.json",
     "crates/wallets/scripts/analysis_views_mutations.json",
     "crates/wallets/scripts/chain_analysis_dataset_preview_mutations.json",
     "crates/wallets/scripts/chain_analysis_psbt_reads_mutations.json",

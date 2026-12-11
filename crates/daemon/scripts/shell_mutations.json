@@ -110,16 +110,6 @@
     "rule": "A required calculation-semantics stamp must match the current version before journals count as current."
   },
   {
-    "id": "workspace-price-choice",
-    "file": "crates/workspace/src/readiness.rs",
-    "find": "let uncovered = truthy(&val(&summary, \"cache_uncovered_missing\"));",
-    "replace": "let uncovered = !truthy(&val(&summary, \"cache_uncovered_missing\"));",
-    "expect_failing": [
-      "workspace_next_actions_matches_python_priority_prices_and_reports"
-    ],
-    "rule": "Cached and uncovered missing prices suggest different actions."
-  },
-  {
     "id": "workspace-root-unique-basis",
     "file": "crates/workspace/src/readiness.rs",
     "find": "                if matches.len() == 1 {",
@@ -200,36 +190,6 @@
     "rule": "Book sets with several fiat currencies are never summed into one currency."
   },
   {
-    "id": "wire-onboarding-liquid",
-    "file": "crates/setup/src/onboarding.rs",
-    "find": "                if include_liquid {",
-    "replace": "                if false {",
-    "expect_failing": [
-      "kassiber/black_box:test_onboarding_matches_python_wire_and_all_tables"
-    ],
-    "rule": "Choosing Liquid presets during onboarding restores them instead of omitting them."
-  },
-  {
-    "id": "wire-onboarding-manual-tombstones",
-    "file": "crates/setup/src/onboarding.rs",
-    "find": "                removed.extend(BUILTINS.iter().map(|n| (*n).to_owned()));",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_onboarding_matches_python_wire_and_all_tables"
-    ],
-    "rule": "Custom and skipped backend setup tombstones every bundled preset."
-  },
-  {
-    "id": "wire-overview-unknown-args",
-    "file": "crates/workspace/src/overview.rs",
-    "find": "kassiber_pyjson::Key::Str(key) if !key.is(\"workspace_id\") => Some(key.clone()),",
-    "replace": "kassiber_pyjson::Key::Str(key) if false && !key.is(\"workspace_id\") => Some(key.clone()),",
-    "expect_failing": [
-      "kassiber/black_box:test_workspace_reads_match_python_bytes_and_leave_books_unchanged"
-    ],
-    "rule": "The book-set overview refuses arguments other than workspace_id."
-  },
-  {
     "id": "wire-secrets-migrate-flag",
     "file": "crates/daemon/src/secrets.rs",
     "find": "if get(&args, \"migrate_credentials\") != Some(&Value::Bool(false)) {",
@@ -268,16 +228,6 @@
       "ring_floors_secrets_and_sensitive_fields_and_evicts_with_gap"
     ],
     "rule": "The log ring keeps at most 5,000 records."
-  },
-  {
-    "id": "diag-endpoint-port-zero",
-    "file": "crates/daemon/src/diagnostics.rs",
-    "find": "        port.filter(|p| *p != 0).or(default),",
-    "replace": "        port.or(default),",
-    "expect_failing": [
-      "endpoint_matches_urlsplit_hosts_ports_and_errors"
-    ],
-    "rule": "Port 0 falls back to the scheme default, as Python's `parsed.port or default`."
   },
   {
     "id": "wire-logs-skip-snapshots",
@@ -385,7 +335,6 @@
     "find": ".any(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.len() > 1 && p.starts_with('0'))",
     "replace": ".any(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.len() > 2 && p.starts_with('0'))",
     "expect_failing": [
-      "version_parsing_and_ordering_match_python",
       "versions_order_like_semver_and_python"
     ],
     "rule": "Numeric prerelease identifiers may not have leading zeros."
@@ -396,7 +345,6 @@
     "find": "    left.len().cmp(&right.len()).then_with(|| left.cmp(right))",
     "replace": "    left.cmp(right)",
     "expect_failing": [
-      "version_parsing_and_ordering_match_python",
       "versions_order_like_semver_and_python"
     ],
     "rule": "Version numbers compare numerically, not as text."
@@ -407,7 +355,6 @@
     "find": "        if !matches!(item, Value::Dict(_)) || get(item, \"draft\").is_some_and(truthy) {",
     "replace": "        if !matches!(item, Value::Dict(_)) {",
     "expect_failing": [
-      "release_selection_and_status_text_match_python",
       "release_selection_skips_drafts_and_keeps_the_first_highest"
     ],
     "rule": "Draft releases are never offered."

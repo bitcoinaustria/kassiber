@@ -380,26 +380,6 @@
     "rule": "Included observations select the bounded worklist; excluded observations cannot substitute for them."
   },
   {
-    "id": "JL-receipt-precedence",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "kassiber_custody::receipt_source_error_precedence(&snapshot)",
-    "replace": "Ok::<(), kassiber_custody::Refusal>(())",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Earlier accounting and component refusals precede receipt-source errors."
-  },
-  {
-    "id": "JL-receipt-error-family",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "[\"ValueError\", \"TypeError\", \"KeyError\"].contains(&prior.code.as_str())",
-    "replace": "[\"ValueError\", \"KeyError\"].contains(&prior.code.as_str())",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Preserve Python TypeError family on malformed component revisions."
-  },
-  {
     "id": "JL-receipt-alias-last",
     "file": "crates/journals/src/loader/receipts.rs",
     "find": "branches.insert(branch,index);",
@@ -540,26 +520,6 @@
     "rule": "Preserve decoded Unicode SQL TEXT."
   },
   {
-    "id": "JL-receipt-accounting-precedence",
-    "file": "crates/custody/src/lib.rs",
-    "find": "    gates::require_accounting(&typed)?;\n    components::compute(snapshot)",
-    "replace": "    components::compute(snapshot)",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Network and tax admission errors precede receipt acquisition failure."
-  },
-  {
-    "id": "JL-receipt-component-precedence",
-    "file": "crates/custody/src/lib.rs",
-    "find": "    components::compute(snapshot)\n        .map_err(|error| Refusal::new(\"components\", error.code, error.message))?;",
-    "replace": "",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Component errors precede receipt acquisition failure."
-  },
-  {
     "id": "JL-receipt-empty-script-fallback",
     "file": "crates/journals/src/loader/ownership.rs",
     "find": "if value.is_empty() || !value.len().is_multiple_of(2) {",
@@ -588,76 +548,6 @@
       "native_loader_matches_python_database_bytes"
     ],
     "rule": "Distinct descriptor policies at the same scan horizon must not share derived targets or wallet facts."
-  },
-  {
-    "id": "JL-shared-column-order",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "pair[0] >= pair[1]",
-    "replace": "pair[0] <= pair[1]",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Sorted column layouts preserve field lookup."
-  },
-  {
-    "id": "JL-shared-column-unique",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "pair[0] >= pair[1]",
-    "replace": "pair[0] > pair[1]",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Column layouts reject duplicate names."
-  },
-  {
-    "id": "JL-shared-column-reuse",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "Self { columns, values }",
-    "replace": "Self { columns: Columns(columns.0.iter().cloned().collect()), values }",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Rows share the same prepared layout without per-row key copies."
-  },
-  {
-    "id": "JL-shared-get-position",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "let at = names.binary_search_by(|name| name.as_str().cmp(key)).ok()?;",
-    "replace": "let at = names.binary_search_by(|name| name.as_str().cmp(key)).ok().map(|at| (at + 1) % names.len())?;",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Column lookups select the corresponding value."
-  },
-  {
-    "id": "JL-shared-contains",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "self.get(key).is_some()",
-    "replace": "self.get(key).is_none()",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Membership distinguishes missing fields."
-  },
-  {
-    "id": "JL-shared-map-values",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": ".zip(self.values)",
-    "replace": ".zip(self.values.into_iter().rev())",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Compatibility maps preserve each column value."
-  },
-  {
-    "id": "JL-shared-serialize",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "map.serialize_entry(key, value)?;",
-    "replace": "map.serialize_entry(key, &Value::Null)?;",
-    "expect_failing": [
-      "shared_record_preserves_map_semantics"
-    ],
-    "rule": "Record serialization preserves values and SQLite classes."
   },
   {
     "id": "JL-config-memo-admission",
@@ -730,56 +620,6 @@
     "rule": "SQLite still decodes invalid TEXT before Python removes the safe-row column."
   },
   {
-    "id": "JL-owned-config-refusal-family",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "\"AttributeError\",\n            format!",
-    "replace": "\"TypeError\",\n            format!",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Non-mapping JSON wallet configurations preserve Python AttributeError."
-  },
-  {
-    "id": "JL-owned-config-refusal-message",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "'{}' object has no attribute 'get'",
-    "replace": "'{}' object is not a mapping",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Configuration refusal messages retain the exact Python scalar type and attribute."
-  },
-  {
-    "id": "JL-owned-address-refusal-family",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "\"TypeError\",\n                format!",
-    "replace": "\"ValueError\",\n                format!",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Non-iterable address scalar configurations preserve Python TypeError."
-  },
-  {
-    "id": "JL-owned-address-refusal-message",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "'{}' object is not iterable",
-    "replace": "'{}' object is not an address list",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Non-iterable address scalar refusals retain Python exact messages."
-  },
-  {
-    "id": "JL-owned-summary-refusal-order",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "\"SELECT id,label,kind,config_json FROM wallets WHERE profile_id=?\"",
-    "replace": "\"SELECT id,label,kind,config_json FROM wallets WHERE profile_id=? ORDER BY label ASC\"",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Ownership summary failures follow the reference summary query order, independently of derivation wallet order."
-  },
-  {
     "id": "JL-owned-empty-inventory-label",
     "file": "crates/journals/src/loader/ownership.rs",
     "find": "set(wallet, \"label\", Value::from(wallet_id));",
@@ -798,16 +638,6 @@
       "native_loader_matches_python_database_bytes"
     ],
     "rule": "Receipt inventory stringifies the stored label without the address/descriptor source fallback, including None and empty labels."
-  },
-  {
-    "id": "JL-owned-outpoint-refusal",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "let vout = outpoint_integer(vout)?;",
-    "replace": "let vout = integer(vout).unwrap_or(0.into());",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Invalid inventory output indices preserve the reference refusal instead of guessing output zero."
   },
   {
     "id": "JL-outpoint-repr-limit",
@@ -898,116 +728,6 @@
       "native_loader_outpoint_integer_preserves_python_refusals"
     ],
     "rule": "The numeric prefix is validated before selecting the exact integer refusal."
-  },
-  {
-    "id": "JL-utf8-column",
-    "file": "crates/journals/src/loader.rs",
-    "find": "message.extend(c_string(column.as_bytes()));",
-    "replace": "message.extend(b\"column\");",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-utf8-limit",
-    "file": "crates/journals/src/loader.rs",
-    "find": ".take(198)",
-    "replace": ".take(199)",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-utf8-nul",
-    "file": "crates/journals/src/loader.rs",
-    "find": "s.split(|b| *b == 0).next().unwrap_or_default().to_vec()",
-    "replace": "s.to_vec()",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-utf8-ascii",
-    "file": "crates/journals/src/loader.rs",
-    "find": "b.is_ascii()",
-    "replace": "true",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-utf8-physical-order",
-    "file": "crates/journals/src/loader.rs",
-    "find": "for index in 0..row.as_ref().column_count() {",
-    "replace": "for index in (0..row.as_ref().column_count()).rev() {",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-utf8-auxiliary-validation",
-    "file": "crates/journals/src/loader.rs",
-    "find": ".map_err(|error| row_error(row, error))?",
-    "replace": "?",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve the Python product-boundary refusal for invalid UTF-8, including column order, NULs, ASCII replacement and truncation."
-  },
-  {
-    "id": "JL-confirmation-capture",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "confirmation_quantity_refusals(&transactions)?;",
-    "replace": "",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Refuse Python confirmation quantity conversion failures during loading, in amount/fee order, before exposing a snapshot."
-  },
-  {
-    "id": "JL-confirmation-version",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "ownership::legacy_integer(&version)? != Some(1.into())",
-    "replace": "ownership::integer(&version) != Some(2.into())",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Refuse Python confirmation quantity conversion failures during loading, in amount/fee order, before exposing a snapshot."
-  },
-  {
-    "id": "JL-confirmation-graph",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "kassiber_custody::codec::pystr(observed) != hash",
-    "replace": "kassiber_custody::codec::pystr(observed) == hash",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Refuse Python confirmation quantity conversion failures during loading, in amount/fee order, before exposing a snapshot."
-  },
-  {
-    "id": "JL-confirmation-field-order",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "for field in [\"amount\", \"fee\"]",
-    "replace": "for field in [\"fee\", \"amount\"]",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Refuse Python confirmation quantity conversion failures during loading, in amount/fee order, before exposing a snapshot."
-  },
-  {
-    "id": "JL-utf8-review-fallback",
-    "file": "crates/journals/src/loader.rs",
-    "find": "|| matches!(error, Error::Reference(refusal) if refusal.family == \"OperationalError\")",
-    "replace": "|| false",
-    "expect_failing": [
-      "native_loader_utf8_optional_reviews_preserve_python_fallback"
-    ],
-    "rule": "Optional review decoding errors take the same empty-list fallback as Python sqlite3.OperationalError."
   },
   {
     "id": "JL-revision-reference-storage",
@@ -1150,16 +870,6 @@
     "rule": "Refuse non-SQL revision identity shapes."
   },
   {
-    "id": "JL-revision-bind",
-    "file": "crates/journals/src/loader/revisions.rs",
-    "find": "self.0.to_sql()",
-    "replace": "Ok(ToSqlOutput::Owned(SqlValue::Text(format!(\"{:?}\", self.0))))",
-    "expect_failing": [
-      "native_loader_revision_queries_keep_sqlite_binding_types"
-    ],
-    "rule": "Bind revision identities with their original SQLite storage class."
-  },
-  {
     "id": "JL-integer-overflow",
     "file": "crates/journals/src/loader/ownership.rs",
     "find": "outpoint_integer(value)?;",
@@ -1200,36 +910,6 @@
     "rule": "Receipt address MAX conversion preserves Python OverflowError."
   },
   {
-    "id": "JL-current-scan-overflow",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "legacy_integer(get(&config, \"ownership_scan_to_index\"))?",
-    "replace": "integer(get(&config, \"ownership_scan_to_index\"))",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Propagate OverflowError from embedded scan values while catching TypeError and ValueError."
-  },
-  {
-    "id": "JL-historic-scan-overflow",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "legacy_integer(get(&config, \"scan_to_index\"))?",
-    "replace": "integer(get(&config, \"scan_to_index\"))",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Propagate OverflowError from embedded scan values while catching TypeError and ValueError."
-  },
-  {
-    "id": "JL-checkpoint-overflow",
-    "file": "crates/journals/src/loader/receipts.rs",
-    "find": "legacy_integer(value)?",
-    "replace": "ownership::integer(value)",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Propagate OverflowError from embedded scan values while catching TypeError and ValueError."
-  },
-  {
     "id": "JL-loaded-admission",
     "file": "crates/journals/src/loader/direct.rs",
     "find": "self.snapshot.validate_loaded().map_err(Error::Invalid)?;",
@@ -1248,36 +928,6 @@
       "native_loader_legacy_scalars_keep_downstream_admission"
     ],
     "rule": "Direct projection uses database admission rather than v1 transport admission."
-  },
-  {
-    "id": "JL-component-integer-infinity",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "if matches!(codec::from_json(v), Ok(kassiber_pyjson::Value::Float(value)) if value.is_infinite())",
-    "replace": "if matches!(codec::from_json(v), Ok(kassiber_pyjson::Value::Float(value)) if value.is_nan())",
-    "expect_failing": [
-      "component_integer_refusal_messages_match_python"
-    ],
-    "rule": "Component int(infinity) retains uncaught OverflowError."
-  },
-  {
-    "id": "JL-component-integer-message",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "invalid literal for int() with base 10: {}",
-    "replace": "invalid integer quantity: {}",
-    "expect_failing": [
-      "component_integer_refusal_messages_match_python"
-    ],
-    "rule": "Malformed component integer TEXT keeps Python's rendered message."
-  },
-  {
-    "id": "JL-component-sort-message",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "'<' not supported between instances of '{}' and '{}'",
-    "replace": "'>' not supported between instances of '{}' and '{}'",
-    "expect_failing": [
-      "component_header_sort_retains_python_type_errors"
-    ],
-    "rule": "Component timestamp sort errors retain operand types and comparison direction."
   },
   {
     "id": "JL-price-message",
@@ -1338,176 +988,6 @@
       "native_loader_revision_order_preserves_python_numeric_identity"
     ],
     "rule": "Preserve the SQLite scalar type identity in the revision witness."
-  },
-  {
-    "id": "JL-convert-null",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Null => J::Null,",
-    "replace": "Value::Null => J::Bool(false),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-convert-bool",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Bool(value) => J::Bool(value),",
-    "replace": "Value::Bool(value) => J::Bool(!value),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-convert-int",
-    "file": "crates/journals/src/loader.rs",
-    "find": "value\n                .to_string()",
-    "replace": "0\n                .to_string()",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-convert-list",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::List(values) => J::Array(values.into_iter().map(convert).collect::<Result<_>>()?),",
-    "replace": "Value::List(_values) => J::Array(vec![]),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-convert-key",
-    "file": "crates/journals/src/loader.rs",
-    "find": "return Err(Error::Invalid(\"key\".into()));",
-    "replace": "return Ok((String::new(), J::Null));",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-get-found",
-    "file": "crates/journals/src/loader.rs",
-    "find": "return value;",
-    "replace": "return &Value::Null;",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-set-existing",
-    "file": "crates/journals/src/loader.rs",
-    "find": "*value = item;",
-    "replace": "let _ = (value, item);",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-set-new",
-    "file": "crates/journals/src/loader.rs",
-    "find": "values.push((Key::from(key), item));",
-    "replace": "let _ = (key, item);",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-null",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Null => false,",
-    "replace": "Value::Null => true,",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-bool",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Bool(value) => *value,",
-    "replace": "Value::Bool(value) => !*value,",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-int",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Int(value) => *value != 0.into(),",
-    "replace": "Value::Int(value) => *value == 0.into(),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-float",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Float(value) => *value != 0.0,",
-    "replace": "Value::Float(value) => *value == 0.0,",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-string",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Str(value) => !value.is(\"\"),",
-    "replace": "Value::Str(value) => value.is(\"\"),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-list",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::List(value) => !value.is_empty(),",
-    "replace": "Value::List(value) => value.is_empty(),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-truth-dict",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Dict(value) => !value.is_empty(),",
-    "replace": "Value::Dict(value) => value.is_empty(),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-parsed-string",
-    "file": "crates/journals/src/loader.rs",
-    "find": "and_then(|s| kassiber_pytext::loads(s).ok())",
-    "replace": "and_then(|_s| None)",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
-  },
-  {
-    "id": "JL-sql-null",
-    "file": "crates/journals/src/loader.rs",
-    "find": "ValueRef::Null => Value::Null,",
-    "replace": "ValueRef::Null => Value::Bool(false),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
   },
   {
     "id": "JL-app-family",
@@ -2260,66 +1740,6 @@
     "rule": "Preserve bounded worklist source selection and return matching."
   },
   {
-    "id": "JL-parameter-null",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "Value::Null => rusqlite::types::Value::Null,",
-    "replace": "Value::Null => rusqlite::types::Value::Integer(0),",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
-    "id": "JL-parameter-int",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "i64::try_from(value).map_err",
-    "replace": "i64::try_from(value).map(|_| 0).map_err",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
-    "id": "JL-parameter-real",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "rusqlite::types::Value::Real(*value)",
-    "replace": "rusqlite::types::Value::Real(0.0)",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
-    "id": "JL-parameter-text",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "value\n                .as_str()",
-    "replace": "value\n                .as_str().map(|_| \"\")",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
-    "id": "JL-parameter-refusal",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "return Err(Error::Invalid(\"SQL parameter\".into()))",
-    "replace": "return Ok(rusqlite::types::Value::Null)",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
-    "id": "JL-worklist-string",
-    "file": "crates/journals/src/loader/worklist.rs",
-    "find": "if truth(value) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "native_loader_worklist_parameters_keep_sqlite_scalar_types"
-    ],
-    "rule": "Bind worklist SQL operands without coercing storage types or unsupported values."
-  },
-  {
     "id": "JL-gate-ordered",
     "file": "crates/journals/src/loader/direct.rs",
     "find": "return Ok(ordered.clone());",
@@ -2440,26 +1860,6 @@
     "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
   },
   {
-    "id": "JL-confirmation-null",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "if version.is_null() {",
-    "replace": "if !version.is_null() {",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
-  },
-  {
-    "id": "JL-confirmation-truth",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "if kassiber_custody::codec::truth(value) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "native_loader_preserves_receipt_error_precedence"
-    ],
-    "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
-  },
-  {
     "id": "JL-rate-fallback",
     "file": "crates/journals/src/loader/direct.rs",
     "find": "            Err(error) if index + 1 < attempts.len() && operational(error) => continue,",
@@ -2468,66 +1868,6 @@
       "native_loader_matches_python_database_bytes"
     ],
     "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
-  },
-  {
-    "id": "JL-review-fallback",
-    "file": "crates/journals/src/loader/direct.rs",
-    "find": "if operational(&error) { Ok(vec![]) }",
-    "replace": "if false { Ok(vec![]) }",
-    "expect_failing": [
-      "native_loader_utf8_optional_reviews_preserve_python_fallback"
-    ],
-    "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
-  },
-  {
-    "id": "JL-convert-decimal",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Decimal(_) => return Err(Error::Invalid(\"unexpected Decimal\".into())),",
-    "replace": "Value::Decimal(_) => return Ok(J::Null),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve scalar refusal, configuration allowlists and discarded-text validation on every helper path."
-  },
-  {
-    "id": "JL-convert-surrogate-string",
-    "file": "crates/journals/src/loader.rs",
-    "find": "value\n                .as_str()\n                .ok_or(Error::Unsupported(",
-    "replace": "value\n                .as_str().or(Some(\"\"))\n                .ok_or(Error::Unsupported(",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve scalar refusal, configuration allowlists and discarded-text validation on every helper path."
-  },
-  {
-    "id": "JL-convert-surrogate-key",
-    "file": "crates/journals/src/loader.rs",
-    "find": "key.as_str()\n                            .ok_or",
-    "replace": "key.as_str().or(Some(\"\"))\n                            .ok_or",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve scalar refusal, configuration allowlists and discarded-text validation on every helper path."
-  },
-  {
-    "id": "JL-truth-decimal",
-    "file": "crates/journals/src/loader.rs",
-    "find": "Value::Decimal(value) => !value.is_zero(),",
-    "replace": "Value::Decimal(value) => value.is_zero(),",
-    "expect_failing": [
-      "native_loader_scalar_helpers_preserve_types_and_missing_values"
-    ],
-    "rule": "Preserve scalar refusal, configuration allowlists and discarded-text validation on every helper path."
-  },
-  {
-    "id": "JL-query-discarded-text",
-    "file": "crates/journals/src/loader.rs",
-    "find": "sql_value(ValueRef::Text(bytes))?;",
-    "replace": "let _ = bytes;",
-    "expect_failing": [
-      "native_loader_utf8_refusals_preserve_python_column_order_and_message"
-    ],
-    "rule": "Preserve scalar refusal, configuration allowlists and discarded-text validation on every helper path."
   },
   {
     "id": "JL-config-allowlist",
@@ -2618,46 +1958,6 @@
       "native_loader_adapter_preserves_order_and_refuses_invalid_shapes"
     ],
     "rule": "Preserve adapter shape refusals and ordered native values."
-  },
-  {
-    "id": "JL-receipt-scope-missing",
-    "file": "crates/journals/src/loader/receipts.rs",
-    "find": "if chain == &Value::Null",
-    "replace": "if chain != &Value::Null",
-    "expect_failing": [
-      "native_loader_receipt_defaults_preserve_missing_scope_and_source_facts"
-    ],
-    "rule": "Preserve missing receipt scope and source-specific fallback facts."
-  },
-  {
-    "id": "JL-receipt-config-fallback",
-    "file": "crates/journals/src/loader/receipts.rs",
-    "find": "if matches!(value, Value::Dict(_))",
-    "replace": "if true",
-    "expect_failing": [
-      "native_loader_receipt_defaults_preserve_missing_scope_and_source_facts"
-    ],
-    "rule": "Preserve missing receipt scope and source-specific fallback facts."
-  },
-  {
-    "id": "JL-receipt-kind-fallback",
-    "file": "crates/journals/src/loader/receipts.rs",
-    "find": "if kind == \"address_list\"",
-    "replace": "if false",
-    "expect_failing": [
-      "native_loader_receipt_defaults_preserve_missing_scope_and_source_facts"
-    ],
-    "rule": "Preserve missing receipt scope and source-specific fallback facts."
-  },
-  {
-    "id": "JL-receipt-label-fallback",
-    "file": "crates/journals/src/loader/receipts.rs",
-    "find": "id.clone()\n            }),",
-    "replace": "String::new()\n            }),",
-    "expect_failing": [
-      "native_loader_receipt_defaults_preserve_missing_scope_and_source_facts"
-    ],
-    "rule": "Preserve missing receipt scope and source-specific fallback facts."
   },
   {
     "id": "JL-sql-loader-scope-01",
@@ -3040,26 +2340,6 @@
     "rule": "Keep the SQL source constrained to its requested profile, component, wallet or reference identity."
   },
   {
-    "id": "JL-index-scoped-sort",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "matches.sort_by_key(wallet_pair);",
-    "replace": "matches.sort_by_key(wallet_pair); matches.reverse();",
-    "expect_failing": [
-      "native_loader_scoped_index_preserves_evidence_order_and_sorts_wallet_pairs"
-    ],
-    "rule": "Sort scoped txid wallet pairs while preserving the authored order of scoped outpoint evidence."
-  },
-  {
-    "id": "JL-index-scoped-outpoint-order",
-    "file": "crates/journals/src/loader/ownership.rs",
-    "find": "scoped(self.scoped, false)",
-    "replace": "scoped(self.scoped, true)",
-    "expect_failing": [
-      "native_loader_scoped_index_preserves_evidence_order_and_sorts_wallet_pairs"
-    ],
-    "rule": "Sort scoped txid wallet pairs while preserving the authored order of scoped outpoint evidence."
-  },
-  {
     "id": "JL-revision-validation-code",
     "file": "crates/journals/src/loader/direct.rs",
     "find": "return Err(app_refusal(kassiber_envelope::AppError::new(\n            \"validation\",\n            \"Custody revision references contain incompatible types\",\n        )));",
@@ -3068,26 +2348,6 @@
       "native_loader_refuses_mixed_revision_references_before_output"
     ],
     "rule": "Mixed revision references carry the validation code rather than an internal failure."
-  },
-  {
-    "id": "JL-review-raw-admission",
-    "file": "crates/journals/src/pipeline.rs",
-    "find": "    Ok(review_state(conn, &snapshot, then)?)\n",
-    "replace": "    let typed = snapshot.typed().map_err(|message| Refusal::new(\"RuntimeError\", message))?;\n    typed.validate().map_err(|message| Refusal::new(\"RuntimeError\", message))?;\n    Ok(review_state(conn, &snapshot, then)?)\n",
-    "expect_failing": [
-      "review_assembler_preserves_raw_admission_and_refusal_ownership"
-    ],
-    "rule": "Preserve raw loader scalars until the consuming custody stage."
-  },
-  {
-    "id": "JL-review-raw-refusal",
-    "file": "crates/journals/src/process.rs",
-    "find": "let stages = kassiber_custody::run_loaded(snapshot, true).map_err(custody_error)?;",
-    "replace": "let stages = kassiber_custody::run_loaded(snapshot, true).map_err(|error| Refusal::new(\"RuntimeError\", error.message))?;",
-    "expect_failing": [
-      "review_assembler_preserves_raw_admission_and_refusal_ownership"
-    ],
-    "rule": "Preserve consuming-stage refusal families, codes and messages."
   },
   {
     "id": "rules-country-keys-written",

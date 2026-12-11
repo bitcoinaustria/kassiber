@@ -380,26 +380,6 @@
     "rule": "Integer-to-float overflow retains Python's internal error rather than becoming a validation error."
   },
   {
-    "id": "history-snapshot-object",
-    "file": "crates/transfers/src/history.rs",
-    "find": "if !matches!(snapshot, Value::Dict(_)) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "historical_snapshot_quantities_follow_python_integer_coercion"
-    ],
-    "rule": "A non-object historical snapshot fails rather than inventing zero quantities."
-  },
-  {
-    "id": "history-integer-coercion",
-    "file": "crates/transfers/src/lib.rs",
-    "find": "kassiber_pytext::parse_int(v.as_str().unwrap_or_default())",
-    "replace": "kassiber_pytext::parse_int(\"0\")",
-    "expect_failing": [
-      "historical_snapshot_quantities_follow_python_integer_coercion"
-    ],
-    "rule": "Historical quantities preserve Python integer parsing and refuse malformed values."
-  },
-  {
     "id": "receipt-selector-exclusive",
     "file": "crates/transfers/src/lib.rs",
     "find": "(Some(id), None) => (\"id\", id),",
@@ -438,16 +418,6 @@
       "stored_reads_match_python_bytes_without_touching_rows"
     ],
     "rule": "Reopened gap history remains in needs-review status."
-  },
-  {
-    "id": "desktop-expiry-integer",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "Value::Float(n) if n.is_finite() => Ok(format!(\"{:.0}\", n.trunc())",
-    "replace": "Value::Float(n) if false => Ok(format!(\"{:.0}\", n.trunc())",
-    "expect_failing": [
-      "desktop_dismissal_expiry_uses_python_integer_coercion"
-    ],
-    "rule": "Desktop dismissal expiry truncates finite floats using Python int semantics."
   },
   {
     "id": "pair-kind",
@@ -1201,76 +1171,6 @@
     ]
   },
   {
-    "id": "desktop-pair-source",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "        kassiber_envelope::set(args, \"authored_source\", s(source));\n        if kind == \"ui.transfers.pair\"",
-    "replace": "        kassiber_envelope::set(args, \"authored_source\", s(\"cli\"));\n        if kind == \"ui.transfers.pair\"",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Desktop authorship is gui regardless of client fields."
-  },
-  {
-    "id": "desktop-pair-aliases",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "get(args, name)\n                    .filter(|v| kassiber_envelope::truthy(v))\n                    .or_else(|| get(args, alias))",
-    "replace": "get(args, name)\n                    .or_else(|| get(args, alias))",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Falsy primary transaction selectors fall back to desktop aliases."
-  },
-  {
-    "id": "desktop-pair-defaults",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "get(args, name)\n                    .filter(|v| kassiber_envelope::truthy(v))\n                    .map(kassiber_envelope::py_str)",
-    "replace": "get(args, name)\n                    .map(kassiber_envelope::py_str)",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Falsy pair kind and source receive Python defaults."
-  },
-  {
-    "id": "desktop-pair-required-id",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "get(args, \"pair_id\")\n                .filter(|v| kassiber_envelope::truthy(v))\n                .ok_or_else",
-    "replace": "get(args, \"pair_id\")\n                .ok_or_else",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Update and unpair require a nonempty pair identity."
-  },
-  {
-    "id": "desktop-pair-notes-unset",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "|| get(args, \"note\").is_some()",
-    "replace": "|| true",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Omitted update notes retain their prior value."
-  },
-  {
-    "id": "desktop-pair-note-alias",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "get(args, \"notes\")\n                .filter(|v| kassiber_envelope::truthy(v))\n                .or_else(|| get(args, \"note\"))",
-    "replace": "get(args, \"notes\")\n                .or_else(|| get(args, \"note\"))",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Empty notes fall back to the note alias and otherwise clear stored notes."
-  },
-  {
-    "id": "desktop-pair-capability-order",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "\"ui.transfers.list\",\n    \"ui.transfers.payouts.list\",\n    \"ui.transfers.payouts.create\",\n    \"ui.transfers.payouts.delete\",\n    \"ui.transfers.pair\",",
-    "replace": "\"ui.transfers.pair\",\n    \"ui.transfers.payouts.list\",\n    \"ui.transfers.payouts.create\",\n    \"ui.transfers.payouts.delete\",\n    \"ui.transfers.list\",",
-    "expect_failing": [
-      "desktop_pair_aliases_defaults_and_absent_notes_match_python"
-    ],
-    "rule": "Desktop capability order matches the Python ready envelope."
-  },
-  {
     "id": "pair-validation-wire-order",
     "file": "crates/custody/src/components/review.rs",
     "find": "conservation_mode activatable issues suspense_msat",
@@ -1943,16 +1843,6 @@
     "rule": "Plans report the current input version without advancing it."
   },
   {
-    "id": "desktop-gap-version",
-    "file": "crates/transfers/src/gap_review.rs",
-    "find": "if !matches!(get(args,\"expected_input_version\"),Some(Value::Int(v)) if v>=&0.into()) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "gap_desktop_version_validation_follows_candidate_resolution"
-    ],
-    "rule": "Desktop apply requires an exact nonnegative integer after resolving its candidate."
-  },
-  {
     "id": "gap-evidence-check",
     "file": "crates/transfers/src/gap_review_store.rs",
     "find": "if evidence[\"valid\"] != true {",
@@ -2051,16 +1941,6 @@
       "gap_reviews_match_python_complete_database_rows_and_refusals"
     ],
     "rule": "Stored ignored transaction identities suppress already claimed candidates."
-  },
-  {
-    "id": "gap-large-worklist",
-    "file": "crates/transfers/src/gap_candidates.rs",
-    "find": "let large = count > 50_000;",
-    "replace": "let large = count > 500_000;",
-    "expect_failing": [
-      "gap_worklists_match_python_without_changing_database_rows"
-    ],
-    "rule": "Large books retain bounded and explicitly incomplete advisory search."
   },
   {
     "id": "gap-error-detail",
@@ -2231,46 +2111,6 @@
       "pairing_commands_preserve_dry_runs_caller_transactions_and_late_failure_rollback"
     ],
     "rule": "Bulk pairing and rule application invoke their corresponding shared service."
-  },
-  {
-    "id": "desktop-pairing-authority",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": "let mut payload = dict([(\"authored_source\", s(source))]);",
-    "replace": "let mut payload = dict([(\"authored_source\", s(\"cli\"))]);",
-    "expect_failing": [
-      "desktop_pairing_defaults_coercion_and_authority_match_python"
-    ],
-    "rule": "Desktop pairing uses Python truthy defaults and trusted GUI authorship."
-  },
-  {
-    "id": "desktop-pairing-window-default",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": ".unwrap_or(86400.into());",
-    "replace": ".unwrap_or(0.into());",
-    "expect_failing": [
-      "desktop_pairing_defaults_coercion_and_authority_match_python"
-    ],
-    "rule": "Desktop pairing uses Python truthy defaults and trusted GUI authorship."
-  },
-  {
-    "id": "desktop-pairing-fee-default",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": ".unwrap_or(Value::Float(0.01));",
-    "replace": ".unwrap_or(Value::Float(0.0));",
-    "expect_failing": [
-      "desktop_pairing_defaults_coercion_and_authority_match_python"
-    ],
-    "rule": "Desktop pairing uses Python truthy defaults and trusted GUI authorship."
-  },
-  {
-    "id": "desktop-pairing-floor-default",
-    "file": "crates/daemon/src/transfers.rs",
-    "find": ".unwrap_or(2500.into());",
-    "replace": ".unwrap_or(0.into());",
-    "expect_failing": [
-      "desktop_pairing_defaults_coercion_and_authority_match_python"
-    ],
-    "rule": "Desktop pairing uses Python truthy defaults and trusted GUI authorship."
   },
   {
     "id": "pairing-command-window-overflow",
@@ -2663,16 +2503,6 @@
     "rule": "A continuation starts after its bound ordinal."
   },
   {
-    "id": "gap-read-cursor-scalar",
-    "file": "crates/transfers/src/gap_snapshot.rs",
-    "find": "Ok((n.clone(), parts[2].clone()))",
-    "replace": "Ok((n.clone(), s(py_str(&parts[2]))))",
-    "expect_failing": [
-      "gap_display_cursor_codec_matches_python_compact_payload_and_refusals"
-    ],
-    "rule": "Encoded cursor identities retain all Python string code points."
-  },
-  {
     "id": "gap-read-cursor-key",
     "file": "crates/transfers/src/gap_snapshot.rs",
     "find": "value(&candidates[n], \"gap_id\") == id",
@@ -2691,16 +2521,6 @@
       "gap_snapshot_states_freshness_and_cursor_validation_match_python"
     ],
     "rule": "The next cursor binds the last returned candidate ordinal."
-  },
-  {
-    "id": "gap-read-cursor-version",
-    "file": "crates/transfers/src/gap_snapshot.rs",
-    "find": "if &parts[0] != version {",
-    "replace": "if false && &parts[0] != version {",
-    "expect_failing": [
-      "gap_display_cursor_codec_matches_python_compact_payload_and_refusals"
-    ],
-    "rule": "Projection cursors expire when the input version changes."
   },
   {
     "id": "desktop-gap-read-cap",

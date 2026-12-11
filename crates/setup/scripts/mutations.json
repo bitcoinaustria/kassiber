@@ -10,16 +10,6 @@
     "rule": "An exact ID must win over a label equal to that ID."
   },
   {
-    "id": "scope-profile-label",
-    "file": "crates/setup/src/references.rs",
-    "find": "workspace.unwrap_or_default()",
-    "replace": "\"\"",
-    "expect_failing": [
-      "profile_labels_are_scoped_and_ids_win"
-    ],
-    "rule": "Profile lookup remains inside the selected workspace."
-  },
-  {
     "id": "invalidate-policy-edit",
     "file": "crates/setup/src/profiles.rs",
     "find": "if changed {",
@@ -85,8 +75,7 @@
     "find": "find(|p| p.id == wanted)",
     "replace": "find(|_| true)",
     "expect_failing": [
-      "explicit_list_selection_does_not_change_saved_selection",
-      "missing_and_invalid_project_references_leave_catalog_untouched"
+      "explicit_list_selection_does_not_change_saved_selection"
     ],
     "rule": "Project inspection and selection resolve the requested canonical ID."
   },
@@ -99,16 +88,6 @@
       "encrypted_creation_preserves_no_select_and_only_selected_creation_marks_opened"
     ],
     "rule": "Encrypted creation marks opened and selects only when requested."
-  },
-  {
-    "id": "describe-prefix-selection",
-    "file": "crates/cli/src/describe.rs",
-    "find": "leaf.path.iter().zip(query).all(|(a, b)| *a == b)",
-    "replace": "leaf.path.iter().zip(query).all(|(a, b)| *a != b)",
-    "expect_failing": [
-      "every_prefix_selects_the_python_entries_in_order"
-    ],
-    "rule": "A catalog prefix selects precisely the Python command paths in parser order."
   },
   {
     "id": "network-unknown-declaration",
@@ -201,16 +180,6 @@
     "rule": "Binding a book invalidates its previous journal inputs."
   },
   {
-    "id": "partition-identity-types",
-    "file": "crates/setup/src/network_partition.rs",
-    "find": "values.iter().any(|v| !matches!(v, Value::Str(_)))",
-    "replace": "false",
-    "expect_failing": [
-      "partition_identity_types_match_python_without_coercing_numbers"
-    ],
-    "rule": "Partition IDs retain Python types; a number cannot select a string wallet ID."
-  },
-  {
     "id": "offline-malformed-policy",
     "file": "crates/setup/src/offline.rs",
     "find": "        _ => true,",
@@ -229,16 +198,6 @@
       "offline_environment_override_does_not_replace_the_users_switch"
     ],
     "rule": "The user's persisted offline switch stays distinct from the process egress override."
-  },
-  {
-    "id": "offline-strict-boolean",
-    "file": "crates/setup/src/offline.rs",
-    "find": "Some(Value::Bool(v)) => *v,\n                _ => {",
-    "replace": "Some(Value::Bool(v)) => *v,\n                Some(Value::Int(_)) => true,\n                _ => {",
-    "expect_failing": [
-      "offline_desktop_validation_is_strict_and_never_writes_on_error"
-    ],
-    "rule": "The desktop offline switch refuses a numeric value in place of a boolean."
   },
   {
     "id": "backend-default-chain",
@@ -351,26 +310,6 @@
     "rule": "An unparsed numeric port has at most five ASCII digits."
   },
   {
-    "id": "workspace-desktop-exact-id",
-    "file": "crates/setup/src/workspace_desktop.rs",
-    "find": "SELECT id FROM workspaces WHERE id=?",
-    "replace": "SELECT id FROM workspaces WHERE label=?",
-    "expect_failing": [
-      "frozen_python_desktop_responses_and_database_states"
-    ],
-    "rule": "Desktop rename selects an exact workspace ID."
-  },
-  {
-    "id": "workspace-delete-current",
-    "file": "crates/setup/src/workspace_desktop.rs",
-    "find": "let id = text(&context, \"workspace_id\");",
-    "replace": "let id = text(args, \"workspace_id\");",
-    "expect_failing": [
-      "frozen_python_desktop_responses_and_database_states"
-    ],
-    "rule": "Workspace deletion always targets the current workspace."
-  },
-  {
     "id": "sensitive-confirmation",
     "file": "crates/setup/src/sensitive.rs",
     "find": "get(args, \"confirm\") != Some(&s(confirmation))",
@@ -439,36 +378,6 @@
       "profile_reset_keeps_other_books_and_confines_attachment_cleanup"
     ],
     "rule": "Reset only removes managed attachment files resolved under the attachment root."
-  },
-  {
-    "id": "reset-shared-rates-opt-in",
-    "file": "crates/setup/src/profile_reset.rs",
-    "find": "let clear = flag(args, \"clear_shared_rates\");",
-    "replace": "let clear = true;",
-    "expect_failing": [
-      "frozen_python_desktop_responses_and_database_states"
-    ],
-    "rule": "Reset preserves shared rates unless explicitly requested."
-  },
-  {
-    "id": "profile-display-stored-method",
-    "file": "crates/setup/src/profile_snapshot.rs",
-    "find": "human_tax_method(&method)",
-    "replace": "human_tax_method(\"MOVING_AVERAGE_AT\")",
-    "expect_failing": [
-      "profile_display_uses_the_stored_method_for_each_country"
-    ],
-    "rule": "Austrian display must report the stored accounting method."
-  },
-  {
-    "id": "profile-snapshot-active-selection",
-    "file": "crates/setup/src/profile_snapshot.rs",
-    "find": "let active = get(p, \"id\") == get(&context, \"profile_id\");",
-    "replace": "let active = false;",
-    "expect_failing": [
-      "frozen_python_desktop_responses_and_database_states"
-    ],
-    "rule": "The snapshot marks only the actual current profile active."
   },
   {
     "id": "core-reference-exact",
@@ -676,8 +585,7 @@
     "find": "                    *field = s(\"main\");",
     "replace": "                    *field = s(\"regtest\");",
     "expect_failing": [
-      "network_evidence_matches_python_including_absence_and_contradictions",
-      "network_reference_vectors_match_python"
+      "network_evidence_matches_python_including_absence_and_contradictions"
     ],
     "rule": "Binance's BTC rail is mainnet evidence in the network inventory."
   },

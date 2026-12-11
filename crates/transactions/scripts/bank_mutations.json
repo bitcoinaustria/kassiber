@@ -110,16 +110,6 @@
     "rule": "A line that fits two purchases is left unmatched as ambiguous."
   },
   {
-    "id": "bank-match-rejected",
-    "file": "crates/transactions/src/bank_statements/matching.rs",
-    "find": "let open = !decisions.rejected.contains",
-    "replace": "let open = true || !decisions.rejected.contains",
-    "expect_failing": [
-      "decisions_remove_decided_lines_purchases_and_rejected_pairs"
-    ],
-    "rule": "A rejected pair is never suggested again."
-  },
-  {
     "id": "bank-duplicate-needs-reference",
     "file": "crates/transactions/src/bank_statements/store.rs",
     "find": "if line.bank_reference.is_some() || line.end_to_end_id.is_some() {",

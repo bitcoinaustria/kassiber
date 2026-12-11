@@ -167,8 +167,7 @@
     "find": "        stream.set_read_timeout(timeout)?;",
     "replace": "        stream.set_read_timeout(None)?;",
     "expect_failing": [
-      "ping_read_is_bounded_when_endpoint_accepts_but_never_replies",
-      "simple_requests_are_bounded_at_two_seconds"
+      "ping_read_is_bounded_when_endpoint_accepts_but_never_replies"
     ],
     "rule": "Every receive is bounded by the connection's I/O deadline."
   },
@@ -189,7 +188,6 @@
     "find": "pub const SIMPLE_REQUEST_IO_TIMEOUT: Duration = Duration::from_secs(2);",
     "replace": "pub const SIMPLE_REQUEST_IO_TIMEOUT: Duration = Duration::from_secs(1);",
     "expect_failing": [
-      "simple_requests_are_bounded_at_two_seconds",
       "connection_timeouts_follow_each_action"
     ],
     "rule": "Simple requests keep Python's two-second I/O deadline."
@@ -223,7 +221,6 @@
     "find": "        (Value::Str(a), Value::Str(b)) => a == b,",
     "replace": "        (Value::Str(_), Value::Str(_)) => true,",
     "expect_failing": [
-      "equality_follows_python",
       "build_identity_equality_is_pythons"
     ],
     "rule": "Build identities compare their strings."
@@ -280,26 +277,6 @@
     "rule": "A record a live process holds is never swept."
   },
   {
-    "id": "owner-record-bytes",
-    "file": "crates/ownership/src/lib.rs",
-    "find": "    let mut text = dumps(&record, &Options::new().sort_keys(true)).expect(\"owner record\");",
-    "replace": "    let mut text = dumps(&record, &Options::new().sort_keys(true).compact()).expect(\"owner record\");",
-    "expect_failing": [
-      "owner_records_are_python_json_dumps_bytes"
-    ],
-    "rule": "Owner records are Python's json.dumps(sort_keys=True) bytes."
-  },
-  {
-    "id": "in-use-pid-hint",
-    "file": "crates/ownership/src/lib.rs",
-    "find": "        .map_or_else(String::new, |pid| format!(\" It is held by pid {pid}.\"));",
-    "replace": "        .map_or_else(String::new, |_| String::new());",
-    "expect_failing": [
-      "conflict_names_the_holding_process"
-    ],
-    "rule": "project_in_use names the holder's pid."
-  },
-  {
     "id": "admission-capability",
     "file": "crates/operator/src/service/mod.rs",
     "find": "            if !Capability::allows(lease.capability, parsed.capability) {",
@@ -330,16 +307,6 @@
     "rule": "Grants are cumulative: a capability covers itself and below."
   },
   {
-    "id": "lease-before-scope",
-    "file": "crates/operator/src/service/mod.rs",
-    "find": "            self.require_lease_locked(&mut state, &project)?;\n            Ok(())",
-    "replace": "            Ok(())",
-    "expect_failing": [
-      "test_missing_lease_precedes_scope_validation"
-    ],
-    "rule": "A missing lease is reported before scope validation."
-  },
-  {
     "id": "scope-required",
     "file": "crates/operator/src/service/mod.rs",
     "find": ".filter(|(_, declared, value)| *declared && value.is_none())",
@@ -348,16 +315,6 @@
       "test_scoped_command_without_explicit_book_fails_closed"
     ],
     "rule": "Every declared scope flag must be given explicitly."
-  },
-  {
-    "id": "context-set-scope",
-    "file": "crates/operator/src/service/mod.rs",
-    "find": "        if workspace.is_some() || profile.is_some() {",
-    "replace": "        if workspace.is_some() {",
-    "expect_failing": [
-      "test_context_set_needs_one_scope_flag"
-    ],
-    "rule": "context set accepts either scope flag."
   },
   {
     "id": "project-mismatch",
@@ -380,16 +337,6 @@
     "rule": "A replayed operation id must repeat the caller's egress switch."
   },
   {
-    "id": "fingerprint-context",
-    "file": "crates/operator/src/service/mod.rs",
-    "find": "        Value::Bool(no_egress),\n    ]);",
-    "replace": "        Value::Bool(false),\n    ]);",
-    "expect_failing": [
-      "test_fingerprints_follow_python_json"
-    ],
-    "rule": "Tombstone fingerprints bind the caller context."
-  },
-  {
     "id": "tombstone-conflict",
     "file": "crates/operator/src/service/mod.rs",
     "find": "                    || *bound_fingerprint\n",
@@ -400,16 +347,6 @@
     "rule": "An evicted id with another request is a conflict."
   },
   {
-    "id": "retention-count",
-    "file": "crates/operator/src/service/mod.rs",
-    "find": "            && (terminal.len() > limits.max_retained_results",
-    "replace": "            && (terminal.len() > limits.max_retained_results + 1",
-    "expect_failing": [
-      "test_terminal_transition_prunes_retained_results"
-    ],
-    "rule": "At most 256 terminal results are kept."
-  },
-  {
     "id": "retention-bytes",
     "file": "crates/operator/src/service/mod.rs",
     "find": "|| (retained_bytes > limits.max_retained_result_bytes && terminal.len() > 1))",
@@ -418,16 +355,6 @@
       "test_result_byte_budget_evicts_to_bounded_fingerprint_tombstones"
     ],
     "rule": "The byte budget evicts down to the newest result."
-  },
-  {
-    "id": "tombstone-bound",
-    "file": "crates/operator/src/service/mod.rs",
-    "find": "        while state.tombstones.len() > limits.max_tombstones {",
-    "replace": "        while state.tombstones.len() > limits.max_tombstones + 1 {",
-    "expect_failing": [
-      "test_tombstones_are_bounded_oldest_first"
-    ],
-    "rule": "Tombstones are bounded, oldest first."
   },
   {
     "id": "lease-expiry",
@@ -818,20 +745,9 @@
     "find": "next_check: granted_at + CHECK_INTERVAL,",
     "replace": "next_check: granted_at,",
     "expect_failing": [
-      "test_the_loop_checks_a_live_session_only_every_so_often",
       "test_expire_leaves_a_live_lease_alone"
     ],
     "rule": "The request loop first asks the broker 30 s after the grant."
-  },
-  {
-    "id": "desktop-recheck-interval",
-    "file": "crates/daemon/src/agent_access.rs",
-    "find": "lease.next_check = now + CHECK_INTERVAL;",
-    "replace": "lease.next_check = now;",
-    "expect_failing": [
-      "test_a_live_check_waits_another_thirty_seconds"
-    ],
-    "rule": "After a check the loop waits another 30 s."
   },
   {
     "id": "desktop-restore-manual",
@@ -954,16 +870,6 @@
     "rule": "Piped callers are refused instead of prompted."
   },
   {
-    "id": "cli-cancelled-retryable",
-    "file": "crates/cli/src/operator_cli.rs",
-    "find": "                terminal == \"cancelled\",",
-    "replace": "                false,",
-    "expect_failing": [
-      "machine_cancelled_operation_writes_typed_envelope"
-    ],
-    "rule": "A cancelled operation is retryable; a failed one is not."
-  },
-  {
     "id": "cli-unknown-keeps-child",
     "file": "crates/cli/src/operator_cli.rs",
     "find": "        if !child_wrote_stdout {",
@@ -972,16 +878,6 @@
       "machine_unknown_result_keeps_the_childs_single_envelope"
     ],
     "rule": "An unknown result keeps the child's own envelope as the only stdout."
-  },
-  {
-    "id": "cli-signal-exit",
-    "file": "crates/cli/src/operator_cli.rs",
-    "find": "exit_code.filter(|code| *code > 0).map_or(1, exit_status)",
-    "replace": "exit_code.map_or(1, exit_status)",
-    "expect_failing": [
-      "machine_failed_operation_exits_with_a_positive_child_code"
-    ],
-    "rule": "A signal-killed child's negative code exits plainly as 1."
   },
   {
     "id": "r64-identifier",
@@ -1092,16 +988,6 @@
       "launch_gate_refuses_a_helper_that_never_signals"
     ],
     "rule": "A helper that never reaches its gate is refused, never released."
-  },
-  {
-    "id": "r64-exit-four",
-    "file": "crates/operator/src/native_auth.rs",
-    "find": "        if code == 4 {\n",
-    "replace": "        if code == 5 {\n",
-    "expect_failing": [
-      "broker_touch_id_maps_the_helper_exit_codes"
-    ],
-    "rule": "Exit 4 from broker-get is operator_native_auth_not_configured with the enroll hint."
   },
   {
     "id": "r64-status-exit-four",

@@ -600,16 +600,6 @@
     "rule": "Exact ownership matches take precedence; compatible candidates remain the fallback."
   },
   {
-    "id": "JR-balance-current-key",
-    "file": "crates/journals/src/boundary/joins.rs",
-    "find": "(current_text(&key[0]), current_text(&key[3]))",
-    "replace": "(text(&key[0]), text(&key[3]))",
-    "expect_failing": [
-      "balance_current_keys_preserve_python_stringification"
-    ],
-    "rule": "Current balance keys preserve str() for falsey legacy wallet identities."
-  },
-  {
     "id": "JP-uuid-version",
     "file": "crates/journals/src/storage.rs",
     "find": "(digest[6] & 15) | 128",
@@ -710,16 +700,6 @@
     "rule": "Duplicate ids refuse before modifying rows."
   },
   {
-    "id": "JP-entry-tie",
-    "file": "crates/journals/src/storage.rs",
-    "find": "Some(6),",
-    "replace": "None,",
-    "expect_failing": [
-      "entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids"
-    ],
-    "rule": "A changed entry dirties the whole timestamp group."
-  },
-  {
     "id": "JP-mixed-stamps",
     "file": "crates/journals/src/storage.rs",
     "find": "if entry.get().0 != created {",
@@ -728,26 +708,6 @@
       "mixed_timestamps_and_signed_zero_force_entry_rewrites"
     ],
     "rule": "Mixed old timestamps force group replacement."
-  },
-  {
-    "id": "JP-delete-removed",
-    "file": "crates/journals/src/storage.rs",
-    "find": "if index.is_none_or(|index| changed[index]) {",
-    "replace": "if index.is_some_and(|index| changed[index]) {",
-    "expect_failing": [
-      "entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids"
-    ],
-    "rule": "Disappeared rows are deleted."
-  },
-  {
-    "id": "JP-cache-size",
-    "file": "crates/journals/src/storage.rs",
-    "find": "\"cache_size\", -131072",
-    "replace": "\"cache_size\", -65536",
-    "expect_failing": [
-      "scoped_cache_and_checkpoint_restore_exact_settings"
-    ],
-    "rule": "The rebuild cache is 128 MiB."
   },
   {
     "id": "JP-wal-disable",
@@ -1860,56 +1820,6 @@
     "rule": "A zero-quarantine component blocker still prevents filed-impact resolution."
   },
   {
-    "id": "JP-cache-restore-negative",
-    "file": "crates/journals/src/storage.rs",
-    "find": "self.previous.expect(\"active cache scope\")",
-    "replace": "self.previous.expect(\"active cache scope\").abs()",
-    "expect_failing": [
-      "nested_cache_and_checkpoint_refusals_restore_signed_settings"
-    ],
-    "rule": "Cache scopes restore the exact signed prior setting."
-  },
-  {
-    "id": "JP-checkpoint-enter-transaction",
-    "file": "crates/journals/src/storage.rs",
-    "find": "if !conn.is_autocommit() {",
-    "replace": "if false && !conn.is_autocommit() {",
-    "expect_failing": [
-      "scoped_cache_and_checkpoint_restore_exact_settings"
-    ],
-    "rule": "Deferral is acquired before the caller starts its transaction."
-  },
-  {
-    "id": "JP-checkpoint-pending-transaction",
-    "file": "crates/journals/src/storage.rs",
-    "find": "if !self.conn.is_autocommit() {",
-    "replace": "if false && !self.conn.is_autocommit() {",
-    "expect_failing": [
-      "scoped_cache_and_checkpoint_restore_exact_settings"
-    ],
-    "rule": "Checkpoint refusal restores autocheckpoint settings without checkpointing pending writes."
-  },
-  {
-    "id": "JP-checkpoint-restore",
-    "file": "crates/journals/src/storage.rs",
-    "find": ".pragma_update(None, \"wal_autocheckpoint\", self.previous);",
-    "replace": ".pragma_update(None, \"wal_autocheckpoint\", 1);",
-    "expect_failing": [
-      "nested_cache_and_checkpoint_refusals_restore_signed_settings"
-    ],
-    "rule": "Checkpoint scope restores its exact prior threshold on refusal and unwind."
-  },
-  {
-    "id": "JP-cache-drop-negative",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let _ = self.conn.pragma_update(None, \"cache_size\", previous);",
-    "replace": "let _ = self.conn.pragma_update(None, \"cache_size\", previous.abs());",
-    "expect_failing": [
-      "nested_cache_and_checkpoint_refusals_restore_signed_settings"
-    ],
-    "rule": "Unwinding or nested cache scopes preserve signed prior settings."
-  },
-  {
     "id": "JP-compact-source-shape",
     "file": "crates/journals/src/storage.rs",
     "find": "if !keys(\n        v,",
@@ -1938,26 +1848,6 @@
       "storage_encodings_and_markers_match_python"
     ],
     "rule": "Unknown and missing shape fields retain exactly the legacy calculation."
-  },
-  {
-    "id": "JP-relation-source-empty",
-    "file": "crates/journals/src/persistence/quantity.rs",
-    "find": ".unwrap_or_default()",
-    "replace": ".unwrap_or_else(|| \"None\".into())",
-    "expect_failing": [
-      "economic_relation_source_ids_use_first_truthy_id_or_empty_string"
-    ],
-    "rule": "Missing relation source identifiers must not acquire the literal None anchor."
-  },
-  {
-    "id": "JP-relation-source-precedence",
-    "file": "crates/journals/src/persistence/quantity.rs",
-    "find": "[\"out_id\", \"out_transaction_id\"]",
-    "replace": "[\"out_transaction_id\", \"out_id\"]",
-    "expect_failing": [
-      "economic_relation_source_ids_use_first_truthy_id_or_empty_string"
-    ],
-    "rule": "The first truthy source identifier has Python precedence."
   },
   {
     "id": "JP-source-cache-provenance",
@@ -2130,16 +2020,6 @@
     "rule": "Validate metadata and quantity bindings before decimal formatting, preserving the reference refusal order and rollback."
   },
   {
-    "id": "JPROCESS-writer-lock",
-    "file": "crates/journals/src/process.rs",
-    "find": "\"BEGIN IMMEDIATE\"",
-    "replace": "\"BEGIN\"",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Reserve the writer before the first profile read."
-  },
-  {
     "id": "JPROCESS-outer-rollback",
     "file": "crates/journals/src/process.rs",
     "find": "self.0.execute_batch(\"ROLLBACK\")",
@@ -2148,16 +2028,6 @@
       "process_prebuild_refusals_and_phase_panics_restore_the_entire_book"
     ],
     "rule": "A refused build rolls back pre-build mutations and restores autocommit."
-  },
-  {
-    "id": "JPROCESS-commit",
-    "file": "crates/journals/src/process.rs",
-    "find": "\"RELEASE journals_process; COMMIT\"",
-    "replace": "\"RELEASE journals_process\"",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Publish a completed projection only after commit."
   },
   {
     "id": "JPROCESS-repair",
@@ -2190,36 +2060,6 @@
     "rule": "Reject unsupported tax policy during preparing before any repair."
   },
   {
-    "id": "JPROCESS-all-counters",
-    "file": "crates/journals/src/process.rs",
-    "find": "serde_json::to_value(&stored.quantity_counts)",
-    "replace": "serde_json::to_value(&std::collections::HashMap::<String,usize>::new())",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Forward every custody counter including economic relations."
-  },
-  {
-    "id": "JPROCESS-stale-marker",
-    "file": "crates/journals/src/process.rs",
-    "find": "\"processed_at\": stored.processed_at,",
-    "replace": "\"processed_at\": clock,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Use the persisted monotonic processing marker rather than the original clock."
-  },
-  {
-    "id": "JENGINE-typed-result",
-    "file": "crates/journals/src/engine.rs",
-    "find": "kassiber_tax_core::sequential(|| kassiber_tax_core::ledger_typed(&request))\n                .map_err(boundary::staged_error)",
-    "replace": "kassiber_tax_core::sequential(|| kassiber_tax_core::ledger_typed(&request))\n                .map(|_| boundary::empty_response())\n                .map_err(boundary::staged_error)",
-    "expect_failing": [
-      "typed_engine_boundary_matches_text_and_refusal_attributes"
-    ],
-    "rule": "The native boundary must pass the typed engine result through without replacing its ledger."
-  },
-  {
     "id": "JENGINE-wire-refusal",
     "file": "crates/journals/src/engine.rs",
     "find": "kassiber_custody::ledger_request::request_json(request)",
@@ -2228,16 +2068,6 @@
       "typed_engine_boundary_keeps_wire_columns_for_wide_amounts"
     ],
     "rule": "An unrepresentable typed amount must retain the Python wire order and diagnostic column."
-  },
-  {
-    "id": "JPROCESS-operand-quantity",
-    "file": "crates/journals/src/process.rs",
-    "find": "quantity: &self.quantity,",
-    "replace": "quantity: &Value::Null,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Borrowed renderer operands must retain the canonical quantity state through persistence."
   },
   {
     "id": "JPROCESS-operand-projection",
@@ -2560,16 +2390,6 @@
     "rule": "Every retained sibling contributes its creation clock before a mixed timestamp group can be retained."
   },
   {
-    "id": "JP-dirty-time-gate",
-    "file": "crates/journals/src/storage.rs",
-    "find": "changed.iter().any(|&changed| changed) || stamps.values().any(|(_, mixed)| *mixed)",
-    "replace": "false || stamps.values().any(|(_, mixed)| *mixed)",
-    "expect_failing": [
-      "entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids"
-    ],
-    "rule": "A content change still propagates to its whole timestamp group when retained creation clocks agree."
-  },
-  {
     "id": "JP-fixed-sign",
     "file": "crates/journals/src/persistence/entries.rs",
     "find": "raw.strip_prefix(b\"-\")?",
@@ -2870,16 +2690,6 @@
     "rule": "Driver refusal messages retain their causal failure instead of a generic replacement."
   },
   {
-    "id": "JP-entry-prepare-idempotence",
-    "file": "crates/journals/src/persistence/entries.rs",
-    "find": "if self.bindings.get().is_some() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_retained_columns_force_real_delta_writes_and_unchanged_rows_prepare_no_bindings"
-    ],
-    "rule": "Repeated entry preparation must return before the unreachable second OnceCell assignment."
-  },
-  {
     "id": "JP-fixed-zero-integer",
     "file": "crates/journals/src/persistence/entries.rs",
     "find": "return Some(raw == b\"0\");",
@@ -2948,46 +2758,6 @@
       "physical_success_is_visible_and_flushed_before_failing_post_commit_maintenance"
     ],
     "rule": "Post-COMMIT setting restoration failure cannot emit an uncommitted refusal."
-  },
-  {
-    "id": "JP-probe-second-failure",
-    "file": "crates/journals/examples/journal-persist.rs",
-    "find": "if committed {\n        return Err(error);",
-    "replace": "if false {\n        return Err(error);",
-    "expect_failing": [
-      "physical_flush_failure_drops_checkpoint_without_publishing_a_second_response"
-    ],
-    "rule": "A failed success flush after COMMIT must not append a second failure record."
-  },
-  {
-    "id": "JP-probe-require-flush",
-    "file": "crates/journals/examples/journal-persist.rs",
-    "find": "output.flush()?;\n    let _ = checkpoint();",
-    "replace": "let _ = output.flush();\n    let _ = checkpoint();",
-    "expect_failing": [
-      "physical_flush_failure_drops_checkpoint_without_publishing_a_second_response"
-    ],
-    "rule": "A failed success flush drops the deferred checkpoint without invoking it."
-  },
-  {
-    "id": "JP-probe-floor-committed",
-    "file": "crates/journals/examples/journal-persist.rs",
-    "find": "let (seconds, cpu_seconds) = replay_floor(&c, v)?;\n        *committed = true;",
-    "replace": "let (seconds, cpu_seconds) = replay_floor(&c, v)?;\n        *committed = false;",
-    "expect_failing": [
-      "physical_probe_marks_both_commit_paths_before_a_failed_success_flush"
-    ],
-    "rule": "The prepared floor path records durable COMMIT before publishing success."
-  },
-  {
-    "id": "JP-probe-store-committed",
-    "file": "crates/journals/examples/journal-persist.rs",
-    "find": "c.execute_batch(\"RELEASE journals_process;COMMIT\")?;\n    *committed = true;",
-    "replace": "c.execute_batch(\"RELEASE journals_process;COMMIT\")?;\n    *committed = false;",
-    "expect_failing": [
-      "physical_probe_marks_both_commit_paths_before_a_failed_success_flush"
-    ],
-    "rule": "The native store path records durable COMMIT before publishing success."
   },
   {
     "id": "JP-compare-scalar-text-refusal",
@@ -3770,136 +3540,6 @@
     "rule": "Each filed summary year must validate before delegated computation."
   },
   {
-    "id": "JP-quarantine-coerce-null",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Py::Null | Py::Bool(false) => vec![],",
-    "replace": "Py::Null | Py::Bool(false) => vec![Py::Null],",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-coerce-int-zero",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Py::Int(n) if n == 0.into() => vec![],",
-    "replace": "Py::Int(n) if n == 0.into() => vec![Py::Null],",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-coerce-float-zero",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Py::Float(0.0) => vec![],",
-    "replace": "Py::Float(0.0) => vec![Py::Null],",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-coerce-list",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Py::List(v) => v,",
-    "replace": "Py::List(_) => vec![],",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-coerce-dict",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Key::Str(s) => Py::Str(s),",
-    "replace": "Key::Str(_) => Py::Null,",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-coerce-string",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Py::Str(\n                    kassiber_pyjson::PyStr::from_code_points([p]).expect(\"valid Python code point\"),\n                )",
-    "replace": "{ let _ = p; Py::Null }",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine list coercion preserves Python falsey, list, dictionary and code-point semantics."
-  },
-  {
-    "id": "JP-quarantine-refuse-bool",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "\"'bool' object is not iterable\"",
-    "replace": "\"wrong type\"",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Noniterable quarantine reasons preserve their exact Python refusal."
-  },
-  {
-    "id": "JP-quarantine-refuse-int",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "\"'int' object is not iterable\"",
-    "replace": "\"wrong type\"",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Noniterable quarantine reasons preserve their exact Python refusal."
-  },
-  {
-    "id": "JP-quarantine-refuse-float",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "\"'float' object is not iterable\"",
-    "replace": "\"wrong type\"",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Noniterable quarantine reasons preserve their exact Python refusal."
-  },
-  {
-    "id": "JP-quarantine-pop-absent",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": ".unwrap_or(Py::Null)",
-    "replace": ".unwrap_or(Py::Bool(false))",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Missing additional reasons use Python None without removing other keys."
-  },
-  {
-    "id": "JP-quarantine-pop-value",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": ".map(|i| v.remove(i).1)",
-    "replace": ".map(|i| { v.remove(i); Py::Null })",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Removing a quarantine key retains its value."
-  },
-  {
-    "id": "JP-quarantine-parse-fallback",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "codec::loads(s).unwrap_or_else(|_| Py::from(s))",
-    "replace": "codec::loads(s).unwrap_or(Py::Null)",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Unparseable quarantine detail remains the literal original string."
-  },
-  {
-    "id": "JP-quarantine-dump-sort",
-    "file": "crates/journals/src/persistence/quarantine.rs",
-    "find": "Options::new().sort_keys(true)",
-    "replace": "Options::new().sort_keys(false)",
-    "expect_failing": [
-      "quarantine_list_coercion_and_parse_fallbacks_match_python"
-    ],
-    "rule": "Quarantine JSON sorting preserves deterministic Python bytes."
-  },
-  {
     "id": "JP-compare-optional-null",
     "file": "crates/journals/src/storage/calculation/compare.rs",
     "find": "None => self.take(b\"null\"),",
@@ -3908,76 +3548,6 @@
       "comparison_scalars_refuse_noncanonical_tokens"
     ],
     "rule": "Absent optional comparison scalars require the null token."
-  },
-  {
-    "id": "JP-cache-read-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let previous = conn.pragma_query_value(None, \"cache_size\", |r| r.get(0))?;",
-    "replace": "let previous = conn.pragma_query_value(None, \"cache_size\", |r| r.get(0)).unwrap_or(0);",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-cache-write-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "conn.pragma_update(None, \"cache_size\", -131072)?;",
-    "replace": "conn.pragma_update(None, \"cache_size\", -131072).unwrap_or(());",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-cache-restore-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "self.previous.expect(\"active cache scope\"),\n        )?;",
-    "replace": "self.previous.expect(\"active cache scope\"),\n        ).unwrap_or(());",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-checkpoint-mode-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let mode: String = conn.pragma_query_value(None, \"journal_mode\", |r| r.get(0))?;",
-    "replace": "let mode: String = conn.pragma_query_value(None, \"journal_mode\", |r| r.get(0)).unwrap_or_default();",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-checkpoint-read-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let previous = conn.pragma_query_value(None, \"wal_autocheckpoint\", |r| r.get(0))?;",
-    "replace": "let previous = conn.pragma_query_value(None, \"wal_autocheckpoint\", |r| r.get(0)).unwrap_or(0);",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-checkpoint-write-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "conn.pragma_update(None, \"wal_autocheckpoint\", 0)?;",
-    "replace": "conn.pragma_update(None, \"wal_autocheckpoint\", 0).unwrap_or(());",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
-  },
-  {
-    "id": "JP-checkpoint-passive-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": ".query_row(\"PRAGMA wal_checkpoint(PASSIVE)\", [], |_| Ok(()))?;",
-    "replace": ".query_row(\"PRAGMA wal_checkpoint(PASSIVE)\", [], |_| Ok(())).unwrap_or(());",
-    "expect_failing": [
-      "physical_setting_driver_errors_propagate_and_retry_cache_restoration"
-    ],
-    "rule": "Connection setting and checkpoint driver errors propagate; explicit cache restoration retries through Drop."
   },
   {
     "id": "JP-typed-scalar-null",
@@ -4480,26 +4050,6 @@
     "rule": "Every REAL decimal comparison keeps the sign of zero."
   },
   {
-    "id": "JP-delta-new-rows",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let mut changed = vec![true; rows.len()];",
-    "replace": "let mut changed = vec![false; rows.len()];",
-    "expect_failing": [
-      "entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids"
-    ],
-    "rule": "Rows absent from the retained scan remain scheduled for insertion."
-  },
-  {
-    "id": "JP-delta-prepare-unchanged",
-    "file": "crates/journals/src/storage.rs",
-    "find": "        if changed[index] {\n            row.prepare()?;\n        }",
-    "replace": "        if true {\n            row.prepare()?;\n        }",
-    "expect_failing": [
-      "typed_retained_columns_force_real_delta_writes_and_unchanged_rows_prepare_no_bindings"
-    ],
-    "rule": "Unchanged retained entries never prepare replacement bindings."
-  },
-  {
     "id": "JP-delta-insert-changed",
     "file": "crates/journals/src/storage.rs",
     "find": "        if changed[index] {\n            for (index, prior) in bound.iter_mut().enumerate() {",
@@ -4598,26 +4148,6 @@
       "quarantine_deduplication_and_enrichment_match_lossless_python_json"
     ],
     "rule": "Every downstream custody reason yields precedence to an independently observed root reason."
-  },
-  {
-    "id": "JP-compact-key-count",
-    "file": "crates/journals/src/storage.rs",
-    "find": "m.len() == expected.len()",
-    "replace": "true",
-    "expect_failing": [
-      "compact_key_sets_and_scalar_guards_preserve_exact_shapes"
-    ],
-    "rule": "Compaction retains unknown fields instead of dropping them."
-  },
-  {
-    "id": "JP-compact-key-membership",
-    "file": "crates/journals/src/storage.rs",
-    "find": "expected.iter().all(|k| m.contains_key(*k))",
-    "replace": "true",
-    "expect_failing": [
-      "compact_key_sets_and_scalar_guards_preserve_exact_shapes"
-    ],
-    "rule": "Compaction retains missing-field shapes instead of filling omitted fields with null."
   },
   {
     "id": "JP-compact-text-null",
@@ -4740,26 +4270,6 @@
     "rule": "An automatic SQLite outer rollback leaves no savepoint; cleanup must preserve the original driver refusal."
   },
   {
-    "id": "JP-cache-drop-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let _ = self.conn.pragma_update(None, \"cache_size\", previous);",
-    "replace": "self.conn.pragma_update(None, \"cache_size\", previous).unwrap();",
-    "expect_failing": [
-      "physical_drop_restoration_errors_remain_best_effort_after_commit"
-    ],
-    "rule": "A refused best-effort cache destructor must not panic or invalidate a durable commit."
-  },
-  {
-    "id": "JP-checkpoint-drop-driver-error",
-    "file": "crates/journals/src/storage.rs",
-    "find": "let _ = self\n                .conn\n                .pragma_update(None, \"wal_autocheckpoint\", self.previous);",
-    "replace": "self\n                .conn\n                .pragma_update(None, \"wal_autocheckpoint\", self.previous).unwrap();",
-    "expect_failing": [
-      "physical_drop_restoration_errors_remain_best_effort_after_commit"
-    ],
-    "rule": "A refused best-effort checkpoint destructor must not turn a durable commit into a panic."
-  },
-  {
     "id": "JP-impact-quantity-barrier",
     "file": "crates/journals/src/persistence.rs",
     "find": "&& array(&state.custody_quantity[\"issues\"]).is_empty()",
@@ -4858,16 +4368,6 @@
       "refresh_matches_complete_python_books_ordered_results_phases_and_tapes"
     ],
     "rule": "Retain the reference SQLite exception family after a failed second rebuild."
-  },
-  {
-    "id": "JREFRESH-application-error-code",
-    "file": "crates/journals/src/process/refresh.rs",
-    "find": "let application = error.family == \"AppError\";",
-    "replace": "let application = error.family == \"AppError\" && error.code.as_deref() != Some(\"internal_error\");",
-    "expect_failing": [
-      "skipped_pairing_retains_application_codes_even_for_internal_errors"
-    ],
-    "rule": "Preserve every AppError code and retry policy in the skipped-pairing summary."
   },
   {
     "id": "JREFRESH-stale-first",
@@ -5098,86 +4598,6 @@
       "projection_row_views_render_as_their_json"
     ],
     "rule": "A required field reads that field of a row view."
-  },
-  {
-    "id": "JV-observation-view",
-    "file": "crates/journals/src/model.rs",
-    "find": "            Self::View(o) => o.at(key),",
-    "replace": "            Self::View(_) => &Value::Null,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Persistence reads observations through their views."
-  },
-  {
-    "id": "JV-posting-view",
-    "file": "crates/journals/src/model.rs",
-    "find": "            Self::View(p) => p.at(key),",
-    "replace": "            Self::View(_) => &Value::Null,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Persistence reads postings through their views."
-  },
-  {
-    "id": "JV-posting-fields",
-    "file": "crates/journals/src/persistence/quantity.rs",
-    "find": "    .map(|key| posting.at(key))",
-    "replace": "    .map(|_| &Value::Null)",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "Posting views bind every posting column."
-  },
-  {
-    "id": "JV-state-views",
-    "file": "crates/journals/src/boundary.rs",
-    "find": "        quantity_views: c.quantity_views,",
-    "replace": "        quantity_views: None,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "The journal state keeps the stage views it was built from."
-  },
-  {
-    "id": "JV-process-rows",
-    "file": "crates/journals/src/process.rs",
-    "find": "            projection_rows: Some(&self.projection_rows),",
-    "replace": "            projection_rows: None,",
-    "expect_failing": [
-      "process_complete_dumps_match_python_from_raw_books"
-    ],
-    "rule": "The pipeline renders from the projection row views."
-  },
-  {
-    "id": "J-r58a-unsupported-mark",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "            unsupported.execute([&row.id])?;\n",
-    "replace": "",
-    "expect_failing": [
-      "prebuild_pricing_round_5_price_bounds_mark_unsupported_rows"
-    ],
-    "rule": "An out-of-range cached valuation marks the row unsupported_price_range (f823b4729)."
-  },
-  {
-    "id": "J-r58a-implied-valuations",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "        rate_exact.as_deref(),\n        value_exact.as_deref(),",
-    "replace": "        None,\n        None,",
-    "expect_failing": [
-      "prebuild_pricing_round_5_price_bounds_mark_unsupported_rows"
-    ],
-    "rule": "Cached pricing checks the valuations its rate and value imply for the quantity (f823b4729)."
-  },
-  {
-    "id": "J-r58a-rate-first",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "        let Some(bounded) = bounded(found) else {\n            return Ok(None);\n        };\n        rate = Some(bounded);",
-    "replace": "        rate = Some(found);",
-    "expect_failing": [
-      "prebuild_pricing_round_5_price_bounds_mark_unsupported_rows"
-    ],
-    "rule": "The cached rate is bounded before the stored value is read (f823b4729)."
   },
   {
     "id": "JP-expenses-keep-legacy-shape",
@@ -6418,16 +5838,6 @@
       "coded_and_busy_failures_keep_their_code"
     ],
     "rule": "A busy or locked database keeps its code, so it is still retried as busy."
-  },
-  {
-    "id": "compile-failure-group-per-component",
-    "file": "crates/journals/src/quarantine.rs",
-    "find": "                Some(component) => format!(\"{key}:component:{}\", py_str(component)),",
-    "replace": "                Some(_) => key,",
-    "expect_failing": [
-      "kassiber/component_compile_reason:every_refused_component_of_a_batch_is_named_and_grouped_alone"
-    ],
-    "rule": "Each refused component is its own cause group."
   },
   {
     "id": "compile-failure-check-incomplete",

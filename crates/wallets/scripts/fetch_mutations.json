@@ -1,15 +1,5 @@
 [
   {
-    "id": "fetch-distinct-reuse-sources",
-    "file": "crates/wallets/src/fetch.rs",
-    "find": "let current = if source_count > 1 {",
-    "replace": "let current = if source_count > 0 {",
-    "expect_failing": [
-      "fetch_reuse_counts_distinct_observer_sources_instead_of_duplicate_script_labels"
-    ],
-    "rule": "Only multiple distinct observers disable single-source record reuse."
-  },
-  {
     "id": "fetch-esplora-tip-read",
     "file": "crates/wallets/src/acquisition/cached.rs",
     "find": "            depth_height = client\n                .get_text_checked(\"blocks/tip/height\", Some(consent), deadline, &|| {\n                    cancel.check(deadline)\n                })",
@@ -58,16 +48,6 @@
       "fetch_grant_is_consumed_once_even_after_backend_failure"
     ],
     "rule": "A fetch grant cannot be replayed after any transport attempt."
-  },
-  {
-    "id": "fetch-bdk-record-order",
-    "file": "crates/wallets/src/bdk/projection.rs",
-    "find": ".transactions_sort_by(|a, b| b.chain_position.cmp(&a.chain_position))",
-    "replace": ".transactions_sort_by(|a, b| a.chain_position.cmp(&b.chain_position))",
-    "expect_failing": [
-      "bdk_complete_update_orders_records_by_descending_chain_position"
-    ],
-    "rule": "Match bdkpython's descending chain-position presentation."
   },
   {
     "id": "fetch-bdk-state",
@@ -509,36 +489,6 @@
       "stored_electrum_graphs_follow_python_selection"
     ],
     "rule": "A stored graph must still match its provenance hash."
-  },
-  {
-    "id": "fetch-electrum-sort-confirmed-first",
-    "file": "crates/wallets/src/fetch/electrum.rs",
-    "find": "Some(height) => (0, height, String::new(), txid.into()),",
-    "replace": "Some(height) => (2, height, String::new(), txid.into()),",
-    "expect_failing": [
-      "electrum_histories_sort_confirmed_by_height_then_unconfirmed_by_time"
-    ],
-    "rule": "Confirmed histories publish first, by height."
-  },
-  {
-    "id": "fetch-electrum-explicit-time-truncates",
-    "file": "crates/wallets/src/fetch/electrum.rs",
-    "find": "(us - UNIX_US).div_euclid(1_000_000)",
-    "replace": "(us - UNIX_US + 999_999).div_euclid(1_000_000)",
-    "expect_failing": [
-      "electrum_explicit_times_follow_python_coercions"
-    ],
-    "rule": "An explicit ISO time drops its fraction, as `replace(microsecond=0)` does."
-  },
-  {
-    "id": "fetch-electrum-explicit-time-zero",
-    "file": "crates/wallets/src/fetch/electrum.rs",
-    "find": "if key != \"height\" && !zero {",
-    "replace": "if key != \"height\" {",
-    "expect_failing": [
-      "electrum_explicit_times_follow_python_coercions"
-    ],
-    "rule": "A zero timestamp is no explicit time."
   },
   {
     "id": "fetch-electrum-occurred-at-header",

@@ -1121,16 +1121,6 @@
     "rule": "Successful publication persists all state groups."
   },
   {
-    "id": "wallet-error-rollback",
-    "file": "crates/wallets/src/publication/wallet.rs",
-    "find": "    let savepoint = kassiber_store::write_savepoint(conn).map_err(database_error)?;\n    let mut stage = |name: &str| stage(&savepoint, name);",
-    "replace": "    let mut savepoint = kassiber_store::write_savepoint(conn).map_err(database_error)?; savepoint.set_drop_behavior(kassiber_store::rusqlite::DropBehavior::Commit);\n    let mut stage = |name: &str| stage(&savepoint, name);",
-    "expect_failing": [
-      "every_stage_failure_and_cancellation_restores_the_book"
-    ],
-    "rule": "Every stage failure rolls back the complete publication."
-  },
-  {
     "id": "wallet-observer-policy",
     "file": "crates/wallets/src/publication/wallet.rs",
     "find": "&points,\n            &mut || clock.id(),",

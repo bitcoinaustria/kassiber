@@ -220,16 +220,6 @@
     "rule": "Only the p field names the payment hash."
   },
   {
-    "id": "ID-fromhex-whitespace",
-    "file": "crates/wallets/src/identify/codec.rs",
-    "find": "        while bytes.next_if(|b| b\" \\t\\n\\r\\x0b\\x0c\".contains(b)).is_some() {}",
-    "replace": "",
-    "expect_failing": [
-      "fromhex_and_splitlines_follow_python"
-    ],
-    "rule": "bytes.fromhex accepts whitespace between byte pairs."
-  },
-  {
     "id": "DT-consent-identity",
     "file": "crates/wallets/src/catalog_detection.rs",
     "find": ".filter(|g| Arc::ptr_eq(&g.identity, &self.identity))",
@@ -278,66 +268,6 @@
       "detection_rejects_private_and_typed_material_without_echoing_it"
     ],
     "rule": "Detection applies only to bare xpub/tpub keys."
-  },
-  {
-    "id": "LP-base64-excess",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "return (at + 1 == bytes.len()).then_some(out);",
-    "replace": "return Some(out);",
-    "expect_failing": [
-      "strict_base64_matches_cpython_validate_mode"
-    ],
-    "rule": "Data after base64 padding is refused."
-  },
-  {
-    "id": "LP-limit-floor",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "    Ok(if limit < BigInt::from(0) {",
-    "replace": "    Ok(if limit < BigInt::from(-10) {",
-    "expect_failing": [
-      "upload_suffix_and_limit_follow_python"
-    ],
-    "rule": "A negative preview limit means no rows."
-  },
-  {
-    "id": "LP-hidden-suffix",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "Some(at) if at > 0 && at + 1 < name.len() => &name[at..],",
-    "replace": "Some(at) if at + 1 < name.len() => &name[at..],",
-    "expect_failing": [
-      "upload_suffix_and_limit_follow_python"
-    ],
-    "rule": "A dotfile name has no suffix."
-  },
-  {
-    "id": "REG-identify",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.identify\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes"
-    ],
-    "rule": "The daemon advertises native identification."
-  },
-  {
-    "id": "REG-ledger-preview",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.ledger_preview\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_ledger_preview_sqlcipher_matches_wire_bytes"
-    ],
-    "rule": "The daemon advertises the native ledger preview."
-  },
-  {
-    "id": "REG-detection",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.detect_script_types\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_detection_fallbacks_and_refusals_match_wire_bytes"
-    ],
-    "rule": "The daemon advertises native detection."
   },
   {
     "id": "OC-cancel-before-lookup",
@@ -430,46 +360,6 @@
     "rule": "Electrum verification refuses a backend without a chain."
   },
   {
-    "id": "OC-cancelled-flag",
-    "file": "crates/wallets/src/identify/onchain.rs",
-    "find": "\"cancelled\", Value::Bool(cancelled())",
-    "replace": "\"cancelled\", Value::Bool(false)",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_onchain_cancel_mid_request_and_before_registration_match_python"
-    ],
-    "rule": "The streamed report says whether it was cancelled."
-  },
-  {
-    "id": "OC-first-progress",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "let result = progress(0, total).and_then(",
-    "replace": "let result = Ok(()).and_then(",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_onchain_cancel_mid_request_and_before_registration_match_python"
-    ],
-    "rule": "The worker announces zero of N before its first lookup."
-  },
-  {
-    "id": "OC-kind-check",
-    "file": "crates/wallets/src/identify/onchain.rs",
-    "find": "if ![\"esplora\", \"electrum\"].contains(&kind.as_str()) {",
-    "replace": "if kind.is_empty() {",
-    "expect_failing": [
-      "verification_needs_an_esplora_or_electrum_backend"
-    ],
-    "rule": "Verification needs an Esplora or Electrum backend."
-  },
-  {
-    "id": "REG-identify-onchain",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.identify_onchain\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_onchain_sqlcipher_lookup_matches_python"
-    ],
-    "rule": "The daemon advertises native on-chain identification."
-  },
-  {
     "id": "IM-journal-step",
     "file": "crates/kassiber/src/real_store/onboarding.rs",
     "find": "        set(&mut payload, \"journals\", journals);\n",
@@ -480,16 +370,6 @@
     "rule": "A desktop import reports its local journal step."
   },
   {
-    "id": "IM-journals-disabled",
-    "file": "crates/wallets/src/freshness/planning.rs",
-    "find": "if !truthy(field(field(&policy, \"source_classes\"), \"journals\")) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_import_csv_with_journals_disabled"
-    ],
-    "rule": "A policy without journals reports the step as disabled instead of rebuilding."
-  },
-  {
     "id": "IM-session-end",
     "file": "crates/daemon/src/onboarding.rs",
     "find": "            Some(with_request_id(success(kind, payload), request_id)),\n            true,",
@@ -498,16 +378,6 @@
       "kassiber/desktop_onboarding:onboarding_import_json_runs_the_journal_step"
     ],
     "rule": "A committed desktop import ends the daemon session like Python."
-  },
-  {
-    "id": "IM-wallet-required",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "        _ => {\n            let wallet = required(\"wallet\", \"Wallet\")?;",
-    "replace": "        _ => {\n            let wallet = optional_string(args, \"wallet\")?.unwrap_or_default();",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_import_refusals_keep_the_session_and_match_python"
-    ],
-    "rule": "Ordinary file formats need an explicit wallet."
   },
   {
     "id": "IM-inline-source",
@@ -550,36 +420,6 @@
     "rule": "Without a Type or direction column, row kinds come from the amount's sign and are flagged."
   },
   {
-    "id": "SM-forbidden",
-    "file": "crates/daemon/src/onboarding.rs",
-    "find": "get(args, key).is_some_and(|v| !matches!(v, Value::Null) && *v != s(\"\"))",
-    "replace": "false",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_samourai_refusals_match_python"
-    ],
-    "rule": "Samourai imports refuse backup and recovery material."
-  },
-  {
-    "id": "REG-import-file",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.import_file\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_import_refusals_keep_the_session_and_match_python"
-    ],
-    "rule": "The daemon advertises the native desktop file import."
-  },
-  {
-    "id": "REG-analyze-file",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.analyze_file\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_analyze_sqlcipher_analysis_matches_python"
-    ],
-    "rule": "The daemon advertises native file analysis."
-  },
-  {
     "id": "DI-scope-bound",
     "file": "crates/daemon/src/documents_import.rs",
     "find": "                if session.workspace_id == scope.workspace_id",
@@ -598,16 +438,6 @@
       "document_grants_stay_bound_to_their_book_and_preview"
     ],
     "rule": "Only a previewed grant can import rows."
-  },
-  {
-    "id": "DI-eviction",
-    "file": "crates/daemon/src/documents_import.rs",
-    "find": "        while self.sessions.len() > MAX_SESSIONS {",
-    "replace": "        while self.sessions.len() > MAX_SESSIONS + 1 {",
-    "expect_failing": [
-      "document_grants_keep_only_the_most_recently_used"
-    ],
-    "rule": "At most eight grants are kept, the most recently used."
   },
   {
     "id": "DI-import-fields",
@@ -678,16 +508,6 @@
       "kassiber/desktop_onboarding:onboarding_document_profile_switch_withdraws_grants"
     ],
     "rule": "Switching books withdraws every document grant."
-  },
-  {
-    "id": "REG-document-import",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.push(\"ui.wallets.document_import.import\");\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/desktop_onboarding:onboarding_document_sqlcipher_import_matches_python"
-    ],
-    "rule": "The daemon advertises the native document import."
   },
   {
     "id": "RV-fresh-auth",

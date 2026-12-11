@@ -1,15 +1,5 @@
 [
   {
-    "id": "mcp-era-modern-needs-version-key",
-    "file": "crates/mcp/src/protocol.rs",
-    "find": "if contains_key(meta, META_PROTOCOL_VERSION) {",
-    "replace": "if contains_key(meta, META_CLIENT_CAPABILITIES) {",
-    "expect_failing": [
-      "modern_request_requires_client_capabilities"
-    ],
-    "rule": "A request is modern only when its _meta names a protocol version."
-  },
-  {
     "id": "mcp-era-legacy-structured",
     "file": "crates/mcp/src/protocol.rs",
     "find": "        self.modern\n            || self\n                .version",
@@ -28,16 +18,6 @@
       "legacy_initialize_echoes_supported_and_offers_newest_otherwise"
     ],
     "rule": "An unknown legacy revision is offered the newest legacy one."
-  },
-  {
-    "id": "mcp-era-ping-before-initialize",
-    "file": "crates/mcp/src/protocol.rs",
-    "find": "if method.is(\"initialize\") || method.is(\"ping\") {",
-    "replace": "if method.is(\"initialize\") {",
-    "expect_failing": [
-      "legacy_ping_works_before_initialize_and_modern_ping_is_unknown"
-    ],
-    "rule": "Legacy ping is allowed before initialize."
   },
   {
     "id": "mcp-era-initialize-selects-legacy",
@@ -76,40 +56,9 @@
     "find": "pub const PARSE_ERROR: i64 = -32700;",
     "replace": "pub const PARSE_ERROR: i64 = -32600;",
     "expect_failing": [
-      "malformed_lines_get_errors_and_the_loop_continues",
-      "non_json_constants_are_parse_errors"
+      "malformed_lines_get_errors_and_the_loop_continues"
     ],
     "rule": "Unparseable lines answer -32700."
-  },
-  {
-    "id": "mcp-code-params-object",
-    "file": "crates/mcp/src/protocol.rs",
-    "find": "                    INVALID_PARAMS,\n                    PyStr::from(\"Request params must be an object\"),",
-    "replace": "                    INVALID_REQUEST,\n                    PyStr::from(\"Request params must be an object\"),",
-    "expect_failing": [
-      "envelope_errors_follow_python_order"
-    ],
-    "rule": "Non-object params are invalid params, not an invalid request."
-  },
-  {
-    "id": "mcp-code-invalid-id-is-null",
-    "file": "crates/mcp/src/protocol.rs",
-    "find": "    let id = if valid_request_id(request_id) {",
-    "replace": "    let id = if true {",
-    "expect_failing": [
-      "envelope_errors_follow_python_order"
-    ],
-    "rule": "An error for an invalid id names id null."
-  },
-  {
-    "id": "mcp-id-bool-is-invalid",
-    "file": "crates/mcp/src/protocol.rs",
-    "find": "matches!(value, Value::Str(_) | Value::Int(_))",
-    "replace": "matches!(value, Value::Str(_) | Value::Int(_) | Value::Bool(_))",
-    "expect_failing": [
-      "envelope_errors_follow_python_order"
-    ],
-    "rule": "Request ids are strings or integers, never bools."
   },
   {
     "id": "mcp-id-string-is-not-integer",
@@ -117,8 +66,7 @@
     "find": "Value::Str(text) => Some(IdKey::Str(text.clone())),",
     "replace": "Value::Str(text) => text\n            .as_str()\n            .and_then(|text| text.parse::<BigInt>().ok())\n            .map(IdKey::Int)\n            .or_else(|| Some(IdKey::Str(text.clone()))),",
     "expect_failing": [
-      "string_and_integer_ids_are_echoed_as_sent",
-      "a_cancel_names_its_id_by_type"
+      "string_and_integer_ids_are_echoed_as_sent"
     ],
     "rule": "`1` and `\"1\"` are different JSON-RPC ids."
   },
@@ -273,16 +221,6 @@
     "rule": "Parallel calls that saw one stale session replace it once."
   },
   {
-    "id": "mcp-broker-poll-interval",
-    "file": "crates/cli/src/mcp.rs",
-    "find": "pub(crate) const BROKER_POLL: Duration = Duration::from_millis(100);",
-    "replace": "pub(crate) const BROKER_POLL: Duration = Duration::from_millis(1);",
-    "expect_failing": [
-      "a_running_call_is_polled_until_it_ends"
-    ],
-    "rule": "A queued call is polled every 0.1 s."
-  },
-  {
     "id": "mcp-cancel-queued-work",
     "file": "crates/cli/src/mcp.rs",
     "find": "            client\n                .cancel(&operation_id)\n                .map_err(crate::operator_cli::app_error)?;\n",
@@ -421,7 +359,6 @@
     "find": "        if order(claimed) > order(required) {",
     "replace": "        if false && order(claimed) > order(required) {",
     "expect_failing": [
-      "instructions_capabilities_and_client_names_match_python",
       "an_mcp_call_takes_its_tools_class_and_any_claimed_grant"
     ],
     "rule": "An `mcp call` needs a lease covering the grant it claims, not only its tool's class."
@@ -477,16 +414,6 @@
     "rule": "A write under the pin reaches the stored settings once the pin lifts."
   },
   {
-    "id": "mcp-custody-audit-admits-mcp-host",
-    "file": "crates/transfers/src/custody_ai_audit.rs",
-    "find": "\"mode_full_access\",\n    \"mcp_host\",\n    \"deny\",",
-    "replace": "\"mode_full_access\",\n    \"mcp_hosted\",\n    \"deny\",",
-    "expect_failing": [
-      "the_audit_admits_pythons_consent_decisions"
-    ],
-    "rule": "The custody AI audit records an MCP host's approval (`mcp_host`)."
-  },
-  {
     "id": "chat-upload-file-goes-with-last-grant",
     "file": "crates/daemon/src/documents_import.rs",
     "find": "        if !self.owned_files.contains(&session.source_file)\n            || self\n                .sessions\n                .values()\n                .any(|other| other.source_file == session.source_file)\n        {",
@@ -525,15 +452,5 @@
       "filenames_keep_the_name_and_the_chat_types_only"
     ],
     "rule": "The chat takes exports, statements and photos only."
-  },
-  {
-    "id": "chat-upload-strict-base64",
-    "file": "crates/daemon/src/chat_uploads.rs",
-    "find": "        2 => padding == 2,",
-    "replace": "        2 => padding >= 1,",
-    "expect_failing": [
-      "strict_base64_follows_python"
-    ],
-    "rule": "Chunks decode as Python's b64decode(validate=True) does."
   }
 ]

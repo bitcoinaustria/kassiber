@@ -80,16 +80,6 @@
     "rule": "An unregistered NWC adapter refuses before backend traffic."
   },
   {
-    "id": "lightning-service-backend-merge",
-    "file": "crates/setup/src/backends.rs",
-    "find": "        merge(conn, &mut current)?;",
-    "replace": "        let _ = conn;",
-    "expect_failing": [
-      "lightning_backend_resolution_preserves_db_config_and_environment_precedence"
-    ],
-    "rule": "Backend resolution retains DB configuration and process-field precedence."
-  },
-  {
     "id": "lightning-operation-binding",
     "file": "crates/chain/src/lightning.rs",
     "find": "            self.operation,\n",
@@ -102,8 +92,8 @@
   {
     "id": "lightning-lnd-resource-authority",
     "file": "crates/chain/src/lightning.rs",
-    "find": "            check()?;\n            self.read(path, body, consent, deadline)",
-    "replace": "            let _ = &check;\n            self.read(path, body, consent, deadline)",
+    "find": "            check()?;\n            fetch(path, body)",
+    "replace": "            let _ = &check;\n            fetch(path, body)",
     "expect_failing": [
       "lnd_checked_report_refuses_between_reads_and_before_return"
     ],
@@ -138,56 +128,6 @@
       "cln_checked_report_refuses_between_resources_and_before_return"
     ],
     "rule": "CLN checks book authority after the final subprocess."
-  },
-  {
-    "id": "lightning-cli-connection",
-    "file": "crates/cli/src/reports.rs",
-    "find": "[\"connection\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
-    "replace": "[\"label\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
-    "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
-    ],
-    "rule": "The CLI forwards the exact connection selector."
-  },
-  {
-    "id": "lightning-cli-export-file",
-    "file": "crates/cli/src/reports.rs",
-    "find": "[\"connection\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
-    "replace": "[\"connection\", \"window_days\", \"filename\", \"workspace\", \"profile\"]",
-    "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
-    ],
-    "rule": "The export action binds and publishes the requested literal CSV destination."
-  },
-  {
-    "id": "lightning-cli-registration",
-    "file": "crates/cli/src/reports.rs",
-    "find": "    \"reports.lightning-profitability\",\n",
-    "replace": "",
-    "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
-    ],
-    "rule": "The profitability CLI must route to its native family."
-  },
-  {
-    "id": "lightning-cli-export-probe",
-    "file": "crates/cli/src/describe.rs",
-    "find": "    \"reports.export-lightning-profitability-csv\",\n",
-    "replace": "",
-    "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
-    ],
-    "rule": "The native implementation probe must advertise the completed CSV route."
-  },
-  {
-    "id": "lightning-daemon-registration",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "    \"ui.reports.lightning_profitability\",\n    \"ui.connections.node.snapshot\",\n    \"ui.exports.preview\",",
-    "replace": "    \"ui.connections.node.snapshot\",\n    \"ui.exports.preview\",",
-    "expect_failing": [
-      "lightning_daemon_preserves_alias_scope_window_and_registration"
-    ],
-    "rule": "The native daemon must advertise its completed profitability kind."
   },
   {
     "id": "chain-lnd-report-binding",

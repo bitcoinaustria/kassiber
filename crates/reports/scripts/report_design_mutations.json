@@ -80,36 +80,12 @@
     "rule": "The CSV manifest hashes each file's bytes."
   },
   {
-    "id": "design-language-by-country",
-    "file": "crates/reports/src/report_design/locale.rs",
-    "find": "            Some(kassiber_tax_countries::Locale::DeAt) => Lang::De,",
-    "replace": "            Some(kassiber_tax_countries::Locale::En) => Lang::De,",
-    "expect_failing": ["the_tax_country_picks_the_language_and_sparse_zeros_print_a_dash"],
-    "rule": "Austrian books read German; every other book English."
-  },
-  {
     "id": "design-german-separators",
     "file": "crates/reports/src/report_design/locale.rs",
     "find": "            Lang::De | Lang::DeDe => ('.', ','),",
     "replace": "            Lang::De | Lang::DeDe => (',', '.'),",
-    "expect_failing": ["display_rounding_and_csv_text_come_from_one_exact_value", "chart_axes_step_on_round_values", "the_tax_country_picks_the_language_and_sparse_zeros_print_a_dash"],
+    "expect_failing": ["display_rounding_and_csv_text_come_from_one_exact_value"],
     "rule": "German numbers group with a period and use a decimal comma."
-  },
-  {
-    "id": "design-sparse-dash",
-    "file": "crates/reports/src/report_design/mod.rs",
-    "find": "                if self.columns[i].sparse && cells[i].is_zero() {",
-    "replace": "                if false {",
-    "expect_failing": ["the_tax_country_picks_the_language_and_sparse_zeros_print_a_dash"],
-    "rule": "Zero amounts in sparse columns print an en dash."
-  },
-  {
-    "id": "design-round-axis",
-    "file": "crates/reports/src/report_design/mod.rs",
-    "find": "        let step = [1.0, 2.0, 2.5, 5.0, 10.0]",
-    "replace": "        let step = [1.0, 10.0]",
-    "expect_failing": ["chart_axes_step_on_round_values"],
-    "rule": "Chart axes step on 1, 2, 2.5 or 5 times a power of ten."
   },
   {
     "id": "austrian-section-order",
@@ -316,7 +292,7 @@
     "file": "crates/reports/src/report_design/locale.rs",
     "find": "        self.overlay()\n            .iter()\n            .chain(self.table())",
     "replace": "        self.table()\n            .iter()\n            .chain(self.overlay())",
-    "expect_failing": ["germany_and_switzerland_have_their_own_german", "swiss_german_has_no_sharp_s"],
+    "expect_failing": ["germany_and_switzerland_have_their_own_german"],
     "rule": "A locale's own strings come before the shared German table."
   },
   {

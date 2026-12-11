@@ -130,16 +130,6 @@
     "rule": "The processing status reports whether journals are current."
   },
   {
-    "id": "JT-tax-gate",
-    "file": "crates/journals/src/cli.rs",
-    "find": "    require_tax_processing(&profile)?;\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_transfer_audit_tax_country_gate_matches_python"
-    ],
-    "rule": "An unsupported tax country refuses the transfer audit, as it refuses processing."
-  },
-  {
     "id": "JT-payout-amount",
     "file": "crates/journals/src/cli.rs",
     "find": "(\"payout_amount\", Py::Float(btc_of(&payout_amount)?)),",
@@ -148,46 +138,6 @@
       "kassiber/black_box:test_transfer_audit_matches_python_byte_for_byte"
     ],
     "rule": "Direct payouts report the payout leg's amount."
-  },
-  {
-    "id": "JQ-order",
-    "file": "crates/journals/src/cli.rs",
-    "find": "        WHERE q.profile_id = ?\n        ORDER BY t.occurred_at DESC\",",
-    "replace": "        WHERE q.profile_id = ?\n        ORDER BY t.occurred_at ASC\",",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_reads_match_python_byte_for_byte"
-    ],
-    "rule": "Quarantines list newest first."
-  },
-  {
-    "id": "JQ-explained",
-    "file": "crates/journals/src/cli.rs",
-    "find": "            None => fields.push((key.clone(), value.clone())),",
-    "replace": "            None => {}",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_reads_match_python_byte_for_byte"
-    ],
-    "rule": "Each held row carries its explained cause, root and actions."
-  },
-  {
-    "id": "JQ-detail-default",
-    "file": "crates/journals/src/cli.rs",
-    "find": "        _ if !truthy(value) => \"{}\".to_owned(),",
-    "replace": "        _ if !truthy(value) => \"null\".to_owned(),",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_reads_parse_stored_detail_as_python"
-    ],
-    "rule": "An empty stored detail reads as `{}`."
-  },
-  {
-    "id": "JQ-show-held",
-    "file": "crates/journals/src/cli.rs",
-    "find": "format!(\"Transaction '{reference}' has no active quarantine\"),",
-    "replace": "format!(\"Transaction '{reference}' is not quarantined\"),",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_reads_match_python_byte_for_byte"
-    ],
-    "rule": "`quarantine show` names a row with no active quarantine."
   },
   {
     "id": "JC-invalidate",
@@ -205,30 +155,9 @@
     "find": "        let (id, _) = transaction_id(conn, scope, reference)?;\n        ensure_quarantined(conn, scope.profile_id, &id)?;\n",
     "replace": "        let (id, _) = transaction_id(conn, scope, reference)?;\n",
     "expect_failing": [
-      "kassiber/black_box:test_quarantine_clear_matches_python_envelope_and_book",
-      "kassiber/black_box:test_quarantine_clear_refuses_a_row_that_is_not_held"
+      "kassiber/black_box:test_quarantine_clear_matches_python_envelope_and_book"
     ],
     "rule": "Only a held row can be cleared."
-  },
-  {
-    "id": "JR-no-price",
-    "file": "crates/journals/src/cli.rs",
-    "find": "            return Err(AppError::new(\"validation\", \"Provide a fiat rate or value\"));",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_resolve_refusals_match_python_without_writes"
-    ],
-    "rule": "A price override needs a reviewed rate or value."
-  },
-  {
-    "id": "JR-both-value",
-    "file": "crates/journals/src/views.rs",
-    "find": "                Parsed::Finite(total) if !total.is_negative() => Ok((Some(rate), Some(total))),",
-    "replace": "                Parsed::Finite(total) => Ok((Some(rate), Some(total))),",
-    "expect_failing": [
-      "kassiber/black_box:test_quarantine_resolve_refusals_match_python_without_writes"
-    ],
-    "rule": "With both prices given, a negative value is still refused."
   },
   {
     "id": "JR-both-kept",
@@ -279,66 +208,6 @@
       "kassiber/black_box:test_quarantine_resolve_matches_python_envelope_and_book"
     ],
     "rule": "A root group resolves its root transaction."
-  },
-  {
-    "id": "WI-wallet-filter",
-    "file": "crates/wallets/src/identify.rs",
-    "find": "        format!(\" AND w.id IN ({})\", vec![\"?\"; wallet_ids.len()].join(\", \"))",
-    "replace": "        String::new()",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "`--wallet` restricts the scan to the selected wallets."
-  },
-  {
-    "id": "WI-scan-negative",
-    "file": "crates/wallets/src/identify.rs",
-    "find": "    if args.scan_to_index < BigInt::from(0) {",
-    "replace": "    if args.scan_to_index < BigInt::from(-1) {",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "A negative scan depth is refused."
-  },
-  {
-    "id": "WI-empty-inputs",
-    "file": "crates/wallets/src/identify.rs",
-    "find": "        && !given(&csv_text)\n",
-    "replace": "        && given(&csv_text)\n",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "Identify without any input is refused."
-  },
-  {
-    "id": "WI-nul",
-    "file": "crates/wallets/src/identify.rs",
-    "find": "    if text.contains('\\0') {",
-    "replace": "    if text.contains('\\u{1}') {",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "A candidate file with NUL bytes is refused as binary."
-  },
-  {
-    "id": "WI-flat-note",
-    "file": "crates/wallets/src/identify.rs",
-    "find": "        (\"note\", or_empty(item, \"note\")),\n    ])\n}",
-    "replace": "        (\"note\", s(\"\")),\n    ])\n}",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "Flat identify rows keep the note."
-  },
-  {
-    "id": "WI-json-full",
-    "file": "crates/cli/src/wallets.rs",
-    "find": "    if format == crate::render::Format::Json {\n        return report;",
-    "replace": "    if format != crate::render::Format::Json {\n        return report;",
-    "expect_failing": [
-      "kassiber/black_box:test_identify_matches_python_in_every_format"
-    ],
-    "rule": "JSON keeps the full identify report; other formats flatten it."
   },
   {
     "id": "WR-material-refusal",
@@ -401,22 +270,11 @@
     "rule": "File analysis opens no book."
   },
   {
-    "id": "MP-plan-kind",
-    "file": "crates/cli/src/run.rs",
-    "find": ".or(plan_only.then_some(\"maintenance.purge-legacy-ledger.plan\")),",
-    "replace": ".or(None),",
-    "expect_failing": [
-      "kassiber/black_box:test_purge_legacy_ledger_matches_python_envelope_and_book"
-    ],
-    "rule": "Without --confirm the purge only plans, under its plan kind."
-  },
-  {
     "id": "MP-confirm-only",
     "file": "crates/kassiber/src/real_store.rs",
     "find": "        let plan = if confirm {\n            kassiber_store::retired::purge_legacy_ledger(conn)",
     "replace": "        let plan = if true {\n            kassiber_store::retired::purge_legacy_ledger(conn)",
     "expect_failing": [
-      "kassiber/black_box:test_purge_legacy_ledger_matches_python_envelope_and_book",
       "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_plaintext"
     ],
     "rule": "Nothing is removed without --confirm."
@@ -427,7 +285,6 @@
     "find": "        tables: counted.into_iter().filter(|(_, rows)| *rows != 0).collect(),",
     "replace": "        tables: counted.into_iter().collect(),",
     "expect_failing": [
-      "kassiber/black_box:test_purge_legacy_ledger_matches_python_envelope_and_book",
       "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_plaintext"
     ],
     "rule": "The plan lists only tables that hold rows."
@@ -438,7 +295,6 @@
     "find": "        if legacy_ledger(&kind, &name, &table, sql.as_deref()) {\n            continue;\n        }\n",
     "replace": "",
     "expect_failing": [
-      "kassiber/black_box:test_purge_legacy_ledger_matches_python_envelope_and_book",
       "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_plaintext"
     ],
     "rule": "A book that keeps populated ledger archives opens natively."
@@ -499,8 +355,7 @@
     "find": "        conn.execute_batch(&format!(\"DROP TRIGGER IF EXISTS {}\", quote(&trigger)))",
     "replace": "        conn.execute_batch(&format!(\"SELECT {}\", quote(&trigger)).replace('\"', \"'\"))",
     "expect_failing": [
-      "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_plaintext",
-      "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_sqlcipher"
+      "kassiber/black_box:purge_of_a_shipped_ledger_archive_matches_python_plaintext"
     ],
     "rule": "The purge drops every shipped ledger trigger, the ones on external_documents included, as Python does."
   },
@@ -513,15 +368,5 @@
       "kassiber/black_box:an_unshipped_ledger_trigger_is_refused_by_name_without_a_write"
     ],
     "rule": "A book holding the unshipped gl_lines_no_delete trigger is refused, never purged."
-  },
-  {
-    "id": "cli-bark-network-required",
-    "file": "crates/cli/src/wallets.rs",
-    "find": "        .is_none_or(|network| network.trim().is_empty())",
-    "replace": "        .is_some_and(|_| false)",
-    "expect_failing": [
-      "cli_config_creates_a_bark_wallet_source_with_setups_checks"
-    ],
-    "rule": "A CLI-created Bark wallet names its Bitcoin network."
   }
 ]

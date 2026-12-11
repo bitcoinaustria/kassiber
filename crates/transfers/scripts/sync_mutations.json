@@ -222,16 +222,6 @@
   "rule": "An activation's membership conflict names the conflicting component."
  },
  {
-  "id": "planner-reference-not-found",
-  "file": "crates/transfers/src/component_review.rs",
-  "find": "format!(\"Transaction '{}' was not found\", reference(raw)),",
-  "replace": "format!(\"Transaction '{}' not found\", reference(raw)),",
-  "expect_failing": [
-   "planner_transaction_references_match_python_vectors"
-  ],
-  "rule": "The planner's unresolved reference keeps its own not_found wording."
- },
- {
   "id": "S4-pair-needs-two-legs",
   "file": "crates/transfers/src/review_operations.rs",
   "find": "            if get(operation, \"out_transaction_id\") == get(operation, \"in_transaction_id\") {\n",

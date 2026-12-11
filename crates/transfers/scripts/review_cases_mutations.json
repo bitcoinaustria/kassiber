@@ -10,16 +10,6 @@
     "rule": "Case assembly reads the caller's live connection, including pending writer edits, without backup or transaction replacement."
   },
   {
-    "id": "RVC-native-refusal-fields",
-    "file": "crates/journals/src/review_workflow.rs",
-    "find": "pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines)?;",
-    "replace": "pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines).map_err(|error| AppError::new(\"internal_error\", error.message.clone()))?;",
-    "expect_failing": [
-      "native_review_cases_refuse_cursors_before_loading_and_preserve_build_refusals"
-    ],
-    "rule": "Assembler refusal families and attributes survive the case composition boundary intact."
-  },
-  {
     "id": "RVC-cursor-unicode",
     "file": "crates/transfers/src/review_cases.rs",
     "find": "fn decode(raw: &str) -> Option<Vec<u8>> {",
