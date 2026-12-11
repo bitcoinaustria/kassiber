@@ -263,7 +263,7 @@ pub fn menu(
                 label,
                 on,
             } => {
-                let mut r = base(&label).px(tk.r(0.5)).role("menuitem").on_press_tx(
+                let mut r = base(&label).px(tk.r(0.5)).role("menuitem").on_press(
                     move |a: &mut App, tx: &mut Tx| {
                         close(a);
                         on(a, tx)
@@ -302,7 +302,7 @@ pub fn menu(
                     .pr(tk.r(0.5))
                     .role("menuitemcheckbox")
                     .checked(checked)
-                    .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                    .on_press(move |a: &mut App, tx: &mut Tx| {
                         close(a);
                         on(a, tx)
                     });
@@ -405,7 +405,7 @@ pub fn confirm(
                         &crate::i18n::t("common:actions.ok"),
                     )
                     .autofocus()
-                    .on_press_tx(on_ok),
+                    .on_press(on_ok),
                 ),
         );
     layer.push(

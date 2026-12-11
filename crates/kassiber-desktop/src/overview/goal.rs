@@ -627,7 +627,7 @@ pub fn mount_sheet(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 &remove_goal(),
                 true,
             )
-            .on_press_tx(clear),
+            .on_press(clear),
         );
     }
     buttons = buttons
@@ -654,7 +654,7 @@ pub fn mount_sheet(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 &t("common:actions.save"),
                 true,
             )
-            .on_press_tx(save),
+            .on_press(save),
         );
     let content = col()
         .w_full()

@@ -582,7 +582,7 @@ fn body(app: &App, tk: &Tk) -> El {
         .child(if pending {
             choose
         } else {
-            choose.on_press_tx(pick)
+            choose.on_press(pick)
         });
     if let Some(m) = &p.message {
         bar = bar.child(

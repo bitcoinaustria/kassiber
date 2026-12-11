@@ -17,9 +17,14 @@ pub fn owner_caveat() -> String {
     t("transactions:graph.route.ownerCaveat")
 }
 
-/// The segmented control's caption: which leg the graph below shows.
+/// The leg pills' group name: they pick which leg the graph below shows.
 pub fn graph_of() -> String {
     t("transactions:graph.route.graphOf")
+}
+
+/// Hover help on the leg pill not drawn: pressing it draws that leg's graph.
+pub fn show_graph() -> String {
+    t("transactions:graph.route.showGraph")
 }
 
 /// "3 days later": the time from the send to the receipt.

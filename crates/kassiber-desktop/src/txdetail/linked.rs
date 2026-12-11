@@ -1,7 +1,7 @@
 //! The Linked tab (TransactionLinkedTab.tsx): paired movement with Unpair, loan legs with Link,
 //! and the journal entries of the row.
 
-use rune::{El, col, row, text};
+use rune::{El, col, el, row, text};
 use serde_json::Value;
 
 use super::Open;
@@ -91,12 +91,50 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 }
                 action = Some(b);
             }
+            // The route card above the graph shows the legs, amounts and fee; here the pair's
+            // header (policy, Unpair) and one line naming it, the figures behind the info mark.
             let fee = f(p, "feeSat")
                 .filter(|v| *v != 0.0)
-                .map(|v| draft::btc_amount((v / 1e8).abs()))
-                .unwrap_or_else(|| "-".into());
+                .map(|v| draft::btc_amount((v / 1e8).abs()));
+            let (out_w, in_w) = (
+                opt_s(p, "outWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
+                opt_s(p, "inWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
+            );
+            let shown = |v: String| {
+                if hide {
+                    t("transactions:graph.hidden")
+                } else {
+                    v
+                }
+            };
+            let mut details = vec![
+                format!(
+                    "{}: {out_w}, {}",
+                    t("transactions:linked.outWallet"),
+                    shown(amount(
+                        f(p, "outAmountSat").unwrap_or(0.0),
+                        s(p, "outAsset")
+                    ))
+                ),
+                format!(
+                    "{}: {in_w}, {}",
+                    t("transactions:linked.inWallet"),
+                    shown(amount(f(p, "inAmountSat").unwrap_or(0.0), s(p, "inAsset")))
+                ),
+            ];
+            if let Some(fee) = fee {
+                details.push(format!(
+                    "{}: {}",
+                    t("transactions:linked.pairFee"),
+                    shown(fee)
+                ));
+            }
             let kind = opt_s(p, "kind");
-            let mut c = ledger_table(tk)
+            if let Some(k) = &kind {
+                details.push(format!("{}: {k}", t("transactions:linked.pairKind")));
+            }
+            let route = format!("{out_w} → {in_w}");
+            let c = ledger_table(tk)
                 .key("txd-pair")
                 .child(ledger_header(
                     tk,
@@ -105,126 +143,82 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     opt_s(p, "policy").map(|pol| outline_badge_2xs(tk, &pol.to_uppercase())),
                     action,
                 ))
-                .child(ledger_row(
-                    tk,
-                    &t("transactions:linked.outWallet"),
-                    None,
-                    ledger_value(
-                        tk,
-                        opt_s(p, "outWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
-                        false,
-                    ),
-                    false,
-                    false,
-                ))
-                .child(ledger_row(
-                    tk,
-                    &t("transactions:linked.outAmount"),
-                    None,
-                    ledger_value(
-                        tk,
-                        amount(f(p, "outAmountSat").unwrap_or(0.0), s(p, "outAsset")),
-                        hide,
-                    ),
-                    false,
-                    false,
-                ))
-                .child(ledger_row(
-                    tk,
-                    &t("transactions:linked.inWallet"),
-                    None,
-                    ledger_value(
-                        tk,
-                        opt_s(p, "inWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
-                        false,
-                    ),
-                    false,
-                    false,
-                ))
-                .child(ledger_row(
-                    tk,
-                    &t("transactions:linked.inAmount"),
-                    None,
-                    ledger_value(
-                        tk,
-                        amount(f(p, "inAmountSat").unwrap_or(0.0), s(p, "inAsset")),
-                        hide,
-                    ),
-                    false,
-                    false,
-                ))
-                .child(ledger_row(
-                    tk,
-                    &t("transactions:linked.pairFee"),
-                    Some(t("transactions:linked.pairFeeHint")),
-                    ledger_value(tk, fee, hide),
-                    true,
-                    kind.is_none(),
-                ));
-            if let Some(k) = kind {
-                c = c.child(ledger_row(
-                    tk,
-                    &t("transactions:linked.pairKind"),
-                    None,
-                    ledger_value(tk, k, false),
-                    true,
-                    true,
-                ));
-            }
+                .child(
+                    row()
+                        .w_full()
+                        .px(tk.r(0.75))
+                        .py(tk.r(0.5))
+                        .gap(tk.r(0.375))
+                        .center_y()
+                        .child(
+                            text(route.clone())
+                                .font(tk.tsm(400.0))
+                                .color(tk.fg)
+                                .truncate()
+                                .min_w(0.0)
+                                .shrink()
+                                .help_when_truncated(route),
+                        )
+                        .children(kind.map(|k| {
+                            text(format!("· {k}"))
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg)
+                                .single_line()
+                        }))
+                        .child(super::widgets::hint_named(
+                            tk,
+                            t("transactions:linked.pairedMovement"),
+                            details.join("\n"),
+                            tk.muted_fg,
+                        )),
+                );
             body = body.child(c);
         }
         None => {
-            // `rounded-md border border-dashed bg-muted/40 p-4 text-sm`.
+            // One line: no pair (what a pair is behind the info mark), and the way to link one.
             let id = s(r, "id").to_owned();
-            let mut c = col()
+            let title = t("transactions:linked.noPairedMovement");
+            let mut c = row()
                 .key("txd-no-pair")
                 .w_full()
-                .padding(tk.r(1.0))
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
+                .gap(tk.r(0.5))
+                .center_y()
+                .flex_wrap()
                 .radius(tk.r(0.375))
                 .border(1.0, tk.border)
                 .border_dash(4.0, 3.0)
-                .fill(tk.muted.alpha(0.4))
-                .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .child(ic(&I::REPEAT_2, tk.r(1.0), tk.muted_fg))
-                        .child(
-                            text(t("transactions:linked.noPairedMovement"))
-                                .font(tk.tsm(500.0))
-                                .color(tk.fg),
-                        ),
-                )
-                .child(
-                    text(t("transactions:linked.noPairedMovementBody"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .mt(tk.r(0.25)),
-                );
+                .child(ic(&I::REPEAT_2, tk.r(0.875), tk.muted_fg))
+                .child(text(title.clone()).font(tk.tsm(400.0)).color(tk.muted_fg))
+                .child(super::widgets::hint_named(
+                    tk,
+                    title,
+                    t("transactions:linked.noPairedMovementBody"),
+                    tk.muted_fg,
+                ))
+                .child(el().grow(1.0));
             if host || review {
                 c = c.child(
-                    row().mt(tk.r(0.75)).child(
-                        super::widgets::button(
-                            tk,
-                            "txd-open-pairing",
-                            super::widgets::Variant::Outline,
-                            super::widgets::Size::Sm,
-                            Some(&I::REPEAT_2),
-                            &t("transactions:linked.openPairingReview"),
-                            true,
-                        )
-                        .on_press(move |a: &mut App| {
-                            if super::review_host(a).is_some() {
-                                return crate::review::open_pairing_review(a);
-                            }
-                            super::close(a);
-                            a.navigate(&format!(
-                                "/transfers?link={}",
-                                if id.is_empty() { "new" } else { id.as_str() }
-                            ));
-                        }),
-                    ),
+                    super::widgets::button(
+                        tk,
+                        "txd-open-pairing",
+                        super::widgets::Variant::Outline,
+                        super::widgets::Size::Xs,
+                        Some(&I::REPEAT_2),
+                        &t("transactions:linked.openPairingReview"),
+                        true,
+                    )
+                    .on_press(move |a: &mut App| {
+                        if super::review_host(a).is_some() {
+                            return crate::review::open_pairing_review(a);
+                        }
+                        super::close(a);
+                        a.navigate(&format!(
+                            "/transfers?link={}",
+                            if id.is_empty() { "new" } else { id.as_str() }
+                        ));
+                    }),
                 );
             }
             body = body.child(c);
@@ -389,6 +383,29 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         .as_ref()
         .and_then(|e| e["events"].as_array().cloned())
         .unwrap_or_default();
+    // None yet: one muted line, not a table with a header and a sentence.
+    if events.is_empty() {
+        return body.child(
+            row()
+                .key("txd-journal")
+                .w_full()
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
+                .gap(tk.r(0.5))
+                .center_y()
+                .radius(tk.r(0.375))
+                .border(1.0, tk.border)
+                .child(ic(&I::FILE_TEXT, tk.r(0.875), tk.muted_fg))
+                .child(
+                    text(t("transactions:linked.noJournalEntries"))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink()
+                        .min_w(0.0),
+                ),
+        );
+    }
     let mut j = ledger_table(tk).key("txd-journal").child(ledger_header(
         tk,
         &I::FILE_TEXT,
@@ -396,16 +413,6 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         None,
         None,
     ));
-    if events.is_empty() {
-        j = j.child(
-            col().w_full().padding(tk.r(0.75)).child(
-                text(t("transactions:linked.noJournalEntries"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            ),
-        );
-    }
     let n = events.len();
     for (i, e) in events.iter().enumerate() {
         let label = [opt_s(e, "entryType"), opt_s(e, "atCategory")]

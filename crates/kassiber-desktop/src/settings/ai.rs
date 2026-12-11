@@ -1940,6 +1940,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             "claude_desktop" => "ClaudeDesktop",
             "vscode" => "VsCode",
             "gemini" => "Gemini",
+            "maple" => "Maple",
             "other" => "Other",
             _ => "ClaudeCode",
         };
@@ -1965,11 +1966,13 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             desc(
                 tk,
                 // Windows terminals open PowerShell, which the command is quoted for.
-                t(&if model::agent_host_is_command(host) && cfg!(windows) {
-                    "settings:ai.agentsHostPowerShellHint".to_owned()
-                } else {
-                    format!("settings:ai.agentsHost{}Hint", host_key(host))
-                }),
+                t(
+                    &if model::agent_host_runs_in_terminal(host) && cfg!(windows) {
+                        "settings:ai.agentsHostPowerShellHint".to_owned()
+                    } else {
+                        format!("settings:ai.agentsHost{}Hint", host_key(host))
+                    },
+                ),
             ),
             vec![host_sel],
         ));
@@ -1981,16 +1984,25 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "settings:ai.agentsCopyConfig"
         });
-        g = g.row(
-            row()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .child(code_block(app, tk, &key, &setup, copy_label)),
-        );
+        let maple_mismatch = model::agent_host_maple_mismatch(host, &launcher, &args, env);
+        // A line Maple would split into other words is not offered for copying at all.
+        if !maple_mismatch {
+            g = g.row(
+                row()
+                    .w_full()
+                    .px(tk.r(1.0))
+                    .py(tk.r(0.75))
+                    .child(code_block(app, tk, &key, &setup, copy_label)),
+            );
+        }
         if model::agent_host_expands(host, &launcher, &args, env) {
             g = g.row(
                 para(tk, t("settings:ai.agentsHostDollarWarning"), tk.destructive).role("alert"),
+            );
+        }
+        if maple_mismatch {
+            g = g.row(
+                para(tk, t("settings:ai.agentsHostMapleWarning"), tk.destructive).role("alert"),
             );
         }
         if let Some(note) = crate::demo::agents_note(app, tk) {

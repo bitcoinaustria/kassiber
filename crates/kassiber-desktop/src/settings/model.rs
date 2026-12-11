@@ -1137,13 +1137,14 @@ pub fn shell_quote(v: &str) -> String {
 }
 
 /// The MCP hosts Settings → Assistant → External agents prepares a setup for, in picker order.
-pub const AGENT_HOSTS: [&str; 7] = [
+pub const AGENT_HOSTS: [&str; 8] = [
     "claude_code",
     "codex",
     "cursor",
     "claude_desktop",
     "vscode",
     "gemini",
+    "maple",
     "other",
 ];
 
@@ -1156,9 +1157,48 @@ pub fn agent_host(id: &str) -> &'static str {
         .unwrap_or(AGENT_HOSTS[0])
 }
 
-/// Whether the host's setup is a terminal command rather than a config file to paste.
+/// Whether the host's setup is a command line rather than a config file to paste: a terminal
+/// command, or Maple Work's Command field.
 pub fn agent_host_is_command(host: &str) -> bool {
+    matches!(host, "claude_code" | "codex" | "maple")
+}
+
+/// Whether the host's setup is run in a terminal (PowerShell on Windows, so quoted for it).
+pub fn agent_host_runs_in_terminal(host: &str) -> bool {
     matches!(host, "claude_code" | "codex")
+}
+
+/// One word of a Maple Work Command line, quoted the way Maple splits it (`split_command` in
+/// maple-agent's `agent/mcp.rs`): whitespace ends a word outside quotes, `"` toggles a quoted
+/// stretch, a `'` opens one only at the start of a word, and nothing escapes. After splitting,
+/// a word that is `~` or starts with `~/` or `~\` becomes the home folder. `None` when Maple
+/// cannot receive the word as is: empty (dropped), home-expanded, or holding both quote marks.
+fn maple_word(v: &str) -> Option<String> {
+    if v.is_empty() || v == "~" || v.starts_with("~/") || v.starts_with("~\\") {
+        return None;
+    }
+    if !v.contains('"') && !v.starts_with('\'') && !v.chars().any(char::is_whitespace) {
+        Some(v.to_owned())
+    } else if !v.contains('"') {
+        Some(format!("\"{v}\""))
+    } else if !v.contains('\'') {
+        Some(format!("'{v}'"))
+    } else {
+        None
+    }
+}
+
+/// Whether Maple Work would start something other than this setup from its Command field: a
+/// word it cannot take as is, or environment values, which Maple keeps in a separate field.
+/// The desktop then offers no command at all, only the warning.
+pub fn agent_host_maple_mismatch(
+    host: &str,
+    launcher: &[String],
+    args: &[String],
+    env: &[(String, String)],
+) -> bool {
+    agent_host(host) == "maple"
+        && (!env.is_empty() || launcher.iter().chain(args).any(|w| maple_word(w).is_none()))
 }
 
 /// The longest `"args": [...]` line kept on one line (past the indent), about what fits beside
@@ -1283,6 +1323,14 @@ fn agent_host_setup_for(
     match agent_host(host) {
         "claude_code" => shell("claude", "-e"),
         "codex" => shell("codex", "--env"),
+        // Maple Work's Command field takes one line; it keeps environment values in a separate
+        // field, so `agent_host_maple_mismatch` flags a setup with any.
+        "maple" => launcher
+            .iter()
+            .chain(args)
+            .map(|w| maple_word(w).unwrap_or_else(|| w.clone()))
+            .collect::<Vec<_>>()
+            .join(" "),
         "vscode" => config("servers", Some("stdio")),
         _ => config("mcpServers", None),
     }
@@ -1334,6 +1382,9 @@ pub fn uuid_v4() -> String {
 mod tests {
     use super::*;
 
+
+
+
     #[test]
     fn payload_clears_what_the_auth_mode_drops() {
         let b = Backend {
@@ -1364,6 +1415,8 @@ mod tests {
         );
         assert!(p["config"].get("certificate").is_none());
     }
+
+
 
     #[test]
     fn ai_url_rules() {
@@ -1397,6 +1450,17 @@ mod tests {
     }
 
     #[test]
+    fn formatters() {
+        assert_eq!(format_bytes(512.0), "512 B");
+        assert_eq!(format_bytes(2048.0), "2.0 KiB");
+        assert_eq!(format_bytes(5.5 * 1024.0 * 1024.0), "5.5 MiB");
+        assert_eq!(passphrase_issue("short", ""), Some("tooShort"));
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(uuid_v4().len(), 36);
+    }
+
+
+    #[test]
     fn agent_commands_on_windows_quote_for_powershell() {
         let launcher = [r"C:\Program Files\Kassiber\kassiber.exe".to_owned()];
         let args = ["--data-root", r"C:\Users\O'Brien\$Books", "mcp", "serve"].map(String::from);
@@ -1413,4 +1477,73 @@ mod tests {
                 .contains(r"'C:\Users\O'\''Brien\$Books'")
         );
     }
+
+    /// Every Maple Work Command line splits back into the exact words (Maple's `split_command`,
+    /// restated here), or the setup is flagged.
+    #[test]
+    fn maple_command_lines_split_back_into_the_words() {
+        fn split(command: &str) -> Vec<String> {
+            let (mut words, mut current) = (Vec::new(), String::new());
+            let (mut in_double, mut in_single) = (false, false);
+            for c in command.chars() {
+                match c {
+                    '"' if !in_single => in_double = !in_double,
+                    '\'' if !in_double && (in_single || current.is_empty()) => {
+                        in_single = !in_single
+                    }
+                    c if c.is_whitespace() && !in_double && !in_single => {
+                        if !current.is_empty() {
+                            words.push(std::mem::take(&mut current));
+                        }
+                    }
+                    c => current.push(c),
+                }
+            }
+            assert!(!in_double && !in_single, "{command}");
+            if !current.is_empty() {
+                words.push(current);
+            }
+            words
+        }
+        let args = ["mcp", "serve", "--desktop"].map(String::from);
+        for path in [
+            "/Applications/Kassiber.app/Contents/MacOS/Kassiber",
+            "/Users/someone/My Apps/Kassiber.app/Contents/MacOS/Kassiber",
+            r"C:\Program Files\Kassiber\kassiber.exe",
+            "/Users/o'brien/bin/kassiber",
+            "/opt/it's here/kassiber",
+            "'quoted/kassiber",
+            r#"/opt/"odd" name/kassiber"#,
+            "/opt/$HOME/kassiber",
+            "/opt/~/kassiber",
+        ] {
+            let launcher = [path.to_owned(), "--cli".to_owned()];
+            assert!(
+                !agent_host_maple_mismatch("maple", &launcher, &args, &[]),
+                "{path}"
+            );
+            let line = agent_host_setup("maple", &launcher, &args, &[]);
+            let want: Vec<String> = launcher.iter().chain(&args).cloned().collect();
+            assert_eq!(split(&line), want, "{line}");
+        }
+        // Words Maple cannot take as is: both quote marks, a home-folder prefix, environment
+        // values (a separate field in Maple).
+        for path in [r#"/opt/it's "odd"/kassiber"#, "~/bin/kassiber", "~"] {
+            assert!(
+                agent_host_maple_mismatch("maple", &[path.to_owned()], &args, &[]),
+                "{path}"
+            );
+        }
+        let env = [("K".to_owned(), "v".to_owned())];
+        let k = ["kassiber".to_owned()];
+        assert!(agent_host_maple_mismatch("maple", &k, &args, &env));
+        // Only Maple is checked this way.
+        assert!(!agent_host_maple_mismatch(
+            "codex",
+            &["~/k".to_owned()],
+            &args,
+            &env
+        ));
+    }
+
 }

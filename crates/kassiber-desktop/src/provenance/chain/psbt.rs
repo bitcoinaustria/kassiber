@@ -316,7 +316,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let mut buttons = row().gap(8.0).child(if busy {
             choose
         } else {
-            choose.on_press_tx(move |a: &mut App, tx: &mut Tx| pick(a, tx, side))
+            choose.on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, side))
         });
         if source.is_some() {
             let clear = button(

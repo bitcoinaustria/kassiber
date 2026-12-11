@@ -252,7 +252,7 @@ fn guide(app: &App, tk: &Tk) -> El {
                     &t("connections:coinos.guide.open"),
                     true,
                 )
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                .on_press(move |a: &mut App, tx: &mut Tx| {
                     stm(a).link_error = tx.open_url(&url).err().map(|e| format!("{e:?}"));
                 }),
             ),

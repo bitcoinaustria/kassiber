@@ -126,8 +126,9 @@ thread_local! {
 /// Where the anchored question sits below the thread's top (T3Code's 16).
 const ANCHOR_OFFSET: f32 = 16.0;
 
-/// The blank room reserved under an anchored turn so its question can sit `ANCHOR_OFFSET`
-/// under the top: none once the turn fills the view (then the thread just follows its end).
+/// The blank room an anchored turn needs below it so its question can sit `ANCHOR_OFFSET`
+/// under the top: none once the turn fills the view (then the thread just follows its end, and
+/// a settled turn drops its anchor). Layout reserves it as the turn's minimum height.
 pub(crate) fn anchor_room(view_h: f32, anchor_top: f32, content_bottom: f32) -> Option<f32> {
     if view_h <= 0.0 || content_bottom < anchor_top {
         return None;
@@ -209,8 +210,16 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
         content.px(tk.r(0.75)).py(tk.r(0.75))
     };
     let th = &app.assistant.thread;
+    // One column per turn (a question and the replies after it). The anchored turn reserves its
+    // room as a minimum height, so layout holds the thread's height steady in the frame the
+    // reply grows. A spacer sized from the last frame's measurement let the height grow for a
+    // frame and shrink back on the next, and the end-following scroll bounced on every line.
+    let bottom_pad = if page { 0.0 } else { tk.r(0.75) };
+    let turn_min_h =
+        (th.view_h[idx] > 0.0).then(|| (th.view_h[idx] - ANCHOR_OFFSET - bottom_pad).max(0.0));
+    let mut turns: Vec<(Option<&str>, Vec<El>)> = vec![];
     for m in &app.assistant.messages {
-        content = content.child(match m.role {
+        let el = match m.role {
             Role::User if th.anchor.as_deref() == Some(m.id.as_str()) => {
                 message::user(app, tk, m, page).on_layout(move |s: &mut App, r: [f32; 4]| {
                     s.assistant.thread.anchor_top[idx] = r[1]
@@ -218,12 +227,27 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
             }
             Role::User => message::user(app, tk, m, page),
             _ => message::assistant(app, tk, m, page, layer),
-        });
+        };
+        match turns.last_mut() {
+            Some((_, els)) if m.role != Role::User => els.push(el),
+            _ => turns.push(((m.role == Role::User).then_some(m.id.as_str()), vec![el])),
+        }
     }
-    let room = th
-        .anchor
-        .as_ref()
-        .and_then(|_| anchor_room(th.view_h[idx], th.anchor_top[idx], th.content_bottom[idx]));
+    for (question, els) in turns {
+        let mut turn = col()
+            .key(format!("{key}-turn-{}", question.unwrap_or("")))
+            .w_full()
+            .min_w(0.0)
+            .gap(tk.r(1.25))
+            .children(els);
+        if let Some(h) = turn_min_h
+            && question.is_some()
+            && th.anchor.as_deref() == question
+        {
+            turn = turn.min_h(h);
+        }
+        content = content.child(turn);
+    }
     if th.anchor.is_some() {
         content = content.on_layout(move |s: &mut App, r: [f32; 4]| {
             s.assistant.thread.width[idx] = r[2];
@@ -264,14 +288,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
                     false
                 })
                 .child(content),
-        )
-        .children(room.map(|h| {
-            rune::el()
-                .key(format!("{key}-room"))
-                .w_full()
-                .h(h)
-                .a11y_hidden()
-        }));
+        );
     let frame = col()
         .key(format!("{key}-frame"))
         .w_full()
@@ -309,7 +326,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
             .label(label.clone())
             .help(label)
             .focusable(true)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.assistant.thread.far[idx] = false;
                 s.assistant.thread.free[idx] = false;
                 tx.scroll_to_bottom(key);
@@ -352,4 +369,83 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     app.assistant.thread.editing.take().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+
+
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::assistant::model::{Msg, MsgStatus};
+
+    const ANSWER: &str = "Two transfers still need a match: the 0.25 BTC Kraken withdrawal on 11 March, most likely the 0.2499 BTC that reached cold storage two hours later, and the 0.1 BTC peg-in to the Liquid wallet on 2 April, whose amounts differ by more than a fee. Both are listed under Review, where you can pair them or mark them as external.";
+
+    fn app() -> App {
+        let mut app = crate::app::tests::quiet_app();
+        let earlier = "An earlier answer that fills the thread above the new question. ".repeat(12);
+        let mut a1 = Msg::new("a1", Role::Assistant, earlier);
+        a1.status = MsgStatus::Done;
+        let mut a2 = Msg::new("a2", Role::Assistant, "");
+        a2.status = MsgStatus::Streaming;
+        app.assistant.messages = vec![
+            Msg::new("q1", Role::User, "First question?"),
+            a1,
+            Msg::new("q2", Role::User, "Which transfers still need a match?"),
+            a2,
+        ];
+        app.assistant.streaming = true;
+        app.assistant.thread.anchor = Some("q2".into());
+        app
+    }
+
+    fn thread(app: &App, cx: &mut Cx<App>) -> El {
+        let tk = app.tk();
+        let mut layer = vec![];
+        col()
+            .size(800.0, 600.0)
+            .child(view(app, cx, &tk, true, &mut layer))
+    }
+
+    fn top_of(rt: &rune::Runtime<App>, key: &str) -> f32 {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect[1])
+            .expect(key)
+    }
+
+    /// While a short reply streams under the anchored question, the question stays put: the
+    /// room under it is laid out with the reply, not a frame behind it, so the thread's end
+    /// doesn't move and the end-following scroll has nothing to chase.
+    #[test]
+    fn a_streaming_reply_does_not_move_its_question() {
+        let mut rt = rune::App::new(rune::AppSpec::new("thread", (800.0, 600.0), app, thread))
+            .headless_runtime((800.0, 600.0), rune::Env::new(true, 1.0));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rest = top_of(&rt, "asst-msg-q2");
+        assert!(
+            (rest - ANCHOR_OFFSET).abs() < 1.0,
+            "the question sits under the top: {rest}"
+        );
+        let words: Vec<&str> = ANSWER.split(' ').collect();
+        for n in 1..=words.len() {
+            let next = words[..n].join(" ");
+            rt.update(|s: &mut App, _tx: &mut Tx| s.assistant.messages[3].content = next);
+            rt.frame(1.0 / 60.0);
+            let y = top_of(&rt, "asst-msg-q2");
+            assert!(
+                (y - rest).abs() < 0.5,
+                "after {n} words the question moved from {rest} to {y}"
+            );
+        }
+    }
 }

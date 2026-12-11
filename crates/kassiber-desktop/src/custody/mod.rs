@@ -127,7 +127,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         if !first {
             let processing = app.custody.processing;
             let sugg = std::mem::take(&mut app.custody.sugg);
-            app.custody = Ui {
+            *app.custody = Ui {
                 scope: app.custody.scope.clone(),
                 processing,
                 // Its requests still out are dropped when they answer, not taken as the new book's.

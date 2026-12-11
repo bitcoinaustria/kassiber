@@ -249,10 +249,6 @@ pub fn tax_label(o: &TaxOption) -> String {
     t(&format!("transactions:taxClassification.{}.label", o.key))
 }
 
-pub fn tax_short(o: &TaxOption) -> String {
-    t(&format!("transactions:taxClassification.{}.short", o.key))
-}
-
 /// Outbound `kind` values for the Send "Recorded as" select.
 pub const OUTBOUND_KINDS: [&str; 7] = [
     "sell",
@@ -340,15 +336,6 @@ pub fn source_kind_label(kind: &str) -> String {
         t(&key)
     } else {
         kind.replace('_', " ")
-    }
-}
-
-pub fn source_kind_phrase(kind: &str) -> String {
-    let key = format!("transactions:pricingSourceKind.{kind}.phrase");
-    if crate::i18n::has(&key) {
-        t(&key)
-    } else {
-        source_kind_label(kind)
     }
 }
 
@@ -441,7 +428,9 @@ pub fn baseline(r: &Value) -> Draft {
         }
     };
     let rate = f(r, "rate").filter(|x| *x != 0.0);
-    let amount = f(r, "eur").filter(|x| *x != 0.0);
+    // The row's value is signed by direction (an outgoing row's is negative); the stored price
+    // and value are magnitudes, so the editor starts from the magnitude.
+    let amount = f(r, "eur").map(f64::abs).filter(|x| *x != 0.0);
     Draft {
         label,
         tags,
@@ -701,6 +690,22 @@ mod tests {
 
     /// An older tab that only changed a tag sends only the tags: its stale note and exclusion
     /// do not overwrite what was saved elsewhere since.
+    /// An outgoing row's value is signed; the editor and a source-only change send the
+    /// magnitude the backend stores (it refuses a negative value).
+    #[test]
+    fn an_outgoing_row_prices_by_magnitude() {
+        let mut r = row();
+        r["type"] = json!("Withdrawal");
+        r["amountSat"] = json!(-534123);
+        r["eur"] = json!(-472.27);
+        let base = baseline(&r);
+        assert_eq!(base.manual_value, "472.27");
+        let mut d = base.clone();
+        d.pricing_source_kind = Some("manual_override".into());
+        let a = save_args("t1", &d, &base, &[], Value::Null);
+        assert_eq!(a["fiat_value"], json!("472.27"));
+    }
+
     #[test]
     fn a_save_sends_only_what_changed() {
         let base = baseline(&row());

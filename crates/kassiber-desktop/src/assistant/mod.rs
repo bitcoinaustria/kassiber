@@ -2044,6 +2044,25 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.lang = crate::i18n::Lang::De;
         setup_way(a, "api", Some("openai"));
     }),
+    // Maple chosen from the subscriptions: the same preset, its fields under that way.
+    ("assistant-setup-subscription-maple", |a| {
+        setup_way(a, "app", None);
+        let slot = crate::settings::aiform::Slot::Assistant;
+        crate::settings::aiform::apply_preset(
+            a,
+            slot,
+            crate::settings::aiform::preset("maple").unwrap(),
+        );
+        crate::settings::aiform::form_mut(a, slot).route = Some("app");
+    }),
+    // Maple's Local API: a key-required TEE provider on a loopback address.
+    ("assistant-setup-maple", |a| {
+        setup_way(a, "api", Some("maple"))
+    }),
+    ("assistant-setup-maple-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "api", Some("maple"));
+    }),
     // SYNTHETIC: offline mode on (the daemon's answer, injected): the remote ways are blocked.
     ("assistant-setup-offline", |a| {
         scene_page(a);

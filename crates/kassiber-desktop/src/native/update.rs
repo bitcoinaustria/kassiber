@@ -712,11 +712,13 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                                 &t("chrome:shell.version.download"),
                             )
                             .autofocus()
-                            .on_press_tx(move |_: &mut App, tx| {
-                                // The user chose to open the trusted release page; the dialog
-                                // stays for the check that follows.
-                                let _ = tx.open_url(&url);
-                            }),
+                            .on_press(
+                                move |_: &mut App, tx: &mut Tx| {
+                                    // The user chose to open the trusted release page; the dialog
+                                    // stays for the check that follows.
+                                    let _ = tx.open_url(&url);
+                                },
+                            ),
                         )),
                 );
         }

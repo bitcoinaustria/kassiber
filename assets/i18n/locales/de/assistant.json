@@ -1279,12 +1279,12 @@
       },
       "app": {
         "title": "Über dein Abo",
-        "body": "Die Claude-, Codex-, Copilot- oder OpenCode-App, bei der du schon angemeldet bist.",
+        "body": "Die Claude-, Codex-, Copilot- oder OpenCode-App, bei der du schon angemeldet bist, oder dein Maple-Abo.",
         "which": "Welche App?"
       },
       "api": {
         "title": "Mit einem API-Schlüssel",
-        "body": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast.",
+        "body": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast, etwa Maple, OpenAI oder OpenRouter.",
         "which": "Welcher Dienst?"
       }
     },
@@ -1294,6 +1294,7 @@
     "useAria": "{{name}} verwenden",
     "setUp": "Einrichten",
     "proxyLine": "Eine Adresse für die Abos, die bei einem CLIProxyAPI-Server angemeldet sind.",
+    "mapleLine": "Dein Maple-Abo, über die Local API von Maple Work und einen dort erstellten Schlüssel.",
     "chooseModel": "Modell wählen",
     "useModel": "{{model}} verwenden",
     "useModelEmpty": "Zuerst ein Modell wählen",

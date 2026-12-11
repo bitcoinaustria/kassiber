@@ -69,34 +69,21 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         .is_some_and(|sn| sn.txs.len() + sn.activity_txs.len() > 1);
     // `kb-surface-inset p-3`; header `mb-2 justify-between gap-2`: Paperclip (1 rem, muted), the
     // title (`text-sm font-semibold`, `gap-2`) and its InfoHint; the count (`text-xs`) and the
-    // reuse button (`outline icon size-7`, Copy 0.875 rem) at the end.
+    // buttons at the end.
     let title = t("transactions:attachments.title");
-    let mut tail = row().gap(tk.r(0.375)).center_y().child(
-        text(list.len().to_string())
-            .font(tk.txs(400.0).features("'tnum' 1"))
-            .color(tk.muted_fg),
-    );
-    if reuse_ok {
+    let mut tail = row().gap(tk.r(0.375)).center_y();
+    if !list.is_empty() {
         tail = tail.child(
-            super::widgets::icon_button(
-                tk,
-                "txd-reuse",
-                super::widgets::Variant::Ghost,
-                tk.r(1.75),
-                &I::COPY,
-                tk.r(0.875),
-                t("transactions:attachments.reuseEvidenceAria"),
-            )
-            .on_press(|a: &mut App| {
-                let c = super::dialogs::reuse_candidates(a);
-                super::actions::open_reuse(a, &c);
-            }),
+            text(list.len().to_string())
+                .font(tk.txs(400.0).features("'tnum' 1"))
+                .color(tk.muted_fg),
         );
     }
+    // The attach buttons sit in the header row, so an empty card is one line.
     let head = row()
         .w_full()
-        .mb(tk.r(0.5))
-        .gap(tk.r(0.5))
+        .gaps(tk.r(0.375), tk.r(0.5))
+        .flex_wrap()
         .center_y()
         .justify_between()
         .child(
@@ -111,12 +98,11 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                     t("transactions:attachments.emptyBody"),
                     tk.fg,
                 )),
-        )
-        .child(tail);
+        );
     let mut c = super::widgets::surface_inset(tk)
         .key("txd-attachments")
         .padding(tk.r(0.75))
-        .child(head);
+        .gap(tk.r(0.5));
     let mut items = col().w_full().gap(tk.r(0.375));
     for a in &list {
         let id = attachment_id(a);
@@ -286,25 +272,13 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         };
         items = items.child(row_el);
     }
-    if !list.is_empty() {
-        c = c.child(items.mb(tk.r(0.5)));
-    }
-    if let Some(e) = &o.attach_error {
-        c = c.child(
-            text(e.clone())
-                .font(tk.txs(400.0))
-                .color(tk.destructive)
-                .role("alert")
-                .mb(tk.r(0.5)),
-        );
-    }
-    // `grid grid-cols-2 gap-1.5` of outline `sm` buttons with 0.875 rem icons.
+    // Outline `xs` buttons with 0.875 rem icons, at the header's end.
     let picking = o.busy.attach;
     let mut attach = crate::ui::button::button_busy(
         tk,
         "txd-attach-files",
         super::widgets::Variant::Outline,
-        super::widgets::Size::Sm,
+        super::widgets::Size::Xs,
         picking,
         Some(&I::FILE_TEXT),
         &if picking {
@@ -313,23 +287,19 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             t("transactions:attachments.attachFiles")
         },
         !picking,
-    )
-    .grow(1.0)
-    .justify_center();
+    );
     if !picking {
-        attach = attach.on_press_tx(super::actions::attach_file);
+        attach = attach.on_press(super::actions::attach_file);
     }
     let links = super::widgets::button(
         tk,
         "txd-attach-links",
         super::widgets::Variant::Outline,
-        super::widgets::Size::Sm,
+        super::widgets::Size::Xs,
         Some(&I::LINK_2),
         &t("transactions:attachments.attachLinks"),
         true,
     )
-    .grow(1.0)
-    .justify_center()
     .on_press(|a: &mut App| {
         if let Some(o) = a.detail.open.as_mut() {
             o.links_open = true;
@@ -337,7 +307,36 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         }
         a.detail.links.focused = true;
     });
-    c.child(row().w_full().gap(tk.r(0.375)).child(attach).child(links))
+    // Reuse: a named button (a bare copy icon read as "copy something"), last as the rarest.
+    let reuse = reuse_ok.then(|| {
+        super::widgets::button(
+            tk,
+            "txd-reuse",
+            super::widgets::Variant::Outline,
+            super::widgets::Size::Xs,
+            Some(&I::COPY),
+            &t("transactions:attachments.reuseEvidenceAria"),
+            true,
+        )
+        .help(t("transactions:attachments.reuseEvidenceHelp"))
+        .on_press(|a: &mut App| {
+            let c = super::dialogs::reuse_candidates(a);
+            super::actions::open_reuse(a, &c);
+        })
+    });
+    c = c.child(head.child(tail.child(attach).child(links).children(reuse)));
+    if !list.is_empty() {
+        c = c.child(items);
+    }
+    if let Some(e) = &o.attach_error {
+        c = c.child(
+            text(e.clone())
+                .font(tk.txs(400.0))
+                .color(tk.destructive)
+                .role("alert"),
+        );
+    }
+    c
 }
 
 fn source_badge(tk: &Tk, source: &str, label: &str) -> El {

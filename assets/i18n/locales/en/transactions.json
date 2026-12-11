@@ -34,7 +34,6 @@
     "title": "Source record",
     "kassiberRow": "Kassiber row",
     "source": "Source",
-    "noExplorer": "No public explorer",
     "openOn": "Open {{txid}} on {{explorer}}"
   },
   "explorerDialog": {
@@ -784,7 +783,7 @@
       "bitcoin_reference_lookup_prevout_limit": "This transaction needs too many uncached previous transactions; the lookup was capped to avoid flooding the backend.",
       "bitcoin_reference_lookup_unavailable": "No configured Bitcoin backend can fetch public transaction references.",
       "confidential_values_hidden": "Amounts are confidential on at least one Liquid leg. References and ownership hints are available, but not value-sized strands or a fee rate.",
-      "custody_projection_stale": "Wallet ownership marks appear after journals are processed.",
+      "custody_projection_stale": "Reprocess journals to mark your own wallets in this graph.",
       "graphless_import": "This source record does not carry Bitcoin input/output references.",
       "input_prevout_values_missing": "Input amounts come from the spent previous outputs, which are not stored locally. References and outputs still draw; fee and fee rate need those amounts.",
       "liquid_reference_graph_not_local": "Only the imported Liquid row is stored locally. Add a Liquid explorer backend to inspect public references; confidential amounts stay hidden.",
@@ -820,6 +819,7 @@
       "notRecordedHelp": "No transaction in this book connects the two, for example a wallet that isn't connected.",
       "ownerCaveat": "Your link, not chain evidence.",
       "graphOf": "Graph",
+      "showGraph": "Show this transaction's graph below",
       "later": "{{duration}} later",
       "minutes_one": "{{count}} min",
       "minutes_other": "{{count}} min",
@@ -944,7 +944,8 @@
         "local": "“{{label}}” opens Chain Analysis on this device. Opening it sends nothing; a public acquisition there asks first.",
         "none": "Not available: it needs a transaction id with its chain and network."
       }
-    }
+    },
+    "offlineNotLoaded": "Offline mode is on, so this transaction's graph isn't loaded."
   },
   "commercial": {
     "title": "Commercial provenance",
@@ -1028,9 +1029,6 @@
     "importedPrice": "Imported price",
     "importedPriceHint": "The price that came in with the import. Kept here as audit reference even if you override it.",
     "importedPriceNone": "None",
-    "spotNow": "Spot now",
-    "spotNowHint": "Current cached spot rate. Useful for sanity-checking a manual override.",
-    "spotNowUnknown": "Unknown",
     "perBtc": "{{value}} / BTC",
     "rateCacheSource": "Rate cache source",
     "priceSource": "Price source",
@@ -1051,11 +1049,10 @@
     "noCachedSpotBody": "Newer transactions can sit ahead of the local rate cache. Import or fetch rates, or enter an exact reviewed value.",
     "manualExactPrice": "Manual exact price",
     "manualPricePlaceholder": "69453.46",
-    "manualValuePlaceholder": "17086.29"
+    "manualValuePlaceholder": "17086.29",
+    "noSign": "Enter the price and value without a minus sign. The transaction already records whether the bitcoin was sent or received."
   },
   "tax": {
-    "plainEnglish": "Plain English",
-    "plainEnglishHint": "Generated from the tx and your current draft. Use this to sanity-check the legal labels below.",
     "austrianCategory": "Austrian category",
     "austrianCategoryHint": "Maps to § 27b EStG buckets. \"Neu\" covers holdings acquired on or after 1 Mar 2021; \"Alt\" is pre-1 Mar 2021 Altvermögen, taxable only within the 1-year speculation period; \"Own-wallet transfer\" stays outside the realization rules.",
     "taxable": "Taxable",
@@ -1094,7 +1091,9 @@
       "sentTo": "You sent {{amount}} to {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}.",
       "sentUnknown": "You sent {{amount}} on {{date}}, {{fiat}}. {{treatment}}.",
       "movedTo": "You moved {{amount}} with {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}.",
-      "movedUnknown": "You moved {{amount}} between your wallets on {{date}}, {{fiat}}. {{treatment}}."
+      "movedUnknown": "You moved {{amount}} between your wallets on {{date}}, {{fiat}}. {{treatment}}.",
+      "taxableTreatment": "It currently counts as taxable",
+      "notTaxableTreatment": "It currently counts as not taxable"
     },
     "kind": "Recorded as",
     "kindHint": "What this transaction is for tax purposes. Income kinds declare earnings at market value; a plain acquisition only records cost basis. Unlike tags, this drives the tax report. Gift, donation, lost and stolen are dispositions but not sales, so they are held for review instead of booked at market value.",
@@ -1115,15 +1114,15 @@
       "incompleteBasis": "The acquisition basis is incomplete. Affected disposals remain blocked until the source acquisition is resolved.",
       "otherBlocker": "Another accounting issue needs review. Open the book review queue for details.",
       "blocked": "The resulting book has unresolved blockers. Applying records the classification and preserves these report barriers."
-    }
+    },
+    "effectPending": "Cost basis, proceeds and gain appear once journals are processed.",
+    "overrideCategory": "Override Austrian category…"
   },
   "classify": {
     "label": "Label",
     "reviewStatus": "Review status",
     "reviewStatusHint": "Local review state for filtering and audit workflow. It does not change chain confirmations.",
     "tags": "Tags",
-    "tagsFocusHint": "(press <0>t</0> anywhere to focus)",
-    "noTagsYet": "No tags yet",
     "removeTagAria": "Remove {{tag}} tag",
     "addTagPlaceholder": "Add tag",
     "addTagAria": "Add tag",
@@ -1138,11 +1137,8 @@
     "unpairing": "Unlinking…",
     "unpair": "Unpair",
     "outWallet": "Out wallet",
-    "outAmount": "Out amount",
     "inWallet": "In wallet",
-    "inAmount": "In amount",
     "pairFee": "Pair fee",
-    "pairFeeHint": "Signed fee computed at pair time.",
     "pairKind": "Pair kind",
     "unknown": "Unknown",
     "noPairedMovement": "No paired movement",
@@ -1197,7 +1193,8 @@
       "attaching": "Attaching",
       "attachMany": "Attach {{count}} links",
       "attachOne": "Attach link"
-    }
+    },
+    "reuseEvidenceHelp": "Copy the attachments of another transaction to this one."
   },
   "history": {
     "panelTitle": "Edit history",
@@ -1253,39 +1250,16 @@
       "viewLinked": "View Linked",
       "viewBasisContext": "Fix cost basis",
       "openPricing": "Open Pricing",
-      "exclude": "Exclude"
+      "exclude": "Exclude",
+      "excluded": "Excluded from tax reports",
+      "excludedPending": "Excluded from tax reports once you save",
+      "excludedHint": "This transaction is left out of journal processing, so it counts in no tax report. Include it again to count it.",
+      "include": "Include again",
+      "openEarlier": "Open earlier transaction",
+      "openReview": "Open Review",
+      "rootInReview": "listed on the Review page"
     },
     "quarantineHint": "Quarantined transactions are left out of journals and tax reports until resolved.",
-    "timeline": {
-      "imported": "Imported",
-      "importedHint": "Transaction read from a wallet, exchange, or import file.",
-      "settledOnChain": "On-chain settled.",
-      "waitingConfirmation": "Waiting for confirmation.",
-      "settlementIssue": "Settlement issue — check details.",
-      "needsReview": "Needs review",
-      "reviewed": "Reviewed",
-      "reviewedHint": "Marked off the review queue.",
-      "excluded": "Excluded",
-      "quarantined": "Quarantined",
-      "pendingJournal": "Pending journal",
-      "journaled": "Journaled",
-      "journaledHint": "Included in the tax journal once pricing is set and the tx isn't excluded."
-    },
-    "checklist": {
-      "title": "Review checklist",
-      "setPricingSource": "Set a pricing source",
-      "pricedVia": "Priced via {{label}}",
-      "pickLabel": "Pick a label",
-      "labeled": "Labeled {{label}}",
-      "excludedFromReports": "Excluded from tax reports",
-      "taxLabel": "Tax: {{label}}",
-      "resolveQuarantine": "Resolve quarantine to include in reports",
-      "resolveSyncMismatch": "Re-sync or inspect wallet outputs",
-      "restoreBasis": "Fix cost basis",
-      "reviewPairing": "Review paired movement",
-      "pricingIncomplete": "Pricing incomplete",
-      "noQuarantine": "No quarantine"
-    },
     "footer": {
       "unsavedChanges_one": "{{count}} unsaved change",
       "unsavedChanges_other": "{{count}} unsaved changes",
@@ -1295,7 +1269,8 @@
       "discard": "Discard",
       "saving": "Saving",
       "saveAndNext": "Save & next",
-      "save": "Save"
+      "save": "Save",
+      "shortcutInclude": "include"
     }
   },
   "rightRail": {

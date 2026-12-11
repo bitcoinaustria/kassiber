@@ -360,10 +360,14 @@ const RUNE_GIT: &str = "https://github.com/anomalyco/rune";
 /// The crates.io crates the desktop replaces with Rune's forks at a pinned commit.
 const RUNE_PATCHED: &[&str] = &[
     "winit",
+    "sctk-adwaita",
     "parley_engine",
     "wgpu-hal",
+    "naga",
     "accesskit_windows",
     "accesskit_macos",
+    "accesskit_atspi_common",
+    "accesskit_unix",
 ];
 
 /// `git` is exactly Rune's repository and `rev` a full 40-hex commit; any key
@@ -968,7 +972,7 @@ fn instance_allowance_covers_only_the_desktop_instance_file() {
     assert!(failures[1].ends_with("src/native/other.rs"), "{failures:?}");
 }
 
-const RUNE_REV: &str = "f6cf57db95c662c99c40d682a6076f20f18b2f20";
+const RUNE_REV: &str = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7";
 
 #[test]
 fn desktop_manifest_admits_only_pinned_rune_git_sources_and_patches() {

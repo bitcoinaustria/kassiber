@@ -642,7 +642,7 @@ pub fn panel(
                     &tr("connections:exchange.guide.open", &[("provider", provider)]),
                     true,
                 )
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                .on_press(move |a: &mut App, tx: &mut Tx| {
                     stm(a).link_error = None;
                     if let Err(e) = tx.open_url(url) {
                         stm(a).link_error = Some(format!("{e:?}"));

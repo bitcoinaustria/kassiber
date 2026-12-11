@@ -590,6 +590,21 @@ pub fn current_uid() -> u32 {
     nix::unistd::getuid().as_raw()
 }
 
+/// The file that marks a finished `kassiber projects demo` copy:
+/// `<base>/<generation>/config/demo.json` with `"kassiber_demo": 1`.
+pub const DEMO_MARKER: &str = "demo.json";
+
+/// The directory that holds demo copies (`<base>`) when `data_root` is a
+/// finished demo copy's `data/`, else `None`. Demo copies are replaced on
+/// every Reset; what must outlive one generation (the AI provider keys'
+/// keychain namespace) is keyed on this directory instead.
+pub fn demo_copy_base(data_root: &Path) -> Option<PathBuf> {
+    let copy = data_root.parent()?;
+    let raw = read_small_regular_file(&copy.join("config").join(DEMO_MARKER), 4096)?;
+    let marker: Value = serde_json::from_slice(&raw).ok()?;
+    (marker.get("kassiber_demo")?.as_i64()? == 1).then(|| copy.parent().map(Path::to_path_buf))?
+}
+
 /// Read at most `limit` bytes, without metadata's ownership/mode policy.
 pub fn read_small_regular_file(path: &Path, limit: usize) -> Option<Vec<u8>> {
     if fs::symlink_metadata(path).ok()?.file_type().is_symlink() {

@@ -347,7 +347,7 @@ fn mount_level(
                 } else if let Some(on) = it.on
                     && !disabled
                 {
-                    e = e.on_press_tx(move |a: &mut App, tx: &mut Tx| on(a, tx));
+                    e = e.on_press(move |a: &mut App, tx: &mut Tx| on(a, tx));
                 }
                 p.item(e, ikey, it.label, !disabled, it.checked == Some(true));
             }

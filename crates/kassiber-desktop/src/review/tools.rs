@@ -392,7 +392,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     true,
                 )
                 .mt(tk.r(0.75))
-                .on_press_tx(choose_file),
+                .on_press(choose_file),
             );
         if let Some(e) = &s.file_error {
             c = c.child(
@@ -439,7 +439,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     .role("button")
     .label(format!("{name} {}", t("review:reconcile.tools.changeFile")))
     .focusable(true)
-    .on_press_tx(choose_file);
+    .on_press(choose_file);
     file_btn = match s.tool {
         Some(tool) => file_btn.child(mark(app, cx, tk, tool, tk.r(1.5), tk.r(0.125))),
         None => file_btn.child(ic(&I::FILE_UP, tk.r(1.0), tk.muted_fg).ml(tk.r(0.25))),

@@ -756,7 +756,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
         false,
         Box::new(move |e| {
             let copy_id = copy_id.clone();
-            e.on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            e.on_press(move |s: &mut App, tx: &mut Tx| {
                 crate::settings::effects::copy(s, tx, copy_id.clone());
                 s.txs.popup = None;
             })
@@ -1294,7 +1294,7 @@ fn expand_button(app: &App, tk: &Tk) -> El {
             t("transactions:table.expand.expandAria")
         },
     )
-    .on_press_tx(|a: &mut App, tx: &mut Tx| {
+    .on_press(|a: &mut App, tx: &mut Tx| {
         a.txs.expanded = !a.txs.expanded;
         a.txs.popup = None;
         tx.scroll_to_instant("app-main", 0.0, 0.0);
@@ -1583,7 +1583,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .py(tk.r(0.875))
             .gap(tk.r(1.0))
             .center_y()
-            .on_double_press_tx(|a: &mut App, tx: &mut Tx| {
+            .on_double_press(|a: &mut App, tx: &mut Tx| {
                 a.txs.expanded = true;
                 tx.scroll_to_instant("app-main", 0.0, 0.0);
             })

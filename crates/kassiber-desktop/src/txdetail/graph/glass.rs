@@ -108,19 +108,23 @@ impl Scene {
             .filter(|k| keys.contains(k))
             .collect()
     }
-    /// The camera frame (`createGlassStage`): half extents of the content seen at `REST`, with
-    /// the web's minimums and margins, fitted once so the drawing keeps one scale.
-    pub fn frame(&self) -> (f64, f64) {
+    /// The camera frame (`createGlassStage`): the content seen at `REST`, with the web's minimums
+    /// and margins, fitted once so the drawing keeps one scale.
+    pub fn frame(&self) -> Frame {
         self.frame_at(REST.0, REST.1)
     }
-    /// The frame at a pose.
-    pub fn frame_at(&self, yaw: f32, pitch: f32) -> (f64, f64) {
+    /// The frame at a pose. Width is symmetric about the collar; height is centred on the
+    /// content's own span, so a scene whose legs fall away below it is not framed with an empty
+    /// band above.
+    pub fn frame_at(&self, yaw: f32, pitch: f32) -> Frame {
         let rot = Rot::new(yaw, pitch);
-        let (mut hw, mut hh) = (4.4f64, 2.5f64);
+        let mut hw = 4.4f64;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut probe = |x: f64, y: f64, z: f64| {
             let p = rot.apply([x, y, z]);
             hw = hw.max(p[0].abs() * 1.06);
-            hh = hh.max(p[1].abs() * 1.1);
+            lo = lo.min(p[1]);
+            hi = hi.max(p[1]);
         };
         for r in &self.ribbons {
             for p in r.points.iter().step_by(4).chain(r.points.last()) {
@@ -140,7 +144,16 @@ impl Scene {
                 }
             }
         }
-        (hw, hh)
+        if lo > hi {
+            (lo, hi) = (0.0, 0.0);
+        }
+        let span = (hi - lo) / 2.0 * 1.1;
+        Frame {
+            hw,
+            hh: span.max(2.5),
+            cy: (lo + hi) / 2.0,
+            span,
+        }
     }
     /// A click selects an input or output; the fee and a "+N more" leg have no row of their own.
     pub fn selectable(&self, part: &str) -> bool {
@@ -344,6 +357,24 @@ impl Rot {
     }
 }
 
+/// What the camera frames, in scene units at the pose: the half width, the half height (at
+/// least the web's minimum), the height's centre, and the content's own half height.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub hw: f64,
+    pub hh: f64,
+    pub cy: f64,
+    pub span: f64,
+}
+
+impl Frame {
+    /// The canvas height that shows the framed height (`hh`, what the camera scales by) at full
+    /// width, with `pad` px above and below.
+    pub fn fit_height(&self, w: f32, pad: f32) -> f32 {
+        (w as f64 * self.hh / self.hw) as f32 + 2.0 * pad
+    }
+}
+
 /// Screen projection for one canvas.
 #[derive(Clone, Copy, Debug)]
 pub struct Cam {
@@ -351,23 +382,23 @@ pub struct Cam {
     pub w: f64,
     pub h: f64,
     pub ppu: f64,
+    /// The frame's vertical centre (scene units), drawn at the canvas middle.
+    pub cy: f64,
 }
 
 impl Cam {
-    pub fn new(frame: (f64, f64), yaw: f32, pitch: f32, w: f32, h: f32) -> Cam {
+    pub fn new(frame: Frame, yaw: f32, pitch: f32, w: f32, h: f32) -> Cam {
         let (w, h) = (w as f64, h as f64);
-        let (mut hw, mut hh) = frame;
+        let (mut hw, hh) = (frame.hw, frame.hh);
         if hw / hh < w / h {
             hw = hh * w / h;
-        } else {
-            hh = hw * h / w;
         }
-        let _ = hh;
         Cam {
             rot: Rot::new(yaw, pitch),
             w,
             h,
             ppu: w / (2.0 * hw),
+            cy: frame.cy,
         }
     }
     /// Screen point and depth (larger = nearer).
@@ -376,7 +407,7 @@ impl Cam {
         (
             [
                 (self.w / 2.0 + q[0] * self.ppu) as f32,
-                (self.h / 2.0 - q[1] * self.ppu) as f32,
+                (self.h / 2.0 - (q[1] - self.cy) * self.ppu) as f32,
             ],
             q[2],
         )

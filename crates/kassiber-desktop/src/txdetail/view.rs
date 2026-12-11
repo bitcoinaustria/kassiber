@@ -86,7 +86,7 @@ fn resize_handle(tk: &Tk) -> El {
                 }
             }
         })
-        .on_double_press_tx(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
+        .on_double_press(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
         .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
             use rune::Key;
             let w = a.detail.width;
@@ -152,7 +152,7 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         .label(label.clone())
         .focusable(active)
         .on_press(move |a: &mut App| super::activate(a, i))
-        .on_double_press_tx(move |a: &mut App, _: &mut Tx| {
+        .on_double_press(move |a: &mut App, _: &mut Tx| {
             if preview {
                 super::activate(a, i);
                 super::pin(a);
@@ -297,7 +297,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
                 label,
             )
             .checked(max)
-            .on_press_tx(|a: &mut App, tx: &mut Tx| {
+            .on_press(|a: &mut App, tx: &mut Tx| {
                 // In graph focus, Restore leaves it too (back to the docked body).
                 if super::graph::focus_shown(a) {
                     super::graph::collapse(a, tx, true);
@@ -612,7 +612,11 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
                     t("transactions:sheet.footer.shortcutTabs")
                 )))
                 .child(kbd(tk, "e"))
-                .child(words(t("transactions:sheet.footer.shortcutExclude"))),
+                .child(words(t(if o.draft.excluded {
+                    "transactions:sheet.footer.shortcutInclude"
+                } else {
+                    "transactions:sheet.footer.shortcutExclude"
+                }))),
         );
     }
     if let Some(e) = &o.save_error {
@@ -860,7 +864,7 @@ fn body(
         col()
             .key("txd-graph-area")
             .w_full()
-            .child(super::graph::section(app, cx, tk, r, layer)),
+            .children(super::graph::section(app, cx, tk, r, layer)),
     );
     // Two columns once the detail container is at least 72 rem wide:
     // `grid-cols-[minmax(0,1fr)_minmax(400px,460px)]` (CSS px; the right column takes its 460).

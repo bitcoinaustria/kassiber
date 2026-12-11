@@ -912,7 +912,7 @@ enable preselects accounting decisions with full access, and a recorded choice
 is kept. Turning it on records the switch and choice through
 `ui.agent_access.configure` and shows the setup for the agent host picked
 under **Set up in** (Claude Code, Codex, Cursor, Claude Desktop, VS Code,
-Gemini CLI, or other hosts' JSON; the pick is remembered), pinned to the
+Gemini CLI, Maple Work, or other hosts' JSON; the pick is remembered), pinned to the
 current book; see
 [MCP](mcp.md#host-configuration). The desktop also mirrors the
 AI features switch into that preference, writing only when it changed, so

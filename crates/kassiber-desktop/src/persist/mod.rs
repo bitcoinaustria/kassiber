@@ -554,6 +554,9 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transactions::model::{Period, Range};
+    use std::path::Path;
+
 
     fn book_rows(
         rows: serde_json::Value,
@@ -636,4 +639,6 @@ mod tests {
         crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
         assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
     }
+
+
 }

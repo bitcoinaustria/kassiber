@@ -115,6 +115,8 @@ pub struct AiChoice {
     pub acknowledged: bool,
     /// Kept in RAM until setup finishes, then handed to the daemon's keychain store.
     pub api_key: Option<String>,
+    /// The wire format a preset fixes (Maple: `chat_completions`); `None` keeps `auto`.
+    pub api_format: Option<&'static str>,
 }
 
 /// `OnboardingForm`; text fields keep their editing state.
@@ -729,12 +731,15 @@ impl Form {
         match f.route {
             // Nothing chosen: the assistant is set up later, from its own page.
             None => true,
-            Some("app") => f.agent.is_none() || f.remote_ack,
+            // A subscription app; Maple (a preset with a key) is checked as one below.
+            Some("app") if f.agent.is_some() || f.preset.is_none() => {
+                f.agent.is_none() || f.remote_ack
+            }
             Some(route) => {
                 let Some(p) = f.preset.and_then(af::preset) else {
                     return true;
                 };
-                if af::route_for(p.id) != Some(route) {
+                if !af::offered_in(p.id, Some(route)) {
                     return true;
                 }
                 if ai_url_hint(&f.base_url.text).is_some()
@@ -756,7 +761,7 @@ impl Form {
         }
         let f = &self.ai;
         match f.route? {
-            "app" => {
+            "app" if f.agent.is_some() || f.preset.is_none() => {
                 let name = f.agent?;
                 let (_, label, url) = crate::assistant::setup::AGENTS
                     .iter()
@@ -768,11 +773,12 @@ impl Form {
                     kind: "remote".into(),
                     acknowledged: f.remote_ack,
                     api_key: None,
+                    api_format: None,
                 })
             }
             route => {
                 let p = f.preset.and_then(af::preset)?;
-                if af::route_for(p.id) != Some(route) {
+                if !af::offered_in(p.id, Some(route)) {
                     return None;
                 }
                 let display = f.name.text.trim().to_owned();
@@ -784,6 +790,7 @@ impl Form {
                     acknowledged: kind != "local" && f.remote_ack,
                     kind,
                     api_key: Some(f.api_key.text.trim().to_owned()).filter(|k| !k.is_empty()),
+                    api_format: Some(f.api_format).filter(|fmt| *fmt != "auto"),
                 })
             }
         }
@@ -1093,6 +1100,39 @@ mod tests {
 
     fn form() -> Form {
         Form::default()
+    }
+
+    /// Maple picked under "Through your subscription" (the Maple preset on the app way): the
+    /// step waits for its key and the off-device acknowledgement, then saves an acknowledged
+    /// `tee` provider with its key and fixed API format.
+    #[test]
+    fn maple_from_the_subscription_way_is_saved_as_its_preset() {
+        let mut f = form();
+        f.ai.route = Some("app");
+        f.ai.preset = Some("maple");
+        f.ai.agent = None;
+        f.ai.name = TextEdit::new("Maple");
+        f.ai.base_url = TextEdit::new("http://127.0.0.1:8080/v1");
+        f.ai.kind = "tee".into();
+        f.ai.api_format = "chat_completions";
+        assert!(!f.ai_complete(), "the key is required");
+        f.ai.api_key = TextEdit::new("maple-key");
+        assert!(
+            !f.ai_complete(),
+            "the off-device acknowledgement is required"
+        );
+        f.ai.remote_ack = true;
+        assert!(f.ai_complete());
+        let c = f.ai_choice().expect("Maple is saved");
+        assert_eq!(c.name, "maple");
+        assert_eq!(c.kind, "tee");
+        assert!(c.acknowledged);
+        assert_eq!(c.api_key.as_deref(), Some("maple-key"));
+        assert_eq!(c.api_format, Some("chat_completions"));
+        // A subscription app chosen instead is still the app.
+        f.ai.agent = Some("claude");
+        f.ai.preset = None;
+        assert_eq!(f.ai_choice().map(|c| c.name), Some("claude".into()));
     }
 
     #[test]

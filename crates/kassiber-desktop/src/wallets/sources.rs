@@ -786,7 +786,7 @@ pub fn section(app: &App, tk: &Tk, c: &Conn, can_sync: bool, archived: bool) -> 
                     true,
                 )
                 .role("link")
-                .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
+                .on_press(move |_a: &mut App, tx: &mut Tx| {
                     let _ = tx.open_url(href);
                 }),
             );

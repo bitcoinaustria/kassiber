@@ -56,7 +56,8 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         .h(40.0)
         .center_y()
         .justify_end()
-        .pr(tk.r(0.75))
+        // The alpha chip ends where the Windows caption buttons start (`Cx::chrome_insets`).
+        .pr(tk.r(0.75) + cx.chrome_insets().trailing)
         .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
@@ -221,7 +222,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     )
     .help(t("onboarding:start.openExisting.tooltipAvailable"));
     if !ui.importing {
-        open = open.on_press_tx(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
+        open = open.on_press(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
     }
     // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
     // setting up books of their own (the lock screen offers it too).
