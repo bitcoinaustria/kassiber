@@ -970,7 +970,6 @@ pub fn open_link(app: &mut App, url: &str) {
 mod tests {
     use super::*;
 
-
     #[test]
     fn inline_marks_links_and_images() {
         crate::i18n::set_lang(crate::i18n::Lang::En);
@@ -992,7 +991,6 @@ mod tests {
         assert_eq!(inline("snake_case_name").text, "snake_case_name");
         assert_eq!(inline("\\*not\\*").text, "*not*");
     }
-
 
     /// An answer's blocks are one selection: Cmd+A takes all of it, and the copy keeps its
     /// paragraphs apart and its list markers.

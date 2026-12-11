@@ -372,15 +372,6 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-
-
-
-}
-
-#[cfg(test)]
 mod layout_tests {
     use super::*;
     use crate::assistant::model::{Msg, MsgStatus};

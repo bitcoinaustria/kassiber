@@ -557,7 +557,6 @@ mod tests {
     use crate::transactions::model::{Period, Range};
     use std::path::Path;
 
-
     fn book_rows(
         rows: serde_json::Value,
     ) -> crate::app::Load<Vec<crate::assistant::model::Provider>> {
@@ -639,6 +638,4 @@ mod tests {
         crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
         assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
     }
-
-
 }

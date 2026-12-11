@@ -1213,7 +1213,6 @@ mod test_reply_tests {
             elapsed: Default::default(),
         }
     }
-
 }
 
 #[cfg(test)]
@@ -1344,7 +1343,6 @@ mod save_run_tests {
             "the key goes to the keychain write, never with the row"
         );
     }
-
 
     /// A provider saved with a key, the form left and Add opened again before the create
     /// answered: the key still goes to the saved provider, and the new form stays open.

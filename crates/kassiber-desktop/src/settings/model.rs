@@ -1382,9 +1382,6 @@ pub fn uuid_v4() -> String {
 mod tests {
     use super::*;
 
-
-
-
     #[test]
     fn payload_clears_what_the_auth_mode_drops() {
         let b = Backend {
@@ -1415,8 +1412,6 @@ mod tests {
         );
         assert!(p["config"].get("certificate").is_none());
     }
-
-
 
     #[test]
     fn ai_url_rules() {
@@ -1458,7 +1453,6 @@ mod tests {
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(uuid_v4().len(), 36);
     }
-
 
     #[test]
     fn agent_commands_on_windows_quote_for_powershell() {
@@ -1545,5 +1539,4 @@ mod tests {
             &env
         ));
     }
-
 }
