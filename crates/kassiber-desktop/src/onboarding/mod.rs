@@ -469,7 +469,7 @@ fn leave_to_welcome(app: &mut App) {
 /// "Create new books".
 pub fn begin_setup(app: &mut App) {
     let ui = &mut app.onboarding;
-    cancel_step_unlock(ui);
+    cancel_folder_request(ui);
     ui.finish_error = None;
     ui.import_error = None;
     ui.flow = Flow::Setup;
@@ -521,19 +521,39 @@ fn request_defaults(app: &mut App) {
     app.send("ui.backends.public_defaults", Value::Null, TAG_DEFAULTS);
 }
 
-/// The security step's unlock, or the names read after it, left before it answered: its answer
-/// reaches nobody, so Setup is no longer busy with it. Finish's own requests are not touched.
-fn cancel_step_unlock(ui: &mut Ui) {
-    if ui.finishing.is_none() && ui.folder_request.take().is_some() {
-        ui.after_names = None;
-        ui.submitting = false;
+/// A folder read or unlock left before it answered (the security step's, or Finish's while it
+/// inspects or unlocks the folder): its answer reaches nobody, so Setup is no longer busy with
+/// it. A Finish cancelled after its books exist continues from them on the next Finish; Finish's
+/// later requests, which carry no ticket, answer as before.
+fn cancel_folder_request(ui: &mut Ui) {
+    let finish_waits = ui
+        .finishing
+        .as_ref()
+        .map(|f| matches!(f.stage, Finish::Inspect | Finish::Unlock));
+    match finish_waits {
+        None => {
+            if ui.folder_request.take().is_some() {
+                ui.after_names = None;
+                ui.submitting = false;
+            }
+        }
+        Some(true) => {
+            ui.folder_read = None;
+            ui.folder_request = None;
+            ui.after_names = None;
+            ui.submitting = false;
+            if let Some(fin) = ui.finishing.take().filter(|f| f.created.is_some()) {
+                ui.created = Some(fin);
+            }
+        }
+        Some(false) => {}
     }
 }
 
 pub fn go_back(app: &mut App) {
     let ui = &mut app.onboarding;
     ui.select = None;
-    cancel_step_unlock(ui);
+    cancel_folder_request(ui);
     if ui.step > 0 {
         ui.step -= 1;
         return;
@@ -547,7 +567,7 @@ pub fn go_back(app: &mut App) {
 
 pub fn jump(app: &mut App, index: usize) {
     let ui = &mut app.onboarding;
-    cancel_step_unlock(ui);
+    cancel_folder_request(ui);
     ui.finish_error = None;
     ui.select = None;
     ui.step = index;
@@ -2061,6 +2081,55 @@ mod folder_tests {
         assert!(!app.onboarding.form.keeps_assistant());
         assert_eq!(sent(&app, "ai.providers.create"), 1);
         assert!(app.onboarding.identity.is_none());
+    }
+
+    #[test]
+    fn leaving_while_finish_unlocks_the_folder_leaves_setup_usable() {
+        let mut app = at_review(Folder::Locked, DbMode::Plaintext);
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+        assert!(app.onboarding.submitting);
+        // Back to the first step and out to Welcome's choices before the unlock answered.
+        for _ in 0..STEPS.len() {
+            go_back(&mut app);
+        }
+        assert_eq!(app.onboarding.flow, Flow::Start);
+        assert!(!app.onboarding.submitting && app.onboarding.finishing.is_none());
+        begin_setup(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_FOLDER_UNLOCK, status, None);
+        assert_eq!(
+            sent(&app, "ui.profiles.snapshot"),
+            0,
+            "the late answer reaches nobody"
+        );
+        // Finish runs again from the start.
+        app.onboarding.form.folder = Folder::Locked;
+        app.onboarding.step = STEPS.len() - 1;
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+    }
+
+    #[test]
+    fn leaving_while_finish_unlocks_after_the_books_exist_keeps_them() {
+        let mut app = at_review(Folder::Locked, DbMode::Plaintext);
+        app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
+        submit(&mut app);
+        if let Some(f) = app.onboarding.finishing.as_mut() {
+            f.created = Some(("Second".into(), "Private".into()));
+        }
+        jump(&mut app, 0);
+        assert!(!app.onboarding.submitting);
+        assert!(app.onboarding.finishing.is_none() && app.onboarding.created.is_some());
+        // Finish again unlocks and continues from the books, without creating them again.
+        app.onboarding.step = STEPS.len() - 1;
+        app.pending.clear();
+        submit(&mut app);
+        assert_eq!(sent(&app, "daemon.unlock"), 1);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
     }
 
     #[test]
