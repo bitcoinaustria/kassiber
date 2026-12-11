@@ -1,6 +1,6 @@
 //! routes/Connections.tsx: the Wallets list — `WalletsDashboardHeader` (Add wallet),
-//! `WalletsMetricGrid`, and the card with `WalletsFilters` (Filters menu with Status / Kind
-//! radio submenus, active-filter chips) over `WalletsTable` (sortable, rows open the detail).
+//! `WalletsMetricGrid`, and the card with `WalletsFilters` (Status / Kind, optional store options,
+//! active-filter chips) over `WalletsTable` (sortable, rows open the detail).
 
 use std::rc::Rc;
 
@@ -59,6 +59,8 @@ pub struct State {
     pub period_generation: u64,
     /// BTCPay store groups (`ui.sources.groups`); the list stays flat until they answer.
     pub groups: Option<Value>,
+    pub group_by_store: bool,
+    pub server: String,
     /// The book refresh cycle the groups read follows.
     pub groups_generation: Option<u64>,
     /// The pending groups read (`App::send_ticket`): a read a newer cycle re-sent, or one sent
@@ -94,6 +96,8 @@ impl Default for State {
             period_coverage: None,
             period_generation: 0,
             groups: None,
+            group_by_store: false,
+            server: String::new(),
             groups_generation: None,
             groups_ticket: None,
             collapsed: Default::default(),
@@ -364,7 +368,29 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         return page.child(skeleton(tk));
     };
     let conns = all(app);
-    let shown = filtered(app, &conns);
+    let mut shown = filtered(app, &conns);
+    let filtering = shown.len() != conns.len();
+    let mut groups = app
+        .wallets
+        .list
+        .groups
+        .as_ref()
+        .map(groups::parse)
+        .unwrap_or_default();
+
+    let server = &app.wallets.list.server;
+    if !server.is_empty() {
+        let ids: std::collections::BTreeSet<_> = groups
+            .iter()
+            .filter(|g| &g.backend == server)
+            .flat_map(|g| g.wallets.iter().map(|m| &m.wallet_id))
+            .collect();
+        shown.retain(|c| ids.contains(&c.id));
+    }
+    let filter_header = filters(app, tk, layer, shown.len(), &groups);
+    if !server.is_empty() {
+        groups.retain(|g| &g.backend == server);
+    }
     let total = total_btc(app, &conns);
     super::store_link::mount_menu(app, tk, layer);
     super::store_link::mount_dialog(app, cx, tk, layer);
@@ -376,8 +402,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             surface(tk)
                 .w_full()
                 .clip_rounded(tk.r(0.75))
-                .child(filters(app, tk, layer, shown.len()))
-                .child(table(app, cx, tk, &shown, total, conns.len())),
+                .child(filter_header)
+                .child(table(app, cx, tk, &shown, total, &groups, filtering)),
         )
 }
 
@@ -798,12 +824,22 @@ fn coverage_cell(app: &App, tk: &Tk, c: &Conn) -> El {
     let period = search(app).period;
     let (glyph, ink) = coverage_glyph(tk, coverage::tone(cov));
     let line = coverage::summary(cov, period.as_deref(), crate::format::now_secs());
+    // File coverage includes the full date. Wrap it inside this cell even
+    // when the composition and tax columns are both present.
     row()
+        .w_full()
         .min_w(0.0)
         .gap(tk.r(0.375))
         .center_y()
         .child(text(glyph).font(tk.txs(400.0)).color(ink).a11y_hidden())
-        .child(crate::ui::table::cell_text(line, tk.tsm(400.0), tk.fg))
+        .child(
+            text(line)
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .min_w(0.0)
+                .shrink()
+                .wrap(),
+        )
 }
 
 /// The tone's glyph and ink (`coverageToneClassName`).
@@ -836,15 +872,18 @@ fn close_popup(a: &mut App) {
 }
 
 /// `WalletsFilters`: the heading, its count, the Filters menu and the active chips.
-fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
+fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize, groups: &[groups::Group]) -> El {
     let st = &app.wallets.list;
-    let active = st.status.is_some() as usize + st.kind.is_some() as usize;
+    let active = st.status.is_some() as usize
+        + st.kind.is_some() as usize
+        + usize::from(!st.server.is_empty())
+        + usize::from(st.group_by_store);
     let sm = win_w(app) >= 640.0;
     let menu_label = t("connections:filters.menu");
     let open = st.popup.is_some();
     use crate::ui::button::{Size, Variant};
     // The label shows from 640 pt; narrower, the trigger is the icon alone.
-    let mut trigger = if sm {
+    let trigger = if sm {
         crate::ui::button::button(
             tk,
             "wallets-filters",
@@ -872,15 +911,6 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
             Some(Popup::Filters)
         }
     });
-    // The number of active filters after the label, as plain muted figures (no tinted pill or
-    // border: the chips below already show which filters are on).
-    if active > 0 && sm {
-        trigger = trigger.child(
-            text(active.to_string())
-                .font(tk.tsm(500.0).features("'tnum' 1"))
-                .color(tk.muted_fg),
-        );
-    }
     let count_badge = crate::ui::count(tk, count, if sm { tk.tbase(400.0) } else { tk.tsm(400.0) });
     // "Needs action": only sources behind, failed or never imported (for the route's period).
     let cov = search(app);
@@ -906,20 +936,18 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                 .font(tk.txs(500.0).features("'tnum' 1"))
                 .color(tk.muted_fg),
         );
-    let head = row()
+    // Keep selections and actions on the same line as the title when they fit.
+    let mut head = row()
         .w_full()
+        .flex_wrap()
         .px(if sm { tk.card_pad() } else { tk.r(0.75) })
         .py(tk.r(if sm { 0.875 } else { 0.75 }))
-        .gap(tk.r(1.0))
+        .gap(tk.r(0.5))
         .center_y()
-        // `SurfaceCardHeader`: the title is the card's `h2`.
         .child(
             row()
-                .grow(1.0)
-                .min_w(0.0)
                 .gap(tk.r(0.5))
                 .center_y()
-                .flex_wrap()
                 .child(
                     text(t("connections:filters.heading"))
                         .font(if sm { tk.tbase(500.0) } else { tk.tsm(500.0) })
@@ -928,37 +956,16 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                         .level(2),
                 )
                 .child(count_badge),
-        )
-        .child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(needs_button)
-                .child(trigger),
         );
     if open {
-        filters_menu(app, tk, layer);
+        filters_menu(app, tk, layer, groups);
     }
-    let mut out = col().w_full().child(head);
-    if st.status.is_some() || st.kind.is_some() || cov.needs_action {
-        let small = if sm { tk.txs(400.0) } else { tk.t2xs(400.0) };
+    if active > 0 {
         let chip =
             |key: &str, label: String, aria: String| crate::ui::filter_chip(tk, key, &label, aria);
-        let mut chips = row()
-            .w_full()
-            .flex_wrap()
-            .gap(tk.r(0.5))
-            .center_y()
-            .px(if sm { tk.card_pad() } else { tk.r(0.75) })
-            .pb(tk.r(0.75))
-            .child(
-                text(t("connections:filters.label"))
-                    .font(small)
-                    .color(tk.muted_fg),
-            );
         if let Some(s) = st.status {
             let name = t(&format!("chrome:connectionStatus.{s}"));
-            chips = chips.child(
+            head = head.child(
                 chip(
                     "wallets-chip-status",
                     name.clone(),
@@ -967,18 +974,8 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                 .on_press(|a: &mut App| a.wallets.list.status = None),
             );
         }
-        if cov.needs_action {
-            chips = chips.child(
-                chip(
-                    "wallets-chip-coverage",
-                    needs_label.clone(),
-                    t("connections:coverage.filter.clear"),
-                )
-                .on_press(|a: &mut App| set_needs_action(a, false)),
-            );
-        }
         if let Some(k) = &st.kind {
-            chips = chips.child(
+            head = head.child(
                 chip(
                     "wallets-chip-kind",
                     super::conn::category_display(k),
@@ -990,35 +987,70 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                 .on_press(|a: &mut App| a.wallets.list.kind = None),
             );
         }
-        chips = chips.child(
-            crate::ui::button::button(
-                tk,
-                "wallets-chip-clear",
-                Variant::Link,
-                Size::Xs,
-                None,
-                &t("connections:filters.clearAll"),
-                true,
-            )
-            .on_press(|a: &mut App| {
-                a.wallets.list.status = None;
-                a.wallets.list.kind = None;
-                let s = search(a);
-                if s.needs_action || s.period.is_some() {
-                    set_needs_action(a, false);
-                }
-            }),
-        );
-        out = out.child(chips);
+        if !st.server.is_empty() {
+            head = head.child(
+                chip(
+                    "wallets-chip-server",
+                    st.server.clone(),
+                    tr(
+                        "connections:groups.clearServer",
+                        &[("server", &groups::server_label(app, &st.server))],
+                    ),
+                )
+                .on_press(|a: &mut App| a.wallets.list.server.clear()),
+            );
+        }
+        if st.group_by_store {
+            head = head.child(
+                chip(
+                    "wallets-chip-stores",
+                    t("connections:groups.byStore"),
+                    t("connections:groups.ungroup"),
+                )
+                .on_press(|a: &mut App| a.wallets.list.group_by_store = false),
+            );
+        }
+        if active > 1 || cov.needs_action {
+            head = head.child(
+                crate::ui::button::button(
+                    tk,
+                    "wallets-chip-clear",
+                    Variant::Link,
+                    Size::Xs,
+                    None,
+                    &t("connections:filters.clearAll"),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    a.wallets.list.status = None;
+                    a.wallets.list.kind = None;
+                    a.wallets.list.server.clear();
+                    a.wallets.list.group_by_store = false;
+                    let s = search(a);
+                    if s.needs_action || s.period.is_some() {
+                        set_needs_action(a, false);
+                    }
+                }),
+            );
+        }
     }
-    out
+    head = head.child(el().grow(1.0)).child(
+        row()
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(needs_button)
+            .child(trigger),
+    );
+    if st.group_by_store {
+        head = head.child(groups::store_actions(app, tk, groups));
+    }
+    head
 }
 
 type Pick = Rc<dyn Fn(&mut App)>;
 
-/// The Filters `DropdownMenu` (`align="end" w-[220px]`): a label, a separator, and the Status
-/// (`w-[180px]`) / Kind (`w-[200px]`) radio submenus.
-fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+/// The same Filters menu for every book. Only offer store options when relevant.
+fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, groups: &[groups::Group]) {
     let st = &app.wallets.list;
     let open_sub = match st.popup {
         Some(Popup::FiltersSub(s)) => Some(s),
@@ -1148,7 +1180,68 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         true,
         false,
     );
+    let servers: std::collections::BTreeSet<_> =
+        groups.iter().map(|g| g.backend.as_str()).collect();
+    if servers.len() > 1 {
+        let label = t("connections:groups.server");
+        p.item(
+            sub_trigger("server", label.clone(), !st.server.is_empty()),
+            "wallets-filter-sub-server",
+            label,
+            true,
+            false,
+        );
+    }
+    if !groups.is_empty() {
+        let key = "wallets-group-by-store";
+        let label = t("connections:groups.groupByStore");
+        let mut item = base(key.into(), &label)
+            .px(tk.r(0.5))
+            .role("menuitemcheckbox")
+            .checked(st.group_by_store)
+            .child(
+                text(label.clone())
+                    .font(tk.tsm(400.0))
+                    .color(tk.fg)
+                    .truncate(),
+            )
+            .on_press(|a: &mut App| {
+                a.wallets.list.group_by_store = !a.wallets.list.group_by_store;
+                close_popup(a);
+            });
+        if st.group_by_store {
+            item = item
+                .child(el().grow(1.0))
+                .child(ic(&I::CHECK, tk.r(1.0), tk.fg));
+        }
+        p.item(item, key, label, true, false);
+    }
     let mut subs = vec![];
+    if open_sub == Some("server") && servers.len() > 1 {
+        let items = std::iter::once("")
+            .chain(servers)
+            .enumerate()
+            .map(|(i, server)| {
+                let key = format!("wallets-filter-server-{i}");
+                let label = if server.is_empty() {
+                    t("connections:groups.allServers")
+                } else {
+                    groups::server_label(app, server)
+                };
+                let checked = server == st.server;
+                let name = server.to_owned();
+                let item = radio(
+                    key.clone(),
+                    label.clone(),
+                    checked,
+                    Rc::new(move |a| a.wallets.list.server.clone_from(&name)),
+                )
+                .help(label.clone());
+                (item, key, label, checked)
+            })
+            .collect();
+        subs.extend(sub_panel("server", 320.0, items));
+    }
     if open_sub == Some("status") {
         let all = t("connections:filters.allStatuses");
         let mut items = vec![(
@@ -1403,7 +1496,8 @@ fn table(
     tk: &Tk,
     shown: &[Conn],
     total: f64,
-    total_count: usize,
+    store_groups: &[groups::Group],
+    filtering: bool,
 ) -> El {
     let tax_ids = tax_free_ids(app);
     let tax_col = tax_ids.is_some();
@@ -1519,8 +1613,8 @@ fn table(
         (tk.r(0.5), tk.r(0.5)),
     ));
     let mut body = col().w(table_w);
-    if rows.is_empty() {
-        let msg = t(if total_count == 0 {
+    if rows.is_empty() && (filtering || !store_groups.iter().any(|g| !g.records_only.is_empty())) {
+        let msg = t(if !filtering {
             "connections:table.emptyNoWallets"
         } else {
             "connections:table.emptyFiltered"
@@ -1534,26 +1628,24 @@ fn table(
         > 0.0;
     // BTCPay stores first, each over the wallets it pays into (in the chosen sort), then the
     // wallets no store pays into. A filter hides a store none of whose wallets match.
-    let store_groups = app
-        .wallets
-        .list
-        .groups
-        .as_ref()
-        .map(groups::parse)
-        .unwrap_or_default();
-    let show_server = app
-        .wallets
-        .list
-        .groups
-        .as_ref()
-        .map_or(0, groups::backend_count)
-        > 1;
-    let filtering = rows.len() != total_count;
+    let by_wallet = !app.wallets.list.group_by_store;
+    let mut links: std::collections::HashMap<&str, Vec<&groups::Group>> = Default::default();
+    if by_wallet {
+        for g in store_groups {
+            for member in &g.wallets {
+                links.entry(&member.wallet_id).or_default().push(g);
+            }
+        }
+    }
     let lead_w: f32 = w[..w.len() - 1].iter().sum();
     let bal_w = w[w.len() - 1];
     let mut grouped: std::collections::BTreeSet<&str> = Default::default();
     let mut any_group = false;
-    for g in &store_groups {
+    // Invoice-only stores have no wallet row. Keep them reachable in either view.
+    for g in store_groups
+        .iter()
+        .filter(|g| !by_wallet || g.wallets.is_empty())
+    {
         let members: Vec<(&Conn, &groups::Member)> = rows
             .iter()
             .filter_map(|c| {
@@ -1575,11 +1667,22 @@ fn table(
             cx,
             tk,
             g,
-            show_server,
             collapsed,
             lead_w,
             bal_w,
-            group_balance(app, tk, &g.key, sum),
+            if g.wallets.iter().any(|m| m.store_count > 1) {
+                text(t("connections:groups.sharedBalance"))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg)
+                    .help(t("connections:groups.sharedHelp"))
+            } else if members.is_empty() {
+                text(t("connections:storeMethods.recordsOnly"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+            } else {
+                group_balance(app, tk, &g.key, sum)
+            },
         ));
         if collapsed {
             continue;
@@ -1597,6 +1700,7 @@ fn table(
                 total,
                 overlap,
                 Some((&g.key, m)),
+                &[],
                 false,
             ));
         }
@@ -1625,6 +1729,7 @@ fn table(
             total,
             overlap,
             None,
+            links.get(c.id.as_str()).map_or(&[], Vec::as_slice),
             idx + 1 == n,
         ));
     }
@@ -1665,6 +1770,7 @@ fn wallet_row(
     total: f64,
     overlap: bool,
     member: Option<(&str, &groups::Member)>,
+    links: &[&groups::Group],
     last: bool,
 ) -> El {
     let hidden = app.prefs.hide_sensitive();
@@ -1740,7 +1846,7 @@ fn wallet_row(
     } else {
         name
     };
-    let mut name_col = col().shrink().grow(1.0).child(name);
+    let mut name_col = col().min_w(0.0).shrink().grow(1.0).child(name);
     if let Some(e) = endpoint {
         name_col = name_col.child(
             revealed(e, Cut::Middle)
@@ -1760,6 +1866,8 @@ fn wallet_row(
     }
     if let Some((_, m)) = member {
         name_col = name_col.child(groups::member_line(tk, m));
+    } else if !links.is_empty() {
+        name_col = name_col.child(groups::paired_line(tk, &c.id, links));
     }
     let name_row = row()
         .w_full()
@@ -1771,12 +1879,12 @@ fn wallet_row(
     // `<td class="p-2 align-middle">`: the cell's own vertical-align beats the row's `align-top`.
     let cell = |w: f32, pl: f32, pr: f32| row().w(w).pl(pl).pr(pr).py(tk.r(0.5)).center_y();
     // A wallet two stores share shows under both: the store keeps its rows' keys apart.
-    let row_key = match member {
-        Some((group, _)) => format!("wallets-row-{group}-{}", c.id),
-        None => format!("wallets-row-{}", c.id),
+    let key = match member {
+        Some((group, _)) => format!("{group}-{}", c.id),
+        None => c.id.clone(),
     };
     let mut r = row()
-        .key(row_key)
+        .key(format!("wallets-row-{key}"))
         .w_full()
         .items_stretch()
         .hover(tk.muted.alpha(0.35))
@@ -1905,7 +2013,6 @@ fn wallet_row(
                     .color(tk.muted_fg),
             )
     } else {
-        let key = c.id.clone();
         col()
             .items_end()
             .child(currency_toggle(
@@ -2045,7 +2152,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         app.wallets.list.groups_ticket = None;
         // A failed read keeps the last groups (or the flat list): grouping is display only.
         if r.error.is_none() {
-            app.wallets.list.groups = Some(r.data.clone());
+            let list = &mut app.wallets.list;
+            let groups = groups::parse(&r.data);
+            if groups::backend_count(&r.data) < 2
+                || !groups.iter().any(|g| g.backend == list.server)
+            {
+                list.server.clear();
+            }
+            if groups.is_empty() {
+                list.group_by_store = false;
+            }
+            list.groups = Some(r.data.clone());
         }
         return;
     }
@@ -2122,11 +2239,13 @@ fn scene_attention(a: &mut App) {
 /// book is untouched): every rail, a wallet two stores share, invoice-only methods, a store
 /// setup could not name, one folded store, and wallets no store pays into.
 fn scene_stores(a: &mut App) {
+    a.wallets.list.group_by_store = true;
     super::scene_route(a, "/connections");
     super::common::settle(a);
-    let Some(snap) = a.reads.get_mut("ui.overview.snapshot") else {
-        return;
-    };
+    let snap = a
+        .reads
+        .entry("ui.overview.snapshot".into())
+        .or_insert_with(|| crate::scene_reply(serde_json::json!({}), None));
     let template = snap.data["connections"]
         .as_array()
         .and_then(|c| c.first())
@@ -2184,10 +2303,21 @@ fn scene_stores(a: &mut App) {
     snap.data["balanceSummary"]["duplicateOutpointAdjustmentBtc"] = 0.0.into();
     let m = |id: &str, s: &str| serde_json::json!({"id": id, "settlement": s});
     let w = |id: &str, role: &str, methods: Value, stores: u32| serde_json::json!({"wallet_id": id, "role": role, "payment_methods": methods, "store_count": stores});
+    a.reads.insert(
+        "ui.backends.settings.list".into(),
+        crate::scene_reply(
+            serde_json::json!({"backends":[
+                {"kind":"btcpay","name":"shop-btcpay","url":"https://pay.roastery.example"},
+                {"kind":"btcpay","name":"events-btcpay","url":"https://tickets.events.example"}
+            ]}),
+            None,
+        ),
+    );
     a.wallets.list.groups = Some(serde_json::json!({
         "summary": {"groups": 4, "backends": 2, "wallets": 7},
         "groups": [
-            {"key": "btcpay:shop:cafe", "backend": "shop-btcpay", "store_id": "cafe", "label": "Cafe Wien",
+            {"key": "btcpay:shop:cafe", "backend": "shop-btcpay", "store_id": "cafe", "label": "Café Wien",
+             "record_sync":{"last_success_at":"2026-12-10T12:23:00Z","failed":false,"invoices_seen":310,"payouts_seen":14},
              "wallets": [
                  w("ms", "mapped", serde_json::json!([m("BTC-CHAIN", "btc_onchain")]), 2),
                  w("liq", "wallet_source", serde_json::json!([m("LBTC-CHAIN", "liquid_onchain")]), 1),
@@ -2226,6 +2356,7 @@ enum StoreLn {
 /// ledger, the user's own node outside the store, or that node linked to it. The read and the
 /// snapshot rows are made up; the book is untouched.
 fn scene_store_lightning(a: &mut App, mode: StoreLn) {
+    a.wallets.list.group_by_store = true;
     let linked = mode != StoreLn::Ledger;
     super::scene_route(a, "/connections");
     super::common::settle(a);
@@ -2300,6 +2431,23 @@ fn scene_store_lightning(a: &mut App, mode: StoreLn) {
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-list-stores", scene_stores),
+    ("wallets-list-paired", |a| {
+        scene_stores(a);
+        a.wallets.list.group_by_store = false;
+    }),
+    ("wallets-list-store-filters", |a| {
+        scene_stores(a);
+        a.wallets.list.group_by_store = false;
+        a.wallets.list.popup = Some(Popup::FiltersSub("server"));
+    }),
+    ("wallets-list-records", |a| {
+        scene_stores(a);
+        super::store_methods::open(
+            a,
+            super::store_methods::Kind::Methods,
+            "btcpay:shop:cafe".into(),
+        );
+    }),
     ("wallets-list-store-ledger", |a| {
         scene_store_lightning(a, StoreLn::Ledger)
     }),

@@ -1220,7 +1220,7 @@ wallets with any transaction as "Up to date" now counts current sources.
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │
  └───────────────┴───────────────┴────────────────┘
- [Kind ▾] [Status ▾] [ Needs action ]                       6 connections
+ Wallets & sources  6                       [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
  Kraken          Exchange    ● API + CSV · synced 1 d ago          0.20000
@@ -1230,7 +1230,9 @@ wallets with any transaction as "Up to date" now counts current sources.
  Ledger import   Generic     ○ Manual entries                      0.00000
 ```
 
-"Needs action" filters to `behind`, `sync_failed`, and `never_imported`; the
+The header shows removable selections beside the wallet count. **Clear all**
+appears when several filters are active. **Needs action** is a single toggle.
+It filters to `behind`, `sync_failed`, and `never_imported`. The
 shell's Needs attention condition "N sources need action for 2025"
 (`sources.behind`: sources that need action for the previous calendar year's end,
 the same three states, from
@@ -1240,30 +1242,30 @@ With a period the list reads that period's coverage; until the read answers its
 rows show none, and a failed read shows an alert with Retry instead of
 letting today's coverage stand in for the period.
 
-BTCPay stores ([`ui.sources.groups`](daemon.md#btcpay-store-groups), read
-when the list mounts and after each book refresh) come first, one foldable
-section per store over the wallets it pays into, then "Other wallets":
+The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-store-groups)
+reads local BTCPay links when the list mounts and after each book refresh.
+Where a wallet has links, its row names the stores. Hover for all linked
+stores, backend names and IDs. An invoice-only store without a wallet keeps
+its own section so its records remain accessible.
 
-```
- ▾ [BTCPay] Cafe Wien                 On-chain Liquid Lightning LNURL   1.39270
-            BTCPay store · 3 wallets
-     Cafe multisig   [On-chain] Also in 1 other store                   1.28400
-     Cafe Liquid     [Liquid] Imported from BTCPay                      0.06750
-     Cafe LND node   [Lightning] [LNURL]                                0.04120
-     ▤ BTC-BOLTZ: invoice records only
- ▸ [BTCPay] Event tickets             Lightning LNURL                   0.02210
-   Other wallets
- Cold storage    On-chain    ● Live · synced 2 h ago                    2.50000
-```
+- **Filters → Group by store** appears only in books with BTCPay stores.
+  It shows a foldable section per store followed by **Other wallets**.
+  **Collapse all** reduces the sections to their headers and payment methods.
+  **Manage** opens payment methods, the latest record sync status and
+  available invoice and payout counts. A failed record sync also appears
+  in the store header and on linked wallets in the default view.
+- **Filters → BTCPay server** appears when stores span multiple backends.
+  It filters either view. While grouped, **Add stores** starts setup on the
+  selected backend. The book metrics remain book-wide. Remove the **By store**
+  chip to return to the wallet list. Changing views or filters contacts no server.
 
-The header sums its wallets' balances; a wallet two stores share counts in
-both sums and is still one wallet in the total. Each member names the methods
-that pay into it, "Imported from BTCPay" for a wallet source, and an amber
-"Payment ledger" (it books BTCPay's payments and cannot see money leave). The
-server shows only when stores come from two or more BTCPay servers; a store
-setup could not name shows its shortened id. Sort and filters apply inside each
-store, and a filter hides a store none of whose wallets match. Until the read
-answers, or when it fails, the list stays flat.
+When a wallet receives payments from several stores, each store shows
+**Shared wallet** in place of a subtotal. Its balance belongs to the wallet.
+Other store subtotals sum the visible members. Each member names the methods
+that pay into it and identifies a linked wallet, a wallet imported from
+BTCPay, or an amber payment ledger. Ledgers see payments and payouts through
+BTCPay and can miss withdrawals made elsewhere. Sort and wallet filters
+apply within groups. The list stays flat until the first groups read succeeds.
 
 The store's header carries the same BTCPay badge as its wallets. A right-click
 on a wallet row opens Open, "Add to store…" (for an on-chain wallet or a

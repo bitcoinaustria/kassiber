@@ -822,6 +822,7 @@ mod tests {
                 store_count: 1,
             }],
             records_only: vec![],
+            record_sync: None,
         };
         assert_eq!(open_methods(&conn("lnd", None, None), &g), ["BTC-LNURL"]);
     }

@@ -551,7 +551,42 @@ wallet you already track.
 
 #### Multiple stores and keys
 
-- One key can cover many stores; discovery lists every store it can see.
+- In the desktop, open **BTCPay Server**, select a saved instance or
+  enter a new one and press **Check key and stores**. Each batch uses one
+  server and API key. Use **Change server** to start a fresh selection.
+  Changing a new server URL clears the pasted key. Saved instances show
+  the server host and backend name when both are available.
+  A single eligible store starts checked. When the key lists several stores,
+  check the ones to set up together. Search by name, store ID, wallet
+  or payment method. **Select matches** and **Clear matches** apply across all pages.
+  Checking a search result selects the whole store. For example, a search
+  for Lightning can also find stores with on-chain payments. Expand a row to
+  change individual payment methods.
+- **Review selected** lists the entire batch and shows the totals by import
+  method. Pending link removals stay visible in both views. **Edit selected stores together**
+  can link eligible new on-chain methods to a tracked wallet on the same
+  chain. Choose a wallet only if it receives those payments. This leaves
+  recognised wallets and existing links alone. The records-only option
+  keeps invoices and payouts for eligible new methods, including recognised
+  wallets, without adding a balance or pairing those methods. Expand a row
+  to review or adjust the result before saving.
+- The Save button counts checked stores even when a search hides them.
+  Unchecked stores keep their current setup. Choose
+  **Wallets & sources → Filters → Group by store**, then **Manage** to unlink
+  an existing wallet. **Remove link** in setup can stop an invoice-only
+  route. If store names repeat in the list, new wallet labels include
+  the store ID.
+- Saving loads invoice records for the active routes. **Refresh wallets after
+  setup** also syncs the affected wallets, including other stores already
+  mapped to a shared wallet. If a checked store only keeps invoices for a
+  shared wallet, check which store imports its history or maps it to a
+  tracked wallet.
+- In **Wallets & sources**, each wallet appears once by default.
+  **Filters → Group by store** groups stores by saved backend and store ID.
+  With multiple backends, **Filters → BTCPay server** narrows the list.
+  In the grouped view, **Add stores** starts with that backend selected. The filter contacts no server. When two servers return the same
+  wallet fingerprint, the core refuses a second wallet source even if the
+  store IDs and payment methods match.
 - A second key for the same server (for example one per store owner, or a
   wallet-history key scoped to one store) is saved as another backend. The plan
   lists `sibling_backends` and flags stores already imported through another
