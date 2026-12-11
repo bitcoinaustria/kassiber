@@ -3333,6 +3333,39 @@ impl Book for RealBook {
     ) -> Result<Value, AppError> {
         kassiber_wallets::file_import::workbook::matching::match_file(self.conn()?, &request)
     }
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        access: kassiber_wallets::file_import::workbook::Access,
+    ) -> Result<Value, AppError> {
+        use kassiber_ai::workbook::Action;
+        use kassiber_wallets::file_import::workbook::{key_wallets, reference, Book};
+        let (workspace_id, profile_id) = self.resolve_scope(None, None)?;
+        let book = Book {
+            conn: self.conn()?,
+            workspace_id: &workspace_id,
+            profile_id: &profile_id,
+        };
+        let args = kassiber_custody::codec::to_json(args);
+        let result = match action {
+            Action::WalletsPlan => key_wallets::plan(&book, path, &args, access),
+            Action::WalletsApply => key_wallets::apply(&book, path, &args, access),
+            Action::ReferencePlan => reference::run(&book, path, &args, access, None),
+            Action::ReferenceApply => {
+                let paths = context()?
+                    .resolve(&ResolveOptions {
+                        data_root: Some(PathBuf::from(&self.data_root)),
+                        ..Default::default()
+                    })
+                    .map_err(error)?;
+                reference::run(&book, path, &args, access, Some(&paths.attachments_root))
+            }
+        }?;
+        kassiber_custody::codec::from_json(&result)
+            .map_err(|_| AppError::new("internal_error", "Invalid workbook result"))
+    }
     fn document_reader(&mut self, name: &Value) -> Result<Value, AppError> {
         kassiber_wallets::file_import::document::local_reader(self.conn()?, name)
     }

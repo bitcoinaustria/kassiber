@@ -157,11 +157,15 @@ pub const RUST_REVIEW_TOOL_NAMES: [&str; 2] =
 
 /// Rust-only tools the `core` profile also allows. Python's frozen
 /// `CORE_TOOL_NAMES` lacks them; the profile's allowlist is their union.
-pub const RUST_CORE_TOOL_NAMES: [&str; 7] = [
+pub const RUST_CORE_TOOL_NAMES: [&str; 11] = [
     "ui.chat_files.artifacts",
     "ui.chat_files.inspect",
     "ui.chat_files.keys",
     "ui.chat_files.match",
+    "ui.chat_files.wallets.plan",
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.plan",
+    "ui.chat_files.reference.apply",
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
     "ui.wallets.balance_trace",
@@ -210,11 +214,15 @@ pub const CHAT_DOCUMENT_TOOL_NAMES: [&str; 3] = [
 ];
 
 /// Local reconciliation of user-staged tables.
-pub const CHAT_FILE_TOOL_NAMES: [&str; 4] = [
+pub const CHAT_FILE_TOOL_NAMES: [&str; 8] = [
     "ui.chat_files.artifacts",
     "ui.chat_files.inspect",
     "ui.chat_files.keys",
     "ui.chat_files.match",
+    "ui.chat_files.wallets.plan",
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.plan",
+    "ui.chat_files.reference.apply",
 ];
 
 /// `CHAT_DOCUMENT_CAPABILITY`: the pack only the chat loop adds.

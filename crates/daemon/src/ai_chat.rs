@@ -258,6 +258,17 @@ impl AiBook for ProxyBook {
             full_access
         ))
     }
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        let (path, args) = (path.to_owned(), args.clone());
+        answer!(self, Value, |book: &mut HostBook<'_>| book
+            .workbook_action(action, &path, &args, full))
+    }
     fn attachment_import(
         &mut self,
         source_file: &str,
@@ -976,13 +987,17 @@ fn resolve_chat_attachments(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let mask = kassiber_wallets::file_import::workbook::keys::masked;
         files.push(dict([
             ("id", s(id)),
             ("source_file", s(source_file.as_str())),
-            ("filename", s(filename)),
+            ("filename", s(mask(&filename))),
             (
                 "label",
-                get(attachment, "label").cloned().unwrap_or(Value::Null),
+                get(attachment, "label")
+                    .filter(|label| **label != Value::Null)
+                    .map(|label| s(mask(&kassiber_envelope::py_str(label))))
+                    .unwrap_or(Value::Null),
             ),
             (
                 "kind",

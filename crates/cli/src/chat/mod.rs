@@ -754,7 +754,11 @@ fn interactive_consent(
     loop {
         io.write(
             chrome,
-            "Allow? [y] once, [s] session, [n] deny, [c] cancel: ",
+            if kassiber_ai::consent::explicit_confirmation(name) {
+                "Confirm? [y] once, [n] deny, [c] cancel: "
+            } else {
+                "Allow? [y] once, [s] session, [n] deny, [c] cancel: "
+            },
         );
         let choice = io.read_line()?;
         if choice.is_empty() {
@@ -762,7 +766,9 @@ fn interactive_consent(
         }
         match kassiber_pytext::lower(kassiber_pytext::strip(&choice)).as_str() {
             "y" | "yes" => return Ok("allow_once".into()),
-            "s" | "session" => return Ok("allow_session".into()),
+            "s" | "session" if !kassiber_ai::consent::explicit_confirmation(name) => {
+                return Ok("allow_session".into())
+            }
             "n" | "no" | "deny" => return Ok("deny".into()),
             "c" | "cancel" => return Ok("cancel".into()),
             _ => {}
@@ -772,10 +778,11 @@ fn interactive_consent(
 
 /// `_policy_decision(args, tool_name, stdin)`.
 fn policy_decision(args: &Args, tool: &str, stdin_is_tty: bool) -> Option<String> {
-    if args.yes
-        || split_tool_names(&args.allow_tool)
-            .iter()
-            .any(|name| name == tool)
+    if !kassiber_ai::consent::explicit_confirmation(tool)
+        && (args.yes
+            || split_tool_names(&args.allow_tool)
+                .iter()
+                .any(|name| name == tool))
     {
         return Some("allow_session".into());
     }
@@ -831,7 +838,8 @@ fn decide_and_send_consent(
     } else {
         policy_decision(args, name, io.stdin_is_tty)
     };
-    if decision.is_none()
+    if !kassiber_ai::consent::explicit_confirmation(name)
+        && decision.is_none()
         && turn
             .session_allowed
             .as_ref()
@@ -855,7 +863,7 @@ fn decide_and_send_consent(
                 .cloned()
                 .unwrap_or_else(|| Value::Dict(Vec::new()));
             let decision = interactive_consent(io, chrome, name, &summary, &preview)?;
-            if decision == "allow_session" {
+            if decision == "allow_session" && !kassiber_ai::consent::once_only(name) {
                 if let Some(allowed) = turn.session_allowed.as_mut() {
                     if !allowed.iter().any(|tool| tool == name) {
                         allowed.push(name.to_owned());
@@ -1727,6 +1735,19 @@ fn allow_command(arg: &str, allowed: &mut Vec<String>, io: &mut Io<'_>) {
         .filter(|name| mutating.contains(name))
         .collect();
     matched.sort();
+    if matched
+        .iter()
+        .any(|name| kassiber_ai::consent::explicit_confirmation(name))
+    {
+        io.write(
+            Target::Out,
+            "Workbook ownership and private links require confirmation each time.\n",
+        );
+        matched.retain(|name| !kassiber_ai::consent::explicit_confirmation(name));
+        if matched.is_empty() {
+            return;
+        }
+    }
     if let Some(index) = matched.iter().position(|name| name == review::TOOL_NAME) {
         io.write(
             Target::Out,
@@ -1760,14 +1781,18 @@ fn render_allowed(args: &Args, allowed: &[String], io: &mut Io<'_>) {
     if args.yes {
         io.write(
             Target::Out,
-            "Mutating tools are allowed for this session (--yes), except ui.review.apply.\n",
+            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership and private links.\n",
         );
         return;
     }
     let mutating = mutating_tool_names();
     let mut flagged: Vec<String> = split_tool_names(&args.allow_tool)
         .into_iter()
-        .filter(|name| mutating.contains(name) && name != review::TOOL_NAME)
+        .filter(|name| {
+            mutating.contains(name)
+                && name != review::TOOL_NAME
+                && !kassiber_ai::consent::explicit_confirmation(name)
+        })
         .collect();
     flagged.sort();
     let mut lines: Vec<String> = flagged
@@ -2078,6 +2103,23 @@ mod tests {
         let names = split_tool_names(&["ui_journals_process, status".into()]);
         assert!(names.contains(&"ui.journals.process".to_owned()));
         assert!(names.contains(&"status".to_owned()));
+    }
+
+    #[test]
+    fn workbook_confirmation_cannot_be_scripted() {
+        let mut options = args();
+        options.yes = true;
+        for tool in [
+            "ui.chat_files.wallets.apply",
+            "ui.chat_files.reference.apply",
+        ] {
+            options.allow_tool = vec![tool.to_owned()];
+            assert_eq!(
+                policy_decision(&options, tool, false).as_deref(),
+                Some("deny")
+            );
+            assert_eq!(policy_decision(&options, tool, true), None);
+        }
     }
 
     #[test]

@@ -194,8 +194,8 @@ pub struct Artifacts {
     pub signing: Vec<super::keys::Signing>,
     /// The text of each signing find and what it is masked as.
     secrets: Vec<(String, &'static str)>,
-    /// `(sheet, row, column)` of cells that are one word of a word list.
-    masked_cells: std::collections::BTreeSet<(usize, usize, usize)>,
+    /// `(sheet, row, column)` of cells that form a word list.
+    pub(super) masked_cells: std::collections::BTreeSet<(usize, usize, usize)>,
     by_target: BTreeMap<String, usize>,
 }
 impl Artifacts {
@@ -278,12 +278,13 @@ impl Artifacts {
             || !self.keys.is_empty()
             || workbook.sheets.iter().any(|sheet| {
                 sensitive(&sheet.name)
-                    || sheet
-                        .comments
-                        .iter()
-                        .any(|comment| sensitive(&comment.text))
+                    || sheet.comments.iter().any(|comment| {
+                        sensitive(&comment.text) || comment.by.as_deref().is_some_and(sensitive)
+                    })
                     || sheet.hyperlinks.iter().any(|link| {
-                        link.target.as_deref().is_some_and(sensitive) || sensitive(&link.display)
+                        link.target.as_deref().is_some_and(sensitive)
+                            || link.location.as_deref().is_some_and(sensitive)
+                            || sensitive(&link.display)
                     })
                     || sheet
                         .rows
@@ -315,7 +316,7 @@ impl Artifacts {
         }
         out
     }
-    /// Whether the cell is one word of a word list written one word per cell.
+    /// Whether the cell is part of a word list split across cells.
     pub fn masked_cell(&self, sheet_index: usize, row: usize, column: usize) -> bool {
         self.masked_cells.contains(&(sheet_index, row, column))
     }
@@ -716,6 +717,14 @@ impl Scan {
                 Some((id, output)) if hex64(id) && output.bytes().all(|b| b.is_ascii_digit()) => id,
                 _ => segment,
             };
+            // Opaque share ids and API tokens are often 64 hex digits.
+            // Only a named explorer field gives a hash its meaning.
+            if hex64(value)
+                && !TRANSACTION_SEGMENTS.contains(&before.as_str())
+                && !BLOCK_SEGMENTS.contains(&before.as_str())
+            {
+                continue;
+            }
             if !value.is_empty()
                 && value.len() <= 8
                 && value.bytes().all(|b| b.is_ascii_digit())

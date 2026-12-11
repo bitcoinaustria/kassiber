@@ -4,12 +4,16 @@ use crate::executor::Book;
 use crate::ToolError;
 use kassiber_envelope::{get, s, set};
 use kassiber_pyjson::{Key, Value};
-/// The four readers, in the order a model uses them.
-pub const TOOL_NAMES: [&str; 4] = [
+/// Tools available for a staged table.
+pub const TOOL_NAMES: [&str; 8] = [
     "ui.chat_files.inspect",
     "ui.chat_files.artifacts",
     "ui.chat_files.keys",
     "ui.chat_files.match",
+    "ui.chat_files.wallets.plan",
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.plan",
+    "ui.chat_files.reference.apply",
 ];
 /// What a tool asks of the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,4 +97,56 @@ fn without_file(arguments: &Value) -> Value {
         ),
         _ => Value::Dict(Vec::new()),
     }
+}
+
+/// Separate from View so no reader can select an apply via its arguments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    WalletsPlan,
+    WalletsApply,
+    ReferencePlan,
+    ReferenceApply,
+}
+
+pub fn action_for_ai(
+    action: Action,
+    arguments: &Value,
+    state: &Value,
+    book: &mut dyn Book,
+    local_preview: bool,
+) -> Result<Value, ToolError> {
+    let file = crate::chat::files::ai_chat_file(
+        state,
+        arguments,
+        Some(&crate::chat::files::CHAT_TABLE_KINDS),
+    )?;
+    let path = get(&file, "source_file")
+        .map(kassiber_envelope::py_str)
+        .unwrap_or_default();
+    let mut passed = without_file(arguments);
+    if local_preview {
+        if let Value::Dict(fields) = &mut passed {
+            fields.retain(|(key, _)| {
+                ![
+                    "expected_input_version",
+                    "expected_content_sha256",
+                    "plan_digest",
+                ]
+                .iter()
+                .any(|name| *key == Key::from(*name))
+            });
+        }
+    }
+    let mut result = book.workbook_action(
+        action,
+        &path,
+        &passed,
+        local_preview || crate::executor::full_access(state),
+    )?;
+    set(
+        &mut result,
+        "file_id",
+        get(&file, "id").cloned().unwrap_or(Value::Null),
+    );
+    Ok(result)
 }

@@ -13,6 +13,7 @@ pub mod artifacts;
 pub mod key_wallets;
 pub mod keys;
 pub mod matching;
+pub mod reference;
 pub mod structure;
 mod view;
 pub use artifacts::Artifacts;
@@ -20,6 +21,13 @@ pub use view::{
     artifacts, artifacts_of, inspect, inspect_of, Access, DEFAULT_ARTIFACTS, DEFAULT_ROWS,
     MAX_ARTIFACTS, MAX_ROWS,
 };
+
+/// The open book that a workbook plan is bound to.
+pub struct Book<'a> {
+    pub conn: &'a kassiber_store::rusqlite::Connection,
+    pub workspace_id: &'a str,
+    pub profile_id: &'a str,
+}
 
 #[cfg(test)]
 mod tests;

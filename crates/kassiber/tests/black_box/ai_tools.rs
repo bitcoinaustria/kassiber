@@ -1490,6 +1490,7 @@ fn identify_workbook_is_local_and_never_prints_signing_material() {
     assert_eq!(data["workbook_summary"]["sheets"], 2, "{result}");
     assert_eq!(data["workbook_summary"]["signing_material"], 1);
     assert!(data["matches"].to_string().contains(&known));
+    assert_eq!(data["artifacts"]["links"][0]["host"], "mempool.space");
     for withheld in ["abandon", "sig=hidden", "://"] {
         assert!(!result.to_string().contains(withheld));
     }
@@ -1498,4 +1499,260 @@ fn identify_workbook_is_local_and_never_prints_signing_material() {
         .json();
     assert_eq!(refused["error"]["code"], "validation");
     assert_eq!(sandbox.dump(), before);
+}
+
+/// One chat-file tool call through the daemon, as the chat loop runs it
+/// once the user approved (`consented`): the model's copy of the result,
+/// checked for what must never be in it.
+fn chat_file_call(
+    sandbox: &Sandbox,
+    name: &str,
+    arguments: Value,
+    id: &str,
+    state: Value,
+    consented: bool,
+) -> Value {
+    let mut request = tool(name, arguments, id, state);
+    if !consented {
+        request["args"]["state"]["consented_call_ids"] = json!([]);
+    }
+    request["request_id"] = json!(id);
+    let records: Vec<Value> = sandbox
+        .daemon(&[request])
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|record| record["request_id"] != "stop")
+        .collect();
+    let record = records.last().unwrap();
+    let copy = record["data"]["output"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: {record}"));
+    let mut found = Vec::new();
+    blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
+    assert!(found.is_empty(), "the model reads <redacted> at {found:?}");
+    for withheld in ["://", "secretquery", &*sandbox.base.to_string_lossy()] {
+        assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
+    }
+    output(record)
+}
+
+/// `ui_chat_files_keys`, `ui_chat_files_wallets_plan` and `_apply`
+/// (docs/reference/ai.md#keys-in-a-workbook) through the daemon and a real
+/// book: the keys of an attached file are read and compared with the book
+/// without the key text reaching any result, the missing one becomes a
+/// watch-only wallet only with the consent bound to its call, and the
+/// address it derives is then the book's own. The sandbox forbids every
+/// socket (`KASSIBER_TEST_NO_EGRESS=strict`): none of this contacts a network.
+#[test]
+fn test_keys_in_an_attached_file_become_watch_only_wallets() {
+    // BIP32 test vector 1's master key, `wpkh(MASTER/0/*)`'s first address,
+    // BIP84's "abandon … about" account key, and BIP32 test vector 1's
+    // master signing key: published test vectors.
+    const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+    const MASTER_P2WPKH: &str = "bc1qp5wfcq48h6d63wyy9qz0awtpfqwwv4sma86mhz";
+    const ZPUB: &str = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+    const SIGNING: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+    let sandbox = sandbox("desktop");
+    sandbox.sql(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','2025');",
+    );
+    let notes = sandbox.base.join("Wallets Mustermann.csv");
+    std::fs::write(
+        &notes,
+        format!(
+            "Notiz,Key,Adresse\n\
+             Cold storage,{MASTER},{MASTER_P2WPKH}\n\
+             Spending,{ZPUB},\n\
+             Backup,{SIGNING},\n"
+        ),
+    )
+    .unwrap();
+    let files = json!({"chat_files": [{"id": "file-1",
+        "source_file": notes.to_string_lossy(), "filename": "Wallets Mustermann.csv",
+        "kind": "delimited", "new": true, "token": "t"}]});
+    let local = state(LOCAL, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files.clone());
+    let wallets =
+        || sandbox.query_strings("SELECT label FROM wallets WHERE profile_id = 'p' ORDER BY label");
+    let call = |name: &str, arguments: Value, id: &str, state: Value, consented: bool| -> Value {
+        let out = chat_file_call(&sandbox, name, arguments, id, state, consented);
+        let text = out.to_string();
+        for secret in [
+            MASTER,
+            ZPUB,
+            SIGNING,
+            &MASTER[20..60],
+            &ZPUB[20..60],
+            &SIGNING[20..60],
+        ] {
+            assert!(!text.contains(secret), "{name} shows a key: {text}");
+        }
+        out
+    };
+    let before = sandbox.dump();
+    // No alternative ledger or managed-copy route can retain this file.
+    for state in [&local, &remote] {
+        for (tool, args) in [
+            ("ui_wallets_analyze_file", json!({"file":"file-1"})),
+            (
+                "ui_wallets_import_attachment_plan",
+                json!({"file":"file-1","new_wallet":{"label":"Import"}}),
+            ),
+            (
+                "ui_attachments_add_from_chat",
+                json!({"file":"file-1","transaction":"a"}),
+            ),
+        ] {
+            let refused = call(tool, args, "blocked", state.clone(), true);
+            assert_eq!(
+                refused["reason"], "workbook_contains_wallet_material",
+                "{tool}: {refused}"
+            );
+        }
+    }
+    assert_eq!(sandbox.dump(), before);
+    let read = call(
+        "ui_chat_files_keys",
+        json!({"file": "file-1"}),
+        "keys",
+        local.clone(),
+        true,
+    );
+    let data = &read["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_keys", "{read}");
+    assert_eq!(data["contacted_network"], false);
+    assert_eq!(data["summary"]["keys"]["in_file"], 2, "{data}");
+    assert_eq!(data["summary"]["keys"]["not_in_book"], 2);
+    assert_eq!(data["summary"]["signing_material"]["found"], 1);
+    assert_eq!(
+        data["summary"]["addresses"]["derived_by_file_key_not_in_book"],
+        1
+    );
+    assert_eq!(data["keys"][0]["ref"], "K1");
+    assert_eq!(
+        data["keys"][0]["derives"]["addresses"][0]["address"],
+        MASTER_P2WPKH
+    );
+    // A restricted provider reads states and counts, no place or address.
+    let restricted = call(
+        "ui_chat_files_keys",
+        json!({}),
+        "keys_r",
+        remote.clone(),
+        true,
+    );
+    let shown = restricted.to_string();
+    for withheld in [MASTER_P2WPKH, "Cold storage", "Mustermann"] {
+        assert!(!shown.contains(withheld), "{withheld} in {shown}");
+    }
+    assert_eq!(restricted["envelope"]["data"]["summary"], data["summary"]);
+    // The plan: one watch-only wallet, its script type from the address the
+    // key derives; nothing written.
+    let selection = json!({"file": "file-1", "wallets": [{"key": "K1", "label": "Cold storage"}]});
+    let planned = call(
+        "ui_chat_files_wallets_plan",
+        selection.clone(),
+        "plan",
+        local.clone(),
+        true,
+    );
+    let plan = &planned["envelope"]["data"];
+    assert_eq!(plan["kind"], "chat_file_wallets_plan", "{planned}");
+    assert_eq!(plan["ready"], true, "{plan}");
+    assert_eq!(plan["wallets"][0]["script_types"], json!(["p2wpkh"]));
+    assert_eq!(
+        plan["wallets"][0]["first_receive_addresses"][0]["address"],
+        MASTER_P2WPKH
+    );
+    assert_eq!(sandbox.dump(), before);
+    let mut binding = selection.clone();
+    for (key, value) in plan["apply_with"].as_object().unwrap() {
+        binding[key] = value.clone();
+    }
+    // Not without the consent bound to its call.
+    let unasked = call(
+        "ui_chat_files_wallets_apply",
+        binding.clone(),
+        "unasked",
+        local.clone(),
+        false,
+    );
+    assert_eq!(unasked["reason"], "consent_required", "{unasked}");
+    assert_eq!(sandbox.dump(), before);
+    let applied = call(
+        "ui_chat_files_wallets_apply",
+        binding.clone(),
+        "apply",
+        local.clone(),
+        true,
+    );
+    let receipt = &applied["envelope"]["data"];
+    assert_eq!(receipt["kind"], "chat_file_wallets_receipt", "{applied}");
+    assert_eq!(receipt["applied"], true);
+    assert_eq!(receipt["synced"], false);
+    assert!(
+        wallets().contains(&"Cold storage".to_owned()),
+        "{:?}",
+        wallets()
+    );
+    // The book now owns the address the key derives.
+    let matched = call(
+        "ui_chat_files_match",
+        json!({"types": ["addresses"]}),
+        "match",
+        local.clone(),
+        true,
+    );
+    let address = &matched["envelope"]["data"]["addresses"][0];
+    assert_eq!(address["identify"]["status"], "owned", "{matched}");
+    assert_eq!(address["identify"]["wallets"], json!(["Cold storage"]));
+    // Applied again: nothing more.
+    let again = call("ui_chat_files_wallets_apply", binding, "again", local, true);
+    assert_eq!(
+        again["envelope"]["data"]["already_applied"], true,
+        "{again}"
+    );
+}
+
+#[test]
+fn workbook_reference_requires_a_matched_row_and_consent_and_never_fetches() {
+    let sandbox = sandbox("desktop");
+    let path = sandbox.base.join("old.csv");
+    let url = "https://drive.example/private/document?sig=secretquery";
+    let write = |url: &str| {
+        std::fs::write(&path, format!("tx,invoice\n{},{url}\n", "a".repeat(64))).unwrap()
+    };
+    write(url);
+    let local = state(
+        LOCAL,
+        "desktop",
+        json!({"chat_files":[{"id":"file-1","source_file":path.to_string_lossy(),"filename":"old.csv","kind":"delimited","new":true,"token":"t"}]}),
+    );
+    let call = |name: &str, args: Value, approved: bool| {
+        chat_file_call(&sandbox, name, args, "ref", local.clone(), approved)
+    };
+    let plan = "ui_chat_files_reference_plan";
+    let apply = "ui_chat_files_reference_apply";
+    let mut selection = json!({"file":"file-1","ref":"L1","sheet":1,"cell":"B2","transaction":"b"});
+    let before = sandbox.dump();
+    assert_eq!(call(plan, selection.clone(), true)["ok"], false);
+    selection["transaction"] = json!("a");
+    let preview = call(plan, selection.clone(), true);
+    let data = &preview["envelope"]["data"];
+    assert_eq!(data["host"], "drive.example", "{preview}");
+    for (field, value) in data["apply_with"].as_object().unwrap() {
+        selection[field] = value.clone();
+    }
+    assert_eq!(call(apply, selection.clone(), false)["ok"], false);
+    write("https://drive.example/replaced");
+    assert_eq!(call(apply, selection.clone(), true)["ok"], false);
+    assert_eq!(sandbox.dump(), before);
+    write(url);
+    let kept = call(apply, selection.clone(), true);
+    assert_eq!(kept["envelope"]["data"]["applied"], true, "{kept}");
+    assert_eq!(
+        call(apply, selection, true)["envelope"]["data"]["already_attached"],
+        true
+    );
+    assert_eq!(sandbox.query_strings("SELECT source_url FROM attachments WHERE transaction_id='a' AND source_url LIKE 'https://drive.example/%'"),[url]);
 }

@@ -507,7 +507,11 @@ fn window(
                 "host": link.host,
                 "via": source.via.as_str(),
             });
-            if let Some(display) = &link.display {
+            if let Some(display) = link
+                .display
+                .as_ref()
+                .filter(|_| found.masked_cells.is_empty())
+            {
                 out["display"] = json!(shown(display, found, MAX_LABEL_TEXT).0);
             }
             out
@@ -518,7 +522,7 @@ fn window(
                 "cell": link.range.a1(),
                 "class": "internal",
                 "location": shown(location, found, MAX_LABEL_TEXT).0,
-                "display": shown(&link.display, found, MAX_LABEL_TEXT).0,
+                "display": found.masked_cells.is_empty().then(|| shown(&link.display, found, MAX_LABEL_TEXT).0),
             })
         }
     };
@@ -725,7 +729,7 @@ fn link(link: &Link, found: &Artifacts) -> Json {
         "host": link.host,
         "extension": link.extension,
         "has_query": link.has_query,
-        "display": link.display.as_ref().map(|text| shown(text, found, MAX_LABEL_TEXT).0),
+        "display": link.display.as_ref().filter(|_| found.masked_cells.is_empty()).map(|text| shown(text, found, MAX_LABEL_TEXT).0),
     })
 }
 

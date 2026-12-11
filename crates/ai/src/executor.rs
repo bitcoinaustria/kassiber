@@ -392,6 +392,15 @@ pub trait Book {
     ) -> Result<Value, ToolError> {
         Err(not_native(view.tool(), "this book").into())
     }
+    fn workbook_action(
+        &mut self,
+        _action: crate::workbook::Action,
+        _path: &str,
+        _args: &Value,
+        _full: bool,
+    ) -> Result<Value, ToolError> {
+        Err(not_native("workbook action", "this book").into())
+    }
     /// `core_attachment_import.plan_or_apply(conn, profile, source_file=...,
     /// request=..., expected=...)` over the chat's staged file: the plan
     /// (`expected` absent) or the consented apply.
@@ -851,6 +860,8 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
     let added: Vec<&ToolEntry> = definitions
         .iter()
         .copied()
+        // Only the chat loop with a staged table can grant these tools.
+        .filter(|tool| !crate::workbook::TOOL_NAMES.contains(&tool.name.as_str()))
         .filter(|tool| {
             !advertised
                 .iter()

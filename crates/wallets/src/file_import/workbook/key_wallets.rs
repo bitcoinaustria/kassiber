@@ -14,13 +14,8 @@
 //! network than the book's, and a bare xpub whose script type neither the
 //! caller nor the file's addresses state.
 use super::artifacts::Artifacts;
-pub struct Book<'a> {
-    pub conn: &'a kassiber_store::rusqlite::Connection,
-    pub workspace_id: &'a str,
-    pub profile_id: &'a str,
-}
 use super::keys::{self, BookKeys, Key};
-use super::{a1, Access, Workbook};
+use super::{a1, Access, Book, Workbook};
 use crate::file_import::attachment::{digest as canonical_digest, input_version};
 use crate::{config, database_error, descriptors, lifecycle, network};
 use kassiber_envelope::{get, py_str, AppError};
@@ -50,7 +45,7 @@ const DOES_NOT_ESTABLISH: [&str; 6] = [
     "tax_classification",
     "custody",
 ];
-const READING: &str = "Each wallet is created watch-only from a key in the attached file, resolved on this computer by its ref; the key itself never leaves it. Creating a wallet contacts nothing and imports nothing: it has no transactions until it is synced, and ui_wallets_sync asks the user before contacting the wallet's backend. A wallet in the book makes the addresses its key derives the user's own for every later match, identify and journal run.";
+const READING: &str = "Each wallet is created watch-only from a key in the attached file, resolved on this computer by its ref; the key itself never leaves it. Creating a wallet contacts nothing and imports nothing: it has no transactions until it is synced, and sync is a separate network action. A wallet in the book makes the addresses its key derives the user's own for every later match, identify and journal run.";
 const WITHHELD: &str = "Labels, sheet names, cells, wallets, addresses and key origins are withheld from this provider; refs, forms, script types, states and counts are shown.";
 const RESTRICTED_KEYS: [&str; 6] = ["label", "wallet", "sheet", "cell", "address", "fingerprint"];
 const PLAN_KEYS: [&str; 1] = ["wallets"];
@@ -137,6 +132,14 @@ fn wanted(map: &Map<String, Json>) -> Result<Vec<Wanted>> {
             };
             let key = text("key")?.ok_or_else(|| invalid("each wallet needs key", hint))?;
             let label = text("label")?;
+            if label.as_deref().is_some_and(|label| {
+                !keys::scan(label).is_empty() || label.chars().any(char::is_control)
+            }) {
+                return Err(invalid(
+                    "Use a plain wallet label without key material.",
+                    hint,
+                ));
+            }
             if label
                 .as_ref()
                 .is_some_and(|label| label.chars().count() > MAX_LABEL_CHARS)
@@ -335,19 +338,23 @@ fn compute(
                 "wallet_id": wallet_id,
             }));
             already = Some((wallet_id, label));
+        } else if in_book.overlaps(key, &kinds) {
+            blockers.push(blocker("overlapping_wallet","An existing or retired wallet covers part of this selection. Review its history and select only missing script types."));
         } else {
             let (_, relations) = in_book.of(key);
             for mut wallet in relations {
                 wallet["code"] = json!("shares_keys_with_wallet");
-                wallet["message"] = json!("A wallet of this book holds some of the same keys with another script type or threshold: different addresses, so no double counting, but check with the user that both are meant.");
+                wallet["message"] = json!("A current or retired wallet shares keys. Check for overlapping addresses and double counting before adding it.");
                 warnings.push(wallet);
             }
         }
         let identity = (key.ids().to_vec(), types.clone());
-        if planned.contains(&identity) {
+        if planned.iter().any(|(ids, scripts)| {
+            *ids == identity.0 && scripts.iter().any(|kind| types.contains(kind))
+        }) {
             blockers.push(blocker(
                 "same_wallet_twice",
-                "Another wallet of this plan has the same keys and script types (a receive and a change descriptor of one wallet are one wallet): keep one.",
+                "Another wallet in this plan uses the same keys with overlapping script types. Keep one wallet.",
             ));
         }
         planned.push(identity);
@@ -468,7 +475,7 @@ fn compute(
     }
     ready &= !entries.is_empty();
     let digest = canonical_digest(&to_py(&json!({
-        "schema_version": PLAN_SCHEMA_VERSION,
+        "schema_version": PLAN_SCHEMA_VERSION, "workspace": book.workspace_id, "profile": book.profile_id,
         "content_sha256": workbook.sha256,
         "input_version": version,
         "book_network": bound,
@@ -601,7 +608,7 @@ fn receipt(created: Vec<Json>, already: bool, access: Access) -> Json {
         "wallets": created,
         "contacted_network": false,
         "synced": false,
-        "next": "The wallets are in the book but hold no transactions yet. Offer to sync them with ui_wallets_sync (wallet: its label); the app asks the user before contacting the wallet's backend. After the sync, call ui_chat_files_match again: the addresses these keys derive are then the user's own, and the transactions on them can be matched and kept as evidence.",
+        "next": "The wallets are watch-only. Check local matches again. Offer sync separately and explain which backend it would contact.",
     });
     if access != Access::Full {
         restrict(&mut out);

@@ -3,9 +3,8 @@
 //! Every key here is a published test vector or derived from one without
 //! hardening: BIP32 test vector 1's master key, BIP84's account key of the
 //! "abandon … about" mnemonic, and non-hardened children of the first.
-use super::super::key_wallets::Book;
 use super::super::tests::{segwit, sheet, text, written, xlsx};
-use super::super::{key_wallets, matching, view};
+use super::super::{key_wallets, matching, view, Book};
 use super::*;
 
 /// BIP32 test vector 1, chain m.
@@ -326,7 +325,7 @@ fn keys_are_compared_with_the_books_wallets_and_explain_the_files_addresses() {
             "in_file": 4,
             "owned_by_book_wallets": 1,
             "derived_by_file_key_not_in_book": 2,
-            "derived_by_file_key_in_book_beyond_its_scan": 0,
+            "derived_by_known_key_without_wallet_match": 0,
             "unexplained": 1,
             "other_chain_not_checked": 0,
         })
@@ -343,6 +342,10 @@ fn keys_are_compared_with_the_books_wallets_and_explain_the_files_addresses() {
     );
     assert_eq!(master["derives"]["addresses"][0]["address"], MASTER_P2WPKH);
     assert_eq!(
+        master["derives"]["addresses"][0]["matched_book_wallet"],
+        false
+    );
+    assert_eq!(
         master["derives"]["addresses"][0]["found_at"][0]["cell"],
         "B7"
     );
@@ -354,6 +357,7 @@ fn keys_are_compared_with_the_books_wallets_and_explain_the_files_addresses() {
     assert_eq!(master["sources"][0]["sheet"], "2019");
     // The zpub: the book's wallet watches the same key as p2wpkh.
     let zpub = key(&out, "K2");
+    assert_eq!(zpub["derives"]["addresses"][0]["matched_book_wallet"], true);
     assert_eq!(zpub["book"]["status"], "in_book");
     assert_eq!(
         zpub["book"]["wallets"],
@@ -678,6 +682,35 @@ fn copies_and_ledger_previews_refuse_keys_even_outside_the_selected_table() {
 }
 
 #[test]
+fn word_lists_in_grids_and_split_cells_stay_local() {
+    let words: Vec<_> = WORDS.split_whitespace().collect();
+    for (width, group) in [(4, 1), (2, 6), (1, 3)] {
+        let csv = words
+            .chunks(group)
+            .map(|w| w.join(" "))
+            .collect::<Vec<_>>()
+            .chunks(width)
+            .map(|row| row.join(","))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (_temp, path) = written("records.csv", csv.as_bytes());
+        let workbook = Workbook::read(&path).unwrap();
+        let found = Artifacts::extract(&workbook);
+        assert!(found.contains_wallet_material(&workbook));
+        for args in [json!({}), json!({"sheet":1})] {
+            let data = view::inspect_of(&workbook, &found, &args, Access::Full).unwrap();
+            assert!(!data.to_string().contains("abandon"));
+        }
+        assert!(
+            crate::file_import::attachment::with_checked_table::<()>(&path, |_| panic!(
+                "copy reached"
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn crossing_word_lists_are_both_masked_and_block_copying() {
     let csv = format!(
         "{}\n{}",
@@ -693,5 +726,54 @@ fn crossing_word_lists_are_both_masked_and_block_copying() {
     assert!(
         crate::file_import::attachment::with_checked_table::<()>(&path, |_| panic!("copy reached"))
             .is_err()
+    );
+}
+
+#[test]
+fn a_known_key_does_not_make_another_script_owned() {
+    let f = Fixture::new(None);
+    let args = json!({"wallets":[{"key":"K1","script_types":["p2tr"]}]});
+    f.apply(args.clone(), &f.plan(args)).unwrap();
+    let out = f.keys(json!({"scan_to_index": 1}), Access::Full);
+    let master = key(&out, "K1");
+    assert_eq!(master["book"]["status"], "in_book");
+    let address = &master["derives"]["addresses"][0];
+    assert_eq!(address["address"], MASTER_P2WPKH);
+    assert_eq!(address["matched_book_wallet"], false);
+    assert_eq!(
+        out["summary"]["addresses"]["derived_by_known_key_without_wallet_match"],
+        1
+    );
+}
+
+#[test]
+fn adding_a_second_script_cannot_silently_duplicate_the_first() {
+    let f = Fixture::new(None);
+    let add = json!({"wallets":[{"key":"K1","script_types":["p2wpkh"],"label":"Original"}]});
+    let plan = f.plan(add.clone());
+    f.apply(add, &plan).unwrap();
+    let overlap = json!({"wallets":[{"key":"K1","script_types":["p2tr","p2wpkh"],"label":"More"}]});
+    let plan = f.plan(overlap.clone());
+    assert_eq!(plan["ready"], false);
+    assert_eq!(
+        plan["wallets"][0]["blockers"][0]["code"],
+        "overlapping_wallet"
+    );
+    let before = f.wallets();
+    assert!(f.apply(overlap, &plan).is_err());
+    assert_eq!(f.wallets(), before);
+}
+
+#[test]
+fn overlapping_scripts_in_one_plan_are_blocked_despite_different_order() {
+    let f = Fixture::new(None);
+    let plan = f.plan(json!({"wallets":[
+        {"key":"K1","script_types":["p2tr","p2wpkh"],"label":"One"},
+        {"key":"K1","script_types":["p2wpkh","p2tr"],"label":"Two"}
+    ]}));
+    assert_eq!(plan["ready"], false);
+    assert_eq!(
+        plan["wallets"][1]["blockers"][0]["code"],
+        "same_wallet_twice"
     );
 }

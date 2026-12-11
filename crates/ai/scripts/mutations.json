@@ -1335,7 +1335,7 @@
   {
     "id": "S12-mode-wait-recheck",
     "file": "crates/ai/src/consent.rs",
-    "find": "            if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {\n                break decision.to_owned();\n            }\n",
+    "find": "                if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses)\n                {\n                    break decision.to_owned();\n                }\n",
     "replace": "",
     "expect_failing": [
       "switching_modes_releases_a_waiting_call"
@@ -1747,8 +1747,8 @@
   {
     "id": "wire-attachment-restricted-withheld",
     "file": "crates/ai/src/chat_imports.rs",
-    "find": "        Ok(withhold_cell_values(&payload))",
-    "replace": "        Ok(payload)",
+    "find": "        withhold_cell_values(&payload)",
+    "replace": "        payload",
     "expect_failing": [
       "kassiber/black_box:test_attachment_import_flow_matches_python",
       "kassiber/black_box:test_attachment_import_plans_match_python"

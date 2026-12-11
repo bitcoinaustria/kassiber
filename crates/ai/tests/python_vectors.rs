@@ -102,10 +102,14 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.chat_files.artifacts",
     "ui.chat_files.keys",
     "ui.chat_files.match",
+    "ui.chat_files.wallets.plan",
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.plan",
+    "ui.chat_files.reference.apply",
 ];
 
 /// Rust-only tools and their capabilities, checked here since Python's vectors lack them.
-const RUST_ONLY: [(&str, &[&str]); 18] = [
+const RUST_ONLY: [(&str, &[&str]); 22] = [
     ("ui.sources.coverage", &["operations", "wallets"]),
     ("ui.sources.attest_coverage", &["operations", "wallets"]),
     ("ui.reports.wealth_preview", &["reports"]),
@@ -136,6 +140,10 @@ const RUST_ONLY: [(&str, &[&str]); 18] = [
     ("ui.chat_files.artifacts", &["wallets"]),
     ("ui.chat_files.keys", &["wallets"]),
     ("ui.chat_files.match", &["wallets"]),
+    ("ui.chat_files.wallets.plan", &["wallets"]),
+    ("ui.chat_files.wallets.apply", &["wallets"]),
+    ("ui.chat_files.reference.plan", &["wallets"]),
+    ("ui.chat_files.reference.apply", &["wallets"]),
 ];
 
 fn python_tools() -> impl Iterator<Item = &'static kassiber_ai::ToolEntry> {

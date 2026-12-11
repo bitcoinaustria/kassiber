@@ -809,6 +809,15 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "chat workbook matching"))
     }
+    fn workbook_action(
+        &mut self,
+        _action: kassiber_ai::workbook::Action,
+        _path: &str,
+        _args: &Value,
+        _access: kassiber_wallets::file_import::workbook::Access,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "chat workbook action"))
+    }
     /// `_local_document_reader(conn, name)`: the on-device vision provider
     /// that reads a chat's photos and PDFs.
     fn document_reader(&mut self, _name: &Value) -> Result<Value, AppError> {

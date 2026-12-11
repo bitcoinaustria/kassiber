@@ -355,8 +355,9 @@ machine):
   Network access (sync, rate fetches, maintenance that may refresh,
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
-- `full_access` approves every consented call without asking, once-only and
-  network tools included. Choosing it is the user's consent for that chat.
+- `full_access` approves ordinary calls automatically, including network tools.
+  Workbook wallet ownership and private link storage always require individual
+  confirmation, even after switching modes or passing `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
 (`{target_request_id, permission_mode}`) changes a running chat's mode and
@@ -1222,10 +1223,11 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting, except `ui.review.apply`: each custody
-review requires a fresh interactive answer to the daemon-validated preview.
+that chat session without prompting. Custody review, workbook wallet ownership
+and saving a private workbook link each require a fresh interactive answer to
+the daemon-validated preview.
 Neither `--allow-tool`, `/allow`, nor prior session consent bypasses that
-requirement, and non-interactive chat denies this tool. Use the explicit
+requirement, and non-interactive chat denies these tools. Use the explicit
 `review plan/apply` CLI for externally reviewed artifacts. Prefer the narrower
 `--allow-tool ui.journals.process` form when a script should approve only one
 tool. Machine and `--stream-json` runs never prompt interactively even on a
@@ -1640,8 +1642,8 @@ custody page's options keep the generic row.
 Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
-network access and anything permanent. **Full access** never asks, syncs and
-other network actions included. New chats start in the mode set at Settings →
+network access and anything permanent. **Full access** includes syncs and other network
+actions. It still asks about wallet ownership and private workbook links. New chats start in the mode set at Settings →
 Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
@@ -2667,3 +2669,23 @@ transport and provider protections against the
 - [`../plan/08-external-document-reconciliation.md`](../plan/08-external-document-reconciliation.md)
 - [Privacy & security](privacy-and-security.md)
 - [CLI proxy providers](ai-cli-proxy.md)
+
+### Keys in a workbook
+
+`ui_chat_files_wallets_plan` accepts selected watch-only key references.
+The confirmation shows their source, network, script types and available
+fingerprints and receive addresses. Confirm only wallets you own. Adding
+a wallet affects future ownership checks and invalidates journals. It
+does not start a sync. A bare key needs evidence of the script type or
+the user's answer. Resolve ambiguity before applying.
+
+`ui_chat_files_reference_plan` accepts a link reference, sheet number,
+cell and exact transaction id. The row must contain one transaction hash
+matching that payment. The confirmation shows the host and payment.
+The full HTTPS URL including any share token becomes a normal attachment
+inside the book. Removing the attachment removes the reference. Kassiber
+does not retrieve the document or infer payment, custody or tax treatment.
+
+Both apply tools require a fresh decision for the recalculated plan. Each
+checks the book, input version, file hash and selection again under a write
+lock. Neither can be pre-allowed in a terminal session or invoked over MCP.

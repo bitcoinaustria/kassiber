@@ -596,7 +596,7 @@
   {
    "name": "ui.wallets.request_input",
    "wire_name": "ui_wallets_request_input",
-   "description": "Ask the user to connect a wallet you must not set up yourself: descriptor, xpub, address-list, Silent Payments, Liquid, Samourai, Lightning node, BTCPay or exchange API sources need wallet material or credentials that never belong in chat. Returns a typed handoff the desktop turns into a setup button; it creates nothing. Never ask the user to paste descriptors, xpubs, addresses or keys. When the descriptor or xpub is in a spreadsheet or delimited file attached to this chat, do not use this: ui_chat_files_keys and ui_chat_files_wallets_plan add it from the file without anyone copying it.",
+   "description": "Ask the user to connect a wallet you must not set up yourself: descriptor, xpub, address-list, Silent Payments, Liquid, Samourai, Lightning node, BTCPay or exchange API sources need wallet material or credentials that never belong in chat. Returns a typed handoff the desktop turns into a setup button; it creates nothing. Never ask the user to paste descriptors, xpubs, addresses or keys. For watch-only keys in an attached workbook use ui_chat_files_keys and ask which wallets belong to the user.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -685,7 +685,7 @@
   {
    "name": "ui.imports.rollback",
    "wire_name": "ui_imports_rollback",
-   "description": "Delete the rows one import run created, exactly as an unchanged ready plan from ui_imports_rollback_plan describes. The app asks the user for approval when you call it. Rows the run only enriched stay. Journals are invalidated.",
+   "description": "Delete the rows one import run created, after the user's consent, exactly as an unchanged ready plan from ui_imports_rollback_plan describes. Rows the run only enriched stay. Journals are invalidated.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -4209,7 +4209,7 @@
   {
    "name": "ui.attachments.add_from_chat",
    "wire_name": "ui_attachments_add_from_chat",
-   "description": "Keep a file the user attached to this chat as evidence on one transaction: a receipt, invoice, statement or screenshot that documents it. The app asks the user for approval when you call it. Name the file by its id from this turn's note. It stores a managed copy like attaching it in the transaction's evidence; it changes no accounting, and the user can remove it there.",
+   "description": "Keep a file from this chat on the specified transaction as a managed copy. Detected wallet material blocks spreadsheet copies. For a selected link use ui_chat_files_reference_plan instead. Attachments do not prove ownership or payment.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -4274,7 +4274,7 @@
   {
    "name": "ui.wallets.import_document.plan",
    "wire_name": "ui_wallets_import_document_plan",
-   "description": "Plan importing the ready rows of a document draft from ui_wallets_read_document into a file or exchange wallet (`wallet`) or a new one (`new_wallet`), without changing the book. Returns the rows to import and already present, date range, per-asset totals in msat, overlap with existing rows, warnings, blockers and `apply_with`. When `ready`, call ui_wallets_import_document_apply with the same draft, target and apply_with values, and tell the user what the plan holds; the app asks the user for approval when you call it, so do not ask for permission first. When a blocker names a fact only the user has, ask for that. Never alter or invent figures.",
+   "description": "Plan importing the ready rows of a document draft from ui_wallets_read_document into a file or exchange wallet (`wallet`) or a new one (`new_wallet`), without changing the book. Returns the rows to import and already present, date range, per-asset totals in msat, overlap with existing rows, warnings, blockers and `apply_with`. Show the user the plan; when `ready`, call ui_wallets_import_document_apply with the same draft, target and apply_with values. Never alter or invent figures.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -4326,7 +4326,7 @@
   {
    "name": "ui.wallets.import_document.apply",
    "wire_name": "ui_wallets_import_document_apply",
-   "description": "Import a document draft's ready rows exactly as an unchanged ready plan from ui_wallets_import_document_plan describes, and keep the document as evidence on each row. The app asks the user for approval when you call it and shows them the plan, so call it once the plan is ready. Refused when the document, the book or the effect changed since planning; then plan again. The run is recorded in the import history; because the document stays attached as evidence, rolling it back is done in the desktop, not with a tool.",
+   "description": "Import a document draft's ready rows exactly as an unchanged ready plan from ui_wallets_import_document_plan describes, after the user's consent, and keep the document as evidence on each row. Refused when the document, the book or the effect changed since planning; then plan again. The run is recorded in the import history; because the document stays attached as evidence, rolling it back is done in the desktop, not with a tool.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -9219,6 +9219,258 @@
    "summary_template": "Read the keys in the attached file",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.chat_files.wallets.plan",
+   "wire_name": "ui_chat_files_wallets_plan",
+   "description": "Plan adding watch-only wallets for keys in a spreadsheet or delimited file attached to this chat (`file`), named by their refs from ui_chat_files_keys, without changing anything. The key is read from the file on this computer; you never see or pass it. `wallets`: [{key: \"K1\", label?, script_types?, account?}], at most 20. A bare xpub or tpub states no script type: pass `script_types` (p2pkh, p2sh-p2wpkh, p2wpkh, p2tr; several are watched together) as the user said, or leave it out to use the ones with which the key derives this file's addresses; with neither, the plan blocks with script_types_needed and you ask the user. A key whose encoding or descriptor states its script type takes no script_types. Without a label the wallet is named after the sheet and cell.\n\nEach wallet shows `label`, `wallet_kind`, `script_types` and `script_types_basis`, `network` (the book's), `multisig`, `origins`, `first_receive_addresses` and where the key was found (`found_at`), with `blockers` (`already_in_book` names the wallet that watches it; `other_network`, `script_types_needed`, `script_type_conflict`, `same_wallet_twice`, `label_taken`, `unknown_account`, `wallet_config_refused`, or the key's own problem) and `warnings` (`shares_keys_with_wallet`). Returns `counts`, `effects`, `ready`, `plan_digest` and `apply_with`.  Only propose a wallet the user identifies as theirs. Ask if ownership or script type is unclear. Never add keys just because they are present or derive a payment address.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallets"
+    ],
+    "properties": {
+     "file": {
+      "type": "string",
+      "pattern": "^file-[1-9]$",
+      "description": "Attached file id from this turn's note; optional if only one spreadsheet or delimited file is attached."
+     },
+     "wallets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "description": "The wallets to add, one per key ref.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "key"
+       ],
+       "properties": {
+        "key": {
+         "type": "string",
+         "pattern": "^K[1-9][0-9]{0,3}$",
+         "description": "A key ref from ui_chat_files_keys, such as K3. Never the key itself."
+        },
+        "label": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 120,
+         "description": "The wallet's name; default: after the sheet and cell the key is in."
+        },
+        "script_types": {
+         "type": "array",
+         "uniqueItems": true,
+         "minItems": 1,
+         "maxItems": 4,
+         "items": {
+          "type": "string",
+          "enum": [
+           "p2pkh",
+           "p2sh-p2wpkh",
+           "p2wpkh",
+           "p2tr"
+          ]
+         },
+         "description": "Only for a bare xpub or tpub: the script types the wallet used, as the user said; left out, the ones with which the key derives this file's addresses."
+        },
+        "account": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 120,
+         "description": "Account code or label; default the book's default account."
+        }
+       }
+      }
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.chat_files.wallets.plan",
+   "summary_template": "Plan wallets for keys in the attached file",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.chat_files.wallets.apply",
+   "wire_name": "ui_chat_files_wallets_apply",
+   "description": "Add only wallets the user identifies as their own. Pass the same wallets and apply_with from the ready plan. A separate ownership confirmation is required even with Full access. No sync runs. Offer sync separately.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallets",
+     "plan_digest",
+     "expected_content_sha256",
+     "expected_input_version"
+    ],
+    "properties": {
+     "file": {
+      "type": "string",
+      "pattern": "^file-[1-9]$",
+      "description": "Attached file id from this turn's note; optional if only one spreadsheet or delimited file is attached."
+     },
+     "wallets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "description": "The wallets to add, one per key ref.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "key"
+       ],
+       "properties": {
+        "key": {
+         "type": "string",
+         "pattern": "^K[1-9][0-9]{0,3}$",
+         "description": "A key ref from ui_chat_files_keys, such as K3. Never the key itself."
+        },
+        "label": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 120,
+         "description": "The wallet's name; default: after the sheet and cell the key is in."
+        },
+        "script_types": {
+         "type": "array",
+         "uniqueItems": true,
+         "minItems": 1,
+         "maxItems": 4,
+         "items": {
+          "type": "string",
+          "enum": [
+           "p2pkh",
+           "p2sh-p2wpkh",
+           "p2wpkh",
+           "p2tr"
+          ]
+         },
+         "description": "Only for a bare xpub or tpub: the script types the wallet used, as the user said; left out, the ones with which the key derives this file's addresses."
+        },
+        "account": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 120,
+         "description": "Account code or label; default the book's default account."
+        }
+       }
+      }
+     },
+     "plan_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "expected_content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.chat_files.wallets.apply",
+   "summary_template": "Add watch-only wallets from the attached file",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.chat_files.reference.plan",
+   "wire_name": "ui_chat_files_reference_plan",
+   "description": "Plan keeping a private HTTPS document or web link on a payment, with no fetch. Pass a staged file id, link ref (L1), one-based sheet index, cell (C2) and exact book transaction id from a txid match in that row. A link does not prove payment. Never send the URL.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "ref",
+     "sheet",
+     "cell",
+     "transaction"
+    ],
+    "properties": {
+     "file": {
+      "type": "string",
+      "pattern": "^file-[1-9]$",
+      "description": "Attached file id from this turn's note; optional if only one spreadsheet or delimited file is attached."
+     },
+     "ref": {
+      "type": "string"
+     },
+     "sheet": {
+      "type": "integer"
+     },
+     "cell": {
+      "type": "string"
+     },
+     "transaction": {
+      "type": "string"
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.chat_files.reference.plan",
+   "summary_template": "Preview saving a private document link",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.chat_files.reference.apply",
+   "wire_name": "ui_chat_files_reference_apply",
+   "description": "Keep the selected private URL without fetching it, after separate confirmation. Repeat the reference plan inputs plus apply_with. Remove with ui_attachments_remove. No accounting change.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "plan_digest",
+     "expected_content_sha256",
+     "expected_input_version",
+     "ref",
+     "sheet",
+     "cell",
+     "transaction"
+    ],
+    "properties": {
+     "file": {
+      "type": "string",
+      "pattern": "^file-[1-9]$",
+      "description": "Attached file id from this turn's note; optional if only one spreadsheet or delimited file is attached."
+     },
+     "plan_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "expected_content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "ref": {
+      "type": "string"
+     },
+     "sheet": {
+      "type": "integer"
+     },
+     "cell": {
+      "type": "string"
+     },
+     "transaction": {
+      "type": "string"
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.chat_files.reference.apply",
+   "summary_template": "Save a private document link",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {
@@ -9577,6 +9829,8 @@
    "ui.chain_analysis.datasets.import.start",
    "ui.chain_analysis.sources.authorize",
    "ui.chain_analysis.sources.run",
+   "ui.chat_files.reference.apply",
+   "ui.chat_files.wallets.apply",
    "ui.custody.review.apply",
    "ui.imports.rollback",
    "ui.journals.quarantine.resolve",
@@ -9628,7 +9882,11 @@
    "ui.chat_files.artifacts",
    "ui.chat_files.inspect",
    "ui.chat_files.keys",
-   "ui.chat_files.match"
+   "ui.chat_files.match",
+   "ui.chat_files.reference.apply",
+   "ui.chat_files.reference.plan",
+   "ui.chat_files.wallets.apply",
+   "ui.chat_files.wallets.plan"
   ]
  }
 }

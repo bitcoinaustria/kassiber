@@ -118,7 +118,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Nie fragen. Führt jede Änderung ohne Rückfrage aus, auch Syncs und andere Netzwerkaktionen."
+        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Wallets und private Links aus Tabellen brauchen weiterhin eine Bestätigung."
       },
       "notApplied": {
         "title": "Berechtigungsmodus für diese Antwort nicht geändert",
@@ -647,6 +647,24 @@
     "continuationDetails": "Details zum Fortsetzen"
   },
   "consent": {
+    "workbook": {
+      "walletTitle": "Wallets zur Beobachtung hinzufügen",
+      "linkTitle": "Beleglink speichern",
+      "own": "Das sind meine Wallets",
+      "save": "Link speichern",
+      "ownership": "Bestätige nur, wenn alle angeführten Wallets dir gehören. Kassiber behandelt ihre Adressen bei künftigen Abgleichen und Journalen als deine eigenen. Es startet keine Synchronisierung.",
+      "privacy": "Kassiber speichert die vollständige URL samt möglichem Zugriffstoken bei dieser Transaktion. Der Link wird nicht geöffnet. Das Journal bleibt unverändert.",
+      "hidden": "Blende sensible Daten ein, um die Angaben zu prüfen und zu bestätigen.",
+      "host": "Website",
+      "source": "Blatt und Zelle",
+      "payment": "Zahlung",
+      "txid": "Transaktionshash",
+      "wallet": "Wallet",
+      "scripts": "Skripttypen",
+      "fingerprint": "Fingerabdruck",
+      "address": "Erste Empfangsadresse",
+      "check": "Prüfen"
+    },
     "arguments": "Argumente",
     "apply": {
       "description": "Prüfe die von Kassiber neu berechneten Auswirkungen. Diese Freigabe gilt für den gesamten unten gezeigten Plan.",

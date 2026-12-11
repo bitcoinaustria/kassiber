@@ -3195,7 +3195,7 @@ the selected book. This is a local read. It accepts XLSX, XLSM and delimited
 text. The older `--csv` option reads text only. Use `--scan-to-index` to
 control offline derivation. Network verification cannot be combined with
 `--workbook`. For another page pass the `workbook_summary.next_offset` as
-`--workbook-offset`. The two result lists may overlap across pages when one
+`--workbook-offset`. The match, key and link result lists may overlap across pages when one
 reaches its size limit first. Deduplicate by identifier or key reference.
 
 The manifest describes sheets, hidden state, ranges, suggested tables and

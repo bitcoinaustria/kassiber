@@ -27,7 +27,7 @@ use crate::catalog::load_tools_entry;
 use crate::catalog::{get_tool_py, KindClass};
 use crate::consent::CONSENT_TIMEOUT;
 use crate::executor::{
-    denial_for, execute_read_only, is_advertised, model_output, parse_tool_call,
+    denial_for, execute_read_only, is_advertised, model_copy, parse_tool_call,
     run_auto_reads_pinned, take_failure_trace, tool_result_denied, tool_result_record, ParsedCall,
     ReadHost, Runtime,
 };
@@ -881,6 +881,9 @@ impl Worker {
             .any(|kind| files::CHAT_TABLE_KINDS.contains(&kind.as_str()))
         {
             offered_for_files.extend(crate::workbook::TOOL_NAMES);
+        } else {
+            // The full profile also includes tools that require a staged file.
+            entries.retain(|entry| !crate::workbook::TOOL_NAMES.contains(&entry.name.as_str()));
         }
         for name in offered_for_files {
             if let Some(entry) = crate::catalog::get_tool(name) {
@@ -1279,12 +1282,7 @@ impl Worker {
                     ("call_id", Value::Str(call.call_id.clone())),
                     // A visual's rows are for the screen; the model reads
                     // its digest.
-                    (
-                        "output",
-                        s(model_output(&crate::visuals::tool_result_for_model(
-                            &redact_ai_tool_result(&result),
-                        ))),
-                    ),
+                    ("output", s(model_copy(&result))),
                 ]));
                 if chat.is_cancelled() {
                     finish_reason = Some("cancelled".into());

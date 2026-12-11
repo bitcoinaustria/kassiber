@@ -118,6 +118,24 @@ impl Book for FakeBook<'_> {
         }
         Ok(dict([("read", s(kind))]))
     }
+    fn workbook_action(
+        &mut self,
+        step: kassiber_ai::workbook::Action,
+        _path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        use kassiber_ai::workbook::Action;
+        assert!(
+            matches!(step, Action::WalletsPlan | Action::ReferencePlan),
+            "denied apply reached the store"
+        );
+        assert!(full);
+        assert!(get(args, "plan_digest").is_none());
+        Ok(load(
+            r#"{"ready":true,"plan_digest":"recomputed","source":"C2"}"#,
+        ))
+    }
     fn mutate(
         &mut self,
         kind: &str,
@@ -1533,4 +1551,45 @@ fn a_cli_proxy_codex_chat_in_full_access_writes_over_responses_without_asking() 
         Some(&s("max"))
     );
     assert!(provider.bodies("chat/completions").is_empty());
+}
+
+#[test]
+fn full_access_still_shows_recomputed_workbook_confirmations() {
+    for name in [
+        "ui_chat_files_wallets_apply",
+        "ui_chat_files_reference_apply",
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        let args = r#"{"file":"file-1","plan_digest":"recomputed"}"#;
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("call_book", name, args)], None),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "call_book", "deny"));
+        let mut task = turn(&provider, &registry, TOOLS);
+        kassiber_envelope::set(
+            &mut task.state,
+            "chat_files",
+            load(
+                r#"[{"id":"file-1","kind":"delimited","filename":"old.csv","source_file":"/unused/old.csv","new":true}]"#,
+            ),
+        );
+        task.chat.consent.set_permission_mode("full_access");
+        Worker::new(task).run(&mut host);
+        let card = consent_card(&host, "call_book");
+        assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+        let preview = get(&card, "arguments_preview").unwrap();
+        assert_eq!(get(preview, "status"), Some(&s("ready")));
+        assert_eq!(get(get(preview, "plan").unwrap(), "source"), Some(&s("C2")));
+        assert_eq!(
+            get(&host.result("call_book"), "reason"),
+            Some(&s("user_denied"))
+        );
+    }
 }

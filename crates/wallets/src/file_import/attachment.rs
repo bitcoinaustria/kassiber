@@ -695,7 +695,9 @@ fn reject_wallet_material(path: &str) -> Result<(), AppError> {
     use super::workbook::{Artifacts, Workbook};
     let workbook = Workbook::read(path)?;
     let found = Artifacts::extract(&workbook);
-    if found.contains_wallet_material(&workbook) {
+    if super::workbook::keys::masked(basename(path)) != basename(path)
+        || found.contains_wallet_material(&workbook)
+    {
         return Err(AppError::new(
             "workbook_contains_wallet_material",
             "This file appears to contain wallet keys or recovery words. Use workbook inspection instead of ledger analysis, import or attachment copying.",

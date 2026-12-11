@@ -614,6 +614,20 @@ fn mutate(
                 crate::chat_imports::import_document_for_ai(book, state, arguments, true)?,
             ))
         }),
+        "ui.chat_files.wallets.apply" | "ui.chat_files.reference.apply" => {
+            scoped(runtime, host, &mut |book, state| {
+                use crate::workbook::{action_for_ai, Action};
+                let action = if kind == "ui.chat_files.wallets.apply" {
+                    Action::WalletsApply
+                } else {
+                    Action::ReferenceApply
+                };
+                Ok(envelope(
+                    kind,
+                    action_for_ai(action, arguments, state, book, false)?,
+                ))
+            })
+        }
         "ui.imports.rollback" => scoped(runtime, host, &mut |book, state| {
             let full_access = crate::executor::full_access(state);
             Ok(envelope(

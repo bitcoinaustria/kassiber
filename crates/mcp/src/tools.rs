@@ -34,13 +34,17 @@ pub const MAX_CLIENT_NAME_CHARS: usize = 64;
 /// `UNAVAILABLE_TOOL_REASONS`: tools that need state only a chat or the
 /// desktop daemon holds. An MCP call is one finite operation against one
 /// pinned book.
-pub const UNAVAILABLE_TOOLS: [(&str, &str); 30] = [
+pub const UNAVAILABLE_TOOLS: [(&str, &str); 34] = [
     ("ui.wallets.analyze_file", "chat_attachment"),
     // Rust only: the reader and matcher of a chat's staged spreadsheet.
     ("ui.chat_files.inspect", "chat_attachment"),
     ("ui.chat_files.artifacts", "chat_attachment"),
     ("ui.chat_files.keys", "chat_attachment"),
     ("ui.chat_files.match", "chat_attachment"),
+    ("ui.chat_files.wallets.plan", "chat_attachment"),
+    ("ui.chat_files.wallets.apply", "chat_attachment"),
+    ("ui.chat_files.reference.plan", "chat_attachment"),
+    ("ui.chat_files.reference.apply", "chat_attachment"),
     ("ui.wallets.import_attachment.plan", "chat_attachment"),
     ("ui.wallets.import_attachment.apply", "chat_attachment"),
     ("ui.attachments.add_from_chat", "chat_attachment"),

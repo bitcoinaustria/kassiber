@@ -1814,3 +1814,19 @@ fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() 
 }
 
 mod ledger_tables;
+
+#[test]
+fn opaque_share_tokens_never_become_transaction_hashes() {
+    let opaque = "f1".repeat(32);
+    let known = "b3".repeat(32);
+    let csv = format!("Link\nhttps://drive.example/file/{opaque}?sig={opaque}#{opaque}\nhttps://explorer.example/?txid={known}\n");
+    let (_temp, path) = written("links.csv", csv.as_bytes());
+    let workbook = Workbook::read(&path).unwrap();
+    let found = Artifacts::extract(&workbook);
+    assert_eq!(found.txids.len(), 1);
+    assert_eq!(found.txids[0].txid, known);
+    for access in [Access::Full, Access::Restricted] {
+        let data = artifacts_of(&workbook, &found, &json!({}), access).unwrap();
+        assert!(!data.to_string().contains(&opaque));
+    }
+}

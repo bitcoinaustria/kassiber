@@ -179,6 +179,25 @@ impl AiBook for HostBook<'_> {
         .map_err(tool_error)
     }
 
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        use kassiber_wallets::file_import::workbook::Access;
+        let access = if full {
+            Access::Full
+        } else {
+            Access::Restricted
+        };
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .workbook_action(action, path, args, access)
+            .map_err(tool_error)
+    }
     fn attachment_import(
         &mut self,
         source_file: &str,

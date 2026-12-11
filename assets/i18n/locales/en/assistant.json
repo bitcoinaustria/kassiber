@@ -118,7 +118,7 @@
       },
       "full_access": {
         "label": "Full access",
-        "description": "Never ask. Runs every change without asking, syncs and other network actions included."
+        "description": "Approves changes and network actions automatically. Workbook ownership and private links still need confirmation."
       },
       "notApplied": {
         "title": "Permission mode not changed for this answer",
@@ -647,6 +647,24 @@
     "continuationDetails": "Continuation details"
   },
   "consent": {
+    "workbook": {
+      "walletTitle": "Add watch-only wallets",
+      "linkTitle": "Keep a document link",
+      "own": "These wallets are mine",
+      "save": "Save link",
+      "ownership": "Confirm only if every wallet listed belongs to you. Kassiber will treat its addresses as yours in future matches and journals. Adding a wallet does not start a sync.",
+      "privacy": "Kassiber will save the entire URL, including any access token, on this transaction. It will not open the link or change the journal.",
+      "hidden": "Show sensitive details to review and confirm.",
+      "host": "Website",
+      "source": "Sheet and cell",
+      "payment": "Payment",
+      "txid": "Transaction hash",
+      "wallet": "Wallet",
+      "scripts": "Script types",
+      "fingerprint": "Fingerprint",
+      "address": "First receive address",
+      "check": "Check"
+    },
     "arguments": "Arguments",
     "apply": {
       "description": "Review the effects recalculated by Kassiber. This approval covers the complete plan shown below.",

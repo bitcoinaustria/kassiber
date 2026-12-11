@@ -1224,7 +1224,8 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
 - **A chat's permission mode decides who approves its writes.** `approval`
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` approves every consented call, including
+  network still asks. `full_access` requires separate confirmation for workbook
+  wallet ownership and private links. It automatically approves ordinary calls including
   wallet sync, live-rate fetches, maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those
   requests in that chat, and each run is still recorded in the egress ledger.
@@ -1598,11 +1599,19 @@ The [reader](imports.md#workbooks-as-evidence) works locally on a staged
 file. With full agent access a remote provider can see selected cells and
 book matches. Links are represented by references, classes and hosts.
 Recognized extended keys, descriptors, WIF keys and runs of at least twelve
-English BIP39 words in text or adjacent cells along a row or column are
-masked. Detected wallet material also blocks ledger previews and the chat
+English BIP39 words in text or adjoining cells are masked. This includes
+phrases split across rows, columns or grids. Ordinary words can also match.
+Detected wallet material also blocks ledger previews and the chat
 paths for ledger imports and managed attachment copies. Checks use private
 temporary snapshots and apply to the bytes consumed by those paths.
 
 This detector cannot cover arbitrary encodings, layouts, languages, images
 or unparsed workbook parts. Never attach backups, seed phrases or spending
 keys. The original source and any pre-existing copies are unchanged.
+
+A [workbook link confirmation](ai.md#keys-in-a-workbook) stores the full
+selected HTTPS URL in the transaction's ordinary URL attachment, including
+any query or fragment. Treat copies and backups of that book accordingly.
+The model sees the reference and, where permitted, the host. No request
+goes to that host. Creating a watch-only wallet from a workbook also needs
+a fresh ownership confirmation and contacts no backend.
