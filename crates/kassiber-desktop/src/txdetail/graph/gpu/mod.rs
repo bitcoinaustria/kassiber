@@ -989,6 +989,8 @@ pub struct GlassCompositor {
 
 impl Compositor<App> for GlassCompositor {
     fn render(&mut self, f: &mut Frame<'_, App>) {
+        // A fallback frame must not keep a previous device's resize redraw alive.
+        self.pending = false;
         let key = f.device_key();
         // The adapter decides reduced effects (`crate::gpu`): a change rebuilds the view under it.
         if self.observed != Some(key) {
@@ -1052,7 +1054,6 @@ impl Compositor<App> for GlassCompositor {
         for v in self.views.values_mut() {
             v.seen = false;
         }
-        self.pending = false;
         // The part of each slot its scroll viewports show (window device pixels, x0 y0 x1 y1).
         let mut visible: HashMap<u32, [f32; 4]> = HashMap::new();
         for (mark, job) in &jobs {

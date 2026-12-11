@@ -1106,8 +1106,10 @@ not drawn) instead of blurred, which the CPU renderer would draw in the clear;
 turns snap to quarter turns; and the transaction graph draws its 2.5D view. A
 window that does draw on a software GPU also gets reduced effects: no backdrop
 blur (glass surfaces go nearly opaque instead) and reduced motion.
-`KASSIBER_REDUCED_EFFECTS=1` turns both on with any renderer and `=0` turns
-both off. Log exports and support bundles name the renderer and adapter. To
+`KASSIBER_REDUCED_EFFECTS=1` enables both on any renderer. With `=0`, a GPU
+uses full effects. Rune's CPU painter always keeps the compatible view so
+hidden values stay masked. Markdown log snapshots and support bundles name
+the renderer and include the adapter when the GPU draws the window. To
 diagnose a slow window, start `RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it
 prints the chosen adapter and why Rune picked it, and names any element that
 needed the GPU. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the

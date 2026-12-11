@@ -20,8 +20,9 @@
 //! (glass surfaces go nearly opaque to stay readable) and reduced motion, since every frame
 //! there redraws the whole window.
 //!
-//! `KASSIBER_REDUCED_EFFECTS=1` turns both on with any renderer and `=0` turns both off. The
-//! renderer and adapter go into log exports and support bundles ([`summary`]).
+//! `KASSIBER_REDUCED_EFFECTS=1` turns both on with any renderer. `=0` restores full effects
+//! on a GPU. The CPU painter always needs the compatible view, even with that override.
+//! See [`summary`] for the renderer in diagnostics.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -102,9 +103,18 @@ pub fn reduced_effects() -> bool {
 }
 
 /// Whether the view keeps to what Rune's CPU renderer draws (no layer blur, quarter turns only,
-/// no compositor effect slots): the env override, else the CPU renderer or a software adapter.
+/// no compositor effect slots). The override can only opt out on a GPU.
 pub fn cpu_safe() -> bool {
-    env_override().unwrap_or_else(|| CPU_RENDERER.load(Ordering::Relaxed) || software_adapter())
+    cpu_safe_for(
+        CPU_RENDERER.load(Ordering::Relaxed),
+        software_adapter(),
+        env_override(),
+    )
+}
+
+fn cpu_safe_for(cpu_renderer: bool, software: bool, preference: Option<bool>) -> bool {
+    // The CPU painter can drop a blur and reveal the value underneath it.
+    cpu_renderer || preference.unwrap_or(software)
 }
 
 /// What draws the window, for diagnostics.
@@ -221,6 +231,19 @@ mod tests {
         assert_eq!(solid.a, SOLID);
         let opaque = Color::WHITE;
         assert_eq!(frost_values(opaque, 12.0, true).0.a, 1.0);
+    }
+
+    #[test]
+    fn full_effects_cannot_disable_masking_on_the_cpu_renderer() {
+        for preference in [None, Some(false), Some(true)] {
+            let safe = cpu_safe_for(true, false, preference);
+            assert!(safe);
+            assert_eq!(privacy_mask(true, safe), Mask::Blank);
+        }
+        assert!(!cpu_safe_for(false, false, None));
+        assert!(cpu_safe_for(false, true, None));
+        assert!(!cpu_safe_for(false, true, Some(false)));
+        assert!(cpu_safe_for(false, false, Some(true)));
     }
 
     #[test]
