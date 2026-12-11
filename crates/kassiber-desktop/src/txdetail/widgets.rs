@@ -267,10 +267,15 @@ pub fn select_menu(
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
     let mut p = crate::ui::popup::Popup::listbox(anchor, close_select);
-    for (v, label) in options {
+    for (index, (v, label)) in options.into_iter().enumerate() {
         let checked = v == current;
         let pick = choose.clone();
-        let val = v.clone();
+        // The key reaches accessibility tools. Keep transaction IDs in the callback only.
+        let key = if anchor == "txd-reuse-source" {
+            format!("{anchor}-opt-{index}")
+        } else {
+            format!("{anchor}-opt-{v}")
+        };
         p.item(
             row()
                 .w_full()
@@ -286,7 +291,7 @@ pub fn select_menu(
                 .label(label.clone())
                 .on_press(move |a: &mut App| {
                     close_select(a);
-                    pick(a, &val);
+                    pick(a, &v);
                 })
                 .child(row().w(tk.r(1.5)).center().child(if checked {
                     ic(&I::CHECK, tk.r(0.875), tk.fg)
@@ -298,7 +303,7 @@ pub fn select_menu(
                         .font(tk.tsm(400.0))
                         .color(tk.fg),
                 ),
-            format!("{anchor}-opt-{v}"),
+            key,
             label,
             true,
             checked,

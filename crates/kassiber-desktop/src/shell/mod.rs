@@ -569,7 +569,7 @@ pub(crate) fn dialog_blur(tk: &Tk) -> f32 {
 /// The backdrop behind a side sheet (`bg-background/60 backdrop-blur-sm`), below the title bar,
 /// the same for every sheet. Add the press handler / a11y role at the call site.
 pub(crate) fn sheet_backdrop(tk: &Tk, key: impl Into<String>) -> El {
-    window_backdrop(key, tk.background.alpha(0.6)).backdrop_blur(crate::gpu::blur(4.0))
+    window_backdrop(key, tk.background.alpha(0.6)).scrim_blur(4.0)
 }
 
 /// The highest a dialog sits: 1 rem under the title bar.

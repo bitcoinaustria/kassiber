@@ -11,7 +11,7 @@
 //!
 //! So while the CPU renderer draws (`Cx::renderer_kind`, recorded by the root view each run), the
 //! view stays within what it draws ([`cpu_safe`]): hidden values are masked rather than blurred
-//! (`Privacy`, `ui::sensitive`), turns snap to quarter turns ([`turn`]), and the transaction
+//! (`Privacy`, `ui::sensitive`), glass drops its blur, turns snap to quarter turns ([`turn`]), and the transaction
 //! graph draws its 2.5D fallback. On a machine with a hardware GPU that lasts only until the
 //! hand-over shortly after launch.
 //!
@@ -96,8 +96,7 @@ fn software_adapter() -> bool {
     KIND.load(Ordering::Relaxed) == SOFTWARE
 }
 
-/// Whether the window draws reduced effects (no backdrop blur, reduced motion): the env
-/// override, else a software adapter.
+/// Whether to reduce motion as well as avoiding GPU-only effects.
 pub fn reduced_effects() -> bool {
     env_override().unwrap_or_else(software_adapter)
 }
@@ -133,30 +132,32 @@ pub fn summary() -> String {
     out
 }
 
-/// A backdrop blur's radius: none under reduced effects. For scrims, whose fill is meant to
-/// show the page dimmed behind them.
-pub fn blur(sigma: f32) -> f32 {
-    if reduced_effects() { 0.0 } else { sigma }
-}
-
-/// Glass: `fill` over a `sigma` backdrop blur, or the fill nearly opaque and no blur under
-/// reduced effects.
+/// A backdrop blur inside an enclosing layer requires the GPU. Keep scrims translucent
+/// without it, but strengthen the fill behind text on glass surfaces.
 pub trait Frost {
     fn frost(self, fill: Color, sigma: f32) -> Self;
+    fn scrim_blur(self, sigma: f32) -> Self;
 }
 
 impl Frost for El {
     fn frost(self, fill: Color, sigma: f32) -> El {
-        let (fill, sigma) = frost_values(fill, sigma, reduced_effects());
-        self.fill(fill).backdrop_blur(sigma)
+        glass(self, fill, sigma, cpu_safe())
+    }
+
+    fn scrim_blur(self, sigma: f32) -> El {
+        if cpu_safe() {
+            self
+        } else {
+            self.backdrop_blur(sigma)
+        }
     }
 }
 
-fn frost_values(fill: Color, sigma: f32, reduced: bool) -> (Color, f32) {
-    if reduced {
-        (fill.alpha(fill.a.max(SOLID)), 0.0)
+fn glass(surface: El, fill: Color, sigma: f32, cpu_safe: bool) -> El {
+    if cpu_safe {
+        surface.fill(fill.alpha(fill.a.max(SOLID)))
     } else {
-        (fill, sigma)
+        surface.fill(fill).backdrop_blur(sigma)
     }
 }
 
@@ -224,14 +225,30 @@ mod tests {
     }
 
     #[test]
-    fn reduced_glass_drops_the_blur_and_goes_nearly_opaque() {
-        let fill = Color::WHITE.alpha(0.8);
-        assert_eq!(frost_values(fill, 12.0, false), (fill, 12.0));
-        let (solid, sigma) = frost_values(fill, 12.0, true);
-        assert_eq!(sigma, 0.0);
-        assert_eq!(solid.a, SOLID);
-        let opaque = Color::WHITE;
-        assert_eq!(frost_values(opaque, 12.0, true).0.a, 1.0);
+    fn cpu_glass_drops_the_blur_even_with_full_effects_requested() {
+        let surface = |alpha, safe| {
+            crate::ui::oneline::probe::elements(120.0, move || {
+                glass(
+                    rune::el().key("glass").size(90.0, 40.0),
+                    Color::WHITE.alpha(alpha),
+                    12.0,
+                    safe,
+                )
+            })
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("glass"))
+            .unwrap()
+        };
+        for preference in [None, Some(false), Some(true)] {
+            let safe = cpu_safe_for(true, false, preference);
+            let e = surface(0.8, safe);
+            assert_eq!(e.backdrop_blur, 0.0);
+            assert_eq!(e.fill.a, SOLID);
+        }
+        assert_eq!(surface(1.0, true).fill.a, 1.0);
+        let gpu = surface(0.8, false);
+        assert_eq!(gpu.fill.a, 0.8);
+        assert_eq!(gpu.backdrop_blur, 12.0);
     }
 
     #[test]

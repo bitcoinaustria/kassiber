@@ -76,6 +76,82 @@ pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: b
     }
 }
 
+/// Keep the same editor mounted across privacy changes. Rune's normal opacity at zero
+/// disables pointer input. Layer opacity hides only the paint, including the caret.
+pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool, label: &str) -> El {
+    let inner = if hidden {
+        // Paint opacity alone leaves the original text in the accessibility tree.
+        editor.layer_opacity(0.0).a11y_hidden()
+    } else {
+        editor
+    };
+    let mut frame = col()
+        .w_full()
+        .radius(tk.r(0.375))
+        .border(
+            1.0,
+            if hidden && edit.focused {
+                tk.ring
+            } else {
+                tk.input
+            },
+        )
+        .child(inner);
+    if hidden {
+        frame = frame.role("group").label(format!(
+            "{label} · {}",
+            crate::i18n::t("common:state.hidden")
+        ));
+    }
+    if hidden && !edit.text.is_empty() {
+        frame = frame.child(
+            text("••••••")
+                .absolute(tk.r(0.5), tk.r(0.5))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .inert()
+                .a11y_hidden(),
+        );
+    }
+    frame
+}
+
+#[test]
+fn private_editor_accepts_input_behind_a_visible_frame() {
+    use rune::{AppSpec, Cx, Env, TextEdit};
+    use rune_kit::TextArea;
+
+    fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
+        let tk = Tk::new(true, 1.0);
+        let area = TextArea::new(edit)
+            .width(None)
+            .label("Note")
+            .on_edit(|edit: &mut TextEdit| edit)
+            .build(&tk.kit())
+            .key("editor");
+        private_editor(&tk, area, edit, true, "Note").key("frame")
+    }
+
+    let size = (300.0, 120.0);
+    let mut rt = rune::App::new(AppSpec::new("editor", size, TextEdit::default, view))
+        .headless_runtime(size, Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(24.0, 18.0);
+    rt.pointer_up(24.0, 18.0);
+    rt.paste("private");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.text, "private");
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Note"));
+    assert!(!tree.contains("private"));
+    let els = rt.elements();
+    let by_key = |key| els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+    assert_eq!(by_key("editor").layer_opacity, 0.0);
+    assert_eq!(by_key("frame").layer_opacity, 1.0);
+    assert_eq!(by_key("frame").border_color, Some(Tk::new(true, 1.0).ring));
+    assert!(els.iter().any(|e| e.text.as_deref() == Some("••••••")));
+}
+
 /// The accessible name of a masked value (Sensitive.tsx): "Hidden share" for a percentage,
 /// "Hidden amount" otherwise, never the value or the mask's bullets.
 pub fn masked_name(shown: &str) -> String {

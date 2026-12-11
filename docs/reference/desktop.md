@@ -1099,16 +1099,20 @@ ready. On Linux the GPU is Vulkan only, with no OpenGL fallback. A machine whose
 only Vulkan device is a software one (Mesa's lavapipe: a virtual machine, an
 older Intel or AMD GPU, nouveau without NVK) or a Mac without a Metal device
 stays on the CPU renderer, which repaints only what changed, until a frame needs
-something only the GPU draws; on Linux that frame moves the window to lavapipe,
-which redraws all of it every frame. So while the CPU renderer draws, the app
-keeps to what it draws (`src/gpu.rs`): hidden amounts are masked (bullets, or
-not drawn) instead of blurred, which the CPU renderer would draw in the clear;
-turns snap to quarter turns; and the transaction graph draws its 2.5D view. A
-window that does draw on a software GPU also gets reduced effects: no backdrop
-blur (glass surfaces go nearly opaque instead) and reduced motion.
-`KASSIBER_REDUCED_EFFECTS=1` enables both on any renderer. With `=0`, a GPU
-uses full effects. Rune's CPU painter always keeps the compatible view so
-hidden values stay masked. Markdown log snapshots and support bundles name
+something only the GPU draws. On Linux that frame moves the window to lavapipe,
+which redraws the entire window every frame.
+
+On the CPU renderer, Kassiber masks hidden amounts with bullets or leaves them
+blank because the CPU painter can skip a blur and reveal the amount. Glass
+surfaces use a nearly opaque fill without backdrop blur, turns snap to quarter
+turns and the transaction graph draws its 2.5D view. A window on a software GPU
+also gets reduced motion. `KASSIBER_REDUCED_EFFECTS=1` enables these changes on
+any renderer. With `=0`, a GPU uses full effects. The CPU painter always keeps
+the compatible view. On every renderer, masked editors keep their outlines and
+accept input. The evidence source picker numbers hidden transactions so its
+menu and selected value don't reveal transaction IDs, dates or wallet names.
+
+Markdown log snapshots and support bundles name
 the renderer and include the adapter when the GPU draws the window. To
 diagnose a slow window, start `RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it
 prints the chosen adapter and why Rune picked it, and names any element that

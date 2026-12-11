@@ -1137,12 +1137,16 @@ fn transaction_list(
                         .or_default()
                 })
                 .build(&form)
-                .key(format!("{key_id}-price-{}", it.id))
-                .privacy(hidden);
-            let mut cell = col().py(tk.r(0.25)).gap(tk.r(0.125)).items_end().child(
-                crate::txdetail::widgets::field(tk, input)
-                    .border(1.0, if invalid { tk.destructive } else { tk.input }),
-            );
+                .key(format!("{key_id}-price-{}", it.id));
+            let mut input = crate::ui::private_editor(tk, input, edit, hidden, &unit).w(tk.r(9.0));
+            if invalid {
+                input = input.border(1.0, tk.destructive);
+            }
+            let mut cell = col()
+                .py(tk.r(0.25))
+                .gap(tk.r(0.125))
+                .items_end()
+                .child(input);
             if rate {
                 cell = cell.child(text(unit).font(tk.t2xs(400.0)).color(tk.muted_fg));
             }
