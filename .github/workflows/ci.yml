@@ -38,8 +38,7 @@ concurrency:
 # `ci` is the fast lane: Rust crates, tooling and the Linux desktop build.
 # `ci-full` adds the full lane: the chain-observer harness and the
 # macOS/Windows desktop builds (plus the platform credential, Linux packaging
-# and prerelease-binary workflows). The recorded-session replay runs nightly
-# and on manual dispatch in `.github/workflows/integration.yml`. The conditions
+# and prerelease-binary workflows). The conditions
 # are spelled out per job because job-level `if:` cannot read workflow `env`:
 #   fast lane:  github.event_name == 'push' || label is `ci` or `ci-full`
 #   full lane:  github.event_name == 'push' || label is `ci-full`
