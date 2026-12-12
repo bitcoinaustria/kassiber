@@ -113,6 +113,8 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.loans.review",
+    "ui.loans.apply",
     "ui.transfers.pair_options",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",

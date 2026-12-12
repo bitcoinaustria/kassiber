@@ -111,6 +111,11 @@ Mitigations, in order of effect:
 
 ## External requests (complete list)
 
+Collateral review uses the book's transactions and cached graph references
+locally. It never requests missing parents, watches an address or contacts a
+lending platform. The transaction detail panel's existing graph settings apply
+independently.
+
 All HTTP(S) requests send `User-Agent: kassiber/<version>`. This is not
 configurable.
 

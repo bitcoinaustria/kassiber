@@ -1866,8 +1866,10 @@ matter across tool additions:
   evidence retains contradictions and exact declared amounts so a `strong`
   result is explainable. [Swap matching](../../crates/ai/skill_references/swap-matching.md)
   owns the review procedure and filter semantics.
-- Loan open-lock hints remain heuristics, never liquidation proof or automatic
-  marks. Bounded lists must disclose full counts and truncation.
+- Loan open locks use explicit links and matching assets. For linked locks,
+  `group_remaining_msat` is the same group total on each row. Count it once
+  per loan and asset. A difference cannot establish liquidation. Bounded
+  lists must disclose full counts and truncation.
 
 `ui.workspace.health` summarizes the active books set and book
 (`workspace`/`profile` internally), wallet and transaction counts,
@@ -2188,8 +2190,9 @@ daemon emits
 preview, then waits for:
 
 Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
-also consent-gated and invalidate journals. Open-lock heuristics never create
-marks automatically.
+also consent-gated and invalidate journals. Link returns to the corresponding
+pledges before final reporting. Desktop collateral suggestions never create
+marks automatically or add graph addresses to the AI loan tools.
 
 Suggestion seeding (`ui_btcpay_provenance_suggest`, `ui_source_funds_suggest`)
 is consent-gated too: both upsert unreviewed link rows and commit, so neither

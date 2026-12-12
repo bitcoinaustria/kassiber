@@ -606,6 +606,9 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("attachments", "attachment services"))
     }
+    fn collateral(&mut self, _id: &str, _digest: Option<&str>) -> Result<Value, AppError> {
+        Err(not_implemented("loans", "collateral review"))
+    }
     /// Local loan marks, shared by CLI and daemon transports.
     fn loans(
         &mut self,

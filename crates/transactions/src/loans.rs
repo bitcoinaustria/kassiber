@@ -56,22 +56,15 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn resolve(conn: &Connection, profile_id: &str, txid: &str) -> Result<String> {
-    // Preserve the reference loan handler's lookup, separate from the stricter
-    // attachment/metadata transaction resolver.
-    rows(
-        conn,
-        "SELECT id FROM transactions WHERE profile_id=? AND (id=? OR external_id=?)",
-        [profile_id, txid, txid],
-    )?
-    .first()
-    .map(|row| text(row, "id").to_owned())
-    .ok_or_else(|| {
-        AppError::new(
-            "not_found",
-            format!("Transaction '{txid}' not found in this book"),
-        )
-        .with_details(dict([("txid", s(txid))]))
-    })
+    crate::lookup::find_transaction(conn, profile_id, &s(txid), None)?
+        .map(|row| crate::lookup::row_id(&row))
+        .ok_or_else(|| {
+            AppError::new(
+                "not_found",
+                format!("Transaction '{txid}' not found in this book"),
+            )
+            .with_details(dict([("txid", s(txid))]))
+        })
 }
 
 fn validate_direction(role: &str, direction: &str) -> Result<()> {
@@ -105,7 +98,7 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
     match command {
         Command::List { include_roles } => {
             let marks = rows(conn, "SELECT ll.transaction_id, ll.loan_id, ll.role, ll.note, ll.created_at, t.direction, t.asset, t.amount, t.occurred_at, t.description FROM loan_legs ll JOIN transactions t ON t.id=ll.transaction_id WHERE ll.profile_id=? AND ll.deleted_at IS NULL ORDER BY t.occurred_at DESC, ll.created_at DESC", [scope.profile_id])?;
-            let open = open_locks(&marks);
+            let open = open_locks(conn, scope.profile_id, &marks)?;
             let mut payload = vec![
                 ("marks", Value::List(marks)),
                 ("open_locks", Value::List(open)),
@@ -248,36 +241,109 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 for id in &unique {
                     conn.execute("UPDATE loan_legs SET loan_id=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&chosen, scope.profile_id, id]).map_err(error)?;
                 }
-                Ok(())
+                invalidate(conn, scope.profile_id)
             })?;
             Ok(dict([("loan_id", s(chosen)), ("transaction_ids", ids)]))
         }
     }
 }
 
-fn open_locks(marks: &[Value]) -> Vec<Value> {
-    let mut releases: BTreeMap<&str, usize> = BTreeMap::new();
-    for mark in marks {
-        if text(mark, "role") == "collateral_release" {
-            *releases.entry(text(mark, "asset")).or_default() += 1;
+/// A balance is a reconciliation check over marks. It never grants ownership,
+/// allocates a tax lot, or infers what happened to a missing amount.
+#[derive(Default)]
+pub struct Collateral {
+    pub asset: String,
+    pub loan: Option<String>,
+    pub locks: Vec<String>,
+    pub returns: Vec<String>,
+    pub remaining: i128,
+    pub last: i64,
+    pub invalid: bool,
+}
+
+impl Collateral {
+    pub fn needs_review(&self) -> bool {
+        self.invalid || (!self.returns.is_empty() && self.remaining != 0)
+    }
+}
+
+/// Movement at the wallet boundary, excluding a separately identified miner fee.
+pub fn movement(row: &Value) -> Option<(i128, i64)> {
+    use kassiber_custody::{codec, components::review};
+    let row = codec::to_json(row);
+    let at = review::instant_micros(&row["occurred_at"]).ok()??;
+    let amounts = review::boundary_amounts(&row).ok()?;
+    let amount = codec::checked_wide(&amounts["principal_msat"])?;
+    (amount > 0 && amounts["fee_msat"].as_i64()? >= 0).then_some((amount, at))
+}
+
+/// Unlinked marks stand alone. A receipt must not silently close a different
+/// loan, even for an identical amount and currency.
+pub fn collateral(conn: &Connection, profile: &str) -> Result<Vec<Collateral>> {
+    let rows = rows(
+        conn,
+        "SELECT l.transaction_id,l.loan_id,l.role,t.amount,t.fee,t.amount_includes_fee,
+        t.direction,t.asset,t.occurred_at,t.excluded FROM loan_legs l JOIN transactions t
+        ON t.profile_id=l.profile_id AND t.id=l.transaction_id
+        WHERE l.profile_id=? AND l.deleted_at IS NULL AND l.role IN ('collateral_lock','collateral_release')
+        ORDER BY l.role DESC,t.id",
+        [profile],
+    )?;
+    let mut groups = BTreeMap::<_, Collateral>::new();
+    let mut ordered: Vec<_> = rows.iter().map(|r| (movement(r), r)).collect();
+    // At a tied instant a release can only draw on earlier locks.
+    ordered.sort_by_key(|(leg, _)| leg.map(|(_, at)| at));
+    for (leg, row) in ordered {
+        let id = text(row, "transaction_id");
+        let loan = text(row, "loan_id");
+        let linked = !loan.is_empty();
+        let key = (text(row, "asset"), linked, if linked { loan } else { id });
+        let group = groups.entry(key).or_default();
+        group.asset = text(row, "asset").to_owned();
+        group.loan = linked.then(|| loan.to_owned());
+        let lock = text(row, "role") == "collateral_lock";
+        if lock {
+            group.locks.push(id.to_owned())
+        } else {
+            group.returns.push(id.to_owned())
+        }
+        let Some((amount, at)) = leg else {
+            group.invalid = true;
+            continue;
+        };
+        group.invalid |= get(row, "excluded") != Some(&Value::from(0))
+            || text(row, "direction") != if lock { "outbound" } else { "inbound" };
+        group.remaining += if lock { amount } else { -amount };
+        group.invalid |= group.remaining < 0;
+        group.last = at;
+    }
+    Ok(groups.into_values().collect())
+}
+
+pub fn needs_review(conn: &Connection, profile: &str) -> Result<bool> {
+    Ok(collateral(conn, profile)?
+        .iter()
+        .any(Collateral::needs_review))
+}
+
+fn open_locks(conn: &Connection, profile: &str, marks: &[Value]) -> Result<Vec<Value>> {
+    let mut open = BTreeMap::new();
+    for group in collateral(conn, profile)? {
+        if group.remaining != 0 || group.invalid {
+            for id in group.locks {
+                open.insert(id, group.remaining);
+            }
         }
     }
-    let mut ordered: Vec<_> = marks.iter().collect();
-    ordered.sort_by_key(|m| (text(m, "occurred_at"), text(m, "created_at")));
-    ordered
-        .into_iter()
-        .filter(|mark| {
-            if text(mark, "role") != "collateral_lock" {
-                return false;
+    let mut result = Vec::new();
+    for mark in marks {
+        if let Some(balance) = open.get(text(mark, "transaction_id")) {
+            let mut item = mark.clone();
+            if !text(mark, "loan_id").is_empty() {
+                kassiber_envelope::set(&mut item, "group_remaining_msat", s(balance.to_string()));
             }
-            let count = releases.entry(text(mark, "asset")).or_default();
-            if *count > 0 {
-                *count -= 1;
-                false
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect()
+            result.push(item);
+        }
+    }
+    Ok(result)
 }
