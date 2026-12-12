@@ -1898,7 +1898,7 @@ mod tests {
             model: "m".into(),
             started: true,
             prompt: String::new(),
-            generated: false,
+            parked: None,
             previous_page: None,
             new_files: vec![],
             carried: vec![],

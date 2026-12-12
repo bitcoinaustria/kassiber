@@ -1439,6 +1439,8 @@ chat. The draft keeps its text, files and page selection. Reopening a saved
 chat restores the action even if the last answer was empty. The daemon
 keeps a bounded list of tool names and outcome codes in memory for the same
 book, saved or temporary chat ID and exact conversation history.
+If two turns have identical visible histories in that chat but different
+tool outcomes, the daemon omits the ambiguous note.
 After a restart the assistant relies on the visible conversation and the book.
 
 Tool control stays top-level; generation options still live under `options`.
@@ -2047,6 +2049,12 @@ remove or reorder queued messages there. **Send now** stops the current answer
 and starts the chosen message after the daemon finishes saving the stopped
 turn. Stop alone lets the next queued message run. Editing a queued message
 restores its files, original page selection, chart filters and pinned item.
+If delivery fails before the daemon starts the turn, the question returns
+to the composer. If a different draft is there, the unsent question and its
+files appear separately above it. Switching from a draft to edit a page
+request also keeps the draft separate. Branching or editing a posted message
+puts waiting questions on hold. These drafts require **Send now** or editing
+and resubmitting. They never run automatically in the new conversation.
 The page card collapses to a removable chip only after sending. Sent files leave the composer
 and can be removed from **Files in this chat** to exclude them from later turns.
 

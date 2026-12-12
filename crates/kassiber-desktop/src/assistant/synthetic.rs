@@ -1112,6 +1112,7 @@ pub fn load_streaming(a: &mut App) {
 fn queued(id: &str, prompt: &str, files: Vec<ChatFile>, book: super::chat::Book) -> Queued {
     Queued {
         id: id.into(),
+        held: false,
         prompt: prompt.into(),
         files,
         parked: super::chat::Parked::page(super::screen::context_for("/overview", ""), book),

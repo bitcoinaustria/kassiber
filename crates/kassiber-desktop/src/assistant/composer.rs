@@ -489,6 +489,13 @@ fn queue_row(
             .max_lines(2)
             .help_when_truncated(q.prompt.clone()),
     );
+    if q.held {
+        body = body.child(
+            text(t("assistant:queue.held"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg),
+        );
+    }
     if !q.files.is_empty() {
         body = body.child(
             row()
@@ -1575,6 +1582,7 @@ mod tests {
         app.assistant.chat_files = (0..4).map(|i| held(&format!("sent-{i}"))).collect();
         app.assistant.queued = vec![chat::Queued {
             id: "q".into(),
+            held: false,
             prompt: "Later".into(),
             files: (0..2).map(|i| held(&format!("queued-{i}"))).collect(),
             parked: chat::Parked::page(serde_json::Value::Null, book.clone()),

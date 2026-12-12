@@ -37,6 +37,7 @@
       "bodyAttachment": "Die Datei, die du im anderen Buch angehängt hast, wurde aus diesem Chat entfernt."
     },
     "label": "Nachrichten in der Warteschlange",
+    "held": "Entwurf · nur manuell senden",
     "files_one": "{{count}} Datei",
     "files_other": "{{count}} Dateien",
     "sendNow": "Jetzt senden",
