@@ -763,7 +763,8 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     Some(t("transactions:notification.loanUnmarked.body")),
                 ),
             }
-            app.send("ui.loans.list", Value::Null, "txd.loans");
+            app.detail.loans = None;
+            super::want_loans(app);
             app.refresh_reads();
         }
         "txd.loan_link" => {
@@ -788,7 +789,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     Some(t("transactions:notification.loanLinked.body")),
                 ),
             }
-            app.send("ui.loans.list", Value::Null, "txd.loans");
+            app.detail.loans = None;
+            super::want_loans(app);
+            app.refresh_reads();
         }
         "txd.unpair" => {
             if let Some(o) = panel_mut(app, &to) {

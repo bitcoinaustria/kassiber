@@ -271,7 +271,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
 
 /// The label-row copy button: `crate::ui::copy_button`, a 1 rem ghost square that fits the label
 /// row, keeping its check in `detail.copied`.
-fn copy_button(app: &App, tk: &Tk, key: &str, label: &str, payload: String) -> El {
+pub(super) fn copy_button(app: &App, tk: &Tk, key: &str, label: &str, payload: String) -> El {
     let k = key.to_owned();
     crate::ui::copy_button(
         tk,
@@ -552,6 +552,11 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .key("txd-classify")
         .w_full()
         .gap(tk.r(1.0))
+        .children(
+            (!o.collateral_first)
+                .then(|| super::collateral::view(app, tk, o, r))
+                .flatten(),
+        )
         .child(
             row()
                 .w_full()
@@ -631,20 +636,24 @@ fn loan_role(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 "transactions:table.row.collateral.markPrincipalReceived",
                 Some("principal-received"),
             ));
-            items.push((
-                "transactions:table.row.collateral.markReturned",
-                Some("returned"),
-            ));
+            if s(r, "asset") != "BTC" {
+                items.push((
+                    "transactions:table.row.collateral.markReturned",
+                    Some("returned"),
+                ));
+            }
         }
         None => {
             items.push((
                 "transactions:table.row.collateral.markPrincipalRepaid",
                 Some("principal-repaid"),
             ));
-            items.push((
-                "transactions:table.row.collateral.markCollateral",
-                Some("collateral"),
-            ));
+            if s(r, "asset") != "BTC" {
+                items.push((
+                    "transactions:table.row.collateral.markCollateral",
+                    Some("collateral"),
+                ));
+            }
         }
     }
     let busy = o.busy.loan || o.saving;

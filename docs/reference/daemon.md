@@ -1001,6 +1001,13 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+`ui.loans.review` reads one local BTC transaction by internal `transaction` id.
+It returns available choices with exact msat strings and a `plan_digest` per
+choice. The desktop sends `expected_scope` with both the review and the confirmed
+`ui.loans.apply`. Apply rebuilds the choices under the writer lock, checks the
+digest against the book, journal input version, transaction and proposed effect,
+then marks and links atomically. A stale selection requires a new review.
+
 For a new desktop-invoked kind, keep these declarations in lockstep:
 
 | Layer | Declaration | Source |

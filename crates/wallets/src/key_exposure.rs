@@ -294,6 +294,11 @@ fn bitcoin_network(network: &str) -> bitcoin::Network {
     }
 }
 
+/// Decode only the observed script on the specified network.
+pub fn address_for_script(script: &str, network: &str) -> Option<String> {
+    address_of(&hex_bytes(script)?, network)
+}
+
 fn address_of(script: &[u8], network: &str) -> Option<String> {
     bitcoin::Address::from_script(
         bitcoin::Script::from_bytes(script),

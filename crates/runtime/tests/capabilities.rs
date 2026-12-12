@@ -167,6 +167,8 @@ fn tables_match_python() {
             "ui.connections.btcpay.create",
         ),
         ("ui.sources.attest_coverage", "ui.loans.mark"),
+        ("ui.loans.review", "ui.loans.list"),
+        ("ui.loans.apply", "ui.loans.mark"),
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.

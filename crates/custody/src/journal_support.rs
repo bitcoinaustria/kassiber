@@ -152,3 +152,31 @@ pub fn native_liquid_graph(raw: &kassiber_pyjson::Value) -> Option<kassiber_pyjs
 pub fn native_alphanumeric(c: char) -> bool {
     crate::python_text::isalnum(c)
 }
+pub fn collateral_graph(raw: &str) -> Result<Option<(Value, bool)>, String> {
+    use graph::stored::{get, input_outpoint, list, parse_object, project};
+    use kassiber_pyjson::Value as Py;
+    let outer = crate::codec::loads(raw)?;
+    let Some(graph) = parse_object(&outer)? else {
+        return Ok(None);
+    };
+    let mut complete = list(get(&graph, "evidence_conflicts")).is_empty();
+    for source in [&outer, get(&outer, "tx"), get(&outer, "ownership_graph")] {
+        for (field, side) in [("vin", "inputs"), ("vout", "outputs")] {
+            let entries = get(source, field);
+            if matches!(entries, Py::Null) {
+                continue;
+            }
+            let merged = list(get(&graph, side));
+            complete &= matches!(entries, Py::List(v) if v.len() == merged.len());
+            for (entry, leg) in list(entries).iter().zip(merged) {
+                complete &= matches!(entry, Py::Dict(_));
+                if field == "vin" {
+                    // A wrapper may supply a missing outpoint, never replace a known one.
+                    let known = input_outpoint(entry)?;
+                    complete &= known == Py::Null || &known == get(leg, "outpoint");
+                }
+            }
+        }
+    }
+    Ok(Some((project(&graph), complete)))
+}

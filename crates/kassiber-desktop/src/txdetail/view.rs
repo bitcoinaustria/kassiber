@@ -240,13 +240,11 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
     if app.detail.add_open {
         add_menu(app, tk, layer);
     }
-    let left = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(tk.r(0.25))
-        .center_y()
-        .child(tabs)
-        .child(add);
+    let mut left = row().grow(1.0).min_w(0.0).gap(tk.r(0.25)).center_y();
+    if !super::graph::focus_shown(app) {
+        left = left.children(super::header::back_button(tk, o));
+    }
+    let left = left.child(tabs).child(add);
     let mut right = row().gap(tk.r(0.125)).center_y();
     if let Some(r) = &o.record {
         right = right.children(super::header::record_actions(app, tk, r, true));
@@ -854,6 +852,10 @@ fn body(
         .child(tabs)
         .child(rail);
     let mut left = col().w_full().min_w(0.0).gap(tk.r(1.0));
+    // A row-menu action opens its review above the graph, in the first viewport.
+    if o.collateral_first {
+        left = left.children(super::collateral::view(app, tk, o, r));
+    }
     if let Some(b) = super::header::banner(app, tk, o, r) {
         left = left.child(b);
     }

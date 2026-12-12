@@ -3114,6 +3114,7 @@ name = "kassiber-transactions"
 version = "0.1.0"
 dependencies = [
  "fancy-regex 0.20.0",
+ "kassiber-custody",
  "kassiber-envelope",
  "kassiber-paths",
  "kassiber-pydecimal",
