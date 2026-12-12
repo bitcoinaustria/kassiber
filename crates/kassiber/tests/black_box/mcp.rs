@@ -61,7 +61,18 @@ fn encrypted_mcp_protects_each_write_without_granting_restore_or_file_access() {
         );
         assert_eq!(out.code, 0, "{}", out.text());
         assert!(!out.text().contains("restore_point"));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), i + 1);
+        let mut archives = 0;
+        for entry in std::fs::read_dir(&root).unwrap().map(Result::unwrap) {
+            assert!(entry.file_type().unwrap().is_file());
+            if entry.file_name() != ".capture.lock" {
+                assert!(entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "kassiber"));
+                archives += 1;
+            }
+        }
+        assert_eq!(archives, i + 1);
         assert_eq!(
             sandbox.with_book(false, |conn| conn
                 .query_row("SELECT note FROM transactions WHERE id='b'", [], |r| r

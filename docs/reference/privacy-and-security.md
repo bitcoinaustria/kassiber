@@ -722,7 +722,17 @@ excludes exports, earlier points, external originals, OS keychain values
 and files a chat has only staged. Automatic capture does no network I/O.
 An unsupported file, a member over 4 GiB or insufficient space can block
 the write. Budget space for five full copies plus a new archive and a
-temporary database while saving. The oldest copies are pruned after publication.
+temporary database while saving. An active chat holds a shared lock on its
+original point until the turn ends. Deletion and rotation require exclusive
+access. After publication Kassiber prunes the oldest unlocked copies. If all
+five points are in use, the next capture and its write stop.
+
+The encrypted database copy and pending age archive share the reserved
+`ai-checkpoints/.capture/` directory. After an interruption the next inventory
+or capture removes those temporary files only after acquiring the project’s
+`.capture.lock`. The empty lock file stays in place. Settings and backend
+entries use the file opened for capture and the manifest reports the members
+actually written. A size change during streaming aborts publication.
 
 **Settings → Data & storage** lists sizes and lets you preview or delete a
 point. It also checks for conventional plaintext migration copies and

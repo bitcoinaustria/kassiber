@@ -838,7 +838,13 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
         )
         .unwrap();
     }
+    let oldest = format!("1000000000000-{:032x}", 0);
+    let pin = checkpoint::pin(&target.data, &oldest).unwrap();
+    assert!(checkpoint::remove(&target.data, &oldest).is_err());
     let id = checkpoint::create(&conn, &target.data, pass).unwrap();
+    assert!(checkpoint::resolve(&target.data, &oldest).is_ok());
+    assert!(checkpoint::resolve(&target.data, &format!("1000000000001-{:032x}", 1)).is_err());
+    drop(pin);
     let path = checkpoint::resolve(&target.data, &id).unwrap();
     let bytes = fs::read(&path).unwrap();
     assert!(bytes.starts_with(b"age-encryption.org/v1"));

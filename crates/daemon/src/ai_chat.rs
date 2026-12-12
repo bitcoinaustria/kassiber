@@ -121,7 +121,7 @@ fn validation(message: impl Into<String>) -> AppError {
 type BookCall = Box<dyn FnOnce(&mut HostBook<'_>) -> BookReply + Send>;
 
 enum BookReply {
-    Checkpoint(Result<Option<String>, ToolError>),
+    Checkpoint(Result<Option<(String, kassiber_backup::checkpoint::Pin)>, ToolError>),
     Unit(Result<(), ToolError>),
     Bool(Result<bool, ToolError>),
     Pair(Result<(Value, Value), ToolError>),
@@ -150,11 +150,12 @@ fn serve(daemon: &mut Daemon, calls: Receiver<(BookCall, Sender<BookReply>)>) {
 }
 
 /// The worker's view of the book: each call crosses to the request loop.
-struct ProxyBook {
+struct ProxyBook<'a> {
     calls: Sender<(BookCall, Sender<BookReply>)>,
+    point: &'a mut Option<kassiber_backup::checkpoint::Pin>,
 }
 
-impl ProxyBook {
+impl ProxyBook<'_> {
     fn ask(&self, call: BookCall) -> Option<BookReply> {
         let (reply, answer) = channel();
         self.calls.send((call, reply)).ok()?;
@@ -177,10 +178,26 @@ macro_rules! answer {
     };
 }
 
-impl AiBook for ProxyBook {
+impl AiBook for ProxyBook<'_> {
     fn before_write(&mut self) -> Result<Option<String>, ToolError> {
-        answer!(self, Checkpoint, |book: &mut HostBook<'_>| book
-            .before_write())
+        let captured = answer!(self, Checkpoint, |book: &mut HostBook<'_>| {
+            let Some(id) = book.before_write()? else {
+                return Ok(None);
+            };
+            let pin =
+                kassiber_backup::checkpoint::pin(std::path::Path::new(&book.daemon.data_root), &id)
+                    .map_err(|_| {
+                        AppError::new(
+                            "checkpoint_failed",
+                            "The restore point is no longer available.",
+                        )
+                    })?;
+            Ok(Some((id, pin)))
+        })?;
+        Ok(captured.map(|(id, pin)| {
+            *self.point = Some(pin);
+            id
+        }))
     }
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError> {
         let data_root = data_root.to_owned();
@@ -418,6 +435,8 @@ impl AiBook for ProxyBook {
 /// The read executor's request loop, from a worker thread.
 struct ProxyReads {
     tasks: Sender<Task>,
+    // Outlives each individual tool callback, including consent waits.
+    point: Option<kassiber_backup::checkpoint::Pin>,
 }
 
 impl ReadHost for ProxyReads {
@@ -439,7 +458,10 @@ impl ReadHost for ProxyReads {
         self.tasks
             .send(Box::new(move |daemon| serve(daemon, served)))
             .map_err(|_| ToolError::Unexpected)?;
-        let mut book = ProxyBook { calls };
+        let mut book = ProxyBook {
+            calls,
+            point: &mut self.point,
+        };
         answer!(book, Unit, |_: &mut HostBook<'_>| Ok(()))?;
         // The request loop serves this callback's calls until `book` drops.
         work(&mut book)
@@ -922,6 +944,7 @@ fn start_chat(
         data_root: daemon.data_root.clone(),
         reads: ProxyReads {
             tasks: daemon.chats.tasks.clone(),
+            point: None,
         },
     };
     let workers = Arc::clone(&daemon.chats.workers);

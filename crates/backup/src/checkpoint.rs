@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 5;
 const SUFFIX: &str = ".kassiber";
+const STAGE: &str = ".capture";
+const PENDING: &str = "pending.age";
 
 fn invalid() -> AppError {
     AppError::new(
@@ -118,7 +120,53 @@ fn bytes(root: &Path, strict: bool) -> Result<u64> {
     Ok(size)
 }
 
+// A process crash releases the lock but can leave both encrypted files.
+// Only touch reserved names, never an arbitrary temporary file or subtree.
+fn capture_lock(root: &Path) -> Result<Option<File>> {
+    let path = root.join(".capture.lock");
+    if path.is_symlink() || (path.try_exists().map_err(io_error)? && !path.is_file()) {
+        return Err(invalid());
+    }
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(io_error)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::Error(e)) => return Err(io_error(e)),
+    }
+    let stage = root.join(STAGE);
+    if stage.is_symlink() {
+        return Err(invalid());
+    }
+    if stage.try_exists().map_err(io_error)? {
+        for name in [
+            DATABASE,
+            "kassiber.sqlite3-wal",
+            "kassiber.sqlite3-shm",
+            "kassiber.sqlite3-journal",
+            PENDING,
+        ] {
+            let member = stage.join(name);
+            if fs::symlink_metadata(&member).is_ok_and(|m| m.is_file()) {
+                fs::remove_file(member).map_err(io_error)?;
+            }
+        }
+        fs::remove_dir(stage).map_err(io_error)?;
+    }
+    Ok(Some(lock))
+}
+
 pub fn inventory(data: &Path) -> Result<Value> {
+    let root = folder(data)?;
+    if root.join(STAGE).try_exists().map_err(io_error)? {
+        // A live capture owns the lock and cleans up its own staging area.
+        drop(capture_lock(&root)?);
+    }
     let targets = kassiber_store::restore::targets(data).map_err(service::restore_error)?;
     let rows = entries(data)?;
     // Report only the presence of conventional rollback artifacts. Never
@@ -192,8 +240,34 @@ pub fn inventory(data: &Path) -> Result<Value> {
     ]))
 }
 
-pub fn remove(data: &Path, id: &str) -> Result<()> {
+/// The chat worker keeps this shared lock until the turn exits.
+pub struct Pin {
+    _file: File,
+}
+
+pub fn pin(data: &Path, id: &str) -> Result<Pin> {
+    let file = File::open(resolve(data, id)?).map_err(io_error)?;
+    file.try_lock_shared().map_err(|_| invalid())?;
+    resolve(data, id)?;
+    Ok(Pin { _file: file })
+}
+
+fn removable(data: &Path, id: &str) -> Result<Option<(PathBuf, File)>> {
     let path = resolve(data, id)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(io_error)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some((path, file))),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(io_error(e)),
+    }
+}
+
+pub fn remove(data: &Path, id: &str) -> Result<()> {
+    let (path, _lock) = removable(data, id)?.ok_or_else(invalid)?;
     fs::remove_file(&path).map_err(io_error)?;
     sync_parent_directory(&path)
 }
@@ -226,8 +300,22 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
     {
         return Err(invalid());
     }
+    let _capture = capture_lock(&root)?.ok_or_else(invalid)?;
     bytes(&targets[4].1, true)?;
     let before = entries(data)?;
+    let needed = before.len().saturating_sub(KEEP - 1);
+    let mut prune = vec![];
+    for (old, _) in before.iter().rev() {
+        if prune.len() == needed {
+            break;
+        }
+        if let Some(entry) = removable(data, old)? {
+            prune.push(entry);
+        }
+    }
+    if prune.len() != needed {
+        return Err(invalid());
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io_error)?
@@ -239,7 +327,11 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         return Err(invalid());
     }
     let output = root.join(format!("{id}{SUFFIX}"));
-    let stage = tempfile::tempdir_in(&root).map_err(io_error)?;
+    let stage = tempfile::Builder::new()
+        .prefix(STAGE)
+        .rand_bytes(0)
+        .tempdir_in(&root)
+        .map_err(io_error)?;
     let copy = stage.path().join(DATABASE);
     kassiber_store::encryption::backup_encrypted(database, &copy, pass)
         .map_err(service::restore_error)?;
@@ -247,7 +339,11 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         return Err(invalid());
     }
 
-    let mut pending = tempfile::NamedTempFile::new_in(&root).map_err(io_error)?;
+    let mut pending = tempfile::Builder::new()
+        .prefix(PENDING)
+        .rand_bytes(0)
+        .tempfile_in(stage.path())
+        .map_err(io_error)?;
     let recipient = age::scrypt::Recipient::new(pass.to_owned().into());
     #[cfg(test)]
     let recipient = {
@@ -264,15 +360,8 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
     let mut tar = tar::Builder::new(writer);
     archive::append_file(&mut tar, &copy, DATABASE)?;
     let count = archive::append_tree(&mut tar, &targets[4].1, "attachments")?;
-    for (name, path) in &targets[5..7] {
-        if path.is_symlink() || path.try_exists().map_err(io_error)? {
-            let meta = fs::symlink_metadata(path).map_err(io_error)?;
-            if !meta.is_file() || meta.len() > archive::MAX_MEMBER {
-                return Err(invalid());
-            }
-            archive::append_file(&mut tar, path, name)?;
-        }
-    }
+    let has_env = archive::append_optional(&mut tar, &targets[5].1, targets[5].0)?;
+    let has_settings = archive::append_optional(&mut tar, &targets[6].1, targets[6].0)?;
     let manifest = dict([
         ("schema_version", Value::from(1)),
         ("checkpoint", s(binding(data, &id)?)),
@@ -281,8 +370,8 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
             dict([
                 ("database", s(DATABASE)),
                 ("attachments_files", Value::from(count)),
-                ("backends_env", Value::Bool(targets[5].1.exists())),
-                ("settings_json", Value::Bool(targets[6].1.exists())),
+                ("backends_env", Value::Bool(has_env)),
+                ("settings_json", Value::Bool(has_settings)),
             ]),
         ),
         (
@@ -302,8 +391,9 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         .finish()
         .map_err(io_error)?;
     publish(pending, &output)?;
-    for (old, _) in before.iter().skip(KEEP - 1) {
-        remove(data, old)?;
+    for (path, _lock) in prune {
+        fs::remove_file(&path).map_err(io_error)?;
+        sync_parent_directory(&path)?;
     }
     Ok(id)
 }
@@ -323,4 +413,22 @@ pub fn counts(conn: &Connection) -> Result<Value> {
         ("attachments", count("attachments")?),
         ("quarantines", count("journal_quarantines")?),
     ]))
+}
+
+#[test]
+fn inventory_reclaims_interrupted_captures_only_after_the_lock_is_released() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let root = folder(&data).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let lock = capture_lock(&root).unwrap().unwrap();
+    let stage = root.join(STAGE);
+    fs::create_dir(&stage).unwrap();
+    fs::write(stage.join(DATABASE), b"copy").unwrap();
+    fs::write(stage.join(PENDING), b"partial").unwrap();
+    inventory(&data).unwrap();
+    assert!(stage.join(PENDING).exists() && stage.join(DATABASE).exists());
+    drop(lock);
+    inventory(&data).unwrap();
+    assert!(!stage.exists());
 }

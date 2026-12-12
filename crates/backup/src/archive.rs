@@ -221,23 +221,37 @@ pub(crate) fn append_tree(
     Ok(count)
 }
 
+/// Report what was actually archived, even if a writer replaces the path.
+pub(crate) fn append_optional(
+    tar: &mut tar::Builder<impl std::io::Write>,
+    source: &Path,
+    name: impl AsRef<Path>,
+) -> Result<bool> {
+    if !source.is_symlink() && !source.try_exists().map_err(io_error)? {
+        return Ok(false);
+    }
+    append_file(tar, source, name)?;
+    Ok(true)
+}
+
 pub(crate) fn append_file(
     tar: &mut tar::Builder<impl std::io::Write>,
     source: &Path,
     name: impl AsRef<Path>,
 ) -> Result<()> {
-    let metadata = fs::symlink_metadata(source).map_err(io_error)?;
+    if !fs::symlink_metadata(source).map_err(io_error)?.is_file() {
+        return Err(io_error("Expected a regular backup member"));
+    }
+    let file = File::open(source).map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MEMBER {
+        return Err(io_error("Invalid backup member type or size"));
+    }
     let mut header = tar::Header::new_ustar();
     header.set_metadata(&metadata);
     header.set_uid(0);
     header.set_gid(0);
-    append_metadata(
-        tar,
-        &mut header,
-        &metadata,
-        name.as_ref(),
-        File::open(source).map_err(io_error)?,
-    )
+    append_metadata(tar, &mut header, &metadata, name.as_ref(), file)
 }
 
 fn append_metadata(
@@ -293,7 +307,14 @@ fn append_metadata(
     header.set_path(fallback).map_err(io_error)?;
     header.set_mtime(modified.round_ties_even().max(0.0) as u64);
     header.set_cksum();
-    tar.append(header, contents).map_err(io_error)
+    // tar copies to EOF without checking the declared length. One extra
+    // byte detects growth without following an indefinitely growing file.
+    let mut bounded = contents.take(header.size().map_err(io_error)? + 1);
+    tar.append(header, &mut bounded).map_err(io_error)?;
+    if bounded.limit() != 1 {
+        return Err(io_error("Backup member changed size during capture"));
+    }
+    Ok(())
 }
 pub(crate) fn append_bytes(
     tar: &mut tar::Builder<impl std::io::Write>,
@@ -316,6 +337,26 @@ pub(crate) fn append_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_member_size_aborts_the_archive() {
+        let source = tempfile::tempfile().unwrap();
+        let meta = source.metadata().unwrap();
+        for bytes in [b"ab".as_slice(), b"abcd"] {
+            let mut header = tar::Header::new_ustar();
+            header.set_metadata(&meta);
+            header.set_size(3);
+            let mut tar = tar::Builder::new(Vec::new());
+            assert!(append_metadata(
+                &mut tar,
+                &mut header,
+                &meta,
+                Path::new("config/settings.json"),
+                bytes
+            )
+            .is_err());
+        }
+    }
 
     #[test]
     fn disk_members_preserve_pax_names_mtimes_and_python_record_padding() {
