@@ -8,6 +8,7 @@ use crate::app::{App, Reply, Ticket};
 use crate::custody::model::{msat_btc, msat_sats};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::transactions::model::Status;
 use crate::ui::button::{Size, Variant, button};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
@@ -21,13 +22,31 @@ pub struct Review {
     selected: Option<String>,
 }
 
+pub(crate) fn eligible(
+    app: &App,
+    kind: &str,
+    internal: bool,
+    excluded: bool,
+    paired: bool,
+    status: Option<Status>,
+) -> bool {
+    super::host_loans(app)
+        && !app.locked
+        && !app.prefs.hide_sensitive()
+        && !internal
+        && !excluded
+        && !paired
+        && status != Some(Status::Failed)
+        && !matches!(
+            kind,
+            "Fee" | "Transfer" | "Swap" | "Channel open" | "LN payment" | "Buy" | "Sell"
+        )
+}
+
 fn active(app: &App) -> Option<&Open> {
     let o = app.detail.open.as_deref()?;
     let r = o.record.as_ref()?;
-    (super::host_loans(app)
-        && !app.locked
-        && !app.prefs.hide_sensitive()
-        && o.tab == Tab::Classify
+    (o.tab == Tab::Classify
         && !o.loading
         && o.generation == Some(app.book_generation)
         && o.scope.as_ref() == Some(&app.expected_scope())
@@ -35,16 +54,16 @@ fn active(app: &App) -> Option<&Open> {
         && app.detail.loans.is_some()
         && s(r, "asset") == "BTC"
         && !s(r, "id").is_empty()
-        && r["internal"] != true
-        && r["excluded"] != true
-        && r["pair"].is_null()
-        && !o.draft.excluded
-        && !matches!(
+        && eligible(
+            app,
             s(r, "type"),
-            "Fee" | "Transfer" | "Swap" | "Channel open" | "LN payment" | "Buy" | "Sell"
-        )
-        && s(r, "queueStatus") != "failed")
-        .then_some(o)
+            r["internal"] == true,
+            r["excluded"] == true || o.draft.excluded,
+            !r["pair"].is_null(),
+            Status::normalize(s(r, "queueStatus"))
+                .or_else(|| Status::normalize(s(r, "reviewStatus"))),
+        ))
+    .then_some(o)
 }
 
 fn clean(app: &App, o: &Open) -> bool {
@@ -537,5 +556,17 @@ mod tests {
         choose(&mut app, serial, "digest", true);
         choose(&mut app, serial, "digest", true);
         assert_eq!(writes(&app), 1);
+    }
+
+    #[test]
+    fn collateral_actions_require_an_eligible_movement() {
+        let mut app = quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.navigate("/transactions");
+        let allowed = |kind, status| eligible(&app, kind, false, false, false, status);
+        assert!(allowed("Send", None));
+        assert!(!allowed("LN payment", None));
+        assert!(!allowed("Send", Some(Status::Failed)));
+        assert!(!eligible(&app, "Receive", false, false, true, None));
     }
 }
