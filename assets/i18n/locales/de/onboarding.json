@@ -6,7 +6,8 @@
     "errorLoadBooks": "Bücher konnten nicht geladen werden.",
     "errorOpenProject": "Diese Bücher konnten nicht geöffnet werden.",
     "errorImportProject": "Diese Bücher konnten nicht importiert werden.",
-    "errorReturnDefaultRoot": "Rückkehr zum Standard-Datenordner nicht möglich."
+    "errorReturnDefaultRoot": "Rückkehr zum Standard-Datenordner nicht möglich.",
+    "folderHasBooks": "Dieser Datenordner enthält bereits Bücher. Gib diesen Büchern einen Namen und prüfe das Setup, bevor du sie anlegst."
   },
   "books": {
     "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
@@ -270,7 +271,9 @@
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Verschlüsselt",
       "plaintext": "Unverschlüsselt",
-      "aiLater": "Später"
+      "aiLater": "Später",
+      "keptBackends": "Server dieses Ordners",
+      "keptAssistant": "AI dieses Ordners"
     }
   },
   "steps": {
@@ -352,7 +355,9 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin."
+      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin.",
+      "titleExisting": "Ohne Update-Prüfung",
+      "descriptionExisting": "Update-Prüfungen bleiben aus. Server und AI-Provider dieses Ordners bleiben, wie sie sind."
     },
     "protocolLabel": "Sync-Protokoll",
     "displayName": "Anzeigename",
@@ -391,7 +396,8 @@
       "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "offlineNote": "Im Offline-Modus ist AI deaktiviert."
+    "offlineNote": "Im Offline-Modus ist AI deaktiviert.",
+    "existingFolder": "Dieser Datenordner enthält bereits Bücher. Seine AI-Provider und der Standard bleiben, wie sie sind; ändern kannst du sie in den Einstellungen."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -407,7 +413,11 @@
     "accountingMethod": "Bewertungsmethode",
     "lotSelection": "Tranchen-Auswahl",
     "longTermDays": "Langfristige Behaltedauer (Tage)",
-    "longTermDaysPlaceholder": "365"
+    "longTermDaysPlaceholder": "365",
+    "booksNameTaken": "In diesem Datenordner gibt es bereits Bücher mit diesem Namen.",
+    "booksNameDefault": "Meine Bücher",
+    "booksNamePlaceholderExisting": "z. B. Firma, Familie",
+    "booksNameRequired": "Gib diesen Büchern einen Namen."
   },
   "security": {
     "title": "Schütze deine Bücher",
@@ -443,13 +453,19 @@
     "migrateCredentials": "Gespeicherte Backend-Zugangsdaten in die verschlüsselte Datenbank übernehmen.",
     "migrateCredentialsDescription": "Für ein bestehendes CLI-Setup: liest sie aus backends.env.",
     "plaintextAck": "Mir ist klar, dass der Klartextmodus nicht für echte Wallet-Daten gedacht ist.",
-    "plaintextAckDescription": "Salden, Adressen und Labels sind von der Festplatte lesbar."
+    "plaintextAckDescription": "Salden, Adressen und Labels sind von der Festplatte lesbar.",
+    "existing": {
+      "encrypted": "Die Bücher in diesem Datenordner sind bereits verschlüsselt. Die neuen Bücher werden mit derselben Passphrase bei ihnen gespeichert.",
+      "plaintext": "Dieser Datenordner enthält bereits unverschlüsselte Bücher. Die neuen Bücher werden unverschlüsselt bei ihnen gespeichert.",
+      "locked": "Die Bücher in diesem Datenordner sind verschlüsselt. Gib ihre Passphrase ein, um die neuen Bücher hinzuzufügen."
+    }
   },
   "sync": {
     "title": "Sync-Verbindungen wählen",
     "updateChecksHeading": "App-Updates",
     "updateChecks": "Auf GitHub nach Updates suchen",
-    "updateChecksDescription": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit."
+    "updateChecksDescription": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit.",
+    "existingFolder": "Dieser Datenordner enthält bereits Bücher. Seine Server bleiben, wie sie sind; ein eigener Server, den du hier einrichtest, kommt für alle seine Bücher hinzu."
   },
   "aiStep": {
     "title": "Assistenten einrichten"
@@ -484,13 +500,16 @@
       "valueCustom": "{{name}} ({{detail}})",
       "customFallbackName": "Eigenes Backend",
       "noteDefaultLoading": "Backend-Adressen werden von Kassiber geladen.",
-      "noteCustomProxy": "Über eigenen Proxy geleitet."
+      "noteCustomProxy": "Über eigenen Proxy geleitet.",
+      "valueKept": "Server dieses Ordners, unverändert",
+      "noteAdded": "Kommt zu den Servern dieses Ordners hinzu."
     },
     "ai": {
       "valueDisabled": "Deaktiviert",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Erhält den Buchkontext, den du freigibst.",
-      "valueLater": "Später im Assistenten einrichten"
+      "valueLater": "Später im Assistenten einrichten",
+      "valueKept": "AI-Provider dieses Ordners, unverändert"
     },
     "updates": {
       "valueEnabled": "GitHub-Prüfungen erlaubt",
@@ -503,7 +522,8 @@
       "noteEncrypted": "Passphrase erforderlich. Touch ID {{touchId}}. Eine verlorene Passphrase lässt sich nicht wiederherstellen.",
       "touchIdEnabled": "aktiviert",
       "touchIdNotEnabled": "nicht aktiviert",
-      "notePlaintext": "Für alle mit Zugriff auf die Festplatte lesbar."
+      "notePlaintext": "Für alle mit Zugriff auf die Festplatte lesbar.",
+      "noteExisting": "Gemeinsam mit den Büchern, die bereits in diesem Datenordner liegen."
     },
     "secrets": {
       "valueEncrypted": "Verschlüsselte Speicherung von Zugangsdaten",

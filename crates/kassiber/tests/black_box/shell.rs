@@ -152,6 +152,219 @@ fn onboarding() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Setup on an installation that already holds books adds a books set and
+/// keeps the installation's backend policy, default and presets; a custom
+/// backend is only added. A taken books set name is refused in setup's words.
+#[test]
+fn test_onboarding_adds_a_books_set_to_an_existing_installation() {
+    let sandbox = initialized();
+    let pairs = [
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "default"}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+        ("status", json!({})),
+        // Offline on a fresh installation removes the built-in servers.
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Second", "profile_label": "Other",
+                "backend_setup_mode": "skip"}),
+        ),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Third", "profile_label": "Node book",
+                "backend": {"name": "Node", "kind": "esplora", "url": "http://127.0.0.1:9",
+                    "chain": "bitcoin", "network": "regtest"}}),
+        ),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Again"}),
+        ),
+        ("ui.backends.settings.list", json!({})),
+        ("status", json!({})),
+        ("ui.profiles.snapshot", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    let default = r[0]["data"]["default_backend"].clone();
+    assert!(default.is_string(), "{}", r[0]);
+    let names = |list: &Value| -> Vec<String> {
+        list["data"]["backends"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{list}"))
+            .iter()
+            .map(|b| b["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let presets = names(&r[1]);
+    assert!(!presets.is_empty(), "{}", r[1]);
+    assert_eq!(r[3]["kind"], "ui.onboarding.complete", "{}", r[3]);
+    assert_eq!(r[3]["data"]["existing_installation"], true);
+    assert_eq!(r[3]["data"]["default_backend"], default);
+    assert_eq!(r[4]["data"]["existing_installation"], true, "{}", r[4]);
+    assert_eq!(r[4]["data"]["backend"]["name"], "node");
+    assert_eq!(r[4]["data"]["default_backend"], default);
+    assert_eq!(r[5]["error"]["code"], "conflict", "{}", r[5]);
+    assert_eq!(
+        r[5]["error"]["message"],
+        "A books set named 'Main' already exists."
+    );
+    assert_eq!(r[5]["error"]["details"]["field"], "workspace_label");
+    let mut after = names(&r[6]);
+    after.retain(|n| n != "node");
+    assert_eq!(after, presets, "the built-in servers stay");
+    assert_eq!(
+        r[7]["data"]["default_backend"],
+        r[2]["data"]["default_backend"]
+    );
+    assert_eq!(r[7]["data"]["workspaces"], 3);
+    assert_eq!(r[7]["data"]["current_workspace"], "Third");
+    assert_eq!(r[7]["data"]["current_profile"], "Node book");
+    let sets: Vec<&str> = r[8]["data"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(sets, ["Main", "Second", "Third"]);
+}
+
+#[test]
+fn test_onboarding_on_an_existing_installation_keeps_server_names_and_an_absent_default() {
+    let sandbox = initialized();
+    let custom = |set: &str, server: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend": {"name": server, "kind": "esplora", "url": "http://127.0.0.1:9",
+                "chain": "bitcoin", "network": "regtest"}})
+    };
+    let pairs = [
+        // Offline: the built-in servers are removed and there is no default.
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "skip"}),
+        ),
+        ("ui.onboarding.complete", custom("Second", "Node")),
+        // A removed built-in server keeps its name.
+        ("ui.onboarding.complete", custom("Third", "Mempool")),
+        ("status", json!({})),
+        ("ui.backends.settings.list", json!({})),
+        ("ui.profiles.snapshot", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["default_backend"], Value::Null, "{}", r[0]);
+    assert_eq!(r[1]["data"]["existing_installation"], true, "{}", r[1]);
+    assert_eq!(r[1]["data"]["backend"]["name"], "node");
+    assert_eq!(r[1]["data"]["default_backend"], Value::Null, "{}", r[1]);
+    assert_eq!(r[2]["error"]["code"], "conflict", "{}", r[2]);
+    assert_eq!(r[2]["error"]["message"], "Backend 'Mempool' already exists");
+    assert_eq!(r[3]["data"]["default_backend"], "", "{}", r[3]);
+    let servers: Vec<&str> = r[4]["data"]["backends"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}", r[4]))
+        .iter()
+        .map(|b| b["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(servers, ["node"], "the removed servers stay removed");
+    let sets: Vec<&str> = r[5]["data"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(sets, ["Main", "Second"]);
+    // The harness names a default in its environment, which hides the stored one.
+    let stored = sandbox.query_strings("SELECT value FROM settings WHERE key = 'default_backend'");
+    assert!(stored.iter().all(String::is_empty), "{stored:?}");
+}
+
+#[test]
+fn test_onboarding_on_an_existing_installation_keeps_its_built_in_server_choice() {
+    let sandbox = initialized();
+    let chosen = |set: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend_setup_mode": "default",
+            "backend": {"name": "esplora-mempool-space", "kind": "esplora",
+                "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"}})
+    };
+    let pairs = [
+        ("ui.onboarding.complete", chosen("Main")),
+        ("ui.backends.settings.list", json!({})),
+        // The same request for another books set: the server is stored now, and it is the
+        // folder's policy, which stays. Nothing is created, so nothing conflicts.
+        ("ui.onboarding.complete", chosen("Second")),
+        ("ui.backends.settings.list", json!({})),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    assert_eq!(r[0]["data"]["backend"]["name"], "esplora-mempool-space");
+    assert_eq!(r[2]["data"]["existing_installation"], true, "{}", r[2]);
+    assert_eq!(r[2]["data"]["backend"], Value::Null);
+    assert_eq!(
+        r[2]["data"]["default_backend"],
+        r[0]["data"]["default_backend"]
+    );
+    assert_eq!(r[3]["data"]["backends"], r[1]["data"]["backends"]);
+}
+
+#[test]
+fn test_onboarding_on_an_existing_installation_keeps_environment_server_names() {
+    let sandbox = initialized();
+    let env_file = sandbox.path("config/backends.env");
+    std::fs::create_dir_all(env_file.parent().unwrap()).unwrap();
+    // U+1C89 lowers to U+1C8A in Rust but not in the CPython 3.11 table.
+    std::fs::write(
+        &env_file,
+        "KASSIBER_BACKEND_CORE_KIND=esplora\nKASSIBER_BACKEND_CORE_URL=http://127.0.0.1:9\n\
+         KASSIBER_BACKEND_\u{1c89}NODE_KIND=esplora\n\
+         KASSIBER_BACKEND_\u{1c89}NODE_URL=http://127.0.0.1:9\n",
+    )
+    .unwrap();
+    let custom = |set: &str, server: &str| {
+        json!({"workspace_label": set, "profile_label": "Book",
+            "backend": {"name": server, "kind": "esplora", "url": "http://127.0.0.1:10",
+                "chain": "bitcoin", "network": "regtest"}})
+    };
+    let pairs = [
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "default"}),
+        ),
+        ("ui.onboarding.complete", custom("Second", "Core")),
+        ("ui.onboarding.complete", custom("Third", "\u{1c89}node")),
+    ];
+    let lines = sandbox.daemon(&requests(&pairs));
+    let r: Vec<Value> = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(r[0]["data"]["existing_installation"], false, "{}", r[0]);
+    for (reply, name) in [(&r[1], "Core"), (&r[2], "\u{1c89}node")] {
+        assert_eq!(reply["error"]["code"], "conflict", "{reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            format!("Backend '{name}' already exists")
+        );
+    }
+    let rows = sandbox.query_strings("SELECT name FROM backends WHERE url LIKE '%:10'");
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
 #[test]
 fn test_onboarding_matches_python_wire_and_all_tables() {
     let finals = [

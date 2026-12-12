@@ -6,7 +6,7 @@
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
 
-use crate::i18n::{t, tr};
+use crate::i18n::{Lang, t, tr};
 use crate::reports::books::model as reg;
 use crate::settings::aiform::{self as af, AiForm};
 
@@ -119,6 +119,54 @@ pub struct AiChoice {
     pub api_format: Option<&'static str>,
 }
 
+/// What the data folder setup writes into already holds (its `status`, read when setup starts).
+/// Encryption belongs to the folder, not to one books set: a folder that already holds books, or
+/// is already encrypted, keeps its storage, and its servers stay as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Folder {
+    /// Not read yet, or the read failed: finishing reads it first.
+    #[default]
+    Unknown,
+    Known {
+        books: bool,
+        encrypted: bool,
+    },
+    /// Encrypted and not unlocked: setup asks for the folder's passphrase.
+    Locked,
+}
+
+impl Folder {
+    /// Setup adds a books set beside existing ones.
+    pub fn has_books(self) -> bool {
+        matches!(self, Folder::Known { books: true, .. } | Folder::Locked)
+    }
+
+    /// Setup's storage choice does not apply: the folder's own stays.
+    pub fn keeps_storage(self) -> bool {
+        matches!(
+            self,
+            Folder::Known { books: true, .. }
+                | Folder::Known {
+                    encrypted: true,
+                    ..
+                }
+                | Folder::Locked
+        )
+    }
+
+    /// Whether the books end up encrypted, given setup's own choice.
+    pub fn encrypted(self, choice: DbMode) -> bool {
+        match self {
+            Folder::Locked
+            | Folder::Known {
+                encrypted: true, ..
+            } => true,
+            Folder::Known { books: true, .. } => false,
+            _ => choice == DbMode::Sqlcipher,
+        }
+    }
+}
+
 /// `OnboardingForm`; text fields keep their editing state.
 #[derive(Clone)]
 pub struct Form {
@@ -158,13 +206,24 @@ pub struct Form {
     /// setup finishes, and its fourth choice, No AI.
     pub ai: AiForm,
     pub ai_off: bool,
+    /// The data folder's state; not a field the user edits.
+    pub folder: Folder,
+    /// The books set names the folder already holds (labels are unique, compared exactly).
+    pub taken: Vec<String>,
+    /// Whether the folder held books before this Setup created its own: a read after that
+    /// finds them, and must not turn this folder into one whose assistant is kept.
+    pub books_before: Option<bool>,
 }
+
+/// The books set name setup starts with, before the app's language localizes it.
+pub const DEFAULT_BOOKS_NAME: &str = "My Books";
+const DEFAULT_BOOKS_NAME_KEY: &str = "onboarding:essentials.booksNameDefault";
 
 impl Default for Form {
     /// `DEFAULT_FORM`.
     fn default() -> Form {
         Form {
-            workspace: TextEdit::new("My Books"),
+            workspace: TextEdit::new(DEFAULT_BOOKS_NAME),
             profile: "Private".into(),
             tax_country: "at".into(),
             fiat: "EUR".into(),
@@ -200,6 +259,9 @@ impl Default for Form {
                 ..AiForm::default()
             },
             ai_off: false,
+            folder: Folder::Unknown,
+            taken: Vec::new(),
+            books_before: None,
         }
     }
 }
@@ -708,7 +770,40 @@ impl Form {
     }
 
     pub fn identity_complete(&self) -> bool {
-        !self.workspace.text.trim().is_empty() && !self.profile.trim().is_empty()
+        !self.workspace.text.trim().is_empty()
+            && !self.profile.trim().is_empty()
+            && !self.name_taken()
+    }
+
+    /// The books set name is already used in this folder.
+    pub fn name_taken(&self) -> bool {
+        // An empty name is missing, not taken (the field asks for one).
+        let name = self.workspace.text.trim();
+        !name.is_empty() && self.taken.iter().any(|t| t == name)
+    }
+
+    /// The books set name is still a default setup filled in (in any language).
+    pub fn name_is_default(&self) -> bool {
+        let name = self.workspace.text.trim();
+        name == DEFAULT_BOOKS_NAME
+            || Lang::ALL
+                .iter()
+                .any(|l| crate::i18n::t_in(DEFAULT_BOOKS_NAME_KEY, *l) == name)
+    }
+
+    /// The default name in the app's language, when the user has not named the books.
+    pub fn localize_default_name(&mut self) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new(t(DEFAULT_BOOKS_NAME_KEY));
+        }
+    }
+
+    /// A folder that already holds books gets a books set the user names (as Sparrow's new
+    /// wallet does): the default is cleared, and the field is required.
+    pub fn ask_for_name(&mut self) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new("");
+        }
     }
 
     pub fn accounting_complete(&self) -> bool {
@@ -727,8 +822,13 @@ impl Form {
         }
     }
 
+    /// Whether the folder held books before this Setup: its AI providers and default are kept.
+    pub fn keeps_assistant(&self) -> bool {
+        self.books_before.unwrap_or_else(|| self.folder.has_books())
+    }
+
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.keeps_assistant() {
             return true;
         }
         let f = &self.ai;
@@ -759,8 +859,10 @@ impl Form {
     }
 
     /// The provider the assistant step will save when setup finishes, if one was chosen.
+    /// None on a folder that already holds books: its AI providers and default are the
+    /// folder's, kept as they are.
     pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.keeps_assistant() {
             return None;
         }
         let f = &self.ai;
@@ -816,6 +918,11 @@ impl Form {
     }
 
     pub fn security_complete(&self) -> bool {
+        match self.folder {
+            Folder::Locked => return !self.passphrase.text.is_empty(),
+            f if f.keeps_storage() => return true,
+            _ => {}
+        }
         match self.db_mode {
             DbMode::Plaintext => self.plaintext_ack,
             DbMode::Sqlcipher => {
@@ -893,7 +1000,7 @@ impl Form {
     /// `ui.onboarding.complete`'s args (`finish`).
     pub fn complete_args(&self, mode: BackendMode, long_term_days: u32, gains: &str) -> Value {
         let mut args = json!({
-            "workspace_label": or(self.workspace.text.trim(), "My Books"),
+            "workspace_label": or(self.workspace.text.trim(), DEFAULT_BOOKS_NAME),
             "profile_label": or(self.profile.trim(), "Private"),
             "tax_country": self.tax_country,
             "fiat_currency": self.fiat,
@@ -903,7 +1010,8 @@ impl Form {
         });
         if mode == BackendMode::Default {
             args["include_liquid_backends"] = json!(self.include_liquid);
-            if let Some(p) = self.chosen_server() {
+            // A folder that already holds books keeps its servers and default.
+            if let Some(p) = self.chosen_server().filter(|_| !self.folder.has_books()) {
                 args["backend"] = json!({
                     "name": p.id,
                     "kind": p.protocol,
@@ -959,13 +1067,16 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
     match step {
         0 => Some(
             [
-                or(f.workspace.text.trim(), "My Books").to_owned(),
+                or(f.workspace.text.trim(), DEFAULT_BOOKS_NAME).to_owned(),
                 region_label(&f.tax_country),
                 f.fiat.clone(),
             ]
             .join(" · "),
         ),
         1 => match f.backend_mode? {
+            BackendMode::Skip | BackendMode::Default if f.folder.has_books() => {
+                Some(t("onboarding:stepper.summary.keptBackends"))
+            }
             BackendMode::Skip => Some(t("onboarding:stepper.summary.offline")),
             BackendMode::Default => Some(t("onboarding:stepper.summary.publicBackends")),
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
@@ -973,6 +1084,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
+        2 if f.keeps_assistant() => Some(t("onboarding:stepper.summary.keptAssistant")),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {
@@ -988,7 +1100,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 ),
             }
         }),
-        3 => Some(t(if f.db_mode == DbMode::Sqlcipher {
+        3 => Some(t(if f.folder.encrypted(f.db_mode) {
             "onboarding:stepper.summary.encrypted"
         } else {
             "onboarding:stepper.summary.plaintext"
@@ -1385,6 +1497,17 @@ mod tests {
         );
         // A preset setup does not offer never reaches the daemon.
         f.public_server = Some("electrum-c3soft");
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
+        // A folder that already holds books keeps its servers: no chosen server is sent.
+        f.public_server = Some("esplora-mempool-space");
+        f.folder = Folder::Known {
+            books: true,
+            encrypted: false,
+        };
         assert!(
             f.complete_args(BackendMode::Default, 0, "FIFO")
                 .get("backend")
