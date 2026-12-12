@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(shape(&w), ["text", "card", "think", "call"]);
         assert_eq!(w.answer, Some("Two transfers."));
         assert_eq!(sign(&m, &w), Some(Sign::Answer));
-        assert_eq!(m.content, "Let me check.\n\nTwo transfers.");
+        assert_eq!(m.content, "Let me check.Two transfers.");
         let Step::Text { content, .. } = w.steps[0] else {
             panic!("the first sentence is a step");
         };

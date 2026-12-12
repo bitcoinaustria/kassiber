@@ -1011,7 +1011,7 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
         app.assistant.session_id = d["session_id"].as_str().map(str::to_owned);
     }
     if let Some(m) = answer_mut(app, &turn.assistant_id) {
-        m.content.push_str(&tail.content);
+        stream::append_text(m, &tail.content);
         stream::append_thinking(m, &tail.thinking);
         m.status = stream::terminal_status(finish.as_deref(), false);
         m.finish_reason = finish;
@@ -1923,6 +1923,34 @@ mod tests {
         clear_chat(&mut app);
         assert_eq!(file_count(&app), 0);
         assert!(app.assistant.shown.is_empty());
+    }
+
+    #[test]
+    fn keep_going_preserves_streamed_text_and_displays_the_flushed_tail() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "Check", None));
+        let (rid, id) = running(&mut app);
+        for record in [
+            delta(&rid, "Prüfe."),
+            json!({"kind": "ai.chat.tool_call", "request_id": rid,
+                "data": {"call_id": "c1", "name": "ui.overview.snapshot", "kind_class": "read_only"}}),
+            json!({"kind": "ai.chat.tool_result", "request_id": rid,
+                "data": {"call_id": "c1", "ok": true}}),
+            delta(&rid, "a <"),
+        ] {
+            on_progress(&mut app, "assistant.chat", &record);
+        }
+        crate::app::tests::answer(
+            &mut app,
+            &rid,
+            "ai.chat",
+            json!({"finish_reason": "tool_loop_max_iterations"}),
+        );
+        app.pump();
+        let work = crate::assistant::thread::work::work(answer(&app, &id));
+        assert_eq!(work.answer, Some("a <"));
+        keep_going(&mut app);
+        assert_eq!(chats(&app)[1]["messages"][1]["content"], "Prüfe.a <");
     }
 
     /// An answer that ran out of rounds offers Keep going while it is the chat's last and nothing

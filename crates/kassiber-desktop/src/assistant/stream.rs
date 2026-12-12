@@ -115,28 +115,20 @@ pub fn append_thinking(m: &mut Msg, add: &str) {
     }
 }
 
-/// Answer text. Text that follows a reasoning round or a tool call starts a new run, set off
-/// from the text before it by a blank line: each provider round's text is its own paragraph.
+/// Keep display breaks in the flow. The daemon matches the exact answer bytes on continuation.
 pub fn append_text(m: &mut Msg, add: &str) {
     if add.is_empty() {
         return;
     }
-    if let Some(Flow::Text(_, end)) = m.flow.last_mut()
-        && *end == m.content.len()
-    {
-        m.content.push_str(add);
-        *end = m.content.len();
-        return;
-    }
-    if !m.content.trim_end().is_empty() {
-        let breaks = m.content.len() - m.content.trim_end_matches('\n').len();
-        for _ in breaks..2 {
-            m.content.push('\n');
-        }
-    }
     let start = m.content.len();
     m.content.push_str(add);
-    m.flow.push(Flow::Text(start, m.content.len()));
+    if let Some(Flow::Text(_, end)) = m.flow.last_mut()
+        && *end == start
+    {
+        *end = m.content.len();
+    } else {
+        m.flow.push(Flow::Text(start, m.content.len()));
+    }
 }
 
 fn tool_result_status(data: &Value) -> ToolStatus {
@@ -502,9 +494,7 @@ mod tests {
         )
     }
 
-    /// The flow records what arrived in order. Text deltas extend their run; text after a call
-    /// is a run of its own, set off by a blank line (each round's text is its own paragraph);
-    /// a call's later records (its result, its consent) do not move it.
+    /// Text after a call starts a separate run. Later records for that call leave it in place.
     #[test]
     fn the_flow_records_text_runs_and_calls_in_order() {
         let mut m = fresh();
@@ -521,22 +511,22 @@ mod tests {
         for r in [text("Two"), text(" transfers.")] {
             apply_record(&mut m, &r, &mut p, false);
         }
-        assert_eq!(m.content, "Let me check.\n\nTwo transfers.");
+        assert_eq!(m.content, "Let me check.Two transfers.");
         assert_eq!(
             m.flow,
             vec![
                 Flow::Text(0, 13),
                 Flow::Call("c1".into()),
-                Flow::Text(15, 29)
+                Flow::Text(13, 27)
             ]
         );
-        assert_eq!(&m.content[15..29], "Two transfers.");
-        // Text that already ends its paragraph gets no second break.
+        assert_eq!(&m.content[13..27], "Two transfers.");
+        // Preserve the provider's own newline.
         let mut m = fresh();
         for r in [text("One.\n"), call("c1"), text("Two.")] {
             apply_record(&mut m, &r, &mut p, false);
         }
-        assert_eq!(m.content, "One.\n\nTwo.");
+        assert_eq!(m.content, "One.\nTwo.");
         // A result for a call the stream never announced is recorded where it arrived.
         apply_record(
             &mut m,
