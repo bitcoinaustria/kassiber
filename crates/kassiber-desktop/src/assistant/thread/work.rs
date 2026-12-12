@@ -573,7 +573,7 @@ fn summary(tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, open: bool, am
         .child(
             ic(&I::CHEVRON_RIGHT, tk.r(1.0), tk.muted_fg)
                 .a11y_hidden()
-                .rotate(amount * std::f32::consts::FRAC_PI_2)
+                .rotate(crate::gpu::turn(amount * std::f32::consts::FRAC_PI_2))
                 .rotate_motion(rune::Anim::INSTANT),
         )
 }

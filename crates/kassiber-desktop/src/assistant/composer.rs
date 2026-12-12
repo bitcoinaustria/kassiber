@@ -14,6 +14,7 @@
 //! temporary file and returns the staging token. The daemon and the model only ever see that
 //! token; no path leaves this process, and nothing leaves the device.
 
+use crate::gpu::Frost;
 use rune::{Color, Cx, El, Icon, Key, KeyEvent, Shadow, TextEdit, Tx, col, row, text, text_input};
 use serde_json::json;
 
@@ -233,8 +234,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
 pub fn glass(tk: &Tk, el: El) -> El {
     if tk.dark {
         let surface = rune::color::hex("#292929").unwrap_or(tk.card);
-        el.fill(surface.alpha(0.8))
-            .backdrop_blur(12.0)
+        el.frost(surface.alpha(0.8), 12.0)
             .box_shadow(Shadow {
                 spread: 1.0,
                 color: Color::WHITE.alpha(0.05),
@@ -247,8 +247,7 @@ pub fn glass(tk: &Tk, el: El) -> El {
                 ..Shadow::default()
             })
     } else {
-        el.fill(tk.card.alpha(0.8))
-            .backdrop_blur(12.0)
+        el.frost(tk.card.alpha(0.8), 12.0)
             .box_shadow(Shadow {
                 spread: 1.0,
                 color: Color::BLACK.alpha(0.08),

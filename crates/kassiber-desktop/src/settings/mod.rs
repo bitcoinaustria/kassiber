@@ -33,6 +33,7 @@ use rune::{Color, Cx, El, Icon, Key, KeyEvent, ScrollSpec, Shadow, Tx, col, el, 
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
+use crate::gpu::Frost;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
@@ -726,7 +727,7 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         el().key("set-backdrop")
             .pin(Some(0.0), Some(inset), Some(0.0), Some(0.0))
             .fill(tk.background.alpha(if tk.dark { 0.64 } else { 0.6 }))
-            .backdrop_blur(4.0)
+            .scrim_blur(4.0)
             .role("none")
             .on_press(close_fn),
     );

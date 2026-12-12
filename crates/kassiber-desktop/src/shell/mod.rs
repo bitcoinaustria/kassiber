@@ -20,6 +20,7 @@ pub(crate) mod titlebar;
 pub(crate) mod transient;
 pub(crate) mod wordmark;
 
+use crate::gpu::Frost;
 use rune::{Color, Cx, El, Icon, ScrollSpec, Shadow, TextEdit, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
@@ -488,8 +489,7 @@ pub(crate) fn glass(tk: &Tk, content: El) -> El {
     // 12 px backdrop blur (saturate(1.14) isn't available and is left out).
     content
         .radius(tk.r(0.375))
-        .fill(tk.popover.alpha(0.836))
-        .backdrop_blur(12.0)
+        .frost(tk.popover.alpha(0.836), 12.0)
         .border(1.0, tk.fg.alpha(0.10))
         .border_layout()
         .box_shadow(shadow)
@@ -572,7 +572,7 @@ pub(crate) fn dialog_blur(tk: &Tk) -> f32 {
 /// The backdrop behind a side sheet (`bg-background/60 backdrop-blur-sm`), below the title bar,
 /// the same for every sheet. Add the press handler / a11y role at the call site.
 pub(crate) fn sheet_backdrop(tk: &Tk, key: impl Into<String>) -> El {
-    window_backdrop(key, tk.background.alpha(0.6)).backdrop_blur(4.0)
+    window_backdrop(key, tk.background.alpha(0.6)).scrim_blur(4.0)
 }
 
 /// The highest a dialog sits: 1 rem under the title bar.
@@ -699,8 +699,7 @@ pub(crate) fn anchored(tk: &Tk, surface: El, anchor: &str, placement: Placement,
 pub(crate) fn glass_surface(tk: &Tk, content: El) -> El {
     let el = content
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), dialog_blur(tk))
         .clip_rounded(tk.r(1.0));
     if tk.dark {
         el.border(1.0, Color::WHITE.alpha(0.08))

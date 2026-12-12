@@ -2,6 +2,7 @@
 //! alone (Small), with the BTC price (Medium; a click on the price refreshes the rate), and with
 //! the portfolio value over a balance sparkline (Large).
 
+use crate::gpu::Privacy;
 use rune::{El, col, row, text};
 
 use super::grid::frame::{self, Slot};
@@ -163,7 +164,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
         } else {
             frame::spark(&s.balance_series, slot.w, h, ink)
         };
-        let c = if hide { c.blur(3.5) } else { c };
+        let c = c.privacy(hide);
         col().w_full().grow(1.0).min_h(0.0).justify_end().child(c)
     };
     // label + figure + caption.

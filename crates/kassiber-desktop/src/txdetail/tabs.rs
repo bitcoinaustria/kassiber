@@ -535,16 +535,19 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         )
         .children((suggested > 0).then_some(sugg));
     // Note: two lines to start with; it grows as it's written.
-    let note = TextArea::new(&app.detail.note)
+    let note_label = t("transactions:classify.note");
+    let note = TextArea::new(&crate::ui::editor_view(&app.detail.note, hide))
+        .label(note_label.clone())
         .placeholder(t("transactions:classify.notePlaceholder"))
         .rows(2)
         .width(None)
-        .on_edit(|a: &mut App| &mut a.detail.note)
+        .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
+            &mut a.detail.note
+        }))
         .on_change(|a: &mut App, _: &mut Tx| sync_text_fields(a))
         .build(&k)
         .key("txd-note");
-    let note = if hide { note.blur(3.5) } else { note };
-    let note = super::widgets::field(tk, note.min_h(tk.r(4.0)));
+    let note = crate::ui::private_editor(tk, note.min_h(tk.r(4.0)), &app.detail.note, hide);
     let mut body = col()
         .key("txd-classify")
         .w_full()
@@ -561,12 +564,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             col()
                 .w_full()
                 .gap(tk.r(0.5))
-                .child(field_label(
-                    tk,
-                    &t("transactions:classify.note"),
-                    None,
-                    dirt.note,
-                ))
+                .child(field_label(tk, &note_label, None, dirt.note))
                 .child(note),
         );
     // Only the Transactions page wires loan marking (`onMarkLoan`); Overview's host does not.
@@ -878,10 +876,13 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     if o.draft.pricing_source_kind.as_deref() == Some("manual_override") {
         let field =
             |label: &str, edit: &rune::TextEdit, key: &'static str, ph: Option<String>| -> El {
-                let mut i = TextInput::new(edit)
-                    .label(label.to_owned())
-                    .height(tk.r(2.25))
-                    .text_style(tk.tsm(400.0));
+                let mut i = TextInput::new(&crate::ui::editor_view(
+                    edit,
+                    hide && key == "txd-manual-source",
+                ))
+                .label(label.to_owned())
+                .height(tk.r(2.25))
+                .text_style(tk.tsm(400.0));
                 if let Some(p) = ph {
                     i = i.placeholder(p);
                 }
@@ -905,12 +906,18 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                         .on_edit(|a: &mut App| &mut a.detail.value)
                         .on_change(on_value),
                     _ => i
-                        .on_edit(|a: &mut App| &mut a.detail.source)
+                        .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
+                            &mut a.detail.source
+                        }))
                         .on_change(|a: &mut App, _: &mut Tx| sync_text_fields(a)),
                 }
                 .build(&k)
                 .key(key);
-                super::widgets::field(tk, built)
+                if key == "txd-manual-source" {
+                    crate::ui::private_editor(tk, built, edit, hide)
+                } else {
+                    super::widgets::field(tk, built)
+                }
             };
         let labeled = |label: &str, input: El| {
             col()
@@ -1037,15 +1044,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                         )),
                         false,
                     ))
-                    .child(
-                        field(
-                            &t("transactions:pricing.evidenceSource"),
-                            &app.detail.source,
-                            "txd-manual-source",
-                            Some(t("transactions:pricing.evidencePlaceholder")),
-                        )
-                        .blur(if hide { 3.5 } else { 0.0 }),
-                    ),
+                    .child(field(
+                        &t("transactions:pricing.evidenceSource"),
+                        &app.detail.source,
+                        "txd-manual-source",
+                        Some(t("transactions:pricing.evidencePlaceholder")),
+                    )),
             );
         body = body.child(editor);
     }

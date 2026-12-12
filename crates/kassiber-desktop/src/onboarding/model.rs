@@ -6,7 +6,7 @@
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
 
-use crate::i18n::{t, tr};
+use crate::i18n::{Lang, t, tr};
 use crate::reports::books::model as reg;
 use crate::settings::aiform::{self as af, AiForm};
 
@@ -119,6 +119,54 @@ pub struct AiChoice {
     pub api_format: Option<&'static str>,
 }
 
+/// What the data folder setup writes into already holds (its `status`, read when setup starts).
+/// Encryption belongs to the folder, not to one books set: a folder that already holds books, or
+/// is already encrypted, keeps its storage, and its servers stay as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Folder {
+    /// Not read yet, or the read failed: finishing reads it first.
+    #[default]
+    Unknown,
+    Known {
+        books: bool,
+        encrypted: bool,
+    },
+    /// Encrypted and not unlocked: setup asks for the folder's passphrase.
+    Locked,
+}
+
+impl Folder {
+    /// Setup adds a books set beside existing ones.
+    pub fn has_books(self) -> bool {
+        matches!(self, Folder::Known { books: true, .. } | Folder::Locked)
+    }
+
+    /// Setup's storage choice does not apply: the folder's own stays.
+    pub fn keeps_storage(self) -> bool {
+        matches!(
+            self,
+            Folder::Known { books: true, .. }
+                | Folder::Known {
+                    encrypted: true,
+                    ..
+                }
+                | Folder::Locked
+        )
+    }
+
+    /// Whether the books end up encrypted, given setup's own choice.
+    pub fn encrypted(self, choice: DbMode) -> bool {
+        match self {
+            Folder::Locked
+            | Folder::Known {
+                encrypted: true, ..
+            } => true,
+            Folder::Known { books: true, .. } => false,
+            _ => choice == DbMode::Sqlcipher,
+        }
+    }
+}
+
 /// `OnboardingForm`; text fields keep their editing state.
 #[derive(Clone)]
 pub struct Form {
@@ -140,6 +188,9 @@ pub struct Form {
     /// Unset until the user picks (privacy by default); the express path sets it.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
+    /// The public Bitcoin server built-in setup uses in place of Bitcoin Austria's pair (a
+    /// `settings::backend::setup_servers` preset id); None keeps the pair.
+    pub public_server: Option<&'static str>,
     pub backend_kind: BackendKind,
     pub backend_name: TextEdit,
     pub backend_url: TextEdit,
@@ -155,13 +206,24 @@ pub struct Form {
     /// setup finishes, and its fourth choice, No AI.
     pub ai: AiForm,
     pub ai_off: bool,
+    /// The data folder's state; not a field the user edits.
+    pub folder: Folder,
+    /// The books set names the folder already holds (labels are unique, compared exactly).
+    pub taken: Vec<String>,
+    /// Whether the folder held books before this Setup created its own: a read after that
+    /// finds them, and must not turn this folder into one whose assistant is kept.
+    pub books_before: Option<bool>,
 }
+
+/// The books set name setup starts with, before the app's language localizes it.
+pub const DEFAULT_BOOKS_NAME: &str = "My Books";
+const DEFAULT_BOOKS_NAME_KEY: &str = "onboarding:essentials.booksNameDefault";
 
 impl Default for Form {
     /// `DEFAULT_FORM`.
     fn default() -> Form {
         Form {
-            workspace: TextEdit::new("My Books"),
+            workspace: TextEdit::new(DEFAULT_BOOKS_NAME),
             profile: "Private".into(),
             tax_country: "at".into(),
             fiat: "EUR".into(),
@@ -179,6 +241,7 @@ impl Default for Form {
             update_checks: true,
             backend_mode: None,
             include_liquid: false,
+            public_server: None,
             backend_kind: BackendKind::Electrum,
             backend_name: TextEdit::new(DEFAULT_BACKEND_NAME),
             backend_url: TextEdit::new(DEFAULT_BACKEND_URL),
@@ -196,6 +259,9 @@ impl Default for Form {
                 ..AiForm::default()
             },
             ai_off: false,
+            folder: Folder::Unknown,
+            taken: Vec::new(),
+            books_before: None,
         }
     }
 }
@@ -704,7 +770,40 @@ impl Form {
     }
 
     pub fn identity_complete(&self) -> bool {
-        !self.workspace.text.trim().is_empty() && !self.profile.trim().is_empty()
+        !self.workspace.text.trim().is_empty()
+            && !self.profile.trim().is_empty()
+            && !self.name_taken()
+    }
+
+    /// The books set name is already used in this folder.
+    pub fn name_taken(&self) -> bool {
+        // An empty name is missing, not taken (the field asks for one).
+        let name = self.workspace.text.trim();
+        !name.is_empty() && self.taken.iter().any(|t| t == name)
+    }
+
+    /// The books set name is still a default setup filled in (in any language).
+    pub fn name_is_default(&self) -> bool {
+        let name = self.workspace.text.trim();
+        name == DEFAULT_BOOKS_NAME
+            || Lang::ALL
+                .iter()
+                .any(|l| crate::i18n::t_in(DEFAULT_BOOKS_NAME_KEY, *l) == name)
+    }
+
+    /// The default name in the app's language, when the user has not named the books.
+    pub fn localize_default_name(&mut self) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new(t(DEFAULT_BOOKS_NAME_KEY));
+        }
+    }
+
+    /// A folder that already holds books gets a books set the user names (as Sparrow's new
+    /// wallet does): the default is cleared, and the field is required.
+    pub fn ask_for_name(&mut self) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new("");
+        }
     }
 
     pub fn accounting_complete(&self) -> bool {
@@ -723,8 +822,13 @@ impl Form {
         }
     }
 
+    /// Whether the folder held books before this Setup: its AI providers and default are kept.
+    pub fn keeps_assistant(&self) -> bool {
+        self.books_before.unwrap_or_else(|| self.folder.has_books())
+    }
+
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.keeps_assistant() {
             return true;
         }
         let f = &self.ai;
@@ -755,8 +859,10 @@ impl Form {
     }
 
     /// The provider the assistant step will save when setup finishes, if one was chosen.
+    /// None on a folder that already holds books: its AI providers and default are the
+    /// folder's, kept as they are.
     pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.keeps_assistant() {
             return None;
         }
         let f = &self.ai;
@@ -812,6 +918,11 @@ impl Form {
     }
 
     pub fn security_complete(&self) -> bool {
+        match self.folder {
+            Folder::Locked => return !self.passphrase.text.is_empty(),
+            f if f.keeps_storage() => return true,
+            _ => {}
+        }
         match self.db_mode {
             DbMode::Plaintext => self.plaintext_ack,
             DbMode::Sqlcipher => {
@@ -849,10 +960,47 @@ impl Form {
         .then(|| format!("{h}:{p}"))
     }
 
+    /// The public server picked in place of the built-in pair, if any.
+    pub fn chosen_server(&self) -> Option<&'static crate::settings::backend::Preset> {
+        self.public_server
+            .and_then(crate::settings::backend::setup_server)
+    }
+
+    /// The servers built-in setup adds, as rows: the daemon's built-in ones, or the chosen
+    /// server with the Liquid ones; Liquid opt-ins only when ticked.
+    pub fn built_in_rows(&self, defaults: &[super::BackendRow]) -> Vec<super::BackendRow> {
+        let chosen = self.chosen_server();
+        let mut rows: Vec<super::BackendRow> = chosen
+            .map(|p| super::BackendRow {
+                name: p.id.into(),
+                kind: p.protocol.into(),
+                url: p.url.into(),
+                chain: "bitcoin".into(),
+                liquid_opt_in: false,
+            })
+            .into_iter()
+            .collect();
+        rows.extend(
+            defaults
+                .iter()
+                // A chosen server replaces only the pair (the daemon's
+                // `BITCOIN_PRESETS`) and a configured backend of its name, which
+                // the saved row overrides; other configured backends stay.
+                .filter(|b| {
+                    chosen.is_none_or(|p| {
+                        !["mempool", "fulcrum"].contains(&b.name.as_str()) && b.name != p.id
+                    })
+                })
+                .filter(|b| self.include_liquid || !b.liquid_opt_in)
+                .cloned(),
+        );
+        rows
+    }
+
     /// `ui.onboarding.complete`'s args (`finish`).
     pub fn complete_args(&self, mode: BackendMode, long_term_days: u32, gains: &str) -> Value {
         let mut args = json!({
-            "workspace_label": or(self.workspace.text.trim(), "My Books"),
+            "workspace_label": or(self.workspace.text.trim(), DEFAULT_BOOKS_NAME),
             "profile_label": or(self.profile.trim(), "Private"),
             "tax_country": self.tax_country,
             "fiat_currency": self.fiat,
@@ -862,6 +1010,16 @@ impl Form {
         });
         if mode == BackendMode::Default {
             args["include_liquid_backends"] = json!(self.include_liquid);
+            // A folder that already holds books keeps its servers and default.
+            if let Some(p) = self.chosen_server().filter(|_| !self.folder.has_books()) {
+                args["backend"] = json!({
+                    "name": p.id,
+                    "kind": p.protocol,
+                    "url": p.url,
+                    "chain": "bitcoin",
+                    "network": p.network,
+                });
+            }
         }
         if mode == BackendMode::Custom {
             let liquid = self.backend_kind == BackendKind::LiquidEsplora;
@@ -909,13 +1067,16 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
     match step {
         0 => Some(
             [
-                or(f.workspace.text.trim(), "My Books").to_owned(),
+                or(f.workspace.text.trim(), DEFAULT_BOOKS_NAME).to_owned(),
                 region_label(&f.tax_country),
                 f.fiat.clone(),
             ]
             .join(" · "),
         ),
         1 => match f.backend_mode? {
+            BackendMode::Skip | BackendMode::Default if f.folder.has_books() => {
+                Some(t("onboarding:stepper.summary.keptBackends"))
+            }
             BackendMode::Skip => Some(t("onboarding:stepper.summary.offline")),
             BackendMode::Default => Some(t("onboarding:stepper.summary.publicBackends")),
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
@@ -923,6 +1084,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
+        2 if f.keeps_assistant() => Some(t("onboarding:stepper.summary.keptAssistant")),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {
@@ -938,7 +1100,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 ),
             }
         }),
-        3 => Some(t(if f.db_mode == DbMode::Sqlcipher {
+        3 => Some(t(if f.folder.encrypted(f.db_mode) {
             "onboarding:stepper.summary.encrypted"
         } else {
             "onboarding:stepper.summary.plaintext"
@@ -1288,6 +1450,69 @@ mod tests {
         let d = f.complete_args(BackendMode::Default, 0, "FIFO");
         assert_eq!(d["include_liquid_backends"], false);
         assert!(d.get("backend").is_none());
+    }
+
+    /// A public server picked in built-in setup goes with the built-in mode, in place of the
+    /// Bitcoin pair; the Liquid opt-in still applies to the rows shown.
+    #[test]
+    fn a_chosen_public_server_replaces_the_built_in_pair() {
+        let row = |name: &str, chain: &str, liquid_opt_in: bool| super::super::BackendRow {
+            name: name.into(),
+            kind: "electrum".into(),
+            url: format!("ssl://{name}.example:50002"),
+            chain: chain.into(),
+            liquid_opt_in,
+        };
+        let defaults = [
+            row("mempool", "bitcoin", false),
+            row("fulcrum", "bitcoin", false),
+            row("home", "bitcoin", false),
+            row("esplora-mempool-space", "bitcoin", false),
+            row("liquid", "liquid", true),
+        ];
+        let names = |f: &Form| -> Vec<String> {
+            f.built_in_rows(&defaults)
+                .into_iter()
+                .map(|b| b.name)
+                .collect()
+        };
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Default);
+        assert_eq!(
+            names(&f),
+            ["mempool", "fulcrum", "home", "esplora-mempool-space"]
+        );
+        f.public_server = Some("esplora-mempool-space");
+        f.include_liquid = true;
+        // A configured backend of the dotenv stays, as completion keeps it; one
+        // named like the chosen preset gives way to the saved preset row.
+        assert_eq!(names(&f), ["esplora-mempool-space", "home", "liquid"]);
+        let a = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(a["backend_setup_mode"], "default");
+        assert_eq!(a["include_liquid_backends"], true);
+        assert_eq!(
+            a["backend"],
+            json!({"name": "esplora-mempool-space", "kind": "esplora",
+                "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"})
+        );
+        // A preset setup does not offer never reaches the daemon.
+        f.public_server = Some("electrum-c3soft");
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
+        // A folder that already holds books keeps its servers: no chosen server is sent.
+        f.public_server = Some("esplora-mempool-space");
+        f.folder = Folder::Known {
+            books: true,
+            encrypted: false,
+        };
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
     }
 
     #[test]

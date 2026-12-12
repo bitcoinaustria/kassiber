@@ -410,8 +410,9 @@ its row into view, unfolding its column if needed (the fee and a folded
 The glass view renders on the GPU through Rune's compositor
 (`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
-compositor is available. The header's amount and the listed legs and
-totals follow the app's bitcoin/fiat switch, and clicking an amount flips it;
+compositor is available or the window keeps to the CPU renderer (below). The
+header's amount and the listed legs and totals follow the app's bitcoin/fiat
+switch, and clicking an amount flips it;
 legs are priced at the transaction's own price and stay in bitcoin without one,
 when that price is not in euro, for hidden values, and on another swap leg's
 graph. A switchable amount keeps the amount as its accessible name, with the
@@ -1092,6 +1093,42 @@ only that user's PATH entry. Linux desktop and CLI-only Debian packages conflict
 and replace one another cleanly because both intentionally provide the
 `/usr/bin/kassiber` command; the desktop package depends on the display, input
 and Vulkan libraries the app draws with, while `kassiber-cli` does not.
+
+Rune opens the window on its CPU renderer and hands it to the GPU once one is
+ready. On Linux the GPU is Vulkan only, with no OpenGL fallback. A machine whose
+only Vulkan device is a software one (Mesa's lavapipe: a virtual machine, an
+older Intel or AMD GPU, nouveau without NVK) or a Mac without a Metal device
+stays on the CPU renderer, which repaints only what changed, until a frame needs
+something only the GPU draws. On Linux that frame moves the window to lavapipe,
+which redraws the entire window every frame.
+
+On the CPU renderer, Kassiber masks hidden amounts with bullets or leaves them
+blank because the CPU painter can skip a blur and reveal the amount. Glass
+surfaces use a nearly opaque fill without backdrop blur, turns snap to quarter
+turns and the transaction graph draws its 2.5D view. A window on a software GPU
+also gets reduced motion. `KASSIBER_REDUCED_EFFECTS=1` enables these changes on
+any renderer. With `=0`, a GPU uses full effects. The CPU painter always keeps
+the compatible view.
+
+On every renderer, masked editors keep their outlines. Assistive tools can
+focus them as protected fields without receiving their contents. Type or
+paste after focusing the field. The macOS accessibility adapter also accepts
+direct value changes. The Linux AT-SPI and Windows UI Automation adapters
+omit their direct text setters for these protected fields. Rune disables
+copy, cut, undo and input method composition while masked. Editing a masked
+field clears its undo history.
+
+The evidence source picker numbers hidden transactions so its menu and
+selected value don't reveal transaction IDs, dates or wallet names. The
+dialog keeps the same sources in the same order across book refreshes so
+keyboard focus stays on the intended transaction. Reopen it to see new sources.
+
+Markdown log snapshots and support bundles name
+the renderer and include the adapter when the GPU draws the window. To
+diagnose a slow window, start `RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it
+prints the chosen adapter and why Rune picked it, and names any element that
+needed the GPU. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the
+name>` or `WGPU_POWER_PREF=high` overrides the pick.
 
 Package managers can link the bundled launcher at
 `Kassiber.app/Contents/Resources/bin/kassiber` instead. The first target is a

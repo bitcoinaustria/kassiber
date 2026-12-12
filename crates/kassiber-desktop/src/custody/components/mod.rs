@@ -12,6 +12,7 @@
 pub mod form;
 pub mod model;
 
+use crate::gpu::Frost;
 use std::collections::HashSet;
 
 use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
@@ -1386,8 +1387,7 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .w(width)
         .h(height)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .clip_rounded(tk.r(1.0))

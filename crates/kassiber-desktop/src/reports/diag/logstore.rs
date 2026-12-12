@@ -540,6 +540,8 @@ pub fn filter(
 pub struct Header {
     pub app_version: String,
     pub os: String,
+    /// The adapter the window draws on (`crate::gpu::summary`).
+    pub gpu: String,
     pub generated_at: String,
     pub time_range: String,
     pub active_filter: String,
@@ -580,6 +582,7 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     }
     out.push(format!("- App version: {}", h.app_version));
     out.push(format!("- OS: {}", h.os));
+    out.push(format!("- GPU: {}", gpu_header(h, o)));
     out.push(format!("- Generated: {}", h.generated_at));
     out.push(format!("- Time range: {}", h.time_range));
     out.push(format!(
@@ -597,6 +600,17 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     out.push("```".into());
     out.push(String::new());
     out.join("\n")
+}
+
+/// The driver supplies the adapter name. Keep it on one line and apply the export's
+/// redaction policy, including the secret floor for raw snapshots.
+fn gpu_header(h: &Header, o: &Opts) -> String {
+    let text = if o.redacted {
+        redact::text_for_mode(&h.gpu, o)
+    } else {
+        redact::secret_floor_text(&h.gpu)
+    };
+    text.replace(char::is_control, " ")
 }
 
 fn is_failure(r: &Record) -> bool {
@@ -675,6 +689,7 @@ pub fn support_bundle(records: &[&Record], issue: &str, mode: Mode, h: &Header) 
             ("generated_at", v(h.generated_at.clone())),
             ("app_version", v(h.app_version.clone())),
             ("os", v(h.os.clone())),
+            ("gpu", v(gpu_header(h, &o))),
             ("time_range", v(h.time_range.clone())),
             (
                 "active_filter",
@@ -888,6 +903,7 @@ mod tests {
         let h = Header {
             app_version: "v".into(),
             os: "macOS".into(),
+            gpu: "test adapter (Metal, IntegratedGpu)".into(),
             generated_at: "g".into(),
             time_range: "r".into(),
             active_filter: "level=all".into(),
@@ -896,11 +912,22 @@ mod tests {
         let all: Vec<&Record> = s.records.iter().collect();
         let md = export(&all, "md", &o, &h);
         assert!(md.starts_with("# Kassiber log snapshot\n\n- App version: v\n"));
+        assert!(md.contains("- GPU: test adapter (Metal, IntegratedGpu)\n"));
         let raw = export(&all, "log", &Opts::screen(false, false), &h);
         assert!(raw.starts_with("RAW EXPORT"));
         let b = support_bundle(&all, "it broke", Mode::HighSignal, &h);
         assert_eq!(b.lines().count(), 4 + 2 + 2);
         assert!(b.contains("\"last_failures\":2"));
+        assert!(b.contains("\"gpu\":\"test adapter (Metal, IntegratedGpu)\""));
+        let unusual = Header {
+            gpu: "adapter\n- Extra: person@example.com".into(),
+            ..h
+        };
+        let md = export(&all, "md", &o, &unusual);
+        assert!(!md.contains("\n- Extra:"));
+        assert!(!md.contains("person@example.com"));
+        let public = support_bundle(&all, "it broke", Mode::PublicSafe, &unusual);
+        assert!(!public.contains("person@example.com"));
         s.clear();
         assert!(s.records.is_empty());
         assert_eq!(format_bytes(2048), "2.0 KiB");

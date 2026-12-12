@@ -6,7 +6,8 @@
     "errorLoadBooks": "Could not load books.",
     "errorOpenProject": "Could not open these books.",
     "errorImportProject": "Could not import these books.",
-    "errorReturnDefaultRoot": "Could not return to the default data folder."
+    "errorReturnDefaultRoot": "Could not return to the default data folder.",
+    "folderHasBooks": "This data folder already holds books. Name these books and check the review before creating them."
   },
   "books": {
     "intro": "Each book has its own tax and currency settings. Use separate books for private and business activity; use separate Kassiber files for different clients.",
@@ -270,7 +271,9 @@
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
       "plaintext": "Not encrypted",
-      "aiLater": "Later"
+      "aiLater": "Later",
+      "keptBackends": "This folder's servers",
+      "keptAssistant": "This folder's assistant"
     }
   },
   "steps": {
@@ -339,10 +342,11 @@
   "connections": {
     "default": {
       "title": "Built-in Bitcoin servers",
-      "description": "Explorer API and Electrum / Fulcrum, run by Bitcoin Austria.",
       "tradeoff": "The operator sees which addresses you look up.",
       "liquidLabel": "Also add Liquid servers",
-      "liquidDescription": "Only needed for Liquid (L-BTC) wallets."
+      "liquidDescription": "Only needed for Liquid (L-BTC) wallets.",
+      "serverLabel": "Bitcoin server",
+      "pairOption": "Bitcoin Austria · Explorer API and Electrum / Fulcrum"
     },
     "custom": {
       "title": "Your own server",
@@ -351,7 +355,9 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "No sync, AI or update checks. Imports and reports still work."
+      "description": "No sync, AI or update checks. Imports and reports still work.",
+      "titleExisting": "No update checks",
+      "descriptionExisting": "Update checks stay off. This folder's servers and AI providers stay as they are."
     },
     "protocolLabel": "Sync protocol",
     "displayName": "Display name",
@@ -390,7 +396,8 @@
       "title": "No AI",
       "description": "Hides the Assistant and chat."
     },
-    "offlineNote": "AI is off while offline."
+    "offlineNote": "AI is off while offline.",
+    "existingFolder": "This data folder already holds books. Its AI providers and default stay as they are; change them in Settings."
   },
   "essentials": {
     "title": "Set up your books",
@@ -406,7 +413,11 @@
     "accountingMethod": "Accounting method",
     "lotSelection": "Lot selection",
     "longTermDays": "Long-term holding days",
-    "longTermDaysPlaceholder": "365"
+    "longTermDaysPlaceholder": "365",
+    "booksNameTaken": "A books set with this name already exists in this data folder.",
+    "booksNameDefault": "My Books",
+    "booksNamePlaceholderExisting": "e.g. Company, Family",
+    "booksNameRequired": "Name these books."
   },
   "security": {
     "title": "Protect your books",
@@ -442,13 +453,19 @@
     "migrateCredentials": "Move saved backend credentials into the encrypted database.",
     "migrateCredentialsDescription": "For an existing CLI setup: reads them from backends.env.",
     "plaintextAck": "I understand plaintext mode is not for real wallet data.",
-    "plaintextAckDescription": "Balances, addresses and labels are readable from disk."
+    "plaintextAckDescription": "Balances, addresses and labels are readable from disk.",
+    "existing": {
+      "encrypted": "The books in this data folder are already encrypted. The new books are stored with them, under the same passphrase.",
+      "plaintext": "This data folder already holds unencrypted books. The new books are stored with them, unencrypted.",
+      "locked": "The books in this data folder are encrypted. Enter their passphrase to add the new books."
+    }
   },
   "sync": {
     "title": "Choose sync connections",
     "updateChecksHeading": "App updates",
     "updateChecks": "Check GitHub for updates",
-    "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time."
+    "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time.",
+    "existingFolder": "This data folder already holds books. Its servers stay as they are; a custom server you set up here is added for all of its books."
   },
   "aiStep": {
     "title": "Set up the assistant"
@@ -483,13 +500,16 @@
       "valueCustom": "{{name}} ({{detail}})",
       "customFallbackName": "Custom backend",
       "noteDefaultLoading": "Backend addresses are loading from Kassiber.",
-      "noteCustomProxy": "Routed through its proxy."
+      "noteCustomProxy": "Routed through its proxy.",
+      "valueKept": "This folder's servers, unchanged",
+      "noteAdded": "Added beside this folder's servers."
     },
     "ai": {
       "valueDisabled": "Disabled",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Receives the book context you approve.",
-      "valueLater": "Set up later in the assistant"
+      "valueLater": "Set up later in the assistant",
+      "valueKept": "This folder's AI providers, unchanged"
     },
     "updates": {
       "valueEnabled": "GitHub checks allowed",
@@ -502,7 +522,8 @@
       "noteEncrypted": "Passphrase required. Touch ID {{touchId}}. A lost passphrase cannot be recovered.",
       "touchIdEnabled": "enabled",
       "touchIdNotEnabled": "not enabled",
-      "notePlaintext": "Readable by anyone with disk access."
+      "notePlaintext": "Readable by anyone with disk access.",
+      "noteExisting": "Shared with the books already in this data folder."
     },
     "secrets": {
       "valueEncrypted": "Encrypted credential storage",

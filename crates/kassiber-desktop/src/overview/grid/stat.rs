@@ -5,6 +5,7 @@
 //! page is narrow. A tile that only says "all is well" is left out by its page; the page keeps
 //! that information elsewhere.
 
+use crate::gpu::Privacy;
 use std::rc::Rc;
 
 use rune::{Color, Cx, El, Icon, TextStyle, col, el, row, text};
@@ -490,7 +491,7 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
         } else {
             frame::spark(&values, inner_w, h, ink)
         };
-        let line = if hide { line.blur(3.5) } else { line };
+        let line = line.privacy(hide);
         c = c.child(col().w_full().grow(1.0).min_h(h).justify_end().child(line));
     } else if room_for_spark {
         c = c.child(el().w_full().grow(1.0));
