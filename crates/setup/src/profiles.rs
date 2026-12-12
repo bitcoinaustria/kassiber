@@ -349,7 +349,7 @@ fn details(conn: &Connection, w: &Value, p: &Value) -> Result<Value> {
     }
     Ok(details)
 }
-fn update(conn: &Connection, args: &Value) -> Result<Value> {
+pub(crate) fn update(conn: &Connection, args: &Value) -> Result<Value> {
     let (w, mut p) = references::scope(conn, args)?;
     let (current_pool, _) = stored_pool_scope(&p)?;
     replace(&mut p, "cost_basis_pool_scope", s(current_pool));
@@ -486,7 +486,18 @@ pub fn execute(
     }
     if command == "profiles.settings" || command == "ui.profiles.settings" {
         let (_, p) = super::book_settings::select_book(conn, args)?;
-        return super::book_settings::settings(conn, &p);
+        let mut settings = super::book_settings::settings(conn, &p)?;
+        if command == "ui.profiles.settings"
+            && matches!(optional(args, "include_wallets"), Some(Value::Bool(true)))
+        {
+            let wallets = rows(
+                conn,
+                "SELECT id,label FROM wallets WHERE profile_id=? ORDER BY label,id",
+                [text(&p, "id")],
+            )?;
+            replace(&mut settings, "wallet_choices", Value::List(wallets));
+        }
+        return Ok(settings);
     }
     if command == "profiles.configure" {
         return super::book_settings::configure(conn, args, sources);
@@ -525,7 +536,11 @@ pub fn execute(
             if FIELDS.iter().all(|k| optional(args, k).is_none()) {
                 return Err(AppError::new("validation","profiles set requires at least one field to update").with_hint("Pass one or more of --label, --fiat-currency, --tax-country, --tax-long-term-days, --gains-algorithm, --require-coarse-review, --bitcoin-rail-carrying-value, --cost-basis-pool-scope, --disposal-order"));
             }
-            update(conn, args)
+            let (_, row) = references::scope(conn, args)?;
+            let before = super::book_settings::settings(conn, &row)?;
+            let result = update(conn, args)?;
+            super::book_settings::record_change(conn, &before, sources)?;
+            Ok(result)
         }
         _ => super::profile_desktop::execute(conn, command, args, sources),
     }

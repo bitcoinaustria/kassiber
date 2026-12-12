@@ -35,7 +35,8 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 8] = [
+const RUST_ONLY: [(&str, &str); 9] = [
+    ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
@@ -376,7 +377,8 @@ fn instructions_capabilities_and_client_names_match_python() {
 /// The bank-statement tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
 /// absent from Python's vectors; compared separately below.
 fn bank_statement_tool(entry: &str) -> bool {
-    kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
+    entry.starts_with("ui.source_funds.bank_lines.")
+        && kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
 }
 
 #[test]

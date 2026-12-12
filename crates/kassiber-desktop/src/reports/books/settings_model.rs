@@ -30,6 +30,11 @@ pub struct Settings {
     pub workspace_id: String,
     pub label: String,
     pub is_current: bool,
+    pub input_version: Value,
+    pub history: Vec<Value>,
+    pub variants: Vec<Value>,
+    pub wallets: Vec<(String, String)>,
+    pub max_rate_age: i64,
     pub tax_country: String,
     pub preview: bool,
     pub fiat_currency: String,
@@ -80,6 +85,21 @@ impl Settings {
         let profile_id = v["profile_id"].as_str()?.to_owned();
         Some(Settings {
             profile_id,
+            input_version: v["journal_input_version"].clone(),
+            history: v["history"].as_array().cloned().unwrap_or_default(),
+            variants: v["variants"].as_array().cloned().unwrap_or_default(),
+            wallets: v["wallet_choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| {
+                    Some((
+                        w["id"].as_str()?.to_owned(),
+                        w["label"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect(),
+            max_rate_age: v["max_rate_age_minutes"].as_i64().unwrap_or(1440),
             workspace_id: st(&v["workspace_id"]),
             label: st(&v["label"]),
             is_current: v["is_current"].as_bool().unwrap_or(false),

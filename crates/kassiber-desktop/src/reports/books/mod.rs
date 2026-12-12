@@ -46,6 +46,7 @@ pub enum Dialog {
         source: Option<String>,
         country: String,
         method: String,
+        pool: String,
     },
     /// Book settings for any book (`settings::Form` holds the fields and the preview step).
     Settings {
@@ -375,6 +376,10 @@ pub const SCENES: &[super::Scene] = &[
     }),
     ("reports-books-settings-review", |a| {
         scene_settings_at(a, "books-set-sec-review")
+    }),
+    ("reports-books-settings-comparison", |a| {
+        scene_settings_at(a, "books-set-comparison");
+        settings::toggle_comparison(a);
     }),
     ("reports-books-settings-preview", scene_settings_preview),
     ("reports-books-settings-preview-de", |a| {

@@ -248,7 +248,47 @@ fn settings_maintenance_profile_flags_commit_before_policy_validation() {
         ],
         true,
     );
-    desk.check();
+    // The frozen session predates policy history. Check all of its bytes
+    // and the one additional row, including the two changes that commit
+    // before the later policy validation fails. A no-op adds no revision.
+    let raw: String = desk
+        .connection()
+        .query_row(
+            "SELECT value FROM settings WHERE key='tax.history.profile.p'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let original = std::fs::read_to_string(desk.golden.path()).unwrap();
+    assert_eq!(
+        desk.golden.text(),
+        format!("{original}+ settings (\"tax.history.profile.p\", {raw:?})\n")
+    );
+    let history: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+    assert_eq!(history.len(), 4);
+    let mut previous = serde_json::json!({
+        "bitcoin_rail_carrying_value":true, "cost_basis_pool_scope":"global",
+        "disposal_order":"taxable_first", "fiat_currency":"EUR", "gains_algorithm":"FIFO",
+        "max_rate_age_minutes":1440, "require_coarse_review":false, "tax_country":"at",
+        "tax_long_term_days":365, "tax_year_start":"01-01", "timezone":"Europe/Vienna"
+    });
+    for (i, (review, carry)) in [(true, false), (false, false), (false, true), (false, false)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut next = previous.clone();
+        next["tax_long_term_days"] = i64::MAX.into();
+        next["require_coarse_review"] = review.into();
+        next["bitcoin_rail_carrying_value"] = carry.into();
+        let at = history[i]["recorded_at"].as_str().unwrap();
+        assert!(at.ends_with('Z') && kassiber_pytext::iso_datetime(at).is_some());
+        assert_eq!(
+            history[i],
+            serde_json::json!({"revision":i+1, "input_version":i+2,
+                "before":previous, "after":next, "recorded_at":at})
+        );
+        previous = next;
+    }
 }
 
 /// A Core Lightning wallet holding chain material but no node backend has

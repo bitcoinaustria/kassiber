@@ -549,6 +549,22 @@ the codes `validation`, `method_scope_unsupported`,
 `profiles settings` and `profiles configure [--dry-run]` are the same
 reads and changes.
 
+The local book form requests `include_wallets: true` on a settings read
+to populate the group picker. Only this read includes `wallet_choices`,
+the selected book's wallet IDs and labels. Assistant and MCP calls cannot
+request this field.
+
+The update also accepts integer `max_rate_age_minutes` (1–1440).
+For [planning](tax-variants.md), send `profile_id` and `compare` to
+`ui.profiles.settings`. Pass a scenario array, `saved` or `revision:N`.
+To save a single scenario send `save_variant` to `ui.profiles.update`
+with the book ID, `expected_input_version` and `expected_snapshot` from
+the comparison's `input_version` and `snapshot_sha256`. The open book
+also carries `expected_scope`. Keep active policy changes separate.
+Stale inputs or a changed snapshot require a new comparison.
+The desktop also sends `expected_input_version` on both the preview and
+application of active settings. Changes after preview require fresh review.
+
 `ui.workspace.create` accepts `{"label":"..."}` and creates an empty book set.
 `workspace` remains the daemon/API name. The daemon makes the new book set
 current and clears the active book until the user creates or switches to

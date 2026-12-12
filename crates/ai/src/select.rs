@@ -515,7 +515,8 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
         // Charts plot report and transaction reads.
         capabilities.extend(["reports", "transactions"]);
     }
-    if name.starts_with("ui.reports.")
+    if name == "ui.profiles.settings"
+        || name.starts_with("ui.reports.")
         || name.starts_with("ui.rates.")
         || [
             "ui.report.blockers",

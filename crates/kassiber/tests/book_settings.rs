@@ -127,6 +127,19 @@ fn daemon_reads_and_previews_any_books_settings() {
         Some(r#"{"profile_id": "p"}"#),
     );
     assert_eq!(kind_of(&settings), "ui.profiles.settings");
+    assert!(path(&settings, &["data", "wallet_choices"]).is_none());
+    let choices = daemon.step(
+        "choices",
+        "ui.profiles.settings",
+        Some(r#"{"profile_id":"p","include_wallets":true}"#),
+    );
+    let wallets = list(&choices, &["data", "wallet_choices"]);
+    assert!(!wallets.is_empty());
+    for w in wallets {
+        assert!(path(w, &["id"]).and_then(text).is_some());
+        assert!(path(w, &["label"]).and_then(text).is_some());
+        assert!(matches!(w,Value::Dict(fields) if fields.len()==2));
+    }
     assert_eq!(data(&settings, &["tax_year_editable"]), None);
     assert_eq!(
         path(&settings, &["data", "tax_year_editable"]),
@@ -157,4 +170,54 @@ fn daemon_reads_and_previews_any_books_settings() {
         Some("tax_year_start_invalid")
     );
     daemon.exit_cleanly();
+}
+
+#[test]
+fn cli_and_daemon_share_saved_comparisons() {
+    let mut desk = Desk::from_book("tax_comparison", "paired-fee-processed");
+    desk.journal_env();
+    let processed = json(&desk.run(&["journals", "process"], b""));
+    assert!(path(&processed, &["error"]).is_none(), "{processed:?}");
+    let before = version(&desk);
+    let preview = json(&desk.run(
+        &[
+            "profiles",
+            "settings",
+            "--compare",
+            r#"[{"name":"Wallet","pool":"wallet"}]"#,
+        ],
+        b"",
+    ));
+    assert_eq!(
+        path(&preview, &["data", "report_ready"]),
+        Some(&Value::Bool(false)),
+        "{preview:?}"
+    );
+    let saved = json(&desk.run(
+        &[
+            "profiles",
+            "configure",
+            "--save-variant",
+            r#"{"name":"Wallet","pool":"wallet"}"#,
+        ],
+        b"",
+    ));
+    assert_eq!(
+        path(&saved, &["data", "dry_run"]),
+        Some(&Value::Bool(false)),
+        "{saved:?}"
+    );
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let compared = daemon.step(
+        "compare",
+        "ui.profiles.settings",
+        Some(r#"{"profile_id":"p","compare":"saved"}"#),
+    );
+    assert_eq!(
+        path(&preview, &["data"]),
+        path(&compared, &["data"]),
+        "{compared:?}"
+    );
+    daemon.exit_cleanly();
+    assert_eq!(version(&desk), before);
 }

@@ -2241,8 +2241,8 @@
   {
     "id": "uk-share-thirty-day-window",
     "file": "tax-engine/core/src/share_matching.rs",
-    "find": "            let last = CivilDate::from_days(day.to_days() + WINDOW_DAYS);",
-    "replace": "            let last = CivilDate::from_days(day.to_days() + WINDOW_DAYS - 1);",
+    "find": "            let last = CivilDate::from_days(day.to_days() + self.0);",
+    "replace": "            let last = CivilDate::from_days(day.to_days() + self.0 - 1);",
     "expect_failing": [
       "share_matching_windows_30_days_and_refuses_what_the_pool_lacks"
     ],

@@ -12,8 +12,8 @@
   {
     "id": "JP-profile",
     "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "WHERE profile_id=? AND excluded=0",
-    "replace": "WHERE profile_id IS NOT NULL AND excluded=0 AND ? IS NOT NULL",
+    "find": "WHERE profile_id=? AND excluded=0 AND (",
+    "replace": "WHERE profile_id IS NOT NULL AND excluded=0 AND ? IS NOT NULL AND (",
     "expect_failing": [
       "prebuild_pricing_scopes_and_skips"
     ],

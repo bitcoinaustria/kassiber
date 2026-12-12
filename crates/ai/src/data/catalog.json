@@ -8445,6 +8445,24 @@
    "reversible": false
   },
   {
+   "name": "ui.profiles.settings",
+   "wire_name": "ui_profiles_settings",
+   "description": "Read the active book's tax rules and available choices. Optionally compare a pool or a lot method using the current processed inputs. Planning results show realized gains, not tax due. No edits, processing or network requests.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "pool": {"type": "string", "enum": ["global", "wallet"]},
+     "method": {"type": "string", "enum": ["fifo", "lifo", "hifo", "lofo", "moving_average"]}
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.profiles.settings",
+   "summary_template": "Read tax policy or compare a scenario",
+   "egresses": false,
+   "reversible": false
+  },
+  {
    "name": "ui.sources.coverage",
    "wire_name": "ui_sources_coverage",
    "description": "Read how current each source (wallet) is for a period end: source_mode (live sync, file snapshot, hybrid exchange API plus CSV, manual), covered_from/covered_through, freshness_state (current, behind, never_imported, sync_failed, unknown), the reason and the one action that fixes it (sync, import_newer_file, sync_or_import, review_sync_error). File sources cover the rows their files held, not the import time. Pass period_end (YYYY-MM-DD) for a report period; default today. An attestation is the user's statement that nothing happened after a date: it closes a coverage gap only when its date is on or before the covered end (attestation_gap names what a later date leaves open) and is never evidence of balances or tax facts. Local read; never syncs.",

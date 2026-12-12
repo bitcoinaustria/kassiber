@@ -438,7 +438,7 @@ fn native_mutate(
         }
         _ => {}
     }
-    if crate::checkpoints::KINDS.contains(&kind) {
+    if kind == "ui.profiles.settings" || crate::checkpoints::KINDS.contains(&kind) {
         // Balance checkpoints: the book service, which checks the
         // expected_input_version the AI tool passes.
         return daemon.book_mut()?.service(kind, args);

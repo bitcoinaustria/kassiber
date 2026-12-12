@@ -379,6 +379,7 @@ pub(crate) fn migrate_with_observer(
     bark_onchain_settlement(conn, observer)?;
     binance_onchain_scope(conn, observer)?;
     binance_bitcoin_rails(conn, observer)?;
+    rate_window(conn, observer)?;
     exchange_amount_time(conn, observer)?;
     exchange_link_hardening(conn, observer)?;
     exchange_recorded_counterpart(conn, observer)?;
@@ -921,6 +922,33 @@ const EXCHANGE_RECORDED_COUNTERPART_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with recorded exchange counterparts.",
 };
 
+// SQLite's Julian dates have millisecond resolution. Include both edges
+// conservatively. Journal pricing checks exact instants on rebuild.
+const RATE_WINDOW: OneTime = OneTime {
+    name: "cached-rate-age-v1",
+    requires: None,
+    row_sql: "EXISTS (SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.excluded=0
+        AND t.fiat_price_source='rates_cache' AND coalesce(t.pricing_method,'')!='swap_counter_leg'
+        AND (t.pricing_timestamp IS NULL OR julianday(t.pricing_timestamp) IS NULL
+          OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at)) IS NULL
+          OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at))-julianday(t.pricing_timestamp) >= 1
+          OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at)) <= julianday(t.pricing_timestamp)
+             AND coalesce(nullif(t.confirmed_at,''),t.occurred_at) <> t.pricing_timestamp))",
+    explanation: "Recheck historical cache prices against the book's maximum rate age.",
+    current_explanation: "Rebuilt using the maximum rate age.",
+};
+
+pub(crate) fn rate_window(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &RATE_WINDOW)
+}
+
+pub fn mark_rate_window_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &RATE_WINDOW)
+}
+
 const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     name: EXCHANGE_AMOUNT_TIME,
     requires: Some("chain_observation_provenance"),
@@ -1429,6 +1457,18 @@ mod tests {
             INSERT INTO profiles(id,workspace_id,label,tax_country,gains_algorithm,last_processed_at,created_at) VALUES('at','ws','AT','at','FIFO','fixed','fixed'),('pool','ws','Pool','generic','moving_average','fixed','fixed'),('fifo','ws','FIFO','generic','FIFO','fixed','fixed');
             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('wal','ws','at','Wallet','custom','fixed');
             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,kind,created_at) VALUES('wage','ws','at','wal','wage','fixed','inbound','BTC',1,' WAGES ','fixed'),('airdrop','ws','at','wal','airdrop','fixed','inbound','BTC',1,'airdrop','fixed');").unwrap();
+    }
+    #[test]
+    fn stale_cached_prices_invalidate_only_affected_books_once() {
+        let (_root, mut book) = book();
+        seed(&book.connection);
+        book.connection.execute_batch("UPDATE transactions SET fiat_price_source='rates_cache', occurred_at='2024-01-03T00:00:00Z', pricing_timestamp='2024-01-01T00:00:00Z' WHERE id='wage'").unwrap();
+        rate_window(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let changes = book.connection.total_changes();
+        rate_window(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), changes);
+        let dirty:String=book.connection.query_row("SELECT group_concat(id) FROM profiles WHERE last_processed_at IS NULL AND journal_input_version=1",[],|r|r.get(0)).unwrap();
+        assert_eq!(dirty, "at");
     }
     #[test]
     fn wallet_disposal_slices_invalidate_processed_austrian_outflows_once() {

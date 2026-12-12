@@ -107,6 +107,7 @@ pub(crate) enum Basis {
     /// acquisitions raise the wallet's cost, disposals take the average out,
     /// and a move carries its source's average to its destination.
     WalletAverage,
+    Austrian,
 }
 
 /// The per-wallet holdings of one asset during the pass.
@@ -115,6 +116,7 @@ struct Holdings<'a> {
     order: Order,
     /// Each lot's unit cost, for HIFO and LOFO.
     unit_cost: Vec<Decimal>,
+    marginal_cost: HashMap<usize, Decimal>,
     wallets: HashMap<Wallet<'a>, Vec<Portion>>,
     basis: Basis,
     /// Under the wallet average, each wallet's total cost.
@@ -124,6 +126,11 @@ struct Holdings<'a> {
 impl<'a> Holdings<'a> {
     /// Whether portion `a` goes before portion `b`.
     fn before(&self, a: usize, b: usize) -> EngineResult<bool> {
+        if let (Some(x), Some(y)) = (self.marginal_cost.get(&a), self.marginal_cost.get(&b)) {
+            if x != y {
+                return Ok(x < y);
+            }
+        }
         let (x, y) = (&self.lots[a], &self.lots[b]);
         let by_time = (x.us, x.row).cmp(&(y.us, y.row));
         Ok(match self.order {
@@ -159,7 +166,7 @@ impl<'a> Holdings<'a> {
     /// Under the wallet average, the wallet's cost per unit (`None` under
     /// the lots' own basis, or for a wallet that holds nothing).
     fn average(&self, wallet: Wallet<'a>) -> EngineResult<Option<Decimal>> {
-        if self.basis == Basis::Lot {
+        if self.basis == Basis::Lot || self.basis == Basis::Austrian && wallet.1 == "alt" {
             return Ok(None);
         }
         let quantity = self.quantity(wallet)?;
@@ -349,6 +356,7 @@ pub(crate) fn transition_fragments(
         order,
         Basis::Lot,
         Some((change_us, wallet_order)),
+        None,
     )
 }
 
@@ -361,7 +369,7 @@ pub(crate) fn fragments_with(
     order: Order,
     basis: Basis,
 ) -> EngineResult<(Vec<Fragment>, Vec<WalletHoldingOut>)> {
-    pass(entries, lots, ins, events, order, basis, None)
+    pass(entries, lots, ins, events, order, basis, None, None)
 }
 
 /// Allocates the universal pool's portions to the wallets that hold units
@@ -457,6 +465,32 @@ fn count<'a>(
 
 /// The wallet pass; with `change` (its instant and the allocation's wallet
 /// order), one universal pool before it.
+pub(crate) fn scenario(
+    asset: &crate::engine::PreparedAsset<'_>,
+    method: MethodName,
+    country: crate::Country,
+    variant: &crate::scenarios::Variant,
+) -> EngineResult<(Vec<Fragment>, Vec<WalletHoldingOut>)> {
+    let (order, basis) = match method {
+        MethodName::MovingAverageAt => (Order::Fifo, Basis::Austrian),
+        MethodName::MovingAverage | MethodName::MovingAverageFifoPeriod => {
+            (Order::Fifo, Basis::WalletAverage)
+        }
+        _ => (Order::of(method)?, Basis::Lot),
+    };
+    pass(
+        &asset.entries,
+        &asset.lots,
+        &asset.ins,
+        &asset.events,
+        order,
+        basis,
+        None,
+        Some((country, variant)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn pass(
     entries: &[Entry],
     lots: &[LotView],
@@ -465,6 +499,7 @@ fn pass(
     order: Order,
     basis: Basis,
     change: Option<(i64, &[String])>,
+    scenario: Option<(crate::Country, &crate::scenarios::Variant)>,
 ) -> EngineResult<(Vec<Fragment>, Vec<WalletHoldingOut>)> {
     let (change_us, wallet_order) = match change {
         Some((us, wallet_order)) => (Some(us), wallet_order),
@@ -478,6 +513,7 @@ fn pass(
         lots,
         order,
         unit_cost,
+        marginal_cost: HashMap::new(),
         wallets: HashMap::new(),
         basis,
         cost: HashMap::new(),
@@ -506,6 +542,17 @@ fn pass(
     let mut universal = change_us.is_some();
     for index in order_of_pass {
         let entry = &entries[index];
+        if let Some((country, variant)) = scenario {
+            if !variant.from_year.is_empty() {
+                let year = country.tax_year(&entry.ts)?;
+                holdings.order =
+                    if let Some((_, method)) = variant.from_year.range(..=year).next_back() {
+                        Order::of(method.method_name())?
+                    } else {
+                        order
+                    };
+            }
+        }
         if universal && change_us.is_some_and(|change| entry.ts.us >= change) {
             allocate(&mut holdings, &mut counts, wallet_order)?;
             universal = false;
@@ -532,7 +579,7 @@ fn pass(
                     count(&mut counts, wallet, crypto_in, false)?;
                 }
                 holdings.put(pool(wallet), lot, crypto_in.clone())?;
-                if basis == Basis::WalletAverage {
+                if basis == Basis::WalletAverage || basis == Basis::Austrian && wallet.1 == "neu" {
                     let cost = holdings.cost.entry(wallet).or_insert_with(zero);
                     *cost = add(cost, &lots[lot].fiat_in_with_fee)?;
                 }
@@ -556,7 +603,62 @@ fn pass(
                 }
                 let wallet = pool(wallet);
                 let unit = holdings.average(wallet)?;
-                let taken = holdings.take(wallet, entry.crypto_balance_change(), entry)?;
+                let choices = scenario
+                    .and_then(|(_, v)| v.specific.get(&entry.unique_id))
+                    .filter(|_| entry.transaction_type == crate::entry::TransactionType::Sell);
+                if let Some((country, rates)) = scenario
+                    .and_then(|(c, v)| v.minimize_tax.as_ref().map(|rates| (c, rates)))
+                    .filter(|_| {
+                        choices.is_none()
+                            && entry.transaction_type == crate::entry::TransactionType::Sell
+                    })
+                {
+                    let unit_proceeds =
+                        div(&entry.fiat_taxable_amount(), entry.crypto_balance_change())?;
+                    for part in holdings
+                        .wallets
+                        .get(&wallet)
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| !p.amount.is_zero())
+                    {
+                        let long =
+                            country.is_long_term(&entry.ts, &entries[lots[part.lot].entry].ts)?;
+                        let rate = if long { rates.long } else { rates.short };
+                        let profit = sub(&unit_proceeds, &holdings.unit_cost[part.lot])?;
+                        holdings
+                            .marginal_cost
+                            .insert(part.lot, mul(&profit, &Decimal::from(i64::from(rate)))?);
+                    }
+                }
+                let taken = if let Some(choices) = choices {
+                    let mut sum = zero();
+                    let mut selected = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for choice in choices {
+                        if choice.msat == 0 || !seen.insert(&choice.lot) {
+                            return Err(EngineError::value(
+                                "Choose each lot once with a positive msat amount.",
+                            ));
+                        }
+                        let take = crate::ledger::normalize::btc(choice.msat.into())?;
+                        let portion=holdings.wallets.get_mut(&wallet).and_then(|parts|parts.iter_mut().find(|p|
+                            entries[lots[p.lot].entry].unique_id==choice.lot && p.amount>=take
+                        )).ok_or_else(||EngineError::value("Chosen acquisition is unavailable in this pool at disposal time."))?;
+                        portion.amount = sub(&portion.amount, &take)?;
+                        sum = add(&sum, &take)?;
+                        selected.push((portion.lot, take));
+                    }
+                    if &sum != entry.crypto_balance_change() {
+                        return Err(EngineError::value(
+                            "Selected msat must cover exactly the sale and its included fee units.",
+                        ));
+                    }
+                    selected
+                } else {
+                    holdings.take(wallet, entry.crypto_balance_change(), entry)?
+                };
+                holdings.marginal_cost.clear();
                 holdings.move_cost(wallet, None, &unit, &taken)?;
                 emit(&mut by_event, entries, lots, index, taken, &unit)?;
             }
@@ -629,7 +731,7 @@ fn pass(
                 )?,
             )?;
         }
-        if basis == Basis::WalletAverage {
+        if basis == Basis::WalletAverage || basis == Basis::Austrian && holder == "neu" {
             cost_basis = average_cost
                 .get(&(exchange, holder))
                 .cloned()

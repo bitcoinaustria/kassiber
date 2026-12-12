@@ -38,7 +38,65 @@ fn prebuild_pipeline_matches_complete_python_dumps_and_ordered_fields() {
 
 #[test]
 fn prebuild_campaign_matches_stored_generator_scenarios() {
-    check_pipeline(serde_json::from_str(include_str!("data/prebuild-campaign.json")).unwrap());
+    let mut campaign: Value =
+        serde_json::from_str(include_str!("data/prebuild-campaign.json")).unwrap();
+    // The generator used a constant quote at the start of year 1 for every
+    // day of this campaign. First exercise that original input unmodified.
+    let c = Connection::open_in_memory().unwrap();
+    let case = campaign["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "evidence/excluded_anchor")
+        .unwrap();
+    let before = expand(&campaign, case, "before");
+    support::load(&c, &before);
+    c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let scope = PricingScope {
+        profile_id: case["profile"]["id"].as_str().unwrap(),
+        fiat_currency: "USD",
+        decimal_context: context(),
+    };
+    assert_eq!(
+        auto_price_transactions_from_rates_cache(&c, &scope).unwrap(),
+        0
+    );
+    assert!(support::logical_equal(&support::snapshot(&c), &before));
+
+    // Supply the same quote at each pricing instant to exercise all of
+    // the original successful valuations and source repairs. Only sample
+    // timestamps and the cache rows change. Keep the recorded amounts,
+    // counts, clock/ID tapes and complete database comparisons.
+    let sample = campaign["base"]["rates_cache"]["rows"][0].clone();
+    assert_eq!(sample[2], "0001-01-01T00:00:00Z");
+    let samples = [1, 3, 4, 6, 10]
+        .into_iter()
+        .enumerate()
+        .map(|(index, day)| {
+            let mut row = sample.clone();
+            row[0] = json!(index + 1);
+            row[2] = json!(format!("2026-01-{day:02}T00:00:00Z"));
+            row
+        })
+        .collect();
+    campaign["base"]["rates_cache"]["rows"] = Value::Array(samples);
+    for case in campaign["cases"].as_array_mut().unwrap() {
+        if let Some(rows) = case["expected"]
+            .get_mut("transactions")
+            .and_then(Value::as_array_mut)
+        {
+            for row in rows {
+                if row[24] == sample[2] {
+                    row[24] = if row[9].is_null() {
+                        row[8].clone()
+                    } else {
+                        row[9].clone()
+                    };
+                }
+            }
+        }
+    }
+    check_pipeline(campaign);
 }
 
 fn check_pipeline(v: Value) {

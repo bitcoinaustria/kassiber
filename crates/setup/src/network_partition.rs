@@ -629,6 +629,10 @@ pub fn export(
     set_setting(target_conn, "context_workspace", &workspace)?;
     // The book keeps its id and country, so its own tax calendar (a
     // per-book setting beside the copied `profiles` row) comes with it.
+    let age = super::book_settings::rate_age_key(profile);
+    if let Some(raw) = setting(conn, &age)? {
+        set_setting(target_conn, &age, &raw)?;
+    }
     let calendar = super::book_settings::calendar_key(profile);
     if let Some(raw) = setting(conn, &calendar)? {
         set_setting(target_conn, &calendar, &raw)?;

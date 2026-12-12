@@ -1177,6 +1177,12 @@ Export performs no network I/O.
 
 ## AI provider configuration
 
+The [tax scenario](tax-variants.md) read tool shares the active book's
+policy choices or aggregate totals with the assistant or MCP caller.
+A remote chat can therefore disclose amounts by tax year. The local
+comparison never requests prices or syncs. The tool excludes the wallet
+picker, row and lot details, saved scenarios and change history.
+
 The desktop app and `kassiber ai` CLI surface use `POST /v1/responses` or
 `POST /v1/chat/completions` against HTTP providers, per each provider's API
 format (see [the AI reference](ai.md#choosing-the-format)). The default seeded

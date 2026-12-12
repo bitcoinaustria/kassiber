@@ -19,6 +19,9 @@
 //! The Tauri dialog (Books.tsx `RenameProfileDialog`) has name, region, method and scope only,
 //! with a region-switch confirmation; this one replaces that confirmation with the preview.
 
+mod comparison;
+pub(super) use comparison::toggle_comparison;
+
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use serde_json::{Map, Value, json};
@@ -43,6 +46,7 @@ const CUSTOM: &str = "__custom__";
 /// The dialog's form (`app.reports.books.form`).
 #[derive(Default)]
 pub struct Form {
+    comparison: comparison::State,
     pub profile_id: String,
     pub ws: String,
     /// The saved settings (`ui.profiles.settings`); None while they load.
@@ -54,6 +58,7 @@ pub struct Form {
     pub country: String,
     pub currency: TextEdit,
     pub days: TextEdit,
+    pub age: TextEdit,
     pub method: String,
     pub pool: String,
     /// The disposal order (`taxable_first` / `tax_free_first`); empty where the country has
@@ -107,7 +112,7 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     }
     app.send(
         "ui.profiles.settings",
-        json!({"profile_id": profile_id}),
+        json!({"profile_id": profile_id,"include_wallets":true}),
         "reports.books.form_settings",
     );
 }
@@ -199,6 +204,12 @@ fn seed(app: &mut App, s: Settings) {
     let old = f.base.as_ref().map(seeded);
     // A field takes the new value when there was no earlier read or it still shows the old one.
     let first = old.is_none();
+    if f.base
+        .as_ref()
+        .is_none_or(|o| f.age.text == o.max_rate_age.to_string())
+    {
+        f.age = te(&s.max_rate_age.to_string());
+    }
     let untouched = |shown: bool| first || shown;
     if untouched(old.as_ref().is_some_and(|o| f.country == o.country)) {
         f.country = new.country.clone();
@@ -233,6 +244,12 @@ fn seed(app: &mut App, s: Settings) {
     }
     if untouched(old.as_ref().is_some_and(|o| f.rails == o.rails)) {
         f.rails = new.rails;
+    }
+    if f.base
+        .as_ref()
+        .is_some_and(|old| old.input_version != s.input_version)
+    {
+        f.comparison = comparison::State::default();
     }
     f.base = Some(s);
     f.load_error = None;
@@ -275,6 +292,11 @@ fn fallback_choices(base: &Settings, code: &str) -> Settings {
         } else {
             None
         },
+        input_version: base.input_version.clone(),
+        history: vec![],
+        variants: vec![],
+        wallets: vec![],
+        max_rate_age: base.max_rate_age,
         long_term_days_editable: c.long_term == LongTerm::Days,
         method: c.default_method.to_owned(),
         methods: c.methods.iter().map(|s| s.to_string()).collect(),
@@ -462,6 +484,16 @@ pub fn review(app: &mut App) {
         None
     };
     let zone = (!switched && c.timezones.len() > 1).then(|| f.zone.clone());
+    let age = f
+        .age
+        .text
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|v| (1..=1440).contains(v));
+    if age.is_none() {
+        invalid.push("age");
+    }
     let values = sm::Values {
         country: f.country.clone(),
         currency,
@@ -484,13 +516,17 @@ pub fn review(app: &mut App) {
         b.error = Some(t(match invalid[0] {
             "name" => "onboarding:books.renameProfile.errorEmptyName",
             "currency" => "onboarding:books.settings.currency.invalid",
+            "age" => "onboarding:books.settings.ageHelp",
             "days" => "onboarding:books.settings.holding.invalid",
             _ => "onboarding:books.settings.taxYear.customInvalid",
         }));
         return;
     }
     b.error = None;
-    let changes = sm::changes(&base, &values);
+    let mut changes = sm::changes(&base, &values);
+    if let Some(minutes) = age.filter(|n| *n != base.max_rate_age) {
+        changes.insert("max_rate_age_minutes".into(), json!(minutes));
+    }
     b.form.rename = rename.clone();
     if changes.is_empty() {
         match rename {
@@ -505,6 +541,9 @@ pub fn review(app: &mut App) {
             None => super::dialogs::close(app),
         }
         return;
+    }
+    if !base.input_version.is_null() {
+        changes.insert("expected_input_version".into(), base.input_version.clone());
     }
     app.reports.books.form.pending = changes.clone();
     let args = sm::update_args(&base.profile_id, &changes, true, &app.expected_scope());
@@ -556,6 +595,9 @@ fn refusal(r: &Reply) -> String {
 
 /// This dialog's replies; true when the tag was one of them.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
+    if comparison::on_reply(app, tag, r) {
+        return true;
+    }
     match tag {
         "reports.books.form_settings" => {
             let mine =
@@ -664,7 +706,13 @@ fn input(
             a.reports.books.form.invalid.retain(|x| *x != which);
             a.reports.books.error = None;
         })
-        .on_submit(|a: &mut App, _: &mut Tx| review(a))
+        .on_submit(move |a: &mut App, _: &mut Tx| {
+            if which.starts_with("variant-") {
+                comparison::preview(a);
+            } else {
+                review(a);
+            }
+        })
         .build(&form_kit(tk))
         .key(key.to_owned());
     let built = match width {
@@ -1459,7 +1507,25 @@ fn switch_row(
 }
 
 fn review_section(app: &App, tk: &Tk, f: &Form) -> El {
+    let age_label = field_name("max_rate_age_minutes");
     let fields = vec![
+        labelled(
+            tk,
+            &age_label,
+            input(
+                app,
+                tk,
+                "books-set-age",
+                &age_label,
+                &f.age,
+                None,
+                bad(app, "age"),
+                Some(tk.r(7.0)),
+                |a| &mut form(a).age,
+                "age",
+            ),
+        ),
+        note(tk, &t("onboarding:books.settings.ageHelp")),
         switch_row(
             app,
             tk,
@@ -1579,6 +1645,7 @@ pub fn field_name(field: &str) -> String {
         "label"
         | "tax_country"
         | "fiat_currency"
+        | "max_rate_age_minutes"
         | "tax_long_term_days"
         | "gains_algorithm"
         | "cost_basis_pool_scope"
@@ -1977,6 +2044,9 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
     }
     if let Some(e) = &b.error {
         body = body.child(error_box(tk, e));
+    }
+    if !switched {
+        body = body.child(comparison::view(app, tk, inner, &base));
     }
     let loading_choices = switched
         && f.choices
