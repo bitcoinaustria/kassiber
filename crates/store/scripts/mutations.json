@@ -214,8 +214,8 @@
   {
     "id": "write-lock-reservation-only-reads",
     "file": "crates/store/src/write_lock.rs",
-    "find": "const RESERVE: &str = \"UPDATE settings SET value = value WHERE 0\";",
-    "replace": "const RESERVE: &str = \"SELECT value FROM settings WHERE 0\";",
+    "find": "const RESERVE: &str = \"UPDATE main.settings SET value = value WHERE 0\";",
+    "replace": "const RESERVE: &str = \"SELECT value FROM main.settings WHERE 0\";",
     "expect_failing": [
       "write_openers_wait_for_a_held_writer_and_deferred_ones_fail_at_once"
     ],

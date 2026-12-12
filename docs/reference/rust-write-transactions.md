@@ -24,8 +24,10 @@ connection holding the writer, 8 of 8 Rust document imports failed at once in
 A write transaction opens in one of these ways:
 
 - `kassiber_store::begin_write_savepoint(conn, name)` for a named savepoint.
-  It prepares `UPDATE settings SET value = value WHERE 0` while no
-  transaction is open, then runs it right after `SAVEPOINT name`. The
+  It prepares `UPDATE main.settings SET value = value WHERE 0` while no
+  transaction is open, then runs it right after `SAVEPOINT name`. Qualifying
+  the table reserves the book even when MCP pins the active scope with
+  a temporary `settings` table. The
   statement matches no row, fires no trigger and dirties no page, so commit
   writes nothing and stored bytes stay identical. Its only effect is to ask
   for the writer lock, which waits like any write. `RELEASE` of an outermost

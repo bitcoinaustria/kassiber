@@ -18,7 +18,8 @@ use rusqlite::{
 
 /// Changes nothing; requesting the writer lock is its only effect. No row
 /// matches, so no trigger fires, no page is dirtied and commit writes nothing.
-const RESERVE: &str = "UPDATE settings SET value = value WHERE 0";
+/// MCP pins the active scope by shadowing settings with a temporary table.
+const RESERVE: &str = "UPDATE main.settings SET value = value WHERE 0";
 
 /// The reservation statement, prepared while no transaction of ours is open,
 /// or `None` when this connection needs none: it already holds the writer,
@@ -345,6 +346,22 @@ mod tests {
         ));
         assert!(book.connection().is_autocommit());
         holder.join().unwrap();
+    }
+
+    #[test]
+    fn mcp_pin_still_reserves_the_main_book() {
+        let scratch = tempfile::tempdir().unwrap();
+        let pass = Some("synthetic key");
+        let pinned = book(scratch.path(), pass);
+        let cli = open(scratch.path(), pass);
+        let other = cli.connection();
+        other.busy_timeout(Duration::ZERO).unwrap();
+        crate::pinned::pin_write_scope(pinned.connection(), Some(("w", "p"))).unwrap();
+        let guard = WriteLock::begin(pinned.connection(), "ai_restore_point").unwrap();
+        let write = || other.execute("INSERT INTO settings(key,value) VALUES('probe','1')", []);
+        assert!(busy(&write().unwrap_err()));
+        drop(guard);
+        assert_eq!(write().unwrap(), 1);
     }
 
     #[test]
