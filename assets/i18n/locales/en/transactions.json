@@ -1,4 +1,28 @@
 {
+  "collateral": {
+    "retry": "Review collateral again",
+    "post": "Loan collateral",
+    "return": "Collateral return",
+    "possible": "Possible collateral return",
+    "posted": "Collateral posted",
+    "received": "Collateral returned",
+    "balance": "Outstanding · {{amount}}",
+    "destination": "Sent to",
+    "via": "Possible escrow address",
+    "held": "Check the linked transactions and any difference. Final reports remain blocked.",
+    "check": "Review {{amount}} from {{date}}",
+    "none": "No eligible booking found. Check the send and existing links.",
+    "postEffect": "You confirm that you still own {{amount}}. Its original cost and acquisition date are preserved.",
+    "returnEffect": "You received {{amount}} of your collateral back. Its original cost and acquisition date are preserved.",
+    "short": "{{amount}} remains outstanding. Final reports stay blocked until you reconcile the difference.",
+    "cancel": "Back",
+    "confirm": "Confirm booking",
+    "path": "The local transaction history links this receipt to the collateral.",
+    "exact": "The amount matches one outstanding balance. Check the link before confirming.",
+    "new": "New collateral",
+    "topup": "Top up",
+    "review": "Review"
+  },
   "route": {
     "unavailable": {
       "title": "Transactions unavailable",
@@ -23,7 +47,7 @@
     "layerTransition": "Bitcoin swap"
   },
   "detailHeader": {
-    "back": "Back to",
+    "back": "Back to previous transaction",
     "valueThen": "FMV then",
     "valueNow": "marked now",
     "unassignedWallet": "Unassigned wallet",
@@ -1130,7 +1154,7 @@
     "note": "Note",
     "notePlaceholder": "Receipt, invoice, counterparty, or review context",
     "loanRole": "Loan role",
-    "loanRoleHint": "Mark this as part of a BTC loan: principal or collateral. Applies right away; link the matching parts in the Linked tab."
+    "loanRoleHint": "Changes here apply immediately. See related transactions in the Linked tab."
   },
   "linked": {
     "pairedMovement": "Paired movement",
@@ -1299,7 +1323,7 @@
     "count": "{{count}} conf"
   },
   "networkLabel": {
-    "onChain": "Bitcoin · on-chain"
+    "onChain": "Bitcoin on-chain"
   },
   "dirty": {
     "unsavedChange": "Unsaved change"

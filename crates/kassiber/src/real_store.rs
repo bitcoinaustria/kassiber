@@ -2919,6 +2919,18 @@ impl Book for RealBook {
             command,
         )
     }
+    fn collateral(&mut self, id: &str, digest: Option<&str>) -> Result<Value, AppError> {
+        let (workspace_id, profile_id) = self.resolve_scope(None, None)?;
+        kassiber_journals::collateral::execute(
+            self.conn()?,
+            &kassiber_transactions::Scope {
+                workspace_id: &workspace_id,
+                profile_id: &profile_id,
+            },
+            id,
+            digest,
+        )
+    }
     fn loans(
         &mut self,
         workspace: Option<&Value>,

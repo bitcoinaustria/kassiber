@@ -152,3 +152,27 @@ pub fn native_liquid_graph(raw: &kassiber_pyjson::Value) -> Option<kassiber_pyjs
 pub fn native_alphanumeric(c: char) -> bool {
     crate::python_text::isalnum(c)
 }
+pub fn collateral_graph(raw: &str) -> Result<Option<(Value, bool)>, String> {
+    use graph::stored::{get, list, parse_object, project};
+    use kassiber_pyjson::Value as Py;
+    let outer = crate::codec::loads(raw)?;
+    let Some(graph) = parse_object(&outer)? else {
+        return Ok(None);
+    };
+    let complete = list(get(&graph, "evidence_conflicts")).is_empty()
+        && [&outer, get(&outer, "tx"), get(&outer, "ownership_graph")]
+            .into_iter()
+            .all(|source| {
+                [("vin", "inputs"), ("vout", "outputs")]
+                    .into_iter()
+                    .all(|(field, side)| match get(source, field) {
+                        Py::Null => true,
+                        Py::List(entries) => {
+                            entries.len() == list(get(&graph, side)).len()
+                                && entries.iter().all(|entry| matches!(entry, Py::Dict(_)))
+                        }
+                        _ => false,
+                    })
+            });
+    Ok(Some((project(&graph), complete)))
+}

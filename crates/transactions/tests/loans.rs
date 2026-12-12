@@ -252,18 +252,17 @@ fn unmark_retires_and_missing_mark_is_not_found() {
 }
 
 #[test]
-fn open_locks_match_oldest_first_per_asset_and_ignore_principal() {
+fn open_locks_require_matching_loan_and_asset_and_ignore_principal() {
     let (_tmp, book) = book();
-    mark(&book, "tx1", "collateral", None);
+    mark(&book, "tx1", "collateral", Some("a"));
     mark(&book, "tx3", "collateral", None);
     assert_eq!(list(&book, "open_locks").len(), 2);
-    mark(&book, "tx2", "principal-received", None);
+    mark(&book, "tx2", "principal-received", Some("a"));
     assert_eq!(list(&book, "open_locks").len(), 2);
-    mark(&book, "tx2", "returned", None);
-    assert_eq!(
-        get(&list(&book, "open_locks")[0], "transaction_id"),
-        Some(&s("tx3"))
-    );
+    mark(&book, "tx2", "returned", Some("a"));
+    let remaining = list(&book, "open_locks");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(get(&remaining[0], "transaction_id"), Some(&s("tx3")));
     book.connection()
         .execute("UPDATE transactions SET asset='L-BTC' WHERE id='tx2'", [])
         .unwrap();
@@ -288,4 +287,58 @@ fn failed_invalidation_rolls_back_mark_and_retirement() {
     )
     .is_err());
     assert_eq!(list(&book, "marks"), before);
+}
+
+#[test]
+fn unlinked_receipts_and_early_or_excess_returns_do_not_clear_a_lock() {
+    use kassiber_transactions::loans::needs_review;
+    let (_tmp, book) = book();
+    let db = book.connection();
+    mark(&book, "tx1", "collateral", None);
+    mark(&book, "tx2", "returned", None);
+    assert_eq!(list(&book, "open_locks").len(), 1);
+    assert!(needs_review(db, "p1").unwrap());
+    mark(&book, "tx3", "collateral", Some("early"));
+    mark(&book, "tx2", "returned", Some("early"));
+    assert!(needs_review(db, "p1").unwrap());
+    assert_eq!(list(&book, "open_locks").len(), 2);
+    mark(&book, "tx1", "collateral", Some("other"));
+    mark(&book, "tx2", "returned", Some("other"));
+    assert!(!needs_review(db, "p1").unwrap());
+    db.execute(
+        "UPDATE transactions SET fee=1, amount_includes_fee=1 WHERE id='tx1'",
+        [],
+    )
+    .unwrap();
+    assert!(needs_review(db, "p1").unwrap());
+    assert_eq!(list(&book, "open_locks").len(), 2);
+    db.execute("UPDATE transactions SET amount=amount-2 WHERE id='tx2'", [])
+        .unwrap();
+    let rows = list(&book, "open_locks");
+    let lock = rows
+        .iter()
+        .find(|row| get(row, "transaction_id") == Some(&s("tx1")))
+        .unwrap();
+    assert_eq!(get(lock, "group_remaining_msat"), Some(&s("1")));
+    assert!(needs_review(db, "p1").unwrap());
+}
+
+#[test]
+fn a_shared_external_id_cannot_guess_the_intended_wallet_row() {
+    let (_tmp, book) = book();
+    book.connection()
+        .execute("UPDATE transactions SET external_id='shared'", [])
+        .unwrap();
+    let result = execute(
+        book.connection(),
+        &scope(),
+        &Command::Mark {
+            txid: "shared".into(),
+            mark_as: "collateral".into(),
+            note: Value::Null,
+            loan_id: None,
+        },
+    );
+    assert_eq!(result.unwrap_err().code, "ambiguous_reference");
+    assert!(list(&book, "marks").is_empty());
 }

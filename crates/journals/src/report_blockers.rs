@@ -673,6 +673,15 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
             i64::try_from(processed).unwrap_or(i64::MAX),
             val(&journals, "last_processed_at"),
         )?;
+        if kassiber_transactions::loans::needs_review(conn, &profile_id)? {
+            blockers.push(blocker(
+                "loan_return_unresolved",
+                "blocking",
+                "Review collateral returns",
+                s("Check unlinked returns and outstanding differences in Transactions."),
+                "ui.loans.list",
+            ));
+        }
         if let Some(item) = component_blocker(conn, &scope)? {
             blockers.push(item);
         }

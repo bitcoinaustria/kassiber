@@ -6,6 +6,8 @@ use kassiber_runtime::store::Book;
 use kassiber_transactions::loans::Command;
 
 pub const KINDS: &[&str] = &[
+    "ui.loans.review",
+    "ui.loans.apply",
     "ui.loans.list",
     "ui.loans.link",
     "ui.loans.mark",
@@ -41,6 +43,15 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
         })
     };
     let command = match kind {
+        "ui.loans.review" | "ui.loans.apply" => {
+            let id = required("transaction", "transaction id")?;
+            let digest = if kind == "ui.loans.apply" {
+                Some(required("plan_digest", "plan digest")?)
+            } else {
+                None
+            };
+            return book.collateral(&id, digest.as_deref());
+        }
         "ui.loans.list" => Command::List {
             include_roles: true,
         },

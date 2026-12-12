@@ -305,6 +305,18 @@ book, so journals built before it read as stale ("journal calculation
 semantics changed") until the next rebuild; input markers, retained journals
 and filed snapshots are unchanged until then.
 
+## Loan collateral
+
+Confirmed [collateral marks](../plan/12-collateralized-loans.md) preserve
+the original basis and acquisition date. Reconciliation counts exact principal
+in msat by book, asset and explicit loan link. A separately identified miner
+fee is excluded from principal even when included in the outgoing amount.
+An outstanding pledge by itself is allowed. A return without a matching link,
+a return exceeding the earlier balance, invalid or excluded legs, or a nonzero
+balance after a return raises `loan_return_unresolved` for strict reports.
+Draft exports disclose the hold. Check the original marks and links and book
+any further returns. Kassiber cannot infer the reason for a shortfall.
+
 ## Transfers
 
 Cross-wallet self-transfers are auto-detected when both legs share the same

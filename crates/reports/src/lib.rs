@@ -447,6 +447,10 @@ pub(crate) fn require_context_admit(
 fn require_context(conn: &Connection, profile: &Value, austrian: bool) -> Result<()> {
     let id = text(profile, "id");
     kassiber_setup::networks::require_accounting(conn, &id)?;
+    if kassiber_transactions::loans::needs_review(conn, &id)? {
+        return Err(AppError::new("loan_return_unresolved","A collateral return needs review.")
+            .with_hint("Check the linked sends and returns in Transactions. Resolve the difference before using final reports."));
+    }
     let country = kassiber_pytext::strip(&text(profile, "tax_country")).to_lowercase();
     if !country::known(&country) {
         return Err(AppError::new(

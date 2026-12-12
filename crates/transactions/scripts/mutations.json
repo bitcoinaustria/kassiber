@@ -20,22 +20,22 @@
     "rule": "Linking reuses the first existing loan ID in request order."
   },
   {
-    "id": "loan-lock-oldest-first",
+    "id": "loan-lock-requires-link",
     "file": "crates/transactions/src/loans.rs",
-    "find": "ordered.sort_by_key(|m| (text(m, \"occurred_at\"), text(m, \"created_at\")));",
-    "replace": "ordered.sort_by_key(|m| (text(m, \"occurred_at\"), text(m, \"created_at\"))); ordered.reverse();",
+    "find": "let linked = !loan.is_empty();",
+    "replace": "let linked = false;",
     "expect_failing": [
-      "open_locks_match_oldest_first_per_asset_and_ignore_principal"
+      "open_locks_require_matching_loan_and_asset_and_ignore_principal"
     ],
-    "rule": "A collateral release offsets the oldest lock of the same asset."
+    "rule": "Only locks and releases linked to the same loan and asset can offset each other."
   },
   {
     "id": "loan-principal-is-not-collateral",
     "file": "crates/transactions/src/loans.rs",
-    "find": "if text(mark, \"role\") == \"collateral_release\" {",
-    "replace": "if [\"collateral_release\", \"loan_principal_received\"].contains(&text(mark, \"role\")) {",
+    "find": "l.role IN ('collateral_lock','collateral_release')",
+    "replace": "l.role IN ('collateral_lock','collateral_release','loan_principal_received')",
     "expect_failing": [
-      "open_locks_match_oldest_first_per_asset_and_ignore_principal"
+      "open_locks_require_matching_loan_and_asset_and_ignore_principal"
     ],
     "rule": "Principal received does not release collateral."
   },
