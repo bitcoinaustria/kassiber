@@ -831,7 +831,8 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
     let folder = target.data.join("ai-checkpoints");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("user.kassiber"), b"untouched").unwrap();
-    for n in 0..5 {
+    // A previous capture was interrupted after publication, before pruning.
+    for n in 0..6 {
         fs::write(
             folder.join(format!("100000000000{n}-{:032x}.kassiber", n)),
             b"older",
@@ -839,6 +840,13 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
         .unwrap();
     }
     let oldest = format!("1000000000000-{:032x}", 0);
+    assert_eq!(
+        get(
+            &checkpoint::inventory(&target.data).unwrap(),
+            "retention_pending"
+        ),
+        Some(&Value::Bool(true))
+    );
     let pin = checkpoint::pin(&target.data, &oldest).unwrap();
     assert!(checkpoint::remove(&target.data, &oldest).is_err());
     let id = checkpoint::create(&conn, &target.data, pass).unwrap();
@@ -857,6 +865,10 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
     }
     assert!(folder.join("user.kassiber").exists());
     let inventory = checkpoint::inventory(&target.data).unwrap();
+    assert_eq!(
+        get(&inventory, "retention_pending"),
+        Some(&Value::Bool(false))
+    );
     assert_eq!(get(&inventory, "exports_bytes"), Some(&Value::from(6)));
     assert_eq!(
         get(&inventory, "migration_copies"),

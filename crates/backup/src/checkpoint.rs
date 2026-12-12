@@ -212,6 +212,7 @@ pub fn inventory(data: &Path) -> Result<Value> {
     let size = |path: &Path| bytes(path, false).map_or(Value::Null, Value::from);
     Ok(dict([
         ("limit", Value::from(KEEP)),
+        ("retention_pending", Value::Bool(rows.len() > KEEP)),
         ("migration_copies", Value::Bool(plain_backup || credentials)),
         ("recovery_copies", Value::Bool(recovery)),
         ("attachments_bytes", size(&targets[4].1)),
@@ -390,10 +391,20 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         .map_err(io_error)?
         .finish()
         .map_err(io_error)?;
-    publish(pending, &output)?;
+    // Finish overdue rotation before adding another copy. Never prune
+    // within the normal retention window until publication is durable.
+    let rotate = prune.pop();
     for (path, _lock) in prune {
         fs::remove_file(&path).map_err(io_error)?;
         sync_parent_directory(&path)?;
+    }
+    publish(pending, &output)?;
+    // The point is now durable. A failed unlink or directory sync can
+    // leave one extra archive, reported by inventory and retried above.
+    if let Some((path, _lock)) = rotate {
+        if fs::remove_file(&path).is_ok() {
+            let _ = sync_parent_directory(&path);
+        }
     }
     Ok(id)
 }

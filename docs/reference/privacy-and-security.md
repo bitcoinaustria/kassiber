@@ -654,7 +654,7 @@ until that process stops. `kassiber status` reports the effective root.
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
-- `<state-root>/projects/<project>/data/ai-checkpoints/` holds up to five
+- `<state-root>/projects/<project>/data/ai-checkpoints/` normally holds up to five
   [encrypted restore points](#automatic-ai-restore-points). File names reveal
   the creation time. File sizes and count are visible without unlocking.
 - A file pasted into the chat has no path of its own, so the daemon writes it
@@ -726,6 +726,9 @@ temporary database while saving. An active chat holds a shared lock on its
 original point until the turn ends. Deletion and rotation require exclusive
 access. After publication Kassiber prunes the oldest unlocked copies. If all
 five points are in use, the next capture and its write stop.
+An interruption or failed cleanup after durable publication can leave one
+extra archive. Inventory includes its size and reports `retention_pending`.
+The next capture must clear any excess before publishing another point.
 
 The encrypted database copy and pending age archive share the reserved
 `ai-checkpoints/.capture/` directory. After an interruption the next inventory

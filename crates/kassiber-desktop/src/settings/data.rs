@@ -19,6 +19,7 @@ use crate::ui::error_line;
 #[derive(Default)]
 pub struct Backup {
     inventory: Option<Value>,
+    inventory_ticket: Option<crate::app::Ticket>,
     point: Option<String>,
     /// "export", "restore" or "checkpoint" while the passphrase step shows.
     pub mode: Option<&'static str>,
@@ -109,6 +110,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     };
     match tag {
         "settings.points" => {
+            if !app
+                .settings
+                .backup
+                .inventory_ticket
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                return;
+            }
+            app.settings.backup.inventory_ticket = None;
             if r.error.is_some() {
                 app.settings.backup.inventory = None;
                 app.settings.backup.error = Some(t("settings:backup.unavailable"));
@@ -221,7 +232,8 @@ fn preview(app: &mut App, tx: &mut Tx) {
 }
 
 pub fn load_points(app: &mut App) {
-    send(app, "ui.backup.checkpoints", Value::Null, "settings.points");
+    app.settings.backup.inventory_ticket =
+        Some(app.send_ticket("ui.backup.checkpoints", Value::Null, "settings.points"));
 }
 
 /// Opening a point never applies it or submits credentials.
@@ -986,7 +998,17 @@ mod tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         };
-        on_reply(&mut app, "settings.points", &reply);
+        let (old, _old_ticket) =
+            crate::app::tests::inject_ticket(&mut app, &reply.kind, "settings.points");
+        let (current, ticket) =
+            crate::app::tests::inject_ticket(&mut app, &reply.kind, "settings.points");
+        app.settings.backup.inventory_ticket = Some(ticket);
+        crate::app::tests::answer(&mut app, &old, &reply.kind, reply.data.clone());
+        app.pump();
+        assert_eq!(app.settings.backup.point.as_deref(), Some(id));
+        assert!(app.settings.backup.inventory.is_none());
+        crate::app::tests::answer(&mut app, &current, &reply.kind, reply.data.clone());
+        app.pump();
         assert!(app.settings.backup.point.is_none());
         assert!(app.settings.backup.error.is_some());
 
