@@ -4087,6 +4087,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_follow_up_consumes_only_its_own_page_omission() {
+        for draft in ["", "Still typing"] {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            app.assistant.streaming = true;
+            app.assistant.page_off = true;
+            crate::assistant::chat::replace_draft(&mut app, draft, false);
+            ask(&mut app, "What is missing?");
+            assert!(app.assistant.queued[0].parked.page_off);
+            assert_eq!(app.assistant.page_off, !draft.is_empty());
+        }
+    }
+
+    #[test]
     fn value_axis_ticks_match_recharts() {
         assert_eq!(
             nice_ticks(0.0, 11_500_000.0, 5),

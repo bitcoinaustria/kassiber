@@ -373,27 +373,16 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
     if trimmed.is_empty() || !app.prefs.ai_features {
         return false;
     }
-    let now = book_now(app);
-    if !has_model(app) {
-        let Some(h) = explicit else { return false };
-        if !same_book(&h.book, now.as_ref()) {
-            notice_book_switched(app, false, true);
-            return false;
-        }
-        app.assistant.focus = None;
-        if has_draft(app) {
-            hold(app, trimmed, h, vec![]);
-            return true;
-        }
-        replace_draft(app, prompt, false);
-        app.assistant.parked = Some(h);
-        return true;
-    }
     let from_composer = explicit.is_none();
+    let model = has_model(app);
+    if from_composer && !model {
+        return false;
+    }
+    let now = book_now(app);
     let parked = match explicit.or_else(|| app.assistant.parked.take()) {
         Some(p) if same_book(&p.book, now.as_ref()) => p,
         Some(p) => {
-            if p.handoff() && app.assistant.draft.text.trim() == trimmed {
+            if from_composer && p.handoff() && app.assistant.draft.text.trim() == trimmed {
                 replace_draft(app, "", false);
             }
             notice_book_switched(app, !p.handoff(), p.handoff());
@@ -404,15 +393,28 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
                 refuse_book_loading(app, Some(&trimmed));
                 return false;
             };
-            let p = super::tray::capture(app, book);
-            app.assistant.page_off = false;
-            p
+            super::tray::capture(app, book)
         }
     };
-    app.assistant.prompt_revision += 1;
-    if parked.handoff() {
-        app.assistant.focus = None;
+    // A page request or chart follow-up must leave a separate draft's tray intact.
+    let separate = !from_composer && has_draft(app);
+    if !separate {
+        if parked.handoff() {
+            app.assistant.focus = None;
+        } else {
+            app.assistant.page_off = false;
+        }
     }
+    if !model {
+        if separate {
+            hold(app, trimmed, parked, vec![]);
+        } else {
+            replace_draft(app, prompt, false);
+            app.assistant.parked = Some(parked);
+        }
+        return true;
+    }
+    app.assistant.prompt_revision += 1;
     let item = Queued {
         id: stream::make_id("queued"),
         held: false,
@@ -561,6 +563,19 @@ fn hold(app: &mut App, prompt: String, parked: Parked, files: Vec<ChatFile>) {
     });
 }
 
+fn hold_draft(app: &mut App, draft: String, book: Book) {
+    let files = take_files(app);
+    if draft.is_empty() && files.is_empty() {
+        return;
+    }
+    let parked = app
+        .assistant
+        .parked
+        .take()
+        .unwrap_or_else(|| super::tray::capture(app, book));
+    hold(app, draft, parked, files);
+}
+
 /// Never merge another draft into a page handoff: the latter must be
 /// discarded on book switch. Keep distinct tray selections separate too.
 pub fn edit_queued(app: &mut App, id: &str) {
@@ -584,13 +599,7 @@ pub fn edit_queued(app: &mut App, id: &str) {
             refuse_book_loading(app, None);
             return;
         };
-        let parked = app
-            .assistant
-            .parked
-            .take()
-            .unwrap_or_else(|| super::tray::capture(app, book));
-        let files = take_files(app);
-        hold(app, draft.clone(), parked, files);
+        hold_draft(app, draft.clone(), book);
     }
     let item = app.assistant.queued.remove(i);
     let text = if draft.is_empty() || separate {
@@ -1397,12 +1406,16 @@ fn kept(messages: &[Msg]) -> Vec<Msg> {
         .collect()
 }
 
-fn prepare_branch(app: &mut App) {
-    clear_evidence(app);
-    let a = &mut app.assistant;
-    for row in &mut a.queued {
+fn hold_queue(app: &mut App) {
+    for row in &mut app.assistant.queued {
         row.held = true;
     }
+}
+
+fn prepare_branch(app: &mut App) {
+    clear_evidence(app);
+    hold_queue(app);
+    let a = &mut app.assistant;
     a.seed_pending = true;
     a.page_shared = None;
 }
@@ -1481,8 +1494,14 @@ pub fn resumed(app: &mut App, messages: Vec<Msg>, id: Option<String>) {
     {
         return;
     }
+    hold_queue(app);
+    hold_draft(
+        app,
+        app.assistant.draft.text.trim().to_owned(),
+        book.clone(),
+    );
     let a = &mut app.assistant;
-    a.queued.clear();
+    a.page_off = false;
     a.incognito = false;
     a.page_shared = None;
     a.chat_files.clear();
@@ -1897,6 +1916,20 @@ pub(super) mod tests {
         assert_eq!(file_count(&app), 2, "its file went with it");
     }
 
+    #[test]
+    fn a_page_request_leaves_the_drafts_transaction_pinned() {
+        let mut app = ready_app();
+        let model = app.assistant.selection.take();
+        crate::assistant::ask_about(&mut app, "tx-1", None, false);
+        crate::assistant::hand_off(&mut app, "Fix this");
+        assert!(app.assistant.queued[0].held);
+        app.assistant.selection = model;
+        submit(&mut app);
+        let sent = chats(&app)[0];
+        assert_eq!(sent["screen_context"]["entity_id"], "tx-1");
+        assert_eq!(sent["read_pinned_entity"], true);
+    }
+
     /// A page's own request that waited in the queue comes back parked: its page card shows
     /// the page it was asked on, and sending it again shares that page as a page request.
     #[test]
@@ -2146,8 +2179,29 @@ pub(super) mod tests {
         }
     }
 
-    /// Opening a saved chat clears the composer's files, and the uploads behind them stop with
-    /// them: no further chunk of a file no chat holds is sent.
+    #[test]
+    fn opening_history_holds_unsent_work_and_drops_sent_files() {
+        let mut app = ready_app();
+        app.assistant.selection_settled = false;
+        app.assistant.chat_files = vec![file(&mut app, "sent", FileState::Ready)];
+        app.assistant.files = vec![file(&mut app, "queued", FileState::Ready)];
+        assert!(send_prompt(&mut app, "Waiting", None));
+        app.assistant.page_off = true;
+        app.assistant.files = vec![file(&mut app, "draft", FileState::Ready)];
+        app.assistant.resume_book = Some(book());
+        app.assistant.resume_generation = app.assistant.generation;
+        resumed(&mut app, vec![], Some("saved".into()));
+        app.assistant.selection_settled = true;
+        assert!(!send_next(&mut app));
+        assert!(app.assistant.chat_files.is_empty() && app.assistant.files.is_empty());
+        assert_eq!(keys(&app.assistant.queued[0].files), ["queued"]);
+        let draft = app.assistant.queued[1].id.clone();
+        edit_queued(&mut app, &draft);
+        assert_eq!(keys(&app.assistant.files), ["draft"]);
+        assert!(super::super::tray::build(&app).screen.is_null());
+    }
+
+    /// Opening a saved chat stops unfinished uploads. Late replies cannot revive them.
     #[test]
     fn a_resumed_chat_stops_the_composers_uploads() {
         let mut app = ready_app();
@@ -2166,6 +2220,7 @@ pub(super) mod tests {
         app.assistant.resume_generation = app.assistant.generation;
         resumed(&mut app, vec![], Some("chat-1".into()));
         assert!(app.assistant.files.is_empty() && app.assistant.uploads.is_empty());
+        assert!(app.assistant.queued.is_empty());
         assert!(!app.assistant.upload_busy);
         // The chunk that was out is answered into nothing.
         let before = app.sent.len();

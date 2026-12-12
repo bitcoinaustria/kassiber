@@ -1831,8 +1831,8 @@ parked handoff is cleared from the composer on the switch, and the send path
 rejects one that races it. A notice says what happened. A page's own
 request to the assistant (the quarantine fix, Source of Funds, chain analysis,
 PSBT and dataset handoffs) runs with the screen context of the page that made
-it, captured when it is made, and clears the pin, so a pin never replaces the
-tool pack that request needs. Made before a model is chosen, it waits in the
+it, captured when it is made. It ignores the pin and clears it unless a
+separate draft still needs it. Made before a model is chosen, it waits in the
 composer or, if a draft is already there, on hold above it. Its context
 survives the user's own edits of its text
 and is dropped when the draft is cleared or any text is put in its place (Ask
@@ -2055,12 +2055,15 @@ restores its files, original page selection, chart filters and pinned item.
 Edit waits for uploads to finish. A draft with attachments stays separate
 even before you type. Use Edit to add text to a file-only draft before sending it.
 Page requests, chart follow-ups and edits to posted messages leave the
-composer's unsent files in place.
+composer's unsent files in place. A chart follow-up uses the current page
+selection and leaves a separate draft's selection intact.
 If delivery fails before the daemon starts the turn, the question returns
 to the composer. If a different draft is there, the unsent question and its
 files appear separately above it. Switching from a draft to edit a page
 request also keeps the draft separate. Branching or editing a posted message
-puts waiting questions on hold. These drafts require **Send now** or editing
+puts waiting questions on hold. Opening a saved chat in the same book also
+holds the current draft and its ready files, cancels unfinished uploads and
+leaves previously sent files behind. These drafts require **Send now** or editing
 and resubmitting. They never run automatically in the new conversation.
 The page card collapses to a removable chip only after sending. Sent files leave the composer
 and can be removed from **Files in this chat** to exclude them from later turns.
