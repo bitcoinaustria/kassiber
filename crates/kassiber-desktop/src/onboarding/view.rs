@@ -1292,16 +1292,29 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
         cc,
     );
+    // On a folder that already holds books, offline only turns update checks off: the
+    // folder's servers and AI providers stay.
+    let (skip_title, skip_description) = if form.folder.has_books() {
+        (
+            "onboarding:connections.skip.titleExisting",
+            "onboarding:connections.skip.descriptionExisting",
+        )
+    } else {
+        (
+            "onboarding:connections.skip.title",
+            "onboarding:connections.skip.description",
+        )
+    };
     let skip_card = f::choice(
         tk,
         Choice {
             key: "onb-sync-skip",
             active: form.backend_mode == Some(BackendMode::Skip),
             glyph: Some(&I::WIFI_OFF),
-            title: t("onboarding:connections.skip.title"),
-            description: t("onboarding:connections.skip.description"),
+            title: t(skip_title),
+            description: t(skip_description),
             detail: None,
-            network: Some(m::no_connections()),
+            network: (!form.folder.has_books()).then(m::no_connections),
             warning: true,
             on_press: |a| {
                 // Offline keeps the AI and update answers, so going back online restores them.
@@ -1643,9 +1656,15 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     };
     let sync_note = match form.backend_mode {
         _ if kept_servers => None,
-        Some(BackendMode::Custom) if form.folder.has_books() => {
-            Some(t("onboarding:review.sync.noteAdded"))
-        }
+        Some(BackendMode::Custom) if form.folder.has_books() => Some(if form.use_proxy {
+            format!(
+                "{} {}",
+                t("onboarding:review.sync.noteAdded"),
+                t("onboarding:review.sync.noteCustomProxy")
+            )
+        } else {
+            t("onboarding:review.sync.noteAdded")
+        }),
         Some(BackendMode::Default) => Some(t(if defaults.is_empty() {
             "onboarding:review.sync.noteDefaultLoading"
         } else {

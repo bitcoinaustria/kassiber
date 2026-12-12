@@ -6,7 +6,8 @@
     "errorLoadBooks": "Could not load books.",
     "errorOpenProject": "Could not open these books.",
     "errorImportProject": "Could not import these books.",
-    "errorReturnDefaultRoot": "Could not return to the default data folder."
+    "errorReturnDefaultRoot": "Could not return to the default data folder.",
+    "folderHasBooks": "This data folder already holds books. Name these books and check the review before creating them."
   },
   "books": {
     "intro": "Each book has its own tax and currency settings. Use separate books for private and business activity; use separate Kassiber files for different clients.",
@@ -354,7 +355,9 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "No sync, AI or update checks. Imports and reports still work."
+      "description": "No sync, AI or update checks. Imports and reports still work.",
+      "titleExisting": "No update checks",
+      "descriptionExisting": "Update checks stay off. This folder's servers and AI providers stay as they are."
     },
     "protocolLabel": "Sync protocol",
     "displayName": "Display name",

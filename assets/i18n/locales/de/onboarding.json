@@ -6,7 +6,8 @@
     "errorLoadBooks": "Bücher konnten nicht geladen werden.",
     "errorOpenProject": "Diese Bücher konnten nicht geöffnet werden.",
     "errorImportProject": "Diese Bücher konnten nicht importiert werden.",
-    "errorReturnDefaultRoot": "Rückkehr zum Standard-Datenordner nicht möglich."
+    "errorReturnDefaultRoot": "Rückkehr zum Standard-Datenordner nicht möglich.",
+    "folderHasBooks": "Dieser Datenordner enthält bereits Bücher. Gib diesen Büchern einen Namen und prüfe das Setup, bevor du sie anlegst."
   },
   "books": {
     "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
@@ -354,7 +355,9 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin."
+      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin.",
+      "titleExisting": "Ohne Update-Prüfung",
+      "descriptionExisting": "Update-Prüfungen bleiben aus. Server und AI-Provider dieses Ordners bleiben, wie sie sind."
     },
     "protocolLabel": "Sync-Protokoll",
     "displayName": "Anzeigename",

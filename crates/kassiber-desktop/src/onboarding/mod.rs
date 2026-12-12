@@ -500,6 +500,14 @@ fn claimed(app: &App, ticket: &Option<Ticket>) -> bool {
     ticket.as_ref().is_some_and(|t| t.answers(app))
 }
 
+/// A folder with books needs a name of the user's: Setup's own suggestion goes, a name the
+/// user typed stays (and is checked against the folder's names).
+fn ask_for_name(ui: &mut Ui) {
+    if !ui.touched.contains("workspace") && !ui.form.workspace.focused {
+        ui.form.ask_for_name();
+    }
+}
+
 /// What a read says of the folder. Until Setup's own books exist it also says whether the
 /// folder held books before; after, the books it finds are Setup's.
 fn set_folder(ui: &mut Ui, folder: Folder) {
@@ -535,12 +543,15 @@ fn cancel_folder_request(ui: &mut Ui) {
         .as_ref()
         .map(|f| matches!(f.stage, Finish::Inspect | Finish::Unlock));
     match finish_waits {
-        None => {
+        // The security step's unlock, or the names read it continues with. The names read
+        // Setup sends on its own while the user edits is kept.
+        None if ui.submitting => {
             if ui.folder_request.take().is_some() {
                 ui.after_names = None;
                 ui.submitting = false;
             }
         }
+        None => {}
         Some(true) => {
             ui.folder_read = None;
             ui.folder_request = None;
@@ -1278,6 +1289,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             Some(_) if r.error_detail["code"] == "auth_required" => {
                 finish_failed(app, t("onboarding:shell.passphraseRequired"))
             }
+            // The books set name is taken (the folder's names could not be read before).
+            Some(_) if r.error_detail["details"]["field"] == "workspace_label" => {
+                let name = app.onboarding.form.workspace.text.trim().to_owned();
+                app.onboarding.form.taken.push(name);
+                finish_failed(app, t("onboarding:essentials.booksNameTaken"));
+                app.onboarding.step = 0;
+            }
             Some(_) => finish_failed(
                 app,
                 r.error_detail["message"]
@@ -1313,10 +1331,20 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 None => {
                     set_folder(&mut app.onboarding, folder_from_status(&r.data));
                     // The names already in use, so the books set name can be checked as typed.
-                    if app.onboarding.form.folder.has_books() && !inspecting {
-                        app.onboarding.form.ask_for_name();
+                    if app.onboarding.form.folder.has_books() {
+                        if inspecting {
+                            // Finish found books Setup did not know of: the name and the review
+                            // are for a new folder, so the user checks them first.
+                            app.onboarding.finishing = None;
+                            app.onboarding.submitting = false;
+                            app.onboarding.finish_error =
+                                Some(t("onboarding:shell.folderHasBooks"));
+                            app.onboarding.step = 0;
+                        }
+                        ask_for_name(&mut app.onboarding);
                         app.onboarding.folder_request =
                             Some(app.send_ticket("ui.profiles.snapshot", Value::Null, TAG_NAMES));
+                        return;
                     }
                 }
                 Some(_) if inspecting => {
@@ -1585,7 +1613,7 @@ pub fn poll(app: &mut App) -> bool {
         // The folder's `status` answered with its passphrase challenge: its books are encrypted.
         if app.onboarding.folder_read.take().is_some() {
             app.onboarding.form.folder = Folder::Locked;
-            app.onboarding.form.ask_for_name();
+            ask_for_name(&mut app.onboarding);
         }
         // An encrypted folder Setup opened locked again (the daemon restarted): Finish has to
         // unlock it once more, with the passphrase asked for on the security step.
@@ -2309,6 +2337,77 @@ mod folder_tests {
         begin_setup(&mut app);
         // The folder is read again: it holds the books just created, under their name.
         assert_eq!(sent(&app, "status"), 1);
+    }
+
+    #[test]
+    fn going_back_a_step_keeps_the_names_read() {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        let status = json!({"workspaces": 1, "database_encrypted": false});
+        deliver(&mut app, TAG_FOLDER, status, None);
+        assert_eq!(sent(&app, "ui.profiles.snapshot"), 1);
+        app.onboarding.step = 1;
+        go_back(&mut app);
+        let names = json!({"workspaces": [{"name": "Company"}]});
+        deliver(&mut app, TAG_NAMES, names, None);
+        assert_eq!(app.onboarding.form.taken, ["Company"]);
+    }
+
+    #[test]
+    fn a_name_the_user_typed_stays_when_the_folder_has_books() {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        begin_setup(&mut app);
+        // Typed before the folder answered, and left the field.
+        app.onboarding.form.workspace = rune::TextEdit::new("My Books");
+        app.onboarding.touched.insert("workspace");
+        let status = json!({"workspaces": 1, "database_encrypted": false});
+        deliver(&mut app, TAG_FOLDER, status, None);
+        assert_eq!(app.onboarding.form.workspace.text, "My Books");
+        let names = json!({"workspaces": [{"name": "Company"}]});
+        deliver(&mut app, TAG_NAMES, names, None);
+        assert!(app.onboarding.form.essentials_complete());
+    }
+
+    #[test]
+    fn finish_that_finds_books_returns_to_the_name() {
+        let mut app = at_review(Folder::Unknown, DbMode::Plaintext);
+        submit(&mut app);
+        assert_eq!(sent(&app, "status"), 1);
+        let status = json!({"workspaces": 2, "database_encrypted": false});
+        deliver(&mut app, TAG_FOLDER, status, None);
+        // Nothing is created: the user names the books and sees the review for this folder.
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        assert!(app.onboarding.finishing.is_none() && !app.onboarding.submitting);
+        assert_eq!(app.onboarding.step, 0);
+        assert_eq!(
+            app.onboarding.finish_error,
+            Some(t("onboarding:shell.folderHasBooks"))
+        );
+        assert_eq!(sent(&app, "ui.profiles.snapshot"), 1);
+        assert!(app.onboarding.form.keeps_assistant());
+    }
+
+    #[test]
+    fn a_name_the_daemon_finds_taken_returns_to_the_name() {
+        let mut app = at_review(
+            Folder::Known {
+                books: true,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        submit(&mut app);
+        let taken = json!({"code": "conflict", "message": "A books set named 'Second' already exists.",
+            "details": {"field": "workspace_label"}});
+        deliver(&mut app, TAG_COMPLETE, Value::Null, Some(taken));
+        assert_eq!(app.onboarding.step, 0);
+        assert!(app.onboarding.form.name_taken());
+        assert_eq!(
+            app.onboarding.finish_error,
+            Some(t("onboarding:essentials.booksNameTaken"))
+        );
     }
 
     #[test]
