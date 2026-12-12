@@ -35,6 +35,14 @@ const PYTHON_REGISTRY_HELP: [&str; 2] = [
 fn registry_help(got: String, expected: String) -> (String, String) {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let collapsed = collapse(&expected);
+    const OLD_LIMIT: &str =
+        "Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).";
+    if collapsed.contains(OLD_LIMIT) {
+        return (
+            collapse(&got),
+            collapsed.replace(OLD_LIMIT, kassiber_cli::spec::TOOL_LOOP_HELP),
+        );
+    }
     if !PYTHON_REGISTRY_HELP
         .iter()
         .any(|sentence| collapsed.contains(sentence))

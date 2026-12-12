@@ -90,6 +90,8 @@ impl Help {
     }
 }
 
+pub const TOOL_LOOP_HELP: &str = "Maximum tool-loop iterations per turn (1–100, default: 24, or 48 with attachments or selected review or source-of-funds tools).";
+
 /// `ai providers create --kind` (docs/reference/rust-shell.md#cli-proxy-providers):
 /// the privacy kinds, and a CLI proxy, which only the Rust backend serves.
 pub const AI_PROVIDER_KIND_HELP: &str = "local = on-machine, remote = data leaves the device, tee = encrypted attestation provider, cli_proxy = a CLIProxyAPI server serving your signed-in subscriptions (Rust only; needs --acknowledge, no API format or store choice). Default: local for a loopback URL, else remote (tee and cli_proxy are never inferred; remote still needs --acknowledge)";
