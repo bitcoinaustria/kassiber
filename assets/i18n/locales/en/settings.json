@@ -1044,6 +1044,7 @@
     "recoveryCopies": "A recovery folder from a previous restore may contain readable documents and exports. Keep it protected until you have verified the restore.",
     "pointsOff": "Automatic restore points require an encrypted database. Changes to an unencrypted book have no automatic backup.",
     "reviewPoint": "Preview restore",
+    "removalWarning": "The restore point was deleted, but the folder change could not be saved to disk. After a crash, check the list again.",
     "deletePoint": "Delete",
     "deleteQuestion": "Permanently delete this encrypted restore point? Your current books will stay unchanged.",
     "unavailable": "This restore point is unavailable. Check the list in Data & storage.",

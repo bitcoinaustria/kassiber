@@ -309,9 +309,18 @@ impl Sessions {
                     ));
                 }
                 let id = string(args, "checkpoint_id").ok_or_else(checkpoint_error)?;
-                checkpoint::remove(host.data_root(), id).map_err(|_| checkpoint_error())?;
+                let durable =
+                    checkpoint::remove(host.data_root(), id).map_err(|_| checkpoint_error())?;
                 self.clear();
-                Ok(dict([("removed", Value::Bool(true))]))
+                let mut reply = dict([("removed", Value::Bool(true))]);
+                if !durable {
+                    kassiber_envelope::set(
+                        &mut reply,
+                        "warning",
+                        s("checkpoint_directory_sync_failed"),
+                    );
+                }
+                Ok(reply)
             }
             "ui.backup.export" => {
                 let path = string(args, "path")
@@ -415,7 +424,13 @@ impl Sessions {
                     .map_err(service::restore_error)?
                     .into_iter()
                     .filter(|(_, p)| p.exists())
-                    .map(|(name, _)| s(name))
+                    .map(|(name, path)| {
+                        if name.starts_with(DATABASE) {
+                            s(path.file_name().and_then(|n| n.to_str()).unwrap_or(name))
+                        } else {
+                            s(name)
+                        }
+                    })
                     .collect();
                 let mut target = host.summary().map_err(|_| invalid_backup())?;
                 if checkpoint_id.is_some() {

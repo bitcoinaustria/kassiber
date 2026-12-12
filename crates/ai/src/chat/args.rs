@@ -494,6 +494,7 @@ pub struct Validated {
     /// `None`, `True`, `False` or `"auto"`.
     pub persist: Value,
     pub seed_history: bool,
+    pub seed_count: Option<usize>,
     pub seed_session_id: Option<PyStr>,
     pub seed_notices: SeedNotices,
     pub screen_context: Option<Value>,
@@ -772,6 +773,20 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
             ))
         }
     };
+    let seed_count = match get(args, "seed_count") {
+        None | Some(Value::Null) => None,
+        Some(Value::Int(n)) if seed_history => Some(
+            usize::try_from(n)
+                .ok()
+                .filter(|&count| count < messages.len())
+                .ok_or_else(|| validation("ai.chat seed_count must precede the current prompt"))?,
+        ),
+        _ => {
+            return Err(validation(
+                "ai.chat seed_count requires seed_history and an integer",
+            ))
+        }
+    };
     let seed_notices = seed_notices(get(args, "seed_notices"), &messages)?;
     let screen_context = screen_context(get(args, "screen_context"))?;
     let read_pinned_entity = match get(args, "read_pinned_entity") {
@@ -806,6 +821,7 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         conversation_id,
         persist,
         seed_history,
+        seed_count,
         seed_session_id,
         seed_notices,
         screen_context,

@@ -1301,8 +1301,11 @@ by sending `persist` true/`"auto"` or a `session_id`; with neither, nothing
 persists, so existing clients are unchanged. The stored policy stays
 authoritative over every write — `off` never persists and `auto` persists
 only on encrypted databases, even for continuations of an existing session.
-A branch or edit sends `seed_history: true` on its first turn, so the new
-session stores the prior on-screen turns as its seed, plus `seed_notices`
+A branch or edit sends `seed_history: true` until the daemon returns a
+saved session ID. The desktop fixes `seed_count` at the number of messages
+copied into the branch. A cancelled or Incognito turn can therefore leave
+the branch pending without adding its messages to a later saved prefix.
+The new session stores that prefix plus `seed_notices`
 (`[{index, notices}]`, by `messages` index) for the copied answers that carried
 a notice. The daemon accepts only assistant messages before the current prompt
 and keeps only recognised notice phases, stores them as those messages'

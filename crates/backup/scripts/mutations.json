@@ -342,8 +342,8 @@
   {
     "id": "R-target-symlink",
     "file": "crates/store/src/restore.rs",
-    "find": "safe(target)?;\n    }\n    if !pending(data)?",
-    "replace": "let _ = target;\n    }\n    if !pending(data)?",
+    "find": "safe(target)?;\n    }\n    let Some(journal) = journal else",
+    "replace": "let _ = target;\n    }\n    let Some(journal) = journal else",
     "expect_failing": [
       "invalid_intents_and_target_links_fail_closed"
     ],

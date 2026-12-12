@@ -1027,6 +1027,6 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         conn.query_row(note, [], |r| r.get::<_, Option<String>>(0))
             .unwrap()
     };
-    assert_ne!(read(&before).as_deref(), Some("Second"));
+    assert_eq!(read(&before).as_deref(), Some(""));
     assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Third"));
 }

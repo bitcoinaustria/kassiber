@@ -772,8 +772,9 @@ pub fn run_turn(
         .seed_pending
         .as_ref()
         .filter(|_| session.is_none());
-    let seed_notices: Vec<Value> = if seed.is_some() {
+    let seed_notices: Vec<Value> = if let Some(seed) = seed {
         base.iter()
+            .take(seed.count)
             .enumerate()
             .filter(|(_, m)| m.role == Role::Assistant && !m.notices.is_empty())
             .map(|(i, m)| json!({"index": i, "notices": m.notices}))
@@ -870,6 +871,7 @@ pub fn run_turn(
     }
     if let Some(seed) = seed {
         args["seed_history"] = json!(true);
+        args["seed_count"] = json!(seed.count.min(base.len()));
         if let Some(source) = &seed.source {
             args["seed_session_id"] = json!(source);
         }
@@ -1078,7 +1080,6 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
         return;
     }
     let d = &r.data;
-    app.assistant.seed_pending = None;
     let finish = d["finish_reason"].as_str().map(str::to_owned);
     // History off skips this exchange but the saved conversation still
     // owns the continuation note.
@@ -1086,6 +1087,7 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
         && let Some(id) = d["session_id"].as_str()
     {
         app.assistant.session_id = Some(id.to_owned());
+        app.assistant.seed_pending = None;
     }
     if let Some(m) = answer_mut(app, &turn.assistant_id) {
         m.status = stream::terminal_status(finish.as_deref(), turn.stopping);
@@ -1413,6 +1415,8 @@ fn on_mode_reply(app: &mut App, r: &Reply) {
 
 pub struct Seed {
     source: Option<String>,
+    // A later saved retry must not seed intervening Incognito turns.
+    count: usize,
 }
 
 /// Keep local recovery links even when a write produced no answer text.
@@ -1441,13 +1445,16 @@ fn hold_queue(app: &mut App) {
     }
 }
 
-fn prepare_branch(app: &mut App) {
+fn prepare_branch(app: &mut App, count: usize) {
     clear_evidence(app);
     hold_queue(app);
     let a = &mut app.assistant;
-    if a.seed_pending.is_none() {
+    if let Some(seed) = &mut a.seed_pending {
+        seed.count = seed.count.min(count);
+    } else {
         a.seed_pending = Some(Seed {
             source: a.session_id.clone(),
+            count,
         });
     }
     a.page_shared = None;
@@ -1465,7 +1472,7 @@ pub fn branch(app: &mut App, id: &str) {
     if entries.is_empty() {
         return;
     }
-    prepare_branch(app);
+    prepare_branch(app, entries.len());
     load_messages(app, entries, None);
 }
 
@@ -1495,7 +1502,7 @@ pub fn edit(app: &mut App, id: &str, next: &str) {
         app.assistant.page_off = false;
     }
     let prior = kept(&app.assistant.messages[..i]);
-    prepare_branch(app);
+    prepare_branch(app, prior.len());
     app.assistant.thread.editing = None;
     load_messages(app, prior, None);
     let item = Queued {
@@ -2226,6 +2233,30 @@ pub(super) mod tests {
             json!({"role":"assistant","content":""})
         );
         assert!(!args.to_string().contains("local-point"));
+        for (finish, session, incognito) in [
+            ("cancelled", None, true),
+            ("stop", None, false),
+            ("stop", Some("saved"), false),
+        ] {
+            let (request, _) = running(&mut app);
+            crate::app::tests::answer(
+                &mut app,
+                &request,
+                "ai.chat",
+                json!({"finish_reason":finish, "session_id":session}),
+            );
+            app.pump();
+            app.assistant.incognito = incognito;
+            assert!(send_prompt(&mut app, "Again", None));
+            let args = *chats(&app).last().unwrap();
+            if session.is_some() {
+                assert_eq!(args["session_id"], "saved");
+                assert!(args.get("seed_history").is_none());
+            } else {
+                assert_eq!(args["seed_session_id"], "original");
+                assert_eq!(args["seed_count"], 2);
+            }
+        }
     }
 
     #[test]

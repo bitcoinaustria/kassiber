@@ -1492,18 +1492,6 @@ impl Worker {
             visible.push(dict([("role", s("assistant")), ("content", s(content))]));
             remember(&visible);
         }
-        // A new chat's id arrives now: this turn's failures join its session.
-        if let (Some(Value::Str(turn)), Some(session)) = (
-            get(&self.turn.state, crate::failures::STATE_CHAT_TURN),
-            session_id.as_ref(),
-        ) {
-            crate::failures::bind_session(&lossy(turn), &lossy(session));
-        }
-        // A new chat gets its id only now; its allows carry to the next turn.
-        self.turn.registry.remember_session_allows(
-            session_id.as_ref().map(lossy).as_deref(),
-            &self.turn.chat.consent.session_allows(),
-        );
         let mut payload = dict([
             ("provider", s(&self.turn.provider.name)),
             ("model", Value::Str(self.turn.validated.model.clone())),
@@ -1573,7 +1561,11 @@ impl Worker {
             provider: self.turn.provider.name.clone(),
             model: validated.model.clone(),
             seed_prefix: if validated.seed_history {
-                seed_prefix(&validated.messages)
+                let mut prefix = seed_prefix(&validated.messages);
+                if let Some(count) = validated.seed_count {
+                    prefix.truncate(count);
+                }
+                prefix
             } else {
                 Vec::new()
             },
@@ -1581,7 +1573,16 @@ impl Worker {
             seed_session_id: validated.seed_session_id.clone(),
             user_attachments: files::chat_message_attachments(&self.turn.state),
         };
-        host.persist(request).ok().flatten()
+        // A recovered write can also be the first saved turn of a chat.
+        let session = host.persist(request).ok().flatten()?;
+        let id = lossy(&session);
+        if let Some(Value::Str(turn)) = get(&self.turn.state, crate::failures::STATE_CHAT_TURN) {
+            crate::failures::bind_session(&lossy(turn), &id);
+        }
+        self.turn
+            .registry
+            .remember_session_allows(Some(&id), &self.turn.chat.consent.session_allows());
+        Some(session)
     }
 }
 

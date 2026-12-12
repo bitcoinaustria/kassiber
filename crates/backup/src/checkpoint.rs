@@ -267,10 +267,12 @@ fn removable(data: &Path, id: &str) -> Result<Option<(PathBuf, File)>> {
     }
 }
 
-pub fn remove(data: &Path, id: &str) -> Result<()> {
+/// Success means the archive was unlinked. The flag says whether the
+/// directory update was also confirmed durable.
+pub fn remove(data: &Path, id: &str) -> Result<bool> {
     let (path, _lock) = removable(data, id)?.ok_or_else(invalid)?;
     fs::remove_file(&path).map_err(io_error)?;
-    sync_parent_directory(&path)
+    Ok(sync_parent_directory(&path).is_ok())
 }
 
 /// Reserve writes across the SQLCipher hot copy and sidecar snapshot. Publish

@@ -183,6 +183,9 @@ If a later provider round fails after an encrypted write, the terminal
 The history entry has `finish_reason: "error"`. A branch can pass
 `seed_session_id` with `seed_history: true` so the daemon can recover
 references from the original chat's matching prefix in the same book.
+The optional nonnegative `seed_count` limits the copied prefix to that many
+messages before the current prompt. A saved error turn keeps its session's
+tool diagnostics and any explicit chat-wide approvals in the running daemon.
 
 For a chat without a saved `session_id`, clients may supply a random
 `conversation_id` (1–64 characters) and keep it for that conversation only.
@@ -1606,7 +1609,9 @@ size-limited plus redacted before they become `error.details.body`.
 The unlocked desktop can list `ui.backup.checkpoints` and remove one with
 `ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
 Removal fails while a chat holds the point and invalidates any pending
-preview on success. These admin operations and restore
+preview as soon as the archive is deleted. If the directory sync then fails,
+the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
+These admin operations and restore
 are unavailable to the model and MCP. Inventory includes managed file,
 export and checkpoint sizes plus migration and recovery warnings.
 
@@ -1636,7 +1641,11 @@ quiesces workers, rechecks the target under exclusive project maintenance,
 checkpoints and closes the database before using the shared staged installer.
 The installer prepares all copies before replacement, preserves current data
 (including exports and SQLite sidecars) in `pre-restore-*`, and rolls back
-installation failures. The restored session stays locked; credential settings
+installation failures. Projects using `satbooks.sqlite3` keep that live
+filename and its matching sidecars. Their restore journal records the name
+in version 2 so recovery works even between renames. Current layouts keep
+version 1. Archive and pre-restore copies use canonical `kassiber.sqlite3`
+member names in both cases. The restored session stays locked; credential settings
 are invalidated and never enrolled implicitly. Post-install unlock-setting
 failures return `restored: true` with `warning: restore_unlock_settings_failed`.
 Analysis-job admission remains closed during installation. Cancellation waits

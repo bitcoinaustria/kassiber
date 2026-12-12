@@ -799,10 +799,16 @@ fn incoming_authentication_is_quiet_and_ignores_active_operator_binding() {
 
 #[test]
 fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
+    for filename in [DATABASE, kassiber_paths::LEGACY_DB_FILENAME] {
+        restore_encrypted_checkpoint(filename);
+    }
+}
+
+fn restore_encrypted_checkpoint(filename: &str) {
     let mut target = Target::new();
     target.conn.take().unwrap().close().unwrap();
-    let db = target.data.join(DATABASE);
-    fs::remove_file(&db).unwrap();
+    fs::remove_file(target.data.join(DATABASE)).unwrap();
+    let db = target.data.join(filename);
     let pass = "disposable sqlcipher fixture";
     kassiber_store::encryption::create_empty_database(&db, pass).unwrap();
     let conn = kassiber_store::encryption::open_container(&db, Some(pass)).unwrap();
@@ -905,6 +911,7 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
     conn.execute_batch("INSERT INTO transactions VALUES('after');")
         .unwrap();
     fs::write(attachments.join("invoice"), b"new contents").unwrap();
+    fs::write(state.join("config/backends.env"), b"later token").unwrap();
     target.conn = Some(Box::new(conn));
     let preview = |sessions: &mut Sessions, target: &mut Target, id: &str, pass: &str| {
         sessions.handle(
@@ -928,6 +935,9 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
         "invalid_backup",
     );
     let plan = preview(&mut sessions, &mut target, &id, pass).unwrap();
+    assert!(
+        matches!(get(&plan, "replaces"), Some(Value::List(names)) if names.contains(&s(filename)))
+    );
     let rows = |k| {
         get(
             get(get(&plan, k).unwrap(), "counts").unwrap(),
@@ -962,12 +972,28 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
     );
     assert!(!attachments.join("other").exists());
     let copy = PathBuf::from(py_str(get(&result, "pre_restore_backup").unwrap()));
+    assert_eq!(
+        fs::read(copy.join("config/backends.env")).unwrap(),
+        b"later token"
+    );
+    assert_eq!(
+        fs::read(copy.parent().unwrap().join("config/backends.env")).unwrap(),
+        b"local fixture token"
+    );
+    assert_eq!(kassiber_paths::resolve_database_path(&target.data), db);
     assert_eq!(fs::read(copy.join("exports/report")).unwrap(), b"report");
     assert_eq!(
         fs::read(copy.join("attachments/other")).unwrap(),
         b"newer work"
     );
     let restored = kassiber_store::encryption::open_container(&db, Some(pass)).unwrap();
+    assert_eq!(
+        restored
+            .query_row("SELECT id FROM transactions", [], |row| row
+                .get::<_, String>(0))
+            .unwrap(),
+        "before"
+    );
     assert_eq!(
         get(&checkpoint::counts(&restored).unwrap(), "transactions"),
         Some(&Value::from(1))
@@ -980,6 +1006,19 @@ fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
         ),
         Some(&Value::Bool(true))
     );
-    checkpoint::remove(&target.data, &id).unwrap();
+    target.conn = Some(Box::new(restored));
+    let mut sessions = target.preview();
+    let remove = dict([("checkpoint_id", s(id.as_str())), ("confirm", s("DELETE"))]);
+    let pin = checkpoint::pin(&target.data, &id).unwrap();
+    assert!(sessions
+        .handle(&mut target, "ui.backup.checkpoint_remove", &remove)
+        .is_err());
+    assert!(sessions.preview.is_some());
+    drop(pin);
+    let result = sessions
+        .handle(&mut target, "ui.backup.checkpoint_remove", &remove)
+        .unwrap();
+    assert_eq!(get(&result, "removed"), Some(&Value::Bool(true)));
+    assert!(sessions.preview.is_none());
     assert!(!path.exists());
 }

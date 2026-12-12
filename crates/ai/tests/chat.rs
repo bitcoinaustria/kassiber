@@ -1388,6 +1388,62 @@ fn switching_modes_releases_a_waiting_call() {
 }
 
 #[test]
+fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix() {
+    use kassiber_ai::failures::{visible, Viewer};
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[
+                    function_call("write", "ui_journals_process"),
+                    function_call_with(
+                        "bad",
+                        "ui_journals_quarantine",
+                        r#"{"limit":5,"bogus":true}"#,
+                    ),
+                ],
+                None,
+            ),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.encrypted = true;
+    host.on_record = Some(answer_consent(&registry, "write", "allow_session"));
+    let mut request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"m","tools_enabled":true,
+        "tool_profile":"full","persist":true,"seed_history":true,"seed_count":2,
+        "messages":[{"role":"user","content":"original"},{"role":"assistant","content":"ok"},
+        {"role":"user","content":"private"},{"role":"assistant","content":"private"},
+        {"role":"user","content":"process"}]}"#,
+    );
+    kassiber_envelope::set(&mut request.state, "restore_point", s("local"));
+    Worker::new(request).run(&mut host);
+    let last = host.records.last().unwrap();
+    assert_eq!(get(last, "kind"), Some(&s("error")));
+    let Some(Value::Str(id)) = get(get(last, "data").unwrap(), "session_id") else {
+        panic!()
+    };
+    let saved = history::get_session(&host.conn, "p1", id, true).unwrap();
+    assert!(dumps(&saved).contains("original") && !dumps(&saved).contains("\"private\""));
+    let session = id.as_str().unwrap();
+    let viewer = Viewer::Chat {
+        turn: None,
+        session: Some(session.to_owned()),
+    };
+    assert_eq!(visible("/unused", "w1", "p1", &viewer).len(), 1);
+    assert!(registry
+        .register(None, Some(session))
+        .consent
+        .has_session_allow("ui.journals.process"));
+}
+
+#[test]
 fn an_allow_for_this_chat_carries_to_the_next_turn() {
     let registry = ActiveChats::default();
     let allowed: std::collections::HashSet<String> =

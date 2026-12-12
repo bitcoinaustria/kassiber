@@ -1044,6 +1044,7 @@
     "recoveryCopies": "Ein Wiederherstellungsordner kann lesbare Dokumente und Exporte enthalten. Den Ordner schützen, bis du die Wiederherstellung geprüft hast.",
     "pointsOff": "Automatische Wiederherstellungspunkte brauchen eine verschlüsselte Datenbank. Bei unverschlüsselten Büchern gibt es keine automatische Sicherung.",
     "reviewPoint": "Wiederherstellung prüfen",
+    "removalWarning": "Der Wiederherstellungspunkt wurde gelöscht. Die Ordneränderung konnte nicht sicher gespeichert werden. Prüfe die Liste nach einem Absturz erneut.",
     "deletePoint": "Löschen",
     "deleteQuestion": "Diesen verschlüsselten Wiederherstellungspunkt endgültig löschen? Die aktuellen Bücher bleiben unverändert.",
     "unavailable": "Dieser Wiederherstellungspunkt ist nicht verfügbar. Prüfe die Liste unter Daten & Speicher.",

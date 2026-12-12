@@ -140,6 +140,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "settings.point_remove" => {
             if r.error.is_some() {
                 failure(app);
+            } else {
+                reset(app);
+                if r.data["warning"] == "checkpoint_directory_sync_failed" {
+                    app.settings.backup.error = Some(t("settings:backup.removalWarning"));
+                }
             }
             load_points(app);
         }
@@ -497,6 +502,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                     if mode == "export" {
                         export(a, tx)
                     } else if mode == "checkpoint" {
+                        a.settings.backup.error = None;
                         let b = &a.settings.backup;
                         let args = json!({
                             "checkpoint_id": b.point,
