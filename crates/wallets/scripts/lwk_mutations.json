@@ -271,6 +271,26 @@
     "rule": "A custom Electrum CA refuses the native route."
   },
   {
+    "id": "lwk-reason-electrum-shipped-ca",
+    "file": "crates/wallets/src/lwk/descriptor.rs",
+    "find": "        && kassiber_chain::shipped_certificates::covers(backend[\"url\"].as_str().unwrap_or(\"\"))",
+    "replace": "        && false",
+    "expect_failing": [
+      "lwk_compatibility_reasons_name_every_unported_route"
+    ],
+    "rule": "An Electrum endpoint with a shipped certificate refuses the native route."
+  },
+  {
+    "id": "lwk-reason-electrum-shipped-insecure",
+    "file": "crates/wallets/src/lwk/descriptor.rs",
+    "find": "        && !boolean(value(backend, \"insecure\"))?\n        && kassiber_chain::shipped_certificates",
+    "replace": "        && kassiber_chain::shipped_certificates",
+    "expect_failing": [
+      "lwk_compatibility_reasons_name_every_unported_route"
+    ],
+    "rule": "An insecure backend on a shipped endpoint reports insecure_tls, as Backend::new prefers insecure."
+  },
+  {
     "id": "lwk-fetch-refusal",
     "file": "crates/wallets/src/fetch.rs",
     "find": "            lwk::descriptor::compatibility_reason(backend, &plan)?.unwrap_or(\"\")",

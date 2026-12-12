@@ -1298,6 +1298,8 @@ impl App {
         self.toasts.clear();
         // What happened while unlocked is screen state too: the lock shows none of it after.
         self.shell.recent.clear();
+        // A pending "Donate sats" confirmation must not survive the lock and act after it.
+        self.shell.donate_confirm = false;
         if send_lock {
             self.send("daemon.lock", Value::Null, "app.lock");
         }
@@ -2515,5 +2517,14 @@ pub(crate) mod tests {
         app.shell.note("Synced", None, ToastTone::Success, 0.0);
         app.lock_session(false);
         assert!(app.shell.recent.is_empty());
+    }
+
+    /// A "Donate sats" confirmation open when the app locks is gone after unlocking.
+    #[test]
+    fn locking_closes_the_donate_confirmation() {
+        let mut app = quiet_app();
+        app.shell.donate_confirm = true;
+        app.lock_session(false);
+        assert!(!app.shell.donate_confirm);
     }
 }

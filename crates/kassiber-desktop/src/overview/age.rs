@@ -549,7 +549,7 @@ mod tests {
             "Australia: more than one year"
         );
         assert_eq!(rule_for(" AU ", Some(0)), Rule::OverOneYear);
-        for c in ["ch", "gb", "ie", "es", "jp", "nz", "in", "za", "xx"] {
+        for c in ["ch", "gb", "ie", "es", "jp", "nz", "in", "za", "none", "xx"] {
             assert_eq!(rule_for(c, Some(365)), Rule::None, "{c}");
         }
     }

@@ -266,7 +266,24 @@ pub(super) fn report(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
+    refuse_without_tax_residence(profile)?;
     inventory(conn, workspace, profile, args, sources, None, None)
+}
+
+/// A book with no tax residence has no exit tax to estimate: its lots would
+/// read as taxable gains it does not have.
+fn refuse_without_tax_residence(profile: &Value) -> Result<()> {
+    let code = kassiber_pytext::strip(&text(profile, "tax_country")).to_lowercase();
+    if kassiber_tax_countries::lookup(&code)
+        .is_some_and(|entry| entry.rules == kassiber_tax_countries::Rules::NoTax)
+    {
+        return Err(
+            AppError::new("validation", "A book with no tax residence has no exit tax").with_hint(
+                "Its gains are informational; use reports summary or capital-gains to see them.",
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// The preview read (`reports exit-tax`, `ui.reports.exit_tax_preview`): as [`report`],
@@ -281,6 +298,7 @@ pub(super) fn preview(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
+    refuse_without_tax_residence(profile)?;
     let assumed = assumed_price(args)?;
     // CSV output is the lots table alone, a file that could not say its values are assumed.
     if assumed.is_some() && truthy(value(args, "csv")) {
@@ -898,6 +916,22 @@ pub(super) fn lines(report: &Value) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_book_without_tax_residence_has_no_exit_tax() {
+        let book = |country: &str| dict([("tax_country", Value::from(country))]);
+        let refused = refuse_without_tax_residence(&book(" NONE ")).unwrap_err();
+        assert_eq!(
+            refused.message,
+            "A book with no tax residence has no exit tax"
+        );
+        for country in ["at", "generic", "nz", ""] {
+            assert!(
+                refuse_without_tax_residence(&book(country)).is_ok(),
+                "{country}"
+            );
+        }
+    }
 
     #[test]
     fn fallback_rate_is_the_last_same_time_row_in_source_order() {

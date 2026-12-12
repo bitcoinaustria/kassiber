@@ -214,6 +214,18 @@ pub static SCENES: &[crate::app::Scene] = &[
         setup_at(a, 1);
         a.onboarding.form.backend_mode = Some(BackendMode::Default);
     }),
+    ("onboarding-sync-public-server", |a| {
+        setup_at(a, 1);
+        let f = &mut a.onboarding.form;
+        f.backend_mode = Some(BackendMode::Default);
+        f.public_server = Some("electrum-blockstream");
+        f.include_liquid = true;
+    }),
+    ("onboarding-sync-public-server-list", |a| {
+        setup_at(a, 1);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        a.onboarding.select = Some("onb-public-server".into());
+    }),
     ("onboarding-sync-light", |a| {
         light(a);
         setup_at(a, 1);

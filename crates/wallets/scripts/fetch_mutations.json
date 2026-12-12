@@ -362,12 +362,32 @@
   {
     "id": "fetch-electrum-custom-ca",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "} else if value(\"certificate\") {",
-    "replace": "} else if false {",
+    "find": "} else if value(\"certificate\") || shipped_certificate(backend) {",
+    "replace": "} else if shipped_certificate(backend) {",
     "expect_failing": [
       "electrum_compatibility_reasons_follow_python_order"
     ],
     "rule": "A custom certificate selects the compatibility Electrum observer (`custom_ca`) after the proxy reason."
+  },
+  {
+    "id": "fetch-electrum-shipped-ca",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "} else if value(\"certificate\") || shipped_certificate(backend) {",
+    "replace": "} else if value(\"certificate\") {",
+    "expect_failing": [
+      "electrum_compatibility_reasons_follow_python_order"
+    ],
+    "rule": "A shipped certificate selects the compatibility Electrum observer (`custom_ca`): bdk_electrum cannot pin it."
+  },
+  {
+    "id": "fetch-electrum-shipped-insecure",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "    !insecure && kassiber_chain::shipped_certificates::covers(text(&backend[\"url\"]))",
+    "replace": "    kassiber_chain::shipped_certificates::covers(text(&backend[\"url\"]))",
+    "expect_failing": [
+      "electrum_compatibility_reasons_follow_python_order"
+    ],
+    "rule": "An insecure backend on a shipped endpoint keeps bdk_electrum's insecure route, as Backend::new prefers insecure."
   },
   {
     "id": "fetch-electrum-no-bdk-on-compatibility",

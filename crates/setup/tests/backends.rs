@@ -302,3 +302,107 @@ fn backend_deleted_presets_stay_deleted_after_restart_and_seed() {
         Some(&s("database"))
     );
 }
+
+/// Built-in setup with one chosen public server: it replaces the bundled Bitcoin pair and
+/// becomes the default, the Liquid opt-in still applies, and nothing else may stand in for it.
+#[test]
+fn onboarding_built_in_setup_takes_one_chosen_public_bitcoin_server() {
+    fn onboard(liquid: bool, backend: Value) -> (Fixture, Config, Result<Value, String>) {
+        let f = Fixture::new();
+        let mut c = config(&f);
+        c.seed_configuration(f.book.connection()).unwrap();
+        c.merge(f.book.connection()).unwrap();
+        let args = dict([
+            ("workspace_label", s("Main")),
+            ("profile_label", s("Book")),
+            ("backend_setup_mode", s("default")),
+            ("include_liquid_backends", Value::Bool(liquid)),
+            ("backend", backend),
+        ]);
+        let result = c
+            .onboard(f.book.connection(), &args, &f.sources)
+            .map_err(|e| format!("{}: {}", e.code, e.message));
+        (f, c, result)
+    }
+    let server = |name: &str, kind: &str, url: &str, chain: &str| {
+        dict([
+            ("name", s(name)),
+            ("kind", s(kind)),
+            ("url", s(url)),
+            ("chain", s(chain)),
+            ("network", s("main")),
+        ])
+    };
+    let listed = |f: &Fixture, c: &mut Config| -> Vec<String> {
+        let list = run(f, c, "backends.list", dict::<&str>([]));
+        let Value::List(rows) = &list else {
+            panic!("backends.list: {}", canonical(&list))
+        };
+        rows.iter().map(|r| text(r, "name")).collect()
+    };
+
+    let blockstream = server(
+        "electrum-blockstream",
+        "electrum",
+        "ssl://electrum.blockstream.info:50002",
+        "bitcoin",
+    );
+    let (f, mut c, done) = onboard(false, blockstream.clone());
+    let done = done.unwrap();
+    assert_eq!(
+        get(&done, "default_backend"),
+        Some(&s("electrum-blockstream"))
+    );
+    assert_eq!(get(&done, "backend_setup_mode"), Some(&s("default")));
+    assert_eq!(listed(&f, &mut c), ["electrum-blockstream"]);
+    // Still a public setup: the explorer-link fallback and later seeds follow it.
+    assert_eq!(
+        f.book
+            .connection()
+            .query_row(
+                "SELECT value FROM settings WHERE key='backend_bootstrap_mode'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "public"
+    );
+    c.seed_configuration(f.book.connection()).unwrap();
+    assert_eq!(listed(&f, &mut c), ["electrum-blockstream"]);
+
+    let (f, mut c, done) = onboard(true, blockstream);
+    done.unwrap();
+    let mut names = listed(&f, &mut c);
+    names.sort();
+    assert_eq!(
+        names,
+        ["electrum-blockstream", "liquid", "liquid-blockstream"]
+    );
+
+    for refused in [
+        server("node", "bitcoinrpc", "http://127.0.0.1:8332", "bitcoin"),
+        server("lq", "electrum", "ssl://blockstream.info:995", "liquid"),
+        server(
+            "fulcrum",
+            "electrum",
+            "ssl://electrum.blockstream.info:50002",
+            "bitcoin",
+        ),
+        dict([("name", s("half"))]),
+    ] {
+        let (f, _c, done) = onboard(false, refused.clone());
+        let err = done.unwrap_err();
+        assert!(
+            err.starts_with("validation") || err.starts_with("conflict"),
+            "{}: {err}",
+            canonical(&refused)
+        );
+        assert!(
+            f.book
+                .connection()
+                .query_row("SELECT 1 FROM workspaces", [], |_| Ok(()))
+                .is_err(),
+            "a refused setup writes nothing"
+        );
+    }
+}

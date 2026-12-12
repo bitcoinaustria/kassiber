@@ -865,6 +865,11 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.support_open = true;
         a.shell.extras_open = true;
     }),
+    // Support's "Donate sats" confirmation, before the browser opens the page.
+    ("donate-confirm", |a| {
+        a.shell.support_open = true;
+        a.shell.donate_confirm = true;
+    }),
     // Overview scenes.
     ("tx-detail", |a| {
         txdetail::scene_open(a, "details", |_| true)

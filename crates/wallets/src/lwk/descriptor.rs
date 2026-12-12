@@ -240,6 +240,13 @@ pub fn compatibility_reason(backend: &Value, plan: &Plan) -> Result<Option<&'sta
     if kind == "electrum" && value(backend, "certificate").is_some() {
         return Ok(Some("custom_ca"));
     }
+    // A shipped certificate is the trust only while `insecure` is off.
+    if kind == "electrum"
+        && !boolean(value(backend, "insecure"))?
+        && kassiber_chain::shipped_certificates::covers(backend["url"].as_str().unwrap_or(""))
+    {
+        return Ok(Some("custom_ca"));
+    }
     if kind == "electrum" && boolean(value(backend, "insecure"))? {
         return Ok(Some("insecure_tls"));
     }

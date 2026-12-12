@@ -140,6 +140,9 @@ pub struct Form {
     /// Unset until the user picks (privacy by default); the express path sets it.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
+    /// The public Bitcoin server built-in setup uses in place of Bitcoin Austria's pair (a
+    /// `settings::backend::setup_servers` preset id); None keeps the pair.
+    pub public_server: Option<&'static str>,
     pub backend_kind: BackendKind,
     pub backend_name: TextEdit,
     pub backend_url: TextEdit,
@@ -179,6 +182,7 @@ impl Default for Form {
             update_checks: true,
             backend_mode: None,
             include_liquid: false,
+            public_server: None,
             backend_kind: BackendKind::Electrum,
             backend_name: TextEdit::new(DEFAULT_BACKEND_NAME),
             backend_url: TextEdit::new(DEFAULT_BACKEND_URL),
@@ -849,6 +853,43 @@ impl Form {
         .then(|| format!("{h}:{p}"))
     }
 
+    /// The public server picked in place of the built-in pair, if any.
+    pub fn chosen_server(&self) -> Option<&'static crate::settings::backend::Preset> {
+        self.public_server
+            .and_then(crate::settings::backend::setup_server)
+    }
+
+    /// The servers built-in setup adds, as rows: the daemon's built-in ones, or the chosen
+    /// server with the Liquid ones; Liquid opt-ins only when ticked.
+    pub fn built_in_rows(&self, defaults: &[super::BackendRow]) -> Vec<super::BackendRow> {
+        let chosen = self.chosen_server();
+        let mut rows: Vec<super::BackendRow> = chosen
+            .map(|p| super::BackendRow {
+                name: p.id.into(),
+                kind: p.protocol.into(),
+                url: p.url.into(),
+                chain: "bitcoin".into(),
+                liquid_opt_in: false,
+            })
+            .into_iter()
+            .collect();
+        rows.extend(
+            defaults
+                .iter()
+                // A chosen server replaces only the pair (the daemon's
+                // `BITCOIN_PRESETS`) and a configured backend of its name, which
+                // the saved row overrides; other configured backends stay.
+                .filter(|b| {
+                    chosen.is_none_or(|p| {
+                        !["mempool", "fulcrum"].contains(&b.name.as_str()) && b.name != p.id
+                    })
+                })
+                .filter(|b| self.include_liquid || !b.liquid_opt_in)
+                .cloned(),
+        );
+        rows
+    }
+
     /// `ui.onboarding.complete`'s args (`finish`).
     pub fn complete_args(&self, mode: BackendMode, long_term_days: u32, gains: &str) -> Value {
         let mut args = json!({
@@ -862,6 +903,15 @@ impl Form {
         });
         if mode == BackendMode::Default {
             args["include_liquid_backends"] = json!(self.include_liquid);
+            if let Some(p) = self.chosen_server() {
+                args["backend"] = json!({
+                    "name": p.id,
+                    "kind": p.protocol,
+                    "url": p.url,
+                    "chain": "bitcoin",
+                    "network": p.network,
+                });
+            }
         }
         if mode == BackendMode::Custom {
             let liquid = self.backend_kind == BackendKind::LiquidEsplora;
@@ -1207,6 +1257,58 @@ mod tests {
         let d = f.complete_args(BackendMode::Default, 0, "FIFO");
         assert_eq!(d["include_liquid_backends"], false);
         assert!(d.get("backend").is_none());
+    }
+
+    /// A public server picked in built-in setup goes with the built-in mode, in place of the
+    /// Bitcoin pair; the Liquid opt-in still applies to the rows shown.
+    #[test]
+    fn a_chosen_public_server_replaces_the_built_in_pair() {
+        let row = |name: &str, chain: &str, liquid_opt_in: bool| super::super::BackendRow {
+            name: name.into(),
+            kind: "electrum".into(),
+            url: format!("ssl://{name}.example:50002"),
+            chain: chain.into(),
+            liquid_opt_in,
+        };
+        let defaults = [
+            row("mempool", "bitcoin", false),
+            row("fulcrum", "bitcoin", false),
+            row("home", "bitcoin", false),
+            row("esplora-mempool-space", "bitcoin", false),
+            row("liquid", "liquid", true),
+        ];
+        let names = |f: &Form| -> Vec<String> {
+            f.built_in_rows(&defaults)
+                .into_iter()
+                .map(|b| b.name)
+                .collect()
+        };
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Default);
+        assert_eq!(
+            names(&f),
+            ["mempool", "fulcrum", "home", "esplora-mempool-space"]
+        );
+        f.public_server = Some("esplora-mempool-space");
+        f.include_liquid = true;
+        // A configured backend of the dotenv stays, as completion keeps it; one
+        // named like the chosen preset gives way to the saved preset row.
+        assert_eq!(names(&f), ["esplora-mempool-space", "home", "liquid"]);
+        let a = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(a["backend_setup_mode"], "default");
+        assert_eq!(a["include_liquid_backends"], true);
+        assert_eq!(
+            a["backend"],
+            json!({"name": "esplora-mempool-space", "kind": "esplora",
+                "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"})
+        );
+        // A preset setup does not offer never reaches the daemon.
+        f.public_server = Some("electrum-c3soft");
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
     }
 
     #[test]

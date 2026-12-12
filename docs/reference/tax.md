@@ -26,14 +26,15 @@ are policy choices other tools may make differently
 ([policy choices](tax-engine.md#policy-choices)).
 
 Tax countries come from one registry ([tax countries](tax-countries.md)).
-Every country other than `generic` and `at` is a selectable **preview**
+Every country other than `generic`, `at` and `none` is a selectable **preview**
 country: the United States ([specification](tax-country-us.md)),
 [Germany](tax-country-de.md), [Switzerland](tax-country-ch.md), the
 [United Kingdom](tax-country-gb.md), [Spain](tax-country-es.md),
 [Ireland](tax-country-ie.md), [Japan](tax-country-jp.md), and, with generic
 rules on their legal tax years, [Australia](tax-country-au.md),
 [New Zealand](tax-country-nz.md), [India](tax-country-in.md) and
-[South Africa](tax-country-za.md).
+[South Africa](tax-country-za.md). `none` is a book with no tax residence
+and no capital gains tax ([specification](tax-country-none.md)).
 
 ## Book settings
 
