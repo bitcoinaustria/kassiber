@@ -130,7 +130,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         let l = &mut app.wallets.list;
         l.kind = None;
         l.status = None;
-        l.bulk = Default::default();
+        bulk::leave(&mut l.bulk);
         l.query = Default::default();
         l.archived_only = false;
         l.row_menu = None;

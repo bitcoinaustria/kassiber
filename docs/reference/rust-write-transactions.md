@@ -205,7 +205,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/file_import/document/coordinator.rs` | `import_draft` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/freshness/execution.rs` | `begin` | `BEGIN IMMEDIATE` (was `BEGIN DEFERRED`) | write |
 | `wallets/src/freshness/settings.rs` | `configure` | `write_transaction` (was `unchecked_transaction`) | write |
-| `wallets/src/lifecycle.rs` | `execute_with_creation_source` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
+| `wallets/src/lifecycle.rs` | `execute_with_creation_source` | `WriteLock` (was `SAVEPOINT`, then `begin_write_savepoint`) | write |
 | `wallets/src/publication.rs` | `with_wallet_savepoint` | `write_savepoint` (was `savepoint()`; wallet sync publication) | write |
 | `wallets/src/publication/wallet.rs` | `apply_mode` | `write_savepoint` (was `savepoint()`) | write |
 

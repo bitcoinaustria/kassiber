@@ -66,6 +66,7 @@ struct Review {
     total: usize,
     pending: Option<Ticket>,
     stop_after_current: bool,
+    dismissed: bool,
     error: Option<String>,
 }
 
@@ -123,11 +124,20 @@ pub fn open(app: &mut App, action: Action, id: &str) {
 }
 
 fn changed(app: &mut App) {
+    let progress = app.wallets.list.bulk.review.as_ref().and_then(|r| {
+        let done = r.total - r.targets.len();
+        (done > 0).then(|| {
+            tr(
+                "connections:manage.stopped",
+                &[("done", &done.to_string()), ("total", &r.total.to_string())],
+            )
+        })
+    });
     close(app);
     app.toast(
         ToastTone::Error,
         &t("connections:manage.changed"),
-        None,
+        progress,
         None,
     );
     app.refresh_reads();
@@ -158,6 +168,7 @@ fn review(app: &mut App, action: Action, targets: VecDeque<Conn>, store: Option<
         targets,
         pending: None,
         stop_after_current: false,
+        dismissed: false,
         error: None,
     });
 }
@@ -182,8 +193,29 @@ fn close(app: &mut App) {
     state.input = Default::default();
 }
 
+/// Navigation dismisses the prompt and clears secrets immediately. The
+/// in-flight write still owns its ticket until we can reconcile the reply.
+pub fn leave(state: &mut State) {
+    state.input = Default::default();
+    if let Some(r) = &mut state.review
+        && r.pending.is_some()
+    {
+        r.dismissed = true;
+        r.stop_after_current = r.targets.len() > 1;
+    } else {
+        state.review = None;
+    }
+}
+
 pub fn escape(app: &mut App) -> bool {
-    if app.wallets.list.bulk.review.is_none() {
+    if app
+        .wallets
+        .list
+        .bulk
+        .review
+        .as_ref()
+        .is_none_or(|r| r.dismissed)
+    {
         return false;
     }
     close(app);
@@ -236,6 +268,10 @@ fn submit(app: &mut App) {
         }
         Action::Archive | Action::Restore => {
             args["deprecated"] = json!(r.action == Action::Archive);
+            if let Some(store) = &r.store {
+                args["expected_exclusive_store"] =
+                    json!({"backend":store.backend,"store_id":store.store_id});
+            }
             args["auth_response"] = if app.encrypted {
                 if state.input.text.is_empty() {
                     return;
@@ -293,6 +329,20 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
     // A refusal (especially failed re-authentication) stops the batch. Never replay
     // earlier successes or send the same incorrect passphrase to every wallet.
     if r.error.is_some() {
+        if r.dismissed {
+            let error = r.error.take();
+            let title = tr(
+                "connections:manage.stopped",
+                &[
+                    ("done", &(r.total - r.targets.len() - 1).to_string()),
+                    ("total", &r.total.to_string()),
+                ],
+            );
+            close(app);
+            app.toast(ToastTone::Error, &title, error, Some("wallet-list-action"));
+            app.refresh_reads();
+            return;
+        }
         state.input = Default::default();
         app.refresh_reads();
     } else if r.stop_after_current {
@@ -318,7 +368,9 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
 
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let state = &app.wallets.list.bulk;
-    let Some(r) = &state.review else { return };
+    let Some(r) = state.review.as_ref().filter(|r| !r.dismissed) else {
+        return;
+    };
     let busy = r.pending.is_some();
     let failed = r.error.is_some();
     let title = r.action.label();
@@ -586,6 +638,52 @@ mod tests {
         assert_eq!(requests(&a).len(), 2);
     }
     #[test]
+    fn leaving_stops_after_the_pending_write_and_refreshes_the_new_page() {
+        let mut a = page();
+        open_store(&mut a, Action::Archive, "shop");
+        submit(&mut a);
+        let id = requests(&a).pop().unwrap();
+        let generation = a.book_generation;
+        crate::wallets::on_leave(&mut a, "/connections");
+        a.route = crate::app::Route("/overview".into());
+        assert!(a.wallets.list.bulk.review.as_ref().unwrap().dismissed);
+        a.deliver_as(TAG, &id, crate::scene_reply(json!({}), None));
+        assert!(a.wallets.list.bulk.review.is_none());
+        assert_eq!(requests(&a).len(), 1);
+        let revision = a
+            .pending
+            .iter()
+            .find(|(_, r)| r.0 == "app.revision")
+            .unwrap()
+            .0
+            .clone();
+        a.deliver_as(
+            "app.revision",
+            &revision,
+            crate::scene_reply(json!({"revision":"after"}), None),
+        );
+        assert!(a.book_generation > generation);
+    }
+
+    #[test]
+    fn a_changed_group_reports_the_completed_writes() {
+        let mut a = page();
+        open_store(&mut a, Action::Archive, "shop");
+        submit(&mut a);
+        let id = requests(&a).pop().unwrap();
+        a.wallets.list.groups_failed = true;
+        a.deliver_as(TAG, &id, crate::scene_reply(json!({}), None));
+        assert_eq!(requests(&a).len(), 1);
+        assert_eq!(
+            a.toasts.last().unwrap().body,
+            Some(tr(
+                "connections:manage.stopped",
+                &[("done", "1"), ("total", "2")]
+            ))
+        );
+    }
+
+    #[test]
     fn stopping_waits_for_the_current_wallet_and_skips_the_rest() {
         let mut a = page();
         open_store(&mut a, Action::Archive, "shop");
@@ -606,7 +704,7 @@ mod tests {
         let id = requests(&a).pop().unwrap();
         assert_eq!(
             a.sent_args[&id],
-            json!({"wallet":"d","deprecated":false,"expected_scope":a.expected_scope(),"auth_response":{"plaintext_change_ack":detail::CHANGE_ACK}})
+            json!({"wallet":"d","deprecated":false,"expected_exclusive_store":{"backend":"west","store_id":"same"},"expected_scope":a.expected_scope(),"auth_response":{"plaintext_change_ack":detail::CHANGE_ACK}})
         );
         a.deliver_as(TAG, &id, crate::scene_reply(json!({}), None));
         open(&mut a, Action::Rename, "a");
