@@ -37,16 +37,20 @@ December 2026. Items that only fixed or compared Python were removed.
 The December 2026 purge deleted about 2,500 low-signal tests and retired the
 nightly session replay. Left over:
 
-- [ ] Replace the 66 restored byte goldens that were the only killers of a
-  security, privacy or money rule with focused assertions (list in
-  `/srv/build-fast/scratch/test-purge/restore-list.json`).
+- [ ] Replace the restored byte goldens with focused assertions. Two rounds
+  brought back the deleted tests that were the only killers of a real rule:
+  66 for security, privacy and money rules, then 248 more after every dropped
+  rule was read by meaning and its mutation run against the surviving tests
+  (lists in `/srv/build-fast/scratch/test-purge/restore-list.json` and
+  `/srv/build-fast/scratch/test-purge/mut/restore-batch*.json`). Many are
+  whole-output Python-parity goldens that pin far more than their rule.
 - [ ] Merge round: fold the 919 tests the triage marked MERGE into about 300
   table tests (`/srv/build-fast/scratch/test-purge/triage/*.tsv`, verdict
   MERGE).
-- [ ] `crates/wallets/tests/freshness/main.rs` and
-  `crates/wallets/tests/analysis_recovery.rs` never run in CI, because
-  nothing enables `kassiber-wallets/test-harness`. Wire them into the gate or
-  delete them.
+- [ ] `crates/wallets/tests/analysis_recovery.rs` never runs in CI, because
+  the workspace pass doesn't enable `kassiber-wallets/test-harness` (the
+  freshness replays now have their own step). Its two tests take minutes:
+  speed them up and wire them in, or delete them.
 - [ ] The desktop scene check (`scenes_are_accessible_and_translated`) never
   runs in CI. Each Transactions scene waits out a 30 s load deadline on an
   empty book.

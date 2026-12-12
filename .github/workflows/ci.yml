@@ -155,6 +155,11 @@ jobs:
           cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
           cargo test -p kassiber --features test-harness --locked
 
+      # The freshness scheduler replays need the wallets harness, which no
+      # other pass enables.
+      - name: Run wallet freshness replays
+        run: cargo test -p kassiber-wallets --features test-harness --locked --test freshness
+
   tooling:
     name: Tooling scripts
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)

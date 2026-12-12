@@ -24,6 +24,7 @@ SQLCipher, or OpenSSL system package is needed, only a C compiler.
 scripts/fetch-test-data.sh
 cargo test --workspace --features kassiber-journals/test-harness --locked
 cargo test -p kassiber --features test-harness --locked
+cargo test -p kassiber-wallets --features test-harness --locked --test freshness
 ```
 
 Many tests read [locked test data](#generated-test-data); fetch it once after
