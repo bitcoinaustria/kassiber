@@ -489,6 +489,8 @@ pub struct Validated {
     pub system_prompt_kind: Option<PromptKind>,
     pub system_prompt: Option<Value>,
     pub session_id: Option<PyStr>,
+    /// Ephemeral identity for continuation notes when history is off.
+    pub conversation_id: Option<PyStr>,
     /// `None`, `True`, `False` or `"auto"`.
     pub persist: Value,
     pub seed_history: bool,
@@ -729,6 +731,15 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         Some(Value::Str(id)) if id.code_points().next().is_some() => Some(id.clone()),
         Some(_) => return Err(validation("ai.chat session_id must be a non-empty string")),
     };
+    let conversation_id = match get(args, "conversation_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::Str(id)) if (1..=64).contains(&id.code_points().count()) => Some(id.clone()),
+        Some(_) => {
+            return Err(validation(
+                "ai.chat conversation_id must be a string of 1–64 characters",
+            ))
+        }
+    };
     let persist = get(args, "persist").cloned().unwrap_or(Value::Null);
     let persist_ok = matches!(persist, Value::Null | Value::Bool(_))
         || matches!(&persist, Value::Str(text) if text.is("auto"));
@@ -782,6 +793,7 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         system_prompt_kind,
         system_prompt: system_prompt.cloned(),
         session_id,
+        conversation_id,
         persist,
         seed_history,
         seed_notices,

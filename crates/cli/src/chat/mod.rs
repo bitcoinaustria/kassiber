@@ -204,6 +204,7 @@ pub struct Args {
     /// `chat_attachments_sent`: a turn already sent the files, so later
     /// ones mark them as not new for a provider that resumes.
     pub attachments_sent: std::cell::Cell<bool>,
+    conversation_id: String,
 }
 
 impl Args {
@@ -245,6 +246,7 @@ impl Args {
             transcript: text("transcript"),
             attachments: Vec::new(),
             attachments_sent: std::cell::Cell::new(false),
+            conversation_id: random_hex(),
         }
     }
 }
@@ -356,6 +358,9 @@ fn chat_args(args: &Args, messages: &[Value], session_id: Option<&str>) -> Resul
         ),
         ("session_id", session_id.map_or(Value::Null, s)),
     ];
+    if session_id.is_none() {
+        payload.push(("conversation_id", s(&args.conversation_id)));
+    }
     if args.tool_loop_max_iterations != Value::Null {
         payload.push((
             "tool_loop_max_iterations",
@@ -1554,6 +1559,7 @@ fn session(
                 "/new" => {
                     messages.clear();
                     chat_session_id = None;
+                    args.conversation_id = random_hex();
                     io.write(Target::Out, "Started a new conversation.\n");
                 }
                 _ => io.write(

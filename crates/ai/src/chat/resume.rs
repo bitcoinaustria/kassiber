@@ -6,8 +6,8 @@
 //! all. Unless a resumed native session (Claude, Codex, Copilot) holds them,
 //! the model would start the job again from the question. So the daemon
 //! keeps, in RAM only, a compact note of what the cut-off turn called and how
-//! each call ended, bound to the fingerprint of the visible history that turn
-//! ended with (the same binding as a provider session cursor). The next turn
+//! each call ended, bound to the book, saved or ephemeral chat identity
+//! and fingerprint of the visible history that turn ended with. The next turn
 //! whose history is exactly that, plus the user's new message, reads the note
 //! as context before that message.
 //!

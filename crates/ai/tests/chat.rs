@@ -895,6 +895,14 @@ fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
             answer("Done."),
             answer("Hi."),
             answer("Done."),
+            answer("Other."),
+            responses(
+                &[function_call("call_3", "status")],
+                Some("A<think>why</think>B <"),
+            ),
+            responses(&[function_call("call_4", "status")], Some("C")),
+            answer("Continued."),
+            answer("Other."),
         ],
     );
     let registry = ActiveChats::default();
@@ -926,18 +934,19 @@ fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
         stored,
         (String::new(), "tool_loop_max_iterations".to_owned())
     );
-    let next = |history: &str| {
-        let args = TOOLS.replace(
+    let session = dumps(get(host.terminal(), "session_id").unwrap());
+    let saved = format!(r#""session_id": {session},"#);
+    let next = |host: &mut Host, identity: &str, history: &str| {
+        let args = TOOLS.replacen('{', &format!("{{{identity}"), 1).replace(
             r#"[{"role": "user", "content": "hello"}]"#,
             &format!(r#"[{{"role": "user", "content": "hello"}}{history}, {{"role": "user", "content": "Keep going: finish the task."}}]"#),
         );
-        let mut host = Host::new();
-        Worker::new(turn(&provider, &registry, &args)).run(&mut host);
+        Worker::new(turn(&provider, &registry, &args)).run(host);
         String::from_utf8_lossy(provider.bodies("responses").last().unwrap()).into_owned()
     };
     // The desktop keeps the empty answer; the CLI leaves it out.
     for history in [r#", {"role": "assistant", "content": ""}"#, ""] {
-        let sent = next(history);
+        let sent = next(&mut host, &saved, history);
         assert!(
             sent.contains("stopped at its round limit (2 rounds) before it finished"),
             "{sent}"
@@ -946,8 +955,38 @@ fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
         assert!(sent.contains("instead of starting over"), "{sent}");
     }
     // Another history is not that turn's continuation.
-    let sent = next(r#", {"role": "assistant", "content": "Something else."}"#);
+    let sent = next(
+        &mut host,
+        &saved,
+        r#", {"role": "assistant", "content": "Something else."}"#,
+    );
     assert!(!sent.contains("round limit"), "{sent}");
+    assert!(!next(&mut host, "", "").contains("round limit"));
+
+    // Unsaved chats with identical text must not borrow one another's work.
+    let first = r#""conversation_id": "first","#;
+    let private = budget.replace(r#""persist": "auto","#, first);
+    host.records.clear();
+    Worker::new(turn(&provider, &registry, &private)).run(&mut host);
+    let before_call: Vec<_> = host
+        .records
+        .iter()
+        .take_while(|r| get(r, "kind") != Some(&s("ai.chat.tool_call")))
+        .filter_map(|r| get(get(r, "data")?, "delta"))
+        .map(dumps)
+        .collect();
+    assert_eq!(
+        before_call,
+        [
+            r#"{"content": "A"}"#,
+            r#"{"reasoning": "why"}"#,
+            r#"{"content": "B "}"#,
+            r#"{"content": "<"}"#
+        ]
+    );
+    let history = r#", {"role": "assistant", "content": "AB <C"}"#;
+    assert!(next(&mut host, first, history).contains("round limit"));
+    assert!(!next(&mut host, r#""conversation_id": "other","#, history).contains("round limit"));
 }
 
 #[test]

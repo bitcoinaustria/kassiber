@@ -177,6 +177,12 @@ Stream records add `approval` to `ai.chat.tool_call` and `reversible`,
 `egresses` and `can_allow_session` to `ai.chat.tool_consent_required`. See
 [permission modes](ai.md#permission-modes).
 
+For a chat without a saved `session_id`, clients may supply a random
+`conversation_id` (1–64 characters) and keep it for that conversation only.
+A new chat, branch or edit gets a fresh ID. The daemon uses this ID locally
+to match tool-limit notes against the book and exact visible history.
+Without either ID no note is reused. A saved session ID takes precedence.
+
 `ai.chat` also accepts `read_pinned_entity` (boolean, `false` when omitted):
 the desktop sets it when the turn's `screen_context` is an item pinned with
 "Ask about this", and the daemon then reads that item's local review packet

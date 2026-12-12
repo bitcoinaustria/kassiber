@@ -197,6 +197,56 @@ fn delta_record(delta: Value) -> Value {
     success("ai.chat.delta", dict([("delta", delta)]))
 }
 
+/// A provider may mix structured reasoning with inline tags. Send each run
+/// separately so a single chunk can carry any number of transitions.
+fn emit_run(
+    host: &mut dyn TurnHost,
+    answer: &mut String,
+    thinking: bool,
+    text: &str,
+) -> Result<(), AppError> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let field = if thinking { "reasoning" } else { "content" };
+    if !host.emit(delta_record(dict([(field, s(text))]))) {
+        return Err(stop_marker(CLOSED_MARKER));
+    }
+    if !thinking {
+        answer.push_str(text);
+    }
+    Ok(())
+}
+
+fn stream_text(
+    host: &mut dyn TurnHost,
+    answer: &mut String,
+    parser: &mut super::think::ThinkParser,
+    delta: &Value,
+) -> Result<(), AppError> {
+    let field = |key| match get(delta, key) {
+        Some(Value::Str(text)) => lossy(text),
+        _ => String::new(),
+    };
+    let text = field("content");
+    let reasoning = field("reasoning");
+    // Preserve a provider's combined structured delta when no inline parsing is needed.
+    if !text.is_empty() && !reasoning.is_empty() && parser.plain(&text) {
+        if !host.emit(delta_record(dict([
+            ("content", s(&text)),
+            ("reasoning", s(&reasoning)),
+        ]))) {
+            return Err(stop_marker(CLOSED_MARKER));
+        }
+        answer.push_str(&text);
+        return Ok(());
+    }
+    emit_run(host, answer, true, &reasoning)?;
+    parser.feed(&text, |thinking, part| {
+        emit_run(host, answer, thinking, part)
+    })
+}
+
 /// `_ai_chat_notices(runtime)`: the turn's notices, recorded as they stream.
 fn turn_notices(state: &mut Value) -> &mut Vec<Value> {
     if !matches!(get(state, "notices"), Some(Value::List(_))) {
@@ -252,6 +302,8 @@ fn stream_leg(
 ) -> Result<LegResult, Stop> {
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut content = String::new();
+    let mut raw = String::new();
+    let mut parser = super::think::ThinkParser::default();
     let mut notices: Vec<Value> = Vec::new();
     let mut finish_reason: Option<String> = None;
     let mut response_output: Option<Vec<Value>> = None;
@@ -277,21 +329,10 @@ fn stream_leg(
             if let Some(Value::List(calls)) = get(&chunk.delta, "tool_calls") {
                 tool_calls = calls.clone();
             }
-            let mut payload: Vec<(Key, Value)> = Vec::new();
             if let Some(Value::Str(text)) = get(&chunk.delta, "content") {
-                if text.code_points().next().is_some() {
-                    content.push_str(&lossy(text));
-                    payload.push((Key::from("content"), Value::Str(text.clone())));
-                }
+                raw.push_str(&lossy(text));
             }
-            if let Some(Value::Str(text)) = get(&chunk.delta, "reasoning") {
-                if text.code_points().next().is_some() {
-                    payload.push((Key::from("reasoning"), Value::Str(text.clone())));
-                }
-            }
-            if !payload.is_empty() && !host.emit(delta_record(Value::Dict(payload))) {
-                return Err(stop_marker(CLOSED_MARKER));
-            }
+            stream_text(host, &mut content, &mut parser, &chunk.delta)?;
             if let Some(reason) = &chunk.finish_reason {
                 finish_reason = Some(reason.clone());
             }
@@ -309,6 +350,8 @@ fn stream_leg(
         Ok(()) | Err(Stop::Cancelled) => {}
         Err(stop) => return Err(stop),
     }
+    let (thinking, tail) = parser.finish();
+    emit_run(host, &mut content, thinking, &tail).map_err(stopped)?;
     drop_cut_off_calls(
         finish_reason.as_deref(),
         &mut tool_calls,
@@ -318,16 +361,13 @@ fn stream_leg(
         Some(output) => output,
         None => {
             let mut output = Vec::new();
-            if !content.is_empty() {
+            if !raw.is_empty() {
                 output.push(dict([
                     ("type", s("message")),
                     ("role", s("assistant")),
                     (
                         "content",
-                        Value::List(vec![dict([
-                            ("type", s("output_text")),
-                            ("text", s(&content)),
-                        ])]),
+                        Value::List(vec![dict([("type", s("output_text")), ("text", s(&raw))])]),
                     ),
                 ]));
             }
@@ -523,13 +563,13 @@ impl Worker {
                 Stop::Closed => {}
                 Stop::Cancelled => {
                     self.remember_detected_format(host);
-                    self.terminal(host, Some("cancelled".into()), &content_parts);
+                    self.terminal(host, Some("cancelled".into()), &content_parts, None);
                 }
                 Stop::Error(error) => {
                     // A later round can fail after the fallback answered.
                     self.remember_detected_format(host);
                     if self.turn.chat.is_cancelled() {
-                        self.terminal(host, Some("cancelled".into()), &content_parts);
+                        self.terminal(host, Some("cancelled".into()), &content_parts, None);
                     } else {
                         host.emit_error(&error);
                     }
@@ -607,6 +647,7 @@ impl Worker {
             let model = lossy(&self.turn.validated.model);
             let state = &mut self.turn.state;
             let client = self.client.as_mut().expect("client was just built");
+            let mut parser = super::think::ThinkParser::default();
             let streamed =
                 client.stream_messages(&messages, &model, &options, &mut |chunk: ChatDelta| {
                     if chat.is_cancelled() {
@@ -618,13 +659,14 @@ impl Worker {
                         Some(true) => return Ok(()),
                         None => {}
                     }
-                    if let Some(Value::Str(text)) = get(&chunk.delta, "content") {
-                        content_parts.push_str(&lossy(text));
-                    }
                     if let Some(reason) = &chunk.finish_reason {
                         finish_reason = Some(reason.clone());
                     }
-                    if !host.emit(delta_record(chunk.delta.clone())) {
+                    if get(&chunk.delta, "content").is_some()
+                        || get(&chunk.delta, "reasoning").is_some()
+                    {
+                        stream_text(host, content_parts, &mut parser, &chunk.delta)?;
+                    } else if !host.emit(delta_record(chunk.delta.clone())) {
                         return Err(stop_marker(CLOSED_MARKER));
                     }
                     if chat.is_cancelled() {
@@ -637,6 +679,8 @@ impl Worker {
                 Ok(()) | Err(Stop::Cancelled) => {}
                 Err(stop) => return Err(stop),
             }
+            let (thinking, tail) = parser.finish();
+            emit_run(host, content_parts, thinking, &tail).map_err(stopped)?;
         }
         if self.turn.chat.is_cancelled() {
             finish_reason = Some("cancelled".into());
@@ -651,20 +695,25 @@ impl Worker {
             self.remember_detected_format(host);
         }
         let content = content_parts.clone();
-        self.terminal(host, finish_reason, &content);
+        self.terminal(host, finish_reason, &content, None);
         Ok(())
     }
 
-    // The same question can occur in two books. Never carry a list of
-    // earlier actions across that boundary, even for identical histories.
-    fn continuation_key(&self, history: &str) -> String {
+    // Identical histories can describe different files and work, even within one book.
+    fn continuation_key(&self, session: Option<&PyStr>, history: &str) -> Option<String> {
         let scope = |key| get(&self.turn.state, key).cloned().unwrap_or(Value::Null);
+        let (kind, id) = match session {
+            Some(id) => ("saved", id),
+            None => ("unsaved", self.turn.validated.conversation_id.as_ref()?),
+        };
         let binding = Value::List(vec![
             scope("scope_workspace_id"),
             scope("scope_profile_id"),
+            s(kind),
+            Value::Str(id.clone()),
             s(history),
         ]);
-        dumps(&binding, &Options::new()).expect("scope and fingerprint are JSON strings")
+        dumps(&binding, &Options::new()).ok()
     }
 
     fn remember_provider_session(&self, content: &str) {
@@ -770,7 +819,7 @@ impl Worker {
         if !resumed {
             if let Some(note) = self.turn.registry.cut_off_note(
                 resume_fingerprint(&validated.messages)
-                    .map(|h| self.continuation_key(&h))
+                    .and_then(|h| self.continuation_key(validated.session_id.as_ref(), &h))
                     .as_deref(),
             ) {
                 insert_auto_tool_context_message(&mut messages, &note);
@@ -1266,25 +1315,13 @@ impl Worker {
         {
             self.remember_provider_session(&content);
         }
-        if finish_reason.as_deref() == Some("tool_loop_max_iterations") {
-            if let Some(note) = calls.note(validated.tool_loop_max_iterations) {
-                let mut visible = self.turn.validated.messages.clone();
-                visible.push(dict([("role", s("assistant")), ("content", s(&content))]));
-                // A client that keeps no empty answer in its history
-                // (`kassiber chat`) continues from the question itself.
-                if content.is_empty() {
-                    self.turn.registry.remember_cut_off(
-                        &self.continuation_key(&history_fingerprint(&self.turn.validated.messages)),
-                        note.clone(),
-                    );
-                }
-                self.turn
-                    .registry
-                    .remember_cut_off(&self.continuation_key(&history_fingerprint(&visible)), note);
-            }
-        }
+        let note = if finish_reason.as_deref() == Some("tool_loop_max_iterations") {
+            calls.note(validated.tool_loop_max_iterations)
+        } else {
+            None
+        };
         self.remember_detected_format(host);
-        self.terminal(host, finish_reason, &content);
+        self.terminal(host, finish_reason, &content, note);
         Ok(())
     }
 
@@ -1393,7 +1430,13 @@ impl Worker {
 
     /// `_write_ai_chat_terminal(...)`: provenance, the persistence policy,
     /// then the terminal record.
-    fn terminal(&mut self, host: &mut dyn TurnHost, finish_reason: Option<String>, content: &str) {
+    fn terminal(
+        &mut self,
+        host: &mut dyn TurnHost,
+        finish_reason: Option<String>,
+        content: &str,
+        note: Option<String>,
+    ) {
         let egress = dict([
             ("records", Value::List(self.receipt.records())),
             ("gap", Value::Bool(false)),
@@ -1406,6 +1449,24 @@ impl Worker {
             &host.now(),
         );
         let session_id = self.persist(host, finish_reason.as_deref(), content, &provenance);
+        // Persistence assigns a new chat its first session id. Until then we
+        // cannot tell which namespace its next turn will use.
+        if let Some(note) = note {
+            let mut visible = self.turn.validated.messages.clone();
+            let remember = |messages: &[Value]| {
+                if let Some(key) =
+                    self.continuation_key(session_id.as_ref(), &history_fingerprint(messages))
+                {
+                    self.turn.registry.remember_cut_off(&key, note.clone());
+                }
+            };
+            // The CLI omits empty answers from its history.
+            if content.is_empty() {
+                remember(&visible);
+            }
+            visible.push(dict([("role", s("assistant")), ("content", s(content))]));
+            remember(&visible);
+        }
         // A new chat's id arrives now: this turn's failures join its session.
         if let (Some(Value::Str(turn)), Some(session)) = (
             get(&self.turn.state, crate::failures::STATE_CHAT_TURN),
