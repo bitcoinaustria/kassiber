@@ -260,10 +260,9 @@ fn open_locks_require_matching_loan_and_asset_and_ignore_principal() {
     mark(&book, "tx2", "principal-received", Some("a"));
     assert_eq!(list(&book, "open_locks").len(), 2);
     mark(&book, "tx2", "returned", Some("a"));
-    assert_eq!(
-        get(&list(&book, "open_locks")[0], "transaction_id"),
-        Some(&s("tx3"))
-    );
+    let remaining = list(&book, "open_locks");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(get(&remaining[0], "transaction_id"), Some(&s("tx3")));
     book.connection()
         .execute("UPDATE transactions SET asset='L-BTC' WHERE id='tx2'", [])
         .unwrap();
