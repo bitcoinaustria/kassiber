@@ -561,8 +561,10 @@ suggested plan; `--route STORE[:METHOD]=ACTION[@WALLET]` overrides single
 payment methods and `--dry-run` shows the routes without writing. The desktop
 applies the same plan through `ui.connections.btcpay.create`. Both check
 the current book for duplicate wallets and payment ledgers while holding
-the write lock. If two imports compete for the same wallet fingerprint,
-the second import sees the first one's changes and refuses the duplicate.
+the write lock. Repeating a wallet import for the same backend, store and
+payment method reuses the existing wallet. If a different route claims the
+same wallet fingerprint, the second import sees the first one's changes
+and refuses the duplicate.
 For an on-chain store with a read-only key, create a
 wallet-history key to import the wallet from BTCPay, or map the store to a
 wallet you already track.

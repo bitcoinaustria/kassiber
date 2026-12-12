@@ -829,8 +829,11 @@ After releasing the lock, the core fetches invoice and payout provenance
 per store. It reports failures in `provenance` and keeps the saved routes.
 The legacy `wallet_sources` and `existing_wallets` modes remain for older
 callers. Inline credentials get a preliminary route check before the local
-`btcpay` backend is saved. The backend can remain if a concurrent import
-causes the final route check to fail. Wallets only reference its name.
+`btcpay` backend is saved. That save is separate from the route transaction.
+If another import claims the same wallet or an explicit wallet label is
+already taken, the backend can remain even though no routes were saved.
+Reuse that backend or remove it before retrying with corrected routes.
+Wallets only reference its name.
 
 `ui.connections.btcpay.discover` accepts the same saved-backend or inline
 credential shape, inspects the server with read-only Greenfield requests, and
