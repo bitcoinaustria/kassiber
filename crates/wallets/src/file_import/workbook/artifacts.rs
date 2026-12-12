@@ -215,7 +215,11 @@ impl Artifacts {
             .chain(workbook.sheets.iter().flat_map(|sheet| {
                 sheet.private_link_cells.iter().filter_map(|&(r, c)| {
                     let part = kassiber_pytext::strip(&sheet.cell(r, c)?.text);
-                    (!part.is_empty()).then_some(part)
+                    // A small numeric operand (e.g. invoice line 1) is private
+                    // at its source, not a substring of every date and amount.
+                    (!part.is_empty()
+                        && !(part.len() < 8 && part.bytes().all(|b| b.is_ascii_digit())))
+                    .then_some(part)
                 })
             }))
             .collect();
@@ -273,8 +277,13 @@ impl Artifacts {
                         // A formula's string literals; its links come from
                         // the sheet's link list.
                         if let Some(formula) = &cell.formula {
+                            let link = super::link_expression(formula);
                             for literal in formula.split('"').skip(1).step_by(2) {
-                                scan.text(literal, &at(Via::Formula), false, false);
+                                if link {
+                                    scan.keys.text(literal, &at(Via::Formula));
+                                } else {
+                                    scan.text(literal, &at(Via::Formula), false, false);
+                                }
                             }
                         }
                     }

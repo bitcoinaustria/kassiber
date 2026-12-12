@@ -3207,7 +3207,10 @@ An extended public key with a derivation suffix requires a complete output
 descriptor before Kassiber can plan a wallet for that branch.
 Formulas and macros never run. No links are opened. Only recognized
 explorer hosts supply identifiers through named routes and query parameters.
-Private link targets and the cells used to assemble them stay local. For
+Private link targets and the cells used to assemble them stay local.
+The inspector marks hyperlink formulas without showing their operands.
+It can hide direct cell references in an unresolved concatenation. If it
+cannot determine the source cells safely, it refuses the workbook. For
 links assembled from private cell values, use the workbook tools. Raw chat
 ledger previews and copies are disabled for these files. The matcher compares
 transaction identifiers, addresses and Lightning payment hashes to local

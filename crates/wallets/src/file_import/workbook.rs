@@ -822,7 +822,11 @@ fn worksheet(
                 .map(artifacts::public_link_values)
                 .unwrap_or_default();
             for (at, value) in sources {
-                if !value.is_empty() && !public.contains(value) && private_link_cells.insert(at) {
+                let disclosed = public.contains(value)
+                    || (value.len() == 64
+                        && value.bytes().all(|b| b.is_ascii_hexdigit())
+                        && public.contains(&value.to_ascii_lowercase()));
+                if !value.is_empty() && !disclosed && private_link_cells.insert(at) {
                     budget.charge(64)?;
                 }
             }
@@ -1075,6 +1079,15 @@ fn comments(
     Ok(())
 }
 
+// Never project a hyperlink expression or interpret its individual operands
+// as evidence. Only the assembled target has a meaningful explorer route.
+fn link_expression(formula: &str) -> bool {
+    formula
+        .as_bytes()
+        .windows(9)
+        .any(|s| s.eq_ignore_ascii_case(b"hyperlink"))
+}
+
 /// The arguments of the first `HYPERLINK(` in a formula: the target and the
 /// display text. A target is resolved only from string literals joined with
 /// `&` and references to cells of the same sheet, whose cached text stands in;
@@ -1085,7 +1098,7 @@ fn hyperlink_formula<'a>(
     budget: &mut Budget,
     mut lookup: impl FnMut(usize, usize) -> Option<&'a str>,
 ) -> Result<Option<FormulaLink>, AppError> {
-    const CALL: &str = "HYPERLINK(";
+    const CALL: &str = "HYPERLINK";
     let mut quote = None;
     let mut start = None;
     let mut identifier = false;
@@ -1100,8 +1113,11 @@ fn hyperlink_formula<'a>(
                     .get(..CALL.len())
                     .is_some_and(|s| s.eq_ignore_ascii_case(CALL))
             {
-                start = Some(i + CALL.len());
-                break;
+                let tail = formula[i + CALL.len()..].trim_start();
+                if tail.starts_with('(') {
+                    start = Some(formula.len() - tail.len() + 1);
+                    break;
+                }
             }
         }
         identifier = c.is_alphanumeric() || c == '_';
@@ -1144,6 +1160,15 @@ fn hyperlink_formula<'a>(
         (!unescaped.contains('"')).then(|| unescaped.replace('\u{0}', "\""))
     };
     let display = arguments.get(1).and_then(|s| literal(s));
+    let unknown = || {
+        AppError::new(
+            "workbook_private_link_cells",
+            "Cannot safely identify all source cells of a workbook hyperlink.",
+        )
+    };
+    if args.split('"').step_by(2).any(link_expression) {
+        return Err(unknown());
+    }
     let mut out = String::new();
     let mut quoted = false;
     for piece in arguments[0].split(|c| {
@@ -1159,6 +1184,30 @@ fn hyperlink_formula<'a>(
         } else if let Some((r, c)) = coordinate(piece) {
             lookup(r, c).unwrap_or_default()
         } else {
+            // An unsupported expression can still read private cells. Collect
+            // all direct references, including those after the first function.
+            // Indirection, ranges and other sheets have no safe local scope.
+            for part in arguments[0].split('"').step_by(2) {
+                for token in part.split(|c: char| c.is_whitespace() || "(),;&".contains(c)) {
+                    if let Some((r, c)) = coordinate(token) {
+                        lookup(r, c);
+                    } else if !token.bytes().all(|b| b.is_ascii_digit())
+                        && ![
+                            "CONCAT",
+                            "_xlfn.CONCAT",
+                            "CONCATENATE",
+                            "TEXTJOIN",
+                            "_xlfn.TEXTJOIN",
+                            "TRUE",
+                            "FALSE",
+                        ]
+                        .iter()
+                        .any(|name| token.eq_ignore_ascii_case(name))
+                    {
+                        return Err(unknown());
+                    }
+                }
+            }
             return Ok(Some((None, display)));
         };
         budget.charge(2 * part.len())?;

@@ -1065,7 +1065,7 @@ fn a_window_pages_rows_with_their_links_comments_and_merged_ranges() {
                 "E": {
                     "type": "text",
                     "text": "Rechnung 1",
-                    "formula": "=HYPERLINK(\"[link L2]\",\"Rechnung 1\")",
+                    "formula": true,
                 },
             },
         })
@@ -1856,6 +1856,24 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
             1,
             vec![
                 text("B1", &opaque),
+                text("D1", "private-source-credential"),
+                formula(
+                    "E1",
+                    r#"HYPERLINK(CONCAT("https://files.example.org/s/",$D$1),"Invoice")"#,
+                    "Invoice",
+                ),
+                formula(
+                    "F1",
+                    r#"HYPERLINK("https://files.example.org/s/"&"private-literal-credential","Invoice")"#,
+                    "Invoice",
+                ),
+                number("G1", "1", 0),
+                formula(
+                    "H1",
+                    r#"HYPERLINK("https://files.example.org/s/"&G1,"Invoice")"#,
+                    "Invoice",
+                ),
+                number("I1", "0.01", 0),
                 formula(
                     "C1",
                     r#"HYPERLINK("https://files.example.org/s/"&B1,"Invoice")"#,
@@ -1872,12 +1890,33 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
     assert_eq!(refusal.code, "workbook_private_link_cells");
     let found = Artifacts::extract(&private);
     assert!(found.txids.is_empty());
+    let rows = inspect_of(&private, &found, &json!({"sheet":1}), Access::Full).unwrap();
+    assert_eq!(rows["rows"][0]["cells"]["G"]["text"], "[withheld]");
+    assert_eq!(rows["rows"][0]["cells"]["I"]["text"], "0.01");
     for view in [
-        inspect_of(&private, &found, &json!({"sheet":1}), Access::Full),
+        Ok(rows),
         artifacts_of(&private, &found, &json!({}), Access::Full),
     ] {
-        assert!(!view.unwrap().to_string().contains(&opaque));
+        let text = view.unwrap().to_string();
+        assert!(!text.contains(&opaque));
+        assert!(!text.contains("credential"));
     }
+    let xml = sheet(
+        &[(
+            1,
+            vec![
+                text("A1", &opaque.to_uppercase()),
+                formula(
+                    "B1",
+                    r#"HYPERLINK("https://mempool.space/tx/"&A1,"tx")"#,
+                    "tx",
+                ),
+            ],
+        )],
+        "",
+    );
+    let public = read("public.xlsx", &xlsx(&[("Links", "", xml)], &[]));
+    assert!(!public.sheets[0].has_private_link_cells());
     let relative = format!("private docs/note.pdf?txid={opaque}");
     let xml = sheet(
         &[(

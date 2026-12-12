@@ -378,10 +378,14 @@ fn cell(cell: &Cell, found: &Artifacts, access: Access, masked: bool) -> Json {
         out["iso"] = json!(shown(iso, found, MAX_CELL_TEXT).0);
     }
     if let Some(formula) = &cell.formula {
-        let (text, cut) = shown(&format!("={formula}"), found, MAX_FORMULA_TEXT);
-        out["formula"] = json!(text);
-        if cut {
-            out["formula_cut"] = json!(true);
+        if super::link_expression(formula) {
+            out["formula"] = json!(true);
+        } else {
+            let (text, cut) = shown(&format!("={formula}"), found, MAX_FORMULA_TEXT);
+            out["formula"] = json!(text);
+            if cut {
+                out["formula_cut"] = json!(true);
+            }
         }
     }
     if let Some(shared) = &cell.shared_formula {
