@@ -47,7 +47,17 @@ const DOES_NOT_ESTABLISH: [&str; 6] = [
 ];
 const READING: &str = "Each wallet is created watch-only from a key in the attached file, resolved on this computer by its ref; the key itself never leaves it. Creating a wallet contacts nothing and imports nothing: it has no transactions until it is synced, and sync is a separate network action. A wallet in the book makes the addresses its key derives the user's own for every later match, identify and journal run.";
 const WITHHELD: &str = "Labels, sheet names, cells, wallets, addresses and key origins are withheld from this provider; refs, forms, script types, states and counts are shown.";
-const RESTRICTED_KEYS: [&str; 6] = ["label", "wallet", "sheet", "cell", "address", "fingerprint"];
+const RESTRICTED_KEYS: [&str; 9] = [
+    "account",
+    "resolved_account",
+    "wallet_id",
+    "label",
+    "wallet",
+    "sheet",
+    "cell",
+    "address",
+    "fingerprint",
+];
 const PLAN_KEYS: [&str; 1] = ["wallets"];
 const BINDING_KEYS: [&str; 3] = [
     "plan_digest",
@@ -233,6 +243,30 @@ fn compute(
     let bound = book_network(book)?;
     let mut derivation = None;
     let mut planned = BTreeSet::new();
+    let fixed = in_book.fixed_addresses();
+    let includes_fixed = entries
+        .iter()
+        .filter_map(|entry| found.key(&entry.key))
+        .any(|key| key.usable() && !key.ranged);
+    let mut planned_addresses = BTreeSet::<String>::new();
+    // Use the ordinary offline ownership index once, including retired policies,
+    // address lists, inventory and the book's configured scan depth.
+    let index = if includes_fixed {
+        Some(
+            crate::identify::prepare(
+                book.conn,
+                book.profile_id,
+                &crate::identify::Inputs {
+                    scan_to_index: crate::identify::DEFAULT_SCAN_TO_INDEX,
+                    ..Default::default()
+                },
+                false,
+            )?
+            .index,
+        )
+    } else {
+        None
+    };
     let mut labels: BTreeSet<String> = BTreeSet::new();
     let mut shown = vec![];
     let mut work = vec![];
@@ -295,10 +329,17 @@ fn compute(
                 }
                 _ => {
                     let derived = derivation.get_or_insert_with(|| {
-                        keys::derive(
+                        keys::derive_selected(
                             found,
                             crate::identify::DEFAULT_SCAN_TO_INDEX as u32,
                             bound.as_deref(),
+                            |key| {
+                                key.script_type_open()
+                                    && entries.iter().any(|e| {
+                                        e.key == key.reference
+                                            && e.script_types.as_ref().is_none_or(Vec::is_empty)
+                                    })
+                            },
                         )
                     });
                     let at = found
@@ -307,7 +348,12 @@ fn compute(
                         .position(|other| other.reference == key.reference)
                         .unwrap_or(0);
                     let evidenced = keys::evidenced_script_types(derived, at);
-                    if evidenced.is_empty() {
+                    if derived.skipped.contains(&at) {
+                        blockers.push(blocker(
+                            "scan_limit",
+                            "The scan limit was reached. Check fewer wallets at a time.",
+                        ));
+                    } else if evidenced.is_empty() {
                         blockers.push(blocker(
                             "script_types_needed",
                             "A bare xpub states no script type and derives none of this file's addresses: ask the user which script types the wallet used (p2pkh, p2sh-p2wpkh, p2wpkh, p2tr) and pass script_types.",
@@ -350,7 +396,36 @@ fn compute(
                 warnings.push(wallet);
             }
         }
-        if keys::intersect(&planned, &branches) {
+        // A fixed public key has no derivation path to compare symbolically.
+        // Derive only for plans where a fixed address could be involved.
+        let mut duplicate = keys::intersect(&planned, &branches);
+        if blockers.is_empty() && (includes_fixed || !fixed.is_empty()) {
+            if let Ok(config) = &built {
+                let mut config = config.clone();
+                config["network"] = json!(network);
+                if let Some(plan) =
+                    descriptors::load(&config).map_err(descriptors::Error::into_app)?
+                {
+                    let targets = plan
+                        .derive(None, 0, crate::identify::DEFAULT_SCAN_TO_INDEX as u32 + 1)
+                        .map_err(descriptors::Error::into_app)?;
+                    let mut overlap = false;
+                    for target in &targets {
+                        let Some(address) = target["address"].as_str() else {
+                            continue;
+                        };
+                        overlap |= fixed.contains(address)
+                            || (!key.ranged
+                                && index.as_ref().is_some_and(|i| i.watches_address(address)));
+                        duplicate |= !planned_addresses.insert(address.to_owned());
+                    }
+                    if overlap {
+                        blockers.push(blocker("overlapping_wallet", "A current or retired wallet already watches an address from this selection."));
+                    }
+                }
+            }
+        }
+        if duplicate {
             blockers.push(blocker(
                 "same_wallet_twice",
                 "Another wallet in this plan watches an overlapping branch. Keep one wallet.",
@@ -384,13 +459,35 @@ fn compute(
         // The account the wallet goes to: the one named, else the book's default, as the
         // wallet-add path resolves it.
         let account = entry.account.as_deref().unwrap_or("treasury");
-        let account_id = lifecycle::account(book.conn, book.profile_id, account).ok();
-        if account_id.is_none() {
-            blockers.push(blocker(
-                "unknown_account",
-                "This book has no such account (code or label); name an existing one with account.",
-            ));
-        }
+        let account_id = match lifecycle::account(book.conn, book.profile_id, account) {
+            Ok(id) => {
+                let (code, label): (String, String) = book
+                    .conn
+                    .query_row(
+                        "SELECT code, label FROM accounts WHERE profile_id=? AND id=?",
+                        [book.profile_id, &id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(database_error)?;
+                out["resolved_account"] = json!({"code": code, "label": label});
+                Some(id)
+            }
+            Err(error) if error.code == "not_found" => {
+                blockers.push(blocker(
+                    "unknown_account",
+                    "Choose an existing account in this book.",
+                ));
+                None
+            }
+            Err(error) if error.code == "validation" => {
+                blockers.push(blocker(
+                    "ambiguous_account",
+                    "Several accounts have this label. Use the account code or ID.",
+                ));
+                None
+            }
+            Err(error) => return Err(error),
+        };
         // The configuration the wallet-add path builds, checked now as the
         // create will check it.
         let mut config = Json::Null;

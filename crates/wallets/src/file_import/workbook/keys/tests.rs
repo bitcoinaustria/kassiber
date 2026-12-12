@@ -646,7 +646,20 @@ fn approval_binds_the_resolved_account_even_if_a_code_shadows_its_label() {
     let selection =
         json!({"wallets": [{"key":"K1","account":"Savings","script_types":["p2wpkh"]}]});
     let plan = f.plan(selection.clone());
+    assert_eq!(
+        plan["wallets"][0]["resolved_account"],
+        json!({"code":"reserve","label":"Savings"})
+    );
+    add("reserve2", "Savings");
+    assert_eq!(
+        f.plan(selection.clone())["wallets"][0]["blockers"][0]["code"],
+        "ambiguous_account"
+    );
     add("savings", "Other");
+    assert_eq!(
+        f.plan(selection.clone())["wallets"][0]["resolved_account"]["label"],
+        "Other"
+    );
     assert_eq!(
         f.apply(selection, &plan).unwrap_err().code,
         "chat_file_wallets_plan_stale"
@@ -753,7 +766,26 @@ fn a_restricted_plan_withholds_places_labels_and_addresses() {
     let restricted = key_wallets::plan(&f.book(), &f.path, &selection, Access::Restricted).unwrap();
     assert_eq!(restricted["plan_digest"], full["plan_digest"]);
     let shown = restricted.to_string();
-    for withheld in ["\"2019\"", "B3", MASTER_P2WPKH, "Wallet 2019"] {
+    let blocked = key_wallets::plan(
+        &f.book(),
+        &f.path,
+        &json!({"wallets":[{"key":"K2"}]}),
+        Access::Restricted,
+    )
+    .unwrap();
+    assert_eq!(
+        blocked["wallets"][0]["blockers"][0]["wallet_id"],
+        "<withheld>"
+    );
+    assert_eq!(full["wallets"][0]["resolved_account"]["code"], "treasury");
+    for withheld in [
+        "\"2019\"",
+        "B3",
+        MASTER_P2WPKH,
+        "Wallet 2019",
+        "treasury",
+        "Treasury",
+    ] {
         assert!(!shown.contains(withheld), "{withheld} in {shown}");
     }
 }
@@ -870,6 +902,15 @@ fn adding_a_second_script_cannot_silently_duplicate_the_first() {
 #[test]
 fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
     let watched = |key: &str| branches(&json!({"descriptor": format!("wpkh({key})")}));
+    let multi = |a: &str, b: &str| {
+        branches(
+            &json!({"descriptor":format!("wsh(sortedmulti(2,{MASTER}/0/{a},{}/0/{b}))",standard_text(ZPUB))}),
+        )
+    };
+    let ranged = multi("*", "*");
+    assert!(intersect(&ranged, &multi("5", "5")));
+    assert!(!intersect(&ranged, &multi("5", "7")));
+    assert!(!intersect(&multi("5", "7"), &ranged));
     let parent = watched(&format!("{MASTER}/0/*"));
     let child_branch = watched(&format!("{}/*", child(0)));
     assert!(!child_branch.is_empty() && child_branch.is_subset(&parent));
@@ -920,6 +961,65 @@ fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
         replay["wallets"][0]["blockers"][0]["code"],
         "already_in_book"
     );
+}
+
+#[test]
+fn fixed_keys_cannot_duplicate_a_watched_script_or_another_selection() {
+    let derived = |root: &str, path: &str| {
+        bitcoin::bip32::Xpub::from_str(root)
+            .unwrap()
+            .derive_pub(
+                &bitcoin::secp256k1::Secp256k1::verification_only(),
+                &bitcoin::bip32::DerivationPath::from_str(path).unwrap(),
+            )
+            .unwrap()
+    };
+    let watched = derived(&standard_text(ZPUB), "m/0/7").public_key;
+    let child = derived(MASTER, "m/0/123");
+    let csv = format!(
+        "wpkh({watched})\nwpkh({MASTER}/0/123)\nwpkh({child})\nwpkh({MASTER}/0/*)\nwpkh({})\n",
+        child.public_key
+    );
+    let (_temp, path) = written("keys.csv", csv.as_bytes());
+    let f = Fixture {
+        conn: book(None),
+        _temp,
+        path,
+    };
+    let plan = f.plan(json!({"wallets":[{"key":"K1"},{"key":"K2"},{"key":"K3"}]}));
+    assert_eq!(
+        plan["wallets"][0]["blockers"][0]["code"], "overlapping_wallet",
+        "{plan}"
+    );
+    assert_eq!(plan["wallets"][1]["status"], "ready");
+    assert_eq!(
+        plan["wallets"][2]["blockers"][0]["code"],
+        "same_wallet_twice"
+    );
+    let selection = json!({"wallets":[{"key":"K2"}]});
+    f.apply(selection.clone(), &f.plan(selection)).unwrap();
+    for key in ["K3", "K4", "K5"] {
+        let plan = f.plan(json!({"wallets":[{"key":key}]}));
+        assert_eq!(
+            plan["wallets"][0]["blockers"][0]["code"], "overlapping_wallet",
+            "{plan}"
+        );
+    }
+}
+
+#[test]
+fn wallet_inference_spends_its_budget_on_selected_keys() {
+    let mut keys = (1..100).map(child).collect::<Vec<_>>();
+    keys.extend([MASTER.to_owned(), MASTER_P2WPKH.to_owned()]);
+    let (_temp, path) = written("many.csv", keys.join("\n").as_bytes());
+    let f = Fixture {
+        conn: book(None),
+        _temp,
+        path,
+    };
+    let plan = f.plan(json!({"wallets":[{"key":"K100"}]}));
+    assert_eq!(plan["wallets"][0]["script_types"], json!(["p2wpkh"]));
+    assert_eq!(plan["ready"], true);
 }
 
 #[test]

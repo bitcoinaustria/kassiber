@@ -1016,23 +1016,41 @@ pub(super) fn branches(config: &Json) -> BTreeSet<String> {
 /// Treat a possible intersection as a blocker, never as proof of coverage.
 pub(super) fn intersect(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     fn compatible(mut a: &str, mut b: &str) -> bool {
+        // A descriptor substitutes the same index at every wildcard.
+        let mut bind_a = None;
+        let mut bind_b = None;
+        let mut shared = false;
         while let (Some((left, tail_a)), Some((right, tail_b))) =
             (a.split_once('/'), b.split_once('/'))
         {
             if left != right {
                 return false;
             }
-            (a, b) = match (tail_a.strip_prefix('*'), tail_b.strip_prefix('*')) {
-                (Some(rest), None) => (
-                    rest,
-                    tail_b.trim_start_matches(|c: char| c.is_ascii_digit()),
-                ),
-                (None, Some(rest)) => (
-                    tail_a.trim_start_matches(|c: char| c.is_ascii_digit()),
-                    rest,
-                ),
-                _ => (tail_a, tail_b),
+            let split = |s: &str| {
+                s.find(|c: char| !c.is_ascii_digit() && c != '*')
+                    .unwrap_or(s.len())
             };
+            let (ia, rest_a) = tail_a.split_at(split(tail_a));
+            let (ib, rest_b) = tail_b.split_at(split(tail_b));
+            match (ia, ib) {
+                ("*", "*") => shared = true,
+                ("*", n) => {
+                    if *bind_a.get_or_insert(n) != n {
+                        return false;
+                    }
+                }
+                (n, "*") => {
+                    if *bind_b.get_or_insert(n) != n {
+                        return false;
+                    }
+                }
+                _ if ia != ib => return false,
+                _ => {}
+            }
+            (a, b) = (rest_a, rest_b);
+        }
+        if shared && bind_a.is_some() && bind_b.is_some() && bind_a != bind_b {
+            return false;
         }
         a == b
     }
@@ -1047,6 +1065,7 @@ struct Policy {
     retired: bool,
     ids: BTreeSet<Vec<u8>>,
     branches: BTreeSet<String>,
+    fixed_addresses: BTreeSet<String>,
     /// Empty where the policy states none.
     script_types: BTreeSet<String>,
     threshold: Option<usize>,
@@ -1067,6 +1086,7 @@ fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Option<
         retired,
         ids: BTreeSet::new(),
         branches: branches(config),
+        fixed_addresses: BTreeSet::new(),
         script_types: BTreeSet::new(),
         threshold: None,
     };
@@ -1099,6 +1119,19 @@ fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Option<
             out.ids.extend(shape.ids);
             out.script_types.insert(shape.script.to_owned());
             out.threshold = out.threshold.or(shape.multisig.map(|m| m.threshold));
+        }
+    }
+    if out.branches.iter().any(|branch| !branch.contains('*')) {
+        if let Ok(Some(plan)) = descriptors::load(config) {
+            for branch in plan.branches.iter().filter(|branch| !branch.ranged()) {
+                if let Ok(targets) = plan.derive(Some(branch.index), 0, 1) {
+                    out.fixed_addresses.extend(
+                        targets
+                            .iter()
+                            .filter_map(|t| t["address"].as_str().map(str::to_owned)),
+                    );
+                }
+            }
         }
     }
     (!out.ids.is_empty()).then_some(out)
@@ -1209,6 +1242,12 @@ impl BookKeys {
     pub fn load(conn: &Connection, profile_id: &str) -> Result<Self> {
         policies(conn, profile_id).map(Self)
     }
+    pub fn fixed_addresses(&self) -> BTreeSet<&str> {
+        self.0
+            .iter()
+            .flat_map(|policy| policy.fixed_addresses.iter().map(String::as_str))
+            .collect()
+    }
     /// The book status of `key` and the wallets it relates to, each as
     /// `{wallet, wallet_id, relation, policy}`.
     pub fn of(&self, key: &Key) -> (&'static str, Vec<Json>) {
@@ -1266,7 +1305,7 @@ pub(super) struct Derivation {
     /// Per key: the script types it derived file addresses with.
     pub hits: Vec<BTreeMap<String, usize>>,
     /// Keys not derived because the call's bound was reached.
-    pub skipped: usize,
+    pub skipped: BTreeSet<usize>,
 }
 
 pub(super) fn target_network(conn: &Connection, profile: &str) -> Result<Option<&'static str>> {
@@ -1296,6 +1335,15 @@ fn branch_script_type(key: &Key, label: &str) -> String {
 /// Derives every usable key to `scan_to_index` (receive and change) and
 /// keeps the file addresses that come out.
 pub(super) fn derive(found: &Artifacts, scan_to_index: u32, network: Option<&str>) -> Derivation {
+    derive_selected(found, scan_to_index, network, |_| true)
+}
+
+pub(super) fn derive_selected(
+    found: &Artifacts,
+    scan_to_index: u32,
+    network: Option<&str>,
+    include: impl Fn(&Key) -> bool,
+) -> Derivation {
     let addresses: HashMap<String, &str> = found
         .addresses
         .iter()
@@ -1310,10 +1358,15 @@ pub(super) fn derive(found: &Artifacts, scan_to_index: u32, network: Option<&str
     let mut out = Derivation {
         by_address: HashMap::new(),
         hits: vec![BTreeMap::new(); found.keys.len()],
-        skipped: 0,
+        skipped: BTreeSet::new(),
     };
     let mut budget = MAX_DERIVED;
-    for (at, key) in found.keys.iter().enumerate() {
+    for (at, key) in found
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| include(key))
+    {
         let Ok(config) = network_config(key, &descriptors::SCRIPT_TYPES, network) else {
             continue;
         };
@@ -1322,7 +1375,7 @@ pub(super) fn derive(found: &Artifacts, scan_to_index: u32, network: Option<&str
         };
         let cost = plan.branches.len() * (scan_to_index as usize + 1);
         if cost > budget {
-            out.skipped += 1;
+            out.skipped.insert(at);
             continue;
         }
         budget -= cost;
@@ -1502,8 +1555,8 @@ pub fn keys_of(
     access: Access,
 ) -> Result<Json> {
     let scan = view::whole(args, "scan_to_index")?
-        .map_or(identify::DEFAULT_SCAN_TO_INDEX, |n| n as i64)
-        .clamp(0, identify::MAX_SCAN_TO_INDEX) as u32;
+        .unwrap_or(identify::DEFAULT_SCAN_TO_INDEX as usize)
+        .min(identify::MAX_SCAN_TO_INDEX as usize) as u32;
     let offset = view::whole(args, "offset")?.unwrap_or(0);
     let limit = numbers(args, "limit", DEFAULT_KEYS, MAX_KEYS)?;
     let wanted = wanted(args, found)?;
@@ -1597,8 +1650,8 @@ pub fn keys_of(
         },
         "reading": if access.full() { READING } else { WITHHELD },
     });
-    if derivation.skipped > 0 {
-        out["summary"]["keys"]["not_derived_bound_reached"] = json!(derivation.skipped);
+    if !derivation.skipped.is_empty() {
+        out["summary"]["keys"]["not_derived_bound_reached"] = json!(derivation.skipped.len());
     }
     if !found.signing.is_empty() {
         out["signing_material_warning"] = json!(SIGNING_WARNING);
@@ -1622,6 +1675,9 @@ pub fn keys_of(
         let mut entry = shape_json(key);
         if let Some(problem) = key.problem {
             entry["problem_reading"] = json!(problem_reading(problem));
+        }
+        if derivation.skipped.contains(at) {
+            entry["scan_limit"] = json!(true);
         }
         let mut derived: Vec<(&String, &Derived)> = derivation
             .by_address
@@ -1657,7 +1713,17 @@ pub fn keys_of(
         }
         if access.full() {
             entry["origins"] = origins_json(key);
-            entry["book"]["wallets"] = json!(wallets);
+            const MAX_RELATED: usize = 50;
+            entry["book"]["wallets_total"] = json!(wallets.len());
+            entry["book"]["wallets"] = json!(&wallets[..wallets.len().min(MAX_RELATED)]);
+            if wallets.len() > MAX_RELATED {
+                entry["book"]["wallets_truncated"] = json!(true);
+            }
+            view::fit_details(
+                &mut entry,
+                &[("book", "wallets")],
+                view::MAX_OUTPUT_BYTES / 2,
+            );
             let listed: Vec<Json> = derived
                 .iter()
                 .take(MAX_LISTED_ADDRESSES)
@@ -1717,8 +1783,11 @@ pub fn keys_of(
             entry["sources_total"] = json!(key.sources.len());
         }
         size += entry.to_string().len() + 1;
-        if size > view::MAX_OUTPUT_BYTES && returned > 0 {
-            break;
+        if size > view::MAX_OUTPUT_BYTES {
+            if returned > 0 {
+                break;
+            }
+            entry = json!({"ref":key.reference,"book":{"status":status, "wallets_truncated":true}, "details_truncated":true});
         }
         keys.push(entry);
         returned += 1;

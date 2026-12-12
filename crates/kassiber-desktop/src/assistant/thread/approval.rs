@@ -310,6 +310,17 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
                         .collect::<Vec<_>>()
                         .join(", "),
                 ));
+            let account = &w["resolved_account"];
+            if account.is_object() {
+                dl = dl.child(detail(
+                    "assistant:consent.workbook.account",
+                    format!(
+                        "{} · {}",
+                        text_of(&account["code"]),
+                        text_of(&account["label"])
+                    ),
+                ));
+            }
             for origin in w["origins"].as_array().into_iter().flatten() {
                 dl = dl.child(detail(
                     "assistant:consent.workbook.fingerprint",

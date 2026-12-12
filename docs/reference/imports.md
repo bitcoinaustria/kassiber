@@ -3205,20 +3205,26 @@ Links covering multiple cells retain their full range. To save one as a
 reference, select a single cell whose row identifies the book transaction.
 An extended public key with a derivation suffix requires a complete output
 descriptor before Kassiber can plan a wallet for that branch.
-Formulas and macros never run. No links are opened. Known explorer hosts
-can supply transaction identifiers through named query parameters. Private
-document query values and relative hyperlink targets stay local. The matcher compares
+Formulas and macros never run. No links are opened. Only recognized
+explorer hosts supply identifiers through named routes and query parameters.
+Private link targets and the cells used to assemble them stay local. For
+links assembled from private cell values, use the workbook tools. Raw chat
+ledger previews and copies are disabled for these files. The matcher compares
 transaction identifiers, addresses and Lightning payment hashes to local
 records and includes related quarantine and custody information. A date
 and amount can suggest a candidate. A key deriving an address in the file
-does not establish that the user owns it. A match does not clear a hold,
-assign cost basis or establish payment of an invoice.
+does not establish that the user owns it. Wallet plans show the destination
+account and check for duplicate branches and fixed addresses. The offline
+address search is bounded. An address outside the scan can remain undetected.
+A match does not clear a hold, assign cost basis or establish payment of
+an invoice.
 
 For a real ledger below a title or on a later sheet, chat can pass `sheet`,
 `columns_row` and `last_row` (one-based) to analysis and import. Inspect
 `non_entry_rows_guess` before choosing `non_entry_rows` (`skip` or `import`).
 Subtotals, opening balances, EA summaries and balance sheets require review.
-A date or transaction identifier keeps a row out of automatic balance and
-subtotal guesses. Check dated balances before importing. A plan binds the
-selection, file hash, book inputs and simulated effects.
+Recognized dates and transaction identifiers suppress balance and subtotal
+guesses. This heuristic can miss unfamiliar formats. Check the proposed
+skips against the source rows and review dated balances before importing.
+A plan binds the selection, file hash, book inputs and simulated effects.
 Use the normal import batch rollback for an applied ledger import.

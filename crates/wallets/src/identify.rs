@@ -186,6 +186,11 @@ pub struct Index {
 }
 
 impl Index {
+    /// Any local match, including ambiguous matches, blocks a duplicate wallet.
+    pub(crate) fn watches_address(&self, address: &str) -> bool {
+        !address_matches(self, address).is_empty()
+    }
+
     fn add_script(&mut self, script: Option<String>, item: &Match) {
         if let Some(script) = script.filter(|s| !s.is_empty()) {
             self.by_script
