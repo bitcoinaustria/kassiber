@@ -491,6 +491,16 @@
     "rule": "A stored graph must still match its provenance hash."
   },
   {
+    "id": "fetch-electrum-explicit-time-truncates",
+    "file": "crates/wallets/src/fetch/electrum.rs",
+    "find": "(us - UNIX_US).div_euclid(1_000_000)",
+    "replace": "(us - UNIX_US + 999_999).div_euclid(1_000_000)",
+    "expect_failing": [
+      "electrum_explicit_times_follow_python_coercions"
+    ],
+    "rule": "An explicit ISO time drops its fraction, as `replace(microsecond=0)` does."
+  },
+  {
     "id": "fetch-electrum-explicit-time-zero",
     "file": "crates/wallets/src/fetch/electrum.rs",
     "find": "if key != \"height\" && !zero {",

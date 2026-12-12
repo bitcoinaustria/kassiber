@@ -1,5 +1,55 @@
 [
   {
+    "id": "freshness-source-deprecated",
+    "file": "crates/wallets/src/freshness/sources.rs",
+    "find": "options.wallet.is_none() && !config::in_sync_all(&config, options.force_full)?",
+    "replace": "false && options.wallet.is_none() && !config::in_sync_all(&config, options.force_full)?",
+    "expect_failing": [
+      "test_freshness_source_specs_match_python"
+    ],
+    "rule": "Unscoped discovery skips retired wallets whose history is imported; explicit selection retains them."
+  },
+  {
+    "id": "freshness-source-file-precedence",
+    "file": "crates/wallets/src/freshness/sources.rs",
+    "find": "&& !file {",
+    "replace": "&& (file || !file) {",
+    "expect_failing": [
+      "test_freshness_source_specs_match_python"
+    ],
+    "rule": "Configured file sources are not also discovered as on-chain jobs."
+  },
+  {
+    "id": "freshness-source-coreln",
+    "file": "crates/wallets/src/freshness/sources.rs",
+    "find": "field(&wallet, \"kind\") != &s(\"coreln\")",
+    "replace": "field(&wallet, \"kind\") != &s(\"not-a-kind\")",
+    "expect_failing": [
+      "test_freshness_source_specs_match_python"
+    ],
+    "rule": "Core Lightning material does not acquire an on-chain freshness source."
+  },
+  {
+    "id": "freshness-source-account-scope",
+    "file": "crates/wallets/src/freshness/sources.rs",
+    "find": "if options.wallet.is_none() {",
+    "replace": "if true {",
+    "expect_failing": [
+      "test_freshness_source_account_routes_order_and_wallet_scope"
+    ],
+    "rule": "A wallet-specific action cannot enqueue unrelated account provenance."
+  },
+  {
+    "id": "freshness-source-policy-force",
+    "file": "crates/wallets/src/freshness/sources.rs",
+    "find": "force\n                || get(",
+    "replace": "false\n                || get(",
+    "expect_failing": [
+      "test_freshness_source_policy_filter"
+    ],
+    "rule": "An explicit forced policy filter retains all requested source specifications."
+  },
+  {
     "id": "freshness-admission-journal-policy",
     "file": "crates/wallets/src/freshness/planning.rs",
     "find": "journals: !request.wallets_sync && included(request.journals, \"journals\"),",

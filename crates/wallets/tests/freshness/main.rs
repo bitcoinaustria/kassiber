@@ -333,6 +333,24 @@ fn test_freshness_queue_selected_batches_and_duplicates() {
 }
 
 #[test]
+fn test_freshness_source_specs_match_python() {
+    replay("admission", "test_freshness_source_specs_match_python");
+}
+
+#[test]
+fn test_freshness_source_account_routes_order_and_wallet_scope() {
+    replay(
+        "admission",
+        "test_freshness_source_account_routes_order_and_wallet_scope",
+    );
+}
+
+#[test]
+fn test_freshness_source_policy_filter() {
+    replay("admission", "test_freshness_source_policy_filter");
+}
+
+#[test]
 fn test_freshness_admission_is_inert_and_matches_source_plan() {
     replay(
         "admission",
