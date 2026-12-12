@@ -112,6 +112,7 @@ run_fast() {
     tests.integration.test_demo_fingerprint \
     tests.integration.test_regtest_demo_realism \
     tests.integration.test_regtest_exchange_cases \
+    tests.integration.test_coinjoin_story_table \
     tests.integration.test_regtest_tape_cli \
     tests.integration.test_lot_order_determinism \
     -v
@@ -1250,6 +1251,19 @@ run_sync_benchmark() {
   run_with_bitcoin_core run_sync_benchmark_lane "$@"
 }
 
+run_coinjoin_story_suite() {
+  py_unittest tests.integration.test_live_coinjoin_story -v
+}
+
+# The coinjoin proof-of-funds acceptance story: one regtest chain, one book
+# per lane on Core RPC and on Fulcrum. Its own Compose project, so it never
+# shares a node with another lane. KASSIBER_COINJOIN_STORY_OUT keeps the
+# books; KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap runs fewer lanes.
+run_coinjoin_story() {
+  export KASSIBER_REGTEST_COMPOSE_PROJECT="${KASSIBER_REGTEST_COMPOSE_PROJECT:-kassiber-coinjoin-story-$(py -c 'import hashlib, os; print(hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])')}"
+  run_with_bitcoin_core run_coinjoin_story_suite
+}
+
 run_regtest_demo_full() {
   export KASSIBER_REGTEST_REQUIRE_ELEMENTS=1
   run_with_bitcoin_core run_demo_full
@@ -1803,6 +1817,9 @@ case "$MODE" in
   silent-payments)
     run_silent_payments
     ;;
+  coinjoin-story)
+    run_coinjoin_story
+    ;;
   all)
     run_fast
     # Keep the generated-truth demo on a fresh chain. The backend parity tests
@@ -1813,7 +1830,7 @@ case "$MODE" in
     ( run_regtest_demo_full )
     ;;
   *)
-    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|backend-checks|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|all]" >&2
+    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|backend-checks|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|coinjoin-story|all]" >&2
     exit 2
     ;;
 esac

@@ -1901,6 +1901,25 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] A reviewed missing-wallet bridge drops its source row's own network
+  fee. In the `coinjoin-story` gap lane (`main` sweeps 2,499,000 + 1,000
+  fee into a wallet the book lacks; `cold` receives 2,497,000 two hops
+  later), `transfers gaps apply --action create` and `classify_residual
+  --classification network_fee` book `transfer_out` 2,499,000 and a
+  2,000 `transfer_fee`, so `journal_wallet_holdings` keeps 1,000 sats in
+  `main` that left on chain (holdings worth 749.10 instead of 748.80 EUR).
+  The bridge should consume the source row's whole debit
+  (`source_debit_msat` in `transfers gaps list`). Recorded as the
+  "unassigned" gap of that lane.
+- [ ] An imported exchange purchase is not a source-of-funds root. With
+  Strike exports whose withdrawals name the payout txids, custody links
+  them (`exchange_txid_exact`), and `source-funds assemble` reaches the
+  exchange's withdrawal row, but the report stops there with
+  `missing_history`; the owner has to create a `fiat_purchase` source and
+  link the buy row to its withdrawal by hand. Coinjoin proof-of-funds
+  decision 6 makes such a purchase a declared source an import backs
+  (`coinjoin-story` lanes, check `sof.purchases_rooted_automatically`).
+
 - [ ] Exchange fiat lost in the finalized tax projection: a custody slice
   keeps the row's `fiat_rate` and clears `fiat_value`/`fiat_value_exact`
   (`crates/custody/src/finalized_projection/principal.rs`), and the tax
@@ -2347,7 +2366,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   quarantine catalog's actions, the AI review tools and their catalog
   description, and the desktop Review card. Done when the regtest probes
   P2 and P3 of the 2026-11-21 Clams comparison book on review without an
-  exclusion.
+  exclusion, and the `coinjoin-story` lane's whirlpool, wasabi,
+  joinmarket_taker and payjoin_sent known gaps for L1a/L1b are gone
+  (`KNOWN_GAPS` in `tests/integration/coinjoin_story.py`; see
+  [testing](docs/reference/testing.md#coinjoin-proof-of-funds-story)).
 - [ ] Teach the assistant's static texts the received-Payjoin path. The
   `kind_override` bullet in `crates/ai/skill_references/journal-processing.md`
   and the AI tool catalog's `kind` description still say "non-quarantined";
