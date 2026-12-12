@@ -35,6 +35,14 @@ const PYTHON_REGISTRY_HELP: [&str; 2] = [
 fn registry_help(got: String, expected: String) -> (String, String) {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let collapsed = collapse(&expected);
+    const OLD_LIMIT: &str =
+        "Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).";
+    if collapsed.contains(OLD_LIMIT) {
+        return (
+            collapse(&got),
+            collapsed.replace(OLD_LIMIT, kassiber_cli::spec::TOOL_LOOP_HELP),
+        );
+    }
     if !PYTHON_REGISTRY_HELP
         .iter()
         .any(|sentence| collapsed.contains(sentence))
@@ -133,6 +141,23 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut changed = false;
     let mut out = got;
+    if out.contains("--workbook PATH") && !expected.contains("--workbook PATH") {
+        out = collapse(&out)
+            .replace(
+                &format!(" --workbook PATH {}", kassiber_cli::spec::WORKBOOK_HELP),
+                "",
+            )
+            .replace(
+                &format!(
+                    " --workbook-offset N {}",
+                    kassiber_cli::spec::WORKBOOK_OFFSET_HELP
+                ),
+                "",
+            )
+            .replace(" [--workbook PATH]", "")
+            .replace(" [--workbook-offset N]", "");
+        changed = true;
+    }
     if out.contains("--changed-rows") && !expected.contains("--changed-rows") {
         let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
         out = collapse(&out)
@@ -370,6 +395,8 @@ fn matches_python_argparse() {
                             // default to null, and `mcp serve --desktop` to false.
                             let mut got = got;
                             for dest in [
+                                "workbook",
+                                "workbook_offset",
                                 "changed_rows",
                                 "parallel_wallets",
                                 "amount_includes_fee",

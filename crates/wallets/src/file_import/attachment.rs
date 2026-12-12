@@ -15,7 +15,13 @@
 //! new `custom` wallet may be targeted, and anything ambiguous blocks:
 //! unrecognized columns, rejected rows, amounts whose unit the file does not
 //! state, row kinds taken from the amount sign without the user's
-//! confirmation, and an import with no new row.
+//! confirmation, rows of the table that do not look like entries until the
+//! caller says whether to skip or import them, and an import with no new row.
+//!
+//! The caller may say where the table is (`ledger::Table`: `sheet`,
+//! `columns_row`, `last_row`, `non_entry_rows`). The plan carries the
+//! selection and what was read under `table`, so its digest binds them: a
+//! plan for one sheet cannot be applied to another.
 use super::document::files::Temp;
 use super::{analysis, ledger, Format, Identity, Request};
 use crate::completeness;
@@ -35,12 +41,14 @@ pub const MAX_WALLET_LABEL_CHARS: usize = 120;
 const SAVEPOINT: &str = "attachment_import_plan";
 const PLAN_TOOL: &str = "ui_wallets_import_attachment_plan";
 const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
+const INSPECT_TOOL: &str = "ui_chat_files_inspect";
 /// Blockers that leave nothing to simulate.
-const NO_SIMULATION: [&str; 7] = [
+const NO_SIMULATION: [&str; 8] = [
     "attachment_not_tabular",
     "fee_convention_unconfirmed",
     "header_is_preamble",
     "columns_not_recognized",
+    "non_entry_rows_undecided",
     "rows_rejected",
     "target_not_file_wallet",
     "wallet_label_taken",
@@ -54,7 +62,8 @@ pub struct AttachmentImport<'a> {
     pub profile_id: &'a str,
     /// The chat grant's staged file; never a model-supplied path.
     pub source_file: &'a str,
-    /// `wallet` or `new_wallet`, `column_map`, `transfers_only_confirmed`.
+    /// `wallet` or `new_wallet`, `column_map`, `transfers_only_confirmed`,
+    /// `amount_includes_fee`, and where the table is (`ledger::Table`).
     pub request: &'a Py,
     /// `plan_digest`, `expected_content_sha256`, `expected_input_version`
     /// from an earlier plan; `None` plans.
@@ -194,24 +203,104 @@ fn analysis_blockers(
         ));
         return (blockers, warnings);
     }
+    // Where the layout suggests the table is; row and sheet numbers only.
+    let guess = get(analysis, "table_guess");
+    let guessed = |key: &str| guess.and_then(|guess| get(guess, key)).map(py_str);
+    let suggestion = match (guessed("sheet"), guessed("columns_row")) {
+        (Some(sheet), Some(row)) => format!(
+            " The layout suggests row {row} of sheet {sheet}; that is a guess, so look at the rows with {INSPECT_TOOL} first."
+        ),
+        _ => format!(" Look at the rows with {INSPECT_TOOL} to find it."),
+    };
+    let located = |mut remediation: Vec<(&'static str, Py)>| {
+        for (field, key) in [
+            ("sheet_guess", "sheet"),
+            ("columns_row_guess", "columns_row"),
+        ] {
+            if let Some(value) = guess.and_then(|guess| get(guess, key)) {
+                remediation.push((field, value.clone()));
+            }
+        }
+        remediation
+    };
     if flag("header_is_preamble") {
         blockers.push(blocker(
             "header_is_preamble",
-            "The first row is a preamble, not column names; the user must remove it.",
-            vec![
-                ("action", s("strip_preamble")),
-                ("desktop_only", Py::Bool(true)),
-            ],
+            &format!(
+                "The row read as column names is a title or preamble, not the column labels. Pass columns_row with the row that holds the labels; rows above it are ignored.{suggestion}"
+            ),
+            located(vec![
+                ("action", s("pass_columns_row")),
+                ("field", s("columns_row")),
+                ("tool", s(INSPECT_TOOL)),
+            ]),
         ));
     } else if !flag("confident") {
-        blockers.push(blocker(
-            "columns_not_recognized",
-            "The columns were not recognized. Map them with column_map first.",
-            vec![
-                ("action", s("supply_column_map")),
-                ("tool", s("ui_wallets_analyze_file")),
-            ],
-        ));
+        match guess {
+            // Nothing else in the file looks like the table: map the columns.
+            None => blockers.push(blocker(
+                "columns_not_recognized",
+                "The columns were not recognized. Map them with column_map first.",
+                vec![
+                    ("action", s("supply_column_map")),
+                    ("tool", s("ui_wallets_analyze_file")),
+                ],
+            )),
+            Some(_) => blockers.push(blocker(
+                "columns_not_recognized",
+                &format!(
+                    "The columns were not recognized where the file was read. Pass sheet and columns_row for the table to import, or map these columns with column_map.{suggestion}"
+                ),
+                located(vec![
+                    ("action", s("select_table")),
+                    ("tool", s(INSPECT_TOOL)),
+                ]),
+            )),
+        }
+    }
+    if let Some(found) = get(analysis, "non_entry_rows_guess") {
+        let named = match get(found, "classes") {
+            Some(Py::List(classes)) => classes
+                .iter()
+                .map(|class| {
+                    let rows: Vec<String> = match get(class, "rows") {
+                        Some(Py::List(rows)) => rows.iter().map(py_str).collect(),
+                        _ => vec![],
+                    };
+                    let more = if get(class, "rows_truncated").is_some_and(truthy) {
+                        ", ..."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{}: row{} {}{more}",
+                        get(class, "class").map(py_str).unwrap_or_default(),
+                        if rows.len() == 1 { "" } else { "s" },
+                        rows.join(", ")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+            _ => String::new(),
+        };
+        let count = get(found, "count").map(py_str).unwrap_or_default();
+        match get(found, "decision") {
+            Some(Py::Str(decision)) if decision.is("skip") => {
+                warnings.push(s("non_entry_rows_skipped"));
+            }
+            Some(Py::Str(_)) => warnings.push(s("non_entry_rows_imported")),
+            _ => blockers.push(blocker(
+                "non_entry_rows_undecided",
+                &format!(
+                    "{count} row(s) of the table do not look like entries ({named}). Look at them with {INSPECT_TOOL}, then set non_entry_rows to \"skip\" to leave them out, or to \"import\" if they are real entries (map their Type with column_map.type_map)."
+                ),
+                vec![
+                    ("action", s("decide_non_entry_rows")),
+                    ("field", s("non_entry_rows")),
+                    ("tool", s(INSPECT_TOOL)),
+                ],
+            )),
+        }
     }
     let errors = match get(analysis, "errors") {
         Some(Py::Int(count)) => count.to_string(),
@@ -587,6 +676,46 @@ fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
     })
 }
 
+/// Check exactly the bytes used by the downstream reader or attachment store.
+/// A second read of the picked path could see a replacement file.
+pub fn with_checked_table<T>(
+    source: &str,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    if !matches!(analysis::file_kind(source), "spreadsheet" | "delimited") {
+        return action(source);
+    }
+    let file = snapshot(source)?;
+    let path = file.path.to_string_lossy();
+    reject_wallet_material(&path)?;
+    action(&path)
+}
+
+fn reject_wallet_material(path: &str) -> Result<(), AppError> {
+    use super::workbook::{Artifacts, Workbook};
+    let sensitive = if analysis::file_kind(path) == "delimited" {
+        super::workbook::keys::sensitive_delimited(path)?
+    } else {
+        let workbook = Workbook::read(path)?;
+        if workbook
+            .sheets
+            .iter()
+            .any(|sheet| sheet.has_private_link_cells())
+        {
+            return Err(AppError::new("workbook_private_link_cells",
+                "Cells used to assemble private hyperlinks require workbook inspection instead of raw ledger analysis or copying."));
+        }
+        Artifacts::extract(&workbook).contains_wallet_material(&workbook)
+    };
+    if super::workbook::keys::masked(basename(path)) != basename(path) || sensitive {
+        return Err(AppError::new(
+            "workbook_contains_wallet_material",
+            "This file appears to contain wallet keys or recovery words. Use workbook inspection instead of ledger analysis, import or attachment copying.",
+        ).with_hint("Use the local workbook reader and matcher. Never paste recovery words or private keys into chat."));
+    }
+    Ok(())
+}
+
 /// `os.path.basename(path)`.
 pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -717,8 +846,10 @@ pub fn plan_or_apply(
         .as_ref()
         .map(ledger::ColumnMap::from_python)
         .transpose()?;
+    let table = ledger::Table::from_python(request)?;
     let shown = file.path.to_string_lossy().into_owned();
-    let analysis = analysis::analyze(&shown, mapping.as_ref(), 0)?;
+    reject_wallet_material(&shown)?;
+    let analysis = analysis::analyze_table(&shown, mapping.as_ref(), 0, &table)?;
     let (mut blockers, mut warnings) = analysis_blockers(
         &analysis,
         transfers_only_confirmed,
@@ -777,7 +908,7 @@ pub fn plan_or_apply(
                     )?);
                 }
                 let (wallet_id, _) = wallet.as_ref().expect("target wallet");
-                super::execute_with_ledger_map(
+                super::execute_ledger_table(
                     conn,
                     Request {
                         profile_id: profile_id.to_owned(),
@@ -791,6 +922,7 @@ pub fn plan_or_apply(
                         amount_includes_fee,
                     },
                     mapping.as_ref(),
+                    &table,
                     identities.import,
                 )
             })();
@@ -903,6 +1035,16 @@ pub fn plan_or_apply(
             ("target", described.clone()),
             ("rows", dict(rows.clone())),
         ];
+        // Where the table was read and which of its rows are not entries:
+        // present only when selected or found, and bound into the digest.
+        for (key, from) in [
+            ("table", "table"),
+            ("non_entry_rows", "non_entry_rows_guess"),
+        ] {
+            if let Some(value) = get(&analysis, from) {
+                plan.push((key, value.clone()));
+            }
+        }
         // Values the book keeps over the file's, bound into the plan's
         // digest; counted by field, without the values themselves.
         if let Some(kept) = corrections_projection(get(&outcome, "corrections_ignored")) {

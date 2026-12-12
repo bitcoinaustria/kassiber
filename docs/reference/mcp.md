@@ -51,7 +51,7 @@ executors, and result redaction, within the access the user grants.
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
 - **Not chat-only tools.** Tools that need a chat attachment
-  (`wallets_analyze_file`, attachment import, keeping a chat file as
+  (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the
   `request_input` tools), a chat visual, a cross-book view, a PSBT or dataset
   the desktop staged, the desktop daemon's background jobs, or its per-process
@@ -66,6 +66,12 @@ executors, and result redaction, within the access the user grants.
   `query_only` is turned off only for the duration of an allowed write or of
   the local refresh before an `operator` read; the read itself stays
   `query_only`.
+- **Encrypted projects get a restore point per mutating call.** The shared
+  executor takes it before the authorized action and refuses the write if
+  capture fails. Many calls can exhaust the five-point history quickly.
+  The host cannot list, delete or restore these copies. Use the desktop for
+  [project recovery](privacy-and-security.md#automatic-ai-restore-points).
+  Direct CLI writes and maintenance accompanying reads are outside this flow.
 - **Attributable.** Where the core records an author (transaction metadata
   history, review receipts, transfer and custody decisions), writes are
   authored as AI-tool writes, as in chat. A custody review is also recorded
@@ -443,3 +449,8 @@ For an encrypted book without the desktop app, the user runs
 agents) in their own terminal for each work session. A successful unlock also
 selects brokered mode for the project. `kassiber operator lock` ends the
 session.
+
+For a user-selected spreadsheet, a CLI-capable host can separately run
+`kassiber --machine wallets identify --workbook PATH` for a local
+[reconciliation report](imports.md#workbooks-as-evidence). MCP has no
+permission to open paths or use a desktop chat attachment grant.

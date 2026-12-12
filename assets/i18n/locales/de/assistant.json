@@ -36,6 +36,17 @@
       "bodyBoth": "Dein eigener Text steht wieder im Eingabefeld. Anfragen von Seiten des anderen Buchs bezogen sich auf dessen Daten und wurden verworfen.",
       "bodyAttachment": "Die Datei, die du im anderen Buch angehängt hast, wurde aus diesem Chat entfernt."
     },
+    "label": "Nachrichten in der Warteschlange",
+    "held": "Entwurf · nur manuell senden",
+    "addMessage": "Über „Bearbeiten“ eine Nachricht hinzufügen",
+    "files_one": "{{count}} Datei",
+    "files_other": "{{count}} Dateien",
+    "sendNow": "Jetzt senden",
+    "sendNowHelp": "Laufende Antwort stoppen und diese Nachricht jetzt senden",
+    "sendFirstHelp": "Diese Nachricht als erste senden",
+    "edit": "Nachricht bearbeiten",
+    "remove": "Aus der Warteschlange entfernen",
+    "moveToFront": "Nach vorne reihen",
     "bookLoading": {
       "title": "Noch nicht gesendet",
       "body": "Dieses Buch wird noch geladen. Versuch es gleich noch einmal.",
@@ -57,7 +68,6 @@
     "removeAttachmentNamed": "{{filename}} entfernen",
     "dropToAttach": "Zum Anhängen loslassen",
     "attachmentUploading": "Wird angehängt…",
-    "attachmentInChat": "Bleibt in diesem Chat",
     "attachmentLimit": {
       "title": "Ein Chat fasst bis zu {{max}} Dateien",
       "body": "Einige Dateien wurden nicht angehängt. Entferne eine oder starte einen neuen Chat."
@@ -108,7 +118,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Nie fragen. Führt jede Änderung ohne Rückfrage aus, auch Syncs und andere Netzwerkaktionen."
+        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Wallets und private Links aus Tabellen brauchen weiterhin eine Bestätigung."
       },
       "notApplied": {
         "title": "Berechtigungsmodus für diese Antwort nicht geändert",
@@ -140,7 +150,16 @@
     "contextPinned": "Gefragt nach",
     "contextOpen": "Gerade geöffnet",
     "contextChart": "Diagrammauswahl",
-    "contextLeftOut": "Ausgelassen · zum Teilen klicken"
+    "contextLeftOut": "Ausgelassen · zum Teilen klicken",
+    "chatFiles": {
+      "count_one": "{{count}} Datei in diesem Chat",
+      "count_other": "{{count}} Dateien in diesem Chat",
+      "help": "Dateien, die dieser Chat mit jeder Frage sendet",
+      "title": "Dateien in diesem Chat",
+      "hint": "Werden mit jeder Frage gesendet. Entferne eine, damit sie nicht mehr gesendet wird.",
+      "remove": "Entfernen",
+      "removeNamed": "{{filename}} aus diesem Chat entfernen"
+    }
   },
   "prompts": {
     "reviewQuarantine": {
@@ -170,6 +189,9 @@
     "generating": "Wird generiert",
     "chatFailed": "Chat fehlgeschlagen",
     "stoppedByUser": "Von dir gestoppt.",
+    "paused": "Nach dem Rundenlimit pausiert. Die Arbeit kann dort weitergehen, wo sie aufgehört hat.",
+    "keepGoing": "Weitermachen",
+    "keepGoingPrompt": "Mach weiter: Bring die Aufgabe zu Ende.",
     "copy": "Kopieren",
     "copied": "Kopiert",
     "readAloud": "Vorlesen",
@@ -242,7 +264,8 @@
       "next_actions": "nächste Schritte"
     },
     "allowed": "Erlaubt: {{action}}",
-    "denied": "Abgelehnt: {{action}}"
+    "denied": "Abgelehnt: {{action}}",
+    "note": "Zwischenstand"
   },
   "facts": {
     "asset": "Asset",
@@ -624,6 +647,47 @@
     "continuationDetails": "Details zum Fortsetzen"
   },
   "consent": {
+    "workbook": {
+      "checks": {
+        "no_such_key": "Dieser Schlüsselverweis fehlt in der Datei.",
+        "other_network": "Der Schlüssel gehört zu einem anderen Bitcoin-Netzwerk als dieses Buch.",
+        "unsupported_script_type": "Wähle für den erweiterten öffentlichen Schlüssel p2pkh, p2sh-p2wpkh, p2wpkh oder p2tr.",
+        "script_types_needed": "Keine Adresse in der Datei verrät den Skripttyp. Wähle den Typ, den die Wallet verwendet hat.",
+        "script_type_conflict": "Der Schlüssel oder Deskriptor gibt den Skripttyp bereits vor.",
+        "already_in_book": "Die Wallet „{{wallet}}“ beobachtet diesen Schlüssel bereits.",
+        "overlapping_wallet": "Prüfe Überschneidungen mit aktuellen und früheren Wallets. Wähle nur fehlende Zweige aus.",
+        "shares_keys_with_wallet": "Prüfe, ob sich Adressen mit „{{wallet}}“ überschneiden, um Doppelzählungen zu vermeiden.",
+        "same_wallet_twice": "Zwei Wallets im Plan decken denselben Zweig ab. Behalte nur eine.",
+        "label_taken": "Dieser Wallet-Name ist bereits vergeben.",
+        "ambiguous_account": "Mehrere Konten haben diesen Namen. Verwende den Kontocode oder die Konto-ID.",
+        "scan_limit": "Das Suchlimit wurde erreicht. Prüfe weniger Wallets auf einmal.",
+        "unknown_account": "Wähle ein vorhandenes Konto in diesem Buch.",
+        "wallet_config_refused": "Die Wallet-Konfiguration ist ungültig.",
+        "checksum_invalid": "Die Prüfsumme ist ungültig. Prüfe die Originaldatei.",
+        "not_a_valid_descriptor": "Der Wallet-Deskriptor ist ungültig.",
+        "not_a_valid_key": "Der erweiterte öffentliche Schlüssel ist ungültig.",
+        "derivation_requires_descriptor": "Verwende einen vollständigen Wallet-Deskriptor, um diesen Ableitungspfad zu beobachten.",
+        "cosigner_key_only": "Ein einzelner Schlüssel reicht nicht aus. Verwende den vollständigen Multisig-Deskriptor.",
+        "not_supported_as_a_wallet": "Kassiber kann diese Wallet mit den vorliegenden Angaben nicht beobachten."
+      },
+      "walletTitle": "Wallets zur Beobachtung hinzufügen",
+      "linkTitle": "Beleglink speichern",
+      "own": "Das sind meine Wallets",
+      "save": "Link speichern",
+      "ownership": "Bestätige nur, wenn alle angeführten Wallets dir gehören. Kassiber behandelt ihre Adressen bei künftigen Abgleichen und Journalen als deine eigenen. Es startet keine Synchronisierung.",
+      "privacy": "Kassiber speichert die vollständige URL samt möglichem Zugriffstoken bei dieser Transaktion. Der Link wird nicht geöffnet. Das Journal bleibt unverändert.",
+      "hidden": "Blende sensible Daten ein, um die Angaben zu prüfen und zu bestätigen.",
+      "host": "Website",
+      "source": "Blatt und Zelle",
+      "payment": "Zahlung",
+      "txid": "Transaktionshash",
+      "wallet": "Wallet",
+      "account": "Konto",
+      "scripts": "Skripttypen",
+      "fingerprint": "Fingerabdruck",
+      "address": "Erste Empfangsadresse",
+      "check": "Prüfen"
+    },
     "arguments": "Argumente",
     "apply": {
       "description": "Prüfe die von Kassiber neu berechneten Auswirkungen. Diese Freigabe gilt für den gesamten unten gezeigten Plan.",

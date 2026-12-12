@@ -894,11 +894,15 @@ impl App {
             }
             Err(e) => {
                 self.daemon_error = Some(e.message.clone());
+                // Only this request failed to dispatch. Other pending requests may
+                // receive the same pipe error on exit after reaching the daemon.
+                let mut envelope = e.envelope(id);
+                envelope["error"]["dispatch_failed"] = json!(true);
                 self.local.push_back((
                     0,
                     Incoming::Record {
                         request_id: id.to_owned(),
-                        envelope: e.envelope(id),
+                        envelope,
                     },
                 ));
             }

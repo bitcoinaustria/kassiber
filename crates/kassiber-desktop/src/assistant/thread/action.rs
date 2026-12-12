@@ -1891,15 +1891,17 @@ mod tests {
             request_id: "req-1".into(),
             assistant_id: "a7".into(),
             user_id: "u7".into(),
-            parser: Default::default(),
+            stopping: false,
             observed: Default::default(),
             no_persist: false,
             provider: "ollama".into(),
             model: "m".into(),
             started: true,
             prompt: String::new(),
-            generated: false,
+            parked: None,
+            previous_page: None,
             new_files: vec![],
+            carried: vec![],
         });
         rt.frame(1.0 / 60.0);
         press(&mut rt, "asst-approval-x1-approve");

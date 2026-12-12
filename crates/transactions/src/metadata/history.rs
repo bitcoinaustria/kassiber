@@ -6,6 +6,8 @@ use kassiber_store::rusqlite::{params_from_iter, types::Value as SqlValue};
 
 pub struct HistoryOptions {
     pub transaction: Option<String>,
+    /// Also return one referenced edit outside the transaction's first page.
+    pub include_event: Option<String>,
     pub wallet: Option<String>,
     pub source: Option<String>,
     pub field_family: Option<String>,
@@ -24,6 +26,7 @@ impl Default for HistoryOptions {
     fn default() -> Self {
         Self {
             transaction: None,
+            include_event: None,
             wallet: None,
             source: None,
             field_family: None,
@@ -712,8 +715,12 @@ pub(super) fn list(
             args.push(cursor::bind(&value(&row, key))?);
         }
     }
-    args.push(SqlValue::Integer(limit + 1));
-    let mut page = rows(conn,&format!("SELECT e.*,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE {} ORDER BY e.changed_at DESC,e.id DESC LIMIT ?",clauses.join(" AND ")),params_from_iter(args))?;
+    let select = format!("SELECT e.*,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE {}", clauses.join(" AND "));
+    let mut page = rows(
+        conn,
+        &format!("{select} ORDER BY e.changed_at DESC,e.id DESC LIMIT ?"),
+        params_from_iter(args.iter().chain([&SqlValue::Integer(limit + 1)])),
+    )?;
     let more = page.len() > limit as usize;
     page.truncate(limit as usize);
     let next = if more {
@@ -739,6 +746,32 @@ pub(super) fn list(
         ("limit", Value::Int(limit.into())),
         ("filters", public_filters),
     ]);
+    // Keep pagination unchanged. The extra event uses the exact same scope,
+    // predicates and redaction as the ordinary timeline.
+    if let Some(id) = &options.include_event {
+        if transaction_id.is_empty() || options.cursor.is_some() {
+            return Err(AppError::new(
+                "validation",
+                "include_event requires the first page of a transaction's history",
+            ));
+        }
+        if more && !page.iter().any(|row| text(row, "id") == id) {
+            args.push(SqlValue::Text(id.clone()));
+            if let Some(row) = rows(
+                conn,
+                &format!("{select} AND e.id=?"),
+                params_from_iter(args),
+            )?
+            .first()
+            {
+                kassiber_envelope::set(
+                    &mut result,
+                    "included_event",
+                    event_payload(conn, row, version)?,
+                );
+            }
+        }
+    }
     if options.include_stale {
         if let Value::Dict(fields) = &mut result {
             fields.push(("stale".into(), stale(conn, scope.profile_id)?));

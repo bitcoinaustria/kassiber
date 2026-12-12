@@ -5,12 +5,12 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_MEMBER: usize = 32 * 1024 * 1024;
 const MAX_TOTAL: usize = 128 * 1024 * 1024;
 const MAX_RATIO: usize = 200;
-const MAX_CELLS: usize = 1_000_000;
+pub(in crate::file_import) const MAX_CELLS: usize = 1_000_000;
 const MAX_MATERIALIZED: usize = 512 * 1024 * 1024;
 
-struct Budget {
-    remaining: usize,
-    cells: usize,
+pub(in crate::file_import) struct Budget {
+    pub(in crate::file_import) remaining: usize,
+    pub(in crate::file_import) cells: usize,
 }
 impl Default for Budget {
     fn default() -> Self {
@@ -21,7 +21,7 @@ impl Default for Budget {
     }
 }
 impl Budget {
-    fn charge(&mut self, bytes: usize) -> Result<(), AppError> {
+    pub(in crate::file_import) fn charge(&mut self, bytes: usize) -> Result<(), AppError> {
         self.remaining = self.remaining.checked_sub(bytes).ok_or_else(bounded)?;
         Ok(())
     }
@@ -43,13 +43,13 @@ impl Budget {
     }
 }
 
-fn error(message: impl std::fmt::Display) -> AppError {
+pub(in crate::file_import) fn error(message: impl std::fmt::Display) -> AppError {
     fail(
         format!("Could not read .xlsx ledger file: {message}"),
         "Re-export the file as .xlsx or CSV and try again.",
     )
 }
-fn bounded() -> AppError {
+pub(in crate::file_import) fn bounded() -> AppError {
     error("Workbook exceeds bounded XLSX reader limits")
 }
 fn crc_state(bytes: &[u8]) -> u32 {
@@ -80,6 +80,10 @@ fn u32le(bytes: &[u8], at: usize) -> Result<usize, AppError> {
         .ok_or_else(|| error("Truncated central directory"))
 }
 pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec<u8>>, AppError> {
+    unpack(file_bytes(file)?)
+}
+/// The file's bytes, refused past the archive bound before anything is read.
+pub(in crate::file_import) fn file_bytes(file: &str) -> Result<Vec<u8>, AppError> {
     let input = std::fs::File::open(file).map_err(error)?;
     if input.metadata().map_err(error)?.len() > MAX_TOTAL as u64 {
         return Err(bounded());
@@ -92,6 +96,12 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
     if bytes.len() > MAX_TOTAL {
         return Err(bounded());
     }
+    Ok(bytes)
+}
+/// Every member of the zip in `bytes`, within the entry, size and ratio bounds.
+pub(in crate::file_import) fn unpack(
+    bytes: Vec<u8>,
+) -> Result<BTreeMap<String, Vec<u8>>, AppError> {
     let end = (bytes.len().saturating_sub(65557)..bytes.len().saturating_sub(21))
         .rev()
         .find(|i| {
@@ -235,30 +245,37 @@ pub(in crate::file_import) fn archive(file: &str) -> Result<BTreeMap<String, Vec
     Ok(result)
 }
 #[derive(Default)]
-struct Node {
-    name: String,
+pub(in crate::file_import) struct Node {
+    pub(in crate::file_import) name: String,
     qualified: String,
-    namespace: String,
+    pub(in crate::file_import) namespace: String,
     namespaces: BTreeMap<String, String>,
     attrs: BTreeMap<String, String>,
-    text: String,
-    children: Vec<Node>,
+    pub(in crate::file_import) text: String,
+    pub(in crate::file_import) children: Vec<Node>,
 }
 impl Node {
-    fn child(&self, name: &str) -> Option<&Node> {
+    pub(in crate::file_import) fn child(&self, name: &str) -> Option<&Node> {
         self.children
             .iter()
             .find(|n| n.name == name && n.namespace == self.namespace)
     }
-    fn children<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
+    pub(in crate::file_import) fn children<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = &'a Node> {
         self.children
             .iter()
             .filter(move |n| n.name == name && n.namespace == self.namespace)
     }
-    fn attr(&self, name: &str) -> &str {
+    pub(in crate::file_import) fn attr(&self, name: &str) -> &str {
         self.attrs.get(name).map(String::as_str).unwrap_or_default()
     }
-    fn integer(&self, name: &str, default: usize) -> Result<usize, AppError> {
+    pub(in crate::file_import) fn integer(
+        &self,
+        name: &str,
+        default: usize,
+    ) -> Result<usize, AppError> {
         let s = self.attr(name);
         if s.is_empty() {
             Ok(default)
@@ -326,10 +343,13 @@ fn xml_name(name: &str) -> bool {
     chars.next().is_some_and(start)
         && chars.all(|c| start(c) || matches!(c, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}'))
 }
-fn xml(bytes: &[u8], budget: &mut Budget) -> Result<Node, AppError> {
+pub(in crate::file_import) fn xml(bytes: &[u8], budget: &mut Budget) -> Result<Node, AppError> {
     parse_xml(bytes, false, budget)
 }
-fn metadata_xml(bytes: &[u8], budget: &mut Budget) -> Result<Node, AppError> {
+pub(in crate::file_import) fn metadata_xml(
+    bytes: &[u8],
+    budget: &mut Budget,
+) -> Result<Node, AppError> {
     parse_xml(bytes, true, budget)
 }
 fn parse_xml(bytes: &[u8], metadata: bool, budget: &mut Budget) -> Result<Node, AppError> {
@@ -588,7 +608,7 @@ fn member<'a>(archive: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a 
         ))
     })
 }
-fn path(base: &str, target: &str) -> String {
+pub(in crate::file_import) fn path(base: &str, target: &str) -> String {
     let full = if target.starts_with('/') {
         target.trim_start_matches('/').to_owned()
     } else {
@@ -606,7 +626,7 @@ fn path(base: &str, target: &str) -> String {
     }
     parts.join("/")
 }
-fn rich(node: &Node) -> String {
+pub(in crate::file_import) fn rich(node: &Node) -> String {
     let mut out = node.child("t").map(|n| n.text.clone()).unwrap_or_default();
     for run in node.children("r") {
         if let Some(t) = run.child("t") {
@@ -615,7 +635,7 @@ fn rich(node: &Node) -> String {
     }
     out
 }
-fn rich_size(node: &Node) -> usize {
+pub(in crate::file_import) fn rich_size(node: &Node) -> usize {
     node.child("t").map_or(0, |n| n.text.len())
         + node
             .children("r")
@@ -665,7 +685,7 @@ fn date_style(format: &str) -> (bool, bool) {
     });
     (date, duration)
 }
-fn serial(value: f64, mac: bool, duration: bool) -> Json {
+pub(in crate::file_import) fn serial(value: f64, mac: bool, duration: bool) -> Json {
     if !value.is_finite() || value.abs() > 4_000_000.0 {
         return json!("#VALUE!");
     }
@@ -844,10 +864,25 @@ fn worksheet(
     }
     Ok(out)
 }
-pub(super) fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
-    let archive = archive(file)?;
-    let mut budget = Budget::default();
-    let manifest = metadata_xml(member(&archive, "[Content_Types].xml")?, &mut budget)?;
+/// The workbook's own parts, shared by the ledger reader and the evidence
+/// reader: the sheet list, internal relationship targets, shared strings and
+/// which cell styles are dates.
+pub(in crate::file_import) struct Package {
+    pub(in crate::file_import) workbook: Node,
+    /// Internal relationship id to (member path, relationship type).
+    pub(in crate::file_import) targets: BTreeMap<String, (String, String)>,
+    pub(in crate::file_import) shared: Vec<String>,
+    /// Per cell style: (date, duration).
+    pub(in crate::file_import) styles: Vec<(bool, bool)>,
+    /// Per cell style: its custom number format code, if it has one.
+    pub(in crate::file_import) formats: Vec<Option<std::sync::Arc<str>>>,
+    pub(in crate::file_import) mac: bool,
+}
+pub(in crate::file_import) fn package(
+    archive: &BTreeMap<String, Vec<u8>>,
+    budget: &mut Budget,
+) -> Result<Package, AppError> {
+    let manifest = metadata_xml(member(archive, "[Content_Types].xml")?, budget)?;
     let workbook_name = manifest
         .children("Override")
         .find(|n| {
@@ -860,14 +895,14 @@ pub(super) fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
         })
         .map(|n| n.attr("PartName").trim_start_matches('/'))
         .ok_or_else(|| error("File contains no valid workbook part"))?;
-    let workbook = metadata_xml(member(&archive, workbook_name)?, &mut budget)?;
+    let workbook = metadata_xml(member(archive, workbook_name)?, budget)?;
     let base = workbook_name
         .rsplit_once('/')
         .map(|(p, _)| p)
         .unwrap_or_default();
     let filename = workbook_name.rsplit('/').next().unwrap();
     let relname = format!("{base}/_rels/{filename}.rels");
-    let rels = metadata_xml(member(&archive, &relname)?, &mut budget)?;
+    let rels = metadata_xml(member(archive, &relname)?, budget)?;
     let mut targets = BTreeMap::new();
     for rel in rels.children("Relationship") {
         if rel.attr("TargetMode") != "External" {
@@ -883,8 +918,8 @@ pub(super) fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
             == "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
     }) {
         let node = metadata_xml(
-            member(&archive, part.attr("PartName").trim_start_matches('/'))?,
-            &mut budget,
+            member(archive, part.attr("PartName").trim_start_matches('/'))?,
+            budget,
         )?;
         for si in node.children("si") {
             budget.charge(2 * rich_size(si) + 2 * std::mem::size_of::<String>())?;
@@ -892,22 +927,28 @@ pub(super) fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
         }
     }
     let mut styles = vec![];
+    let mut formats = vec![];
     if let Some(part) = manifest.children("Override").find(|n| {
         n.attr("ContentType")
             == "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"
     }) {
         let node = metadata_xml(
-            member(&archive, part.attr("PartName").trim_start_matches('/'))?,
-            &mut budget,
+            member(archive, part.attr("PartName").trim_start_matches('/'))?,
+            budget,
         )?;
         let mut custom = BTreeMap::new();
+        let mut codes = BTreeMap::new();
         if let Some(formats) = node.child("numFmts") {
             for f in formats.children("numFmt") {
                 custom.insert(f.integer("numFmtId", 0)?, date_style(f.attr("formatCode")));
+                codes.insert(
+                    f.integer("numFmtId", 0)?,
+                    std::sync::Arc::from(f.attr("formatCode")),
+                );
             }
         }
-        if let Some(formats) = node.child("cellXfs") {
-            for f in formats.children("xf") {
+        if let Some(xfs) = node.child("cellXfs") {
+            for f in xfs.children("xf") {
                 let id = f.integer("numFmtId", 0)?;
                 styles.push(
                     custom
@@ -915,56 +956,130 @@ pub(super) fn read(file: &str) -> Result<Vec<Vec<Json>>, AppError> {
                         .copied()
                         .unwrap_or(((14..=22).contains(&id) || (45..=47).contains(&id), id == 46)),
                 );
+                formats.push(codes.get(&id).cloned());
             }
         }
     }
     let mac = workbook
         .child("workbookPr")
         .is_some_and(|n| ["1", "true"].contains(&n.attr("date1904")));
+    Ok(Package {
+        workbook,
+        targets,
+        shared,
+        styles,
+        formats,
+        mac,
+    })
+}
+/// The entry of the workbook's sheet list `sheet` names: its 0-based
+/// position among every sheet. An exact name comes first, then a name that
+/// differs only in case or surrounding blanks, then digits as a position.
+fn named_sheet(entries: &[&Node], sheet: &SheetRef) -> Result<usize, AppError> {
+    let at = match sheet {
+        SheetRef::Index(index) => index.checked_sub(1),
+        SheetRef::Name(name) => {
+            let wanted = kassiber_pytext::strip(name).to_lowercase();
+            entries
+                .iter()
+                .position(|entry| entry.attr("name") == name)
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .position(|entry| entry.attr("name").to_lowercase() == wanted)
+                })
+                .or_else(|| wanted.parse::<usize>().ok()?.checked_sub(1))
+        }
+    };
+    at.filter(|at| *at < entries.len()).ok_or_else(|| {
+        AppError::new("validation", "No such sheet in this workbook").with_hint(format!(
+            "Pass sheet as a name or as a number from 1 to {}.",
+            entries.len()
+        ))
+    })
+}
+/// The rows of one sheet, its 1-based position among every sheet of the
+/// workbook, and its name. Without `sheet`: the first sheet whose leading
+/// rows hold a recognisable header, else the active tab.
+pub(super) fn read_sheet(
+    file: &str,
+    sheet: Option<&SheetRef>,
+) -> Result<(Vec<Vec<Json>>, usize, String), AppError> {
+    let archive = archive(file)?;
+    let mut budget = Budget::default();
+    let Package {
+        workbook,
+        targets,
+        shared,
+        styles,
+        mac,
+        ..
+    } = package(&archive, &mut budget)?;
     let active = workbook
         .child("bookViews")
         .and_then(|n| n.child("workbookView"))
         .map(|n| n.integer("activeTab", 0))
         .transpose()?
         .unwrap_or(0);
-    let mut sheets = vec![];
-    if let Some(list) = workbook.child("sheets") {
-        for sheet in list.children("sheet") {
-            let Some((target, kind)) =
-                targets.get(sheet.attr(
-                    "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id",
-                ))
-            else {
-                continue;
-            };
-            if kind.ends_with("/chartsheet") {
-                sheets.push(None);
-                continue;
+    let entries: Vec<&Node> = workbook
+        .child("sheets")
+        .into_iter()
+        .flat_map(|list| list.children("sheet"))
+        .collect();
+    let part = |entry: &Node| {
+        targets.get(
+            entry.attr("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"),
+        )
+    };
+    let mut parse = |content: &[u8]| -> Result<Vec<Vec<Json>>, AppError> {
+        let node = xml(content, &mut budget)?;
+        worksheet(&node, &shared, &styles, mac, &mut budget).map_err(|e| {
+            if ["Invalid numeric cell", "invalid boolean cell", "Invalid cell coordinates", "invalid literal for int()"].iter().any(|s| e.message.contains(s)) {
+                error(format!("Unable to read workbook: could not read worksheets from {file}.\nThis is most probably because the workbook source files contain some invalid XML.\nPlease see the exception for more details."))
+            } else {
+                e
             }
-            let Some(content) = archive.get(target) else {
-                continue;
-            };
-            let node = xml(content, &mut budget)?;
-            let rows = worksheet(&node, &shared, &styles, mac, &mut budget).map_err(|e| {
-                if ["Invalid numeric cell", "invalid boolean cell", "Invalid cell coordinates", "invalid literal for int()"].iter().any(|s| e.message.contains(s)) {
-                    error(format!("Unable to read workbook: could not read worksheets from {file}.\nThis is most probably because the workbook source files contain some invalid XML.\nPlease see the exception for more details."))
-                } else {
-                    e
-                }
-            })?;
-            sheets.push(Some(rows));
+        })
+    };
+    if let Some(sheet) = sheet {
+        let at = named_sheet(&entries, sheet)?;
+        let content = part(entries[at])
+            .filter(|(_, kind)| !kind.ends_with("/chartsheet"))
+            .and_then(|(target, _)| archive.get(target));
+        let Some(content) = content else {
+            return Err(AppError::new(
+                "validation",
+                format!("Sheet {} is not a worksheet with cells", at + 1),
+            )
+            .with_hint("Choose the worksheet that holds the table."));
+        };
+        return Ok((parse(content)?, at + 1, entries[at].attr("name").to_owned()));
+    }
+    // Every readable sheet, with its position in the workbook's own list.
+    let mut sheets = vec![];
+    for (at, entry) in entries.iter().enumerate() {
+        let Some((target, kind)) = part(entry) else {
+            continue;
+        };
+        if kind.ends_with("/chartsheet") {
+            sheets.push((at, None));
+            continue;
         }
+        let Some(content) = archive.get(target) else {
+            continue;
+        };
+        sheets.push((at, Some(parse(content)?)));
     }
     let selected = sheets
         .iter()
-        .position(|sheet| {
+        .position(|(_, sheet)| {
             sheet
                 .as_ref()
                 .is_some_and(|rows| rows.iter().take(10).any(|r| has_header(r)))
         })
         .unwrap_or(active);
     match sheets.into_iter().nth(selected) {
-        Some(Some(rows)) => Ok(rows),
+        Some((at, Some(rows))) => Ok((rows, at + 1, entries[at].attr("name").to_owned())),
         other => Err(AppError::new(
             "internal_error",
             if other.is_some() {

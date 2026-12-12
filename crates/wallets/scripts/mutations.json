@@ -5210,8 +5210,8 @@
   {
     "id": "W-cointracking-decode-bom",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "let text = csv::read_sig(file)?;",
-    "replace": "let text = csv::read_text(file)?;",
+    "find": "text_rows(&csv::read_sig(file)?)",
+    "replace": "text_rows(&csv::read_text(file)?)",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5220,8 +5220,8 @@
   {
     "id": "W-cointracking-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(&text, sniff(&text), true) {",
-    "replace": "    match parse(&text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "    match parse(text, sniff(text), true) {",
+    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5230,8 +5230,8 @@
   {
     "id": "W-cointracking-empty-header",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "if kassiber_pytext::strip(&text).is_empty() {",
-    "replace": "if !kassiber_pytext::strip(&text).is_empty() {",
+    "find": "if kassiber_pytext::strip(text).is_empty() {",
+    "replace": "if !kassiber_pytext::strip(text).is_empty() {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5590,8 +5590,8 @@
   {
     "id": "W-blockpit-decode-bom",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "let text = csv::read_sig(file)?;",
-    "replace": "let text = csv::read_text(file)?;",
+    "find": "text_rows(&csv::read_sig(file)?)",
+    "replace": "text_rows(&csv::read_text(file)?)",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -5600,8 +5600,8 @@
   {
     "id": "W-blockpit-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(&text, sniff(&text), true) {",
-    "replace": "    match parse(&text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "    match parse(text, sniff(text), true) {",
+    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -5610,8 +5610,8 @@
   {
     "id": "W-blockpit-empty-header",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "if kassiber_pytext::strip(&text).is_empty() {",
-    "replace": "if !kassiber_pytext::strip(&text).is_empty() {",
+    "find": "if kassiber_pytext::strip(text).is_empty() {",
+    "replace": "if !kassiber_pytext::strip(text).is_empty() {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -7229,13 +7229,43 @@
   },
   {
     "id": "W-ledger-batch-map",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "column_map.map(|map| config::stored_json(&map.raw))",
-    "replace": "column_map.map(|_| \"{}\".to_owned())",
+    "file": "crates/wallets/src/file_import/ledger/table.rs",
+    "find": "return mapping.map(|map| config::stored_json(&map.raw));",
+    "replace": "return mapping.map(|_| \"{}\".to_owned());",
     "expect_failing": [
       "ledger_coordinator_keeps_supplied_maps_scope_dedupe_and_atomic_batches"
     ],
     "rule": "Persist the original supplied ledger map inside the atomic import batch."
+  },
+  {
+    "id": "W-ledger-table-digest-binds-selection",
+    "file": "crates/wallets/src/file_import/attachment.rs",
+    "find": "            (\"table\", \"table\"),\n",
+    "replace": "",
+    "expect_failing": [
+      "a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is"
+    ],
+    "rule": "An import plan carries the table selection, so its digest refuses an apply to another sheet or row range."
+  },
+  {
+    "id": "W-ledger-table-non-entry-rows-reported",
+    "file": "crates/wallets/src/file_import/ledger.rs",
+    "find": "    let non_entries: Vec<(usize, RowClass)> = if unread {",
+    "replace": "    let non_entries: Vec<(usize, RowClass)> = if true {",
+    "expect_failing": [
+      "a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is"
+    ],
+    "rule": "Rows of a table that are not entries are reported and block the plan until the caller decides them."
+  },
+  {
+    "id": "W-ledger-table-skip-leaves-rows-out",
+    "file": "crates/wallets/src/file_import/ledger.rs",
+    "find": "        if skip.is_some_and(|layout| layout.non_entry(at).is_some()) {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is"
+    ],
+    "rule": "Rows the caller said to skip are not read as transactions."
   },
   {
     "id": "W-ledger-xml-refusal-position",
@@ -7300,8 +7330,8 @@
   {
     "id": "W-ledger-chartsheet-index",
     "file": "crates/wallets/src/file_import/ledger/xlsx.rs",
-    "find": "                sheets.push(None);\n                continue;",
-    "replace": "                continue;",
+    "find": "            sheets.push((at, None));\n            continue;",
+    "replace": "            continue;",
     "expect_failing": [
       "python_ledger_import_vectors"
     ],
@@ -10873,5 +10903,68 @@
       "unstamped_bark_rows_make_one_full_read"
     ],
     "rule": "An unstamped Bark on-chain principal row naming its transaction makes the next Bark read take the whole history once."
+  },
+  {
+    "id": "W-workbook-match-restricted-counts-only",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "    if !access.full() {\n        out[\"review\"] = review_out;\n        return Ok(out);\n    }",
+    "replace": "    if false {\n        out[\"review\"] = review_out;\n        return Ok(out);\n    }",
+    "expect_failing": [
+      "a_restricted_reader_gets_counts_and_no_identifier",
+      "the_three_tools_reach_the_model_whole_at_both_access_levels"
+    ],
+    "rule": "A restricted reader of a workbook match gets counts only: no identifier, transaction, wallet or file value."
+  },
+  {
+    "id": "W-workbook-match-candidate-needs-one-hit",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "            Some(_) => several += 1,",
+    "replace": "            Some(ids) => candidates.push((row, ids[0].clone())),",
+    "expect_failing": [
+      "a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match"
+    ],
+    "rule": "A dated amount is a candidate only when exactly one transaction has that day and exact amount; several hits are no candidate."
+  },
+  {
+    "id": "W-workbook-match-candidate-names-nothing",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "    wanted.extend(candidates.iter().map(|(_, id)| id.clone()));",
+    "replace": "    wanted.extend(candidates.iter().map(|(_, id)| id.clone()));\n    named.extend(candidates.iter().map(|(_, id)| id.clone()));",
+    "expect_failing": [
+      "a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match"
+    ],
+    "rule": "A candidate is never counted as a transaction the file names, so it supports no review case."
+  },
+  {
+    "id": "W-workbook-match-ambiguous-figure-refused",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "        return (!grouping).then(|| (whole, found[3].to_owned()));",
+    "replace": "        return Some((whole, found[3].to_owned()));",
+    "expect_failing": [
+      "a_figure_converts_only_when_it_reads_one_way_and_states_its_unit",
+      "a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match"
+    ],
+    "rule": "A figure that reads as a decimal or as grouped thousands (1.234, 1,234) is not converted to an amount."
+  },
+  {
+    "id": "W-workbook-match-review-needs-a-named-row",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "        if named.contains(id) {\n            entry.1.push(id);\n        }",
+    "replace": "        entry.1.push(id);",
+    "expect_failing": [
+      "the_review_work_the_file_names_is_counted_against_the_books",
+      "a_restricted_reader_gets_counts_and_no_identifier"
+    ],
+    "rule": "Only a quarantined row the file names by transaction id or payment hash is counted as named by the file."
+  },
+  {
+    "id": "W-workbook-match-unit-must-be-stated",
+    "file": "crates/wallets/src/file_import/workbook/matching.rs",
+    "find": "        None => stated_unit(label?).ok()??,",
+    "replace": "        None => stated_unit(label.unwrap_or(\"BTC\")).ok().flatten().unwrap_or((\"btc\", 11)),",
+    "expect_failing": [
+      "a_figure_converts_only_when_it_reads_one_way_and_states_its_unit"
+    ],
+    "rule": "A figure whose cell, number format and column label state no Bitcoin unit is not a Bitcoin amount."
   }
 ]

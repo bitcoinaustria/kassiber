@@ -258,8 +258,8 @@
   {
     "id": "B-mutate-stale-context",
     "file": "crates/ai/src/mutate.rs",
-    "find": "        assert_scope(book, &data_root, state)?;\n        write(book, state)",
-    "replace": "        write(book, state)",
+    "find": "        assert_scope(book, &data_root, state)?;\n        // Only a successful capture",
+    "replace": "        // Only a successful capture",
     "expect_failing": [
       "mutating_tools_check_the_frozen_project_and_book"
     ],
@@ -527,14 +527,34 @@
     "rule": "Only a request that asked to persist (persist true or auto, or a session id) is stored."
   },
   {
-    "id": "R67-sixteen-iterations",
+    "id": "R67-long-tool-loop",
     "file": "crates/ai/src/chat/args.rs",
-    "find": "tool_loop_max_iterations = 16;",
-    "replace": "tool_loop_max_iterations = 8;",
+    "find": "            tool_loop_max_iterations = LONG_TOOL_LOOP_ITERATIONS;",
+    "replace": "            tool_loop_max_iterations = DEFAULT_TOOL_LOOP_ITERATIONS;",
     "expect_failing": [
-      "review_and_source_funds_questions_get_16_iterations"
+      "review_and_source_funds_questions_get_the_long_budget"
     ],
-    "rule": "A tool chat about review or source of funds without an explicit budget gets 16 iterations."
+    "rule": "A tool chat about review or source of funds without an explicit budget gets the long budget (48 rounds, not 24)."
+  },
+  {
+    "id": "R67-cut-off-turn-is-kept",
+    "file": "crates/ai/src/chat/turn.rs",
+    "find": "            && finish_reason != Some(\"tool_loop_max_iterations\")\n",
+    "replace": "",
+    "expect_failing": [
+      "a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did"
+    ],
+    "rule": "A new chat whose first turn ran out of rounds is saved although its answer holds no text."
+  },
+  {
+    "id": "R67-cut-off-note-reaches-the-next-turn",
+    "file": "crates/ai/src/chat/turn.rs",
+    "find": "                insert_auto_tool_context_message(&mut messages, &note);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did"
+    ],
+    "rule": "The chat's next turn after one that ran out of rounds is told which calls that turn made and how each ended."
   },
   {
     "id": "R67-cross-book-phrase",
@@ -1205,8 +1225,8 @@
   {
     "id": "S12-chat-whole-answer",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "            content.push_str(&leg.content);",
-    "replace": "            content = leg.content;",
+    "find": "            let leg = stream_leg(",
+    "replace": "            content.clear();\n            let leg = stream_leg(",
     "expect_failing": [
       "a_tool_turn_saves_every_leg_of_its_answer"
     ],
@@ -1315,7 +1335,7 @@
   {
     "id": "S12-mode-wait-recheck",
     "file": "crates/ai/src/consent.rs",
-    "find": "            if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {\n                break decision.to_owned();\n            }\n",
+    "find": "                if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses)\n                {\n                    break decision.to_owned();\n                }\n",
     "replace": "",
     "expect_failing": [
       "switching_modes_releases_a_waiting_call"
@@ -1565,8 +1585,8 @@
   {
     "id": "wire-chat-cursor-binds-every-leg",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "            content.push_str(&leg.content);",
-    "replace": "            content = leg.content;",
+    "find": "            let leg = stream_leg(",
+    "replace": "            content.clear();\n            let leg = stream_leg(",
     "expect_failing": [
       "kassiber/black_box:test_broker_chat_tool_round_and_resumed_cursor"
     ],
@@ -1727,8 +1747,8 @@
   {
     "id": "wire-attachment-restricted-withheld",
     "file": "crates/ai/src/chat_imports.rs",
-    "find": "        Ok(withhold_cell_values(&payload))",
-    "replace": "        Ok(payload)",
+    "find": "        withhold_cell_values(&payload)",
+    "replace": "        payload",
     "expect_failing": [
       "kassiber/black_box:test_attachment_import_flow_matches_python",
       "kassiber/black_box:test_attachment_import_plans_match_python"

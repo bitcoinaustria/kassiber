@@ -344,6 +344,15 @@ pub trait Book: Send {
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         Err(not_implemented("backup", "restore fingerprint"))
     }
+    fn ai_checkpoint(&self) -> Result<Option<String>, AppError> {
+        if self.status_facts()?.database_encrypted {
+            return Err(not_implemented("backup", "encrypted restore point"));
+        }
+        Ok(None)
+    }
+    fn checkpoint_counts(&self) -> Result<Value, AppError> {
+        Err(not_implemented("backup", "checkpoint counts"))
+    }
     fn backup_summary(&self) -> Result<Value, AppError> {
         Err(not_implemented("backup", "book summary"))
     }
@@ -800,6 +809,23 @@ pub trait Book: Send {
         _request: kassiber_wallets::file_import::attachment::AttachmentImport<'_>,
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "chat attachment import"))
+    }
+    /// The assistant's match of a chat's staged spreadsheet against this
+    /// book (`file_import::workbook::matching`): local and read-only.
+    fn workbook_match(
+        &mut self,
+        _request: kassiber_wallets::file_import::workbook::matching::Request<'_>,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "chat workbook matching"))
+    }
+    fn workbook_action(
+        &mut self,
+        _action: kassiber_ai::workbook::Action,
+        _path: &str,
+        _args: &Value,
+        _access: kassiber_wallets::file_import::workbook::Access,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "chat workbook action"))
     }
     /// `_local_document_reader(conn, name)`: the on-device vision provider
     /// that reads a chat's photos and PDFs.

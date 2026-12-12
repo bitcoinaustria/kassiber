@@ -11,6 +11,19 @@
 //! chat, and opening another book starts a fresh one. Queued questions, parked handoffs and pins
 //! carry the book they were made in and never run in another.
 //!
+//! The queue: a question submitted while an answer streams (or the book is loading) waits in
+//! `app.assistant.queued`, shown as a row of the queue tray above the composer
+//! (`composer::queue_tray`). Each row can be sent now (the running answer stops and this one
+//! goes next), edited (back into the composer), removed or moved to the front. ⌘↩ (Ctrl+Enter
+//! off macOS) in the composer is Send now for the first row (`composer::send_now_key`); the
+//! row's tooltip names it. Stop ends the running answer and the next queued question is sent.
+//!
+//! Files: the composer holds the files the next message adds (`files`). A submitted message
+//! takes the ready ones with it, into the queue or straight into its turn; once a turn carried
+//! them they are the chat's (`chat_files`) and every later turn names their tokens again, as
+//! the daemon resolves attachments per turn. The chat holds eight in all (`file_count`). The composer's "files in this chat" list removes any of
+//! them (`remove_chat_file`): a removed file's token is not named again.
+//!
 //! Every AI kind here is sent only from the user's own action (Enter, Send, Approve, Stop, a
 //! permission change while an answer runs), and never while AI features are off.
 
@@ -19,9 +32,8 @@ use std::collections::HashMap;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::model::{AttachmentView, FileState, Msg, MsgStatus, Role};
+use super::model::{AttachmentView, ChatFile, FileState, Msg, MsgStatus, Role};
 use super::stream;
-use super::think::ThinkParser;
 use super::{Focus, PermissionMode};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc};
@@ -51,7 +63,6 @@ pub struct Turn {
     pub request_id: String,
     pub assistant_id: String,
     pub user_id: String,
-    pub parser: ThinkParser,
     pub observed: HashMap<String, (String, String)>,
     /// `persist === false` (an Incognito turn without a saved chat).
     pub no_persist: bool,
@@ -59,40 +70,53 @@ pub struct Turn {
     pub model: String,
     /// A record arrived: the daemon started it.
     pub started: bool,
+    /// Cancel requested. Hold the queue until persistence and the terminal reply.
+    pub stopping: bool,
     pub prompt: String,
-    /// A page's handoff or an evidence continuation: its text is the page's, not the user's.
-    pub generated: bool,
+    /// The submitted draft, so a failed dispatch can restore its exact tray.
+    pub parked: Option<Parked>,
+    pub previous_page: Option<String>,
     /// Tokens this turn showed for the first time.
     pub new_files: Vec<String>,
+    /// The files this turn's message brought into the chat: given back to the composer when
+    /// the daemon refuses the turn before it starts.
+    pub carried: Vec<ChatFile>,
 }
 
-/// `QueuedPrompt`: `pin` is the item the tray showed when it was submitted (pinned or open)
-/// and `context` the whole screen context it showed (`tray::build`), or a handoff's page.
+/// Keep the same editable tray snapshot from submission through dispatch.
 #[derive(Clone)]
 pub struct Queued {
+    pub id: String,
+    /// A recovered draft requires an explicit send, even after reconnecting.
+    pub held: bool,
     pub prompt: String,
-    pub pin: Option<Focus>,
-    pub context: Value,
-    pub handoff: bool,
-    pub book: Book,
+    pub files: Vec<ChatFile>,
+    pub parked: Parked,
 }
 
-/// `ParkedHandoff`: a page's prompt waiting in the composer for a model.
 #[derive(Clone, Debug)]
 pub struct Parked {
-    pub context: Option<Value>,
+    pub context: Value,
     pub book: Book,
-    /// The user removed its page card: the draft waits without the page, which a restore
-    /// shares again (the page it was asked on, not the one open now).
     pub page_off: bool,
+    /// Page handoffs share only their own page. Ordinary questions also
+    /// capture the tray's item, chart and removals, even when all are empty.
+    pub selection: Option<super::tray::Selection>,
 }
 
-/// What a submitted question was asked under (`asked`).
-pub struct Asked {
-    pub pin: Option<Focus>,
-    pub context: Value,
-    pub handoff: bool,
-    pub book: Book,
+impl Parked {
+    pub fn page(context: Value, book: Book) -> Self {
+        Self {
+            context,
+            book,
+            page_off: false,
+            selection: None,
+        }
+    }
+
+    pub fn handoff(&self) -> bool {
+        self.selection.is_none()
+    }
 }
 
 /// An evidence continuation's own turn.
@@ -144,11 +168,14 @@ pub fn send_blocked_reason(app: &App) -> Option<String> {
     if book_now(app).is_none() {
         return Some(t("assistant:composer.loadingBook"));
     }
+    uploading(app).then(|| t("assistant:composer.attachmentUploading"))
+}
+
+pub(super) fn uploading(app: &App) -> bool {
     app.assistant
         .files
         .iter()
         .any(|f| f.state == FileState::Uploading)
-        .then(|| t("assistant:composer.attachmentUploading"))
 }
 
 pub fn has_model(app: &App) -> bool {
@@ -164,6 +191,47 @@ pub fn can_submit(app: &App) -> bool {
         && has_model(app)
         && send_blocked_reason(app).is_none()
         && app.prefs.ai_features
+}
+
+/// The chat's last answer `id` ran out of rounds before it finished (`finish_reason:
+/// "tool_loop_max_iterations"`), and nothing runs or waits to be sent: it offers Keep going.
+pub fn paused_at(app: &App, id: &str) -> bool {
+    let a = &app.assistant;
+    a.messages.last().is_some_and(|m| {
+        m.id == id
+            && m.role == Role::Assistant
+            && m.status == MsgStatus::Done
+            && m.finish_reason.as_deref() == Some("tool_loop_max_iterations")
+    }) && !a.streaming
+        && a.turn.is_none()
+        && a.queued.iter().all(|q| q.held)
+}
+
+/// Whether Keep going can send now (a model chosen, nothing blocking a send).
+pub fn can_keep_going(app: &App) -> bool {
+    has_model(app) && ready(app) && app.prefs.ai_features
+}
+
+/// Keep going: the chat's next message, an ordinary one in the interface's language, so the
+/// bubble reads as the user's and the model answers in it. The daemon tells the model what the
+/// paused turn already did (`crates/ai/src/chat/resume.rs`).
+pub fn keep_going(app: &mut App) {
+    let Some(id) = app.assistant.messages.last().map(|m| m.id.clone()) else {
+        return;
+    };
+    if !paused_at(app, &id) || !can_keep_going(app) {
+        return;
+    }
+    app.assistant.prompt_revision += 1;
+    run_turn(
+        app,
+        &t("assistant:message.keepGoingPrompt"),
+        app.assistant.messages.clone(),
+        app.assistant.session_id.clone(),
+        None,
+        None,
+        &[],
+    );
 }
 
 /// The default permission mode for a new chat (Settings → AI).
@@ -293,90 +361,71 @@ pub fn submit(app: &mut App) {
     }
 }
 
+fn has_draft(app: &App) -> bool {
+    app.assistant.parked.is_some()
+        || !app.assistant.draft.text.trim().is_empty()
+        || !app.assistant.files.is_empty()
+}
+
 /// `sendPrompt`: sent, queued or parked (true), or refused (false, the text stays).
 pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> bool {
     let trimmed = prompt.trim().to_owned();
     if trimmed.is_empty() || !app.prefs.ai_features {
         return false;
     }
-    let now = book_now(app);
-    if let Some(h) = &explicit
-        && !same_book(&h.book, now.as_ref())
-    {
-        notice_book_switched(app, false, true);
+    let from_composer = explicit.is_none();
+    let model = has_model(app);
+    if from_composer && !model {
         return false;
     }
-    if !has_model(app) {
-        // No model yet: a page's request waits in the composer, without the pin.
-        let Some(h) = explicit else { return false };
-        app.assistant.focus = None;
-        let page = h
-            .context
-            .clone()
-            .or_else(|| super::screen::current_page(app));
-        app.assistant.draft = TextEdit::new(prompt);
-        app.assistant.parked = page.map(|context| Parked {
-            context: Some(context),
-            book: h.book,
-            page_off: false,
-        });
-        return true;
-    }
-    let mut handoff = explicit;
-    if handoff.is_none() && app.assistant.parked.is_some() {
-        // A page's request shares exactly what its cards show (`tray::build`): its page, or,
-        // with the page card removed, nothing at all; never what is open now. It stays a page
-        // request, so a book switch while it waits does not hand its text to another draft.
-        let shown = super::tray::build(app).screen;
-        let Some(parked) = app.assistant.parked.take() else {
-            return false;
-        };
-        if !same_book(&parked.book, now.as_ref()) {
-            replace_draft(app, "", false);
-            notice_book_switched(app, false, true);
+    let now = book_now(app);
+    let parked = match explicit.or_else(|| app.assistant.parked.take()) {
+        Some(p) if same_book(&p.book, now.as_ref()) => p,
+        Some(p) => {
+            if from_composer && p.handoff() && app.assistant.draft.text.trim() == trimmed {
+                replace_draft(app, "", false);
+            }
+            notice_book_switched(app, !p.handoff(), p.handoff());
             return false;
         }
-        handoff = Some(Parked {
-            context: Some(shown),
-            ..parked
-        });
-    }
-    let book = match &handoff {
-        Some(h) => h.book.clone(),
-        None => match now.clone() {
-            Some(b) => b,
-            None => {
+        None => {
+            let Some(book) = now else {
                 refuse_book_loading(app, Some(&trimmed));
                 return false;
-            }
-        },
-    };
-    app.assistant.prompt_revision += 1;
-    // What the tray shows now is what this question shares, however long it waits in the queue.
-    let (pin, context) = match &handoff {
-        Some(h) => (
-            None,
-            h.context
-                .clone()
-                .unwrap_or_else(|| super::screen::current(app)),
-        ),
-        None => {
-            let shared = super::tray::build(app);
-            // A removed page card leaves out this question's page only.
-            app.assistant.page_off = false;
-            (shared.item, shared.screen)
+            };
+            super::tray::capture(app, book)
         }
     };
-    let item = Queued {
-        prompt: trimmed,
-        pin,
-        context,
-        handoff: handoff.is_some(),
-        book,
-    };
-    if handoff.is_some() {
-        app.assistant.focus = None;
+    // A page request or chart follow-up must leave a separate draft's tray intact.
+    let separate = !from_composer && has_draft(app);
+    if !separate {
+        if parked.handoff() {
+            app.assistant.focus = None;
+        } else {
+            app.assistant.page_off = false;
+        }
     }
+    if !model {
+        if separate {
+            hold(app, trimmed, parked, vec![]);
+        } else {
+            replace_draft(app, prompt, false);
+            app.assistant.parked = Some(parked);
+        }
+        return true;
+    }
+    app.assistant.prompt_revision += 1;
+    let item = Queued {
+        id: stream::make_id("queued"),
+        held: false,
+        prompt: trimmed,
+        files: if from_composer {
+            take_files(app)
+        } else {
+            vec![]
+        },
+        parked,
+    };
     if app.assistant.streaming || !ready(app) {
         app.assistant.queued.push(item);
         return true;
@@ -384,22 +433,222 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
     dispatch(app, item)
 }
 
+/// Sends `item` as the next turn. Refused (false), its files go back to the composer.
 fn dispatch(app: &mut App, item: Queued) -> bool {
     let base = app.assistant.messages.clone();
     let session = app.assistant.session_id.clone();
-    run_turn(
+    let sent = run_turn(
         app,
         &item.prompt,
         base,
         session,
         None,
-        Some(Asked {
-            pin: item.pin,
-            context: item.context,
-            handoff: item.handoff,
-            book: item.book,
-        }),
-    )
+        Some(item.parked),
+        &item.files,
+    );
+    if !sent {
+        give_back(app, item.files);
+    }
+    sent
+}
+
+// ---- Files -------------------------------------------------------------------------------------
+
+/// The composer's ready files, taken by the message being submitted. One still uploading stays
+/// for a later message.
+fn take_files(app: &mut App) -> Vec<ChatFile> {
+    let (ready, waiting): (Vec<ChatFile>, Vec<ChatFile>) = std::mem::take(&mut app.assistant.files)
+        .into_iter()
+        .partition(|f| f.state == FileState::Ready);
+    app.assistant.files = waiting;
+    ready
+}
+
+/// Files of a message that was not sent go back to the composer, ahead of what was attached
+/// since. A file of another book is dropped, never moved across books; one a turn did carry
+/// (a turn that failed after it was posted) stays the chat's.
+fn give_back(app: &mut App, files: Vec<ChatFile>) {
+    let now = book_now(app);
+    let a = &app.assistant;
+    let held = |f: &ChatFile| a.files.iter().chain(&a.chat_files).any(|c| c.key == f.key);
+    let mut back: Vec<ChatFile> = files
+        .into_iter()
+        .filter(|f| f.book.as_ref().is_none_or(|b| same_book(b, now.as_ref())))
+        .filter(|f| !held(f))
+        .collect();
+    back.append(&mut app.assistant.files);
+    app.assistant.files = back;
+}
+
+/// Every file this chat holds: the ones a sent message carried, the queued messages' and the
+/// composer's. The daemon takes eight per chat (`composer::MAX_FILES`).
+pub fn file_count(app: &App) -> usize {
+    let a = &app.assistant;
+    let queued: usize = a.queued.iter().map(|q| q.files.len()).sum();
+    a.chat_files.len() + queued + a.files.len()
+}
+
+/// The chat already holds the staged file `token`: sent, queued, or ready in the composer.
+pub fn holds_file(app: &App, token: &str) -> bool {
+    let a = &app.assistant;
+    let ready = |f: &ChatFile| f.key == token && f.state != FileState::Uploading;
+    a.chat_files.iter().any(ready)
+        || a.files.iter().any(ready)
+        || a.queued.iter().any(|q| q.files.iter().any(ready))
+}
+
+/// Remove (the composer's "files in this chat" list): the chat lets go of the sent file `key`.
+/// Later turns no longer name its token, so the daemon no longer offers it to the model; what
+/// earlier turns already read of it stays in the conversation.
+pub fn remove_chat_file(app: &mut App, key: &str) {
+    let a = &mut app.assistant;
+    a.chat_files.retain(|f| f.key != key);
+    a.shown.remove(key);
+    if a.chat_files.is_empty() {
+        a.files_menu = None;
+    }
+}
+
+/// A question shared this page context: the chat has shown its page card (`tray::page_known`).
+fn note_page(app: &mut App, context: &Value) {
+    if let Some(route) = context["route"].as_str() {
+        app.assistant.page_shared = Some(route.to_owned());
+    }
+}
+
+// ---- The queue ---------------------------------------------------------------------------------
+
+fn queued_at(app: &App, id: &str) -> Option<usize> {
+    app.assistant.queued.iter().position(|q| q.id == id)
+}
+
+/// Move to front: the queued question `id` is sent next.
+pub fn move_to_front(app: &mut App, id: &str) {
+    if let Some(i) = queued_at(app, id) {
+        let item = app.assistant.queued.remove(i);
+        app.assistant.queued.insert(0, item);
+    }
+}
+
+/// Send now (Nativ's Steer): the running answer stops as Stop stops it, and the queued question
+/// `id` is sent once that turn finishes saving. If the queue is waiting for the book or the
+/// provider settings, the question only moves to the front.
+pub fn send_now(app: &mut App, id: &str) {
+    // Editing another question can park a draft consisting only of files.
+    // Even the keyboard shortcut must leave the running answer alone.
+    if queued_at(app, id).is_none_or(|i| app.assistant.queued[i].prompt.is_empty()) {
+        return;
+    }
+    move_to_front(app, id);
+    app.assistant.queued[0].held = false;
+    if app.assistant.streaming {
+        abort(app);
+    }
+}
+
+/// Remove: the queued question `id` and its files are dropped.
+pub fn remove_queued(app: &mut App, id: &str) {
+    app.assistant.queued.retain(|q| q.id != id);
+}
+
+/// A separate draft keeps its own files and book. Only Send now or a
+/// resubmission from the composer can release it.
+fn hold(app: &mut App, prompt: String, parked: Parked, files: Vec<ChatFile>) {
+    app.assistant.queued.push(Queued {
+        id: stream::make_id("queued"),
+        held: true,
+        prompt,
+        parked,
+        files,
+    });
+}
+
+fn hold_draft(app: &mut App, draft: String, book: Book) {
+    let files = take_files(app);
+    if draft.is_empty() && files.is_empty() {
+        return;
+    }
+    let parked = app
+        .assistant
+        .parked
+        .take()
+        .unwrap_or_else(|| super::tray::capture(app, book));
+    hold(app, draft, parked, files);
+}
+
+/// Never merge another draft into a page handoff: the latter must be
+/// discarded on book switch. Keep distinct tray selections separate too.
+pub fn edit_queued(app: &mut App, id: &str) {
+    // Upload completions are delivered to the composer that started them.
+    if uploading(app) {
+        return;
+    }
+    let Some(i) = queued_at(app, id) else {
+        return;
+    };
+    let draft = app.assistant.draft.text.trim().to_owned();
+    let row = &app.assistant.queued[i];
+    let separate = !app.assistant.files.is_empty()
+        || (!draft.is_empty()
+            && (row.held
+                || (!row.files.is_empty() && same_book(&row.parked.book, book_now(app).as_ref()))
+                || row.parked.handoff()
+                || app.assistant.parked.is_some()));
+    if separate {
+        let Some(book) = book_now(app) else {
+            refuse_book_loading(app, None);
+            return;
+        };
+        hold_draft(app, draft.clone(), book);
+    }
+    let item = app.assistant.queued.remove(i);
+    let text = if draft.is_empty() || separate {
+        item.prompt
+    } else {
+        format!("{}\n\n{draft}", item.prompt)
+    };
+    replace_draft(app, &text, true);
+    app.assistant.parked = Some(item.parked);
+    give_back(app, item.files);
+}
+
+/// Strip stale context and files even while the new book's model is loading.
+/// Only submitted questions advance automatically.
+fn send_next(app: &mut App) -> bool {
+    if app.assistant.streaming || app.assistant.queued.is_empty() {
+        return false;
+    }
+    let Some(now) = book_now(app) else {
+        return false;
+    };
+    let stale: Vec<_> = app
+        .assistant
+        .queued
+        .extract_if(.., |q| q.parked.book != now)
+        .collect();
+    if stale.is_empty() {
+        if !effort_seeded(app) || !has_model(app) {
+            return false;
+        }
+        let Some(i) = app.assistant.queued.iter().position(|q| !q.held) else {
+            return false;
+        };
+        let next = app.assistant.queued.remove(i);
+        dispatch(app, next);
+        return true;
+    }
+    // Their files were staged for the other book: dropped with them.
+    let own: Vec<String> = stale
+        .iter()
+        .filter(|q| !q.parked.handoff() && !q.prompt.is_empty())
+        .map(|q| q.prompt.clone())
+        .collect();
+    return_to_draft(app, &own);
+    let generated = stale.iter().any(|q| q.parked.handoff());
+    if !own.is_empty() || generated {
+        notice_book_switched(app, !own.is_empty(), generated);
+    }
+    true
 }
 
 /// The pin to send now: none once the open book is another.
@@ -437,7 +686,8 @@ pub fn run_turn(
     base: Vec<Msg>,
     session: Option<String>,
     evidence: Option<EvidenceTurn>,
-    asked: Option<Asked>,
+    asked: Option<Parked>,
+    files: &[ChatFile],
 ) -> bool {
     if !app.prefs.ai_features || app.assistant.streaming {
         return false;
@@ -450,7 +700,7 @@ pub fn run_turn(
     else {
         return false;
     };
-    let generated = evidence.is_some() || asked.as_ref().is_some_and(|a| a.handoff);
+    let generated = asked.as_ref().is_none_or(Parked::handoff);
     let turn_book = match (&evidence, &asked) {
         (Some(e), _) => Some(e.book.clone()),
         (None, Some(a)) => Some(a.book.clone()),
@@ -464,14 +714,32 @@ pub fn run_turn(
         .into_iter()
         .filter(|m| m.role != Role::System)
         .collect();
+    // What this message brings into the chat: its own files (`files`), and for an evidence
+    // continuation the file it is about, when that still waits in the composer.
+    let evidence_file = evidence.as_ref().and_then(|e| e.attachment.clone());
+    let mut adds: Vec<ChatFile> = files
+        .iter()
+        .filter(|f| f.state == FileState::Ready)
+        .cloned()
+        .collect();
+    if let Some(tok) = &evidence_file {
+        let waiting = app.assistant.files.iter();
+        adds.extend(
+            waiting
+                .filter(|f| f.key == *tok && f.state == FileState::Ready)
+                .cloned(),
+        );
+    }
+    adds.retain(|f| !app.assistant.chat_files.iter().any(|c| c.key == f.key));
+    // Every turn names the chat's files again, then the ones this message adds.
     let mut sent: Vec<(String, AttachmentView, Option<Book>)> = app
         .assistant
-        .files
+        .chat_files
         .iter()
-        .filter(|f| f.state != FileState::Uploading)
+        .chain(&adds)
         .map(|f| (f.key.clone(), f.view.clone(), f.book.clone()))
         .collect();
-    if let Some(tok) = evidence.as_ref().and_then(|e| e.attachment.clone())
+    if let Some(tok) = evidence_file
         && !sent.iter().any(|(k, _, _)| *k == tok)
     {
         sent.push((tok, AttachmentView::default(), Some(turn_book.clone())));
@@ -491,6 +759,7 @@ pub fn run_turn(
     if bound.is_none() {
         app.assistant.book = Some(turn_book.clone());
     }
+    app.assistant.resume_book = None;
     app.assistant.turn_revision = app.assistant.prompt_revision;
     app.assistant.turn_generation = app.assistant.generation;
     let mut messages: Vec<Value> = base
@@ -498,10 +767,14 @@ pub fn run_turn(
         .map(|m| json!({"role": role_str(m.role), "content": m.content}))
         .collect();
     messages.push(json!({"role": "user", "content": prompt}));
-    let seed = app.assistant.seed_pending && session.is_none();
-    app.assistant.seed_pending = false;
-    let seed_notices: Vec<Value> = if seed {
+    let seed = app
+        .assistant
+        .seed_pending
+        .as_ref()
+        .filter(|_| session.is_none());
+    let seed_notices: Vec<Value> = if let Some(seed) = seed {
         base.iter()
+            .take(seed.count)
             .enumerate()
             .filter(|(_, m)| m.role == Role::Assistant && !m.notices.is_empty())
             .map(|(i, m)| json!({"index": i, "notices": m.notices}))
@@ -517,15 +790,12 @@ pub fn run_turn(
     for (k, _) in &new_files {
         app.assistant.shown.insert(k.clone());
     }
-    // A file a sent message already carried stays with the chat, marked "In this chat".
-    for f in app
-        .assistant
+    // A file a sent message carried is the chat's from here on: its bubble shows it, and the
+    // composer keeps only what the next message adds.
+    app.assistant
         .files
-        .iter_mut()
-        .filter(|f| new_files.iter().any(|(k, _)| *k == f.key))
-    {
-        f.state = FileState::Sent;
-    }
+        .retain(|f| !adds.iter().any(|c| c.key == f.key));
+    app.assistant.chat_files.extend(adds.iter().cloned());
     let effort = app.assistant.effort.clone();
     let fast = app.assistant.fast_mode && super::picker::fast_supported(app);
     let options = if effort == "auto" && !fast {
@@ -547,15 +817,18 @@ pub fn run_turn(
         .get(&provider)
         .cloned()
         .unwrap_or_else(|| "full".into());
-    // A turn without a submitted question (an evidence continuation, an edited message) shares
-    // what the tray shows now.
+    // Keep going leaves the draft and its tray alone.
     let (asked_ctx, asked_item) = match &asked {
-        Some(a) => (a.context.clone(), a.pin.clone()),
-        None => {
+        Some(p) => {
+            let shared = super::tray::snapshot(p);
+            (shared.screen, shared.item)
+        }
+        None if evidence.is_some() => {
             let shared = super::tray::build(app);
             app.assistant.page_off = false;
             (shared.screen, shared.item)
         }
+        None => (Value::Null, None),
     };
     let item_live = asked_item
         .as_ref()
@@ -566,8 +839,8 @@ pub fn run_turn(
         .or_else(|| {
             asked
                 .as_ref()
-                .filter(|a| a.handoff)
-                .map(|a| a.context.clone())
+                .filter(|p| p.handoff())
+                .map(|_| asked_ctx.clone())
         });
     let asked_read = asked_item.as_ref().is_some_and(|p| p.read);
     let (screen, is_context) = turn_context(page_ctx, asked_ctx, item_live);
@@ -593,9 +866,15 @@ pub fn run_turn(
     }
     if let Some(s) = &session {
         args["session_id"] = json!(s);
+    } else {
+        args["conversation_id"] = json!(app.assistant.conversation_id);
     }
-    if seed {
+    if let Some(seed) = seed {
         args["seed_history"] = json!(true);
+        args["seed_count"] = json!(seed.count.min(base.len()));
+        if let Some(source) = &seed.source {
+            args["seed_session_id"] = json!(source);
+        }
         if !seed_notices.is_empty() {
             args["seed_notices"] = json!(seed_notices);
         }
@@ -640,20 +919,24 @@ pub fn run_turn(
         );
         return false;
     };
+    let previous_page = app.assistant.page_shared.clone();
+    note_page(app, &screen);
     app.assistant.streaming = true;
     app.assistant.turn = Some(Turn {
         request_id,
         assistant_id,
         user_id,
-        parser: ThinkParser::default(),
         observed: HashMap::new(),
         no_persist,
         provider,
         model,
         started: false,
+        stopping: false,
         prompt: prompt.to_owned(),
-        generated,
+        parked: asked,
+        previous_page,
         new_files: new_files.into_iter().map(|(k, _)| k).collect(),
+        carried: adds,
     });
     app.assistant.thread.anchor_new_turn = true;
     true
@@ -692,8 +975,12 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
         return;
     };
     turn.started = true;
+    let stopping = turn.stopping;
     if let Some(kind) = stream::completed_mutation(&mut turn.observed, envelope) {
         on_mutation(app, &kind);
+    }
+    if stopping {
+        return;
     }
     if envelope["kind"].as_str() == Some("ai.chat.tool_consent_required")
         && let Some(req) = stream::consent_request(&envelope["data"])
@@ -709,12 +996,8 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
         return;
     };
     let id = turn.assistant_id.clone();
-    let mut parser = std::mem::take(&mut turn.parser);
     if let Some(m) = answer_mut(app, &id) {
-        stream::apply_record(m, envelope, &mut parser, false);
-    }
-    if let Some(turn) = app.assistant.turn.as_mut() {
-        turn.parser = parser;
+        stream::apply_record(m, envelope, false);
     }
 }
 
@@ -737,28 +1020,60 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
     let turn = app.assistant.turn.take().expect("turn");
     app.assistant.streaming = false;
     app.assistant.pending_consents.clear();
-    let mut parser = turn.parser;
     if let Some(e) = &r.error {
         let code = r.error_detail["code"]
             .as_str()
             .unwrap_or("unknown_error")
             .to_owned();
-        let refused = code == "stale_context" && !turn.started;
-        if refused {
+        let unsent = r.error_detail["dispatch_failed"] == true;
+        if !turn.started && (code == "stale_context" || unsent) {
             // Nothing ran: drop the turn it never had.
+            app.assistant.page_shared = turn.previous_page;
             app.assistant
                 .messages
                 .retain(|m| m.id != turn.user_id && m.id != turn.assistant_id);
             for k in &turn.new_files {
                 app.assistant.shown.remove(k);
-                for f in app.assistant.files.iter_mut().filter(|f| f.key == *k) {
-                    f.state = FileState::Ready;
-                }
             }
-            refuse_in_other_book(app, &turn.prompt, turn.generated);
+            // Its files were never sent: back to the composer, for the message that will be.
+            app.assistant
+                .chat_files
+                .retain(|f| !turn.carried.iter().any(|c| c.key == f.key));
+            if let Some(parked) = turn.parked {
+                if !same_book(&parked.book, book_now(app).as_ref()) || (!unsent && parked.handoff())
+                {
+                    refuse_in_other_book(app, &turn.prompt, parked.handoff());
+                    return;
+                }
+                if has_draft(app) {
+                    hold(app, turn.prompt, parked, turn.carried);
+                } else {
+                    replace_draft(app, &turn.prompt, false);
+                    app.assistant.parked = Some(parked);
+                    give_back(app, turn.carried);
+                }
+            } else {
+                give_back(app, turn.carried);
+            }
+            if unsent {
+                app.assistant.error = Some(t("assistant:message.chatFailed"));
+            } else {
+                notice_book_switched(app, true, false);
+            }
             return;
         }
-        if code == "not_found" {
+        if let Some(recovery) = super::model::recovery(&r.data["provenance"]) {
+            if !turn.no_persist
+                && let Some(id) = r.data["session_id"].as_str()
+            {
+                app.assistant.session_id = Some(id.to_owned());
+                app.assistant.seed_pending = None;
+            }
+            if let Some(m) = answer_mut(app, &turn.assistant_id) {
+                m.provenance = Some(recovery);
+                m.finish_reason = Some("error".into());
+            }
+        } else if code == "not_found" {
             app.assistant.session_id = None;
         }
         fail_answer(app, &turn.assistant_id, &code, e);
@@ -766,14 +1081,16 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
     }
     let d = &r.data;
     let finish = d["finish_reason"].as_str().map(str::to_owned);
-    let tail = parser.flush();
-    if !turn.no_persist {
-        app.assistant.session_id = d["session_id"].as_str().map(str::to_owned);
+    // History off skips this exchange but the saved conversation still
+    // owns the continuation note.
+    if !turn.no_persist
+        && let Some(id) = d["session_id"].as_str()
+    {
+        app.assistant.session_id = Some(id.to_owned());
+        app.assistant.seed_pending = None;
     }
     if let Some(m) = answer_mut(app, &turn.assistant_id) {
-        m.content.push_str(&tail.content);
-        stream::append_thinking(m, &tail.thinking);
-        m.status = stream::terminal_status(finish.as_deref(), false);
+        m.status = stream::terminal_status(finish.as_deref(), turn.stopping);
         m.finish_reason = finish;
         m.provider = Some(
             d["provider"]
@@ -799,12 +1116,19 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
     if !expired.is_empty() {
         let names: Vec<String> = app
             .assistant
-            .files
+            .chat_files
             .iter()
             .filter(|f| expired.contains(&f.key))
             .map(|f| f.view.filename.clone())
             .collect();
-        app.assistant.files.retain(|f| !expired.contains(&f.key));
+        let a = &mut app.assistant;
+        a.chat_files.retain(|f| !expired.contains(&f.key));
+        a.files.retain(|f| !expired.contains(&f.key));
+        for q in a.queued.iter_mut() {
+            q.files.retain(|f| !expired.contains(&f.key));
+        }
+        a.queued
+            .retain(|q| !q.prompt.is_empty() || !q.files.is_empty());
         let n = expired.len();
         app.toast(
             ToastTone::Warning,
@@ -821,16 +1145,20 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
 
 /// `cancelActiveRequest`: `ai.chat.cancel` for the running request; late records are dropped.
 fn cancel_active(app: &mut App) {
-    let Some(turn) = app.assistant.turn.take() else {
+    let Some(turn) = app.assistant.turn.as_mut().filter(|t| !t.stopping) else {
         return;
     };
-    app.assistant.streaming = false;
+    turn.stopping = true;
+    let request_id = turn.request_id.clone();
+    let id = turn.assistant_id.clone();
+    if let Some(m) = answer_mut(app, &id) {
+        m.status = MsgStatus::Cancelled;
+    }
     let _ = app.send(
         "ai.chat.cancel",
-        json!({"target_request_id": turn.request_id}),
+        json!({"target_request_id": request_id}),
         "assistant.cancel",
     );
-    app.assistant.cancelled_turn = Some(turn.assistant_id);
 }
 
 /// Stop (`abort`): the running answer ends here, marked stopped by the user.
@@ -838,23 +1166,19 @@ pub fn abort(app: &mut App) {
     app.assistant.draft.focused = true;
     cancel_active(app);
     app.assistant.pending_consents.clear();
-    if let Some(id) = app.assistant.cancelled_turn.take()
-        && let Some(m) = answer_mut(app, &id)
-    {
-        m.status = MsgStatus::Cancelled;
-    }
 }
 
 /// `reset()` of the stream: the running turn is cancelled and detached; an empty conversation.
 fn reset_stream(app: &mut App) {
     cancel_active(app);
-    app.assistant.cancelled_turn = None;
+    app.assistant.turn = None;
     let a = &mut app.assistant;
     a.messages.clear();
     a.streaming = false;
     a.error = None;
     a.pending_consents.clear();
     a.session_id = None;
+    a.conversation_id = crate::settings::model::uuid_v4();
     a.synthetic = false;
     // A fresh thread, keeping the column widths already laid out.
     a.thread = super::thread::State {
@@ -874,6 +1198,7 @@ pub fn load_messages(app: &mut App, messages: Vec<Msg>, session: Option<String>)
     a.error = None;
     a.pending_consents.clear();
     a.session_id = session;
+    a.conversation_id = crate::settings::model::uuid_v4();
     a.synthetic = false;
     // A fresh thread, keeping the column widths already laid out.
     a.thread = super::thread::State {
@@ -890,8 +1215,11 @@ fn clear_evidence(app: &mut App) {
 /// `startFreshConversation`: the Incognito choice stays; the mode returns to the default.
 pub fn start_fresh(app: &mut App) {
     clear_evidence(app);
-    app.assistant.seed_pending = false;
+    app.assistant.seed_pending = None;
+    app.assistant.page_shared = None;
     app.assistant.files.clear();
+    app.assistant.chat_files.clear();
+    app.assistant.files_menu = None;
     app.assistant.uploads.clear();
     app.assistant.upload_busy = false;
     app.assistant.shown.clear();
@@ -903,6 +1231,7 @@ pub fn start_fresh(app: &mut App) {
 
 /// `clearChat` (Clear chat, New chat).
 pub fn clear_chat(app: &mut App) {
+    app.assistant.queue_menu = None;
     app.assistant.menu = None;
     app.assistant.queued.clear();
     app.assistant.focus = None;
@@ -1084,17 +1413,51 @@ fn on_mode_reply(app: &mut App, r: &Reply) {
 
 // ---- Branch and edit ---------------------------------------------------------------------------
 
-/// The user and assistant turns with text, as a saved chat keeps them.
+pub struct Seed {
+    source: Option<String>,
+    // A later saved retry must not seed intervening Incognito turns.
+    count: usize,
+}
+
+/// Keep local recovery links even when a write produced no answer text.
 fn kept(messages: &[Msg]) -> Vec<Msg> {
     messages
         .iter()
-        .filter(|m| matches!(m.role, Role::User | Role::Assistant) && !m.content.is_empty())
-        .map(|m| {
+        .filter(|m| matches!(m.role, Role::User | Role::Assistant))
+        .filter_map(|m| {
             let mut n = Msg::new(stream::make_id("msg"), m.role, m.content.clone());
             n.notices = m.notices.clone();
-            n
+            if m.role == Role::Assistant {
+                n.provenance = m.provenance.as_ref().and_then(super::model::recovery);
+                if n.provenance.is_some() && m.status == MsgStatus::Error {
+                    n.status = MsgStatus::Error;
+                    n.finish_reason = Some("error".into());
+                }
+            }
+            (!n.content.is_empty() || n.provenance.is_some()).then_some(n)
         })
         .collect()
+}
+
+fn hold_queue(app: &mut App) {
+    for row in &mut app.assistant.queued {
+        row.held = true;
+    }
+}
+
+fn prepare_branch(app: &mut App, count: usize) {
+    clear_evidence(app);
+    hold_queue(app);
+    let a = &mut app.assistant;
+    if let Some(seed) = &mut a.seed_pending {
+        seed.count = seed.count.min(count);
+    } else {
+        a.seed_pending = Some(Seed {
+            source: a.session_id.clone(),
+            count,
+        });
+    }
+    a.page_shared = None;
 }
 
 /// `branchFromMessage`: a fresh, unsaved conversation up to and including `id`.
@@ -1109,9 +1472,7 @@ pub fn branch(app: &mut App, id: &str) {
     if entries.is_empty() {
         return;
     }
-    clear_evidence(app);
-    app.assistant.queued.clear();
-    app.assistant.seed_pending = true;
+    prepare_branch(app, entries.len());
     load_messages(app, entries, None);
 }
 
@@ -1131,53 +1492,67 @@ pub fn edit(app: &mut App, id: &str, next: &str) {
     if trimmed.is_empty() || !has_model(app) {
         return;
     }
-    clear_evidence(app);
-    let prior = kept(&app.assistant.messages[..i]);
-    app.assistant.queued.clear();
-    app.assistant.seed_pending = true;
-    app.assistant.thread.editing = None;
-    load_messages(app, prior.clone(), None);
-    if !ready(app) {
-        let Some(book) = book_now(app) else {
-            refuse_book_loading(app, Some(&trimmed));
-            return;
-        };
-        let shared = super::tray::build(app);
-        app.assistant.page_off = false;
-        let item = Queued {
-            prompt: trimmed,
-            pin: shared.item,
-            context: shared.screen,
-            handoff: false,
-            book,
-        };
-        app.assistant.queued = vec![item];
+    let Some(book) = book_now(app) else {
+        refuse_book_loading(app, Some(&trimmed));
         return;
+    };
+    let parked = super::tray::capture(app, book);
+    // Editing a posted message does not submit the composer's draft.
+    if !has_draft(app) {
+        app.assistant.page_off = false;
     }
-    run_turn(app, &trimmed, prior, None, None, None);
+    let prior = kept(&app.assistant.messages[..i]);
+    prepare_branch(app, prior.len());
+    app.assistant.thread.editing = None;
+    load_messages(app, prior, None);
+    let item = Queued {
+        id: stream::make_id("queued"),
+        held: false,
+        prompt: trimmed,
+        files: vec![],
+        parked,
+    };
+    if !ready(app) {
+        app.assistant.queued.insert(0, item);
+    } else {
+        dispatch(app, item);
+    }
 }
 
 // ---- Saved chats -------------------------------------------------------------------------------
 
-/// `resumeSession` after its read: a fresh conversation bound to the saved chat and its book.
 pub fn resumed(app: &mut App, messages: Vec<Msg>, id: Option<String>) {
     // Another book opened (or the chat was cleared) meanwhile.
     let now = book_now(app);
     let Some(book) = app.assistant.resume_book.take() else {
         return;
     };
-    if app.assistant.generation != app.assistant.resume_generation
+    if app.assistant.turn.is_some()
+        || app.assistant.streaming
+        || app.assistant.generation != app.assistant.resume_generation
         || !same_book(&book, now.as_ref())
     {
         return;
     }
+    hold_queue(app);
+    hold_draft(
+        app,
+        app.assistant.draft.text.trim().to_owned(),
+        book.clone(),
+    );
     let a = &mut app.assistant;
-    a.queued.clear();
+    a.page_off = false;
     a.incognito = false;
+    a.page_shared = None;
+    a.chat_files.clear();
+    a.files_menu = None;
+    a.queue_menu = None;
+    a.uploads.clear();
+    a.upload_busy = false;
     a.files.clear();
     a.shown.clear();
     a.focus = None;
-    a.seed_pending = false;
+    a.seed_pending = None;
     replace_draft(app, "", false);
     let mode = id
         .as_ref()
@@ -1264,7 +1639,7 @@ pub fn poll(app: &mut App) -> bool {
     if let (Some(bound), Some(n)) = (app.assistant.book.clone(), now.as_ref())
         && bound != *n
     {
-        let had_file = !app.assistant.files.is_empty();
+        let had_file = file_count(app) > 0;
         start_fresh(app);
         if had_file {
             app.toast(
@@ -1281,37 +1656,26 @@ pub fn poll(app: &mut App) -> bool {
             app.assistant.focus = None;
             changed = true;
         }
-        if app.assistant.parked.as_ref().is_some_and(|p| p.book != *n) {
-            replace_draft(app, "", false);
-            notice_book_switched(app, false, true);
+        if let Some(p) = app.assistant.parked.take_if(|p| p.book != *n) {
+            if p.handoff() {
+                replace_draft(app, "", false);
+            }
+            notice_book_switched(app, !p.handoff(), p.handoff());
             changed = true;
         }
     }
     // The queue sends its next question once the answer ended and the book is ready.
-    if !app.assistant.streaming && !app.assistant.queued.is_empty() && ready(app) && has_model(app)
+    changed |= send_next(app);
+    // The files list goes with its last file.
+    if app.assistant.files_menu.is_some() && app.assistant.chat_files.is_empty() {
+        app.assistant.files_menu = None;
+        changed = true;
+    }
+    // A row's menu goes with its row.
+    if let Some(id) = &app.assistant.queue_menu
+        && queued_at(app, id).is_none()
     {
-        let stale: Vec<Queued> = app
-            .assistant
-            .queued
-            .iter()
-            .filter(|q| !same_book(&q.book, now.as_ref()))
-            .cloned()
-            .collect();
-        if !stale.is_empty() {
-            app.assistant
-                .queued
-                .retain(|q| same_book(&q.book, now.as_ref()));
-            let own: Vec<String> = stale
-                .iter()
-                .filter(|q| !q.handoff)
-                .map(|q| q.prompt.clone())
-                .collect();
-            return_to_draft(app, &own);
-            notice_book_switched(app, !own.is_empty(), own.len() < stale.len());
-        } else {
-            let next = app.assistant.queued.remove(0);
-            dispatch(app, next);
-        }
+        app.assistant.queue_menu = None;
         changed = true;
     }
     changed
@@ -1328,7 +1692,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1362,6 +1726,686 @@ mod tests {
         );
         let plain = json!({"route": "/overview"});
         assert_eq!(turn_context(None, plain.clone(), None), (plain, false));
+    }
+
+    fn book() -> Book {
+        ("w".to_owned(), "p".to_owned())
+    }
+
+    /// An app that can send: the book's ids known, a model chosen in it, AI features on.
+    pub(in crate::assistant) fn ready_app() -> App {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            Reply {
+                kind: "ui.profiles.snapshot".into(),
+                data: json!({"activeWorkspaceId": "w", "activeProfileId": "p"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        let stub = crate::assistant::model::Provider::parse_list(&json!({"providers": [
+            {"name": "stub", "base_url": "http://localhost:9/v1", "kind": "local"}]}));
+        let row = crate::assistant::model::RowId::of(&stub[0]);
+        app.assistant.providers = crate::app::Load::Ready(stub);
+        crate::assistant::choose(&mut app, row, "stub-model".into());
+        app.assistant.selection_settled = true;
+        assert!(ready(&app) && has_model(&app));
+        app
+    }
+
+    /// A staged file of the open book, as an upload leaves it in the composer.
+    fn file(app: &mut App, key: &str, state: FileState) -> ChatFile {
+        app.assistant.book = Some(book());
+        ChatFile {
+            key: key.into(),
+            view: AttachmentView {
+                filename: format!("{key}.csv"),
+                kind: Some("delimited".into()),
+                size_bytes: Some(3),
+            },
+            state,
+            book: Some(book()),
+        }
+    }
+
+    fn keys(files: &[ChatFile]) -> Vec<&str> {
+        files.iter().map(|f| f.key.as_str()).collect()
+    }
+
+    /// The running turn's request and answer ids, with the quiet app's own transport answers
+    /// dropped so the test answers the request itself.
+    fn running(app: &mut App) -> (String, String) {
+        crate::app::tests::drop_answers(app);
+        let t = app.assistant.turn.as_ref().expect("a turn runs");
+        (t.request_id.clone(), t.assistant_id.clone())
+    }
+
+    fn answer<'a>(app: &'a App, id: &str) -> &'a Msg {
+        let found = app.assistant.messages.iter().find(|m| m.id == id);
+        found.expect("the answer")
+    }
+
+    fn chats(app: &App) -> Vec<&Value> {
+        let sent = app.sent.iter().filter(|(k, _)| k == "ai.chat");
+        sent.map(|(_, a)| a).collect()
+    }
+
+    fn delta(request: &str, text: &str) -> Value {
+        json!({"kind": "ai.chat.delta", "request_id": request, "data": {"delta": {"content": text}}})
+    }
+
+    /// Send now waits for the stopped turn's session before starting the selected row.
+    #[test]
+    fn send_now_stops_the_answer_and_its_late_records_miss_the_new_turn() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        let (r1, a1) = running(&mut app);
+        assert!(send_prompt(&mut app, "Second?", None));
+        assert!(send_prompt(&mut app, "Third?", None));
+        assert_eq!(app.assistant.queued.len(), 2, "both wait behind the answer");
+        on_progress(&mut app, "assistant.chat", &delta(&r1, "One"));
+        let third = app.assistant.queued[1].id.clone();
+
+        send_now(&mut app, &third);
+        assert_eq!(chats(&app).len(), 1);
+        on_progress(&mut app, "assistant.chat", &delta(&r1, " late"));
+        assert_eq!(answer(&app, &a1).content, "One");
+        poll(&mut app);
+        assert_eq!(chats(&app).len(), 1);
+        crate::app::tests::answer(
+            &mut app,
+            &r1,
+            "ai.chat",
+            json!({"finish_reason":"cancelled", "session_id":"old"}),
+        );
+        app.pump();
+        poll(&mut app);
+        let (r3, a3) = running(&mut app);
+        assert_ne!(r3, r1);
+        assert_eq!(chats(&app)[1]["session_id"], "old");
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, a)| k == "ai.chat.cancel" && a["target_request_id"] == r1)
+        );
+        assert_eq!(answer(&app, &a1).status, MsgStatus::Cancelled);
+        assert_eq!(chats(&app).len(), 2);
+        assert_eq!(
+            chats(&app)[1]["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["content"],
+            "Third?"
+        );
+        let waiting: Vec<&str> = app
+            .assistant
+            .queued
+            .iter()
+            .map(|q| q.prompt.as_str())
+            .collect();
+        assert_eq!(waiting, ["Second?"]);
+
+        on_progress(&mut app, "assistant.chat", &delta(&r1, " late"));
+        assert_eq!(answer(&app, &a3).content, "");
+        // The new turn's own records and terminal land on it.
+        on_progress(&mut app, "assistant.chat", &delta(&r3, "Three."));
+        crate::app::tests::answer(&mut app, &r3, "ai.chat", json!({"finish_reason": "stop"}));
+        app.pump();
+        assert_eq!(answer(&app, &a3).content, "Three.");
+        assert_eq!(answer(&app, &a3).status, MsgStatus::Done);
+        assert!(!app.assistant.streaming);
+        // The queue goes on with what was ahead of it.
+        assert!(poll(&mut app));
+        assert_eq!(chats(&app).len(), 3);
+        assert!(app.assistant.queued.is_empty());
+    }
+
+    /// Stop ends the running answer and the next queued question is sent. Send now with
+    /// nothing streaming (the queue waits for the provider settings) only reorders.
+    #[test]
+    fn stop_sends_the_next_and_send_now_reorders_a_waiting_queue() {
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "First?", None));
+        let (r1, a1) = running(&mut app);
+        assert!(send_prompt(&mut app, "Second?", None));
+        abort(&mut app);
+        assert_eq!(answer(&app, &a1).status, MsgStatus::Cancelled);
+        crate::app::tests::answer(
+            &mut app,
+            &r1,
+            "ai.chat",
+            json!({"finish_reason":"cancelled"}),
+        );
+        app.pump();
+        assert!(poll(&mut app));
+        assert_eq!(chats(&app).len(), 2, "the next question went out");
+        assert!(app.assistant.queued.is_empty());
+
+        let mut app = ready_app();
+        app.assistant.selection_settled = false;
+        assert!(send_prompt(&mut app, "One", None));
+        assert!(send_prompt(&mut app, "Two", None));
+        let two = app.assistant.queued[1].id.clone();
+        send_now(&mut app, &two);
+        let order: Vec<&str> = app
+            .assistant
+            .queued
+            .iter()
+            .map(|q| q.prompt.as_str())
+            .collect();
+        assert_eq!(order, ["Two", "One"]);
+        assert!(
+            chats(&app).is_empty(),
+            "nothing is sent before the book is ready"
+        );
+        let one = app.assistant.queued[1].id.clone();
+        move_to_front(&mut app, &one);
+        assert_eq!(app.assistant.queued[0].prompt, "One");
+    }
+
+    /// A queued question owns the files it was submitted with: one still uploading, or attached
+    /// later, belongs to a later message. Edit waits for uploads and keeps the drafts
+    /// separate. Remove drops the question with its files. All of them count
+    /// toward the chat's eight.
+    #[test]
+    fn a_queued_question_owns_its_files() {
+        let mut app = ready_app();
+        app.assistant.streaming = true;
+        let (a, up) = (
+            file(&mut app, "doc-a", FileState::Ready),
+            file(&mut app, "up-1", FileState::Uploading),
+        );
+        app.assistant.files = vec![a, up];
+        assert!(send_prompt(&mut app, "With a file", None));
+        assert_eq!(keys(&app.assistant.queued[0].files), ["doc-a"]);
+        assert_eq!(
+            keys(&app.assistant.files),
+            ["up-1"],
+            "the upload waits for a later message"
+        );
+        let b = file(&mut app, "doc-b", FileState::Ready);
+        app.assistant.files.push(b);
+        assert!(send_prompt(&mut app, "Second", None));
+        assert_eq!(keys(&app.assistant.queued[1].files), ["doc-b"]);
+        assert_eq!(file_count(&app), 3);
+        assert!(holds_file(&app, "doc-a") && !holds_file(&app, "up-1"));
+
+        app.assistant.draft = TextEdit::new("typing");
+        let first = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &first);
+        assert_eq!(app.assistant.draft.text, "typing");
+        assert_eq!(app.assistant.queued.len(), 2);
+        app.assistant.files[0].state = FileState::Ready;
+        edit_queued(&mut app, &first);
+        assert_eq!(app.assistant.draft.text, "With a file");
+        assert!(app.assistant.draft.focused);
+        assert_eq!(keys(&app.assistant.files), ["doc-a"]);
+        let held = &app.assistant.queued[1];
+        assert!(held.held);
+        assert_eq!(held.prompt, "typing");
+        assert_eq!(keys(&held.files), ["up-1"]);
+
+        let second = app.assistant.queued[0].id.clone();
+        remove_queued(&mut app, &second);
+        assert_eq!(app.assistant.queued.len(), 1);
+        assert_eq!(file_count(&app), 2, "its file went with it");
+    }
+
+    #[test]
+    fn a_page_request_leaves_the_drafts_transaction_pinned() {
+        let mut app = ready_app();
+        let model = app.assistant.selection.take();
+        crate::assistant::ask_about(&mut app, "tx-1", None, false);
+        crate::assistant::hand_off(&mut app, "Fix this");
+        assert!(app.assistant.queued[0].held);
+        app.assistant.selection = model;
+        submit(&mut app);
+        let sent = chats(&app)[0];
+        assert_eq!(sent["screen_context"]["entity_id"], "tx-1");
+        assert_eq!(sent["read_pinned_entity"], true);
+    }
+
+    /// A page's own request that waited in the queue comes back parked: its page card shows
+    /// the page it was asked on, and sending it again shares that page as a page request.
+    #[test]
+    fn an_edited_page_request_keeps_its_page() {
+        let mut app = ready_app();
+        app.assistant.streaming = true;
+        let handoff = Parked::page(super::super::screen::context_for("/journals", ""), book());
+        app.assistant.files = vec![file(&mut app, "draft", FileState::Ready)];
+        assert!(send_prompt(&mut app, "Why is this held?", Some(handoff)));
+        assert!(app.assistant.queued[0].files.is_empty());
+        assert_eq!(keys(&app.assistant.files), ["draft"]);
+        app.assistant.files.clear();
+        let id = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &id);
+        assert!(app.assistant.queued.is_empty());
+        assert_eq!(app.assistant.draft.text, "Why is this held?");
+        let parked = app.assistant.parked.as_ref().expect("parked again");
+        assert_eq!(parked.context["route"], "/journals");
+        assert!(!super::super::tray::page_known(&app), "its page is a card");
+        assert!(send_prompt(&mut app, "Why is this held?", None));
+        let q = &app.assistant.queued[0];
+        assert_eq!(
+            (q.parked.context["route"].as_str(), q.parked.handoff()),
+            (Some("/journals"), true)
+        );
+        // A separate draft must survive both a failed dispatch and a book switch.
+        let id = q.id.clone();
+        replace_draft(&mut app, "My draft", false);
+        edit_queued(&mut app, &id);
+        app.assistant.draft = TextEdit::new("My edited page question");
+        app.assistant.streaming = false;
+        submit(&mut app);
+        app.pump();
+        assert_eq!(app.assistant.draft.text, "My edited page question");
+        assert_eq!(super::super::tray::build(&app).screen["route"], "/journals");
+        assert!(app.assistant.queued[0].held);
+        assert!(!send_next(&mut app));
+        app.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeProfileId"] = json!("next");
+        poll(&mut app);
+        assert_eq!(app.assistant.draft.text, "My draft");
+        assert!(app.assistant.parked.is_none());
+        assert!(app.assistant.queued.is_empty());
+    }
+
+    #[test]
+    fn editing_history_holds_waiting_questions_with_their_own_files() {
+        let mut app = ready_app();
+        app.assistant.selection_settled = false;
+        app.assistant
+            .messages
+            .push(Msg::new("earlier", Role::User, "Previous"));
+        app.assistant.files = vec![file(&mut app, "later", FileState::Ready)];
+        assert!(send_prompt(&mut app, "Waiting", None));
+        edit(&mut app, "earlier", "Revised");
+        app.assistant.selection_settled = true;
+        assert!(send_next(&mut app));
+        assert!(chats(&app)[0].get("attachments").is_none());
+        let row = &app.assistant.queued[0];
+        assert!(row.held);
+        assert_eq!(keys(&row.files), ["later"]);
+    }
+
+    #[test]
+    fn failed_dispatch_leaves_another_edit_and_its_files_alone() {
+        let mut app = ready_app();
+        app.assistant.files = vec![file(&mut app, "a", FileState::Ready)];
+        assert!(send_prompt(&mut app, "First", None));
+        app.assistant.page_off = true;
+        app.assistant.files = vec![file(&mut app, "b", FileState::Ready)];
+        assert!(send_prompt(&mut app, "Second", None));
+        let id = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &id);
+        app.pump();
+        assert_eq!(app.assistant.draft.text, "Second");
+        assert!(super::super::tray::build(&app).screen.is_null());
+        assert_eq!(keys(&app.assistant.files), ["b"]);
+        let first = &app.assistant.queued[0];
+        assert!(first.held);
+        assert_eq!(keys(&first.files), ["a"]);
+        let id = first.id.clone();
+        assert!(!send_next(&mut app));
+        send_now(&mut app, &id);
+        assert!(send_next(&mut app));
+        assert_eq!(
+            chats(&app)[1]["attachments"],
+            json!([{"token":"a","new":true}])
+        );
+        assert_eq!(keys(&app.assistant.files), ["b"]);
+    }
+
+    /// The composer holds what the next message adds. A sent file leaves it for the chat's own
+    /// list: the message shows it, later turns name its token again without `new`, and the
+    /// daemon's expiry removes it from the chat.
+    #[test]
+    fn sent_files_leave_the_composer_and_stay_with_the_chat() {
+        let mut app = ready_app();
+        let a = file(&mut app, "doc-a", FileState::Ready);
+        app.assistant.files = vec![a];
+        app.assistant.resume_book = Some(book());
+        assert!(send_prompt(&mut app, "Read this", None));
+        let (r1, _) = running(&mut app);
+        resumed(&mut app, Vec::new(), Some("old".into()));
+        assert!(app.assistant.files.is_empty(), "the composer is clear");
+        assert_eq!(keys(&app.assistant.chat_files), ["doc-a"]);
+        assert_eq!(
+            chats(&app)[0]["attachments"],
+            json!([{"token": "doc-a", "new": true}])
+        );
+        let shown = &app.assistant.messages[0].attachments;
+        assert_eq!(shown.len(), 1, "the message shows its file");
+        crate::app::tests::answer(&mut app, &r1, "ai.chat", json!({"finish_reason": "stop"}));
+        app.pump();
+
+        // A question without a file still names the chat's.
+        assert!(send_prompt(&mut app, "And the totals?", None));
+        let (r2, _) = running(&mut app);
+        assert_eq!(chats(&app)[1]["attachments"], json!([{"token": "doc-a"}]));
+        assert!(app.assistant.messages[2].attachments.is_empty());
+        crate::app::tests::answer(&mut app, &r2, "ai.chat", json!({"finish_reason": "stop"}));
+        app.pump();
+
+        let b = file(&mut app, "doc-b", FileState::Ready);
+        app.assistant.files = vec![b];
+        assert!(send_prompt(&mut app, "And this one", None));
+        let (r3, _) = running(&mut app);
+        assert_eq!(
+            chats(&app)[2]["attachments"],
+            json!([{"token": "doc-a"}, {"token": "doc-b", "new": true}])
+        );
+        assert_eq!(file_count(&app), 2);
+        crate::app::tests::answer(
+            &mut app,
+            &r3,
+            "ai.chat",
+            json!({"finish_reason": "stop", "expired_attachments": ["doc-a"]}),
+        );
+        app.pump();
+        assert_eq!(keys(&app.assistant.chat_files), ["doc-b"]);
+        let expired = app
+            .toasts
+            .iter()
+            .find(|t| t.key == Some("assistant-attachment-expired"));
+        assert!(
+            expired.is_some_and(|t| t.body.as_deref().is_some_and(|b| b.contains("doc-a.csv")))
+        );
+
+        // A new chat holds none of them.
+        clear_chat(&mut app);
+        assert_eq!(file_count(&app), 0);
+        assert!(app.assistant.shown.is_empty());
+    }
+
+    #[test]
+    fn keep_going_preserves_streamed_text_and_displays_the_flushed_tail() {
+        let mut app = ready_app();
+        app.assistant.book = Some(book());
+        app.assistant.session_id = Some("saved".into());
+        assert!(send_prompt(&mut app, "Check", None));
+        let (rid, id) = running(&mut app);
+        for record in [
+            delta(&rid, "Prüfe."),
+            json!({"kind": "ai.chat.tool_call", "request_id": rid,
+                "data": {"call_id": "c1", "name": "ui.overview.snapshot", "kind_class": "read_only"}}),
+            json!({"kind": "ai.chat.tool_result", "request_id": rid,
+                "data": {"call_id": "c1", "ok": true}}),
+            delta(&rid, "a <"),
+        ] {
+            on_progress(&mut app, "assistant.chat", &record);
+        }
+        crate::app::tests::answer(
+            &mut app,
+            &rid,
+            "ai.chat",
+            json!({"finish_reason": "tool_loop_max_iterations"}),
+        );
+        app.pump();
+        let work = crate::assistant::thread::work::work(answer(&app, &id));
+        assert_eq!(work.answer, Some("a <"));
+        keep_going(&mut app);
+        assert_eq!(chats(&app)[1]["session_id"], "saved");
+        assert_eq!(chats(&app)[1]["messages"][1]["content"], "Prüfe.a <");
+    }
+
+    /// An answer that ran out of rounds offers Keep going while it is the chat's last and nothing
+    /// runs: one ordinary message in the interface's language, sent with the chat's history,
+    /// the empty answer included, so the daemon can match the paused turn.
+    #[test]
+    fn a_paused_answer_offers_keep_going_once() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = ready_app();
+        assert!(send_prompt(&mut app, "Import the file", None));
+        let (r1, a1) = running(&mut app);
+        // Not while it runs.
+        assert!(!paused_at(&app, &a1));
+        crate::app::tests::answer(
+            &mut app,
+            &r1,
+            "ai.chat",
+            json!({"finish_reason": "tool_loop_max_iterations"}),
+        );
+        app.pump();
+        assert_eq!(answer(&app, &a1).status, MsgStatus::Done);
+        assert!(answer(&app, &a1).content.is_empty());
+        app.assistant.files = vec![
+            file(&mut app, "private", FileState::Ready),
+            file(&mut app, "upload", FileState::Uploading),
+        ];
+        app.assistant.draft = TextEdit::new("Later");
+        app.assistant.parked = Some(Parked::page(json!({"route":"/journals"}), book()));
+        assert!(paused_at(&app, &a1) && can_keep_going(&app));
+        keep_going(&mut app);
+        let (_, a2) = running(&mut app);
+        assert!(chats(&app)[1].get("attachments").is_none());
+        assert_eq!(chats(&app)[1]["screen_context"], Value::Null);
+        assert_eq!(
+            chats(&app)[0]["conversation_id"],
+            chats(&app)[1]["conversation_id"]
+        );
+        assert_eq!(keys(&app.assistant.files), ["private", "upload"]);
+        assert_eq!(app.assistant.draft.text, "Later");
+        assert_eq!(super::super::tray::build(&app).screen["route"], "/journals");
+        let sent = chats(&app)[1]["messages"].clone();
+        assert_eq!(
+            sent,
+            json!([
+                {"role": "user", "content": "Import the file"},
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": "Keep going: finish the task."}
+            ])
+        );
+        // Once it is no longer the last answer, or something runs, it offers nothing.
+        assert!(!paused_at(&app, &a1) && !paused_at(&app, &a2));
+        keep_going(&mut app);
+        assert_eq!(chats(&app).len(), 2);
+    }
+
+    #[test]
+    fn branching_keeps_local_recovery_out_of_provider_messages() {
+        let mut app = ready_app();
+        let entries = super::super::model::stored_messages(&json!({"messages":[
+            {"role":"user","content":"Change it"},
+            {"role":"assistant","content":"","finish_reason":"error","provenance":{"restore_point":"local-point","write_actions":[{"tool":"edit"}]}}
+        ]}));
+        app.assistant.resume_book = Some(book());
+        app.assistant.resume_generation = app.assistant.generation;
+        resumed(&mut app, entries, Some("original".into()));
+        branch(&mut app, "stored-1");
+        let copy = &app.assistant.messages[1];
+        assert_eq!(copy.status, MsgStatus::Error);
+        assert_eq!(
+            copy.provenance.as_ref().unwrap()["restore_point"],
+            "local-point"
+        );
+        let id = copy.id.clone();
+        branch(&mut app, &id);
+        assert!(send_prompt(&mut app, "Continue", None));
+        let args = chats(&app)[0];
+        assert_eq!(args["seed_session_id"], "original");
+        assert_eq!(
+            args["messages"][1],
+            json!({"role":"assistant","content":""})
+        );
+        assert!(!args.to_string().contains("local-point"));
+        for (finish, session, incognito) in [
+            ("cancelled", None, true),
+            ("stop", None, false),
+            ("stop", Some("saved"), false),
+        ] {
+            let (request, _) = running(&mut app);
+            crate::app::tests::answer(
+                &mut app,
+                &request,
+                "ai.chat",
+                json!({"finish_reason":finish, "session_id":session}),
+            );
+            app.pump();
+            app.assistant.incognito = incognito;
+            assert!(send_prompt(&mut app, "Again", None));
+            let args = *chats(&app).last().unwrap();
+            if session.is_some() {
+                assert_eq!(args["session_id"], "saved");
+                assert!(args.get("seed_history").is_none());
+            } else {
+                assert_eq!(args["seed_session_id"], "original");
+                assert_eq!(args["seed_count"], 2);
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_a_paused_chat_restores_keep_going() {
+        let mut app = ready_app();
+        for text in ["", "Part one"] {
+            let entries = crate::assistant::model::stored_messages(&json!({"messages":[
+                {"role":"user","content":"Check"},
+                {"role":"assistant","content":text,"finish_reason":"tool_loop_max_iterations"}
+            ]}));
+            load_messages(&mut app, entries, Some("saved".into()));
+            assert!(paused_at(&app, "stored-1"));
+        }
+    }
+
+    #[test]
+    fn opening_history_holds_unsent_work_and_drops_sent_files() {
+        let mut app = ready_app();
+        app.assistant.selection_settled = false;
+        app.assistant.chat_files = vec![file(&mut app, "sent", FileState::Ready)];
+        app.assistant.files = vec![file(&mut app, "queued", FileState::Ready)];
+        assert!(send_prompt(&mut app, "Waiting", None));
+        app.assistant.page_off = true;
+        app.assistant.files = vec![file(&mut app, "draft", FileState::Ready)];
+        app.assistant.resume_book = Some(book());
+        app.assistant.resume_generation = app.assistant.generation;
+        resumed(&mut app, vec![], Some("saved".into()));
+        app.assistant.selection_settled = true;
+        assert!(!send_next(&mut app));
+        assert!(app.assistant.chat_files.is_empty() && app.assistant.files.is_empty());
+        assert_eq!(keys(&app.assistant.queued[0].files), ["queued"]);
+        let draft = app.assistant.queued[1].id.clone();
+        edit_queued(&mut app, &draft);
+        assert_eq!(keys(&app.assistant.files), ["draft"]);
+        assert!(super::super::tray::build(&app).screen.is_null());
+    }
+
+    /// Opening a saved chat stops unfinished uploads. Late replies cannot revive them.
+    #[test]
+    fn a_resumed_chat_stops_the_composers_uploads() {
+        let mut app = ready_app();
+        let up = file(&mut app, "upload-1", FileState::Uploading);
+        app.assistant.files = vec![up];
+        app.assistant.uploads = vec![crate::assistant::composer::Upload {
+            key: "upload-1".into(),
+            bytes: vec![0; 8],
+            offset: 0,
+            upload_id: None,
+            book: book(),
+        }];
+        app.assistant.upload_busy = true;
+        app.assistant.upload_sent.push_back("upload-1".into());
+        app.assistant.resume_book = Some(book());
+        app.assistant.resume_generation = app.assistant.generation;
+        resumed(&mut app, vec![], Some("chat-1".into()));
+        assert!(app.assistant.files.is_empty() && app.assistant.uploads.is_empty());
+        assert!(app.assistant.queued.is_empty());
+        assert!(!app.assistant.upload_busy);
+        // The chunk that was out is answered into nothing.
+        let before = app.sent.len();
+        crate::assistant::composer::on_upload_reply(
+            &mut app,
+            &Reply {
+                kind: "ui.chat.attachments.upload".into(),
+                data: json!({"complete": true, "document_token": "tok-1"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        assert_eq!(app.sent.len(), before, "no further chunk");
+        assert_eq!(file_count(&app), 0);
+    }
+
+    /// A file staged since dispatch is a separate draft, even before typing.
+    #[test]
+    fn a_refused_turn_gives_its_files_back() {
+        let mut app = ready_app();
+        let a = file(&mut app, "doc-a", FileState::Ready);
+        app.assistant.files = vec![a];
+        assert!(send_prompt(&mut app, "Read this", None));
+        let (r1, _) = running(&mut app);
+        let later = file(&mut app, "doc-b", FileState::Ready);
+        app.assistant.files.push(later);
+        crate::app::tests::answer_error(
+            &mut app,
+            &r1,
+            json!({"code": "stale_context", "message": "The active book changed"}),
+        );
+        app.pump();
+        assert!(
+            app.assistant.messages.is_empty(),
+            "the turn it never had is gone"
+        );
+        assert_eq!(keys(&app.assistant.files), ["doc-b"]);
+        assert!(app.assistant.chat_files.is_empty() && app.assistant.shown.is_empty());
+        let refused = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &refused);
+        assert_eq!(app.assistant.draft.text, "Read this");
+        assert_eq!(keys(&app.assistant.files), ["doc-a"]);
+        let files = app.assistant.queued[0].id.clone();
+        send_now(&mut app, &files);
+        assert!(!send_next(&mut app));
+
+        // The test supervisor has no daemon. Let the actual dispatch failure arrive.
+        submit(&mut app);
+        assert_eq!(
+            chats(&app)[1]["attachments"],
+            json!([{"token":"doc-a","new":true}])
+        );
+        app.pump();
+        assert!(app.assistant.error.is_some());
+        assert!(app.assistant.messages.is_empty() && app.assistant.chat_files.is_empty());
+        assert_eq!(keys(&app.assistant.files), ["doc-a"]);
+        assert_eq!(app.assistant.draft.text, "Read this");
+        edit_queued(&mut app, &files);
+        assert!(app.assistant.draft.text.is_empty());
+        assert_eq!(keys(&app.assistant.files), ["doc-b"]);
+        assert_eq!(keys(&app.assistant.queued[0].files), ["doc-a"]);
+    }
+
+    /// Questions of another book go back to the draft; their files, staged for that book, are
+    /// dropped and never reach this book's composer.
+    #[test]
+    fn another_books_queued_files_are_dropped() {
+        let mut app = ready_app();
+        app.assistant.streaming = true;
+        let mut other = file(&mut app, "doc-x", FileState::Ready);
+        other.book = Some(("w".into(), "other".into()));
+        app.assistant.book = None;
+        assert!(send_prompt(&mut app, "Mine", None));
+        app.assistant.queued[0].parked.book = ("w".into(), "other".into());
+        app.assistant.queued[0].files = vec![other.clone()];
+        app.assistant.streaming = false;
+        assert!(poll(&mut app));
+        assert!(app.assistant.queued.is_empty());
+        assert_eq!(app.assistant.draft.text, "Mine");
+        assert_eq!(file_count(&app), 0);
+        // Edit on such a row drops them too.
+        app.assistant.streaming = true;
+        assert!(send_prompt(&mut app, "Again", None));
+        app.assistant.queued[0].files = vec![other];
+        app.assistant.queued[0].parked.book = ("w".into(), "other".into());
+        let id = app.assistant.queued[0].id.clone();
+        edit_queued(&mut app, &id);
+        assert!(app.assistant.files.is_empty());
+        assert!(poll(&mut app));
+        assert!(app.assistant.parked.is_none());
+        assert_eq!(app.assistant.draft.text, "Again\n\nMine");
     }
 
     #[test]

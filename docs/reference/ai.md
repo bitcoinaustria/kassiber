@@ -355,8 +355,9 @@ machine):
   Network access (sync, rate fetches, maintenance that may refresh,
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
-- `full_access` approves every consented call without asking, once-only and
-  network tools included. Choosing it is the user's consent for that chat.
+- `full_access` approves ordinary calls automatically, including network tools.
+  Workbook wallet ownership and private link storage always require individual
+  confirmation, even after switching modes or passing `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
 (`{target_request_id, permission_mode}`) changes a running chat's mode and
@@ -1222,10 +1223,11 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting, except `ui.review.apply`: each custody
-review requires a fresh interactive answer to the daemon-validated preview.
+that chat session without prompting. Custody review, workbook wallet ownership
+and saving a private workbook link each require a fresh interactive answer to
+the daemon-validated preview.
 Neither `--allow-tool`, `/allow`, nor prior session consent bypasses that
-requirement, and non-interactive chat denies this tool. Use the explicit
+requirement, and non-interactive chat denies these tools. Use the explicit
 `review plan/apply` CLI for externally reviewed artifacts. Prefer the narrower
 `--allow-tool ui.journals.process` form when a script should approve only one
 tool. Machine and `--stream-json` runs never prompt interactively even on a
@@ -1286,6 +1288,8 @@ screen; the AI-facing egress tool receives aggregate subsystem counts.
 Manage stored sessions with `kassiber chats list`, `chats show <id>`,
 `chats delete <id>`, and `chats clear`. Machine chat envelopes and the
 terminal `ai.chat` record carry `session_id` (null when nothing persisted).
+When history is off, the desktop and CLI keep the existing session ID
+for continuation notes without saving the new exchange.
 
 On the wire, persistence is per request: `ai.chat` accepts
 `persist: true | false | "auto"` plus `session_id` to append to an existing
@@ -1297,12 +1301,21 @@ by sending `persist` true/`"auto"` or a `session_id`; with neither, nothing
 persists, so existing clients are unchanged. The stored policy stays
 authoritative over every write — `off` never persists and `auto` persists
 only on encrypted databases, even for continuations of an existing session.
-A branch or edit sends `seed_history: true` on its first turn, so the new
-session stores the prior on-screen turns as its seed, plus `seed_notices`
+A branch or edit sends `seed_history: true` until the daemon returns a
+saved session ID. The desktop fixes `seed_count` at the number of messages
+copied into the branch. A cancelled or Incognito turn can therefore leave
+the branch pending without adding its messages to a later saved prefix.
+The new session stores that prefix plus `seed_notices`
 (`[{index, notices}]`, by `messages` index) for the copied answers that carried
 a notice. The daemon accepts only assistant messages before the current prompt
 and keeps only recognised notice phases, stores them as those messages'
-provenance, and never adds them to the model's messages. Session management is exposed as the daemon
+provenance, and never adds them to the model's messages. When the original
+chat was saved, the desktop also sends its local `seed_session_id`. The
+daemon copies restore links and write actions from that chat only within
+the same workspace and profile, stopping at the first difference in role
+or text. A deleted source leaves the new chat without those saved links.
+Neither the source ID nor the recovery fields enter the model's messages.
+Session management is exposed as the daemon
 kinds `ui.chat.sessions.list`, `ui.chat.sessions.get`,
 `ui.chat.sessions.delete`, and `ui.chat.sessions.clear`, profile-scoped like
 the rest of the UI surface, plus `ui.chat.history.configure` for reading or
@@ -1357,6 +1370,11 @@ into collapsible reasoning pane(s) above the answer:
   request OpenAI's summaries, see [Reasoning effort over
   HTTP](#reasoning-effort-over-http)), and the Chat Completions
   `reasoning_content` or `reasoning` fields.
+
+The daemon separates inline reasoning before saving or streaming the answer.
+A partial tag can span chunks within one provider round. The daemon flushes
+any unmatched prefix before the next tool call. Desktop and CLI use the
+same visible answer for follow-ups.
 
 Each user turn gets its own assistant message. Inside a tool-using turn,
 each provider completion round (`waiting_for_model` before the next model
@@ -1421,10 +1439,22 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 ```json
 {
   "tools_enabled": true,
-  "tool_loop_max_iterations": 8,
+  "tool_loop_max_iterations": 24,
   "system_prompt_kind": "kassiber"
 }
 ```
+
+The default is 24 model rounds, or 48 when the chat has attachments or the
+question selects review or source-of-funds tools. An explicit limit overrides
+this default (1–100). When a turn runs out of rounds, **Keep going** sends a
+follow-up in the interface language using only files already sent to the
+chat. The draft keeps its text, files and page selection. Reopening a saved
+chat restores the action even if the last answer was empty. The daemon
+keeps a bounded list of tool names and outcome codes in memory for the same
+book, saved or temporary chat ID and exact conversation history.
+If two turns have identical visible histories in that chat but different
+tool outcomes, the daemon omits the ambiguous note.
+After a restart the assistant relies on the visible conversation and the book.
 
 Tool control stays top-level; generation options still live under `options`.
 When enabled, Kassiber prepends a compact Kassiber skill-aware system prompt,
@@ -1597,6 +1627,24 @@ book than the conversation's. A hint that names a plan tool (component, custody 
 import rollback inverses), carries its own `expected_scope`, or names a kind
 outside the allowlist gets no button; the assistant can still take it back.
 
+On encrypted projects, **Review restore point** opens the pre-write snapshot
+for this turn. A saved answer keeps the local point ID and an ordered list
+of successful mutating tool calls, including repeats. These count calls,
+not changed rows. Transaction edit references open that event in History
+for a field or event revert, even when it predates the latest 25 edits.
+If the edit is unavailable, History says so. Review links never replay stored arguments. Other
+changes use the live card or their normal review plan. If a conversation
+has several points, its latest such answer also links to the first recorded
+one. A deleted or expired point cannot be used. When a provider fails after
+a successful write, the failed answer retains its recovery link and follows
+the usual history policy. A process interruption can leave a point only in
+**Settings → Data & storage**.
+
+**Restore replaces the whole project**, including manual changes and other
+books since capture. Chats and MCP calls share five points per project.
+If cleanup fails, one extra copy can remain until the next successful
+rotation. See [retention, passwords and recovery](privacy-and-security.md#automatic-ai-restore-points).
+
 Two review decisions get the same treatment. Resolving a held transaction
 (`ui.journals.quarantine.resolve`) names the transaction (the group's root when
 the call names a `root:` group), why it is held when the review page knows the
@@ -1621,8 +1669,8 @@ custody page's options keep the generic row.
 Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
-network access and anything permanent. **Full access** never asks, syncs and
-other network actions included. New chats start in the mode set at Settings →
+network access and anything permanent. **Full access** includes syncs and other network
+actions. It still asks about wallet ownership and private workbook links. New chats start in the mode set at Settings →
 Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
@@ -1812,9 +1860,10 @@ parked handoff is cleared from the composer on the switch, and the send path
 rejects one that races it. A notice says what happened. A page's own
 request to the assistant (the quarantine fix, Source of Funds, chain analysis,
 PSBT and dataset handoffs) runs with the screen context of the page that made
-it, captured when it is made, and clears the pin, so a pin never replaces the
-tool pack that request needs. Made before a model is chosen, it waits in the
-composer with that context, which survives the user's own edits of its text
+it, captured when it is made. It ignores the pin and clears it unless a
+separate draft still needs it. Made before a model is chosen, it waits in the
+composer or, if a draft is already there, on hold above it. Its context
+survives the user's own edits of its text
 and is dropped when the draft is cleared or any text is put in its place (Ask
 about this, a starter question or suggestion on any composer, a recalled or
 rewound prompt) or the book changes. An evidence continuation likewise uses its own
@@ -2027,6 +2076,27 @@ restricted provider keeps prices, exclusions, unpairs and component creation. Co
 stay drafts for the owner in either mode. Operation shapes and the tax fields
 are in [custody resolution](custody-resolution.md#resolve-with-the-cli-or-chat).
 
+While an answer is running, the next message waits above the composer. Edit,
+remove or reorder queued messages there. **Send now** stops the current answer
+and starts the chosen message after the daemon finishes saving the stopped
+turn. Stop alone lets the next queued message run. Editing a queued message
+restores its files, original page selection, chart filters and pinned item.
+Edit waits for uploads to finish. A draft with attachments stays separate
+even before you type. Use Edit to add text to a file-only draft before sending it.
+Page requests, chart follow-ups and edits to posted messages leave the
+composer's unsent files in place. A chart follow-up uses the current page
+selection and leaves a separate draft's selection intact.
+If delivery fails before the daemon starts the turn, the question returns
+to the composer. If a different draft is there, the unsent question and its
+files appear separately above it. Switching from a draft to edit a page
+request also keeps the draft separate. Branching or editing a posted message
+puts waiting questions on hold. Opening a saved chat in the same book also
+holds the current draft and its ready files, cancels unfinished uploads and
+leaves previously sent files behind. These drafts require **Send now** or editing
+and resubmitting. They never run automatically in the new conversation.
+The page card collapses to a removable chip only after sending. Sent files leave the composer
+and can be removed from **Files in this chat** to exclude them from later turns.
+
 A chat holds up to eight files, from the **+** button's native picker or
 dropped on the assistant. The desktop reads each file and sends it to the
 daemon as bytes in chunks of at most 512 KiB through
@@ -2050,10 +2120,15 @@ says that id is no longer available, the result's `expired_attachments`
 returns its token, and the chat drops the file with a notice. What the model
 sees depends on its [agent access](#agent-access):
 
-- **Spreadsheets** (CSV, TSV, XLSX) are read through `ui_wallets_analyze_file`
-  and imported through the plan and apply below, naming the file by id
-  (`file`, optional when only one export is attached). A restricted provider
-  gets headers, counts and the column plan.
+- **Spreadsheets** use the [local workbook reader](imports.md#workbooks-as-evidence).
+  Start with `ui_chat_files_inspect` for the manifest and bounded row windows.
+  Use `ui_chat_files_artifacts`, `ui_chat_files_keys` and `ui_chat_files_match`
+  for cell references, watch-only key comparisons and local book matches.
+  Full agent access can include names, dates, notes, addresses and amounts.
+  Restricted access gets structure, counts and limited labels or key shapes.
+  For transaction tables, use `ui_wallets_analyze_file` and the bound import
+  below. Detected wallet material blocks ledger analysis, import and copying
+  the original through chat.
 - **Images and PDFs** are shown to a provider with full access on the user's
   message: an image as an image (reduced to 1568 px on the long edge when it is
   larger and Pillow is available), a PDF as its text layer via Poppler's
@@ -2076,7 +2151,7 @@ sees depends on its [agent access](#agent-access):
   the ready ones as a bound plan; a restricted provider sees counts only. These
   tools are offered only on a turn whose chat holds an image or PDF; see
   [imports](imports.md#from-the-assistant).
-- **Any file** can be kept as evidence on a transaction with the consented
+- **An eligible file** can be kept as evidence on a transaction with the consented
   `ui_attachments_add_from_chat` (`transaction`, `file`, optional `label`):
   the same managed copy as attaching it in the transaction's evidence. It
   documents the row and changes no accounting.
@@ -2094,8 +2169,10 @@ A chat attachment can be imported, not only analyzed.
 the staged file inside a rolled-back savepoint and returns its exact effect
 with a plan digest, the file's SHA-256 and the book's input version;
 `ui_wallets_import_attachment_apply` repeats it and commits only when all three
-still match, after once-only consent. The approval row shows the plan the daemon
-recomputes then, and its summary names the row count and target. When the
+still match. Approval mode shows the recomputed plan, row count and target
+for one decision. Auto and Full access can approve this reversible local
+import immediately. Adding wallets and saving private workbook links always
+require separate confirmation. When the
 book keeps values the file states differently, the plan, its digest and the
 apply result carry `corrections_ignored` as counts per field and the first 20
 transaction ids, never the values; a file whose rows look like rows the book
@@ -2621,3 +2698,37 @@ transport and provider protections against the
 - [`../plan/08-external-document-reconciliation.md`](../plan/08-external-document-reconciliation.md)
 - [Privacy & security](privacy-and-security.md)
 - [CLI proxy providers](ai-cli-proxy.md)
+
+### Keys in a workbook
+
+`ui_chat_files_wallets_plan` accepts selected watch-only key references.
+The confirmation shows their source, network, script types and available
+fingerprints and receive addresses. Confirm only wallets you own. Adding
+a wallet affects future ownership checks and invalidates journals. It
+does not start a sync. A bare key needs evidence of the script type or
+the user's answer. Resolve ambiguity before applying.
+
+Kassiber compares the receive and change branches it would watch. Two
+descriptors can share a key and script type while deriving different
+addresses. A disjoint path can be proposed separately. Overlap with a
+current or retired wallet or another selection blocks the plan.
+A written descriptor checksum must be complete and valid. Preview addresses
+use the same book network as offline derivation. The key report compares
+wallet policies and address ownership against one snapshot of the book.
+
+Only a successful creation returns a receipt with wallet IDs. If a repeat
+request finds equivalent wallets covering the whole approved plan, it returns
+`chat_file_wallets_coverage` with `already_covered: true` and `applied: false`.
+This leaves the book unchanged. Existing wallets may have been created
+independently, so check their current identity before any follow-up.
+
+`ui_chat_files_reference_plan` accepts a link reference, sheet number,
+cell and exact transaction id. The row must contain one transaction hash
+matching that payment. The confirmation shows the host and payment.
+The full HTTPS URL including any share token becomes a normal attachment
+inside the book. Removing the attachment removes the reference. Kassiber
+does not retrieve the document or infer payment, custody or tax treatment.
+
+Both apply tools require a fresh decision for the recalculated plan. Each
+checks the book, input version, file hash and selection again under a write
+lock. Neither can be pre-allowed in a terminal session or invoked over MCP.

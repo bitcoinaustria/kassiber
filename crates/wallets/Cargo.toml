@@ -136,6 +136,10 @@ sha2 = "0.11"
 # cryptographic random-byte API.
 getrandom = "=0.4.3"
 regex = "1"
+# The BIP39 English word list, to recognise a recovery word list in an
+# attached workbook and mask it (watch-only: it is never used). Already
+# locked through lwk_common; the standard library has no word list.
+bip39 = { version = "=2.2.2", default-features = false }
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
 # Exact pin: the lwk 0.18.0 Python binding's wollet, update and store semantics,
 # recorded in the vectors, are re-verified on each bump.
@@ -146,7 +150,7 @@ lwk_wollet = { version = "=0.20.0", default-features = false }
 lwk_common = { version = "=0.20.0", default-features = false }
 
 [dev-dependencies]
-kassiber-test-support = { path = "../test-support" }
+kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 kassiber-net = { path = "../net", features = ["test-support"] }
 
 [lints.rust]

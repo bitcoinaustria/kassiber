@@ -177,6 +177,22 @@ Stream records add `approval` to `ai.chat.tool_call` and `reversible`,
 `egresses` and `can_allow_session` to `ai.chat.tool_consent_required`. See
 [permission modes](ai.md#permission-modes).
 
+If a later provider round fails after an encrypted write, the terminal
+`error` record also carries local recovery data in `data.provenance`
+(`restore_point` and `write_actions`) and `data.session_id` when saved.
+The history entry has `finish_reason: "error"`. A branch can pass
+`seed_session_id` with `seed_history: true` so the daemon can recover
+references from the original chat's matching prefix in the same book.
+The optional nonnegative `seed_count` limits the copied prefix to that many
+messages before the current prompt. A saved error turn keeps its session's
+tool diagnostics and any explicit chat-wide approvals in the running daemon.
+
+For a chat without a saved `session_id`, clients may supply a random
+`conversation_id` (1–64 characters) and keep it for that conversation only.
+A new chat, branch or edit gets a fresh ID. The daemon uses this ID locally
+to match tool-limit notes against the book and exact visible history.
+Without either ID no note is reused. A saved session ID takes precedence.
+
 `ai.chat` also accepts `read_pinned_entity` (boolean, `false` when omitted):
 the desktop sets it when the turn's `screen_context` is an item pinned with
 "Ask about this", and the daemon then reads that item's local review packet
@@ -452,6 +468,10 @@ append-only metadata edit events from the same local database as transactions.
 They include stale-report summary metadata by default; callers that only need a
 timeline page can pass `include_stale=false` and use `ui.activity.stale`
 separately so the first page is not coupled to profile-wide stale aggregation.
+On the first page of `ui.transactions.history`, the desktop can pass
+`include_event` with a saved edit ID. If the edit lies outside that page,
+`included_event` returns it under the same transaction, filters and redaction
+rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 `ui.activity.stale` summarizes edit events that happened after the last journal
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
@@ -1586,6 +1606,24 @@ size-limited plus redacted before they become `error.details.body`.
 
 ### Desktop backup and restore
 
+The unlocked desktop can list `ui.backup.checkpoints` and remove one with
+`ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
+Removal fails while a chat holds the point and invalidates any pending
+preview as soon as the archive is deleted. If the directory sync then fails,
+the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
+These admin operations and restore
+are unavailable to the model and MCP. Inventory includes managed file,
+export and checkpoint sizes plus migration and recovery warnings.
+
+To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
+from capture time. The daemon resolves the identifier in the local project
+and verifies the encrypted manifest against the directory and identifier.
+The preview includes current and incoming counts of wallets, transactions,
+attachment records and journal quarantines across all books. Counts alone
+cannot show edited fields, ownership changes or tax effects. The normal
+restore confirmation and freshness checks apply. Finish active chats first.
+
 `ui.backup.export` accepts a native-selected absolute `.kassiber` `path` outside
 the active container and `backup_passphrase_secret`; it uses the unlocked
 SQLCipher session and atomically writes the age archive.
@@ -1603,7 +1641,11 @@ quiesces workers, rechecks the target under exclusive project maintenance,
 checkpoints and closes the database before using the shared staged installer.
 The installer prepares all copies before replacement, preserves current data
 (including exports and SQLite sidecars) in `pre-restore-*`, and rolls back
-installation failures. The restored session stays locked; credential settings
+installation failures. Projects using `satbooks.sqlite3` keep that live
+filename and its matching sidecars. Their restore journal records the name
+in version 2 so recovery works even between renames. Current layouts keep
+version 1. Archive and pre-restore copies use canonical `kassiber.sqlite3`
+member names in both cases. The restored session stays locked; credential settings
 are invalidated and never enrolled implicitly. Post-install unlock-setting
 failures return `restored: true` with `warning: restore_unlock_settings_failed`.
 Analysis-job admission remains closed during installation. Cancellation waits

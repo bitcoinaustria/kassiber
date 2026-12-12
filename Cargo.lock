@@ -3105,6 +3105,7 @@ dependencies = [
 name = "kassiber-test-support"
 version = "0.1.0"
 dependencies = [
+ "kassiber-xlsx",
  "tempfile",
 ]
 
@@ -3152,6 +3153,7 @@ dependencies = [
  "bdk_chain",
  "bdk_core",
  "bdk_wallet",
+ "bip39",
  "bitcoin",
  "elements-miniscript",
  "flate2",

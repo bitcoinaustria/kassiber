@@ -145,6 +145,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
     "ui.backends.query",
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",

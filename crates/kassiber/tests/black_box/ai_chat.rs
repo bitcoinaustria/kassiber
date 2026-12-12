@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use kassiber_backup::import as import_backup;
 use kassiber_net::test_support::{Reply, ScriptedProvider};
 use serde_json::{json, Value};
 
@@ -853,4 +854,179 @@ fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
     // Another chat in the same book and daemon sees none of it.
     let other = recent("r4", "call_other");
     assert_eq!(other["envelope"]["data"]["failures"], json!([]), "{other}");
+}
+
+#[test]
+fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_capture_failure() {
+    let pass = "disposable encrypted test project";
+    let mut sandbox = Sandbox::encrypted_book(
+        pass,
+        &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
+    );
+    sandbox.set("KASSIBER_NO_EGRESS", "1");
+    let provider = ScriptedProvider::new().unwrap();
+    let note = |id: &str, text: &str| {
+        function_call(
+            id,
+            "ui_transactions_metadata_update",
+            &json!({"transaction":"b","note":text}).to_string(),
+        )
+    };
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(vec![note("denied", "Declined")], None),
+            answer("Declined."),
+            responses(vec![note("one", "First"), note("two", "Second")], None),
+            answer("Done."),
+            responses(vec![note("three", "Third")], Some("Working.")),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+            responses(vec![note("blocked", "Not written")], None),
+            answer("Stopped."),
+        ],
+    );
+    let turn = |mode: &str| {
+        chat(
+            json!({"model":"test-model","tools_enabled":true,"tool_profile":"full","persist":true,
+        "system_prompt_kind":"raw","system_prompt":"Use tools.","permission_mode":mode,
+        "messages":[{"role":"user","content":"Add notes."}]}),
+        )
+    };
+    let unlock = || {
+        step(json!({"kind":"daemon.unlock","args":{"auth_response":{"passphrase_secret":pass}}}))
+    };
+    let inventory = || step(json!({"kind":"ui.backup.checkpoints"}));
+    let blocked = Sandbox::path(&sandbox, "data/ai-checkpoints");
+    let mut refused = step(turn("approval"));
+    refused.consent.push("deny");
+    // All assertions are local. Never bless or persist an unlocked session.
+    let mut capture = Transcript::new("unused");
+    let records = session(
+        &mut capture,
+        &sandbox,
+        vec![
+            unlock(),
+            step(
+                json!({"kind":"ai.providers.create","args":{"name":"tool-local","base_url":provider.base_url(),"kind":"local","default_model":"test-model"}}),
+            ),
+            step(json!({"kind":"ai.providers.set_default","args":{"name":"tool-local"}})),
+            refused,
+            inventory(),
+            step(turn("full_access")),
+            inventory(),
+            step(turn("full_access")),
+        ],
+    );
+    assert_eq!(
+        records["r4"][0]["data"]["checkpoints"],
+        json!([]),
+        "{:?}",
+        records["r4"]
+    );
+    assert!(
+        records["r3"]
+            .iter()
+            .any(|r| r["data"]["reason"] == "user_denied"),
+        "{:?}",
+        records["r3"]
+    );
+    let id = records["r5"].last().unwrap()["data"]["provenance"]["restore_point"]
+        .as_str()
+        .expect("restore point");
+    let points = records["r6"][0]["data"]["checkpoints"].as_array().unwrap();
+    let actions = records["r5"].last().unwrap()["data"]["provenance"]["write_actions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(actions.len(), 2);
+    for action in actions {
+        assert_eq!(action["tool"], "ui.transactions.metadata.update");
+        assert_eq!(action["transaction"], "b");
+        assert!(action["event"].is_string());
+        assert_eq!(action.as_object().unwrap().len(), 3);
+    }
+    assert_ne!(actions[0]["event"], actions[1]["event"]);
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0]["id"], id);
+    let failed = records["r7"].last().unwrap();
+    assert_eq!(failed["kind"], "error");
+    let recovery = &failed["data"]["provenance"];
+    let third = recovery["restore_point"].as_str().unwrap();
+    assert_ne!(third, id);
+    assert_eq!(recovery["write_actions"].as_array().unwrap().len(), 1);
+    let stored: String = sandbox.with_book(false, |conn| conn.query_row(
+        "SELECT provenance_json FROM ai_chat_messages WHERE session_id=? AND finish_reason='error' AND content='Working.'",
+        [failed["data"]["session_id"].as_str().unwrap()], |r| r.get(0)).unwrap());
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["restore_point"],
+        third
+    );
+    for call in ["one", "two"] {
+        assert!(records["r5"]
+            .iter()
+            .any(|r| r["kind"] == "ai.chat.tool_result"
+                && r["data"]["call_id"] == call
+                && r["data"]["ok"] == true));
+    }
+    assert!(provider.bodies("responses").iter().all(|body| [id, third]
+        .iter()
+        .all(|point| !String::from_utf8_lossy(body).contains(point))));
+    let restored =
+        import_backup(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
+    let before = kassiber_store::encryption::open_backup_container(
+        &restored.staging().join(kassiber_backup::DATABASE),
+        pass,
+    )
+    .unwrap();
+    let history =
+        "SELECT count(*) FROM ai_chat_messages WHERE provenance_json LIKE '%restore_point%'";
+    assert_eq!(
+        before
+            .query_row(history, [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sandbox.with_book(false, |conn| conn
+            .query_row(history, [], |r| r.get::<_, i64>(0))
+            .unwrap()),
+        2
+    );
+    std::fs::rename(&blocked, sandbox.path("preserved")).unwrap();
+    std::fs::write(&blocked, b"obstruction").unwrap();
+    let review = |action: &Value| {
+        step(json!({
+            "kind":"ui.transactions.history",
+            "args":{"transaction":"b","limit":1,"include_event":action["event"]}
+        }))
+    };
+    let denied = session(
+        &mut capture,
+        &sandbox,
+        vec![
+            unlock(),
+            step(turn("full_access")),
+            review(&actions[0]),
+            review(&actions[1]),
+        ],
+    );
+    for (rid, action) in ["r2", "r3"].into_iter().zip(actions) {
+        let history = &denied[rid][0]["data"];
+        assert_eq!(history["events"].as_array().unwrap().len(), 1);
+        assert!(
+            history["events"][0]["id"] == action["event"]
+                || history["included_event"]["id"] == action["event"]
+        );
+    }
+    assert!(denied["r1"]
+        .iter()
+        .any(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["reason"] == "checkpoint_failed"));
+    assert_eq!(std::fs::read(blocked).unwrap(), b"obstruction");
+    let note = "SELECT note FROM transactions WHERE id='b'";
+    let read = |conn: &kassiber_store::rusqlite::Connection| {
+        conn.query_row(note, [], |r| r.get::<_, Option<String>>(0))
+            .unwrap()
+    };
+    assert_eq!(read(&before).as_deref(), Some(""));
+    assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Third"));
 }

@@ -93,6 +93,13 @@ fn resolved(path: &Path) -> std::path::PathBuf {
 }
 
 impl AiBook for HostBook<'_> {
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .ai_checkpoint()
+            .map_err(tool_error)
+    }
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError> {
         let facts = self
             .daemon
@@ -152,6 +159,52 @@ impl AiBook for HostBook<'_> {
         crate::onboarding::analyze_source(source_file, arguments).map_err(tool_error)
     }
 
+    fn workbook(
+        &mut self,
+        view: kassiber_ai::workbook::View,
+        source_file: &str,
+        arguments: &Value,
+        full_access: bool,
+    ) -> Result<Value, ToolError> {
+        workbook_view(
+            view,
+            source_file,
+            arguments,
+            full_access,
+            |access, against| {
+                let book = self.daemon.book_mut()?;
+                let (_, profile_id) = book.resolve_scope(None, None)?;
+                book.workbook_match(kassiber_wallets::file_import::workbook::matching::Request {
+                    profile_id: &profile_id,
+                    source_file,
+                    arguments,
+                    access,
+                    against,
+                })
+            },
+        )
+        .map_err(tool_error)
+    }
+
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        use kassiber_wallets::file_import::workbook::Access;
+        let access = if full {
+            Access::Full
+        } else {
+            Access::Restricted
+        };
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .workbook_action(action, path, args, access)
+            .map_err(tool_error)
+    }
     fn attachment_import(
         &mut self,
         source_file: &str,
@@ -415,6 +468,19 @@ fn native_mutate(
     args: &Value,
     source: &'static str,
 ) -> Result<Value, AppError> {
+    if kind == "ui.attachments.add" {
+        if let Some(Value::Str(file)) = kassiber_envelope::get(args, "file") {
+            let path = kassiber_envelope::py_str(&Value::Str(file.clone()));
+            return kassiber_wallets::file_import::attachment::with_checked_table(
+                &path,
+                |checked| {
+                    let mut args = args.clone();
+                    kassiber_envelope::set(&mut args, "file", s(checked));
+                    crate::attachments::execute(daemon.book_mut()?.as_mut(), kind, Some(&args))
+                },
+            );
+        }
+    }
     match kind {
         "ui.wallets.sync" => return ai_wallets_sync(daemon, args),
         "ui.journals.process" => {
@@ -726,4 +792,388 @@ fn native_read(
         "not_implemented",
         format!("AI tool kind {kind} has no native read"),
     ))
+}
+
+/// The workbook reader for the assistant's three chat-file tools: the two
+/// views need no book; the match runs `matched` against the open one. The
+/// access is the caller's decision, never the model's.
+pub(crate) fn workbook_view(
+    view: kassiber_ai::workbook::View,
+    source_file: &str,
+    arguments: &Value,
+    full_access: bool,
+    matched: impl FnOnce(
+        kassiber_wallets::file_import::workbook::Access,
+        kassiber_wallets::file_import::workbook::matching::Against,
+    ) -> Result<Value, AppError>,
+) -> Result<Value, AppError> {
+    use kassiber_ai::workbook::View;
+    use kassiber_wallets::file_import::workbook::{matching, Access};
+    let access = if full_access {
+        Access::Full
+    } else {
+        Access::Restricted
+    };
+    match view {
+        View::Inspect => {
+            matching::view_file(matching::View::Inspect, source_file, arguments, access)
+        }
+        View::Artifacts => {
+            matching::view_file(matching::View::Artifacts, source_file, arguments, access)
+        }
+        View::Match => matched(access, matching::Against::Match),
+        View::Keys => matched(access, matching::Against::Keys),
+    }
+}
+
+/// The assistant's copy of a real file analysis: the importer analyzes a
+/// file on disk and the result takes the route a chat turn gives it (the
+/// read executor, the secret floor, the model's bytes).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kassiber_ai::executor::{
+        execute_read_only, model_copy, ParsedCall, ReadHost as Loop, Runtime,
+    };
+    use kassiber_ai::redact::floor_blanked_keys;
+    use kassiber_envelope::{dict, get};
+
+    /// A book that only analyzes, exactly as the daemon's does.
+    struct Files;
+
+    impl AiBook for Files {
+        fn database_in_scope(&mut self, _: &str) -> Result<bool, ToolError> {
+            Ok(true)
+        }
+        fn context(&mut self) -> Result<(Value, Value), ToolError> {
+            Ok((s("w"), s("p")))
+        }
+        fn maintain_for_read(&mut self, _: bool) -> Result<Maintenance, ToolError> {
+            unreachable!("an analysis refreshes nothing")
+        }
+        fn read(&mut self, kind: &str, _: &Value, _: &'static str) -> Result<Value, ToolError> {
+            unreachable!("{kind} is not read here")
+        }
+        fn analyze_file(&mut self, source: &str, arguments: &Value) -> Result<Value, ToolError> {
+            crate::onboarding::analyze_source(source, arguments).map_err(tool_error)
+        }
+        fn workbook(
+            &mut self,
+            view: kassiber_ai::workbook::View,
+            source: &str,
+            arguments: &Value,
+            full_access: bool,
+        ) -> Result<Value, ToolError> {
+            // The daemon's own reader; this book holds no database to match.
+            workbook_view(view, source, arguments, full_access, |_, _| {
+                Err(AppError::new("not_implemented", "no book in this test"))
+            })
+            .map_err(tool_error)
+        }
+    }
+
+    impl Loop for Files {
+        fn on_request_loop(
+            &mut self,
+            work: &mut dyn FnMut(&mut dyn AiBook) -> Result<Value, ToolError>,
+        ) -> Result<Value, ToolError> {
+            work(self)
+        }
+    }
+
+    const EXPORT: &str = "Datum,Typ,Betrag (BTC),Gebuehr,Notiz,Auth Code\n\
+        2025-01-02,Kauf,0.01,0.0001,a,x1\n\
+        2025-01-03,Verkauf,0.005,0,b,x2\n";
+    const COLUMNS: [&str; 6] = [
+        "Datum",
+        "Typ",
+        "Betrag (BTC)",
+        "Gebuehr",
+        "Notiz",
+        "Auth Code",
+    ];
+    /// A bank-style export: an account line above the real header row.
+    const PREAMBLE: &str = "Kontoinhaber,Max Mustermann\n\
+        Datum,Typ,Betrag,Gebuehr\n\
+        2025-01-02,Kauf,0.01,0\n";
+
+    fn staged(directory: &Path, name: &str, text: &str) -> Value {
+        let path = directory.join(name);
+        std::fs::write(&path, text).unwrap();
+        dict([
+            ("id", s("file-1")),
+            ("source_file", s(path.to_string_lossy().into_owned())),
+            ("filename", s(name)),
+            ("kind", s("delimited")),
+            ("new", Value::Bool(true)),
+        ])
+    }
+
+    /// One `ui_wallets_analyze_file` call; the model's copy of its result.
+    fn analyze(file: &Value, full_access: bool, arguments: &str) -> Value {
+        let mut state = dict([
+            ("provider_full_access", Value::Bool(full_access)),
+            ("chat_files", Value::List(vec![file.clone()])),
+        ]);
+        let mut runtime = Runtime {
+            data_root: "/unused",
+            state: &mut state,
+        };
+        let call = ParsedCall::new(
+            "call_1",
+            "ui_wallets_analyze_file",
+            kassiber_pytext::loads(arguments).unwrap(),
+        );
+        let result = execute_read_only(&call, &mut runtime, &mut Files, false);
+        // No key of this tool's result may be one the secret floor blanks:
+        // the model would read `<redacted>` where it needs the value.
+        assert_eq!(floor_blanked_keys(&result), Vec::<String>::new());
+        let copy = model_copy(&result);
+        assert!(!copy.contains("<redacted>"), "{copy}");
+        let path = kassiber_envelope::py_str(get(file, "source_file").unwrap());
+        assert!(!copy.contains(&path), "{copy}");
+        kassiber_pytext::loads(&copy).unwrap()
+    }
+
+    fn data(copy: &Value) -> &Value {
+        assert_eq!(get(copy, "ok"), Some(&Value::Bool(true)), "{copy:?}");
+        get(get(copy, "envelope").unwrap(), "data").unwrap()
+    }
+
+    fn columns() -> Value {
+        Value::List(COLUMNS.iter().map(|column| s(*column)).collect())
+    }
+
+    #[test]
+    fn the_model_reads_a_real_files_columns_and_can_echo_its_plans() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = staged(directory.path(), "export.csv", EXPORT);
+        for full_access in [true, false] {
+            let first = analyze(&file, full_access, "{}");
+            let shown = data(&first);
+            assert_eq!(get(shown, "columns"), Some(&columns()), "{shown:?}");
+            assert_eq!(
+                get(shown, "first_row_is_preamble"),
+                Some(&Value::Bool(false))
+            );
+            assert_eq!(
+                get(get(shown, "next_step").unwrap(), "action"),
+                Some(&s("supply_column_map"))
+            );
+            // The model maps from the columns it was shown.
+            let mapped = analyze(
+                &file,
+                full_access,
+                r#"{"column_map": {"date": "Datum", "type": "Typ", "amount": "Betrag (BTC)", "fee": "Gebuehr", "note": "Notiz", "type_map": {"Kauf": "Buy", "Verkauf": "Sell"}}, "sample_rows": 5}"#,
+            );
+            let shown = data(&mapped);
+            assert_eq!(
+                get(get(shown, "next_step").unwrap(), "action"),
+                Some(&s("import")),
+                "{shown:?}"
+            );
+            // What the amount column's own name states.
+            assert_eq!(
+                get(get(shown, "column_assets").unwrap(), "amount"),
+                Some(&s("BTC"))
+            );
+            // Values only with full access.
+            assert_eq!(get(shown, "preview").is_some(), full_access);
+            // The applied plan can be sent back as it came.
+            let again = analyze(&file, full_access, &echo(shown, "applied_plan"));
+            assert_eq!(
+                get(get(data(&again), "next_step").unwrap(), "action"),
+                Some(&s("import"))
+            );
+        }
+    }
+
+    fn echo(shown: &Value, plan: &str) -> String {
+        kassiber_pyjson::dumps(
+            &dict([("column_map", get(shown, plan).unwrap().clone())]),
+            &Default::default(),
+        )
+        .unwrap()
+    }
+
+    /// The plan Kassiber inferred is the first thing a model copies. With
+    /// the `*_header_asset` hints in it, the chat refused that copy as an
+    /// asset hint (and the floor had blanked their values anyway).
+    #[test]
+    fn the_inferred_plan_of_a_recognized_file_can_be_sent_back() {
+        let directory = tempfile::tempdir().unwrap();
+        // An amount column that names its asset in brackets is the same
+        // column: exports write `Amount (BTC)` as often as `Amount BTC`.
+        for (amount, full_access) in ["Amount BTC", "Amount (BTC)", "Amount [BTC]"]
+            .into_iter()
+            .flat_map(|amount| [(amount, true), (amount, false)])
+        {
+            let file = staged(
+                directory.path(),
+                "export.csv",
+                &format!(
+                    "Date,Type,{amount},Fee\n2025-01-02,Buy,0.01,0\n2025-01-03,Sell,0.005,0\n"
+                ),
+            );
+            let first = analyze(&file, full_access, "{}");
+            let shown = data(&first);
+            assert_eq!(get(shown, "inferred_confident"), Some(&Value::Bool(true)));
+            let inferred = get(shown, "inferred_plan").unwrap();
+            assert_eq!(get(inferred, "amount"), Some(&s(amount)));
+            assert_eq!(
+                get(shown, "column_assets"),
+                Some(&dict([
+                    ("amount", s("BTC")),
+                    ("fee", Value::Null),
+                    ("received", Value::Null),
+                    ("sent", Value::Null),
+                ]))
+            );
+            let again = analyze(&file, full_access, &echo(shown, "inferred_plan"));
+            let again = data(&again);
+            assert_eq!(
+                get(get(again, "next_step").unwrap(), "action"),
+                Some(&s("import")),
+                "{again:?}"
+            );
+            assert_eq!(get(again, "applied_plan"), Some(inferred));
+        }
+    }
+
+    #[test]
+    fn a_column_the_file_lacks_names_the_real_files_columns() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = staged(directory.path(), "export.csv", EXPORT);
+        for full_access in [true, false] {
+            let refused = analyze(
+                &file,
+                full_access,
+                r#"{"column_map": {"date": "Datum", "amount": "Betrag"}}"#,
+            );
+            assert_eq!(get(&refused, "reason"), Some(&s("column_not_in_file")));
+            let details = get(&refused, "details").expect("the columns");
+            assert_eq!(get(details, "columns"), Some(&columns()));
+            assert_eq!(get(details, "field"), Some(&s("amount")));
+        }
+    }
+
+    /// One call of a chat-file tool; the model's copy of its result.
+    fn workbook(file: &Value, full_access: bool, tool: &str, arguments: &str) -> Value {
+        let mut state = dict([
+            ("provider_full_access", Value::Bool(full_access)),
+            ("chat_files", Value::List(vec![file.clone()])),
+        ]);
+        let mut runtime = Runtime {
+            data_root: "/unused",
+            state: &mut state,
+        };
+        let call = ParsedCall::new("call_1", tool, kassiber_pytext::loads(arguments).unwrap());
+        let result = execute_read_only(&call, &mut runtime, &mut Files, false);
+        assert_eq!(floor_blanked_keys(&result), Vec::<String>::new());
+        let copy = model_copy(&result);
+        let path = kassiber_envelope::py_str(get(file, "source_file").unwrap());
+        for withheld in ["<redacted", "://", "sig=", "TOPSECRET", path.as_str()] {
+            assert!(!copy.contains(withheld), "{withheld} in {copy}");
+        }
+        kassiber_pytext::loads(&copy).unwrap()
+    }
+
+    #[test]
+    fn ledger_analysis_cannot_bypass_the_workbook_guard() {
+        let directory = tempfile::tempdir().unwrap();
+        let secret = "abandon ".repeat(12);
+        let file = staged(
+            directory.path(),
+            "notes.csv",
+            &format!("date,notes\n2025-01-01,{secret}\n"),
+        );
+        for full in [true, false] {
+            let refused = analyze(&file, full, "{}");
+            assert_eq!(get(&refused, "ok"), Some(&Value::Bool(false)));
+            assert!(!format!("{refused:?}").contains("abandon"));
+            let rows = workbook(&file, full, "ui_chat_files_inspect", r#"{"sheet":1}"#);
+            assert!(!format!("{:?}", data(&rows)).contains("abandon"));
+        }
+    }
+
+    /// The reader behind `ui_chat_files_inspect` and `_artifacts` is the
+    /// wallets crate's, at the access the turn decided: a restricted
+    /// provider gets structure and counts, and no link leaves either way.
+    #[test]
+    fn an_attached_workbook_is_read_at_the_providers_access() {
+        let txid = "c1".repeat(32);
+        let directory = tempfile::tempdir().unwrap();
+        let file = staged(
+            directory.path(),
+            "belege.csv",
+            &format!(
+                "Datum,Notiz,Beleg\n\
+                 2025-01-02,Zahlung an Max Mustermann,https://mempool.space/tx/{txid}?sig=TOPSECRET\n\
+                 2025-01-03,Miete,\n"
+            ),
+        );
+        for full_access in [true, false] {
+            let manifest = workbook(&file, full_access, "ui_chat_files_inspect", "{}");
+            let shown = data(&manifest);
+            assert_eq!(get(shown, "kind"), Some(&s("workbook_manifest")));
+            assert_eq!(get(shown, "file_id"), Some(&s("file-1")));
+            assert_eq!(
+                get(shown, "access"),
+                Some(&s(if full_access { "full" } else { "restricted" }))
+            );
+            let found = get(shown, "found").unwrap();
+            assert_eq!(get(found, "txids"), Some(&Value::from(1)));
+            assert_eq!(get(found, "links"), Some(&Value::from(1)));
+            let rows = workbook(
+                &file,
+                full_access,
+                "ui_chat_files_inspect",
+                r#"{"file": "file-1", "sheet": 1, "max_rows": 2}"#,
+            );
+            assert_eq!(get(data(&rows), "returned"), Some(&Value::from(2)));
+            let listed = workbook(&file, full_access, "ui_chat_files_artifacts", "{}");
+            let counts = get(data(&listed), "counts").unwrap();
+            assert_eq!(get(counts, "txids"), Some(&Value::from(1)));
+            let seen = format!("{manifest:?}{rows:?}{listed:?}");
+            for value in [txid.as_str(), "Mustermann", "mempool.space"] {
+                assert_eq!(seen.contains(value), full_access, "{value}");
+            }
+        }
+        // The model cannot widen its access or name a path.
+        for arguments in [r#"{"access": "full"}"#, r#"{"path": "/etc/hosts"}"#] {
+            let refused = workbook(&file, false, "ui_chat_files_artifacts", arguments);
+            assert_eq!(get(&refused, "reason"), Some(&s("validation")));
+        }
+    }
+
+    #[test]
+    fn a_restricted_provider_is_not_shown_a_preamble_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = staged(directory.path(), "konto.csv", PREAMBLE);
+        let shown = analyze(&file, false, "{}");
+        let shown = data(&shown);
+        assert_eq!(
+            get(shown, "first_row_is_preamble"),
+            Some(&Value::Bool(true)),
+            "{shown:?}"
+        );
+        let withheld = Value::List(vec![s("[withheld]"), s("[withheld]")]);
+        assert_eq!(get(shown, "columns"), Some(&withheld));
+        assert_eq!(get(shown, "columns_withheld"), Some(&Value::from(2)));
+        // Nor through the error of a guessed column.
+        let refused = analyze(&file, false, r#"{"column_map": {"date": "Datum"}}"#);
+        assert_eq!(get(&refused, "reason"), Some(&s("column_not_in_file")));
+        let details = get(&refused, "details").unwrap();
+        assert_eq!(get(details, "columns"), Some(&withheld));
+        let text = format!("{refused:?}");
+        assert!(!text.contains("Mustermann") && !text.contains("Kontoinhaber"));
+        // With full access the model reads the row and is told what it is.
+        let full = analyze(&file, true, "{}");
+        let full = data(&full);
+        assert_eq!(get(full, "first_row_is_preamble"), Some(&Value::Bool(true)));
+        assert_eq!(
+            get(full, "columns"),
+            Some(&Value::List(vec![s("Kontoinhaber"), s("Max Mustermann")]))
+        );
+    }
 }

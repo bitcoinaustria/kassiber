@@ -5,6 +5,7 @@
 //! `tests/black_box/ai/`; each session's records and the rows it changed
 //! are pinned. Replaces the kill-holding tests of `tests/test_rust_ai_tools.py`.
 
+use kassiber_test_support::xlsx::{journal_workbook, workbook};
 use serde_json::{json, Value};
 
 use crate::support::{number_hex, Live, Sandbox, Transcript};
@@ -968,4 +969,510 @@ fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
                "scope_workspace_id": "w", "scope_profile_id": "other"}),
     );
     assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
+}
+
+fn attachment(path: &std::path::Path, kind: &str) -> Value {
+    json!({"chat_files": [{"id": "file-1", "source_file": path,
+        "filename": path.file_name().unwrap().to_str().unwrap(), "kind": kind, "new": true, "token": "t"}]})
+}
+
+fn approved(mut request: Value, plan: &Value) -> Value {
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(plan["apply_with"].as_object().unwrap().clone());
+    request
+}
+
+/// Check the model-visible response, including denials, for accidental disclosure.
+fn chat_file_call(
+    sandbox: &Sandbox,
+    state: &Value,
+    name: &str,
+    arguments: Value,
+    id: &str,
+    consented: bool,
+) -> Value {
+    let mut request = tool(name, arguments, id, state.clone());
+    if !consented {
+        request["args"]["state"]["consented_call_ids"] = json!([]);
+    }
+    request["request_id"] = json!(id);
+    let record = sandbox
+        .daemon(&[request])
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["request_id"] == id)
+        .unwrap_or_else(|| panic!("missing response for {name}"));
+    let copy = record["data"]["output"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: {record}"));
+    for withheld in [
+        "<redacted>",
+        "://",
+        "secretquery",
+        &*sandbox.base.to_string_lossy(),
+    ] {
+        assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
+    }
+    output(&record)
+}
+
+/// `ui_chat_files_inspect`, `_artifacts` and `_match`
+/// (docs/reference/imports.md#workbooks-as-evidence) through the daemon: a
+/// file attached to the chat is read where it was staged, what it names is
+/// matched against the turn's book without a network or a write, and a
+/// restricted provider gets counts only.
+#[test]
+fn test_chat_file_tools_read_and_match_an_attached_workbook() {
+    let sandbox = sandbox("desktop");
+    let known = "a".repeat(64);
+    let absent = "b".repeat(64);
+    let notes = sandbox.base.join("Belege Kunde Mustermann.csv");
+    std::fs::write(
+        &notes,
+        format!(
+            "Datum,Text,Betrag (BTC),Tx\n\
+             01.02.2025,Einzahlung laut Kunde,\"90071,99254740995\",https://mempool.space/tx/{known}?utm=secretquery\n\
+             03.01.2025,Unbekannt,\"0,5\",{absent}\n\
+             02.01.2025,Ohne Kennung,\"0,00000100001\",\n\
+             01.02.2025,Mehrfach,\"0,00000100001\",\n"
+        ),
+    )
+    .unwrap();
+    let files = attachment(&notes, "delimited");
+    let local = state(LOCAL, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files);
+    let before = sandbox.dump();
+    let send = |name, args, state: &Value| {
+        let reply = chat_file_call(&sandbox, state, name, args, "read", true);
+        assert!(!reply.to_string().contains("Mustermann"), "{reply}");
+        reply
+    };
+    // With full access: what the file is, what it names, what the book holds.
+    let manifest = send("ui_chat_files_inspect", json!({}), &local);
+    let data = &manifest["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_manifest", "{manifest}");
+    assert_eq!(data["file_id"], "file-1");
+    assert_eq!(data["found"]["txids"], 2, "{data}");
+    assert_eq!(data["found"]["links"], 1, "{data}");
+    let window = send(
+        "ui_chat_files_inspect",
+        json!({"file": "file-1", "sheet": 1, "start_row": 2, "max_rows": 1}),
+        &local,
+    );
+    let data = &window["envelope"]["data"];
+    assert_eq!(
+        data["rows"][0]["cells"]["B"]["text"], "Einzahlung laut Kunde",
+        "{data}"
+    );
+    assert_eq!(data["next_start_row"], 3);
+    let listed = send("ui_chat_files_artifacts", json!({}), &local);
+    let data = &listed["envelope"]["data"];
+    assert_eq!(data["txids"][0]["txid"], known.as_str(), "{data}");
+    assert_eq!(data["txids"][0]["sources"][0]["cell"], "D2");
+    assert_eq!(data["links"][0]["class"], "explorer_tx");
+    assert_eq!(data["links"][0]["host"], "mempool.space");
+    let matched = send("ui_chat_files_match", json!({}), &local);
+    let data = &matched["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_match", "{matched}");
+    assert_eq!(data["verified_on_chain"], false);
+    assert_eq!(data["summary"]["txids"]["in_book"], 1, "{data}");
+    assert_eq!(data["summary"]["txids"]["not_in_book"], 1);
+    let row = &data["txids"][0];
+    assert_eq!(row["matched_on"], "external_id");
+    assert_eq!(row["transactions"][0]["transaction_id"], "a", "{row}");
+    assert_eq!(row["transactions"][0]["wallet"], "Cold");
+    assert_eq!(
+        row["transactions"][0]["amount_msat"],
+        9_007_199_254_740_995_i64
+    );
+    assert_eq!(row["transactions"][0]["review_state"], "none");
+    assert_eq!(data["txids"][1]["in_book"], false);
+    assert_eq!(data["txids"][1]["transactions"], json!([]));
+    // One row of that day and exact amount is a candidate; four are none.
+    assert_eq!(
+        data["summary"]["candidates"],
+        json!({"rows_with_a_date_and_an_amount": 2, "with_one_transaction": 1,
+               "with_none": 0, "with_several": 1}),
+        "{data}"
+    );
+    assert_eq!(data["candidates"][0]["is_match"], false);
+    assert_eq!(data["candidates"][0]["transaction"]["transaction_id"], "g");
+    assert_eq!(data["candidates"][0]["sources"][0]["cell"], "C4");
+    // The book's one quarantined row has no id a file could name.
+    assert_eq!(
+        data["review"]["quarantined"],
+        json!({"in_book": 1, "named_by_file": 0, "by_reason": []})
+    );
+    // Restricted: the same counts and no identifier, transaction or value.
+    for name in [
+        "ui_chat_files_inspect",
+        "ui_chat_files_artifacts",
+        "ui_chat_files_match",
+    ] {
+        let shown = send(name, json!({}), &remote);
+        assert_eq!(shown["envelope"]["data"]["access"], "restricted", "{shown}");
+        let text = shown.to_string();
+        for withheld in [
+            known.as_str(),
+            absent.as_str(),
+            "Cold",
+            "Einzahlung",
+            "mempool",
+        ] {
+            assert!(!text.contains(withheld), "{name}: {withheld} in {text}");
+        }
+        if name == "ui_chat_files_match" {
+            assert_eq!(shown["envelope"]["data"]["summary"], data["summary"]);
+            assert!(shown["envelope"]["data"].get("txids").is_none());
+        }
+    }
+    // Nothing was written, and the egress guard (strict) never tripped.
+    assert_eq!(sandbox.dump(), before);
+    // Another book's turn, a chat without the file, and a path are refused.
+    let mut elsewhere = local.clone();
+    elsewhere["scope_profile_id"] = json!("other");
+    let refused = send("ui_chat_files_match", json!({}), &elsewhere);
+    assert_eq!(refused["reason"], "stale_context", "{refused}");
+    let refused = send(
+        "ui_chat_files_match",
+        json!({}),
+        &state(LOCAL, "desktop", json!({})),
+    );
+    assert_eq!(refused["reason"], "ai_attachment_missing", "{refused}");
+    let refused = send(
+        "ui_chat_files_inspect",
+        json!({"file": notes.to_string_lossy()}),
+        &local,
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+}
+
+/// The importer tests cover table inference and row classification. Here the
+/// daemon must carry the selection through approval, storage and rollback.
+#[test]
+fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
+    let sandbox = sandbox("reports");
+    let file = sandbox.base.join("Buchhaltung Mustermann.xlsx");
+    std::fs::write(&file, journal_workbook()).unwrap();
+    let files = attachment(&file, "spreadsheet");
+    let local = state(LOCAL, "reports", files.clone());
+    let remote = state(REMOTE, "reports", files);
+    let send = |name, args, id| chat_file_call(&sandbox, &local, name, args, id, true);
+    let rows = || {
+        sandbox.query_strings(
+            "SELECT t.occurred_at || ' ' || t.direction || ' ' || t.amount FROM transactions t \
+             JOIN wallets w ON w.id = t.wallet_id WHERE w.label = 'Journal' ORDER BY t.occurred_at",
+        )
+    };
+    let count = || sandbox.query_strings("SELECT CAST(count(*) AS TEXT) FROM transactions");
+    let before = count();
+
+    let analyze = "ui_wallets_analyze_file";
+    let plan = "ui_wallets_import_attachment_plan";
+    let apply = "ui_wallets_import_attachment_apply";
+    let first = send(analyze, json!({}), "first");
+    let next = &first["envelope"]["data"]["next_step"];
+    assert_eq!(next["action"], "select_table", "{first}");
+    let restricted = chat_file_call(&sandbox, &remote, analyze, json!({}), "restricted", true);
+    for name in [
+        "Buchhaltung Mustermann.xlsx",
+        "Buchungen",
+        "Deckblatt",
+        "Kopie",
+        "Erster Kauf",
+    ] {
+        assert!(
+            !restricted.to_string().contains(name),
+            "{name} in {restricted}"
+        );
+    }
+    assert_eq!(
+        restricted["envelope"]["data"]["tables_guess"][0]["sheet_name_withheld"],
+        true
+    );
+
+    // Follow the model's actual suggestion and require a decision about totals.
+    let mut request = json!({"new_wallet": {"label": "Journal"},
+        "sheet": next["sheet_guess"], "columns_row": next["columns_row_guess"]});
+    let undecided = send(plan, request.clone(), "undecided");
+    assert_eq!(
+        undecided["envelope"]["data"]["blockers"][0]["code"],
+        "non_entry_rows_undecided"
+    );
+    request["non_entry_rows"] = json!("skip");
+    let planned = send(plan, request.clone(), "plan");
+    let preview = &planned["envelope"]["data"];
+    assert_eq!(preview["ready"], true, "{planned}");
+    assert_eq!(preview["rows"]["to_import"], 3);
+    let request = approved(request, preview);
+    assert_eq!(count(), before);
+
+    let mut elsewhere = request.clone();
+    elsewhere["sheet"] = json!(3);
+    let stale = send(apply, elsewhere, "elsewhere");
+    assert_eq!(stale["reason"], "import_plan_stale", "{stale}");
+    assert_eq!(count(), before);
+    let applied = send(apply, request, "apply");
+    assert_eq!(applied["envelope"]["data"]["applied"], true, "{applied}");
+    assert_eq!(
+        rows(),
+        [
+            "2025-01-02T00:00:00Z inbound 1000000000",
+            "2025-01-15T00:00:00Z inbound 2000000000",
+            "2025-02-01T00:00:00Z outbound 500000000",
+        ]
+    );
+    // The run records where its rows were read.
+    let batch = applied["envelope"]["data"]["import_batch_id"].clone();
+    let runs = send("ui_imports_list", json!({}), "runs");
+    assert!(
+        runs.to_string().contains(
+            r#""source_table":{"columns_row":3,"last_row":null,"non_entry_rows":"skip","sheet":2}"#
+        ),
+        "{runs}"
+    );
+
+    // Rolled back: the rows are gone again.
+    let rollback = send(
+        "ui_imports_rollback_plan",
+        json!({"batch": batch}),
+        "rollback_plan",
+    );
+    let reviewed = &rollback["envelope"]["data"];
+    let undone = send(
+        "ui_imports_rollback",
+        json!({"batch": batch, "plan_digest": reviewed["plan_digest"],
+            "expected_input_version": reviewed["input_version"]}),
+        "rollback",
+    );
+    assert_eq!(undone["ok"], true, "{undone}");
+    assert_eq!(rows(), Vec::<String>::new());
+    assert_eq!(count(), before);
+}
+
+#[test]
+fn identify_workbook_is_local_and_never_prints_signing_material() {
+    let sandbox = sandbox("desktop");
+    let path = sandbox.base.join("old.xlsx");
+    let known = "a".repeat(64);
+    let link = format!("https://mempool.space/tx/{known}?sig=hidden");
+    let words = "abandon ".repeat(12);
+    std::fs::write(
+        &path,
+        workbook(&[
+            ("Deckblatt", &[&["Altbestand"]]),
+            ("Buch", &[&["Tx", "Notiz"], &[&link, &words]]),
+        ]),
+    )
+    .unwrap();
+    let before = sandbox.dump();
+    let args = ["wallets", "identify", "--workbook", path.to_str().unwrap()];
+    let result = sandbox.machine(&args).json();
+    let data = &result["data"];
+    assert_eq!(data["workbook_summary"]["sheets"], 2, "{result}");
+    assert_eq!(data["workbook_summary"]["signing_material"], 1);
+    assert!(data["matches"].to_string().contains(&known));
+    assert_eq!(data["artifacts"]["links"][0]["host"], "mempool.space");
+    for withheld in ["abandon", "sig=hidden", "://"] {
+        assert!(!result.to_string().contains(withheld));
+    }
+    let refused = sandbox
+        .machine(&[&args[..], &["--verify-on-chain"]].concat())
+        .json();
+    assert_eq!(refused["error"]["code"], "validation");
+    assert_eq!(sandbox.dump(), before);
+}
+
+/// `ui_chat_files_keys`, `ui_chat_files_wallets_plan` and `_apply`
+/// (docs/reference/ai.md#keys-in-a-workbook) through the daemon and a real
+/// book: the keys of an attached file are read and compared with the book
+/// without the key text reaching any result, the missing one becomes a
+/// watch-only wallet only with the consent bound to its call, and the
+/// address it derives is then the book's own. The sandbox forbids every
+/// socket (`KASSIBER_TEST_NO_EGRESS=strict`): none of this contacts a network.
+#[test]
+fn test_keys_in_an_attached_file_become_watch_only_wallets() {
+    // BIP32 test vector 1's master key, `wpkh(MASTER/0/*)`'s first address,
+    // BIP84's "abandon … about" account key, and BIP32 test vector 1's
+    // master signing key: published test vectors.
+    const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+    const MASTER_P2WPKH: &str = "bc1qp5wfcq48h6d63wyy9qz0awtpfqwwv4sma86mhz";
+    const ZPUB: &str = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+    const SIGNING: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+    let sandbox = sandbox("desktop");
+    sandbox.sql(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','2025');",
+    );
+    let notes = sandbox.base.join("Wallets Mustermann.csv");
+    std::fs::write(
+        &notes,
+        format!(
+            "Notiz,Key,Adresse\n\
+             Cold storage,{MASTER},{MASTER_P2WPKH}\n\
+             Spending,{ZPUB},\n\
+             Backup,{SIGNING},\n"
+        ),
+    )
+    .unwrap();
+    let files = attachment(&notes, "delimited");
+    let local = state(LOCAL, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files);
+    let wallets =
+        || sandbox.query_strings("SELECT label FROM wallets WHERE profile_id = 'p' ORDER BY label");
+    let call = |name, arguments, id, state: &Value, consented| {
+        let out = chat_file_call(&sandbox, state, name, arguments, id, consented);
+        let text = out.to_string();
+        for secret in [
+            MASTER,
+            ZPUB,
+            SIGNING,
+            &MASTER[20..60],
+            &ZPUB[20..60],
+            &SIGNING[20..60],
+        ] {
+            assert!(!text.contains(secret), "{name} shows a key: {text}");
+        }
+        out
+    };
+    let before = sandbox.dump();
+    // No alternative ledger or managed-copy route can retain this file.
+    for state in [&local, &remote] {
+        for (tool, args) in [
+            ("ui_wallets_analyze_file", json!({"file":"file-1"})),
+            (
+                "ui_wallets_import_attachment_plan",
+                json!({"file":"file-1","new_wallet":{"label":"Import"}}),
+            ),
+            (
+                "ui_attachments_add_from_chat",
+                json!({"file":"file-1","transaction":"a"}),
+            ),
+        ] {
+            let refused = call(tool, args, "blocked", state, true);
+            assert_eq!(
+                refused["reason"], "workbook_contains_wallet_material",
+                "{tool}: {refused}"
+            );
+        }
+    }
+    assert_eq!(sandbox.dump(), before);
+    let read = call(
+        "ui_chat_files_keys",
+        json!({"file": "file-1"}),
+        "keys",
+        &local,
+        true,
+    );
+    let data = &read["envelope"]["data"];
+    assert_eq!(data["kind"], "workbook_keys", "{read}");
+    assert_eq!(data["contacted_network"], false);
+    assert_eq!(data["summary"]["keys"]["in_file"], 2, "{data}");
+    assert_eq!(data["summary"]["keys"]["not_in_book"], 2);
+    assert_eq!(data["summary"]["signing_material"]["found"], 1);
+    assert_eq!(
+        data["summary"]["addresses"]["derived_by_file_key_not_in_book"],
+        1
+    );
+    assert_eq!(data["keys"][0]["ref"], "K1");
+    assert_eq!(
+        data["keys"][0]["derives"]["addresses"][0]["address"],
+        MASTER_P2WPKH
+    );
+    // A restricted provider reads states and counts, no place or address.
+    let restricted = call("ui_chat_files_keys", json!({}), "keys_r", &remote, true);
+    let shown = restricted.to_string();
+    for withheld in [MASTER_P2WPKH, "Cold storage", "Mustermann"] {
+        assert!(!shown.contains(withheld), "{withheld} in {shown}");
+    }
+    assert_eq!(restricted["envelope"]["data"]["summary"], data["summary"]);
+    // The plan: one watch-only wallet, its script type from the address the
+    // key derives; nothing written.
+    let selection = json!({"file": "file-1", "wallets": [{"key": "K1", "label": "Cold storage"}]});
+    let planned = call(
+        "ui_chat_files_wallets_plan",
+        selection.clone(),
+        "plan",
+        &local,
+        true,
+    );
+    let plan = &planned["envelope"]["data"];
+    assert_eq!(plan["kind"], "chat_file_wallets_plan", "{planned}");
+    assert_eq!(plan["ready"], true, "{plan}");
+    assert_eq!(plan["wallets"][0]["script_types"], json!(["p2wpkh"]));
+    assert_eq!(
+        plan["wallets"][0]["first_receive_addresses"][0]["address"],
+        MASTER_P2WPKH
+    );
+    assert_eq!(sandbox.dump(), before);
+    let binding = approved(selection, plan);
+    let apply = |args, id, consent| call("ui_chat_files_wallets_apply", args, id, &local, consent);
+    // Not without the consent bound to its call.
+    let unasked = apply(binding.clone(), "unasked", false);
+    assert_eq!(unasked["reason"], "consent_required", "{unasked}");
+    assert_eq!(sandbox.dump(), before);
+    let applied = apply(binding.clone(), "apply", true);
+    let receipt = &applied["envelope"]["data"];
+    assert_eq!(receipt["kind"], "chat_file_wallets_receipt", "{applied}");
+    assert_eq!(receipt["applied"], true);
+    assert_eq!(receipt["synced"], false);
+    assert!(
+        wallets().contains(&"Cold storage".to_owned()),
+        "{:?}",
+        wallets()
+    );
+    // The book now owns the address the key derives.
+    let matched = call(
+        "ui_chat_files_match",
+        json!({"types": ["addresses"]}),
+        "match",
+        &local,
+        true,
+    );
+    let address = &matched["envelope"]["data"]["addresses"][0];
+    assert_eq!(address["identify"]["status"], "owned", "{matched}");
+    assert_eq!(address["identify"]["wallets"], json!(["Cold storage"]));
+    // Applied again: nothing more.
+    let again = apply(binding, "again", true);
+    let covered = &again["envelope"]["data"];
+    assert_eq!(covered["kind"], "chat_file_wallets_coverage", "{again}");
+    assert_eq!(covered["already_covered"], true);
+    assert_eq!(covered["applied"], false);
+    assert!(covered.get("wallets").is_none());
+}
+
+#[test]
+fn workbook_reference_requires_a_matched_row_and_consent_and_never_fetches() {
+    let sandbox = sandbox("desktop");
+    let path = sandbox.base.join("old.csv");
+    let url = "https://drive.example/private/document?sig=secretquery";
+    let write = |url: &str| {
+        std::fs::write(&path, format!("tx,invoice\n{},{url}\n", "a".repeat(64))).unwrap()
+    };
+    write(url);
+    let local = state(LOCAL, "desktop", attachment(&path, "delimited"));
+    let call = |name, args, consent| chat_file_call(&sandbox, &local, name, args, "ref", consent);
+    let plan = "ui_chat_files_reference_plan";
+    let apply = "ui_chat_files_reference_apply";
+    let mut selection = json!({"file":"file-1","ref":"L1","sheet":1,"cell":"B2","transaction":"b"});
+    let before = sandbox.dump();
+    assert_eq!(call(plan, selection.clone(), true)["ok"], false);
+    selection["transaction"] = json!("a");
+    let preview = call(plan, selection.clone(), true);
+    let data = &preview["envelope"]["data"];
+    assert_eq!(data["host"], "drive.example", "{preview}");
+    let selection = approved(selection, data);
+    assert_eq!(call(apply, selection.clone(), false)["ok"], false);
+    write("https://drive.example/replaced");
+    assert_eq!(call(apply, selection.clone(), true)["ok"], false);
+    assert_eq!(sandbox.dump(), before);
+    write(url);
+    let kept = call(apply, selection.clone(), true);
+    assert_eq!(kept["envelope"]["data"]["applied"], true, "{kept}");
+    assert_eq!(
+        call(apply, selection, true)["envelope"]["data"]["already_attached"],
+        true
+    );
+    assert_eq!(sandbox.query_strings("SELECT source_url FROM attachments WHERE transaction_id='a' AND source_url LIKE 'https://drive.example/%'"),[url]);
 }

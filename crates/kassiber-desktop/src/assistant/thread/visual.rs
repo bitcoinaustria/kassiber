@@ -1021,7 +1021,13 @@ fn range_days(range: &str) -> Option<f64> {
 
 /// `onAsk`: a follow-up question sent (or queued) as the user's own.
 fn ask(app: &mut App, prompt: &str) {
-    crate::assistant::chat::send_prompt(app, prompt, None);
+    use crate::assistant::{chat, tray};
+    let Some(book) = chat::book_now(app) else {
+        chat::refuse_book_loading(app, None);
+        return;
+    };
+    let context = tray::capture(app, book);
+    chat::send_prompt(app, prompt, Some(context));
 }
 
 // ---- The card ---------------------------------------------------------------------------------
@@ -4079,6 +4085,19 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_follow_up_consumes_only_its_own_page_omission() {
+        for draft in ["", "Still typing"] {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            app.assistant.streaming = true;
+            app.assistant.page_off = true;
+            crate::assistant::chat::replace_draft(&mut app, draft, false);
+            ask(&mut app, "What is missing?");
+            assert!(app.assistant.queued[0].parked.page_off);
+            assert_eq!(app.assistant.page_off, !draft.is_empty());
+        }
+    }
 
     #[test]
     fn value_axis_ticks_match_recharts() {

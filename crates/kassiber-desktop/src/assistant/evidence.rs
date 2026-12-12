@@ -325,9 +325,11 @@ fn complete(
     if let Some((token, view)) = attachment {
         let book = book_of(&req);
         let bound_ok = app.assistant.book.as_ref().is_none_or(|b| *b == book);
-        let room = app.assistant.files.len() < super::composer::MAX_FILES;
-        if bound_ok && (room || app.assistant.files.iter().any(|f| f.key == token)) {
-            if !app.assistant.files.iter().any(|f| f.key == token) {
+        // The chat's eight count every file it holds, sent and queued ones too.
+        let room = chat::file_count(app) < super::composer::MAX_FILES;
+        let held = chat::holds_file(app, &token);
+        if bound_ok && (room || held) {
+            if !held {
                 app.assistant.files.push(ChatFile {
                     key: token.clone(),
                     view,
@@ -473,6 +475,7 @@ pub fn resume(app: &mut App, req: Value, unavailable: bool) {
             attachment,
         }),
         None,
+        &[],
     );
 }
 

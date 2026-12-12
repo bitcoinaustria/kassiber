@@ -3,6 +3,8 @@
 //!
 //! Every question shares the page it is asked on, shown as the page card beside the attached
 //! files; removing it leaves the page (and the chart selection on it) out of the next question.
+//! Once a question of this chat shared the page, later ones show it as a one-line pill instead
+//! of the card (`page_known`): the same page, sent the same way, removed and restored the same.
 //! Beyond the page, in order: the item (the pinned one, or else the transaction open in the
 //! detail panel, or else the custody gap under review on the Transfers page) and the
 //! Transactions chart selection as bounded filters; each has a removable card. Card labels name
@@ -12,7 +14,11 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Focus, Kind, gap_focus, screen, transaction_focus};
+use super::{
+    Focus, Kind,
+    chat::{Book, Parked},
+    gap_focus, screen, transaction_focus,
+};
 use crate::app::App;
 use crate::transactions::model::ChartSel;
 
@@ -41,20 +47,54 @@ pub struct Shared {
     pub item: Option<Focus>,
 }
 
-/// What a question sent now would share. A page's request waiting for a model shares its own
-/// page alone, as `chat::send_prompt` sends it.
-pub fn build(app: &App) -> Shared {
-    if let Some(p) = &app.assistant.parked {
-        let page = p.context.clone().unwrap_or_else(|| screen::current(app));
-        return compose(page, None, None, None, !p.page_off);
-    }
-    let item = match app.assistant.focus.clone() {
+#[derive(Clone, Debug)]
+pub struct Selection {
+    item: Option<(Part, Focus)>,
+    chart: Option<ChartSel>,
+    hidden: Option<(Kind, String)>,
+}
+
+fn current_item(app: &App) -> Option<(Part, Focus)> {
+    match app.assistant.focus.clone() {
         Some(f) => Some((Part::Pinned, f)),
         None => open_item(app).map(|f| (Part::Open, f)),
-    };
+    }
+}
+
+/// Keep the components separate so Edit can still remove a pin or restore
+/// the original page after navigation.
+pub fn capture(app: &App, book: Book) -> Parked {
+    Parked {
+        context: screen::current(app),
+        book,
+        page_off: app.assistant.page_off,
+        selection: Some(Selection {
+            item: current_item(app),
+            chart: chart(app).cloned(),
+            hidden: app.assistant.hidden_open.clone(),
+        }),
+    }
+}
+
+pub fn snapshot(p: &Parked) -> Shared {
+    let selection = p.selection.as_ref();
+    compose(
+        p.context.clone(),
+        selection.and_then(|s| s.item.clone()),
+        selection.and_then(|s| s.chart.as_ref()),
+        selection.and_then(|s| s.hidden.as_ref()),
+        !p.page_off,
+    )
+}
+
+/// The cards and transmitted context use the same frozen selection during an edit.
+pub fn build(app: &App) -> Shared {
+    if let Some(p) = &app.assistant.parked {
+        return snapshot(p);
+    }
     compose(
         screen::current(app),
-        item,
+        current_item(app),
         chart(app),
         app.assistant.hidden_open.as_ref(),
         !app.assistant.page_off,
@@ -65,7 +105,7 @@ pub fn build(app: &App) -> Shared {
 /// request waits for a model, the page it was asked on (which it shares).
 pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
     if let Some(p) = &app.assistant.parked {
-        let route = p.context.as_ref().and_then(|c| c["route"].as_str());
+        let route = p.context["route"].as_str();
         return Some((
             crate::shell::page_title(route.unwrap_or("/overview")),
             !p.page_off,
@@ -74,6 +114,18 @@ pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
     let page = screen::current(app);
     let route = page["route"].as_str().unwrap_or("/overview");
     Some((crate::shell::page_title(route), !app.assistant.page_off))
+}
+
+/// This chat already shared the open page with a question (`Ui::page_shared`): the composer
+/// draws it as a one-line pill, not the card. A page's request waiting for a model shows its
+/// own page as the card, whatever the chat shared before.
+pub fn page_known(app: &App) -> bool {
+    if app.assistant.parked.is_some() {
+        return false;
+    }
+    let page = screen::current(app);
+    let shared = app.assistant.page_shared.as_deref();
+    shared.is_some() && shared == page["route"].as_str()
 }
 
 /// The page card's remove or restore press: leave the page out of the next question, or share it
@@ -233,6 +285,15 @@ fn compose(
 
 /// The chip's remove button: unpin, or keep the open item or chart selection out.
 pub fn remove(app: &mut App, part: Part) {
+    if let Some(p) = &mut app.assistant.parked {
+        if let Some(s) = &mut p.selection {
+            match part {
+                Part::Chart => s.chart = None,
+                Part::Pinned | Part::Open => s.hidden = s.item.take().map(|(_, f)| (f.kind, f.id)),
+            }
+        }
+        return;
+    }
     match part {
         Part::Pinned => {
             // The same item open would otherwise take its place at once: one removal stops
@@ -471,11 +532,79 @@ mod tests {
             None
         ));
         assert_eq!(app.assistant.queued.len(), 1);
-        assert_eq!(app.assistant.queued[0].context, Value::Null);
+        assert_eq!(
+            snapshot(&app.assistant.queued[0].parked).screen,
+            Value::Null
+        );
         assert_eq!(page_chip(&app).map(|(_, on)| on), Some(true));
         assert_eq!(build(&app).screen["route"], "/reports");
         assert!(super::super::chat::send_prompt(&mut app, "And now?", None));
-        assert_eq!(app.assistant.queued[1].context["route"], "/reports");
+        assert_eq!(
+            snapshot(&app.assistant.queued[1].parked).screen["route"],
+            "/reports"
+        );
+    }
+
+    /// The page is a card while it is news to the chat and a pill once a question shared it:
+    /// the first question, another page, a page's own request and a fresh chat show the card.
+    /// Either way the question sends the page.
+    #[test]
+    fn the_page_is_a_card_when_new_and_a_pill_after() {
+        use super::super::chat::{remove_queued, send_prompt, tests::ready_app};
+        let mut app = ready_app();
+        assert!(!page_known(&app));
+        assert!(send_prompt(&mut app, "How am I doing?", None));
+        assert!(page_known(&app));
+        toggle_page(&mut app);
+        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
+        assert!(page_known(&app));
+        assert!(send_prompt(&mut app, "Without it", None));
+        assert_eq!(
+            snapshot(&app.assistant.queued[0].parked).screen,
+            Value::Null
+        );
+        assert!(page_known(&app));
+        app.route = crate::app::Route("/journals".into());
+        assert!(send_prompt(&mut app, "And here?", None));
+        let id = app.assistant.queued[1].id.clone();
+        assert!(!page_known(&app));
+        remove_queued(&mut app, &id);
+        assert!(!page_known(&app));
+        app.route = crate::app::Route("/reports".into());
+        assert!(page_known(&app));
+        // A page's own request shows its page as the card, whatever the chat shared.
+        app.assistant.parked = Some(Parked::page(screen::context_for("/reports", ""), book()));
+        assert!(!page_known(&app));
+        app.assistant.parked = None;
+        // A fresh conversation forgets it.
+        super::super::chat::clear_chat(&mut app);
+        assert!(!page_known(&app));
+    }
+
+    #[test]
+    fn editing_preserves_the_original_selection_and_omissions() {
+        use super::super::chat::{edit_queued, send_prompt, submit, tests::ready_app};
+        let mut app = ready_app();
+        app.route = crate::app::Route("/transactions".into());
+        app.assistant.focus = Some(pin("original", false));
+        app.txs.filters.chart = Some(sel());
+        app.assistant.streaming = true;
+        toggle_page(&mut app);
+        assert!(send_prompt(&mut app, "Check", None));
+        let id = app.assistant.queued[0].id.clone();
+        app.route = crate::app::Route("/reports".into());
+        app.assistant.focus = Some(pin("other", false));
+        edit_queued(&mut app, &id);
+        assert!(build(&app).screen.get("route").is_none());
+        assert_eq!(build(&app).screen["entity_id"], "original");
+        toggle_page(&mut app);
+        assert_eq!(build(&app).screen["filters"]["chart_bucket"], "2025-Q1");
+        remove(&mut app, Part::Pinned);
+        remove(&mut app, Part::Chart);
+        submit(&mut app);
+        let sent = snapshot(&app.assistant.queued[0].parked);
+        assert_eq!(sent.screen["route"], "/transactions");
+        assert!(sent.screen.get("entity_id").is_none() && sent.chips.is_empty());
     }
 
     /// A page's request that waited for a model shows its page as a card, and removing the card
@@ -486,11 +615,10 @@ mod tests {
         open_book(&mut app, "p");
         app.prefs.ai_features = true;
         app.route = crate::app::Route("/reports".into());
-        let handoff = super::super::chat::Parked {
-            context: Some(screen::context_for("/journals", "")),
-            book: super::super::chat::book_now(&app).expect("book"),
-            page_off: false,
-        };
+        let handoff = super::super::chat::Parked::page(
+            screen::context_for("/journals", ""),
+            super::super::chat::book_now(&app).expect("book"),
+        );
         assert!(super::super::chat::send_prompt(
             &mut app,
             "Why?",
@@ -509,7 +637,10 @@ mod tests {
             Some((crate::shell::page_title("/journals"), false))
         );
         assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
-        assert_eq!(app.assistant.queued[0].context, Value::Null);
+        assert_eq!(
+            snapshot(&app.assistant.queued[0].parked).screen,
+            Value::Null
+        );
     }
 
     /// A page's request waiting for a model, then a transaction pinned, then the page card
@@ -523,11 +654,10 @@ mod tests {
             open_book(&mut app, "p");
             app.prefs.ai_features = true;
             app.route = crate::app::Route("/reports".into());
-            let handoff = super::super::chat::Parked {
-                context: Some(screen::context_for("/journals", "")),
-                book: super::super::chat::book_now(&app).expect("book"),
-                page_off: false,
-            };
+            let handoff = super::super::chat::Parked::page(
+                screen::context_for("/journals", ""),
+                super::super::chat::book_now(&app).expect("book"),
+            );
             assert!(super::super::chat::send_prompt(
                 &mut app,
                 "Why?",
@@ -550,8 +680,11 @@ mod tests {
         };
         let app = ask(true);
         let q = &app.assistant.queued[0];
-        assert_eq!((q.context.clone(), q.handoff), (Value::Null, true));
-        assert!(q.pin.is_none());
+        assert_eq!(
+            (snapshot(&q.parked).screen, q.parked.handoff()),
+            (Value::Null, true)
+        );
+        assert!(snapshot(&q.parked).item.is_none());
         let app = ask(false);
         let sent: Vec<&Value> = app
             .sent
@@ -679,11 +812,10 @@ mod tests {
         open_book(&mut app, "p");
         app.prefs.ai_features = true;
         app.route = crate::app::Route("/reports".into());
-        let handoff = super::super::chat::Parked {
-            context: Some(screen::context_for("/journals", "")),
-            book: super::super::chat::book_now(&app).expect("book"),
-            page_off: false,
-        };
+        let handoff = super::super::chat::Parked::page(
+            screen::context_for("/journals", ""),
+            super::super::chat::book_now(&app).expect("book"),
+        );
         assert!(super::super::chat::send_prompt(
             &mut app,
             "Why?",
@@ -699,7 +831,10 @@ mod tests {
         app.assistant.selection = Some(("stub".into(), "stub-model".into()));
         app.assistant.streaming = true;
         assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
-        assert_eq!(app.assistant.queued[0].context["route"], "/journals");
+        assert_eq!(
+            snapshot(&app.assistant.queued[0].parked).screen["route"],
+            "/journals"
+        );
     }
 
     /// An unconfirmed transaction's card is worded in the language it is drawn in.
@@ -807,6 +942,44 @@ mod tests {
                 }
                 let found = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
                 assert!(found.is_empty(), "{lang:?}: {found:?}");
+                // The page as the card, then as the pill and the left-out pill: each names
+                // the page and its one action.
+                let page = page_chip(&rt.state).expect("a page").0;
+                for (known, off) in [(false, false), (true, false), (true, true)] {
+                    rt.update(|s: &mut App, _tx: &mut rune::Tx| {
+                        let route = screen::current(s)["route"].as_str().map(str::to_owned);
+                        s.assistant.page_shared = route.filter(|_| known);
+                        s.assistant.page_off = off;
+                    });
+                    for _ in 0..3 {
+                        rt.frame(1.0 / 60.0);
+                    }
+                    let found =
+                        crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+                    assert!(found.is_empty(), "{lang:?} {known} {off}: {found:?}");
+                    let tree = rt.accessibility_json().to_string();
+                    let action = if off {
+                        crate::i18n::tr("assistant:composer.sharePage", &[("page", page)])
+                    } else {
+                        crate::i18n::tr("assistant:panel.removeContext", &[("label", page)])
+                    };
+                    assert!(tree.contains(&action), "{lang:?} {known} {off}: {action}");
+                    assert_eq!(
+                        tree.contains(&crate::i18n::t("assistant:composer.contextPage")),
+                        !known
+                    );
+                    assert_eq!(
+                        rt.find("asst-context-page-panel-remove").is_some(),
+                        !off,
+                        "{lang:?} {known} {off}"
+                    );
+                    assert_eq!(
+                        rt.find("asst-context-page-panel-restore").is_some(),
+                        known && off,
+                        "{lang:?} {known} {off}"
+                    );
+                }
+
                 let missing: Vec<String> = crate::i18n::missing()
                     .into_iter()
                     .filter(|k| k.contains("assistant:panel.") || k.contains("assistant:composer."))

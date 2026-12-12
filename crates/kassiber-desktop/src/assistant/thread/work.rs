@@ -1,7 +1,16 @@
-//! The work timeline (runnativ.ai's chat): a reply's reasoning rounds and routine tool calls as
-//! one vertical list of steps while it works, folding into one "Worked for 12s ›" line once the
-//! answer starts. Calls that need the user (`message::needs_attention`: consent, errors,
-//! denials, applied changes, requests) are never folded away: they stay as cards after it.
+//! The work timeline (runnativ.ai's chat): a reply's reasoning rounds, the text it writes
+//! before going on working and its routine tool calls as vertical lists of steps while it works,
+//! folding into one "Worked for 12s ›" line once the answer starts. Calls that need the user
+//! (`message::needs_attention`: consent, errors, denials, applied changes, requests) are never
+//! folded away: each is a card where it happened, between the steps before and after it.
+//!
+//! Everything is drawn in the order it arrived (`Msg::flow`), so what the reply is doing now is
+//! the last thing in its work. The reply works (`Work::live`) while it streams and the last
+//! thing that arrived is not answer text: text followed by a tool call becomes a step of quiet
+//! prose, later rounds' reasoning is live again, and a wait step shows whenever every step is
+//! finished and the model is still at it. A reply that narrates between calls would fold and
+//! reopen with every sentence: once its timeline has reopened it stays open, under its summary
+//! line, until the reply ends.
 //!
 //! A step is a 20 pt icon column (the dot loader while it is live, a tick once done) joined to
 //! the next by a 1 pt rule, a label (present tense in the foreground while live, past tense and
@@ -68,9 +77,13 @@ struct Watched {
     spans: HashMap<String, (f64, Option<f64>)>,
     /// When each step slot first showed, by position (its slide-in).
     shown: Vec<f64>,
-    /// The work: from its first step to the answer (or the end without one).
+    /// The work: from its first step to the answer (or the end without one). The end reopens
+    /// when the reply goes back to work after text, so it covers the whole turn.
     start: Option<f64>,
     end: Option<f64>,
+    /// The reply went back to work after its timeline had folded: it stays open while the
+    /// reply streams.
+    reopened: bool,
     /// Whether the timeline is open, and since when.
     open: bool,
     since: f64,
@@ -83,6 +96,7 @@ impl Watched {
             shown: vec![],
             start: None,
             end: None,
+            reopened: false,
             open,
             since: f64::NEG_INFINITY,
         }
@@ -94,6 +108,8 @@ impl Watched {
 pub(crate) enum Step<'a> {
     /// A reasoning round.
     Think { id: &'a str, content: &'a str },
+    /// Text the reply wrote before it went on working (where it starts in `Msg::content`).
+    Text { at: usize, content: &'a str },
     /// A routine tool call.
     Call(&'a ToolCall),
     /// Waiting on the model between steps, before any reasoning text arrives.
@@ -105,6 +121,7 @@ impl Step<'_> {
     fn key(&self, msg: &str) -> String {
         match self {
             Step::Think { id, .. } => format!("asst-step-think-{id}"),
+            Step::Text { at, .. } => format!("asst-step-text-{msg}-{at}"),
             Step::Call(c) => format!("asst-step-{}", c.call_id),
             Step::Wait => format!("asst-step-wait-{msg}"),
         }
@@ -115,6 +132,7 @@ impl Step<'_> {
     fn timing_key(&self, slot: usize) -> String {
         match self {
             Step::Think { id, .. } => format!("think:{id}"),
+            Step::Text { at, .. } => format!("text:{at}"),
             Step::Call(c) => format!("call:{}", c.call_id),
             Step::Wait => format!("wait:{slot}"),
         }
@@ -128,63 +146,123 @@ impl Step<'_> {
     }
 }
 
-/// A reply's work: its timeline steps (and which are finished) and the cards after it.
+/// One thing in a reply's work, in the order it arrived.
+#[derive(Clone, Copy)]
+pub(crate) enum Entry<'a> {
+    /// A timeline step (its index in `Work::steps`).
+    Step(usize),
+    /// A call that needs the user, as its card.
+    Card(&'a ToolCall),
+}
+
+/// A reply's work: its timeline steps (and which are finished), the cards, and both in the
+/// order they arrived; then the answer under it.
 pub(crate) struct Work<'a> {
     pub steps: Vec<Step<'a>>,
     pub finished: Vec<bool>,
     pub cards: Vec<&'a ToolCall>,
-    /// The reply works and has no answer text yet: the timeline is open and steps may be live.
+    /// Steps and cards in order. Consecutive steps draw as one list; a card breaks it.
+    pub order: Vec<Entry<'a>>,
+    /// The reply works: it streams and the last thing that arrived is not answer text. The
+    /// timeline is open and steps may be live.
     pub live: bool,
+    /// The answer drawn under the work (`message::Log::answer`).
+    pub answer: Option<&'a str>,
 }
 
 fn streaming(m: &Msg) -> bool {
     matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending)
 }
 
-/// The timeline of `m`, in the work log's order.
+fn awaiting(m: &Msg) -> bool {
+    m.tool_calls
+        .iter()
+        .any(|c| c.status == ToolStatus::AwaitingConsent)
+}
+
+/// The work of `m`, in the order it arrived.
 pub(crate) fn work(m: &Msg) -> Work<'_> {
     let streams = streaming(m);
-    let live = streams && m.content.is_empty();
-    let awaiting = m
-        .tool_calls
-        .iter()
-        .any(|c| c.status == ToolStatus::AwaitingConsent);
-    let items = work_log(m);
-    let n = items.len();
+    let log = work_log(m);
+    let live = streams && !log.trailing;
+    let awaiting = awaiting(m);
+    let n = log.items.len();
     let mut w = Work {
         steps: vec![],
         finished: vec![],
         cards: vec![],
+        order: vec![],
         live,
+        answer: log.answer,
     };
-    for (i, item) in items.into_iter().enumerate() {
-        match item {
+    for (i, item) in log.items.into_iter().enumerate() {
+        let (step, finished) = match item {
+            // Reasoning ends where the next step (or the answer, or a question) begins.
             Item::Thinking(id, content) => {
-                w.steps.push(Step::Think { id, content });
-                // Reasoning ends where the next step (or the answer, or a question) begins.
-                w.finished.push(!live || awaiting || i + 1 < n);
+                (Step::Think { id, content }, !live || awaiting || i + 1 < n)
             }
-            Item::Call(c) if needs_attention(c) => w.cards.push(c),
-            Item::Call(c) => {
-                w.steps.push(Step::Call(c));
-                w.finished.push(!streams || !tool::is_active(c));
+            // Text is a step only once something followed it.
+            Item::Text(at, content) => (Step::Text { at, content }, true),
+            Item::Call(c) if needs_attention(c) => {
+                w.cards.push(c);
+                w.order.push(Entry::Card(c));
+                continue;
             }
-        }
+            Item::Call(c) => (Step::Call(c), !streams || !tool::is_active(c)),
+        };
+        w.order.push(Entry::Step(w.steps.len()));
+        w.steps.push(step);
+        w.finished.push(finished);
     }
-    if live && !awaiting && !w.steps.is_empty() && w.finished.iter().all(|f| *f) {
+    // Working with nothing live at the bottom: every step finished, or a card came last.
+    let idle = w.finished.iter().all(|f| *f) || matches!(w.order.last(), Some(Entry::Card(_)));
+    if live && !awaiting && !w.steps.is_empty() && idle {
+        w.order.push(Entry::Step(w.steps.len()));
         w.steps.push(Step::Wait);
         w.finished.push(false);
     }
     w
 }
 
+/// What shows that a streaming reply is still at it. There is always one: a reply that streams
+/// is waiting on the user, writing its answer, or working, and working shows as a live step at
+/// the bottom of its work or, with no step to show it on, the loader under the reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sign {
+    /// A consent card waits on the user.
+    Consent,
+    /// Answer text is arriving.
+    Answer,
+    /// The last thing in the work is a live step.
+    Step,
+    /// The loader under the reply (`message::assistant`).
+    Loader,
+}
+
+/// `None` once the reply has ended.
+pub(crate) fn sign(m: &Msg, w: &Work) -> Option<Sign> {
+    if !streaming(m) {
+        return None;
+    }
+    Some(if awaiting(m) {
+        Sign::Consent
+    } else if !w.live {
+        Sign::Answer
+    } else if matches!(w.order.last(), Some(Entry::Step(i)) if !w.finished[*i]) {
+        Sign::Step
+    } else {
+        Sign::Loader
+    })
+}
+
 fn fold_key(msg: &str) -> String {
     format!("asst-work-{msg}")
 }
 
-/// The timeline of `msg` should be open: while it works, or as the user left it.
-fn target_open(toggles: &HashMap<String, bool>, w: &Work, msg: &str) -> bool {
-    w.live || toggles.get(&fold_key(msg)).copied().unwrap_or(false)
+/// The timeline of `msg` should be open: while it works, while it is `held` open (it went back
+/// to work after folding and still streams), or as the user left it.
+fn target_open(toggles: &HashMap<String, bool>, w: &Work, msg: &str, held: bool) -> bool {
+    w.live || held || toggles.get(&fold_key(msg)).copied().unwrap_or(false)
 }
 
 /// Every frame: notes when steps show, start and end, when a reply's work starts and ends and
@@ -211,17 +289,26 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             continue;
         }
         let w = work(m);
-        let target = target_open(&th.toggles, &w, &m.id);
         let r = timing
             .replies
             .entry(m.id.clone())
-            .or_insert_with(|| Watched::new(target));
+            .or_insert_with(|| Watched::new(target_open(&th.toggles, &w, &m.id, false)));
         if streams {
             while r.shown.len() < w.steps.len() {
                 r.shown.push(now);
                 r.start.get_or_insert(now);
                 changed = true;
             }
+            // Back to work after its answer seemed to start: the work goes on, and the
+            // timeline stays open from here.
+            if w.live && r.end.is_some() {
+                r.end = None;
+                r.reopened = true;
+                changed = true;
+            }
+        } else if r.reopened {
+            r.reopened = false;
+            changed = true;
         }
         for (slot, (s, done)) in w.steps.iter().zip(&w.finished).enumerate() {
             let key = s.timing_key(slot);
@@ -243,10 +330,19 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             }
             ticking |= !*done;
         }
+        // A wait that ended without reasoning taking its place: a later wait in that slot
+        // counts from its own start.
+        let waits = w.steps.len().checked_sub(1).filter(|_| w.live);
+        let wait = waits
+            .filter(|i| matches!(w.steps[*i], Step::Wait))
+            .map(|i| format!("wait:{i}"));
+        r.spans
+            .retain(|k, _| !k.starts_with("wait:") || Some(k) == wait.as_ref());
         if !w.live && r.start.is_some() && r.end.is_none() {
             r.end = Some(now);
             changed = true;
         }
+        let target = target_open(&th.toggles, &w, &m.id, r.reopened);
         if r.open != target {
             r.open = target;
             r.since = now;
@@ -271,9 +367,22 @@ pub fn moving(app: &App, now: f64) -> bool {
         })
 }
 
-/// Opens or closes a finished reply's timeline (its summary's press).
+/// Opens or closes a reply's timeline (its summary's press). One held open while the reply
+/// streams closes, and is no longer held.
 pub(crate) fn fold(app: &mut App, msg: &str) {
-    super::toggle(app, &fold_key(msg), false);
+    let held = app
+        .assistant
+        .thread
+        .timing
+        .replies
+        .get_mut(msg)
+        .is_some_and(|r| std::mem::take(&mut r.reopened));
+    if held {
+        let key = fold_key(msg);
+        app.assistant.thread.toggles.insert(key, false);
+    } else {
+        super::toggle(app, &fold_key(msg), false);
+    }
     let open = is_open(app, &fold_key(msg), false);
     let now = app.clock;
     let r = app
@@ -303,7 +412,10 @@ pub(crate) fn seed(
         .find(|m| m.id == msg)
         .map_or((false, 0), |m| {
             let w = work(m);
-            (target_open(&a.thread.toggles, &w, msg), w.steps.len())
+            (
+                target_open(&a.thread.toggles, &w, msg, false),
+                w.steps.len(),
+            )
         });
     let r = a
         .thread
@@ -408,6 +520,10 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
 /// A call the user answered a consent for: "Allowed: …" or "Denied: …", naming what was asked
 /// when this window saw the request.
 fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
+    // Not answered yet, or never (a reopened chat whose approval was still open): no decision.
+    if matches!(c.status, ToolStatus::AwaitingConsent) {
+        return None;
+    }
     let decided = app.assistant.thread.decided.get(&c.call_id);
     let allowed = if denied_by_user(c) {
         false
@@ -430,6 +546,7 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
 fn step_label(app: &App, s: &Step, live: bool) -> String {
     match s {
         Step::Call(c) => decision_label(app, c, live).unwrap_or_else(|| call_label(c, live)),
+        Step::Text { .. } => t("assistant:work.note"),
         _ if live => t("assistant:work.thinking"),
         _ => t("assistant:work.thought"),
     }
@@ -440,20 +557,37 @@ fn label_font(tk: &Tk) -> TextStyle {
     TextStyle::new(tk.r(0.8125), 400.0).lh(tk.r(1.25))
 }
 
-/// The work area of `m`: the timeline (open while it works, else its summary) and the cards of
-/// the calls that need the user. `None` when there is neither.
-pub fn view(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> Option<El> {
-    let w = work(m);
-    if w.steps.is_empty() && w.cards.is_empty() {
+/// The work area of `m`, in the order it arrived: runs of steps as lists (open while it works,
+/// else folded under the summary) and, between them, the cards of the calls that need the user.
+/// `None` when there is neither.
+pub fn view(app: &App, tk: &Tk, m: &Msg, w: &Work, layer: &mut Vec<El>) -> Option<El> {
+    if w.order.is_empty() {
         return None;
     }
     // Every move here is a function of the clock: nothing springs on top of it.
     let mut c = col().w_full().min_w(0.0).instant_changes();
-    if !w.steps.is_empty() {
-        c = c.child(timeline(app, tk, m, &w));
+    let fold = Fold::of(app, m, w);
+    if !w.steps.is_empty() && !w.live {
+        c = c.child(summary(tk, m, w, &fold));
     }
-    for call in &w.cards {
-        c = c.child(card(app, tk, m, call, layer));
+    let mut at = 0;
+    let mut group = 0;
+    while let Some(entry) = w.order.get(at) {
+        at += 1;
+        match *entry {
+            Entry::Card(call) => c = c.child(card(app, tk, m, call, layer)),
+            Entry::Step(first) => {
+                let mut end = first + 1;
+                while matches!(w.order.get(at), Some(Entry::Step(_))) {
+                    at += 1;
+                    end += 1;
+                }
+                if fold.amount > 0.0 {
+                    c = c.child(steps(app, tk, m, w, first..end, group, &fold));
+                }
+                group += 1;
+            }
+        }
     }
     Some(c)
 }
@@ -502,51 +636,48 @@ fn leaving(app: &App, tk: &Tk, d: &Decided) -> El {
         .offset_motion(rune::Anim::INSTANT)
 }
 
-/// The timeline: while it works its steps; after, the "Worked for" summary and, open, the steps
-/// under it, the height easing open and shut.
-fn timeline(app: &App, tk: &Tk, m: &Msg, w: &Work) -> El {
-    let key = fold_key(&m.id);
-    let now = app.clock;
-    let still = motion::reduced(app);
-    let watched = app.assistant.thread.timing.replies.get(&m.id);
-    let target = target_open(&app.assistant.thread.toggles, w, &m.id);
-    // A change the poll has not seen yet starts now.
-    let since = match watched {
-        Some(r) if r.open == target => r.since,
-        Some(_) => now,
-        None => f64::NEG_INFINITY,
-    };
-    let p = if still {
-        1.0
-    } else {
-        ease((now - since) / FOLD)
-    };
-    let amount = if target { p } else { 1.0 - p };
-    let mut c = col().key(key.clone()).w_full().min_w(0.0).mb(tk.r(0.75));
-    if !w.live {
-        c = c.child(summary(tk, m, w, watched, target, amount));
-    }
-    if amount <= 0.0 {
-        return c;
-    }
-    let list_key = format!("{key}-list");
-    let list = steps(app, tk, m, w, watched, still).key(list_key.clone());
-    c.child(if amount >= 1.0 {
-        list
-    } else {
-        let h = rune::memo::layout_size(&list_key).map_or(0.0, |s| s[1]);
-        col()
-            .w_full()
-            .min_w(0.0)
-            .h(h * amount)
-            .clip_rounded(0.0)
-            .child(list)
-    })
+/// How far a reply's timeline is open, on the clock.
+struct Fold<'a> {
+    watched: Option<&'a Watched>,
+    /// Open, or on its way there.
+    open: bool,
+    /// 0 folded … 1 open: the share of each list's height that shows.
+    amount: f32,
+    /// Reduce Motion: no slide-in, no easing.
+    still: bool,
 }
 
-/// "Worked for 12s ›": the folded timeline's button, its chevron turning as it opens.
-fn summary(tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, open: bool, amount: f32) -> El {
-    let label = match watched.and_then(|r| Some(r.end? - r.start?)) {
+impl<'a> Fold<'a> {
+    fn of(app: &'a App, m: &Msg, w: &Work) -> Fold<'a> {
+        let now = app.clock;
+        let still = motion::reduced(app);
+        let watched = app.assistant.thread.timing.replies.get(&m.id);
+        let held = watched.is_some_and(|r| r.reopened) && streaming(m);
+        let open = target_open(&app.assistant.thread.toggles, w, &m.id, held);
+        // A change the poll has not seen yet starts now.
+        let since = match watched {
+            Some(r) if r.open == open => r.since,
+            Some(_) => now,
+            None => f64::NEG_INFINITY,
+        };
+        let p = if still {
+            1.0
+        } else {
+            ease((now - since) / FOLD)
+        };
+        Fold {
+            watched,
+            open,
+            amount: if open { p } else { 1.0 - p },
+            still,
+        }
+    }
+}
+
+/// "Worked for 12s ›": the folded timeline's button, its chevron turning as it opens. It sums
+/// up the whole reply's work, every list of steps.
+fn summary(tk: &Tk, m: &Msg, w: &Work, fold: &Fold) -> El {
+    let label = match fold.watched.and_then(|r| Some(r.end? - r.start?)) {
         Some(d) => tr("assistant:work.workedFor", &[("duration", &duration(d))]),
         None => tc("assistant:work.worked", w.steps.len(), &[]),
     };
@@ -558,12 +689,13 @@ fn summary(tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, open: bool, am
         .center_y()
         .radius(tk.r(0.375))
         .py(2.0)
+        .mb(tk.r(0.75))
         .role("button")
         .label(label.clone())
-        .expanded(open)
+        .expanded(fold.open)
         .focusable(true)
         .hover_group()
-        .on_press(move |a: &mut App| fold(a, &id))
+        .on_press(move |a: &mut App| self::fold(a, &id))
         .child(
             text(label)
                 .font(label_font(tk))
@@ -573,26 +705,39 @@ fn summary(tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, open: bool, am
         .child(
             ic(&I::CHEVRON_RIGHT, tk.r(1.0), tk.muted_fg)
                 .a11y_hidden()
-                .rotate(crate::gpu::turn(amount * std::f32::consts::FRAC_PI_2))
+                .rotate(crate::gpu::turn(fold.amount * std::f32::consts::FRAC_PI_2))
                 .rotate_motion(rune::Anim::INSTANT),
         )
 }
 
-/// The steps, a rule joining each icon to the next.
-fn steps(app: &App, tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, still: bool) -> El {
+/// One run of steps (`range` of `Work::steps`, the `group`th list of the reply), a rule joining
+/// each icon to the next; its height eases with the fold.
+fn steps(
+    app: &App,
+    tk: &Tk,
+    m: &Msg,
+    w: &Work,
+    range: std::ops::Range<usize>,
+    group: usize,
+    fold: &Fold,
+) -> El {
+    let key = format!("{}-list-{group}", fold_key(&m.id));
     let mut list = col()
+        .key(key.clone())
         .w_full()
         .min_w(0.0)
+        .pb(tk.r(0.75))
         .role("list")
         .label(t("assistant:work.steps"));
-    if !w.live {
-        list = list.pt(tk.r(0.75));
-    }
-    let n = w.steps.len();
-    for (i, s) in w.steps.iter().enumerate() {
-        let mut el = step(app, tk, m, w, i, s, i + 1 == n, watched);
+    let end = range.end;
+    for i in range {
+        let mut el = step(app, tk, m, w, i, i + 1 == end, fold.watched);
         // The slide-in, from when the slot first showed.
-        if let Some(at) = watched.and_then(|r| r.shown.get(i)).filter(|_| !still) {
+        if let Some(at) = fold
+            .watched
+            .and_then(|r| r.shown.get(i))
+            .filter(|_| !fold.still)
+        {
             let e = ease((app.clock - at) / STEP_IN);
             if e < 1.0 {
                 el = el.opacity(e).offset(0.0, -4.0 * (1.0 - e));
@@ -600,7 +745,16 @@ fn steps(app: &App, tk: &Tk, m: &Msg, w: &Work, watched: Option<&Watched>, still
         }
         list = list.child(el.offset_motion(rune::Anim::INSTANT));
     }
-    list
+    if fold.amount >= 1.0 {
+        return list;
+    }
+    let h = rune::memo::layout_size(&key).map_or(0.0, |s| s[1]);
+    col()
+        .w_full()
+        .min_w(0.0)
+        .h(h * fold.amount)
+        .clip_rounded(0.0)
+        .child(list)
 }
 
 /// How long a step took (or has taken so far): `None` when this window did not see it start.
@@ -619,17 +773,17 @@ fn step_secs(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Step `i` of the reply; `last` in its list (no rule under its icon).
 fn step(
     app: &App,
     tk: &Tk,
     m: &Msg,
     w: &Work,
     i: usize,
-    s: &Step,
     last: bool,
     watched: Option<&Watched>,
 ) -> El {
+    let s = &w.steps[i];
     let live = !w.finished[i];
     let key = s.key(&m.id);
     let line = tk.r(1.25);
@@ -647,6 +801,9 @@ fn step(
         .items_center()
         .child(row().h(line).center().child(match s {
             _ if live => loader(app, tk, s.kind(), tk.r(1.0)),
+            Step::Text { .. } => {
+                ic(&I::MESSAGE_SQUARE_TEXT, tk.r(0.875), tk.muted_fg).a11y_hidden()
+            }
             Step::Call(c) if denied_by_user(c) => ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden(),
             _ => ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden(),
         }));
@@ -659,6 +816,29 @@ fn step(
                 .fill(tk.border)
                 .a11y_hidden(),
         );
+    }
+    // Text the reply wrote on its way: the words themselves, quiet, with nothing to open.
+    if let Step::Text { content, .. } = s {
+        let mut body = col().grow(1.0).w(0.0).min_w(0.0).child(md::view(
+            app,
+            tk,
+            &key,
+            content,
+            md::Look::Reasoning,
+        ));
+        if !last {
+            body = body.pb(tk.r(0.75));
+        }
+        return row()
+            .key(key)
+            .w_full()
+            .min_w(0.0)
+            .gap(tk.r(0.75))
+            .items_stretch()
+            .role("listitem")
+            .label(label)
+            .child(icons)
+            .child(body);
     }
     let ink = if live { tk.fg } else { tk.muted_fg };
     let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
@@ -680,7 +860,7 @@ fn step(
     let toggle_key = match s {
         Step::Think { id, .. } => Some((format!("asst-think-{id}"), !w.live)),
         Step::Call(c) => Some((format!("asst-step-{}-open", c.call_id), false)),
-        Step::Wait => None,
+        Step::Text { .. } | Step::Wait => None,
     }
     .filter(|_| !live);
     let open = toggle_key
@@ -811,6 +991,7 @@ mod tests {
         m
     }
 
+    /// A hand-built reply (no recorded flow) reads as rounds, then its content as the answer.
     #[test]
     fn reasoning_is_live_until_the_next_step() {
         let mut m = reply();
@@ -829,6 +1010,254 @@ mod tests {
         let w = work(&m);
         assert!(!w.live);
         assert_eq!(w.finished, vec![true, true], "the answer ends the work");
+        assert_eq!(w.answer, Some("Two."));
+    }
+
+    fn rec(kind: &str, data: serde_json::Value) -> serde_json::Value {
+        json!({"kind": kind, "data": data, "request_id": "r"})
+    }
+
+    fn text(t: &str) -> serde_json::Value {
+        rec("ai.chat.delta", json!({"delta": {"content": t}}))
+    }
+
+    fn reasoning(t: &str) -> serde_json::Value {
+        rec("ai.chat.delta", json!({"delta": {"reasoning": t}}))
+    }
+
+    fn calling(id: &str) -> serde_json::Value {
+        let name = "ui.transactions.list";
+        rec(
+            "ai.chat.tool_call",
+            json!({"call_id": id, "name": name, "kind_class": "read_only"}),
+        )
+    }
+
+    fn result(id: &str, ok: bool) -> serde_json::Value {
+        rec(
+            "ai.chat.tool_result",
+            json!({"call_id": id, "ok": ok, "reason": if ok { json!(null) } else { json!("boom") }, "message": "x"}),
+        )
+    }
+
+    /// What the reply shows, for the assertions below: its entries in order as `text`,
+    /// `think`, `call`, `wait` (a `*` marks a live step) and `card`.
+    fn shape(w: &Work) -> Vec<String> {
+        w.order
+            .iter()
+            .map(|e| match e {
+                Entry::Card(_) => "card".to_owned(),
+                Entry::Step(i) => {
+                    let name = match w.steps[*i] {
+                        Step::Think { .. } => "think",
+                        Step::Text { .. } => "text",
+                        Step::Call(_) => "call",
+                        Step::Wait => "wait",
+                    };
+                    format!("{name}{}", if w.finished[*i] { "" } else { "*" })
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_code_fence_can_span_multiple_work_events() {
+        let mut m = Msg::new("a", Role::Assistant, "");
+        for r in [
+            text("Checking."),
+            calling("before"),
+            text("~~~rust\nlet n = "),
+            serde_json::json!({"kind":"ai.chat.delta","data":{"delta":{"reasoning":"why"}}}),
+            calling("during"),
+            text("1;\n~~~"),
+        ] {
+            crate::assistant::stream::apply_record(&mut m, &r, false);
+        }
+        let w = work(&m);
+        assert_eq!(w.answer, Some("~~~rust\nlet n = 1;\n~~~"));
+        assert!(matches!(w.steps.first(), Some(Step::Text { .. })));
+    }
+
+    /// A reply that writes a sentence before each call, over the stream's own records. At every
+    /// point it streams it shows that it does: answer text arriving, or a live step as the last
+    /// thing in its work, or (with no step to show it on) the loader. One sentence before a tool
+    /// call does not end the work: later reasoning is live again, and the wait step returns
+    /// whenever every step is finished and the model is still at it.
+    #[test]
+    fn a_reply_that_narrates_keeps_working_in_order() {
+        let mut m = Msg::new("a", Role::Assistant, "");
+        m.status = MsgStatus::Pending;
+        let feed = |m: &mut Msg, r: serde_json::Value| {
+            crate::assistant::stream::apply_record(m, &r, false)
+        };
+        // Nothing yet: the loader under the reply.
+        let w = work(&m);
+        assert!(w.live && w.steps.is_empty());
+        assert_eq!(sign(&m, &w), Some(Sign::Loader));
+
+        feed(&mut m, text("Let me check."));
+        let w = work(&m);
+        assert!(!w.live, "text arriving reads as the answer");
+        assert_eq!((shape(&w), w.answer), (vec![], Some("Let me check.")));
+        assert_eq!(sign(&m, &w), Some(Sign::Answer));
+
+        // A call after it: the sentence was a note on the way, and the reply works.
+        feed(&mut m, calling("c1"));
+        let w = work(&m);
+        assert!(w.live);
+        assert_eq!(
+            (shape(&w), w.answer),
+            (vec!["text".into(), "call*".into()], None)
+        );
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        // The call fails: its card stays where it happened, and a wait step follows it.
+        feed(&mut m, result("c1", false));
+        let w = work(&m);
+        assert!(w.live);
+        assert_eq!(shape(&w), ["text", "card", "wait*"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        feed(
+            &mut m,
+            rec("ai.chat.status", json!({"phase": "waiting_for_model"})),
+        );
+        let w = work(&m);
+        assert_eq!(
+            shape(&w),
+            ["text", "card", "wait*"],
+            "an empty round shows nothing"
+        );
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        // Reasoning in a later round is live again.
+        feed(&mut m, reasoning("The read failed; another way."));
+        let w = work(&m);
+        assert!(w.live);
+        assert_eq!(shape(&w), ["text", "card", "think*"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        feed(&mut m, calling("c2"));
+        let w = work(&m);
+        assert_eq!(shape(&w), ["text", "card", "think", "call*"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        feed(&mut m, result("c2", true));
+        let w = work(&m);
+        assert!(w.live);
+        assert_eq!(shape(&w), ["text", "card", "think", "call", "wait*"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Step));
+
+        // The final text: the answer, set off from the first sentence, and the work is done.
+        feed(&mut m, text("Two transfers."));
+        let w = work(&m);
+        assert!(!w.live);
+        assert_eq!(shape(&w), ["text", "card", "think", "call"]);
+        assert_eq!(w.answer, Some("Two transfers."));
+        assert_eq!(sign(&m, &w), Some(Sign::Answer));
+        assert_eq!(m.content, "Let me check.Two transfers.");
+        let Step::Text { content, .. } = w.steps[0] else {
+            panic!("the first sentence is a step");
+        };
+        assert_eq!(content, "Let me check.");
+
+        m.status = MsgStatus::Done;
+        let w = work(&m);
+        assert_eq!(sign(&m, &w), None);
+        assert_eq!(w.answer, Some("Two transfers."));
+    }
+
+    /// A consent waits on the user, not on the model: no wait step under its card. Only cards
+    /// and nothing live: the loader under the reply. A reply that ended on a call shows its
+    /// last text as the answer.
+    #[test]
+    fn what_shows_at_the_bottom_of_the_work() {
+        let mut m = Msg::new("a", Role::Assistant, "");
+        m.status = MsgStatus::Pending;
+        let feed = |m: &mut Msg, r: serde_json::Value| {
+            crate::assistant::stream::apply_record(m, &r, false)
+        };
+        feed(&mut m, calling("c1"));
+        feed(&mut m, result("c1", false));
+        let w = work(&m);
+        assert_eq!(shape(&w), ["card"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Loader), "no step to show it on");
+
+        feed(&mut m, text("Trying something else."));
+        feed(
+            &mut m,
+            rec(
+                "ai.chat.tool_consent_required",
+                json!({"call_id": "c2", "name": "ui.freshness.run"}),
+            ),
+        );
+        let w = work(&m);
+        assert_eq!(shape(&w), ["card", "text", "card"]);
+        assert_eq!(sign(&m, &w), Some(Sign::Consent));
+
+        // Stopped there: the sentence is all the answer there is.
+        m.status = MsgStatus::Cancelled;
+        let w = work(&m);
+        assert_eq!(w.answer, Some("Trying something else."));
+        assert_eq!(shape(&w), ["card", "card"]);
+    }
+
+    /// The fold on the clock: the first answer text folds the timeline and ends the work; a
+    /// call after it reopens both, and from then on the timeline stays open (under its
+    /// summary) through later text, until the reply ends and it folds as before. The summary
+    /// counts the whole turn.
+    #[test]
+    fn a_reopened_timeline_stays_open_until_the_reply_ends() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut m = Msg::new("a", Role::Assistant, "");
+        m.status = MsgStatus::Pending;
+        app.assistant.messages = vec![m];
+        let at = |app: &mut App, clock: f64, r: Option<serde_json::Value>| {
+            if let Some(r) = r {
+                let m = &mut app.assistant.messages[0];
+                crate::assistant::stream::apply_record(m, &r, false);
+            }
+            app.clock = clock;
+            poll(app, &mut Tx::default());
+            let r = &app.assistant.thread.timing.replies["a"];
+            (r.open, r.start, r.end, r.reopened)
+        };
+        assert_eq!(
+            at(&mut app, 1.0, Some(calling("c1"))),
+            (true, Some(1.0), None, false)
+        );
+        at(&mut app, 2.0, Some(result("c1", true)));
+        // Text: the answer seems to start, so the timeline folds.
+        assert_eq!(
+            at(&mut app, 3.0, Some(text("First, the list."))),
+            (false, Some(1.0), Some(3.0), false)
+        );
+        // Back to work: open again, the work's end reopened.
+        assert_eq!(
+            at(&mut app, 4.0, Some(calling("c2"))),
+            (true, Some(1.0), None, true)
+        );
+        at(&mut app, 5.0, Some(result("c2", true)));
+        // More text: it stays open, and the summary says how long so far.
+        assert_eq!(
+            at(&mut app, 6.0, Some(text("Then the prices."))),
+            (true, Some(1.0), Some(6.0), true)
+        );
+        assert_eq!(
+            at(&mut app, 7.0, Some(calling("c3"))),
+            (true, Some(1.0), None, true)
+        );
+        at(&mut app, 8.0, Some(result("c3", true)));
+        assert_eq!(
+            at(&mut app, 9.0, Some(text("Done."))),
+            (true, Some(1.0), Some(9.0), true)
+        );
+        // The reply ends: folded, counting the whole turn.
+        app.assistant.messages[0].status = MsgStatus::Done;
+        assert_eq!(
+            at(&mut app, 9.5, None),
+            (false, Some(1.0), Some(9.0), false)
+        );
     }
 
     #[test]

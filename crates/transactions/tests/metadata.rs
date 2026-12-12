@@ -1047,6 +1047,22 @@ fn history_pages_filter_events_preserve_all_fields_and_redact_values() {
         }),
     );
     let second = &list_values(&next, "events")[0];
+    let focused = |event: &str| {
+        run(
+            &book,
+            Command::History(HistoryOptions {
+                transaction: Some("tx".into()),
+                include_event: Some(event.into()),
+                limit: Some(1),
+                ..Default::default()
+            }),
+        )
+    };
+    let older = focused("a");
+    assert_eq!(list_values(&older, "events"), std::slice::from_ref(first));
+    assert_eq!(get(&older, "included_event"), Some(second));
+    assert!(get(&focused("b"), "included_event").is_none());
+    assert!(get(&focused("missing"), "included_event").is_none());
     assert_ne!(get(first, "id"), get(second, "id"));
     assert!(format!("{:?}", get(first, "id")) > format!("{:?}", get(second, "id")));
     assert_eq!(get(&next, "has_more"), Some(&Value::Bool(false)));

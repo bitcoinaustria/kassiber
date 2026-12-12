@@ -215,6 +215,9 @@ fn tables_match_python() {
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
         // A backend's network answers: an explicit probe like a connection test.
         ("ui.backends.query", "ui.backends.electrum.test"),
+        // Project-wide recovery requires the same authority as backup preview and apply.
+        ("ui.backup.checkpoints", "ui.backup.preview"),
+        ("ui.backup.checkpoint_remove", "ui.backup.apply"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),

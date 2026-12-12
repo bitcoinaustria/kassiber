@@ -118,6 +118,24 @@ impl Book for FakeBook<'_> {
         }
         Ok(dict([("read", s(kind))]))
     }
+    fn workbook_action(
+        &mut self,
+        step: kassiber_ai::workbook::Action,
+        _path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        use kassiber_ai::workbook::Action;
+        assert!(
+            matches!(step, Action::WalletsPlan | Action::ReferencePlan),
+            "denied apply reached the store"
+        );
+        assert!(full);
+        assert!(get(args, "plan_digest").is_none());
+        Ok(load(
+            r#"{"ready":true,"plan_digest":"recomputed","source":"C2"}"#,
+        ))
+    }
     fn mutate(
         &mut self,
         kind: &str,
@@ -232,9 +250,12 @@ impl TurnHost for Host {
         self.records.push(record);
         true
     }
-    fn emit_error(&mut self, error: &AppError) -> bool {
-        self.records.push(error.envelope(None));
-        true
+    fn emit_error(&mut self, error: &AppError, recovery: Option<Value>) -> bool {
+        let mut record = error.envelope(None);
+        if let Some(data) = recovery {
+            kassiber_envelope::set(&mut record, "data", data);
+        }
+        self.emit(record)
     }
     fn reads(&mut self) -> &mut dyn ReadHost {
         &mut self.reads
@@ -805,19 +826,19 @@ fn cancelling_revokes_the_turns_network_consent() {
 }
 
 #[test]
-fn review_and_source_funds_questions_get_16_iterations() {
+fn review_and_source_funds_questions_get_the_long_budget() {
     let budget = |args: &str| validate(&load(args)).unwrap().tool_loop_max_iterations;
     assert_eq!(
         budget(
             r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "review my quarantine"}]}"#
         ),
-        16
+        48
     );
     assert_eq!(
         budget(
             r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "hello"}]}"#
         ),
-        8
+        24
     );
     // An explicit budget, or a tool-free chat, keeps its own.
     assert_eq!(
@@ -830,7 +851,7 @@ fn review_and_source_funds_questions_get_16_iterations() {
         budget(
             r#"{"model": "m", "messages": [{"role": "user", "content": "review my quarantine"}]}"#
         ),
-        8
+        24
     );
 }
 
@@ -878,6 +899,125 @@ fn the_tool_loop_stops_at_its_budget() {
         Some(&s("tool_loop_max_iterations"))
     );
     assert_eq!(provider.requests().len(), 2);
+}
+
+/// A turn that runs out of rounds is saved although it wrote no text, and
+/// the chat's next turn over that exact history learns what it already did:
+/// the calls and how each ended, not their results.
+#[test]
+fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(&[function_call("call_1", "status")], None),
+            responses(&[function_call("call_2", "status")], None),
+            answer("Done."),
+            answer("Hi."),
+            answer("Done."),
+            answer("Other."),
+            responses(
+                &[function_call("call_3", "status")],
+                Some("A<think>why</think>B <"),
+            ),
+            responses(&[function_call("call_4", "status")], Some("C")),
+            answer("Continued."),
+            answer("Other."),
+            responses(&[function_call("call_5", "status")], Some("Paused")),
+            responses(&[function_call("call_6", "status")], None),
+            answer("Resumed."),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.encrypted = true;
+    let budget = TOOLS.replace(
+        r#""tools_enabled": true,"#,
+        r#""tools_enabled": true, "tool_loop_max_iterations": 2, "persist": "auto","#,
+    );
+    Worker::new(turn(&provider, &registry, &budget)).run(&mut host);
+    assert_eq!(
+        get(host.terminal(), "finish_reason"),
+        Some(&s("tool_loop_max_iterations"))
+    );
+    // A new chat whose first turn ran out of rounds is not lost.
+    assert!(matches!(
+        get(host.terminal(), "session_id"),
+        Some(Value::Str(_))
+    ));
+    let stored: (String, String) = host
+        .conn
+        .query_row(
+            "SELECT content, finish_reason FROM ai_chat_messages WHERE role = 'assistant'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        (String::new(), "tool_loop_max_iterations".to_owned())
+    );
+    let session = dumps(get(host.terminal(), "session_id").unwrap());
+    let saved = format!(r#""session_id": {session},"#);
+    let next = |host: &mut Host, identity: &str, history: &str| {
+        let args = TOOLS.replacen('{', &format!("{{{identity}"), 1).replace(
+            r#"[{"role": "user", "content": "hello"}]"#,
+            &format!(r#"[{{"role": "user", "content": "hello"}}{history}, {{"role": "user", "content": "Keep going: finish the task."}}]"#),
+        );
+        Worker::new(turn(&provider, &registry, &args)).run(host);
+        String::from_utf8_lossy(provider.bodies("responses").last().unwrap()).into_owned()
+    };
+    // The desktop keeps the empty answer; the CLI leaves it out.
+    for history in [r#", {"role": "assistant", "content": ""}"#, ""] {
+        let sent = next(&mut host, &saved, history);
+        assert!(
+            sent.contains("stopped at its round limit (2 rounds) before it finished"),
+            "{sent}"
+        );
+        assert!(sent.contains(": ok\\n2. "), "{sent}");
+        assert!(sent.contains("instead of starting over"), "{sent}");
+    }
+    // Another history is not that turn's continuation.
+    let sent = next(
+        &mut host,
+        &saved,
+        r#", {"role": "assistant", "content": "Something else."}"#,
+    );
+    assert!(!sent.contains("round limit"), "{sent}");
+    assert!(!next(&mut host, "", "").contains("round limit"));
+
+    // Unsaved chats with identical text must not borrow one another's work.
+    let first = r#""conversation_id": "first","#;
+    let private = budget.replace(r#""persist": "auto","#, first);
+    host.records.clear();
+    Worker::new(turn(&provider, &registry, &private)).run(&mut host);
+    let before_call: Vec<_> = host
+        .records
+        .iter()
+        .take_while(|r| get(r, "kind") != Some(&s("ai.chat.tool_call")))
+        .filter_map(|r| get(get(r, "data")?, "delta"))
+        .map(dumps)
+        .collect();
+    assert_eq!(
+        before_call,
+        [
+            r#"{"content": "A"}"#,
+            r#"{"reasoning": "why"}"#,
+            r#"{"content": "B "}"#,
+            r#"{"content": "<"}"#
+        ]
+    );
+    let history = r#", {"role": "assistant", "content": "AB <C"}"#;
+    assert!(next(&mut host, first, history).contains("round limit"));
+    assert!(!next(&mut host, r#""conversation_id": "other","#, history).contains("round limit"));
+
+    history::set_history_mode(&host.conn, "off").unwrap();
+    let paused = budget.replacen('{', &format!("{{{saved}"), 1);
+    Worker::new(turn(&provider, &registry, &paused)).run(&mut host);
+    assert_eq!(get(host.terminal(), "session_id"), Some(&Value::Null));
+    let history = r#", {"role": "assistant", "content": "Paused"}"#;
+    assert!(next(&mut host, &saved, history).contains("round limit"));
 }
 
 #[test]
@@ -1248,6 +1388,62 @@ fn switching_modes_releases_a_waiting_call() {
 }
 
 #[test]
+fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix() {
+    use kassiber_ai::failures::{visible, Viewer};
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[
+                    function_call("write", "ui_journals_process"),
+                    function_call_with(
+                        "bad",
+                        "ui_journals_quarantine",
+                        r#"{"limit":5,"bogus":true}"#,
+                    ),
+                ],
+                None,
+            ),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.encrypted = true;
+    host.on_record = Some(answer_consent(&registry, "write", "allow_session"));
+    let mut request = turn(
+        &provider,
+        &registry,
+        r#"{"model":"m","tools_enabled":true,
+        "tool_profile":"full","persist":true,"seed_history":true,"seed_count":2,
+        "messages":[{"role":"user","content":"original"},{"role":"assistant","content":"ok"},
+        {"role":"user","content":"private"},{"role":"assistant","content":"private"},
+        {"role":"user","content":"process"}]}"#,
+    );
+    kassiber_envelope::set(&mut request.state, "restore_point", s("local"));
+    Worker::new(request).run(&mut host);
+    let last = host.records.last().unwrap();
+    assert_eq!(get(last, "kind"), Some(&s("error")));
+    let Some(Value::Str(id)) = get(get(last, "data").unwrap(), "session_id") else {
+        panic!()
+    };
+    let saved = history::get_session(&host.conn, "p1", id, true).unwrap();
+    assert!(dumps(&saved).contains("original") && !dumps(&saved).contains("\"private\""));
+    let session = id.as_str().unwrap();
+    let viewer = Viewer::Chat {
+        turn: None,
+        session: Some(session.to_owned()),
+    };
+    assert_eq!(visible("/unused", "w1", "p1", &viewer).len(), 1);
+    assert!(registry
+        .register(None, Some(session))
+        .consent
+        .has_session_allow("ui.journals.process"));
+}
+
+#[test]
 fn an_allow_for_this_chat_carries_to_the_next_turn() {
     let registry = ActiveChats::default();
     let allowed: std::collections::HashSet<String> =
@@ -1414,4 +1610,45 @@ fn a_cli_proxy_codex_chat_in_full_access_writes_over_responses_without_asking() 
         Some(&s("max"))
     );
     assert!(provider.bodies("chat/completions").is_empty());
+}
+
+#[test]
+fn full_access_still_shows_recomputed_workbook_confirmations() {
+    for name in [
+        "ui_chat_files_wallets_apply",
+        "ui_chat_files_reference_apply",
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        let args = r#"{"file":"file-1","plan_digest":"recomputed"}"#;
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("call_book", name, args)], None),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "call_book", "deny"));
+        let mut task = turn(&provider, &registry, TOOLS);
+        kassiber_envelope::set(
+            &mut task.state,
+            "chat_files",
+            load(
+                r#"[{"id":"file-1","kind":"delimited","filename":"old.csv","source_file":"/unused/old.csv","new":true}]"#,
+            ),
+        );
+        task.chat.consent.set_permission_mode("full_access");
+        Worker::new(task).run(&mut host);
+        let card = consent_card(&host, "call_book");
+        assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+        let preview = get(&card, "arguments_preview").unwrap();
+        assert_eq!(get(preview, "status"), Some(&s("ready")));
+        assert_eq!(get(get(preview, "plan").unwrap(), "source"), Some(&s("C2")));
+        assert_eq!(
+            get(&host.result("call_book"), "reason"),
+            Some(&s("user_denied"))
+        );
+    }
 }

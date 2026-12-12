@@ -79,21 +79,21 @@ $ daemon
 > #38
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79f7dded4c1c5648cf2467e4eea29616]
 > #39
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3073ff68b2d0f25a5826bc4dcdc99d2d]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d9764ab88adf27baa2abf0fe36d07e5]
 > #40
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b686cc875d6eeea3619c4da5e879a1fd]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d9072692f15e42198b156220a2cb5437]
 > #41
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c2717b331c5648cf2467d45e749ac2]
 > #42
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3633 bytes fnv128 95ef9c116488466aeb1f55657affe3a3]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3503 bytes fnv128 1b688d4f8246b3ab4188f3b0931ecd91]
 > #43
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3889 bytes fnv128 5f6f7b8563340d3074cd5241bb27a89a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3783 bytes fnv128 cdffc821aba6012bc5f04ce6f097ecaa]
 > #44
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c27e87fe1c5648cf2467d463b0a0d5]
 > #45
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4440 bytes fnv128 2e826f6c0350ef1fccb978cf4c15a326]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4020 bytes fnv128 7bd8c873d1720b4ee69729e0c80d63b0]
 > #46
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5068 bytes fnv128 493b938b9c29855f7568a4c63dd96f9f]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4672 bytes fnv128 29714a4cf54a2e35f9ba3ce3cf89168b]
 > #47
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c28c28c51c5648cf2467d46947e620]
 > #48
@@ -103,9 +103,9 @@ $ daemon
 > #50
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9e0121c1c5648cf2467d6a7152984]
 > #51
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3048902992d0f25a5826bc4092d68373]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d69675a58adf27baa2abf019c349fdb]
 > #52
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b68ec876d16eeea3619c4da86b2fe416]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d90ea404a95e42198b156222f1c3c39c]
 > #53
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9d271551c5648cf2467d6a17de439]
 > #54
@@ -1107,21 +1107,21 @@ $ daemon
 > #38
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79f7dded4c1c5648cf2467e4eea29616]
 > #39
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3073ff68b2d0f25a5826bc4dcdc99d2d]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d9764ab88adf27baa2abf0fe36d07e5]
 > #40
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b686cc875d6eeea3619c4da5e879a1fd]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d9072692f15e42198b156220a2cb5437]
 > #41
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c2717b331c5648cf2467d45e749ac2]
 > #42
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3633 bytes fnv128 95ef9c116488466aeb1f55657affe3a3]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3503 bytes fnv128 1b688d4f8246b3ab4188f3b0931ecd91]
 > #43
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3889 bytes fnv128 5f6f7b8563340d3074cd5241bb27a89a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3783 bytes fnv128 cdffc821aba6012bc5f04ce6f097ecaa]
 > #44
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c27e87fe1c5648cf2467d463b0a0d5]
 > #45
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4440 bytes fnv128 2e826f6c0350ef1fccb978cf4c15a326]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4020 bytes fnv128 7bd8c873d1720b4ee69729e0c80d63b0]
 > #46
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5068 bytes fnv128 493b938b9c29855f7568a4c63dd96f9f]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4672 bytes fnv128 29714a4cf54a2e35f9ba3ce3cf89168b]
 > #47
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c28c28c51c5648cf2467d46947e620]
 > #48
@@ -1131,9 +1131,9 @@ $ daemon
 > #50
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9e0121c1c5648cf2467d6a7152984]
 > #51
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3048902992d0f25a5826bc4092d68373]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d69675a58adf27baa2abf019c349fdb]
 > #52
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b68ec876d16eeea3619c4da86b2fe416]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d90ea404a95e42198b156222f1c3c39c]
 > #53
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9d271551c5648cf2467d6a17de439]
 > #54
@@ -1149,21 +1149,21 @@ $ daemon
 > #59
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88761dc459bdc5eb6ad807fe6e1b0d41]
 > #60
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4153 bytes fnv128 b2b5ceb09f631652c988af33cdee555d]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4015 bytes fnv128 ed75713415d5a68d0b3a6150d0a4421f]
 > #61
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4219 bytes fnv128 243fa020d1525d20afe9b1c2136ddf58]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4081 bytes fnv128 e6e1aa2c25bbebfb57d1effd9e261ff4]
 > #62
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 885f1b29a6bdc5eb6ad807f748ffed7b]
 > #63
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4167 bytes fnv128 3ff3b3f9340832ffe34e457afc6255ca]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4029 bytes fnv128 320b7d9737340f345f745fcc79e48a54]
 > #64
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4233 bytes fnv128 4ed14e6b08715293da6291667a112939]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4095 bytes fnv128 7f11356d44d76123c56b3a72173a8089]
 > #65
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 885f28ca75bdc5eb6ad807f74e973c9e]
 > #66
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4151 bytes fnv128 a20a893f9d1ebdd7326ff487006cf079]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4013 bytes fnv128 ed18ddb20971eff29f4a6d695b0d2803]
 > #67
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4217 bytes fnv128 167794fcc92b992a44bf14f419e9518a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4079 bytes fnv128 ee665b86eadb95a1de381f362d376802]
 > #68
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [668 bytes fnv128 2f40ef47c4b76bfeeec8375c1be07dcf]
 > #69
@@ -1173,33 +1173,33 @@ $ daemon
 > #71
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 8867129781bdc5eb6ad807f9c9de8473]
 > #72
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4551 bytes fnv128 1582a5955d9fb0ee6c3c853014103f62]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4413 bytes fnv128 3759668f82a7b718f5ad9803ed2ed7fe]
 > #73
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4617 bytes fnv128 cd68cd27a35ac13d0a4c69a68cb94409]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4479 bytes fnv128 24513e6a6fad9ee082c34ae5f6911a03]
 > #74
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 886729577ebdc5eb6ad807f9d3356dc0]
 > #75
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3965 bytes fnv128 7dab3396bb0e01b2f7c175a78372db4b]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3827 bytes fnv128 e2f49838812dcbfd98205d8cd3e0697f]
 > #76
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4031 bytes fnv128 83543b0f1ce978f07a46bb724ba1a678]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3893 bytes fnv128 de3163f3c291a022a8bf6ddde19d76ea]
 > #77
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88671bb6b7bdc5eb6ad807f9cd9e2875]
 > #78
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [854 bytes fnv128 0b9cdd7c57060f0c2af5a20651f055e3]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1458 bytes fnv128 d2f17a97285de39c26d7fe1e56aec11f]
 > #79
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [852 bytes fnv128 ac2e4ef0f92a576aa2010fedb4f828b4]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1456 bytes fnv128 334bf3b4b4a823224196e8aea7a1f714]
 > #80
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c7f753e8bdc5eb6ad8081798b2b473]
 > #81
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3977 bytes fnv128 b972cba7a9350fb189ddb5a3cad84504]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3839 bytes fnv128 abb7675bfad5c0498120250bd0a12c32]
 > #82
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4043 bytes fnv128 8f1532c9636968f310dfdc5585f4d061]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3905 bytes fnv128 75cd3e320a140140f94258060d7773a5]
 > #83
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c7f22b53bdc5eb6ad80817967485e2]
 > #84
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 dde6dab8ec6971a405b7df5c62f04d0f]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4007 bytes fnv128 06f599103cdc9f4e3e271e795c2e0e5b]
 > #85
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4211 bytes fnv128 83ae8967527f7fd4b7f8c69d46da406a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4073 bytes fnv128 abe9c613340c6fe8f0274ba481622efc]
 > #86
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c800731ebdc5eb6ad808179c725875]
 > #87
@@ -1239,15 +1239,15 @@ $ daemon
 > #104
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 138cb0b2c48288ac77d1e0b72ada782c]
 > #105
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4544 bytes fnv128 21178fe10981d98910b737546d79f549]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4406 bytes fnv128 e351d6cf22139987272b7676a046067d]
 > #106
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4610 bytes fnv128 aca657f5de3745537f20ba72df111228]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4472 bytes fnv128 7d7c35ba9b41f9418b61085742808cd6]
 > #107
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 138ca3affd8288ac77d1e0b725a4b6a1]
 > #108
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4544 bytes fnv128 2117cb80ce81d98910b73754860c9c06]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4406 bytes fnv128 e351ecde1f139987272b7676a93027d2]
 > #109
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4610 bytes fnv128 aca65c807b3745537f20ba72e0edc6d1]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4472 bytes fnv128 7d7c03c40441f9418b6108572e0284cb]
 > #110
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 1384bdcf868288ac77d1e0b4abd895dd]
 > #111
@@ -1269,9 +1269,9 @@ $ daemon
 > #119
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 1384e6a6e78288ac77d1e0b4bc96f9e6]
 > #120
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4412 bytes fnv128 09c1e5be2f1a8794a5f6b104eab6e12a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4274 bytes fnv128 b79d269358649c70f79e8026d9c68f6e]
 > #121
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4478 bytes fnv128 e23fe28a7d4ce61f536770dc8626a535]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4340 bytes fnv128 40a904c33883cd4e8ede091d8d1b2aa3]
 > #122
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 139bb3fb668288ac77d1e0bbcc192978]
 > #123
@@ -2147,21 +2147,21 @@ $ daemon
 > #38
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79f7dded4c1c5648cf2467e4eea29616]
 > #39
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3073ff68b2d0f25a5826bc4dcdc99d2d]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d9764ab88adf27baa2abf0fe36d07e5]
 > #40
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b686cc875d6eeea3619c4da5e879a1fd]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d9072692f15e42198b156220a2cb5437]
 > #41
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c2717b331c5648cf2467d45e749ac2]
 > #42
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3633 bytes fnv128 95ef9c116488466aeb1f55657affe3a3]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3503 bytes fnv128 1b688d4f8246b3ab4188f3b0931ecd91]
 > #43
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3889 bytes fnv128 5f6f7b8563340d3074cd5241bb27a89a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3783 bytes fnv128 cdffc821aba6012bc5f04ce6f097ecaa]
 > #44
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c27e87fe1c5648cf2467d463b0a0d5]
 > #45
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4440 bytes fnv128 2e826f6c0350ef1fccb978cf4c15a326]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4020 bytes fnv128 7bd8c873d1720b4ee69729e0c80d63b0]
 > #46
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5068 bytes fnv128 493b938b9c29855f7568a4c63dd96f9f]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4672 bytes fnv128 29714a4cf54a2e35f9ba3ce3cf89168b]
 > #47
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c28c28c51c5648cf2467d46947e620]
 > #48
@@ -2171,9 +2171,9 @@ $ daemon
 > #50
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9e0121c1c5648cf2467d6a7152984]
 > #51
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3635 bytes fnv128 3048902992d0f25a5826bc4092d68373]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3505 bytes fnv128 3d69675a58adf27baa2abf019c349fdb]
 > #52
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4251 bytes fnv128 b68ec876d16eeea3619c4da86b2fe416]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4145 bytes fnv128 d90ea404a95e42198b156222f1c3c39c]
 > #53
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [745 bytes fnv128 79c9d271551c5648cf2467d6a17de439]
 > #54
@@ -2189,21 +2189,21 @@ $ daemon
 > #59
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88761dc459bdc5eb6ad807fe6e1b0d41]
 > #60
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4319 bytes fnv128 f83549d5243203b6b98746dffa2dab8d]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4181 bytes fnv128 5d7d10907ff8613fd5d91f314d1e1ee9]
 > #61
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5209 bytes fnv128 defbebd211817502442999e59790b314]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5071 bytes fnv128 2ec70f1f2b072d0c8f6212f9acad5a34]
 > #62
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 885f1b29a6bdc5eb6ad807f748ffed7b]
 > #63
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4333 bytes fnv128 25e7da43f9af7cfb0c1cada1c2b398a6]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4195 bytes fnv128 b0db965cf3501e753d51e653a6a692da]
 > #64
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5223 bytes fnv128 dc45e5db321320219d32b30c6309facd]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5085 bytes fnv128 2a15275bcf5b0b457f5965e469423eb5]
 > #65
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 885f28ca75bdc5eb6ad807f74e973c9e]
 > #66
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4317 bytes fnv128 8f4a9aa2646979a79cc0d1bf17b78e09]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4179 bytes fnv128 699cf39726be3e57b0c2aa2a4d17a3c1]
 > #67
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5207 bytes fnv128 2f10ed55432fac3c51286ac6623ce0f2]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5069 bytes fnv128 a990c8fc4f07ae7cac75da1f9ae981d2]
 > #68
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [668 bytes fnv128 2f40ef47c4b76bfeeec8375c1be07dcf]
 > #69
@@ -2213,33 +2213,33 @@ $ daemon
 > #71
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 8867129781bdc5eb6ad807f9c9de8473]
 > #72
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4611 bytes fnv128 5d2c04f5048cb60b0ff806bf0c93f72a]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4473 bytes fnv128 052feb3ff2d3a915b411ad805eba0af4]
 > #73
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5423 bytes fnv128 350dda6ed0c2175723bb965b00cee735]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5285 bytes fnv128 132b6e0cd9520d465d716a0cded0379d]
 > #74
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 886729577ebdc5eb6ad807f9d3356dc0]
 > #75
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4025 bytes fnv128 278d3d2de757b1b4a14ca7dbd9be8263]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3887 bytes fnv128 b5738ece86750d83e949b4f1f4360821]
 > #76
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4837 bytes fnv128 a360d59fbff66779121326ebf77c9026]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4699 bytes fnv128 e66f42f0a1bf9350ef3a287223d7032a]
 > #77
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88671bb6b7bdc5eb6ad807f9cd9e2875]
 > #78
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [854 bytes fnv128 0b9cdd7c57060f0c2af5a20651f055e3]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1458 bytes fnv128 d2f17a97285de39c26d7fe1e56aec11f]
 > #79
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [852 bytes fnv128 ac2e4ef0f92a576aa2010fedb4f828b4]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1456 bytes fnv128 334bf3b4b4a823224196e8aea7a1f714]
 > #80
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c7f753e8bdc5eb6ad8081798b2b473]
 > #81
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4143 bytes fnv128 5ab8140feb5744be34629ce6b0bb3826]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4005 bytes fnv128 bc922694e2590a23384a28a966c45cd4]
 > #82
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5033 bytes fnv128 61fb810301c1d64d94707ca3aecb0627]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4895 bytes fnv128 4bc0d8be11acc2b7df451d4ffee00819]
 > #83
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c7f22b53bdc5eb6ad80817967485e2]
 > #84
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4311 bytes fnv128 7e3d8e09bc82ff9b2644468993ade69b]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4173 bytes fnv128 8cc2598d8e1417859157bca03616c65b]
 > #85
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5201 bytes fnv128 2feaaee279790ef3890c5afd10cd8058]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5063 bytes fnv128 2a4970f847629f6895c2941362bda964]
 > #86
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [765 bytes fnv128 88c800731ebdc5eb6ad808179c725875]
 > #87
@@ -2279,15 +2279,15 @@ $ daemon
 > #104
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 138cb0b2c48288ac77d1e0b72ada782c]
 > #105
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4284 bytes fnv128 ce47e22937f43b7c1d30591a5853ed7b]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4146 bytes fnv128 7b4adad3e1ada1342b7bcb3ab32284bb]
 > #106
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5174 bytes fnv128 49a9e44e78f82a07d2d67245c73bfea4]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5036 bytes fnv128 866e27ea172afcccf77eb06ef2733dc8]
 > #107
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 138ca3affd8288ac77d1e0b725a4b6a1]
 > #108
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4284 bytes fnv128 ce481d3efcf43b7c1d30591a70918fb0]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4146 bytes fnv128 7b4b15eaa6ada1342b7bcb3acb6161f0]
 > #109
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5174 bytes fnv128 49aa0d2fddf82a07d2d67245d800a735]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [5036 bytes fnv128 866e2c74b42afcccf77eb06ef44ff271]
 > #110
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 1384bdcf868288ac77d1e0b4abd895dd]
 > #111
@@ -2309,9 +2309,9 @@ $ daemon
 > #119
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 1384e6a6e78288ac77d1e0b4bc96f9e6]
 > #120
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4414 bytes fnv128 04b8a70aeb574d20af01785aecc40a46]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4276 bytes fnv128 a0663f8918de747740e3634e16ad9d5e]
 > #121
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4480 bytes fnv128 dfe9b637cb434ecf3e3c93f733349aad]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [4342 bytes fnv128 e9599a126ae86805ce6b6fe71cdb6cf7]
 > #122
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [766 bytes fnv128 139bb3fb668288ac77d1e0bbcc192978]
 > #123

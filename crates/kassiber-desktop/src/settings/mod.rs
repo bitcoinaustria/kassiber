@@ -477,6 +477,7 @@ fn load_section(app: &mut App, sec: usize) {
         AI => ai::load(app),
         DATA => {
             send(app, "status", json!({"storage": true}), "settings.storage");
+            data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
         BOOK => open_book_page(app),

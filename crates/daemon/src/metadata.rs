@@ -207,6 +207,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
         "ui.transactions.history.revert" => &["transaction", "event", "field", "source", "reason"],
         "ui.transactions.history" => &[
             "transaction",
+            "include_event",
             "source",
             "field_family",
             "field",
@@ -304,6 +305,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             reason: optional(args, "reason")?,
         },
         _ => Command::History(HistoryOptions {
+            include_event: optional(args, "include_event")?,
             transaction: if kind == "ui.transactions.history" {
                 Some(required(args, "transaction", "transaction id")?)
             } else {

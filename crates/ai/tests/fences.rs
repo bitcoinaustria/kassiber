@@ -291,6 +291,19 @@ fn load_tools_adds_requested_areas_only_when_offered() {
         get(data, "already_offered"),
         Some(&Value::from(loans.len()))
     );
+    // Without a staged table, file tools are neither added nor already offered.
+    let loaded = run(
+        &mut fake,
+        &mut state,
+        "load_tools",
+        areas(&["wallets"]),
+        false,
+    );
+    let data = get(get(&loaded, "envelope").unwrap(), "data").unwrap();
+    assert_eq!(get(data, "already_offered"), Some(&Value::from(0)));
+    assert!(!names(get(data, "added_tools"))
+        .iter()
+        .any(|name| name.starts_with("ui_chat_files_")));
     // A restricted provider never gets the on-device-only tools.
     for on_device in [false, true] {
         let mut state = enabled("scoped", on_device);
