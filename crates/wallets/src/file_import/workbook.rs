@@ -742,7 +742,9 @@ fn worksheet(
                 .map(|f| f.attr("si"))
             {
                 if cell.formula.is_some() {
-                    masters.insert(shared.to_owned(), a1(r, column));
+                    if masters.insert(shared.to_owned(), a1(r, column)).is_some() {
+                        return Err(unknown_link_sources());
+                    }
                 } else {
                     dependents.push((r, column, shared.to_owned()));
                 }
@@ -755,7 +757,12 @@ fn worksheet(
     }
     for (row, column, shared) in dependents {
         if let Some(cell) = sheet.rows.get_mut(&row).and_then(|r| r.get_mut(&column)) {
-            cell.shared_formula = masters.get(&shared).cloned();
+            cell.shared_formula = Some(
+                masters
+                    .get(&shared)
+                    .ok_or_else(unknown_link_sources)?
+                    .clone(),
+            );
         }
     }
     for merge in node
@@ -804,14 +811,36 @@ fn worksheet(
     let mut private_link_cells = std::collections::BTreeSet::new();
     for (row, cells) in &sheet.rows {
         for (column, cell) in cells {
-            let Some(formula) = cell.formula.as_deref() else {
+            // Excel stores a copied formula only at its master. Charge repeated
+            // parsing before scanning the same expression for each dependent.
+            let (formula, shift) = if let Some(master) = &cell.shared_formula {
+                let (r, c) = coordinate(master).ok_or_else(unknown_link_sources)?;
+                let formula = sheet
+                    .cell(r, c)
+                    .and_then(|m| m.formula.as_deref())
+                    .ok_or_else(unknown_link_sources)?;
+                budget.charge(formula.len())?;
+                (
+                    formula,
+                    (*row as isize - r as isize, *column as isize - c as isize),
+                )
+            } else if let Some(formula) = cell.formula.as_deref() {
+                (formula, (0, 0))
+            } else {
                 continue;
             };
             let mut sources = vec![];
-            let Some((target, display)) = hyperlink_formula(formula, budget, |r, c| {
-                let value = sheet.cell(r, c)?.text.as_str();
+            let Some((target, display)) = hyperlink_formula(formula, budget, shift, |r, c| {
+                let Some(source) = sheet.cell(r, c) else {
+                    return Ok("");
+                };
+                // Masking a cached result alone would expose its inputs.
+                if source.has_formula() {
+                    return Err(unknown_link_sources());
+                }
+                let value = source.text.as_str();
                 sources.push(((r, c), value));
-                Some(value)
+                Ok(value)
             })?
             else {
                 continue;
@@ -1088,15 +1117,23 @@ fn link_expression(formula: &str) -> bool {
         .any(|s| s.eq_ignore_ascii_case(b"hyperlink"))
 }
 
+fn unknown_link_sources() -> AppError {
+    AppError::new(
+        "workbook_private_link_cells",
+        "Cannot safely identify all source cells of a workbook hyperlink.",
+    )
+}
+
 /// The arguments of the first `HYPERLINK(` in a formula: the target and the
 /// display text. A target is resolved only from string literals joined with
-/// `&` and references to cells of the same sheet, whose cached text stands in;
+/// `&` and references to plain cells of the same sheet;
 /// anything else leaves it `None`. Nothing is evaluated.
 type FormulaLink = (Option<String>, Option<String>);
 fn hyperlink_formula<'a>(
     formula: &str,
     budget: &mut Budget,
-    mut lookup: impl FnMut(usize, usize) -> Option<&'a str>,
+    shift: (isize, isize),
+    mut lookup: impl FnMut(usize, usize) -> Result<&'a str, AppError>,
 ) -> Result<Option<FormulaLink>, AppError> {
     const CALL: &str = "HYPERLINK";
     let mut quote = None;
@@ -1160,14 +1197,30 @@ fn hyperlink_formula<'a>(
         (!unescaped.contains('"')).then(|| unescaped.replace('\u{0}', "\""))
     };
     let display = arguments.get(1).and_then(|s| literal(s));
-    let unknown = || {
-        AppError::new(
-            "workbook_private_link_cells",
-            "Cannot safely identify all source cells of a workbook hyperlink.",
-        )
+    let mut operand = |token: &str, budget: &mut Budget| -> Result<Option<&'a str>, AppError> {
+        let Some((row, column)) = coordinate(token) else {
+            return Ok(None);
+        };
+        // A dollar before the letters fixes the column, one before the digits fixes the row.
+        let index = |n: usize, delta, fixed, max| {
+            n.checked_add_signed(if fixed { 0 } else { delta })
+                .filter(|i| (1..=max).contains(i))
+                .ok_or_else(unknown_link_sources)
+        };
+        let row = index(
+            row,
+            shift.0,
+            token.trim_start_matches('$').contains('$'),
+            MAX_ROW,
+        )?;
+        let column = index(column, shift.1, token.starts_with('$'), MAX_COLUMN)?;
+        // Each occurrence can add a coordinate and borrowed value to sources,
+        // even in an unresolved concatenation with no output string.
+        budget.charge(64)?;
+        lookup(row, column).map(Some)
     };
     if args.split('"').step_by(2).any(link_expression) {
-        return Err(unknown());
+        return Err(unknown_link_sources());
     }
     let mut out = String::new();
     let mut quoted = false;
@@ -1181,17 +1234,16 @@ fn hyperlink_formula<'a>(
         let value = literal(piece);
         let part = if let Some(text) = &value {
             text.as_str()
-        } else if let Some((r, c)) = coordinate(piece) {
-            lookup(r, c).unwrap_or_default()
+        } else if let Some(text) = operand(piece, budget)? {
+            text
         } else {
             // An unsupported expression can still read private cells. Collect
             // all direct references, including those after the first function.
             // Indirection, ranges and other sheets have no safe local scope.
             for part in arguments[0].split('"').step_by(2) {
                 for token in part.split(|c: char| c.is_whitespace() || "(),;&".contains(c)) {
-                    if let Some((r, c)) = coordinate(token) {
-                        lookup(r, c);
-                    } else if !token.bytes().all(|b| b.is_ascii_digit())
+                    if operand(token, budget)?.is_none()
+                        && !token.bytes().all(|b| b.is_ascii_digit())
                         && ![
                             "CONCAT",
                             "_xlfn.CONCAT",
@@ -1204,7 +1256,7 @@ fn hyperlink_formula<'a>(
                         .iter()
                         .any(|name| token.eq_ignore_ascii_case(name))
                     {
-                        return Err(unknown());
+                        return Err(unknown_link_sources());
                     }
                 }
             }

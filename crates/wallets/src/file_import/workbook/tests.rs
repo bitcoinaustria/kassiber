@@ -463,14 +463,17 @@ fn links_come_from_the_sheet_list_and_from_hyperlink_formulas() {
         (links[3].target.as_deref(), links[3].location.as_deref()),
         (None, Some("Bilanz!A1"))
     );
-    let resolve =
-        |formula: &str| hyperlink_formula(formula, &mut Budget::default(), |_, _| None).unwrap();
+    let resolve = |formula: &str| {
+        hyperlink_formula(formula, &mut Budget::default(), (0, 0), |_, _| Ok("")).unwrap()
+    };
     assert_eq!(resolve(r#""HYPERLINK(A1)""#), None);
     let mut budget = Budget {
-        remaining: 10,
+        remaining: 2 * 64 + 10, // two source records but only one expanded value
         cells: 0,
     };
-    assert!(hyperlink_formula("HYPERLINK(A1&A1)", &mut budget, |_, _| Some("12345")).is_err());
+    assert!(
+        hyperlink_formula("HYPERLINK(A1&A1)", &mut budget, (0, 0), |_, _| Ok("12345")).is_err()
+    );
     assert_eq!(
         resolve(r#"IF(A1="","",hyperlink("a""b";"x"))"#),
         Some((Some("a\"b".into()), Some("x".into())))
@@ -1893,6 +1896,38 @@ fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() 
 }
 
 mod ledger_tables;
+
+#[test]
+fn copied_links_mask_shifted_sources_and_refuse_indirect_credentials() {
+    let make = |source| {
+        let xml = sheet(&[
+            (1, vec![text("A1", "first-token"), text("B1", "fixed-row"),
+                r#"<c r="C1" t="str"><f t="shared" ref="C1:D2" si="0">HYPERLINK("https://files.example.org/"&amp;$A1&amp;A$1,"Invoice")</f><v>Invoice</v></c>"#.into()]),
+            (2, vec![source, text("B2", "ordinary-note"),
+                r#"<c r="D2" t="str"><f t="shared" si="0"/><v>Invoice</v></c>"#.into()]),
+        ], "");
+        xlsx(&[("Links", "", xml)], &[])
+    };
+    let book = read("shared.xlsx", &make(text("A2", "second-token")));
+    let found = Artifacts::extract(&book);
+    let rows = inspect_of(&book, &found, &json!({"sheet":1}), Access::Full).unwrap();
+    assert_eq!(rows["rows"][1]["cells"]["B"]["text"], "ordinary-note");
+    for view in [
+        rows,
+        artifacts_of(&book, &found, &json!({}), Access::Full).unwrap(),
+    ] {
+        let text = view.to_string();
+        assert!(!text.contains("second-token") && !text.contains("fixed-row"));
+    }
+    let bytes = make(formula("A2", r#""id-"&B2"#, "id-ordinary-note"));
+    let (_temp, path) = written("indirect.xlsx", &bytes);
+    assert_eq!(
+        inspect(&path, &json!({"sheet":1}), Access::Full)
+            .unwrap_err()
+            .code,
+        "workbook_private_link_cells"
+    );
+}
 
 #[test]
 fn opaque_share_tokens_never_become_transaction_hashes() {

@@ -3215,8 +3215,10 @@ Formulas and macros never run. No links are opened. Only recognized
 explorer hosts supply identifiers through named routes and query parameters.
 Private link targets and the cells used to assemble them stay local.
 The inspector marks hyperlink formulas without showing their operands.
-It can hide direct cell references in an unresolved concatenation. If it
-cannot determine the source cells safely, it refuses the workbook. For
+It follows relative and absolute cell references in shared Excel formulas
+and can hide direct cell references in an unresolved concatenation. If a
+link target reads another formula's result or its source cells cannot be
+identified safely, the reader refuses the workbook before sharing data. For
 links assembled from private cell values, use the workbook tools. Raw chat
 ledger previews and copies are disabled for these files. The matcher compares
 transaction identifiers, addresses and Lightning payment hashes to local
