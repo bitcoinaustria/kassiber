@@ -728,14 +728,7 @@ fn run_confirmed(app: &mut App, action: Confirmed) {
     match action {
         // Clears the local identity (and an opened folder) and returns to Welcome.
         Confirmed::ResetWelcome => crate::onboarding::reset_welcome(app),
-        Confirmed::DeletePoint(id) => {
-            send(
-                app,
-                "ui.backup.checkpoint_remove",
-                json!({"checkpoint_id": id, "confirm":"DELETE"}),
-                "settings.point_remove",
-            );
-        }
+        Confirmed::DeletePoint(id) => super::data::remove_point(app, id),
         Confirmed::DeleteBackend(id) => {
             app.settings.backend.deleting = Some(id.clone());
             send(

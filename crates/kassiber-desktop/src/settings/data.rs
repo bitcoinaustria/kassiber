@@ -20,6 +20,7 @@ use crate::ui::error_line;
 pub struct Backup {
     inventory: Option<Value>,
     inventory_ticket: Option<crate::app::Ticket>,
+    remove_ticket: Option<crate::app::Ticket>,
     point: Option<String>,
     /// "export", "restore" or "checkpoint" while the passphrase step shows.
     pub mode: Option<&'static str>,
@@ -138,6 +139,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "settings.point_remove" => {
+            if !app
+                .settings
+                .backup
+                .remove_ticket
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                return;
+            }
+            app.settings.backup.remove_ticket = None;
             if r.error.is_some() {
                 failure(app);
             } else {
@@ -236,6 +247,14 @@ fn preview(app: &mut App, tx: &mut Tx) {
     });
 }
 
+pub(super) fn remove_point(app: &mut App, id: String) {
+    app.settings.backup.remove_ticket = Some(app.send_ticket(
+        "ui.backup.checkpoint_remove",
+        json!({"checkpoint_id": id, "confirm":"DELETE"}),
+        "settings.point_remove",
+    ));
+}
+
 pub fn load_points(app: &mut App) {
     app.settings.backup.inventory_ticket =
         Some(app.send_ticket("ui.backup.checkpoints", Value::Null, "settings.points"));
@@ -244,6 +263,7 @@ pub fn load_points(app: &mut App) {
 /// Opening a point never applies it or submits credentials.
 pub fn review_point(app: &mut App, id: &str) {
     if app.settings.is_busy("settings.backup_apply")
+        || app.settings.backup.remove_ticket.is_some()
         || app.settings.is_busy("settings.backup_preview")
     {
         return;
@@ -279,14 +299,14 @@ fn point_time(id: &str) -> String {
 
 fn backup(app: &App, tk: &Tk) -> El {
     let b = &app.settings.backup;
-    let busy = [
-        "settings.backup_export",
-        "settings.backup_preview",
-        "settings.backup_apply",
-        "settings.point_remove",
-    ]
-    .iter()
-    .any(|t| app.settings.is_busy(t));
+    let busy = b.remove_ticket.is_some()
+        || [
+            "settings.backup_export",
+            "settings.backup_preview",
+            "settings.backup_apply",
+        ]
+        .iter()
+        .any(|t| app.settings.is_busy(t));
     let mut g = group()
         .anchor("backup")
         .title(t("settings:data.backupHeading"))
@@ -1026,5 +1046,23 @@ mod tests {
         on_reply(&mut app, "settings.backup_apply", &reply);
         assert!(app.settings.backup.preview.is_none());
         assert!(app.settings.backup.confirm.text.is_empty());
+
+        let kind = "ui.backup.checkpoint_remove";
+        let (old, ticket) =
+            crate::app::tests::inject_ticket(&mut app, kind, "settings.point_remove");
+        app.settings.backup.remove_ticket = Some(ticket);
+        app.settings.backup = Backup::default();
+        review_point(&mut app, id);
+        crate::app::tests::answer(&mut app, &old, kind, json!({}));
+        app.pump();
+        assert_eq!(app.settings.backup.point.as_deref(), Some(id));
+        assert!(app.settings.backup.inventory_ticket.is_none());
+        let (current, ticket) =
+            crate::app::tests::inject_ticket(&mut app, kind, "settings.point_remove");
+        app.settings.backup.remove_ticket = Some(ticket);
+        crate::app::tests::answer(&mut app, &current, kind, json!({}));
+        app.pump();
+        assert!(app.settings.backup.remove_ticket.is_none());
+        assert!(app.settings.backup.inventory_ticket.is_some());
     }
 }
