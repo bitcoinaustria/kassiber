@@ -214,7 +214,7 @@ pub struct Ui {
     /// The book the conversation belongs to (`conversationBookRef`).
     pub book: Option<chat::Book>,
     /// The next send persists the seeded prefix (an explicit branch or edit).
-    pub seed_pending: bool,
+    pub seed_pending: Option<chat::Seed>,
     /// Tokens a sent message already showed.
     pub shown: std::collections::HashSet<String>,
     /// `assistantChatPermissionModes`: the mode each saved chat last used.
@@ -347,7 +347,7 @@ impl Default for Ui {
             turn: None,
             in_flight: Default::default(),
             book: None,
-            seed_pending: false,
+            seed_pending: None,
             shown: Default::default(),
             chat_modes: Default::default(),
             last_screen: None,

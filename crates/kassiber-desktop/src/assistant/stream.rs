@@ -398,6 +398,8 @@ pub fn completed_mutation(
 pub fn terminal_status(finish_reason: Option<&str>, aborted: bool) -> MsgStatus {
     if aborted || finish_reason == Some("cancelled") {
         MsgStatus::Cancelled
+    } else if finish_reason == Some("error") {
+        MsgStatus::Error
     } else {
         MsgStatus::Done
     }

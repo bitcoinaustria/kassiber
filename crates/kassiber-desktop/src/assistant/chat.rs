@@ -767,9 +767,12 @@ pub fn run_turn(
         .map(|m| json!({"role": role_str(m.role), "content": m.content}))
         .collect();
     messages.push(json!({"role": "user", "content": prompt}));
-    let seed = app.assistant.seed_pending && session.is_none();
-    app.assistant.seed_pending = false;
-    let seed_notices: Vec<Value> = if seed {
+    let seed = app
+        .assistant
+        .seed_pending
+        .as_ref()
+        .filter(|_| session.is_none());
+    let seed_notices: Vec<Value> = if seed.is_some() {
         base.iter()
             .enumerate()
             .filter(|(_, m)| m.role == Role::Assistant && !m.notices.is_empty())
@@ -865,8 +868,11 @@ pub fn run_turn(
     } else {
         args["conversation_id"] = json!(app.assistant.conversation_id);
     }
-    if seed {
+    if let Some(seed) = seed {
         args["seed_history"] = json!(true);
+        if let Some(source) = &seed.source {
+            args["seed_session_id"] = json!(source);
+        }
         if !seed_notices.is_empty() {
             args["seed_notices"] = json!(seed_notices);
         }
@@ -1054,13 +1060,25 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             }
             return;
         }
-        if code == "not_found" {
+        if let Some(recovery) = super::model::recovery(&r.data["provenance"]) {
+            if !turn.no_persist
+                && let Some(id) = r.data["session_id"].as_str()
+            {
+                app.assistant.session_id = Some(id.to_owned());
+                app.assistant.seed_pending = None;
+            }
+            if let Some(m) = answer_mut(app, &turn.assistant_id) {
+                m.provenance = Some(recovery);
+                m.finish_reason = Some("error".into());
+            }
+        } else if code == "not_found" {
             app.assistant.session_id = None;
         }
         fail_answer(app, &turn.assistant_id, &code, e);
         return;
     }
     let d = &r.data;
+    app.assistant.seed_pending = None;
     let finish = d["finish_reason"].as_str().map(str::to_owned);
     // History off skips this exchange but the saved conversation still
     // owns the continuation note.
@@ -1195,7 +1213,7 @@ fn clear_evidence(app: &mut App) {
 /// `startFreshConversation`: the Incognito choice stays; the mode returns to the default.
 pub fn start_fresh(app: &mut App) {
     clear_evidence(app);
-    app.assistant.seed_pending = false;
+    app.assistant.seed_pending = None;
     app.assistant.page_shared = None;
     app.assistant.files.clear();
     app.assistant.chat_files.clear();
@@ -1393,15 +1411,26 @@ fn on_mode_reply(app: &mut App, r: &Reply) {
 
 // ---- Branch and edit ---------------------------------------------------------------------------
 
-/// The user and assistant turns with text, as a saved chat keeps them.
+pub struct Seed {
+    source: Option<String>,
+}
+
+/// Keep local recovery links even when a write produced no answer text.
 fn kept(messages: &[Msg]) -> Vec<Msg> {
     messages
         .iter()
-        .filter(|m| matches!(m.role, Role::User | Role::Assistant) && !m.content.is_empty())
-        .map(|m| {
+        .filter(|m| matches!(m.role, Role::User | Role::Assistant))
+        .filter_map(|m| {
             let mut n = Msg::new(stream::make_id("msg"), m.role, m.content.clone());
             n.notices = m.notices.clone();
-            n
+            if m.role == Role::Assistant {
+                n.provenance = m.provenance.as_ref().and_then(super::model::recovery);
+                if n.provenance.is_some() && m.status == MsgStatus::Error {
+                    n.status = MsgStatus::Error;
+                    n.finish_reason = Some("error".into());
+                }
+            }
+            (!n.content.is_empty() || n.provenance.is_some()).then_some(n)
         })
         .collect()
 }
@@ -1416,7 +1445,11 @@ fn prepare_branch(app: &mut App) {
     clear_evidence(app);
     hold_queue(app);
     let a = &mut app.assistant;
-    a.seed_pending = true;
+    if a.seed_pending.is_none() {
+        a.seed_pending = Some(Seed {
+            source: a.session_id.clone(),
+        });
+    }
     a.page_shared = None;
 }
 
@@ -1512,7 +1545,7 @@ pub fn resumed(app: &mut App, messages: Vec<Msg>, id: Option<String>) {
     a.files.clear();
     a.shown.clear();
     a.focus = None;
-    a.seed_pending = false;
+    a.seed_pending = None;
     replace_draft(app, "", false);
     let mode = id
         .as_ref()
@@ -2164,6 +2197,35 @@ pub(super) mod tests {
         assert!(!paused_at(&app, &a1) && !paused_at(&app, &a2));
         keep_going(&mut app);
         assert_eq!(chats(&app).len(), 2);
+    }
+
+    #[test]
+    fn branching_keeps_local_recovery_out_of_provider_messages() {
+        let mut app = ready_app();
+        let entries = super::super::model::stored_messages(&json!({"messages":[
+            {"role":"user","content":"Change it"},
+            {"role":"assistant","content":"","finish_reason":"error","provenance":{"restore_point":"local-point","write_actions":[{"tool":"edit"}]}}
+        ]}));
+        app.assistant.resume_book = Some(book());
+        app.assistant.resume_generation = app.assistant.generation;
+        resumed(&mut app, entries, Some("original".into()));
+        branch(&mut app, "stored-1");
+        let copy = &app.assistant.messages[1];
+        assert_eq!(copy.status, MsgStatus::Error);
+        assert_eq!(
+            copy.provenance.as_ref().unwrap()["restore_point"],
+            "local-point"
+        );
+        let id = copy.id.clone();
+        branch(&mut app, &id);
+        assert!(send_prompt(&mut app, "Continue", None));
+        let args = chats(&app)[0];
+        assert_eq!(args["seed_session_id"], "original");
+        assert_eq!(
+            args["messages"][1],
+            json!({"role":"assistant","content":""})
+        );
+        assert!(!args.to_string().contains("local-point"));
     }
 
     #[test]

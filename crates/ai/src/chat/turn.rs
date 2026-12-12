@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use super::args::Validated;
 use super::client::{ChatClient, ProviderSnapshot};
 use super::files;
-use super::history::Persist;
+use super::history::{copy_recovery, Persist};
 use super::registry::{ActiveChat, ActiveChats};
 use super::screen::screen_context_for_model;
 use crate::broker::Locate;
@@ -56,7 +56,7 @@ pub trait TurnHost {
     /// `false` once the output is gone.
     fn emit(&mut self, record: Value) -> bool;
     /// Writes the error envelope that ends a failed turn.
-    fn emit_error(&mut self, error: &AppError) -> bool;
+    fn emit_error(&mut self, error: &AppError, recovery: Option<Value>) -> bool;
     /// The read executor's request loop.
     fn reads(&mut self) -> &mut dyn ReadHost;
     /// `_persist_ai_chat_exchange`'s main-thread part: the scope check, the
@@ -285,7 +285,6 @@ fn forward_notice(
 /// `AiToolTurnResult`.
 struct LegResult {
     tool_calls: Vec<Value>,
-    content: String,
     finish_reason: Option<String>,
     response_output: Vec<Value>,
     notices: Vec<Value>,
@@ -299,9 +298,9 @@ fn stream_leg(
     tools: &[Value],
     chat: &ActiveChat,
     host: &mut dyn TurnHost,
+    content: &mut String,
 ) -> Result<LegResult, Stop> {
     let mut tool_calls: Vec<Value> = Vec::new();
-    let mut content = String::new();
     let mut raw = String::new();
     let mut parser = super::think::ThinkParser::default();
     let mut notices: Vec<Value> = Vec::new();
@@ -332,7 +331,7 @@ fn stream_leg(
             if let Some(Value::Str(text)) = get(&chunk.delta, "content") {
                 raw.push_str(&lossy(text));
             }
-            stream_text(host, &mut content, &mut parser, &chunk.delta)?;
+            stream_text(host, content, &mut parser, &chunk.delta)?;
             if let Some(reason) = &chunk.finish_reason {
                 finish_reason = Some(reason.clone());
             }
@@ -351,7 +350,7 @@ fn stream_leg(
         Err(stop) => return Err(stop),
     }
     let (thinking, tail) = parser.finish();
-    emit_run(host, &mut content, thinking, &tail).map_err(stopped)?;
+    emit_run(host, content, thinking, &tail).map_err(stopped)?;
     drop_cut_off_calls(
         finish_reason.as_deref(),
         &mut tool_calls,
@@ -398,7 +397,6 @@ fn stream_leg(
     };
     Ok(LegResult {
         tool_calls,
-        content,
         finish_reason,
         response_output,
         notices,
@@ -571,7 +569,8 @@ impl Worker {
                     if self.turn.chat.is_cancelled() {
                         self.terminal(host, Some("cancelled".into()), &content_parts, None);
                     } else {
-                        host.emit_error(&error);
+                        let recovery = self.recover_writes(host, &content_parts);
+                        host.emit_error(&error, recovery);
                     }
                 }
             }
@@ -606,7 +605,7 @@ impl Worker {
             // providers reach the same loop through the broker's tools.
             let tools_enabled = self.turn.validated.tools_enabled;
             if tools_enabled {
-                return self.tool_loop(host);
+                return self.tool_loop(host, content_parts);
             }
             let kind = self
                 .turn
@@ -737,7 +736,7 @@ impl Worker {
     }
 
     /// `_run_ai_chat_tool_loop(...)`.
-    fn tool_loop(&mut self, host: &mut dyn TurnHost) -> Result<(), Stop> {
+    fn tool_loop(&mut self, host: &mut dyn TurnHost, content: &mut String) -> Result<(), Stop> {
         let chat = Arc::clone(&self.turn.chat);
         // The broker fingerprints its cursor with the advertised tools, so a
         // changed catalog starts a fresh native thread.
@@ -972,7 +971,6 @@ impl Worker {
         }
         let mut response_context = RequestContext::from_messages(&messages);
         let mut finish_reason: Option<String> = None;
-        let mut content = String::new();
         let mut checkpoint = Value::Dict(Vec::new());
         let mut calls = super::resume::CallLog::default();
         let mut exhausted = true;
@@ -998,6 +996,7 @@ impl Worker {
                 &tools,
                 &chat,
                 host,
+                content,
             )?;
             {
                 let notices = turn_notices(&mut self.turn.state);
@@ -1007,10 +1006,6 @@ impl Worker {
                     }
                 }
             }
-            // Every leg streams its text to the user, who sends all of it
-            // back as the assistant message: the provider cursor and the
-            // saved answer are bound to that visible answer.
-            content.push_str(&leg.content);
             finish_reason = leg.finish_reason;
             if chat.is_cancelled() {
                 finish_reason = Some("cancelled".into());
@@ -1317,7 +1312,7 @@ impl Worker {
         if finish_reason.as_deref() != Some("cancelled")
             && self.turn.validated.keeps_provider_session()
         {
-            self.remember_provider_session(&content);
+            self.remember_provider_session(content);
         }
         let note = if finish_reason.as_deref() == Some("tool_loop_max_iterations") {
             calls.note(validated.tool_loop_max_iterations)
@@ -1325,7 +1320,7 @@ impl Worker {
             None
         };
         self.remember_detected_format(host);
-        self.terminal(host, finish_reason, &content, note);
+        self.terminal(host, finish_reason, content, note);
         Ok(())
     }
 
@@ -1432,15 +1427,24 @@ impl Worker {
         );
     }
 
-    /// `_write_ai_chat_terminal(...)`: provenance, the persistence policy,
-    /// then the terminal record.
-    fn terminal(
-        &mut self,
-        host: &mut dyn TurnHost,
-        finish_reason: Option<String>,
-        content: &str,
-        note: Option<String>,
-    ) {
+    /// A later round can fail after a committed write. The error stays
+    /// terminal and the history policy still applies to the partial answer.
+    fn recover_writes(&self, host: &mut dyn TurnHost, content: &str) -> Option<Value> {
+        let mut recovery = Value::Dict(Vec::new());
+        copy_recovery(&self.turn.state, &mut recovery);
+        if !matches!(get(&recovery, "write_actions"), Some(Value::List(actions)) if !actions.is_empty())
+        {
+            return None;
+        }
+        let provenance = self.provenance(host);
+        let session = self.persist(host, Some("error"), content, &provenance);
+        Some(dict([
+            ("session_id", session.map_or(Value::Null, Value::Str)),
+            ("provenance", recovery),
+        ]))
+    }
+
+    fn provenance(&self, host: &dyn TurnHost) -> Value {
         let egress = dict([
             ("records", Value::List(self.receipt.records())),
             ("gap", Value::Bool(false)),
@@ -1454,12 +1458,19 @@ impl Worker {
         );
         // Local UI/history only. Never include a path or capability in a
         // provider message or tool result.
-        if let Some(point @ Value::Str(_)) = get(&self.turn.state, "restore_point") {
-            set(&mut provenance, "restore_point", point.clone());
-            if let Some(actions) = get(&self.turn.state, "write_actions") {
-                set(&mut provenance, "write_actions", actions.clone());
-            }
-        }
+        copy_recovery(&self.turn.state, &mut provenance);
+        provenance
+    }
+
+    /// Apply the persistence policy before emitting the terminal record.
+    fn terminal(
+        &mut self,
+        host: &mut dyn TurnHost,
+        finish_reason: Option<String>,
+        content: &str,
+        note: Option<String>,
+    ) {
+        let provenance = self.provenance(host);
         let session_id = self.persist(host, finish_reason.as_deref(), content, &provenance);
         // Persistence assigns a new chat its first session id. Until then we
         // cannot tell which namespace its next turn will use.
@@ -1567,6 +1578,7 @@ impl Worker {
                 Vec::new()
             },
             seed_notices: validated.seed_notices.clone(),
+            seed_session_id: validated.seed_session_id.clone(),
             user_attachments: files::chat_message_attachments(&self.turn.state),
         };
         host.persist(request).ok().flatten()

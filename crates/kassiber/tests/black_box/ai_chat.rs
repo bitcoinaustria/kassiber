@@ -880,6 +880,8 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
             answer("Declined."),
             responses(vec![note("one", "First"), note("two", "Second")], None),
             answer("Done."),
+            responses(vec![note("three", "Third")], Some("Working.")),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
             responses(vec![note("blocked", "Not written")], None),
             answer("Stopped."),
         ],
@@ -913,6 +915,7 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
             inventory(),
             step(turn("full_access")),
             inventory(),
+            step(turn("full_access")),
         ],
     );
     assert_eq!(
@@ -945,6 +948,19 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
     assert_ne!(actions[0]["event"], actions[1]["event"]);
     assert_eq!(points.len(), 1);
     assert_eq!(points[0]["id"], id);
+    let failed = records["r7"].last().unwrap();
+    assert_eq!(failed["kind"], "error");
+    let recovery = &failed["data"]["provenance"];
+    let third = recovery["restore_point"].as_str().unwrap();
+    assert_ne!(third, id);
+    assert_eq!(recovery["write_actions"].as_array().unwrap().len(), 1);
+    let stored: String = sandbox.with_book(false, |conn| conn.query_row(
+        "SELECT provenance_json FROM ai_chat_messages WHERE session_id=? AND finish_reason='error' AND content='Working.'",
+        [failed["data"]["session_id"].as_str().unwrap()], |r| r.get(0)).unwrap());
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["restore_point"],
+        third
+    );
     for call in ["one", "two"] {
         assert!(records["r5"]
             .iter()
@@ -952,10 +968,9 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
                 && r["data"]["call_id"] == call
                 && r["data"]["ok"] == true));
     }
-    assert!(provider
-        .bodies("responses")
+    assert!(provider.bodies("responses").iter().all(|body| [id, third]
         .iter()
-        .all(|body| !String::from_utf8_lossy(body).contains(id)));
+        .all(|point| !String::from_utf8_lossy(body).contains(point))));
     let restored =
         import_backup(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
     let before = kassiber_store::encryption::open_backup_container(
@@ -975,7 +990,7 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         sandbox.with_book(false, |conn| conn
             .query_row(history, [], |r| r.get::<_, i64>(0))
             .unwrap()),
-        1
+        2
     );
     std::fs::rename(&blocked, sandbox.path("preserved")).unwrap();
     std::fs::write(&blocked, b"obstruction").unwrap();
@@ -1013,5 +1028,5 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
             .unwrap()
     };
     assert_ne!(read(&before).as_deref(), Some("Second"));
-    assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Second"));
+    assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Third"));
 }

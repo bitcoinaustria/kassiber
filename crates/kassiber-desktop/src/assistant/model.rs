@@ -310,6 +310,11 @@ pub fn is_cli_locator(url: &str) -> bool {
     .any(|p| url.starts_with(p))
 }
 
+pub fn recovery(prov: &Value) -> Option<Value> {
+    let id = prov["restore_point"].as_str()?;
+    Some(serde_json::json!({"restore_point":id,"write_actions":prov["write_actions"]}))
+}
+
 /// Parses a saved chat (`ui.chat.sessions.get` → `messages`) into the thread's messages, as
 /// `storedChatEntries` + `loadConversation` do: user and assistant turns with their content (and
 /// notices); tool rounds are not stored.
@@ -333,11 +338,7 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
         if role == Role::Assistant {
             msg.finish_reason = finish.map(str::to_owned);
             msg.status = super::stream::terminal_status(finish, false);
-            if let Some(id) = prov["restore_point"].as_str() {
-                msg.provenance = Some(
-                    serde_json::json!({"restore_point":id,"write_actions":prov["write_actions"]}),
-                );
-            }
+            msg.provenance = recovery(prov);
             msg.notices = prov["notices"]
                 .as_array()
                 .into_iter()

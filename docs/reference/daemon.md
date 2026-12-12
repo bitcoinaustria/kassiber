@@ -177,6 +177,13 @@ Stream records add `approval` to `ai.chat.tool_call` and `reversible`,
 `egresses` and `can_allow_session` to `ai.chat.tool_consent_required`. See
 [permission modes](ai.md#permission-modes).
 
+If a later provider round fails after an encrypted write, the terminal
+`error` record also carries local recovery data in `data.provenance`
+(`restore_point` and `write_actions`) and `data.session_id` when saved.
+The history entry has `finish_reason: "error"`. A branch can pass
+`seed_session_id` with `seed_history: true` so the daemon can recover
+references from the original chat's matching prefix in the same book.
+
 For a chat without a saved `session_id`, clients may supply a random
 `conversation_id` (1–64 characters) and keep it for that conversation only.
 A new chat, branch or edit gets a fresh ID. The daemon uses this ID locally

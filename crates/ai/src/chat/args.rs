@@ -494,6 +494,7 @@ pub struct Validated {
     /// `None`, `True`, `False` or `"auto"`.
     pub persist: Value,
     pub seed_history: bool,
+    pub seed_session_id: Option<PyStr>,
     pub seed_notices: SeedNotices,
     pub screen_context: Option<Value>,
     /// `read_pinned_entity`: the desktop pinned the screen context's entity
@@ -762,6 +763,15 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         Some(Value::Bool(flag)) => *flag,
         Some(_) => return Err(validation("ai.chat seed_history must be a boolean")),
     };
+    let seed_session_id = match get(args, "seed_session_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::Str(id)) if seed_history && !is_blank(id) => Some(id.clone()),
+        Some(_) => {
+            return Err(validation(
+                "ai.chat seed_session_id requires seed_history and a non-empty id",
+            ))
+        }
+    };
     let seed_notices = seed_notices(get(args, "seed_notices"), &messages)?;
     let screen_context = screen_context(get(args, "screen_context"))?;
     let read_pinned_entity = match get(args, "read_pinned_entity") {
@@ -796,6 +806,7 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         conversation_id,
         persist,
         seed_history,
+        seed_session_id,
         seed_notices,
         screen_context,
         read_pinned_entity,

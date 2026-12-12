@@ -1306,7 +1306,13 @@ session stores the prior on-screen turns as its seed, plus `seed_notices`
 (`[{index, notices}]`, by `messages` index) for the copied answers that carried
 a notice. The daemon accepts only assistant messages before the current prompt
 and keeps only recognised notice phases, stores them as those messages'
-provenance, and never adds them to the model's messages. Session management is exposed as the daemon
+provenance, and never adds them to the model's messages. When the original
+chat was saved, the desktop also sends its local `seed_session_id`. The
+daemon copies restore links and write actions from that chat only within
+the same workspace and profile, stopping at the first difference in role
+or text. A deleted source leaves the new chat without those saved links.
+Neither the source ID nor the recovery fields enter the model's messages.
+Session management is exposed as the daemon
 kinds `ui.chat.sessions.list`, `ui.chat.sessions.get`,
 `ui.chat.sessions.delete`, and `ui.chat.sessions.clear`, profile-scoped like
 the rest of the UI surface, plus `ui.chat.history.configure` for reading or
@@ -1626,12 +1632,15 @@ for a field or event revert, even when it predates the latest 25 edits.
 If the edit is unavailable, History says so. Review links never replay stored arguments. Other
 changes use the live card or their normal review plan. If a conversation
 has several points, its latest such answer also links to the first recorded
-one. A deleted or expired point cannot be used. Interrupted work may leave
-a point only in **Settings → Data & storage**.
+one. A deleted or expired point cannot be used. When a provider fails after
+a successful write, the failed answer retains its recovery link and follows
+the usual history policy. A process interruption can leave a point only in
+**Settings → Data & storage**.
 
 **Restore replaces the whole project**, including manual changes and other
-books since capture. The five-point limit is shared across chats and MCP
-calls. See [retention, passwords and recovery](privacy-and-security.md#automatic-ai-restore-points).
+books since capture. Chats and MCP calls share five points per project.
+If cleanup fails, one extra copy can remain until the next successful
+rotation. See [retention, passwords and recovery](privacy-and-security.md#automatic-ai-restore-points).
 
 Two review decisions get the same treatment. Resolving a held transaction
 (`ui.journals.quarantine.resolve`) names the transaction (the group's root when

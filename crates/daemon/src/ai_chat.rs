@@ -518,10 +518,12 @@ impl TurnHost for WorkerHost {
             .is_ok()
     }
 
-    fn emit_error(&mut self, error: &AppError) -> bool {
-        self.output
-            .write(&crate::app_error_envelope(error, &self.request_id, None))
-            .is_ok()
+    fn emit_error(&mut self, error: &AppError, recovery: Option<Value>) -> bool {
+        let mut record = crate::app_error_envelope(error, &self.request_id, None);
+        if let Some(data) = recovery {
+            kassiber_envelope::set(&mut record, "data", data);
+        }
+        self.output.write(&record).is_ok()
     }
 
     fn reads(&mut self) -> &mut dyn ReadHost {
@@ -968,7 +970,7 @@ fn start_chat(
                     .map(|m| (*m).to_owned())
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "panic".to_owned());
-                host.emit_error(&AppError::new("internal_error", message));
+                host.emit_error(&AppError::new("internal_error", message), None);
                 registry.set_cancel_handler(&chat, None);
                 registry.unregister(key.as_deref(), &chat);
             }

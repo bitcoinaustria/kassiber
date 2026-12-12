@@ -250,9 +250,12 @@ impl TurnHost for Host {
         self.records.push(record);
         true
     }
-    fn emit_error(&mut self, error: &AppError) -> bool {
-        self.records.push(error.envelope(None));
-        true
+    fn emit_error(&mut self, error: &AppError, recovery: Option<Value>) -> bool {
+        let mut record = error.envelope(None);
+        if let Some(data) = recovery {
+            kassiber_envelope::set(&mut record, "data", data);
+        }
+        self.emit(record)
     }
     fn reads(&mut self) -> &mut dyn ReadHost {
         &mut self.reads

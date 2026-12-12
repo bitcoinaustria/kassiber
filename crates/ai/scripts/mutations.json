@@ -1225,8 +1225,8 @@
   {
     "id": "S12-chat-whole-answer",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "            content.push_str(&leg.content);",
-    "replace": "            content = leg.content;",
+    "find": "            let leg = stream_leg(",
+    "replace": "            content.clear();\n            let leg = stream_leg(",
     "expect_failing": [
       "a_tool_turn_saves_every_leg_of_its_answer"
     ],
@@ -1585,8 +1585,8 @@
   {
     "id": "wire-chat-cursor-binds-every-leg",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "            content.push_str(&leg.content);",
-    "replace": "            content = leg.content;",
+    "find": "            let leg = stream_leg(",
+    "replace": "            content.clear();\n            let leg = stream_leg(",
     "expect_failing": [
       "kassiber/black_box:test_broker_chat_tool_round_and_resumed_cursor"
     ],
