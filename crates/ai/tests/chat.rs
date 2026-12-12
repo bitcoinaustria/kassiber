@@ -903,6 +903,9 @@ fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
             responses(&[function_call("call_4", "status")], Some("C")),
             answer("Continued."),
             answer("Other."),
+            responses(&[function_call("call_5", "status")], Some("Paused")),
+            responses(&[function_call("call_6", "status")], None),
+            answer("Resumed."),
         ],
     );
     let registry = ActiveChats::default();
@@ -987,6 +990,13 @@ fn a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did() {
     let history = r#", {"role": "assistant", "content": "AB <C"}"#;
     assert!(next(&mut host, first, history).contains("round limit"));
     assert!(!next(&mut host, r#""conversation_id": "other","#, history).contains("round limit"));
+
+    history::set_history_mode(&host.conn, "off").unwrap();
+    let paused = budget.replacen('{', &format!("{{{saved}"), 1);
+    Worker::new(turn(&provider, &registry, &paused)).run(&mut host);
+    assert_eq!(get(host.terminal(), "session_id"), Some(&Value::Null));
+    let history = r#", {"role": "assistant", "content": "Paused"}"#;
+    assert!(next(&mut host, &saved, history).contains("round limit"));
 }
 
 #[test]

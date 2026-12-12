@@ -75,6 +75,7 @@ pub struct Turn {
     pub prompt: String,
     /// A page's handoff or an evidence continuation: its text is the page's, not the user's.
     pub generated: bool,
+    pub previous_page: Option<String>,
     /// Tokens this turn showed for the first time.
     pub new_files: Vec<String>,
     /// The files this turn's message brought into the chat: given back to the composer when
@@ -393,7 +394,7 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
             if p.handoff() && app.assistant.draft.text.trim() == trimmed {
                 replace_draft(app, "", false);
             }
-            notice_book_switched(app, false, true);
+            notice_book_switched(app, !p.handoff(), p.handoff());
             return false;
         }
         None => {
@@ -848,6 +849,7 @@ pub fn run_turn(
         );
         return false;
     };
+    let previous_page = app.assistant.page_shared.clone();
     note_page(app, &screen);
     app.assistant.streaming = true;
     app.assistant.turn = Some(Turn {
@@ -862,6 +864,7 @@ pub fn run_turn(
         stopping: false,
         prompt: prompt.to_owned(),
         generated,
+        previous_page,
         new_files: new_files.into_iter().map(|(k, _)| k).collect(),
         carried: adds,
     });
@@ -952,9 +955,10 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
             .as_str()
             .unwrap_or("unknown_error")
             .to_owned();
-        let refused = code == "stale_context" && !turn.started;
-        if refused {
+        let unsent = r.error_detail["dispatch_failed"] == true;
+        if !turn.started && (code == "stale_context" || unsent) {
             // Nothing ran: drop the turn it never had.
+            app.assistant.page_shared = turn.previous_page;
             app.assistant
                 .messages
                 .retain(|m| m.id != turn.user_id && m.id != turn.assistant_id);
@@ -966,7 +970,14 @@ fn on_chat_reply(app: &mut App, r: &Reply) {
                 .chat_files
                 .retain(|f| !turn.carried.iter().any(|c| c.key == f.key));
             give_back(app, turn.carried);
-            refuse_in_other_book(app, &turn.prompt, turn.generated);
+            if unsent {
+                if !turn.generated {
+                    return_to_draft(app, &[turn.prompt]);
+                }
+                app.assistant.error = Some(t("assistant:message.chatFailed"));
+            } else {
+                refuse_in_other_book(app, &turn.prompt, turn.generated);
+            }
             return;
         }
         if code == "not_found" {
@@ -1511,9 +1522,11 @@ pub fn poll(app: &mut App) -> bool {
             app.assistant.focus = None;
             changed = true;
         }
-        if app.assistant.parked.as_ref().is_some_and(|p| p.book != *n) {
-            replace_draft(app, "", false);
-            notice_book_switched(app, false, true);
+        if let Some(p) = app.assistant.parked.take_if(|p| p.book != *n) {
+            if p.handoff() {
+                replace_draft(app, "", false);
+            }
+            notice_book_switched(app, !p.handoff(), p.handoff());
             changed = true;
         }
     }
@@ -2043,6 +2056,14 @@ pub(super) mod tests {
         assert_eq!(keys(&app.assistant.files), ["doc-a", "doc-b"]);
         assert!(app.assistant.chat_files.is_empty() && app.assistant.shown.is_empty());
         assert_eq!(app.assistant.draft.text, "Read this");
+
+        // The test supervisor has no daemon. Let the actual dispatch failure arrive.
+        submit(&mut app);
+        app.pump();
+        assert!(app.assistant.error.is_some());
+        assert!(app.assistant.messages.is_empty() && app.assistant.chat_files.is_empty());
+        assert_eq!(keys(&app.assistant.files), ["doc-a", "doc-b"]);
+        assert_eq!(app.assistant.draft.text, "Read this");
     }
 
     /// Questions of another book go back to the draft; their files, staged for that book, are
@@ -2066,9 +2087,13 @@ pub(super) mod tests {
         app.assistant.streaming = true;
         assert!(send_prompt(&mut app, "Again", None));
         app.assistant.queued[0].files = vec![other];
+        app.assistant.queued[0].parked.book = ("w".into(), "other".into());
         let id = app.assistant.queued[0].id.clone();
         edit_queued(&mut app, &id);
         assert!(app.assistant.files.is_empty());
+        assert!(poll(&mut app));
+        assert!(app.assistant.parked.is_none());
+        assert_eq!(app.assistant.draft.text, "Again\n\nMine");
     }
 
     #[test]

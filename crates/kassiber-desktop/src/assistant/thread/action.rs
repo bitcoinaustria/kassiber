@@ -1899,6 +1899,7 @@ mod tests {
             started: true,
             prompt: String::new(),
             generated: false,
+            previous_page: None,
             new_files: vec![],
             carried: vec![],
         });

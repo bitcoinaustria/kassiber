@@ -77,15 +77,13 @@ fn fence_close(line: &str, c: char, n: usize) -> bool {
 
 /// A work event inside a fenced block must not start a new Markdown document.
 pub(super) fn inside_fence(text: &str) -> bool {
-    let mut open = None;
-    for line in text.lines() {
-        open = match open {
-            Some((c, n)) if fence_close(line, c, n) => None,
-            Some(_) => open,
-            None => fence_open(line).map(|(c, n, _)| (c, n)),
-        };
+    if !text.contains("```") && !text.contains("~~~") {
+        return false;
     }
-    open.is_some()
+    // Let the renderer decide where quotes and list items end, including nested ones.
+    let mut open = false;
+    parse_lines(&text.lines().collect::<Vec<_>>(), &mut open);
+    open
 }
 
 fn heading(line: &str) -> Option<(u8, String)> {
@@ -199,19 +197,21 @@ fn starts_block(line: &str, next: Option<&str>) -> bool {
 /// Parses Markdown into blocks.
 pub fn parse(src: &str) -> Vec<Block> {
     let lines: Vec<&str> = src.lines().collect();
-    parse_lines(&lines)
+    parse_lines(&lines, &mut false)
 }
 
-fn parse_lines(lines: &[&str]) -> Vec<Block> {
+fn parse_lines(lines: &[&str], open: &mut bool) -> Vec<Block> {
     let mut out = vec![];
     let mut i = 0;
     while i < lines.len() {
+        *open = false;
         let line = lines[i];
         if line.trim().is_empty() {
             i += 1;
             continue;
         }
         if let Some((c, n, lang)) = fence_open(line) {
+            *open = true;
             let indent = line.len() - line.trim_start_matches(' ').len();
             let mut body = vec![];
             i += 1;
@@ -219,6 +219,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
                 let l = lines[i];
                 let t = l.trim_start_matches(' ');
                 if fence_close(l, c, n) {
+                    *open = false;
                     i += 1;
                     break;
                 }
@@ -253,7 +254,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
                 inner.push(stripped);
                 i += 1;
             }
-            out.push(Block::Quote(parse_lines(&inner)));
+            out.push(Block::Quote(parse_lines(&inner, open)));
             continue;
         }
         if line.contains('|')
@@ -324,7 +325,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
             }
             let items = items
                 .iter()
-                .map(|it| parse_lines(&it.iter().map(String::as_str).collect::<Vec<_>>()))
+                .map(|it| parse_lines(&it.iter().map(String::as_str).collect::<Vec<_>>(), open))
                 .collect();
             out.push(Block::List {
                 ordered,
@@ -988,6 +989,10 @@ mod tests {
 
     #[test]
     fn blocks_parse_like_gfm() {
+        assert!(inside_fence("> ~~~rust\n> let n = "));
+        assert!(inside_fence("- > ~~~rust\n  > let n = "));
+        assert!(!inside_fence("> ~~~rust\n> let n = 1;\n> ~~~"));
+        assert!(inside_fence("~~~\n> ~~~"));
         let b = parse(
             "# Title\n\nA *b* line\nwraps.\n\n- one\n- two\n  - nested\n\n1. first\n2. second\n\n> quote\n\n```sh\nkassiber journals process\n```\n\n| a | b |\n| --- | ---: |\n| 1 | 2 |\n\n---\n",
         );

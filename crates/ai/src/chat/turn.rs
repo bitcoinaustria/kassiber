@@ -1452,11 +1452,13 @@ impl Worker {
         // Persistence assigns a new chat its first session id. Until then we
         // cannot tell which namespace its next turn will use.
         if let Some(note) = note {
+            // A saved session can continue with history switched off.
+            let binding = session_id
+                .as_ref()
+                .or(self.turn.validated.session_id.as_ref());
             let mut visible = self.turn.validated.messages.clone();
             let remember = |messages: &[Value]| {
-                if let Some(key) =
-                    self.continuation_key(session_id.as_ref(), &history_fingerprint(messages))
-                {
+                if let Some(key) = self.continuation_key(binding, &history_fingerprint(messages)) {
                     self.turn.registry.remember_cut_off(&key, note.clone());
                 }
             };
