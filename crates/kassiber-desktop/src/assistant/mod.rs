@@ -31,7 +31,6 @@ pub mod screen;
 pub mod setup;
 pub mod stream;
 pub mod synthetic;
-pub mod think;
 pub mod thread;
 pub mod tray;
 
@@ -177,6 +176,7 @@ pub struct Ui {
     /// Questions held while an answer streams (or the book is loading).
     pub queued: Vec<chat::Queued>,
     pub session_id: Option<String>,
+    pub conversation_id: String,
     pub incognito: bool,
     /// The composer's files: what the next message adds to the chat.
     pub files: Vec<ChatFile>,
@@ -206,14 +206,11 @@ pub struct Ui {
     pub permission: PermissionMode,
     /// `useAssistantDraftStore`: the composer text, shared by the page and the panel.
     pub draft: TextEdit,
-    /// A page's handoff parked with the draft (`ParkedHandoff`): its page context and book,
-    /// kept while the draft has text, sent as that handoff.
+    /// The page handoff or edited queue entry bound to the draft.
     pub parked: Option<chat::Parked>,
     // ---- The engine (useAiChatStream / AssistantSessionProvider refs) ----
     pub turn: Option<chat::Turn>,
     pub in_flight: chat::InFlight,
-    /// The stopped turn's answer, marked cancelled by `abort`.
-    pub cancelled_turn: Option<String>,
     /// The book the conversation belongs to (`conversationBookRef`).
     pub book: Option<chat::Book>,
     /// The next send persists the seeded prefix (an explicit branch or edit).
@@ -331,6 +328,7 @@ impl Default for Ui {
             streaming: false,
             queued: vec![],
             session_id: None,
+            conversation_id: crate::settings::model::uuid_v4(),
             incognito: false,
             files: vec![],
             chat_files: vec![],
@@ -348,7 +346,6 @@ impl Default for Ui {
             parked: None,
             turn: None,
             in_flight: Default::default(),
-            cancelled_turn: None,
             book: None,
             seed_pending: false,
             shown: Default::default(),
@@ -1197,11 +1194,10 @@ pub fn hand_off(app: &mut App, prompt: &str) {
 /// projection): the prompt goes out under what was on screen when the user asked, never under
 /// a page opened meanwhile. None while no book is open.
 pub fn capture(app: &App) -> Option<chat::Parked> {
-    Some(chat::Parked {
-        context: screen::current_page(app),
-        book: chat::book_now(app)?,
-        page_off: false,
-    })
+    Some(chat::Parked::page(
+        screen::current(app),
+        chat::book_now(app)?,
+    ))
 }
 
 /// `hand_off` with the page and book captured at the user's action.

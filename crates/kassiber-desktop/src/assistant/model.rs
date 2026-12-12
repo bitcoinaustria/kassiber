@@ -322,12 +322,17 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
             _ => continue,
         };
         let content = m["content"].as_str().unwrap_or_default();
-        if content.is_empty() {
+        let finish = m["finish_reason"].as_str();
+        if content.is_empty()
+            && !(role == Role::Assistant && finish == Some("tool_loop_max_iterations"))
+        {
             continue;
         }
         let mut msg = Msg::new(format!("stored-{i}"), role, content);
         let prov = &m["provenance"];
         if role == Role::Assistant {
+            msg.finish_reason = finish.map(str::to_owned);
+            msg.status = super::stream::terminal_status(finish, false);
             msg.notices = prov["notices"]
                 .as_array()
                 .into_iter()

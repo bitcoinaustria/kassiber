@@ -1577,10 +1577,7 @@ mod tests {
             id: "q".into(),
             prompt: "Later".into(),
             files: (0..2).map(|i| held(&format!("queued-{i}"))).collect(),
-            pin: None,
-            context: serde_json::Value::Null,
-            handoff: false,
-            book: book.clone(),
+            parked: chat::Parked::page(serde_json::Value::Null, book.clone()),
         }];
         app.assistant.files = vec![held("ready-0"), held("ready-1")];
         assert_eq!(chat::file_count(&app), MAX_FILES);

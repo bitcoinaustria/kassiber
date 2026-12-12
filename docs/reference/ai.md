@@ -1358,6 +1358,11 @@ into collapsible reasoning pane(s) above the answer:
   HTTP](#reasoning-effort-over-http)), and the Chat Completions
   `reasoning_content` or `reasoning` fields.
 
+The daemon separates inline reasoning before saving or streaming the answer.
+A partial tag can span chunks within one provider round. The daemon flushes
+any unmatched prefix before the next tool call. Desktop and CLI use the
+same visible answer for follow-ups.
+
 Each user turn gets its own assistant message. Inside a tool-using turn,
 each provider completion round (`waiting_for_model` before the next model
 call) opens a fresh reasoning segment, so Ollama/oMLX traces stay
@@ -1429,8 +1434,11 @@ The desktop assistant and `kassiber chat` opt into a bounded tool loop with
 The default is 24 model rounds, or 48 when the chat has attachments or the
 question selects review or source-of-funds tools. An explicit limit overrides
 this default (1–100). When a turn runs out of rounds, **Keep going** sends a
-follow-up in the interface language. The daemon keeps a bounded list of tool
-names and outcome codes in memory for the same book and conversation text.
+follow-up in the interface language using only files already sent to the
+chat. The draft keeps its text, files and page selection. Reopening a saved
+chat restores the action even if the last answer was empty. The daemon
+keeps a bounded list of tool names and outcome codes in memory for the same
+book, saved or temporary chat ID and exact conversation history.
 After a restart the assistant relies on the visible conversation and the book.
 
 Tool control stays top-level; generation options still live under `options`.
@@ -2036,9 +2044,10 @@ are in [custody resolution](custody-resolution.md#resolve-with-the-cli-or-chat).
 
 While an answer is running, the next message waits above the composer. Edit,
 remove or reorder queued messages there. **Send now** stops the current answer
-and starts the chosen message. Stop alone lets the next queued message run.
-Each queued message keeps its own files and page context. The page card
-collapses to a removable chip once shared. Sent files leave the composer
+and starts the chosen message after the daemon finishes saving the stopped
+turn. Stop alone lets the next queued message run. Editing a queued message
+restores its files, original page selection, chart filters and pinned item.
+The page card collapses to a removable chip only after sending. Sent files leave the composer
 and can be removed from **Files in this chat** to exclude them from later turns.
 
 A chat holds up to eight files, from the **+** button's native picker or

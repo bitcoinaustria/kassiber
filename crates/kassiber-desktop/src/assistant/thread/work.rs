@@ -1060,6 +1060,24 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn one_code_fence_can_span_multiple_work_events() {
+        let mut m = Msg::new("a", Role::Assistant, "");
+        for r in [
+            text("Checking."),
+            calling("before"),
+            text("~~~rust\nlet n = "),
+            serde_json::json!({"kind":"ai.chat.delta","data":{"delta":{"reasoning":"why"}}}),
+            calling("during"),
+            text("1;\n~~~"),
+        ] {
+            crate::assistant::stream::apply_record(&mut m, &r, false);
+        }
+        let w = work(&m);
+        assert_eq!(w.answer, Some("~~~rust\nlet n = 1;\n~~~"));
+        assert!(matches!(w.steps.first(), Some(Step::Text { .. })));
+    }
+
     /// A reply that writes a sentence before each call, over the stream's own records. At every
     /// point it streams it shows that it does: answer text arriving, or a live step as the last
     /// thing in its work, or (with no step to show it on) the loader. One sentence before a tool
@@ -1069,9 +1087,8 @@ mod tests {
     fn a_reply_that_narrates_keeps_working_in_order() {
         let mut m = Msg::new("a", Role::Assistant, "");
         m.status = MsgStatus::Pending;
-        let mut p = crate::assistant::think::ThinkParser::default();
-        let mut feed = |m: &mut Msg, r: serde_json::Value| {
-            crate::assistant::stream::apply_record(m, &r, &mut p, false)
+        let feed = |m: &mut Msg, r: serde_json::Value| {
+            crate::assistant::stream::apply_record(m, &r, false)
         };
         // Nothing yet: the loader under the reply.
         let w = work(&m);
@@ -1157,9 +1174,8 @@ mod tests {
     fn what_shows_at_the_bottom_of_the_work() {
         let mut m = Msg::new("a", Role::Assistant, "");
         m.status = MsgStatus::Pending;
-        let mut p = crate::assistant::think::ThinkParser::default();
-        let mut feed = |m: &mut Msg, r: serde_json::Value| {
-            crate::assistant::stream::apply_record(m, &r, &mut p, false)
+        let feed = |m: &mut Msg, r: serde_json::Value| {
+            crate::assistant::stream::apply_record(m, &r, false)
         };
         feed(&mut m, calling("c1"));
         feed(&mut m, result("c1", false));
@@ -1196,11 +1212,10 @@ mod tests {
         let mut m = Msg::new("a", Role::Assistant, "");
         m.status = MsgStatus::Pending;
         app.assistant.messages = vec![m];
-        let mut p = crate::assistant::think::ThinkParser::default();
-        let mut at = |app: &mut App, clock: f64, r: Option<serde_json::Value>| {
+        let at = |app: &mut App, clock: f64, r: Option<serde_json::Value>| {
             if let Some(r) = r {
                 let m = &mut app.assistant.messages[0];
-                crate::assistant::stream::apply_record(m, &r, &mut p, false);
+                crate::assistant::stream::apply_record(m, &r, false);
             }
             app.clock = clock;
             poll(app, &mut Tx::default());

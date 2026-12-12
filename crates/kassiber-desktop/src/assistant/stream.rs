@@ -1,7 +1,7 @@
 //! The `ai.chat` stream reducers of `daemon/stream.ts`, as pure functions: each progress record
 //! (`ai.chat.status`, `.delta`, `.tool_call`, `.tool_result`, `.tool_consent_required`) updates the running assistant message. Tool cards are updates keyed by `call_id`: the same call shows
 //! up before its approval and again when it starts running. A status label is a loading hint,
-//! never reasoning; only `delta.reasoning` and inline `<think>` text feed the reasoning panes.
+//! never reasoning. The daemon splits inline reasoning into ordered `delta.reasoning` records.
 //!
 //! The reducers also record the order things arrive in (`Msg::flow`): a reasoning round where
 //! its first text starts, a run of answer text, a tool call. The work timeline draws from it
@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use super::model::{Consent, Flow, Msg, MsgStatus, ThinkingSegment, ToolCall, ToolStatus};
-use super::think::ThinkParser;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -172,7 +171,7 @@ fn upsert(m: &mut Msg, next: ToolCall, keep_approval: bool) {
 }
 
 /// `applyAiChatStreamRecordToMessage`.
-pub fn apply_record(m: &mut Msg, record: &Value, parser: &mut ThinkParser, aborted: bool) {
+pub fn apply_record(m: &mut Msg, record: &Value, aborted: bool) {
     if aborted {
         return;
     }
@@ -184,32 +183,12 @@ pub fn apply_record(m: &mut Msg, record: &Value, parser: &mut ThinkParser, abort
             if content.is_empty() && reasoning.is_empty() {
                 return;
             }
-            let mut visible = String::new();
-            let mut thinking = String::new();
-            // Which came first when one record carries both: the reasoning, unless the text
-            // ran up to an inline `<think>` this record opened.
-            let mut thinking_first = true;
-            if !content.is_empty() {
-                let s = parser.feed(content);
-                thinking_first = s.thinking.is_empty() || parser.thinking_led();
-                visible = s.content;
-                thinking = s.thinking;
-            }
-            thinking.push_str(reasoning);
-            if visible.is_empty() && thinking.is_empty() {
-                return;
-            }
             m.status = MsgStatus::Streaming;
-            if visible.is_empty() && !thinking.is_empty() {
+            if content.is_empty() {
                 m.activity_label = Some("Thinking".into());
             }
-            if thinking_first {
-                append_thinking(m, &thinking);
-                append_text(m, &visible);
-            } else {
-                append_text(m, &visible);
-                append_thinking(m, &thinking);
-            }
+            append_thinking(m, reasoning);
+            append_text(m, content);
         }
         Some("ai.chat.status") => {
             let phase = d["phase"].as_str().unwrap_or("");
@@ -442,14 +421,12 @@ mod tests {
     #[test]
     fn deltas_split_content_and_reasoning() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec(
                 "ai.chat.status",
                 json!({"phase": "waiting_for_model", "label": "Thinking"}),
             ),
-            &mut p,
             false,
         );
         apply_record(
@@ -458,16 +435,14 @@ mod tests {
                 "ai.chat.delta",
                 json!({"delta": {"reasoning": "Let me see."}}),
             ),
-            &mut p,
             false,
         );
         apply_record(
             &mut m,
             &rec(
                 "ai.chat.delta",
-                json!({"delta": {"content": "<think>more</think>Answer"}}),
+                json!({"delta": {"reasoning": "more", "content": "Answer"}}),
             ),
-            &mut p,
             false,
         );
         assert_eq!(m.content, "Answer");
@@ -498,18 +473,16 @@ mod tests {
     #[test]
     fn the_flow_records_text_runs_and_calls_in_order() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         for r in [text("Let me "), text("check."), call("c1")] {
-            apply_record(&mut m, &r, &mut p, false);
+            apply_record(&mut m, &r, false);
         }
         apply_record(
             &mut m,
             &rec("ai.chat.tool_result", json!({"call_id": "c1", "ok": true})),
-            &mut p,
             false,
         );
         for r in [text("Two"), text(" transfers.")] {
-            apply_record(&mut m, &r, &mut p, false);
+            apply_record(&mut m, &r, false);
         }
         assert_eq!(m.content, "Let me check.Two transfers.");
         assert_eq!(
@@ -524,14 +497,13 @@ mod tests {
         // Preserve the provider's own newline.
         let mut m = fresh();
         for r in [text("One.\n"), call("c1"), text("Two.")] {
-            apply_record(&mut m, &r, &mut p, false);
+            apply_record(&mut m, &r, false);
         }
         assert_eq!(m.content, "One.\nTwo.");
         // A result for a call the stream never announced is recorded where it arrived.
         apply_record(
             &mut m,
             &rec("ai.chat.tool_result", json!({"call_id": "c9", "ok": true})),
-            &mut p,
             false,
         );
         assert_eq!(m.flow.last(), Some(&Flow::Call("c9".into())));
@@ -542,7 +514,6 @@ mod tests {
     #[test]
     fn reasoning_keeps_its_place_in_the_flow() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         let status = rec("ai.chat.status", json!({"phase": "waiting_for_model"}));
         for r in [
             status.clone(),
@@ -550,7 +521,7 @@ mod tests {
             reasoning("Hm."),
             reasoning(" More."),
         ] {
-            apply_record(&mut m, &r, &mut p, false);
+            apply_record(&mut m, &r, false);
         }
         // The round opened before the text, but its reasoning came after it.
         assert_eq!(m.thinking_segments.len(), 1);
@@ -559,7 +530,7 @@ mod tests {
         assert_eq!(m.flow, vec![Flow::Text(0, 6), Flow::Seg(s1.clone())]);
         // Reasoning after a call, with no status record between: a new round.
         for r in [call("c1"), reasoning("Next.")] {
-            apply_record(&mut m, &r, &mut p, false);
+            apply_record(&mut m, &r, false);
         }
         assert_eq!(m.thinking_segments.len(), 2);
         let s2 = m.thinking_segments[1].id.clone();
@@ -573,27 +544,14 @@ mod tests {
                 Flow::Seg(s2)
             ]
         );
-        // Inline reasoning that closes in the chunk the text starts in comes before that text.
-        let mut m = fresh();
-        let mut p = ThinkParser::default();
-        for r in [text("<think>pondering"), text(" still</think>Answer")] {
-            apply_record(&mut m, &r, &mut p, false);
-        }
-        assert_eq!(m.thinking_segments[0].content, "pondering still");
-        assert!(matches!(
-            m.flow.as_slice(),
-            [Flow::Seg(_), Flow::Text(0, 6)]
-        ));
     }
 
     #[test]
     fn a_status_label_is_a_hint_never_reasoning() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec("ai.chat.status", json!({"phase": "connecting"})),
-            &mut p,
             false,
         );
         assert_eq!(m.activity_label.as_deref(), Some("Connecting"));
@@ -601,7 +559,6 @@ mod tests {
         apply_record(
             &mut m,
             &rec("ai.chat.status", json!({"phase": "fast_mode_unavailable"})),
-            &mut p,
             false,
         );
         assert_eq!(m.notices, vec!["fast_mode_unavailable".to_owned()]);
@@ -611,14 +568,8 @@ mod tests {
     #[test]
     fn a_consent_gated_call_is_one_card_keyed_by_call_id() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         let call = json!({"call_id": "c1", "name": "ui.transactions.metadata.update", "arguments": {"note": "x"}, "kind_class": "mutating", "needs_consent": true, "approval": "required"});
-        apply_record(
-            &mut m,
-            &rec("ai.chat.tool_call", call.clone()),
-            &mut p,
-            false,
-        );
+        apply_record(&mut m, &rec("ai.chat.tool_call", call.clone()), false);
         assert_eq!(m.tool_calls[0].status, ToolStatus::Pending);
         apply_record(
             &mut m,
@@ -626,14 +577,13 @@ mod tests {
                 "ai.chat.tool_consent_required",
                 json!({"call_id": "c1", "name": "ui.transactions.metadata.update", "arguments_preview": {"note": "x"}}),
             ),
-            &mut p,
             false,
         );
         assert_eq!(m.tool_calls[0].status, ToolStatus::AwaitingConsent);
         let mut running = call;
         running["needs_consent"] = json!(false);
         running.as_object_mut().unwrap().remove("approval");
-        apply_record(&mut m, &rec("ai.chat.tool_call", running), &mut p, false);
+        apply_record(&mut m, &rec("ai.chat.tool_call", running), false);
         assert_eq!(m.tool_calls.len(), 1);
         assert_eq!(m.tool_calls[0].status, ToolStatus::Running);
         // An older daemon's record without `approval` keeps what the earlier one said.
@@ -644,7 +594,6 @@ mod tests {
                 "ai.chat.tool_result",
                 json!({"call_id": "c1", "ok": true, "envelope": {"kind": "k"}}),
             ),
-            &mut p,
             false,
         );
         assert_eq!(m.tool_calls[0].status, ToolStatus::Done);
@@ -654,14 +603,12 @@ mod tests {
     #[test]
     fn denials_and_errors_map_from_the_reason() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec(
                 "ai.chat.tool_result",
                 json!({"call_id": "x", "ok": false, "reason": "user_denied"}),
             ),
-            &mut p,
             false,
         );
         apply_record(
@@ -670,7 +617,6 @@ mod tests {
                 "ai.chat.tool_result",
                 json!({"call_id": "y", "ok": false, "reason": "boom", "message": "failed"}),
             ),
-            &mut p,
             false,
         );
         assert_eq!(m.tool_calls[0].status, ToolStatus::Denied);
@@ -682,11 +628,9 @@ mod tests {
     #[test]
     fn aborted_records_are_ignored() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec("ai.chat.delta", json!({"delta": {"content": "late"}})),
-            &mut p,
             true,
         );
         assert!(m.content.is_empty());
@@ -699,14 +643,12 @@ mod tests {
         begin_segment(&mut m);
         assert_eq!(m.thinking_segments.len(), 1);
         let seg = m.thinking_segments[0].id.clone();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec(
                 "ai.chat.tool_call",
                 json!({"call_id": "c", "name": "ui.overview.snapshot", "kind_class": "read_only"}),
             ),
-            &mut p,
             false,
         );
         assert_eq!(m.tool_calls[0].segment_id.as_deref(), Some(seg.as_str()));
@@ -760,14 +702,12 @@ mod tests {
     #[test]
     fn consent_responses_update_the_card() {
         let mut m = fresh();
-        let mut p = ThinkParser::default();
         apply_record(
             &mut m,
             &rec(
                 "ai.chat.tool_consent_required",
                 json!({"call_id": "c", "name": "n"}),
             ),
-            &mut p,
             false,
         );
         apply_consent_response(&mut m, "c", "deny", true, None);

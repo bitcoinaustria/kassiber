@@ -1114,10 +1114,7 @@ fn queued(id: &str, prompt: &str, files: Vec<ChatFile>, book: super::chat::Book)
         id: id.into(),
         prompt: prompt.into(),
         files,
-        pin: None,
-        context: super::screen::context_for("/overview", ""),
-        handoff: false,
-        book,
+        parked: super::chat::Parked::page(super::screen::context_for("/overview", ""), book),
     }
 }
 
@@ -1192,9 +1189,8 @@ pub fn load_interleaved(a: &mut App, done: bool) {
             "Two March transfers still need a match: the **0.25 BTC** Kraken withdrawal on 11 March and the **0.1 BTC** peg-in on 2 April. I could not check their prices: the rate cache has no EUR prices for March 2025.",
         ));
     }
-    let mut parser = super::think::ThinkParser::default();
     for r in &records {
-        super::stream::apply_record(&mut ans, r, &mut parser, false);
+        super::stream::apply_record(&mut ans, r, false);
     }
     if done {
         ans.status = MsgStatus::Done;

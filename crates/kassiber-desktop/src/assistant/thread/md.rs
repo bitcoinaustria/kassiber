@@ -70,6 +70,24 @@ fn fence_open(line: &str) -> Option<(char, usize, Option<String>)> {
     Some((c, n, info.split_whitespace().next().map(str::to_owned)))
 }
 
+fn fence_close(line: &str, c: char, n: usize) -> bool {
+    let t = line.trim_start_matches(' ');
+    t.chars().take_while(|x| *x == c).count() >= n && t.trim_start_matches(c).trim().is_empty()
+}
+
+/// A work event inside a fenced block must not start a new Markdown document.
+pub(super) fn inside_fence(text: &str) -> bool {
+    let mut open = None;
+    for line in text.lines() {
+        open = match open {
+            Some((c, n)) if fence_close(line, c, n) => None,
+            Some(_) => open,
+            None => fence_open(line).map(|(c, n, _)| (c, n)),
+        };
+    }
+    open.is_some()
+}
+
 fn heading(line: &str) -> Option<(u8, String)> {
     let t = line.trim_start_matches(' ');
     let n = t.chars().take_while(|c| *c == '#').count();
@@ -200,9 +218,7 @@ fn parse_lines(lines: &[&str]) -> Vec<Block> {
             while i < lines.len() {
                 let l = lines[i];
                 let t = l.trim_start_matches(' ');
-                if t.chars().take_while(|x| *x == c).count() >= n
-                    && t.trim_start_matches(c).trim().is_empty()
-                {
+                if fence_close(l, c, n) {
                     i += 1;
                     break;
                 }

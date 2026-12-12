@@ -334,16 +334,16 @@ pub(super) fn work_log(m: &Msg) -> Log<'_> {
                 let Some(run) = m.content.get(*from..*to).filter(|r| !r.trim().is_empty()) else {
                     continue;
                 };
-                let joined = match items.last() {
-                    Some(Item::Text(at, _)) => m.content.get(*at..*to).map(|j| (*at, j)),
-                    _ => None,
-                };
-                match joined {
-                    Some((at, j)) => {
-                        items.pop();
-                        items.push(Item::Text(at, j));
-                    }
-                    None => items.push(Item::Text(*from, run)),
+                let previous = items.iter().rposition(|i| matches!(i, Item::Text(..)));
+                if let Some(i) = previous
+                    && let Item::Text(at, prior) = items[i]
+                    && (i + 1 == items.len() || md::inside_fence(prior))
+                    && let Some(joined) = m.content.get(at..*to)
+                {
+                    items.remove(i);
+                    items.push(Item::Text(at, joined));
+                } else {
+                    items.push(Item::Text(*from, run));
                 }
             }
         }

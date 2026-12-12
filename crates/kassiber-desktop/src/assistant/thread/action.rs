@@ -1891,7 +1891,7 @@ mod tests {
             request_id: "req-1".into(),
             assistant_id: "a7".into(),
             user_id: "u7".into(),
-            parser: Default::default(),
+            stopping: false,
             observed: Default::default(),
             no_persist: false,
             provider: "ollama".into(),
