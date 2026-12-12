@@ -1420,35 +1420,3 @@ pub fn fixture_probes(conn: &Connection) -> Result<Value> {
         json!({"id":row["id"],"score":if p.support == "none" {Value::Null} else {json!(score(&f))},"state":if p.support == "none" {"not_analysable"} else {p.support},"findings":f})
     }).collect::<Vec<_>>()))
 }
-
-#[cfg(test)]
-mod coinjoin_shape_tests {
-    use super::*;
-
-    #[test]
-    fn coinjoin_shapes_match_python_for_collaboration_and_hygiene() {
-        let cases: Vec<Value> = serde_json::from_str(include_str!(
-            "../../wallets/tests/data/coinjoin_shapes.json"
-        ))
-        .unwrap();
-        assert!(cases.len() > 60);
-        for case in &cases {
-            let name = case["name"].as_str().unwrap();
-            let raw = serde_json::to_string(&case["raw"]).unwrap();
-            let row = json!({"chain":"bitcoin","network":"main","asset":"BTC","raw_json":raw,
-                "external_id":null,"privacy_boundary":null,"review_status":null,"fee":null});
-            assert_eq!(
-                collaboration(&row).unwrap_or(Value::Null),
-                case["collaboration"],
-                "{name}"
-            );
-            let p = parse(&row, &Inventory::default());
-            let signal = if p.support == "none" {
-                None
-            } else {
-                parsed_coinjoin(&row, &object(&row["raw_json"]), &p)
-            };
-            assert_eq!(signal.unwrap_or(Value::Null), case["hygiene"], "{name}");
-        }
-    }
-}

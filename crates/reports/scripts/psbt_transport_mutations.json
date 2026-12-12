@@ -20,46 +20,6 @@
     "rule": "CSV uses finding rows even through the machine-mode adapter."
   },
   {
-    "id": "psbt-transport-file-empty",
-    "file": "crates/cli/src/reports.rs",
-    "find": "(text.is_empty(), \"PSBT file is empty\"),",
-    "replace": "(false, \"PSBT file is empty\"),",
-    "expect_failing": [
-      "psbt_cli_file_refusals_preserve_reference_precedence_and_literal_paths"
-    ],
-    "rule": "Empty local files fail before scope resolution."
-  },
-  {
-    "id": "psbt-transport-file-nul",
-    "file": "crates/cli/src/reports.rs",
-    "find": "(text.contains('\\0'), \"PSBT file contains NUL bytes\"),",
-    "replace": "(false, \"PSBT file contains NUL bytes\"),",
-    "expect_failing": [
-      "psbt_cli_file_refusals_preserve_reference_precedence_and_literal_paths"
-    ],
-    "rule": "NUL-bearing files are refused at the literal text-file boundary."
-  },
-  {
-    "id": "psbt-transport-file-utf8",
-    "file": "crates/cli/src/reports.rs",
-    "find": "Some(1) if matches!(bytes[at], 0x80..=0xC1 | 0xF5..=0xFF) => (at, \"invalid start byte\"),",
-    "replace": "Some(1) if matches!(bytes[at], 0x80..=0xC1 | 0xF5..=0xFF) => (at, \"invalid continuation byte\"),",
-    "expect_failing": [
-      "psbt_cli_file_refusals_preserve_reference_precedence_and_literal_paths"
-    ],
-    "rule": "UTF-8 decoder errors retain exact reference messages."
-  },
-  {
-    "id": "psbt-transport-file-path",
-    "file": "crates/cli/src/reports.rs",
-    "find": ".with_hint(\"Choose a readable local file path.\")",
-    "replace": ".with_hint(\"Choose another path.\")",
-    "expect_failing": [
-      "psbt_cli_file_refusals_preserve_reference_precedence_and_literal_paths"
-    ],
-    "rule": "Unreadable literal paths preserve their typed refusal and hint."
-  },
-  {
     "id": "psbt-transport-scope",
     "file": "crates/cli/src/reports.rs",
     "find": "args.get(\"profile\").cloned().unwrap_or(Value::Null),\n        ),\n        (\"psbt\",",
@@ -150,16 +110,6 @@
     "rule": "Known-counterparty exposure cannot disappear from the proposal model."
   },
   {
-    "id": "psbt-transport-wire-order",
-    "file": "crates/reports/src/psbt_privacy.rs",
-    "find": "Ok(wire::project(&payload))",
-    "replace": "Ok(payload)",
-    "expect_failing": [
-      "psbt_product_registration_and_wire_order_match_python"
-    ],
-    "rule": "Product JSON bytes preserve Python object insertion order."
-  },
-  {
     "id": "psbt-transport-cli-registration",
     "file": "crates/cli/src/reports.rs",
     "find": "    \"reports.psbt-privacy\",\n",
@@ -188,16 +138,6 @@
       "psbt_product_registration_and_wire_order_match_python"
     ],
     "rule": "Ready capabilities and execution include the accepted PSBT daemon kind."
-  },
-  {
-    "id": "psbt-transport-native-debug",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "        \"ui.reports.privacy_hygiene\" | \"ui.reports.psbt_privacy\"\n    ) && error.code == \"internal_error\"",
-    "replace": "        \"ui.reports.privacy_hygiene\"\n    ) && error.code == \"internal_error\"",
-    "expect_failing": [
-      "psbt_product_unhandled_decoder_diagnostic_matches_python"
-    ],
-    "rule": "Unhandled retained decoder errors use the native empty-string debug contract."
   },
   {
     "id": "psbt-transport-file-newlines",

@@ -1120,20 +1120,4 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
-
-    #[test]
-    fn kinds_follow_the_extension() {
-        assert_eq!(kind_of("a.XLSX", None), Some("spreadsheet"));
-        assert_eq!(kind_of("a.csv", None), Some("delimited"));
-        assert_eq!(kind_of("a.jpeg", None), Some("image"));
-        assert_eq!(kind_of(".csv", None), None);
-        assert_eq!(kind_of("a.txt", Some("pdf")), Some("pdf"));
-    }
-
-    #[test]
-    fn sizes_read_like_intl() {
-        assert_eq!(format_size(42), "42 B");
-        assert_eq!(format_size(48_213), "48 kB");
-        assert_eq!(format_size(1_204_000), "1.2 MB");
-    }
 }

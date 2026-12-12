@@ -29,6 +29,18 @@ fn error(e: kassiber_envelope::AppError) -> serde_json::Value {
     serde_json::from_str(&kassiber_pyjson::dumps(&value, &Default::default()).unwrap()).unwrap()
 }
 
+/// Cases whose layout is the point: wider or longer than any page, or text
+/// the PDF must escape or shape. Only these and the first ordinary case are
+/// rendered; every case's report model and figures are checked without it.
+const RENDERED: [&str; 6] = [
+    "long-lines",
+    "label-width",
+    "wide-numbers",
+    "many-pages",
+    "pdf-escapes",
+    "unicode",
+];
+
 #[test]
 fn full_report_model_matches_python_and_renders_deterministically() {
     let cases: Vec<serde_json::Value> =
@@ -36,6 +48,7 @@ fn full_report_model_matches_python_and_renders_deterministically() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
     let conn = book.connection();
+    let mut modelled = 0;
     let mut rendered = 0;
     let mut income_rows = 0;
     for case in &cases {
@@ -45,109 +58,115 @@ fn full_report_model_matches_python_and_renders_deterministically() {
         conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
         let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
         let expected = &case["expected"];
-        match kassiber_reports::artifact_csv::prepare(conn, "reports.export-pdf", &args, &Fixed) {
-            Ok(prepared) => {
-                let ok = &expected["ok"];
-                assert!(ok.is_object(), "{name}: Python failed with {expected}");
-                let limited = prepared_args(&args);
-                let (workspace, profile) =
-                    kassiber_setup::references::scope(conn, &limited).unwrap();
-                let model =
-                    kassiber_reports::full_pdf::model(conn, &workspace, &profile, &limited, &Fixed)
-                        .unwrap();
-                let document = kassiber_reports::report_design::full(&model);
-                let model: serde_json::Value = serde_json::from_str(
-                    &kassiber_pyjson::dumps(&model, &Default::default()).unwrap(),
-                )
-                .unwrap();
-                assert_eq!(model, ok["model"], "{name}: report model");
-                assert_eq!(
-                    disposal_groups(&document),
-                    python_groups(&ok["model"]),
-                    "{name}: disposals per wallet and asset"
-                );
-                // Income is no disposal: each journal row is listed under
-                // its own entry type and nowhere else.
-                for (id, entry_type) in [("all_disposals", "disposal"), ("income", "income")] {
-                    assert_eq!(
-                        listed(&document, id),
-                        python_rows(&ok["model"], entry_type),
-                        "{name}: {id}"
-                    );
-                }
-                // Each wallet and asset's figures sum that group's rows.
-                assert_eq!(
-                    group_sums(&document),
-                    python_group_sums(&ok["model"]),
-                    "{name}: disposal sums per wallet and asset"
-                );
-                income_rows += python_rows(&ok["model"], "income").len();
-                // Nothing runs off a page, and no figure ever does. Two stress
-                // cases are wider than any page: a 400-character unbroken
-                // description, and a 40-character unbroken wallet label
-                // beside which the Transactions table's last header still
-                // runs out of room (its flow figures once ran off page 2).
-                let shown = kassiber_reports::report_design::rendered_pdf(&document).unwrap();
-                let figure = |run: &String| {
-                    let text = run.split_once(": ").map_or(run.as_str(), |(_, t)| t);
-                    text.contains(|c: char| c.is_ascii_digit())
-                };
-                match name {
-                    "long-lines" | "label-width" => assert!(
-                        !shown.off_page.iter().any(figure),
-                        "{name}: {:?}",
-                        shown.off_page
-                    ),
-                    _ => assert_eq!(shown.off_page, Vec::<String>::new(), "{name}"),
-                }
-                // Each total sums its own rows only.
-                for (id, entry_type, column, key) in [
-                    ("disposals_by_wallet", "disposal", 5, "gain_loss"),
-                    ("income", "income", 5, "proceeds"),
-                ] {
-                    let expected: f64 = ok["model"]["capital"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|row| row["entry_type"] == entry_type)
-                        .map(|row| row[key].as_f64().unwrap())
-                        .sum();
-                    if let Some(total) = total(&document, id) {
-                        let actual: f64 = total[column].csv().parse().unwrap();
-                        assert_eq!(actual, expected, "{name}: {id} total");
-                    }
-                }
-                let [file] = prepared.files.as_slice() else {
-                    panic!("{name}: one PDF")
-                };
-                assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
-                // Prove byte-for-byte repeat rendering on the first two cases
-                // rather than rendering every vector a third time.
-                if rendered < 2 {
-                    let again = kassiber_reports::artifact_csv::prepare(
-                        conn,
-                        "reports.export-pdf",
-                        &args,
-                        &Fixed,
-                    )
-                    .unwrap();
-                    assert!(
-                        again.files[0].bytes == file.bytes,
-                        "{name}: PDF bytes repeat"
-                    );
-                }
-                let metadata =
-                    kassiber_pyjson::dumps(&prepared.metadata, &Default::default()).unwrap();
-                let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
-                assert_eq!(metadata["title"], ok["title"], "{name}");
-                rendered += 1;
+        let ok = &expected["ok"];
+        if !ok.is_object() {
+            match kassiber_reports::artifact_csv::prepare(conn, "reports.export-pdf", &args, &Fixed)
+            {
+                Ok(_) => panic!("{name}: Python failed with {expected}"),
+                Err(e) => assert_eq!(error(e), *expected, "{name}"),
             }
-            Err(e) => assert_eq!(error(e), *expected, "{name}"),
+            conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
+                .unwrap();
+            continue;
         }
+        let limited = prepared_args(&args);
+        let (workspace, profile) = kassiber_setup::references::scope(conn, &limited).unwrap();
+        let model = kassiber_reports::full_pdf::model(conn, &workspace, &profile, &limited, &Fixed)
+            .unwrap();
+        let document = kassiber_reports::report_design::full(&model);
+        let model: serde_json::Value =
+            serde_json::from_str(&kassiber_pyjson::dumps(&model, &Default::default()).unwrap())
+                .unwrap();
+        assert_eq!(model, ok["model"], "{name}: report model");
+        assert_eq!(model["title"], ok["title"], "{name}: title");
+        assert_eq!(
+            disposal_groups(&document),
+            python_groups(&ok["model"]),
+            "{name}: disposals per wallet and asset"
+        );
+        // Income is no disposal: each journal row is listed under
+        // its own entry type and nowhere else.
+        for (id, entry_type) in [("all_disposals", "disposal"), ("income", "income")] {
+            assert_eq!(
+                listed(&document, id),
+                python_rows(&ok["model"], entry_type),
+                "{name}: {id}"
+            );
+        }
+        // Each wallet and asset's figures sum that group's rows.
+        assert_eq!(
+            group_sums(&document),
+            python_group_sums(&ok["model"]),
+            "{name}: disposal sums per wallet and asset"
+        );
+        income_rows += python_rows(&ok["model"], "income").len();
+        // Each total sums its own rows only.
+        for (id, entry_type, column, key) in [
+            ("disposals_by_wallet", "disposal", 5, "gain_loss"),
+            ("income", "income", 5, "proceeds"),
+        ] {
+            let expected: f64 = ok["model"]["capital"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["entry_type"] == entry_type)
+                .map(|row| row[key].as_f64().unwrap())
+                .sum();
+            if let Some(total) = total(&document, id) {
+                let actual: f64 = total[column].csv().parse().unwrap();
+                assert_eq!(actual, expected, "{name}: {id} total");
+            }
+        }
+        modelled += 1;
+        if rendered > 0 && !RENDERED.contains(&name) {
+            conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
+                .unwrap();
+            continue;
+        }
+        // Nothing runs off a page, and no figure ever does. Two stress
+        // cases are wider than any page: a 400-character unbroken
+        // description, and a 40-character unbroken wallet label
+        // beside which the Transactions table's last header still
+        // runs out of room (its flow figures once ran off page 2).
+        let shown = kassiber_reports::report_design::rendered_pdf(&document).unwrap();
+        let figure = |run: &String| {
+            let text = run.split_once(": ").map_or(run.as_str(), |(_, t)| t);
+            text.contains(|c: char| c.is_ascii_digit())
+        };
+        match name {
+            "long-lines" | "label-width" => assert!(
+                !shown.off_page.iter().any(figure),
+                "{name}: {:?}",
+                shown.off_page
+            ),
+            _ => assert_eq!(shown.off_page, Vec::<String>::new(), "{name}"),
+        }
+        let prepared =
+            kassiber_reports::artifact_csv::prepare(conn, "reports.export-pdf", &args, &Fixed)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        let [file] = prepared.files.as_slice() else {
+            panic!("{name}: one PDF")
+        };
+        assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
+        // Prove byte-for-byte repeat rendering once.
+        if rendered == 0 {
+            let again =
+                kassiber_reports::artifact_csv::prepare(conn, "reports.export-pdf", &args, &Fixed)
+                    .unwrap();
+            assert!(
+                again.files[0].bytes == file.bytes,
+                "{name}: PDF bytes repeat"
+            );
+        }
+        let metadata = kassiber_pyjson::dumps(&prepared.metadata, &Default::default()).unwrap();
+        let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(metadata["title"], ok["title"], "{name}");
+        rendered += 1;
         conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
             .unwrap();
     }
-    assert!(rendered >= 40, "{rendered}");
+    assert!(modelled >= 40, "{modelled}");
+    assert_eq!(rendered, RENDERED.len() + 1, "every layout case rendered");
     assert!(income_rows > 0, "no case lists income");
 }
 

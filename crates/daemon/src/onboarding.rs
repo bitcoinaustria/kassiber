@@ -805,22 +805,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn verification_registry_keys_follow_python() {
-        assert_eq!(registry_key(&RequestId::Missing), None);
-        assert_eq!(registry_key(&RequestId::Value(Value::Null)), None);
-        assert_eq!(registry_key(&RequestId::Value(s(""))), None);
-        assert_eq!(registry_key(&RequestId::Value(s("v"))), Some("v".into()));
-        assert_eq!(
-            registry_key(&RequestId::Value(Value::from(7))),
-            Some("7".into())
-        );
-        assert_eq!(
-            registry_key(&RequestId::Value(Value::Bool(true))),
-            Some("True".into())
-        );
-    }
-
-    #[test]
     fn verification_cancels_reach_running_and_later_runs() {
         let registry = Verifications::default();
         let running = registry.register(Some("run"));
@@ -869,30 +853,5 @@ mod tests {
         ] {
             assert_eq!(strict_base64(text), expected, "{text:?}");
         }
-    }
-
-    #[test]
-    fn upload_suffix_and_limit_follow_python() {
-        for (name, expected) in [
-            ("x.CSV", ".CSV"),
-            (".csv", ""),
-            ("a.", ""),
-            ("dir/x.tar.xlsx", ".xlsx"),
-            ("x.csv/", ".csv"),
-            ("x.csv/.", ".csv"),
-            ("", ""),
-        ] {
-            assert_eq!(suffix(name), expected, "{name:?}");
-        }
-        let limit = |value: Value| preview_limit(Some(&value)).unwrap();
-        assert_eq!(limit(Value::Null), 200);
-        assert_eq!(limit(Value::Bool(true)), 1);
-        assert_eq!(limit(Value::from(-3)), 0);
-        assert_eq!(limit(Value::Float(2.9)), 2);
-        assert_eq!(limit(Value::Float(f64::NAN)), 200);
-        assert_eq!(limit(s(" 7 ")), 7);
-        assert_eq!(limit(s("x")), 200);
-        assert_eq!(limit(Value::List(vec![])), 200);
-        assert!(preview_limit(Some(&Value::Float(f64::INFINITY))).is_err());
     }
 }

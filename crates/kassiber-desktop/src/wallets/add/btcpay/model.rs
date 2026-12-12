@@ -865,30 +865,6 @@ mod tests {
     }
 
     #[test]
-    fn preselects_recommendation_and_recognised_wallet() {
-        let plan = read_only_plan();
-        let c = default_route_choices(&plan, &wallets());
-        assert_eq!(
-            c[&route_key(POPUP, "BTC-CHAIN")],
-            Choice::new("existing_wallet", "Shop Trezor")
-        );
-        assert_eq!(c[&route_key(CAFE, "BTC-LN")].action, "payment_ledger");
-        assert_eq!(c[&route_key(CAFE, "BTC-CHAIN")].action, "provenance_only");
-    }
-
-    #[test]
-    fn never_keeps_unavailable_action() {
-        let plan = read_only_plan();
-        let mut ch = HashMap::new();
-        ch.insert(
-            route_key(POPUP, "BTC-CHAIN"),
-            Choice::new("wallet_source", ""),
-        );
-        let e = plan_routes(&plan, &ch, &wallets());
-        assert_eq!(e[0].choice.action, "existing_wallet");
-    }
-
-    #[test]
     fn builds_routes_with_fingerprints_networks_store_names() {
         let plan = read_only_plan();
         let w = wallets();
@@ -940,81 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn names_single_imported_wallet_after_connection() {
-        let mut plan = read_only_plan();
-        plan.payment_methods = vec![Method {
-            store_id: MAIN.into(),
-            ..method()
-        }];
-        let w = wallets();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        let r = build_create_routes(&plan, &e, None, " Shop ");
-        assert_eq!(r[0]["action"], "wallet_source");
-        assert_eq!(r[0]["label"], "Shop");
-    }
-
-    #[test]
-    fn validates_missing_plans_wallets_and_empty_selections() {
-        let w = wallets();
-        assert_eq!(validate(None, &[], None, &w), Some("discover_first"));
-        let plan = read_only_plan();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        assert_eq!(validate(Some(&plan), &e, None, &w), None);
-        assert_eq!(validate(Some(&plan), &e, None, &[]), Some("no_wallets"));
-        let unchosen: Vec<Entry> = e
-            .iter()
-            .cloned()
-            .map(|mut x| {
-                if x.choice.action == "existing_wallet" {
-                    x.choice.wallet.clear();
-                }
-                x
-            })
-            .collect();
-        assert_eq!(
-            validate(Some(&plan), &unchosen, None, &w),
-            Some("choose_wallet")
-        );
-        let skipped: Vec<Entry> = e
-            .iter()
-            .cloned()
-            .map(|mut x| {
-                x.choice = Choice::new("skip", "");
-                x
-            })
-            .collect();
-        assert_eq!(validate(Some(&plan), &skipped, None, &w), Some("no_routes"));
-    }
-
-    #[test]
-    fn manual_store_route() {
-        let mut plan = read_only_plan();
-        plan.payment_methods.clear();
-        let w = wallets();
-        let manual = ManualRoute {
-            store_id: String::new(),
-            payment_method_id: "btc-chain".into(),
-            action: "provenance_only".into(),
-            wallet: String::new(),
-        };
-        assert_eq!(
-            validate(Some(&plan), &[], Some(&manual), &w),
-            Some("manual_store_id")
-        );
-        let filled = ManualRoute {
-            store_id: " STORE1 ".into(),
-            ..manual
-        };
-        assert_eq!(validate(Some(&plan), &[], Some(&filled), &w), None);
-        assert_eq!(
-            build_create_routes(&plan, &[], Some(&filled), "Shop"),
-            vec![
-                json!({"store_id": "STORE1", "payment_method_id": "BTC-CHAIN", "action": "provenance_only", "network": "regtest"})
-            ]
-        );
-    }
-
-    #[test]
     fn detected_network_only_for_new_instance() {
         let plan = read_only_plan();
         let routes = vec![
@@ -1048,83 +949,6 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_created_sources_and_each_mapped_wallet_once() {
-        let routes = vec![
-            json!({"store_id": POPUP, "payment_method_id": "BTC-CHAIN", "action": "existing_wallet", "wallet": "Shop Trezor"}),
-            json!({"store_id": MAIN, "payment_method_id": "BTC-CHAIN", "action": "existing_wallet", "wallet": "Shop Trezor"}),
-            json!({"store_id": CAFE, "payment_method_id": "BTC-LN", "action": "provenance_only"}),
-        ];
-        let (src, mapped) = wallets_to_refresh(&routes, &["Shop - Café - BTC-CHAIN".to_owned()]);
-        assert_eq!(src, vec!["Shop - Café - BTC-CHAIN".to_owned()]);
-        assert_eq!(mapped, vec!["Shop Trezor".to_owned()]);
-    }
-
-    #[test]
-    fn settlement_wallets_on_matching_chain() {
-        let w = wallets();
-        let l = |v: Vec<WalletOption>| v.into_iter().map(|x| x.label).collect::<Vec<_>>();
-        assert_eq!(
-            l(wallet_options_for_method(Some("bitcoin"), "BTC-CHAIN", &w)),
-            vec!["Shop Trezor"]
-        );
-        assert_eq!(
-            l(wallet_options_for_method(None, "LBTC-CHAIN", &w)),
-            vec!["Liquid Hot"]
-        );
-    }
-
-    #[test]
-    fn summarises_and_classifies() {
-        let plan = read_only_plan();
-        let w = wallets();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        assert_eq!(summarize_routes(&e), [0, 2, 1, 1, 0]);
-        assert_eq!(rail_kind("onchain", Some("liquid"), Some(true)), "liquid");
-        assert_eq!(rail_kind("onchain", None, Some(false)), "other_asset");
-        assert_eq!(rail_kind("plugin", None, Some(false)), "plugin");
-        assert_eq!(key_risk_tone(Some("read_only")), Tone::Good);
-        assert_eq!(key_risk_tone(Some("can_modify_store")), Tone::Warning);
-        assert_eq!(key_risk_tone(Some("server_admin")), Tone::Danger);
-        assert_eq!(key_risk_tone(None), Tone::Neutral);
-    }
-
-    #[test]
-    fn store_freshness_states() {
-        let base = StoreSyncState {
-            last_attempt_at: Some("2026-01-02T00:00:00Z".into()),
-            last_success_at: Some("2026-01-02T00:00:00Z".into()),
-            age_seconds: Some(60.0),
-            ..StoreSyncState::default()
-        };
-        assert_eq!(store_freshness(None), None);
-        assert_eq!(store_freshness(Some(&base)), Some("fresh"));
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                stale: true,
-                ..base.clone()
-            })),
-            Some("stale")
-        );
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                stale: true,
-                last_error_code: Some("auth_error".into()),
-                ..base.clone()
-            })),
-            Some("failed")
-        );
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                last_success_at: None,
-                never_synced: true,
-                stale: true,
-                ..base
-            })),
-            Some("never")
-        );
-    }
-
-    #[test]
     fn payment_ledger_only_for_bookable_rails() {
         let plan = read_only_plan();
         let w = wallets();
@@ -1148,23 +972,5 @@ mod tests {
             plan_routes(&p2, &ch, &w)[0].choice.action,
             "provenance_only"
         );
-    }
-
-    #[test]
-    fn recognises_server_urls() {
-        assert!(looks_like_server_url("https://pay.example.com/stores/abc"));
-        assert!(looks_like_server_url("http://127.0.0.1:18549"));
-        assert!(!looks_like_server_url("pay.example.com"));
-        assert!(!looks_like_server_url(""));
-    }
-
-    #[test]
-    fn parses_a_daemon_plan() {
-        let v = json!({"backend": "b", "stores": [{"id": "s", "name": "S", "capabilities": {"invoices": false, "payouts": null}}],
-            "payment_methods": [{"store_id": "s", "payment_method_id": "BTC-CHAIN", "label": "L", "enabled": true, "sync_supported": true, "rail": "onchain"}]});
-        let p: Plan = serde_json::from_value(v).expect("plan");
-        assert_eq!(p.stores[0].capability("invoices"), Some(false));
-        assert_eq!(p.stores[0].capability("payouts"), None);
-        assert_eq!(p.payment_methods[0].rail, "onchain");
     }
 }

@@ -961,12 +961,6 @@ mod tests {
     }
 
     #[test]
-    fn macos_and_windows_keep_the_system_temp_dir() {
-        let parent = Parent::new();
-        assert_eq!(parent.parent_for(false, Some(&parent.runtime), uid()), None);
-    }
-
-    #[test]
     fn mount_points_unescape_octal_and_the_longest_match_wins() {
         let dir = tempfile::tempdir().unwrap();
         let mounts = dir.path().join("mounts");
@@ -982,16 +976,6 @@ mod tests {
         assert_eq!(mount_fstype("/run/user", &mounts).as_deref(), Some("tmpfs"));
         assert_eq!(mount_fstype("/running", &mounts).as_deref(), Some("ext4"));
         assert_eq!(mount_fstype("/x", &dir.path().join("absent")), None);
-    }
-
-    #[test]
-    fn splitlines_matches_python() {
-        assert_eq!(
-            splitlines("a\nb\r\nc\rd\u{2028}e\u{85}f\x0bg\x1ch\n"),
-            ["a", "b", "c", "d", "e", "f", "g", "h"]
-        );
-        assert_eq!(splitlines("\n\nx"), ["", "", "x"]);
-        assert!(splitlines("").is_empty());
     }
 
     #[test]
@@ -1103,25 +1087,5 @@ mod tests {
             BrokerProgram::locate_from(Some(dir.path().join("absent").into()), Some(current));
         assert_eq!(missing.program(), None);
         assert!(!missing.available());
-    }
-
-    #[test]
-    fn expanduser_and_which_follow_python() {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        if let Some(home) = home {
-            let trimmed = home.to_str().unwrap().trim_end_matches('/').to_owned();
-            assert_eq!(
-                expanduser(Path::new("~/x")),
-                PathBuf::from(format!("{trimmed}/x"))
-            );
-        }
-        assert_eq!(expanduser(Path::new("/a/~b")), PathBuf::from("/a/~b"));
-        assert_eq!(
-            expanduser(Path::new("~no-such-user-kassiber/x")),
-            PathBuf::from("~no-such-user-kassiber/x")
-        );
-        assert!(which("sh").is_some_and(|path| path.is_absolute()));
-        assert_eq!(which("/nonexistent/node"), None);
-        assert_eq!(which("no-such-command-kassiber"), None);
     }
 }

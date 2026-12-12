@@ -196,6 +196,19 @@ pub struct Writes {
     pub panic_at: Option<usize>,
     pub tables: Vec<&'static str>,
 }
+impl Writes {
+    /// The writes a rollback test injects a failure at: the first and the
+    /// last of every run of writes to one table, so each table's writes
+    /// fail at their start and end without failing at every row.
+    #[allow(dead_code)] // Only the rollback injectors sample.
+    pub fn sampled(&self) -> std::collections::BTreeSet<usize> {
+        let t = &self.tables;
+        (0..t.len())
+            .filter(|&i| i == 0 || i + 1 == t.len() || t[i - 1] != t[i] || t[i + 1] != t[i])
+            .map(|i| i + 1)
+            .collect()
+    }
+}
 impl storage::WriteObserver for Writes {
     fn wrote(&mut self, table: &'static str) -> rusqlite::Result<()> {
         self.count += 1;

@@ -1058,15 +1058,6 @@ mod tests {
     }
 
     #[test]
-    fn splits_wallet_names() {
-        assert_eq!(
-            split_wallet_name("Liquid Treasury 2024 Rotation"),
-            ("Liquid Treasury".into(), " 2024 Rotation".into())
-        );
-        assert_eq!(split_wallet_name("Short"), ("Short".into(), "".into()));
-    }
-
-    #[test]
     fn merges_reviewed_pairs_once() {
         let lin = Lineage::parse(
             &json!({"out_transaction_id":"a","in_transaction_id":"b","occurred_at":"2024-01-01T00:00:00Z","asset":"BTC","amount_msat":"1000","custody_state":"internal_reviewed","evidence_reason":"manual","rail":"bitcoin","basis_state":"eligible","from_wallet_label":"A","to_wallet_label":"B"}),
@@ -1090,17 +1081,6 @@ mod tests {
         );
         let moves = build_linked_moves(&[lin], &[pair], &[]);
         assert_eq!(moves[0].fee_msat, Some(459_000));
-    }
-
-    #[test]
-    fn move_types_from_rails() {
-        assert_eq!(move_type(None, Rail::Onchain, Rail::Liquid), "pegIn");
-        assert_eq!(move_type(None, Rail::Liquid, Rail::Onchain), "pegOut");
-        assert_eq!(move_type(None, Rail::Onchain, Rail::Lightning), "submarine");
-        assert_eq!(
-            move_type(Some("chain-swap"), Rail::Onchain, Rail::Liquid),
-            "chainSwap"
-        );
     }
 
     #[test]

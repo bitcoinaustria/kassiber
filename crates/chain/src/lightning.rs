@@ -298,26 +298,7 @@ impl LndReportClient {
             }
             return Err(error);
         }
-        if response.body.is_empty() {
-            return Ok(dict([] as [(&str, Value); 0]));
-        }
-        let raw = std::str::from_utf8(&response.body)
-            .map_err(|_| AppError::new("internal_error", "LND returned invalid UTF-8"))?;
-        let value = kassiber_pytext::loads(raw).map_err(|_| {
-            AppError::new("backend_error", "LND returned non-JSON data").retryable(true)
-        })?;
-        if !matches!(value, Value::Dict(_)) {
-            return Err(AppError::new(
-                "backend_error",
-                "LND returned an unexpected response shape",
-            )
-            .with_details(dict([(
-                "response_type",
-                kassiber_envelope::s(kassiber_envelope::type_name(&value)),
-            )]))
-            .retryable(true));
-        }
-        Ok(value)
+        decode(&response.body)
     }
 
     pub fn fetch(
@@ -344,11 +325,25 @@ impl LndReportClient {
         &self,
         consent: Option<&Consent>,
         deadline: Instant,
+        check: impl FnMut() -> Result<()>,
+    ) -> Result<NodeSnapshot> {
+        self.snapshot_with(consent, deadline, check, |path, body| {
+            self.read(path, body, consent, deadline)
+        })
+    }
+
+    /// The snapshot over `fetch`, one call per LND read: the HTTP route in
+    /// production, an in-memory node in the frozen-vector test.
+    fn snapshot_with(
+        &self,
+        consent: Option<&Consent>,
+        deadline: Instant,
         mut check: impl FnMut() -> Result<()>,
+        mut fetch: impl FnMut(&str, Option<Json>) -> Result<Value>,
     ) -> Result<NodeSnapshot> {
         let mut read = |path: &str, body: Option<Json>| {
             check()?;
-            self.read(path, body, consent, deadline)
+            fetch(path, body)
         };
         let info = read("/v1/getinfo", None)?;
         let onchain = read("/v1/balance/blockchain", None)?;
@@ -607,6 +602,30 @@ impl LndReportClient {
             forwards,
         })
     }
+}
+
+/// A successful LND reply's body: empty is `{}`, anything but a JSON object
+/// refuses.
+fn decode(body: &[u8]) -> Result<Value> {
+    if body.is_empty() {
+        return Ok(dict([] as [(&str, Value); 0]));
+    }
+    let raw = std::str::from_utf8(body)
+        .map_err(|_| AppError::new("internal_error", "LND returned invalid UTF-8"))?;
+    let value = kassiber_pytext::loads(raw).map_err(|_| {
+        AppError::new("backend_error", "LND returned non-JSON data").retryable(true)
+    })?;
+    if !matches!(value, Value::Dict(_)) {
+        return Err(
+            AppError::new("backend_error", "LND returned an unexpected response shape")
+                .with_details(dict([(
+                    "response_type",
+                    kassiber_envelope::s(kassiber_envelope::type_name(&value)),
+                )]))
+                .retryable(true),
+        );
+    }
+    Ok(value)
 }
 
 /// `str(value or "")`, as the reference spells it before `.upper()`.

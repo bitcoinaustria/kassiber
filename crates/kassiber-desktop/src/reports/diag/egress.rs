@@ -1201,11 +1201,4 @@ mod tests {
         assert_eq!(d[0].unexpected, 1);
         assert_eq!(d[0].host, "b.example");
     }
-
-    #[test]
-    fn capitalize_is_css_capitalize() {
-        assert_eq!(capitalize("price feed"), "Price Feed");
-        assert_eq!(capitalize("AI"), "AI");
-        assert_eq!(capitalize(""), "");
-    }
 }

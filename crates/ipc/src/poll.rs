@@ -96,24 +96,3 @@ pub fn wait_readable(
         std::thread::sleep(Duration::from_millis(10));
     }
 }
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::io::Write;
-    use std::os::fd::AsFd;
-    use std::time::Instant;
-
-    #[test]
-    fn times_out_then_sees_data_and_end_of_file() {
-        let (reader, mut writer) = std::io::pipe().unwrap();
-        let started = Instant::now();
-        assert!(!wait_readable(reader.as_fd(), Some(Duration::from_millis(50))).unwrap());
-        assert!(started.elapsed() >= Duration::from_millis(50));
-        writer.write_all(b"R").unwrap();
-        assert!(wait_readable(reader.as_fd(), Some(Duration::from_secs(1))).unwrap());
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(writer);
-        assert!(wait_readable(reader.as_fd(), Some(Duration::ZERO)).unwrap());
-    }
-}

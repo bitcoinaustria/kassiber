@@ -102,8 +102,8 @@
   {
     "id": "lightning-lnd-resource-authority",
     "file": "crates/chain/src/lightning.rs",
-    "find": "            check()?;\n            self.read(path, body, consent, deadline)",
-    "replace": "            let _ = &check;\n            self.read(path, body, consent, deadline)",
+    "find": "            check()?;\n            fetch(path, body)",
+    "replace": "            let _ = &check;\n            fetch(path, body)",
     "expect_failing": [
       "lnd_checked_report_refuses_between_reads_and_before_return"
     ],

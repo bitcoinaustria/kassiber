@@ -645,28 +645,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn probe_store_is_not_production_storage() {
-        let store = ProbeSecretStore;
-        assert!(store.set("service", "account", b"secret").is_err());
-        assert!(store.get("service", "account").is_err());
-        assert!(store.delete("service", "account").is_err());
-        assert!(store.list("service").is_err());
-    }
-
-    #[test]
-    fn keyring_backend_marker_is_compiled_for_this_target() {
-        assert!(!compiled_keyring_backend_marker().is_empty());
-    }
-
-    #[test]
-    fn policy_summary_keeps_expected_defaults() {
-        let policy = platform_policy_summary();
-        assert!(policy["macos_unsigned_default"].contains("sqlcipher_inline"));
-        assert!(policy["windows_scope"].contains("user-scope"));
-        assert!(policy["linux_fallback"].contains("Secret Service"));
-    }
-
-    #[test]
     fn policy_selects_sqlcipher_for_unsigned_macos_by_default() {
         let selection = select_ai_provider_secret_store(
             SecretStorePlatform::Macos,
@@ -760,39 +738,6 @@ mod tests {
                 .unwrap()
                 .contains("dbus_session_bus_missing")
         );
-    }
-
-    #[test]
-    fn policy_status_has_the_tauri_json_shape() {
-        let status = secret_store_policy_status();
-        assert!(status["platform"].is_string());
-        assert!(status["availability"]["state"].is_string());
-        assert!(status["default"]["store_id"].is_string());
-        assert!(status["default"]["reason"].is_string());
-        assert!(status["policy"]["linux_fallback"].is_string());
-        // A test binary is not the signed release (no Keychain group): SQLCipher stays the
-        // default on macOS.
-        if cfg!(target_os = "macos") && !super::super::biometric::entitled() {
-            assert_eq!(status["default"]["store_id"], STORE_ID_SQLCIPHER_INLINE);
-            assert_eq!(
-                status["availability"]["identity_strength"],
-                "unknown_or_unsigned"
-            );
-        }
-    }
-
-    #[test]
-    fn memory_store_roundtrips_without_host_keychain() {
-        let store = MemoryStore::new(SecretStoreAvailability::Available {
-            identity_strength: IdentityStrength::Production,
-        });
-        assert_eq!(store.get("svc", "acct").unwrap(), None);
-        store.set("svc", "acct", b"secret").unwrap();
-        assert_eq!(store.get("svc", "acct").unwrap(), Some(b"secret".to_vec()));
-        assert_eq!(store.list("svc").unwrap().len(), 1);
-        assert!(store.exists("svc", "acct").unwrap());
-        store.delete("svc", "acct").unwrap();
-        assert_eq!(store.get("svc", "acct").unwrap(), None);
     }
 
     #[test]

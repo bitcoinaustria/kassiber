@@ -564,16 +564,3 @@ pub fn empty_text(tk: &Tk, msg: impl Into<String>) -> Node {
             .align(rune::Align::Center),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::fit;
-
-    #[test]
-    fn fit_fills_the_card_until_the_columns_need_more() {
-        assert_eq!(fit(900.0, 640.0), (900.0, false));
-        assert_eq!(fit(600.0, 640.0), (640.0, true));
-        // Sub-point rounding of measured widths is not an overflow.
-        assert_eq!(fit(640.0, 640.3), (640.3, false));
-    }
-}

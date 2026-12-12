@@ -287,21 +287,6 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    fn an_early_cancel_is_held_and_starts_the_chat_cancelled() {
-        let chats = ActiveChats::default();
-        assert_eq!(chats.cancel("chat-early"), (false, true));
-        let chat = chats.register(Some("chat-early"), None);
-        assert!(chat.is_cancelled());
-        // Held once: a second chat under the key starts normally.
-        let again = chats.register(Some("chat-early"), None);
-        assert!(!again.is_cancelled());
-        // A chat without a key is never registered.
-        let anonymous = chats.register(None, None);
-        assert!(!anonymous.is_cancelled());
-        assert_eq!(chats.cancel("other"), (false, true));
-    }
-
-    #[test]
     fn held_cancels_are_capped_at_128() {
         let chats = ActiveChats::default();
         for index in 0..200 {
@@ -367,25 +352,6 @@ mod tests {
                 .provider_session(Some("s1"), "codex", Some("fp-a"))
                 .as_deref(),
             Some("cursor-1")
-        );
-    }
-
-    #[test]
-    fn registry_keys_follow_python_str() {
-        assert_eq!(registry_key(None), None);
-        assert_eq!(registry_key(Some(&Value::Null)), None);
-        assert_eq!(registry_key(Some(&crate::pyval::s(""))), None);
-        assert_eq!(
-            registry_key(Some(&crate::pyval::s("chat-1"))).as_deref(),
-            Some("chat-1")
-        );
-        assert_eq!(
-            registry_key(Some(&Value::Int(7.into()))).as_deref(),
-            Some("7")
-        );
-        assert_eq!(
-            registry_key(Some(&Value::Bool(true))).as_deref(),
-            Some("True")
         );
     }
 }

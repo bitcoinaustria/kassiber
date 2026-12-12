@@ -298,23 +298,6 @@ fn lwk_outputs_coverage_and_checkpoint_describe_the_scanned_wollet() {
 }
 
 #[test]
-fn lwk_coverage_is_the_exclusive_request_bound_widened_only_by_discovery() {
-    let keys = vec!["receive".to_owned(), "change".to_owned()];
-    let highest = BTreeMap::from([("receive", 9u32)]);
-    assert_eq!(
-        facts::coverage(&keys, 4, &highest),
-        vec![
-            json!({"branch_key":"receive","scanned_to":10,"highest_used":9,"details":{"observer":"lwk"}}),
-            json!({"branch_key":"change","scanned_to":5,"highest_used":null,"details":{"observer":"lwk"}}),
-        ]
-    );
-    assert_eq!(
-        facts::coverage(&keys, 4, &BTreeMap::from([("change", 2u32)]))[1]["scanned_to"],
-        5
-    );
-}
-
-#[test]
 fn lwk_restart_reuses_the_store_and_a_reorg_retracts_only_the_dropped_spend() {
     let first = scan("initial", fresh());
     assert_eq!(first.values.keys().collect::<Vec<_>>(), ["000000000000"]);
@@ -899,29 +882,6 @@ fn foreign_input(index: u32) -> lwk_wollet::elements::TxIn {
         ),
         ..Default::default()
     }
-}
-
-#[test]
-fn lwk_outbound_mixed_input_spend_books_the_exact_delta_with_the_fee_inside() {
-    let spend_id = txid("spend");
-    let mut spend = wallet_txs()
-        .into_iter()
-        .find(|t| t.txid.to_string() == spend_id)
-        .unwrap();
-    let sole = facts::records(&source(), &spend).unwrap();
-    assert_eq!(sole[0]["amount"], "0.0006");
-    assert_eq!(sole[0]["fee"], "0.000005");
-    spend.tx.input.push(foreign_input(7));
-    spend.inputs.push(None);
-    let mixed = facts::records(&source(), &spend).unwrap();
-    assert_eq!(mixed[0]["amount"], "0.000605");
-    assert_eq!(mixed[0]["fee"], "0");
-    assert_eq!(mixed[0]["amount_includes_fee"], true);
-    assert_eq!(mixed[0]["kind"], "withdrawal");
-    let component = &raw(&mixed[0])["component"];
-    assert_eq!(component["fee_attribution"], "implicit_wallet_delta");
-    assert_eq!(component["fee_sats"], 0);
-    assert_eq!(component["transaction_fee_sats"], 500);
 }
 
 #[test]

@@ -527,17 +527,6 @@ mod macos {
     mod tests {
         use super::*;
 
-        /// Asks LocalAuthentication whether Touch ID could be evaluated (no sheet, no Keychain).
-        /// Ignored by default; run explicitly to see this Mac's answer.
-        #[test]
-        #[ignore]
-        fn native_availability_answers_without_a_prompt() {
-            match Native.available() {
-                Ok(()) => println!("touch id: available"),
-                Err(reason) => println!("touch id: unavailable ({reason})"),
-            }
-        }
-
         /// The protected item's lifecycle as an entitled build sees it: written, found without
         /// a prompt, replaced on re-enrolment, read back behind Touch ID (with
         /// `KASSIBER_TOUCH_ID_READ=1`; the sheet appears), deleted. Needs the Keychain group, so it

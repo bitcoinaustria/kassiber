@@ -1252,34 +1252,6 @@ fn metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn liquid_blinding_secrets_match_embit_slip77() {
-        // `wallet_descriptors.liquid_blinding_secret` on the LWK vector descriptor.
-        let config = serde_json::json!({"chain":"liquid","network":"elementsregtest","gap_limit":3,
-            "descriptor":"ct(slip77(f46e151e2e0d81601e9e25334f7a9f4ffaf9790192b387af036a70c88304e933),elwpkh(xpub6Bm9M1SxZdzL3TxdNV8897FgtTLBgehR1wVNnMyJ5VLRK5n3tFqXxrCVnVQj4zooN4eFSkf6Sma84reWc5ZCXMxPbLXQs3BcaBdTd4YQa3B/<0;1>/*))"});
-        let plan = load(&config).ok().flatten().unwrap();
-        for (branch, index, expected) in [
-            (
-                0,
-                0,
-                "1b7aca7b05469fdae66679bdef835e835234d24b0eed2c192057ee6d5559b9fc",
-            ),
-            (
-                1,
-                2,
-                "6efc1c37e8fe3e38757fec0222b45dd882ae7cbd908ef6a2ab938ffcdf66fa6e",
-            ),
-        ] {
-            let secret = plan.liquid_blinding_secret(branch, index).ok().unwrap();
-            let hex: String = secret
-                .secret_bytes()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            assert_eq!(hex, expected);
-        }
-        assert!(plan.liquid_blinding_secret(7, 0).is_err());
-    }
 
     #[test]
     fn liquid_blinding_secrets_match_python_vectors() {

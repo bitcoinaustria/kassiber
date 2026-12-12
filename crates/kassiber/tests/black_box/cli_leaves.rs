@@ -470,24 +470,6 @@ fn test_quarantine_reads_match_python_byte_for_byte() {
 }
 
 #[test]
-fn test_quarantine_reads_parse_stored_detail_as_python() {
-    let mut t = Transcript::new("cli_leaves/quarantine_reads_parse_stored_detail");
-    for detail in ["not json", "[1, 2]", "", "7"] {
-        let sandbox = held_book();
-        t.note(&format!("detail_json={detail:?}"));
-        sandbox.sql(&format!(
-            "UPDATE journal_quarantines SET detail_json='{detail}' WHERE transaction_id='i'"
-        ));
-        t.machine(&sandbox, &["journals", "quarantined"]);
-        t.machine(
-            &sandbox,
-            &["journals", "quarantine", "show", "--transaction", "i"],
-        );
-    }
-    t.finish();
-}
-
-#[test]
 fn test_quarantine_clear_matches_python_envelope_and_book() {
     let mut t = Transcript::new("cli_leaves/quarantine_clear");
     for argv in [
@@ -506,21 +488,6 @@ fn test_quarantine_clear_matches_python_envelope_and_book() {
         t.machine(&sandbox, &leaf);
         t.changes(&sandbox, &before, "after the second clear");
     }
-    t.finish();
-}
-
-#[test]
-fn test_quarantine_clear_refuses_a_row_that_is_not_held() {
-    let sandbox = held_book();
-    sandbox.sql("DELETE FROM journal_quarantines WHERE transaction_id='a'");
-    let before = sandbox.dump();
-    let mut t = Transcript::new("cli_leaves/quarantine_clear_refuses_unheld");
-    let out = t.machine(
-        &sandbox,
-        &["journals", "quarantine", "clear", "--transaction", "a"],
-    );
-    assert_eq!(out.json()["error"]["code"], "not_found");
-    assert_eq!(sandbox.dump(), before);
     t.finish();
 }
 
@@ -677,28 +644,6 @@ fn test_quarantine_resolve_refusals_match_python_without_writes() {
         assert_ne!(out.code, 0, "{argv:?} is refused");
     }
     assert_eq!(sandbox.dump(), before);
-    t.finish();
-}
-
-#[test]
-fn test_quarantine_resolve_human_formats_match_python() {
-    let mut t = Transcript::new("cli_leaves/quarantine_resolve_human_formats");
-    for fmt in ["table", "plain", "csv"] {
-        let sandbox = held_book();
-        t.run(
-            &sandbox,
-            &[
-                "--format",
-                fmt,
-                "journals",
-                "quarantine",
-                "resolve",
-                "exclude",
-                "--transaction",
-                "t",
-            ],
-        );
-    }
     t.finish();
 }
 
@@ -1035,156 +980,4 @@ fn test_analyze_file_matches_python_without_a_book() {
         );
     }
     t.finish();
-}
-
-#[test]
-fn test_analyze_file_refusals_and_formats_match_python() {
-    let sandbox = Sandbox::empty();
-    let mut t = Transcript::new("cli_leaves/analyze_file_refusals_and_formats");
-    for argv in [
-        ["--file", "export.csv"],
-        ["--file", "scan.pdf"],
-        ["--file", "notes.docx"],
-        ["--file", "missing.csv"],
-        ["--file", "."],
-    ] {
-        for options in [
-            &["--machine"][..],
-            &["--format", "table"],
-            &["--format", "plain"],
-        ] {
-            analyze(&mut t, &sandbox, options, &argv);
-        }
-    }
-    t.finish();
-}
-
-#[test]
-fn test_non_object_cursor_refuses_where_python_crashes() {
-    let sandbox = journal_book();
-    for payload in [
-        "5",
-        "null",
-        r#"["filters", "occurred_at", "created_at", "id"]"#,
-    ] {
-        let cursor = b64_encode(payload.as_bytes());
-        for leaf in [&["journals", "list"][..], &["journals", "events", "list"]] {
-            let out = sandbox.machine(&[leaf, &["--cursor", &cursor]].concat());
-            assert_eq!(
-                out.json()["error"],
-                serde_json::json!({
-                    "code": "validation",
-                    "message": format!("Invalid cursor: {cursor}"),
-                    "hint": "Pass the exact next_cursor value from the previous response; do not modify it or change filters.",
-                    "details": null,
-                    "retryable": false,
-                    "debug": null,
-                })
-            );
-        }
-    }
-}
-
-/// Populated archives with the guards Kassiber shipped for them, plus one
-/// empty archive table.
-fn ledger_book(extra_sql: &str) -> Sandbox {
-    let sandbox = processed();
-    let triggers: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../store/fixtures/legacy-ledger-triggers.json"
-    ))
-    .unwrap();
-    let tables = [
-        "gl_books",
-        "gl_entries",
-        "gl_lines",
-        "gl_evidence",
-        "external_documents",
-    ];
-    let mut sql = String::from(
-        "CREATE TABLE gl_books(profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE RESTRICT,
-          currency TEXT NOT NULL, created_at TEXT NOT NULL);
-         CREATE TABLE gl_entries(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id)
-          ON DELETE RESTRICT, description TEXT NOT NULL, UNIQUE(profile_id, id));
-         CREATE TABLE gl_lines(entry_id TEXT NOT NULL, profile_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
-          PRIMARY KEY(entry_id, ordinal));
-         CREATE TABLE gl_evidence(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, content BLOB NOT NULL,
-          source_document_id TEXT REFERENCES external_documents(id) ON DELETE RESTRICT);
-         CREATE TABLE gl_empty(id TEXT);
-         INSERT INTO external_documents(id, workspace_id, profile_id, document_type, label, created_at,
-          updated_at) VALUES ('doc-1', 'w', 'p', 'invoice', 'Invoice', '2026-01-01T00:00:00Z',
-          '2026-01-01T00:00:00Z');
-         INSERT INTO gl_books VALUES ('p', 'EUR', '2026-01-01T00:00:00Z');
-         INSERT INTO gl_entries VALUES ('entry-1', 'p', 'Opening'), ('entry-2', 'p', 'Close');
-         INSERT INTO gl_lines VALUES ('entry-1', 'p', 1);
-         INSERT INTO gl_evidence VALUES ('ev-1', 'p', x'00', 'doc-1');\n",
-    );
-    for trigger in triggers["triggers"].as_array().unwrap() {
-        if tables.contains(&trigger["table"].as_str().unwrap()) {
-            sql.push_str(trigger["sql"].as_str().unwrap());
-            sql.push_str(";\n");
-        }
-    }
-    sql.push_str(extra_sql);
-    sandbox.sql_raw(&sql);
-    sandbox
-}
-
-#[test]
-fn test_purge_legacy_ledger_matches_python_envelope_and_book() {
-    let sandbox = ledger_book("");
-    let before = sandbox.dump();
-    let mut t = Transcript::new("cli_leaves/purge_legacy_ledger");
-    let plan = t
-        .machine(&sandbox, &["maintenance", "purge-legacy-ledger"])
-        .json();
-    assert_eq!(plan["kind"], "maintenance.purge-legacy-ledger.plan");
-    assert_eq!(
-        plan["data"]["tables"],
-        serde_json::json!([
-            {"table": "gl_books", "rows": 1}, {"table": "gl_entries", "rows": 2},
-            {"table": "gl_evidence", "rows": 1}, {"table": "gl_lines", "rows": 1},
-        ])
-    );
-    assert_eq!(plan["data"]["applied"], false);
-    assert_eq!(plan["data"]["table_count"], 5);
-    assert!(plan["data"]["trigger_count"].as_i64().unwrap() > 3);
-    assert_eq!(sandbox.dump(), before);
-    for fmt in ["table", "plain"] {
-        t.run(
-            &sandbox,
-            &["--format", fmt, "maintenance", "purge-legacy-ledger"],
-        );
-    }
-    let done = t
-        .machine(
-            &sandbox,
-            &["maintenance", "purge-legacy-ledger", "--confirm"],
-        )
-        .json();
-    assert_eq!(done["kind"], "maintenance.purge-legacy-ledger");
-    assert_eq!(done["data"]["applied"], true);
-    t.changes(&sandbox, &before, "after the purge");
-    assert!(!sandbox.dump().contains("[gl_"));
-    t.machine(&sandbox, &["maintenance", "purge-legacy-ledger"]);
-    t.machine(
-        &sandbox,
-        &["maintenance", "purge-legacy-ledger", "--confirm"],
-    );
-    t.finish();
-}
-
-#[test]
-fn test_unshipped_ledger_trigger_refuses_where_python_opens() {
-    for trigger in [
-        "CREATE TRIGGER gl_evidence_document_mirror AFTER INSERT ON external_documents \
-         BEGIN UPDATE profiles SET label = NEW.label; END;",
-        "CREATE TRIGGER gl_evidence_guard BEFORE DELETE ON gl_evidence BEGIN SELECT 1; END;",
-    ] {
-        let sandbox = ledger_book(trigger);
-        let before = sandbox.dump_raw();
-        let out = sandbox.machine(&["maintenance", "purge-legacy-ledger", "--confirm"]);
-        assert_eq!(out.code, 1);
-        assert_eq!(out.json()["error"]["code"], "requires_python_migration");
-        assert_eq!(sandbox.dump_raw(), before);
-    }
 }

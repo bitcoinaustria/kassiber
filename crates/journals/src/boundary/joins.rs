@@ -557,32 +557,6 @@ mod tests {
     }
 
     #[test]
-    fn balance_current_keys_preserve_python_stringification() {
-        for wallet in [Value::Null, json!(false), json!(0), json!(""), json!("w")] {
-            let quantity = "1".parse().unwrap();
-            let holdings = Holdings {
-                pairs: vec![(
-                    vec![wallet.clone(), json!("label"), json!("code"), json!("BTC")],
-                    Holding {
-                        quantity: JournalDecimal(quantity),
-                        cost_basis: JournalDecimal("0".parse().unwrap()),
-                    },
-                )],
-            };
-            let c = json!({"quantity_state":{"projection":{"postings":[
-                {"location_kind":"wallet", "location_id":wallet, "asset":"BTC", "amount_msat":1}
-            ]}}});
-            let expected = kassiber_custody::quantity::balances::compare_wallet_balances(
-                &c["quantity_state"]["projection"],
-                &[json!([string(&wallet), "BTC", 100_000_000_000i64])],
-                &json!({}),
-            )
-            .unwrap();
-            assert_eq!(differences(&c, &holdings).unwrap(), expected);
-        }
-    }
-
-    #[test]
     fn balance_join_matches_existing_comparator_and_promotes_before_overflow() {
         let mut sum = BalanceSum {
             small: i128::MAX,

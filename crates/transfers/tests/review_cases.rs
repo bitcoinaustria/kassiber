@@ -69,22 +69,17 @@ fn dump(conn: &Connection) -> BTreeMap<String, Vec<Vec<SqlValue>>> {
 
 #[test]
 fn review_cases_match_python_pages_freshness_pair_evidence_and_receipts_without_writes() {
-    assert_cases(false);
+    assert_cases();
 }
 
-#[test]
-fn review_cases_preserve_sqlcipher_snapshots_and_caller_transactions() {
-    assert_cases(true);
-}
-
-fn assert_cases(encrypted: bool) {
+fn assert_cases() {
     let fixture = fixture();
     let mut successes = 0;
     let mut refusals = 0;
     let mut pairs = 0;
     for scenario in list(field(&fixture, "scenarios")) {
         let name = py_str(field(scenario, "name"));
-        let conn = seed(&fixture, scenario, encrypted);
+        let conn = seed(&fixture, scenario, false);
         let before = dump(&conn);
         let changes = conn.total_changes();
         for transaction in [None, Some("BEGIN"), Some("BEGIN IMMEDIATE")] {

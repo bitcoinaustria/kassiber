@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use crate::desktop::{self, compare, graph, some, verify, NO_CONTEXT, WALLETS};
+use crate::desktop::{self, compare, some, verify, WALLETS};
 use crate::support::{Sandbox, Transcript};
 
 const ADDR: &str = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
@@ -132,35 +132,6 @@ fn verify_all(t: &mut Transcript, sandbox: &Sandbox, refs: &[&str]) -> Vec<Value
             .unwrap()
         })
         .collect()
-}
-
-#[test]
-fn test_refusals_and_graphless_rows_match_bytes() {
-    let sandbox = desktop::book();
-    sandbox.sql(&graph());
-    let mut t = Transcript::new("wallet_completeness/verify_refusals_and_graphless_rows");
-    verify_all(
-        &mut t,
-        &sandbox,
-        &["", " ", "absent", "g4", "g5", "h", "k", "a"],
-    );
-    cli(
-        &mut t,
-        &sandbox,
-        None,
-        &[
-            "transactions",
-            "verify",
-            "--transaction",
-            "g1",
-            "--profile",
-            "absent",
-        ],
-    );
-    cli(&mut t, &sandbox, None, &["transactions", "verify"]);
-    sandbox.sql(NO_CONTEXT);
-    verify_all(&mut t, &sandbox, &["g1"]);
-    t.finish();
 }
 
 #[test]

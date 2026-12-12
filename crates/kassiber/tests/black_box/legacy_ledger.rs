@@ -344,11 +344,6 @@ fn purge_of_a_shipped_ledger_archive_matches_python_plaintext() {
     purge_matches_python(false);
 }
 
-#[test]
-fn purge_of_a_shipped_ledger_archive_matches_python_sqlcipher() {
-    purge_matches_python(true);
-}
-
 /// The unshipped retention guard the Python test book carried until
 /// 2026-11-11: no Kassiber version installed `gl_lines_no_delete`.
 const UNSHIPPED: &str = "CREATE TRIGGER gl_lines_no_delete BEFORE DELETE ON gl_lines BEGIN

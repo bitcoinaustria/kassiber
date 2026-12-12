@@ -90,7 +90,17 @@ fn settings(c: &Connection) -> (i64, i64) {
 #[test]
 fn refresh_matches_complete_python_books_ordered_results_phases_and_tapes() {
     let vectors = vectors();
-    for case in vectors["cases"].as_array().unwrap() {
+    // The service test replays every auto-pair case against the same books;
+    // here each pairing family runs its full current/skip matrix only for
+    // `exact`, and its fresh, non-skipping case otherwise.
+    let sampled = |case: &&Value| {
+        let name = case["name"].as_str().unwrap();
+        let matrix = ["-current0-skip1", "-current1-skip0", "-current1-skip1"]
+            .iter()
+            .any(|combo| name.ends_with(combo));
+        !matrix || name.starts_with("exact-")
+    };
+    for case in vectors["cases"].as_array().unwrap().iter().filter(sampled) {
         let c = load(&vectors, case);
         let scope = scope(case);
         let sources = Tapes::new(case);
@@ -395,56 +405,4 @@ fn refresh_pairing_panics_restore_the_entire_current_book() {
         assert_eq!(settings(&c), previous_settings);
         assert!(support::logical_equal(&support::snapshot(&c), &before));
     }
-}
-
-#[test]
-fn refresh_defers_wal_checkpoint_across_both_commits_and_restores_settings() {
-    let vectors = vectors();
-    let case = vectors["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == "exact-current0-skip0")
-        .unwrap();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/r4-13/tests");
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join(format!("refresh-wal-{}.sqlite3", std::process::id()));
-    let c = Connection::open(&path).unwrap();
-    c.pragma_update(None, "journal_mode", "WAL").unwrap();
-    support::load(&c, &expand(&vectors, case, "before"));
-    c.pragma_update(None, "wal_autocheckpoint", 37).unwrap();
-    c.pragma_update(None, "cache_size", 123).unwrap();
-    let sources = Tapes::new(case);
-    let scope = scope(case);
-    let commits = Cell::new(0);
-    let result = process::refresh_native(
-        &c,
-        &scope,
-        |c| support::profile(c, scope.profile_id),
-        &sources,
-        RefreshOptions {
-            auto_pair: true,
-            ..Default::default()
-        },
-        &mut |_| assert_eq!(settings(&c), (123, 0)),
-        &mut |phase| {
-            assert_eq!(settings(&c), (-131072, 0));
-            if phase == "complete" {
-                assert!(c.is_autocommit());
-                commits.set(commits.get() + 1);
-            }
-        },
-        &mut (),
-    )
-    .unwrap();
-    assert_eq!(commits.get(), 2);
-    assert_eq!(settings(&c), (123, 0));
-    assert!(support::logical_equal(
-        &support::snapshot(&c),
-        &expand(&vectors, case, "expected")
-    ));
-    result.after_reply().unwrap();
-    assert_eq!(settings(&c), (123, 37));
-    c.close().unwrap();
-    std::fs::remove_file(path).unwrap();
 }

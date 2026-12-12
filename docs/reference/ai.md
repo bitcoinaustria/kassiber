@@ -1242,9 +1242,7 @@ Test the assistant/tool path through the CLI, not only through the desktop GUI:
 `crates/ai/tests/chat.rs` pins the chat turn's record order, consent,
 cancellation and persistence against a scripted loopback provider, and
 `crates/kassiber/tests/black_box/ai_chat.rs` runs whole `ai.chat` streams
-through the daemon. The recorded `test_cli_chat` sessions
-(`scripts/replay-sessions.sh --only test_cli_chat`) replay the CLI chat loop,
-consent, locked-database handling, timeouts and tool profiles.
+through the daemon.
 
 Tool-profile selection is described under [Tool use](#tool-use).
 Live backend checks should also be CLI-first, with explicit user-approved
@@ -1973,9 +1971,7 @@ value and the sending transaction's network fee (covering the whole
 transaction rather than one edge) at that price; the assistant's lineage tool
 does not pass it and reads the rows without them.
 
-The assistant's skill references do not say this yet: recorded sessions read
-them verbatim, so changing their text waits for a reviewed re-record of those
-sessions.
+The assistant's skill references do not say this yet.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the
 model would otherwise have to guess them, and each guess is a real error class:
@@ -2433,9 +2429,8 @@ Checkpoint import references and attachment ids are left out, and
 descriptors, xpubs and wallet configuration are never part of the payload.
 
 The bundled skill references do not mention `ui_diagnostics_recent_failures`,
-`ui_journals_quarantine_explain` or `ui_wallets_balance_trace` yet. Recorded sessions read those
-references verbatim, so new text there waits for a reviewed re-record. Until
-then the tools' descriptions and the plan-failure hint carry the guidance.
+`ui_journals_quarantine_explain` or `ui_wallets_balance_trace` yet; the
+tools' descriptions and the plan-failure hint carry the guidance.
 
 ### Key exposure
 
@@ -2505,8 +2500,7 @@ failed connection test, or on the wallet page, or to
 `kassiber backends trust-certificate <name>`, which shows the SHA-256
 fingerprint to compare first ([self-signed certificates](backends.md#self-signed-certificates)).
 
-The `wallets-backends` skill reference does not say this yet: recorded
-sessions read it verbatim, so its text waits for a reviewed re-record.
+The `wallets-backends` skill reference does not say this yet.
 
 ### Visuals in chat
 

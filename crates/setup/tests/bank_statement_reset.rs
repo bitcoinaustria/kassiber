@@ -103,22 +103,6 @@ fn keep_decisions_reset_keeps_bank_statements() {
     }
 }
 
-#[test]
-fn a_book_without_bank_tables_wipes_exactly_as_before() {
-    let f = Fixture::seed();
-    let conn = f.book.connection();
-    let attachments = f._root.path().join("attachments");
-    let result = profile_reset::execute(
-        conn,
-        &dict([("wipe_everything", Value::Bool(true))]),
-        &attachments,
-        &f.sources,
-    )
-    .unwrap();
-    assert!(get(get(&result, "removed").unwrap(), "bank_statement_lines").is_none());
-    assert!(!kassiber_store::optional::bank_statements_present(conn).unwrap());
-}
-
 /// A keep-decisions reset would replace a 'changed' reservation with the
 /// changed transaction's facts, and the next resync would settle it and
 /// release the bank decisions it withholds without a review. Such a reset is

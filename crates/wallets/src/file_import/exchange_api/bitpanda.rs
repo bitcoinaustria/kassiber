@@ -604,6 +604,28 @@ struct Operation<'a> {
     legs: Vec<Leg<'a>>,
 }
 
+/// [`normalize`] over the pages `fetch` reads (assets, the currencies
+/// answer, operations), without a client: the mapping tests' entry.
+#[cfg(test)]
+pub(super) fn normalize_pages(
+    assets: &[Py],
+    currency_page: &Py,
+    operations: &[Py],
+    mapper: &mut Mapper,
+) -> Result<Result<i64, &'static str>, AppError> {
+    let btc = btc_asset(assets)?;
+    let listed = listing(assets);
+    let currencies = currencies(currency_page)?;
+    let context = Context {
+        btc: &btc,
+        listed: &listed,
+        currencies: &currencies,
+        secrets: &[],
+        scope: mapper.scope(),
+    };
+    normalize(operations, &context, mapper)
+}
+
 /// Every operation to its events, and Bitpanda's BTC balance as the history
 /// states it (or why it is unknown).
 pub(super) fn normalize(

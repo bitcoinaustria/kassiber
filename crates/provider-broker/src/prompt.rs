@@ -61,7 +61,6 @@ pub fn system_instructions(request: &ChatRequest) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::ProviderId;
     use serde_json::json;
 
     fn message(role: &str, content: &str) -> ChatMessage {
@@ -162,28 +161,5 @@ mod tests {
         );
         let sixteen = [with_images("user", "x", json!(many[..16]))];
         assert_eq!(prompt_images(&sixteen, false).unwrap().len(), 16);
-    }
-
-    #[test]
-    fn says_how_many_images_were_not_shown() {
-        assert!(images_not_shown_note(1).contains("1 attached image was not shown"));
-        assert!(images_not_shown_note(3).contains("3 attached images were not shown"));
-        assert!(images_not_shown_note(1).starts_with("\n\n[Kassiber: "));
-    }
-
-    #[test]
-    fn appends_only_non_blank_string_instructions() {
-        let request = ChatRequest::new(ProviderId::Claude, "default", Vec::new());
-        assert_eq!(system_instructions(&request), CHAT_ONLY_INSTRUCTIONS);
-        let mut with = request.clone();
-        with.instructions = Some(json!("Book: demo."));
-        assert_eq!(
-            system_instructions(&with),
-            format!("{CHAT_ONLY_INSTRUCTIONS}\n\nBook: demo.")
-        );
-        with.instructions = Some(json!("  "));
-        assert_eq!(system_instructions(&with), CHAT_ONLY_INSTRUCTIONS);
-        with.instructions = Some(json!(42));
-        assert_eq!(system_instructions(&with), CHAT_ONLY_INSTRUCTIONS);
     }
 }

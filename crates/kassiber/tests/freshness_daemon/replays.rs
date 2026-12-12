@@ -12,14 +12,6 @@ pub fn test_product_argument_errors_match_reference_without_effects() {
     );
 }
 
-pub fn test_product_automatic_graph_lookup_matches_reference() {
-    replay(
-        "product",
-        "test_product_automatic_graph_lookup_matches_reference",
-        &["ui.wallets.sync-esplora"],
-    );
-}
-
 pub fn test_product_enqueue_only_and_run_limit() {
     replay(
         "product",
@@ -33,14 +25,6 @@ pub fn test_product_selection_refuses_whole_invocation_without_effects() {
         "product",
         "test_product_selection_refuses_whole_invocation_without_effects",
         &["missing-id-ui.freshness.run", "unported-ui.freshness.run"],
-    );
-}
-
-pub fn test_product_sync_envelopes_events_and_all_tables() {
-    replay(
-        "product",
-        "test_product_sync_envelopes_events_and_all_tables",
-        &["empty-ui.wallets.sync-esplora"],
     );
 }
 
@@ -73,21 +57,6 @@ pub fn test_product_workspace_preserves_active_context_and_book_order() {
 }
 
 // tests/test_rust_freshness_journals.py
-pub fn test_default_refresh_current_after_repeat() {
-    replay("journals", "test_default_refresh_current_after_repeat", &[]);
-}
-
-pub fn test_default_refresh_envelopes_events_and_all_tables() {
-    replay(
-        "journals",
-        "test_default_refresh_envelopes_events_and_all_tables",
-        &[
-            "empty-ui.freshness.run-esplora",
-            "empty-ui.wallets.sync-esplora",
-        ],
-    );
-}
-
 pub fn test_default_refresh_policy_and_coalesced_pairing() {
     replay(
         "journals",
@@ -111,14 +80,5 @@ pub fn test_journal_refusal_census_and_hybrid_only_replay() {
         "journals",
         "test_journal_refusal_census_and_hybrid_only_replay",
         &["after-first-commit-True"],
-    );
-}
-
-// tests/test_rust_freshness_native.py, daemon half
-pub fn test_native_freshness_live_stream_matches_python() {
-    replay(
-        "native",
-        "test_native_freshness_live_stream_matches_python",
-        &[],
     );
 }

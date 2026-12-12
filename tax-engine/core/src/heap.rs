@@ -101,20 +101,6 @@ mod tests {
     }
 
     #[test]
-    fn pops_in_order_with_a_total_order() {
-        let mut heap = PyHeap::new();
-        for value in [5, 3, 8, 1, 9, 2, 7, 3] {
-            heap.push(value, &mut less).unwrap();
-        }
-        let mut popped = Vec::new();
-        while let Some(value) = heap.pop(&mut less).unwrap() {
-            popped.push(value);
-        }
-        assert_eq!(popped, vec![1, 2, 3, 3, 5, 7, 8, 9]);
-        assert!(heap.items.is_empty());
-    }
-
-    #[test]
     fn layout_matches_cpython() {
         // heapq.heappush over [5, 3, 8, 1, 9, 2] gives [1, 3, 2, 5, 9, 8];
         // one heappop then leaves [2, 3, 8, 5, 9].

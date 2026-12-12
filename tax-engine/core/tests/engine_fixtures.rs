@@ -165,15 +165,10 @@ fn engine_matches_rp2_fixtures() {
         );
     }
     outcome.assert_clean("generic_fixtures.json");
-}
-
-#[test]
-fn engine_matches_extra_fixtures() {
-    let Some(path) = std::env::var_os("KASSIBER_ENGINE_FIXTURES") else {
-        return;
-    };
-    let text = std::fs::read_to_string(&path).expect("KASSIBER_ENGINE_FIXTURES is readable");
-    check_document(&text).assert_clean(&path.to_string_lossy());
+    if let Some(path) = std::env::var_os("KASSIBER_ENGINE_FIXTURES") {
+        let text = std::fs::read_to_string(&path).expect("KASSIBER_ENGINE_FIXTURES is readable");
+        check_document(&text).assert_clean(&path.to_string_lossy());
+    }
 }
 
 /// The request one step of a scenario sends: every asset, or only the
@@ -276,15 +271,10 @@ fn engine_matches_rp2_at_fixtures() {
             outcome.counts
         );
     }
-}
-
-#[test]
-fn engine_matches_extra_at_fixtures() {
-    let Some(path) = std::env::var_os("KASSIBER_AT_FIXTURES") else {
-        return;
-    };
-    let text = std::fs::read_to_string(&path).expect("KASSIBER_AT_FIXTURES is readable");
-    check_at_document(&text).assert_clean(&path.to_string_lossy());
+    if let Some(path) = std::env::var_os("KASSIBER_AT_FIXTURES") {
+        let text = std::fs::read_to_string(&path).expect("KASSIBER_AT_FIXTURES is readable");
+        check_at_document(&text).assert_clean(&path.to_string_lossy());
+    }
 }
 
 #[test]

@@ -895,40 +895,6 @@ mod tests {
         );
     }
     #[test]
-    fn cli_config_requires_exclusive_stdin_and_onchain_btcpay_creation() {
-        let n = inputs(&[
-            ("descriptor_stdin", Value::Bool(true)),
-            ("change_descriptor_stdin", Value::Bool(true)),
-        ]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "invalid_secret_input"
-        );
-        let n = inputs(&[("descriptor_stdin", Value::Bool(true))]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b"\n"[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "invalid_secret_input"
-        );
-        let n = inputs(&[("payment_method_id", s("btc-ln"))]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "validation"
-        );
-        let n = inputs(&[(
-            "config",
-            s(r#"{"descriptor":"raw-authored","policy_asset":"authored-asset"}"#),
-        )]);
-        let c = cli_config(&n, false, &mut &b""[..], &mut Vec::new()).unwrap();
-        assert_eq!(c["descriptor"], "raw-authored");
-        assert_eq!(c["policy_asset"], "authored-asset");
-    }
-    #[test]
     fn cli_config_creates_a_bark_wallet_source_with_setups_checks() {
         let bark = |extra: &[(&str, Value)]| {
             let mut fields = vec![

@@ -1489,49 +1489,6 @@ pub fn compute(snapshot: &Snapshot) -> Result<Value, Error> {
 mod semantic_tests {
     use super::*;
     #[test]
-    fn an_object_network_is_quoted_as_python_prints_it() {
-        // Coinbase sends keep their `network` object in the raw row.
-        let object = json!({"hash": "ab", "status": "confirmed"});
-        assert_eq!(
-            network("bitcoin", &object).unwrap_err().message,
-            "Unsupported bitcoin network '{'hash': 'ab', 'status': 'confirmed'}'"
-        );
-        assert_eq!(
-            network("lightning", &json!(["Main"])).unwrap_err().message,
-            "Unsupported lightning network '['Main']'"
-        );
-        assert_eq!(
-            network("bitcoin", &json!(" Foo ")).unwrap_err().message,
-            "Unsupported bitcoin network 'foo'"
-        );
-    }
-    #[test]
-    fn unnamed_raw_texts_scope_as_loaded() {
-        for raw in [
-            r#"{"x":1}"#,
-            "not json",
-            "[1]",
-            "",
-            r#"{"ch\u0061in":"liquid","network":"liquidv1"}"#,
-            r#"{"chain":"liquid","network":"liquidtestnet"}"#,
-            r#"{"network":"testnet"}"#,
-        ] {
-            for kind in ["descriptor", "lnd"] {
-                let row =
-                    json!({"raw_json":raw,"wallet_kind":kind,"asset":"BTC","network":"regtest"});
-                let loaded = scope_with(
-                    |key| &row[key],
-                    crate::graph::transfer_object_ref(&row["raw_json"]),
-                );
-                assert_eq!(
-                    format!("{:?}", scope(&row)),
-                    format!("{loaded:?}"),
-                    "{raw} {kind}"
-                );
-            }
-        }
-    }
-    #[test]
     fn amounts_beyond_machine_integers_stay_exact() {
         let big: Value = serde_json::from_str("1000000000000000000000000000000000000000").unwrap();
         let bigger: Value =
@@ -1617,27 +1574,6 @@ mod semantic_tests {
             } else {
                 assert_eq!(result.unwrap().payload(), v["key"], "{}", v["case"]);
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod byte_policy_tests {
-    use super::*;
-
-    #[test]
-    fn evidence_bytes_use_utf8_replacement_before_canonical_json() {
-        for (bytes, text) in [
-            (b"{\"x\":7}".as_slice(), "{\"x\":7}"),
-            (b"\xff\0".as_slice(), "\u{fffd}\0"),
-            (b"\xff\xfe{\0}\0".as_slice(), "\u{fffd}\u{fffd}{\0}\0"),
-            (b"".as_slice(), ""),
-        ] {
-            let value = codec::to_json(&Py::Bytes(bytes.to_vec()));
-            assert_eq!(
-                raw_py(&value, "opaque").unwrap(),
-                raw_py(&Value::String(text.into()), "opaque").unwrap()
-            );
         }
     }
 }

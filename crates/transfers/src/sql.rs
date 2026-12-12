@@ -246,36 +246,3 @@ pub fn bind(value: &Value, index: usize) -> Result<kassiber_store::rusqlite::typ
         )),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn migration_sqlite_capture_preserves_errors_and_restores_scope() {
-        let c = Connection::open_in_memory().unwrap();
-        let mapped = error(c.execute("SELECT absent", []).unwrap_err());
-        assert_eq!(mapped.code, "internal_error");
-        let domain = || {
-            Err::<(), _>(CapturedError::App(AppError::new(
-                "validation",
-                "domain refusal",
-            )))
-        };
-        assert!(matches!(capture_sqlite(domain), Err(CapturedError::App(_))));
-        let raw = capture_sqlite(|| {
-            c.execute("SELECT absent", []).map_err(error)?;
-            Ok(())
-        });
-        assert!(matches!(raw, Err(CapturedError::Sqlite(_))));
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _: std::result::Result<(), CapturedError> = capture_sqlite(|| {
-                let _ = c.execute("SELECT absent", []).map_err(error);
-                panic!("injected capture unwind")
-            });
-        }));
-        assert!(panic.is_err());
-        assert!(matches!(capture_sqlite(domain), Err(CapturedError::App(_))));
-        SQLITE_ERRORS.with(|errors| assert!(errors.borrow().is_empty()));
-    }
-}

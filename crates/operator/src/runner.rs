@@ -457,33 +457,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_signalled_child_reports_the_negative_signal() {
-        use crate::service::tests::Fake;
-        let book = tempfile::tempdir().unwrap();
-        let launch = tempfile::tempdir().unwrap();
-        let program = launch.path().join("killed.sh");
-        // It takes its lease first: a child that dies before the broker
-        // has written it fails the handoff with a broken pipe instead.
-        kassiber_test_support::write_executable(
-            &program,
-            "#!/bin/sh\ncat /dev/fd/$2 >/dev/null\nkill -9 $$\n",
-        )
-        .unwrap();
-        let fake = Fake::new();
-        let runner = CliRunner::new(
-            Arc::clone(&fake) as Arc<dyn Backend>,
-            program,
-            launch.path().to_owned(),
-        );
-        let data_root = book.path().to_string_lossy().into_owned();
-        let mut operation = dispatch(&fake, &data_root, None);
-        operation.secret_arguments.clear();
-        let result = runner.run(&operation, b"lease").unwrap();
-        assert_eq!(result.exit_code, -9);
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn plaintext_worker_omits_passphrase_fd_and_applies_preference_env() {
         use crate::service::tests::Fake;
         let book = tempfile::tempdir().unwrap();

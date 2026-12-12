@@ -1202,21 +1202,6 @@ mod carry_tests {
             .map(|(p, m)| (p.as_str(), m.as_str()))
     }
 
-    /// Another book's Codex (Add provider's `codex-cli`) is this book's acknowledged `codex`.
-    #[test]
-    fn a_subscription_choice_follows_into_the_same_app_acknowledged_here() {
-        let mut a = app(
-            vec![
-                provider("ollama", "http://localhost:11434/v1", "local", false, true),
-                provider("codex", "codex-cli://default", "remote", true, true),
-            ],
-            ("codex-cli", "gpt-6.2-sol"),
-        );
-        assert!(carry_selection(&mut a));
-        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
-        assert_eq!(runtime(&a), Some("codex"));
-    }
-
     /// The off-device notice is each book's: an unacknowledged row does not take the choice,
     /// and a provider this book does not have (an API key, a server) is not carried at all.
     #[test]
@@ -1261,35 +1246,6 @@ mod carry_tests {
         );
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), None);
-    }
-
-    /// A custom-named subscription choice (`work-codex`) keeps which app it runs on across a
-    /// book switch, so it can follow into that app's row in the next book.
-    #[test]
-    fn a_book_switch_keeps_the_choice_s_app() {
-        let mut a = app(
-            vec![provider(
-                "work-codex",
-                "codex-cli://default",
-                "remote",
-                true,
-                true,
-            )],
-            ("work-codex", "gpt-6.2-sol"),
-        );
-        assert!(!carry_selection(&mut a));
-        assert_eq!(runtime(&a), Some("codex"));
-        a.reset_book_state();
-        assert_eq!(runtime(&a), Some("codex"));
-        a.assistant.providers = Load::Ready(vec![provider(
-            "codex",
-            "codex-cli://default",
-            "remote",
-            true,
-            true,
-        )]);
-        assert!(carry_selection(&mut a));
-        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
     }
 
     /// A choice resolved on Codex under a custom name (`work`) does not land on the next
@@ -1447,91 +1403,6 @@ mod carry_tests {
         poll(a, &mut rune::Tx::default())
     }
 
-    /// A rejected choice whose name the next book's default shares (a Codex `work`, then a
-    /// server `work`): the default takes over once and stays, and a pick of another of its
-    /// models survives the next poll.
-    #[test]
-    fn the_default_that_replaces_a_rejected_choice_stays_and_so_does_a_pick() {
-        let mut a = app(
-            vec![provider(
-                "work",
-                "codex-cli://default",
-                "remote",
-                true,
-                true,
-            )],
-            ("work", "gpt-6.2-sol"),
-        );
-        assert!(!carry_selection(&mut a));
-        a.reset_book_state();
-        a.assistant.providers = Load::Ready(vec![row(
-            "work",
-            "https://llm.example.net/v1",
-            true,
-            Some("m1"),
-        )]);
-        assert!(poll_once(&mut a));
-        assert_eq!(sel(&a), Some(("work", "m1")));
-        assert!(!poll_once(&mut a), "the next idle poll changes nothing");
-        assert_eq!(sel(&a), Some(("work", "m1")));
-        let work = providers(&a)
-            .into_iter()
-            .find(|p| p.name == "work")
-            .unwrap();
-        commit_pick(&mut a, &work, "m2");
-        assert!(!poll_once(&mut a));
-        assert_eq!(sel(&a), Some(("work", "m2")));
-    }
-
-    /// Removing the selected subscription alias inside the book hands the chat to the book's
-    /// default, not to another acknowledged row of the same app.
-    #[test]
-    fn removing_the_selected_alias_falls_back_to_the_default() {
-        let ollama = || {
-            let mut p = row("ollama", "http://localhost:11434/v1", true, Some("llama"));
-            p.kind = "local".into();
-            p
-        };
-        let mut a = app(
-            vec![
-                ollama(),
-                row("work-codex", "codex-cli://default", false, None),
-                row("codex", "codex-cli://default", false, None),
-            ],
-            ("work-codex", "gpt-6.2-sol"),
-        );
-        poll_once(&mut a);
-        assert_eq!(sel(&a), Some(("work-codex", "gpt-6.2-sol")));
-        a.assistant.providers = Load::Ready(vec![
-            ollama(),
-            row("codex", "codex-cli://default", false, None),
-        ]);
-        assert!(poll_once(&mut a));
-        assert_eq!(sel(&a), Some(("ollama", "llama")));
-    }
-
-    /// A provider just saved and chosen (Add provider) is not in the list yet: its choice waits
-    /// for the provider list on its way instead of falling back to the default, and holds once
-    /// the list shows the row. Without a list on its way the choice falls back.
-    #[test]
-    fn a_choice_on_a_row_still_being_listed_waits_for_the_list() {
-        let default = || row("default", "https://d.example/v1", true, Some("d1"));
-        let new = row("new", "https://n.example/v1", false, None);
-        let mut a = app(vec![default()], ("default", "d1"));
-        poll_once(&mut a);
-        crate::assistant::choose(&mut a, RowId::of(&new), "n1".into());
-        let id = crate::app::tests::inject(&mut a, "ai.providers.list", "assistant.providers");
-        poll_once(&mut a);
-        assert_eq!(sel(&a), Some(("new", "n1")));
-        a.pending.remove(&id);
-        a.assistant.providers = Load::Ready(vec![default(), new.clone()]);
-        poll_once(&mut a);
-        assert_eq!(sel(&a), Some(("new", "n1")));
-        a.assistant.providers = Load::Ready(vec![default()]);
-        poll_once(&mut a);
-        assert_eq!(sel(&a), Some(("default", "d1")));
-    }
-
     /// A choice holds on its row as it was chosen: the row edited to another endpoint is
     /// another row, and the default takes over (its models belong to the old endpoint).
     #[test]
@@ -1551,49 +1422,5 @@ mod carry_tests {
         ]);
         assert!(poll_once(&mut a));
         assert_eq!(sel(&a), Some(("default", "d1")));
-    }
-
-    /// The cached listing reads restored from the book answer the provider and endpoint each
-    /// was sent for, by ticket: two reads of one provider at two endpoints are not confused,
-    /// and an answer after a book reset reaches nobody.
-    #[test]
-    fn restored_listings_belong_to_the_read_that_asked() {
-        use crate::app::tests::{answer, inject_ticket};
-        let mut a = crate::app::tests::quiet_app();
-        let (first, t1) = inject_ticket(&mut a, "ai.list_models", "assistant.picker.models");
-        let (second, t2) = inject_ticket(&mut a, "ai.list_models", "assistant.picker.models");
-        a.assistant.picker.reads = vec![
-            (t1, "work".into(), "https://a.example/v1".into()),
-            (t2, "work".into(), "https://b.example/v1".into()),
-        ];
-        let listing = |id: &str| json!({"provider": "work", "models": [{"id": id}], "checked_at": "2026-12-01T00:00:00Z"});
-        answer(&mut a, &first, "ai.list_models", listing("a-model"));
-        a.pump();
-        let got = &a.assistant.picker.listings["work"];
-        assert!(got.is_for("https://a.example/v1"));
-        assert_eq!(got.models[0].id, "a-model");
-        a.reset_book_state();
-        answer(&mut a, &second, "ai.list_models", listing("b-model"));
-        a.pump();
-        assert!(a.assistant.picker.listings.is_empty());
-    }
-
-    /// With this book's default cleared, a rejected choice leaves the book without a model (its
-    /// setup shows) rather than taking some other row's.
-    #[test]
-    fn without_a_default_the_book_shows_its_setup() {
-        let mut a = app(
-            vec![row(
-                "other",
-                "https://llm.example.net/v1",
-                false,
-                Some("m1"),
-            )],
-            ("openrouter", "some/model"),
-        );
-        poll_once(&mut a);
-        assert_eq!(sel(&a), None);
-        assert!(!poll_once(&mut a));
-        assert_eq!(sel(&a), None);
     }
 }

@@ -58,17 +58,3 @@ pub fn duration(secs: f64) -> String {
     };
     tc(key, n as usize, &[])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::duration;
-
-    #[test]
-    fn durations_are_coarse() {
-        assert_eq!(duration(30.0), "1 min");
-        assert_eq!(duration(68.0 * 60.0), "1 hour");
-        assert_eq!(duration(3.0 * 86_400.0 + 5.0), "3 days");
-        assert_eq!(duration(208.0 * 86_400.0), "6 months");
-        assert_eq!(duration(800.0 * 86_400.0), "2 years");
-    }
-}

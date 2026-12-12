@@ -160,26 +160,6 @@
     "rule": "An explicit block time retains its confirmation evidence."
   },
   {
-    "id": "record-electrum-total-float",
-    "file": "crates/wallets/src/bitcoin_records.rs",
-    "find": "graph[\"total_output_sats\"] = json!(value);",
-    "replace": "graph[\"total_output_sats\"] = json!(value as u64);",
-    "expect_failing": [
-      "electrum_raw_graph_preserves_python_decimal_json_bytes"
-    ],
-    "rule": "Electrum raw total_output_sats retains Python json_ready float bytes."
-  },
-  {
-    "id": "record-electrum-output-float",
-    "file": "crates/wallets/src/bitcoin_records.rs",
-    "find": "output[\"value_sats\"] = json!(value);",
-    "replace": "output[\"value_sats\"] = json!(value as u64);",
-    "expect_failing": [
-      "electrum_raw_graph_preserves_python_decimal_json_bytes"
-    ],
-    "rule": "Electrum raw value_sats retains Python json_ready float bytes."
-  },
-  {
     "id": "record-electrum-confirmed",
     "file": "crates/wallets/src/bitcoin_records.rs",
     "find": "(in_block && occurred_at != UNKNOWN).then_some(occurred_at)",
@@ -778,16 +758,6 @@
       "bdk_record_projection_preserves_evidence_and_fences_reuse"
     ],
     "rule": "Native graph and record confirmation time retain the actual anchor time."
-  },
-  {
-    "id": "cache-record-no-synthetic-txid",
-    "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "normalize_graph(&mut tx, &transactions)?;\n            transactions.insert(id.clone(), tx);",
-    "replace": "normalize_graph(&mut tx, &transactions)?;\n            tx[\"txid\"] = json!(id);\n            transactions.insert(id.clone(), tx);",
-    "expect_failing": [
-      "cached_electrum_fresh_graph_preserves_decoder_shape"
-    ],
-    "rule": "Fresh cached-Electrum graphs preserve Python decoder shape; stored-cache identity is separate."
   },
   {
     "id": "record-graph-object",

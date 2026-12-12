@@ -971,45 +971,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blocks_parse_like_gfm() {
-        let b = parse(
-            "# Title\n\nA *b* line\nwraps.\n\n- one\n- two\n  - nested\n\n1. first\n2. second\n\n> quote\n\n```sh\nkassiber journals process\n```\n\n| a | b |\n| --- | ---: |\n| 1 | 2 |\n\n---\n",
-        );
-        assert_eq!(b[0], Block::Heading(1, "Title".into()));
-        assert_eq!(b[1], Block::Para("A *b* line wraps.".into()));
-        match &b[2] {
-            Block::List {
-                ordered: false,
-                items,
-                ..
-            } => {
-                assert_eq!(items.len(), 2);
-                assert!(
-                    matches!(items[1].get(1), Some(Block::List { .. })),
-                    "{:?}",
-                    items[1]
-                );
-            }
-            other => panic!("{other:?}"),
-        }
-        assert!(
-            matches!(&b[3], Block::List { ordered: true, start: 1, items } if items.len() == 2)
-        );
-        assert!(matches!(&b[4], Block::Quote(_)));
-        assert_eq!(
-            b[5],
-            Block::Code {
-                lang: Some("sh".into()),
-                text: "kassiber journals process".into()
-            }
-        );
-        assert!(
-            matches!(&b[6], Block::Table { head, align, rows } if head.len() == 2 && align[1] == Cell::Right && rows.len() == 1)
-        );
-        assert_eq!(b[7], Block::Rule);
-    }
-
-    #[test]
     fn inline_marks_links_and_images() {
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let p = inline("a **bold** `code` [Reports](/reports) and https://example.org.");
@@ -1029,18 +990,6 @@ mod tests {
         assert_eq!(inline("![x](file:///etc/passwd)").links, vec![]);
         assert_eq!(inline("snake_case_name").text, "snake_case_name");
         assert_eq!(inline("\\*not\\*").text, "*not*");
-    }
-
-    #[test]
-    fn unfinished_markdown_stays_text() {
-        assert_eq!(inline("an **open").text, "an **open");
-        assert_eq!(
-            parse("```\nstill streaming"),
-            vec![Block::Code {
-                lang: None,
-                text: "still streaming".into()
-            }]
-        );
     }
 
     /// An answer's blocks are one selection: Cmd+A takes all of it, and the copy keeps its

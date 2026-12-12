@@ -340,8 +340,7 @@ daemon: recognition, the main token refused without a request, the plan and
 its counterparts, the wallets `create` makes, a Savings key of another
 network refused before any write, the undo after a failed step through the
 test-harness hook `KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), the desktop's
-`a_coinos_v3_wallet_keeps_its_file_source` and
-`the_coinos_v3_file_source_shows_only_in_history_mode`,
+`a_coinos_v3_wallet_keeps_its_file_source`,
 `crates/wallets/src/coinos_setup.rs` (counterparts, the Savings key, the
 docs page), `desktop_api.rs`
 (`coinos_history_reads_the_list_once_and_never_with_the_main_token`),

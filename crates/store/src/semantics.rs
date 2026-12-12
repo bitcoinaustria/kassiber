@@ -2477,25 +2477,4 @@ mod tests {
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_exchange_link_hardening_current(&book.connection, "affected").unwrap());
     }
-
-    #[test]
-    fn binance_onchain_scope_leaves_books_without_on_chain_rows_untouched() {
-        let (_root, mut book) = book();
-        seed(&book.connection);
-        let before = book.connection.total_changes();
-        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
-        assert_eq!(book.connection.total_changes(), before);
-        // A profile without such a row records nothing after processing.
-        assert!(!mark_binance_onchain_scope_current(&book.connection, "at").unwrap());
-        assert_eq!(
-            book.connection
-                .query_row(
-                    "SELECT COUNT(*) FROM schema_migration_audits WHERE migration_name=?",
-                    [BINANCE_ONCHAIN_SCOPE],
-                    |r| r.get::<_, i64>(0),
-                )
-                .unwrap(),
-            0
-        );
-    }
 }

@@ -2099,38 +2099,33 @@ mod network_tests {
         }
     }
 
+    /// The Bark plugin reports no network of its own: its wallet source takes
+    /// the server's on-chain one. Another wallet source without a network
+    /// stays without one.
     #[test]
-    fn a_tb1_store_offers_no_balance_import() {
-        let caps = dict([("invoices", Value::Bool(true))]);
-        let method = |network: &str| {
+    fn a_bark_wallet_source_takes_the_servers_network() {
+        let method = |id: &str| {
             dict([
-                ("chain", s("bitcoin")),
-                ("network", s(network)),
-                ("rail", s(RAIL_ONCHAIN)),
-                ("sync_supported", Value::Bool(true)),
-                ("payment_method_id", s("BTC-CHAIN")),
+                ("store_id", s("store")),
+                ("payment_method_id", s(id)),
+                (
+                    "recommendation",
+                    dict([("action", s("wallet_source")), ("wallet", Value::Null)]),
+                ),
             ])
         };
-        let actions = action_availability(&method("test"), &caps, true);
-        assert_eq!(
-            field(field(&actions, "wallet_source"), "reason"),
-            &s("network_ambiguous")
-        );
-        let actions = action_availability(&method("main"), &caps, false);
-        assert_eq!(
-            field(field(&actions, "wallet_source"), "available"),
-            &Value::Bool(true)
-        );
-        let ledger = dict([
-            ("ledger_group", s("lightning")),
-            ("rail", s(RAIL_LIGHTNING)),
-            ("payment_method_id", s("BTC-LN")),
+        let plan = dict([
+            (
+                "payment_methods",
+                Value::List(vec![
+                    method(methods::BARK_PAYMENT_METHOD_ID),
+                    method("BTC-CHAIN"),
+                ]),
+            ),
+            ("detected_network", s("regtest")),
         ]);
-        let actions = action_availability(&ledger, &caps, true);
-        assert_eq!(
-            field(field(&actions, "payment_ledger"), "reason"),
-            &s("network_ambiguous")
-        );
-        assert!(reason("network_ambiguous").is_some());
+        let routes = routes_from_plan(&plan, &[], true).unwrap();
+        assert_eq!(field(&routes[0], "network"), &s("regtest"));
+        assert_eq!(field(&routes[1], "network"), &Value::Null);
     }
 }

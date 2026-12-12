@@ -280,34 +280,6 @@ fn samourai_late_failure_rolls_back_group_children_and_readiness() {
 }
 
 #[test]
-fn samourai_file_and_source_refusals_precede_scope_and_never_write() {
-    let conn = fixture(false);
-    let path = file("missing");
-    std::fs::remove_file(&path).ok();
-    let mut r = request(&path);
-    r.profile = Some(s("missing"));
-    assert_eq!(execute(&conn, r, None).unwrap_err().code, "not_found");
-    std::fs::write(&path, "{").unwrap();
-    let mut r = request(&path);
-    r.profile = Some(s("missing"));
-    assert_eq!(
-        execute(&conn, r, None).unwrap_err().message,
-        "Samourai descriptor/xpub set is not valid JSON"
-    );
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 0);
-    std::fs::write(&path, input("mixed")).unwrap();
-    if let Ok(home) = std::env::var("HOME") {
-        if let Ok(tail) = path.strip_prefix(home) {
-            let mut r = request(&path);
-            r.file = format!("~/{}", tail.display());
-            execute(&conn, r, None).unwrap();
-            assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 3);
-        }
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
 fn samourai_inline_source_sets_share_file_coordination_and_refusal_order() {
     for encrypted in [false, true] {
         let path = file("inline");

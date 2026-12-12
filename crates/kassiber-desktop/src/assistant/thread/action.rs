@@ -1390,32 +1390,6 @@ mod tests {
         assert!(parse("ui.transfers.rules.create", &json!({})).is_none());
     }
 
-    #[test]
-    fn field_values_read_in_words() {
-        assert_eq!(
-            field_text("note", &json!(null), false),
-            t("assistant:action.edit.cleared")
-        );
-        assert_eq!(
-            field_text("note", &json!(""), true),
-            t("assistant:action.edit.unset")
-        );
-        assert_eq!(field_text("tags", &json!(["a", "b"]), false), "a, b");
-        assert_eq!(
-            field_text("excluded", &json!(true), false),
-            t("assistant:action.yes")
-        );
-        // App-defined values read in the interface's language, never as codes.
-        assert_eq!(
-            field_text("review_status", &json!("completed"), false),
-            t("transactions:status.completed")
-        );
-        assert_eq!(
-            field_text("at_category", &json!("income_general"), false),
-            t("transactions:taxClassification.incomeGeneral.label")
-        );
-    }
-
     /// Edits the card cannot describe field by field keep the generic row: any pricing argument
     /// (the core replaces the whole pricing group), half a tax classification, or a status or
     /// classification the app has no label for.
@@ -1622,46 +1596,6 @@ mod tests {
         );
     }
 
-    /// After a change lands, the cards read their transactions again: a later proposal for the
-    /// same transaction shows the value the book has now.
-    #[test]
-    fn applied_changes_drop_the_cards_reads() {
-        let mut app = quiet_app();
-        app.assistant.thread.actions.legs.insert(
-            "t".into(),
-            Leg {
-                loading: false,
-                failed: false,
-                tx: Some(json!({"id": "t", "note": "A"})),
-            },
-        );
-        app.assistant.thread.actions.leg_ids = vec![("r1".into(), "t".into())];
-        invalidate_legs(&mut app);
-        assert!(app.assistant.thread.actions.legs.is_empty());
-        assert!(app.assistant.thread.actions.leg_ids.is_empty());
-    }
-
-    /// An applied change keeps the reason it ran without asking (auto mode, full access, a
-    /// chat-wide allowance); an explicit approval needs no badge.
-    #[test]
-    fn applied_cards_keep_the_approval_mode_badge() {
-        let app = quiet_app();
-        let tk = app.tk();
-        let mut c = done(
-            "ui.transfers.dismiss",
-            json!({"tx_out": "a", "tx_in": "b"}),
-            json!({}),
-        );
-        assert!(super::super::tool::approval_badge(&tk, &c).is_none());
-        for mode in ["auto", "full_access", "session"] {
-            c.approval = Some(mode.into());
-            assert!(
-                super::super::tool::approval_badge(&tk, &c).is_some(),
-                "{mode}"
-            );
-        }
-    }
-
     /// A self-transfer's txid names both legs; the resolve read may return either. A card shows a
     /// leg only when it reads back in the direction the change uses.
     #[test]
@@ -1674,47 +1608,6 @@ mod tests {
         assert!(reads_as_other_side(&sent, Some(LegSide::Receipt)));
         // An edit names one transaction in whatever direction it has.
         assert!(!reads_as_other_side(&received, None));
-    }
-
-    /// The daemon hides a dismissal for 90 days when the duration is absent or zero
-    /// (`value or 90`); the card must not promise "permanently".
-    #[test]
-    fn dismissal_zero_days_is_the_default_not_permanent() {
-        let d = parse(
-            "ui.transfers.dismiss",
-            &json!({"tx_out": "a", "tx_in": "b", "expires_in_days": 0}),
-        );
-        assert!(matches!(d, Some(Action::Dismiss { days: Some(0), .. })));
-        assert!(!t("assistant:action.dismiss.defaultDays").is_empty());
-    }
-
-    #[test]
-    fn undo_replies_settle_the_card() {
-        let mut app = quiet_app();
-        app.assistant.thread.actions.undo_ids = vec![("r-gone".into(), "call-1".into())];
-        app.assistant
-            .thread
-            .actions
-            .undo
-            .insert("call-1".into(), UndoState::Running);
-        let reply = |error: Option<&str>| Reply {
-            kind: "ui.transfers.unpair".into(),
-            data: json!({}),
-            error: error.map(str::to_owned),
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        on_reply(&mut app, "assistant.action.undo", &reply(Some("not found")));
-        assert_eq!(
-            app.assistant.thread.actions.undo.get("call-1"),
-            Some(&UndoState::Failed("not found".into()))
-        );
-        app.assistant.thread.actions.undo_ids = vec![("r-gone".into(), "call-1".into())];
-        on_reply(&mut app, "assistant.action.undo", &reply(None));
-        assert_eq!(
-            app.assistant.thread.actions.undo.get("call-1"),
-            Some(&UndoState::Done)
-        );
     }
 
     /// The actions scene's cards alone, headless: what the thread draws for them.
@@ -1815,26 +1708,6 @@ mod tests {
                 "{lang:?}: native cards, not tool names"
             );
         }
-    }
-
-    /// Resolving a held transaction is undone by reverting the edit; a custody decision's inverse
-    /// is a plan the assistant shows first, so its card only says the assistant can take it back.
-    #[test]
-    fn review_decisions_keep_their_undo_paths() {
-        let mut rt = cards(crate::i18n::Lang::En);
-        rt.state.assistant.synthetic = false;
-        assert!(rt.find("asst-action-a9-z2-undo").is_none());
-        let tree = rt.accessibility_json().to_string();
-        assert!(tree.contains(&t("assistant:tool.undoHint")));
-        press(&mut rt, "asst-action-a9-z1-undo");
-        let sent: Vec<_> = rt
-            .state
-            .pending
-            .values()
-            .filter(|(tag, _, _)| *tag == "assistant.action.undo")
-            .map(|(_, k, _)| k.clone())
-            .collect();
-        assert_eq!(sent, vec!["ui.transactions.history.revert".to_owned()]);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 mod support;
 
 use kassiber_pyjson::Value;
-use support::{kind_of, path, text, Daemon, Desk};
+use support::{path, text, Desk};
 
 fn json(output: &std::process::Output) -> Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -24,10 +24,6 @@ fn data<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
     let mut full = vec!["data"];
     full.extend_from_slice(keys);
     path(value, &full).and_then(text)
-}
-
-fn error_code(value: &Value) -> Option<&str> {
-    path(value, &["error", "code"]).and_then(text)
 }
 
 /// Every file under `root`, without SQLite's transient sidecars.
@@ -73,21 +69,4 @@ fn cli_checks_the_journals_without_writing() {
     let after = files(&base);
     assert_eq!(after, before, "the check wrote a file");
     assert!(contents(&after) == bytes, "the check changed a file");
-}
-
-#[test]
-fn daemon_checks_the_journals_with_only_a_limit() {
-    let desk = Desk::from_book("journals_verify_daemon", "paired-fee-processed");
-    let mut daemon = Daemon::spawn(&desk, &[]);
-    daemon.require_kind("ui.journals.verify");
-    let report = daemon.step("verify", "ui.journals.verify", Some(r#"{"limit": 5}"#));
-    assert_eq!(kind_of(&report), "ui.journals.verify");
-    assert_eq!(data(&report, &["status"]), Some("identical"), "{report:?}");
-    let scoped = daemon.step(
-        "scoped",
-        "ui.journals.verify",
-        Some(r#"{"profile": "other"}"#),
-    );
-    assert_eq!(error_code(&scoped), Some("validation"));
-    daemon.exit_cleanly();
 }

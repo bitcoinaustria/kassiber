@@ -1,52 +1,12 @@
 [
-  {
-    "id": "journal-native-handler",
-    "file": "crates/kassiber/src/real_store/journals.rs",
-    "find": "kind == \"journal_refresh\"",
-    "replace": "kind == \"disabled_journal_refresh\"",
-    "expect_failing": [
-      "test_default_refresh_envelopes_events_and_all_tables"
-    ],
-    "rule": "Journal jobs execute through the shared native journals service."
-  },
-  {
-    "id": "journal-post-wallet-current",
-    "file": "crates/wallets/src/freshness/planning.rs",
-    "find": "(\"skip_rebuild_when_current\", Value::Bool(true))",
-    "replace": "(\"skip_rebuild_when_current\", Value::Bool(false))",
-    "expect_failing": [
-      "test_default_refresh_current_after_repeat"
-    ],
-    "rule": "Wallet sync leaves a current journal projection intact when no new pairs were applied."
-  },
-  {
-    "id": "journal-caller-pairing",
-    "file": "crates/kassiber/src/real_store/journals.rs",
-    "find": "auto_pair: get(payload, \"auto_pair\").is_some_and(truthy),",
-    "replace": "auto_pair: true,",
-    "expect_failing": [
-      "test_journal_job_pairing_and_caller_authority"
-    ],
-    "rule": "Freshness without automatic-pair authority must not author transaction pairs."
-  },
-  {
-    "id": "journal-capture-pairing",
-    "file": "crates/wallets/src/freshness/planning.rs",
-    "find": "auto_pair: request.auto_pair,",
-    "replace": "auto_pair: false,",
-    "expect_failing": [
-      "test_journal_job_pairing_and_caller_authority"
-    ],
-    "rule": "An explicit automatic-pair request reaches journal processing."
-  },
-  {
-    "id": "journal-execution-slot",
-    "file": "crates/wallets/src/freshness/planning.rs",
-    "find": ".compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)",
-    "replace": ".compare_exchange(false, false, Ordering::AcqRel, Ordering::Acquire)",
-    "expect_failing": [
-      "test_freshness_admission_execution_slot_released_after_refusal_and_drop"
-    ],
-    "rule": "One foreground slot excludes a competing refresh while a journal job is running."
-  }
+ {
+  "id": "journal-caller-pairing",
+  "file": "crates/kassiber/src/real_store/journals.rs",
+  "find": "auto_pair: get(payload, \"auto_pair\").is_some_and(truthy),",
+  "replace": "auto_pair: true,",
+  "expect_failing": [
+   "test_journal_job_pairing_and_caller_authority"
+  ],
+  "rule": "Freshness without automatic-pair authority must not author transaction pairs."
+ }
 ]

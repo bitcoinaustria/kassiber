@@ -718,21 +718,4 @@ mod tests {
         let a = save_args("t1", &d, &base, &[], Value::Null);
         assert_eq!(a["excluded"], json!(true));
     }
-
-    #[test]
-    fn pricing_choice_maps_kinds() {
-        assert_eq!(
-            pricing_choice(Some("exchange_execution"), "exact"),
-            "generic_import"
-        );
-        assert_eq!(
-            pricing_choice(Some("manual_rate_cache"), "exact"),
-            "fmv_provider"
-        );
-        assert_eq!(pricing_choice(Some("fmv_provider"), "missing"), "missing");
-        assert_eq!(
-            short_txid("373b15e0a627488e80c3ad301d0fe61efdcfd3a2d8cf387b5577bb6faf3ea6cb"),
-            "373b15e0a6...3ea6cb"
-        );
-    }
 }

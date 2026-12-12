@@ -164,7 +164,7 @@ chart's events.
 
 ## Stability
 
-The machine envelope is one of Kassiber's key contracts. `crates/envelope/tests/golden.rs` pins its builders, and the recorded CLI smoke sessions that `scripts/replay-sessions.sh` replays pin whole command envelopes.
+The machine envelope is one of Kassiber's key contracts. `crates/envelope/tests/golden.rs` pins its builders, and the black-box transcripts under `crates/kassiber/tests/black_box/golden` pin whole command envelopes.
 
 For automation:
 

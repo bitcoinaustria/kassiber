@@ -1282,7 +1282,6 @@ mod tests {
         assert_eq!(views, failing.postings_json(locate, &exact).err());
         assert_eq!(views, Some("conversion of 9.5".to_owned()));
     }
-
     #[test]
     fn domain_balance_matches_for_machine_and_big_integers() {
         let btc = json!({"event_key": {"network": "regtest"}, "asset": "BTC"});

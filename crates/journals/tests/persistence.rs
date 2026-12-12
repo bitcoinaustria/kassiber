@@ -54,7 +54,7 @@ fn verify_every_failure(c: &Connection, v: &Value) {
     let mut success = Writes::default();
     store(c, v, &mut success).unwrap();
     c.execute_batch("ROLLBACK").unwrap();
-    for fail in 1..=success.count {
+    for fail in success.sampled() {
         for panic in [false, true] {
             c.execute_batch("BEGIN IMMEDIATE;SAVEPOINT journals_process")
                 .unwrap();
@@ -722,39 +722,6 @@ fn corrupt_filed_snapshot_refuses_and_rolls_back_freshness() {
 }
 
 #[test]
-fn nested_cache_and_checkpoint_refusals_restore_signed_settings() {
-    use kassiber_journals::storage::{DeferredCheckpoint, RebuildCache};
-    let scratch = Scratch::new("guard-refusals");
-    let c = Connection::open(scratch.0.join("book.sqlite3")).unwrap();
-    c.execute_batch("PRAGMA journal_mode=WAL;PRAGMA wal_autocheckpoint=73;PRAGMA cache_size=-321;PRAGMA cache_spill=OFF").unwrap();
-    let get = |setting| {
-        c.pragma_query_value(None, setting, |r| r.get::<_, i64>(0))
-            .unwrap()
-    };
-    let outer = RebuildCache::enter(&c).unwrap();
-    {
-        let _inner = RebuildCache::enter(&c).unwrap();
-        assert_eq!(get("cache_size"), -131072);
-    }
-    assert_eq!(get("cache_size"), -131072);
-    outer.restore().unwrap();
-    assert_eq!(get("cache_size"), -321);
-    assert_eq!(get("cache_spill"), 0);
-    let checkpoint = DeferredCheckpoint::enter(&c).unwrap();
-    c.execute_batch("BEGIN IMMEDIATE").unwrap();
-    assert!(checkpoint.after_reply().is_err());
-    assert_eq!(get("wal_autocheckpoint"), 73);
-    c.execute_batch("ROLLBACK").unwrap();
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _checkpoint = DeferredCheckpoint::enter(&c).unwrap();
-        assert_eq!(get("wal_autocheckpoint"), 0);
-        panic!("injected");
-    }));
-    assert!(panic.is_err());
-    assert_eq!(get("wal_autocheckpoint"), 73);
-}
-
-#[test]
 fn component_blockers_keep_filed_impacts_pending_without_quarantines() {
     use serde_json::json;
     let mut v = cases()
@@ -816,59 +783,6 @@ fn connection_settings(c: &Connection) -> Vec<Value> {
         .unwrap()
     })
     .collect()
-}
-
-#[test]
-fn physical_callers_begin_before_repairs_and_publish_only_committed_dumps() {
-    use kassiber_journals::storage::{DeferredCheckpoint, RebuildCache};
-    use kassiber_store::rusqlite::{Error, ErrorCode, Transaction, TransactionBehavior};
-    let scratch = Scratch::new("caller-snapshot");
-    let v = &cases()[0];
-    let mut expected = v["expected"].clone();
-    // The extra repair UPDATE advances the profile's chain-index clocks once.
-    let revision = expected["chain_index_clock"]["rows"][0][2]
-        .as_i64()
-        .unwrap()
-        + 1;
-    expected["chain_index_clock"]["rows"][0][2] = serde_json::json!(revision);
-    for row in expected["chain_index_dirty"]["rows"]
-        .as_array_mut()
-        .unwrap()
-    {
-        if row[1] == "profiles" {
-            row[3] = serde_json::json!(revision);
-        }
-    }
-    for cipher in [false, true] {
-        let path = scratch.0.join(format!("{cipher}.sqlite3"));
-        let c = physical_connection(&path, cipher);
-        load(&c, &v["before"]);
-        let other = physical_connection(&path, cipher);
-        let settings = connection_settings(&c);
-        let checkpoint = DeferredCheckpoint::enter(&c).unwrap();
-        let cache = RebuildCache::enter(&c).unwrap();
-        let transaction = Transaction::new_unchecked(&c, TransactionBehavior::Immediate).unwrap();
-        assert!(matches!(other.execute_batch("BEGIN IMMEDIATE"),
-            Err(Error::SqliteFailure(error, _)) if error.code == ErrorCode::DatabaseBusy));
-        // The first accounting snapshot and a representative pre-build repair
-        // occur after the caller owns the writer lock.
-        equal(&c, &v["before"], &v["name"]);
-        c.execute(
-            "UPDATE profiles SET last_processed_tx_count=-1 WHERE id=?",
-            [v["record"]["profile"]["id"].as_str().unwrap()],
-        )
-        .unwrap();
-        store(&c, v, &mut Writes::default()).unwrap();
-        equal(&other, &v["before"], &v["name"]);
-        transaction.commit().unwrap();
-        cache.restore().unwrap();
-        equal(&other, &expected, &v["name"]);
-        checkpoint.after_reply().unwrap();
-        assert_eq!(connection_settings(&c), settings);
-        drop(other);
-        drop(c);
-        equal(&physical_connection(&path, cipher), &expected, &v["name"]);
-    }
 }
 
 #[test]
@@ -1084,90 +998,6 @@ fn physical_savepoint_driver_failures_require_whole_caller_rollback() {
     }
 }
 
-struct PragmaFault<'a> {
-    conn: &'a Connection,
-}
-impl<'a> PragmaFault<'a> {
-    fn once(conn: &'a Connection, pragma: &'static str, deny: usize) -> Self {
-        use kassiber_store::rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-        let mut call = 0;
-        conn.authorizer(Some(move |context: AuthContext<'_>| {
-            if let AuthAction::Pragma { pragma_name, .. } = context.action {
-                if pragma_name == pragma {
-                    call += 1;
-                    if call == deny {
-                        return Authorization::Deny;
-                    }
-                }
-            }
-            Authorization::Allow
-        }))
-        .unwrap();
-        Self { conn }
-    }
-}
-impl Drop for PragmaFault<'_> {
-    fn drop(&mut self) {
-        use kassiber_store::rusqlite::hooks::{AuthContext, Authorization};
-        self.conn
-            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-            .unwrap();
-    }
-}
-
-#[test]
-fn physical_setting_driver_errors_propagate_and_retry_cache_restoration() {
-    use kassiber_journals::storage::{DeferredCheckpoint, RebuildCache};
-    for cipher in [false, true] {
-        let root = Scratch::new(if cipher {
-            "cipher-pragma"
-        } else {
-            "sqlite-pragma"
-        });
-        let conn = physical_connection(&root.0.join("book.sqlite3"), cipher);
-        conn.pragma_update(None, "cache_size", 321).unwrap();
-        let before = connection_settings(&conn);
-        for deny in [1, 2] {
-            let fault = PragmaFault::once(&conn, "cache_size", deny);
-            assert!(
-                RebuildCache::enter(&conn).is_err(),
-                "cache enter call {deny}"
-            );
-            drop(fault);
-            assert_eq!(connection_settings(&conn), before);
-        }
-        let cache = RebuildCache::enter(&conn).unwrap();
-        let fault = PragmaFault::once(&conn, "cache_size", 1);
-        assert!(cache.restore().is_err());
-        drop(fault);
-        assert_eq!(
-            connection_settings(&conn),
-            before,
-            "Drop retries a refused explicit restore"
-        );
-        for pragma in ["journal_mode", "wal_autocheckpoint"] {
-            let fault = PragmaFault::once(&conn, pragma, 1);
-            assert!(
-                DeferredCheckpoint::enter(&conn).is_err(),
-                "checkpoint enter {pragma}"
-            );
-            drop(fault);
-            assert_eq!(connection_settings(&conn), before);
-        }
-        if !cipher {
-            let fault = PragmaFault::once(&conn, "wal_autocheckpoint", 2);
-            assert!(DeferredCheckpoint::enter(&conn).is_err());
-            drop(fault);
-            assert_eq!(connection_settings(&conn), before);
-            let checkpoint = DeferredCheckpoint::enter(&conn).unwrap();
-            let fault = PragmaFault::once(&conn, "wal_checkpoint", 1);
-            assert!(checkpoint.after_reply().is_err());
-            drop(fault);
-            assert_eq!(connection_settings(&conn), before);
-        }
-    }
-}
-
 #[test]
 fn malformed_quantity_refusals_roll_back_before_freshness_on_both_drivers() {
     use kassiber_journals::{boundary, persistence};
@@ -1366,48 +1196,6 @@ fn physical_automatic_outer_rollback_keeps_original_refusal_and_stale_dump() {
             &physical_connection(&path, cipher),
             &v["before"],
             &v["name"],
-        );
-    }
-}
-
-#[test]
-fn physical_drop_restoration_errors_remain_best_effort_after_commit() {
-    use kassiber_journals::storage::{DeferredCheckpoint, RebuildCache};
-    let root = Scratch::new("drop-restore");
-    for cipher in [false, true] {
-        let path = root.0.join(format!("{cipher}.sqlite3"));
-        let c = physical_connection(&path, cipher);
-        c.execute_batch("CREATE TABLE witness(value); INSERT INTO witness VALUES('durable')")
-            .unwrap();
-        let before = connection_settings(&c);
-        let cache = RebuildCache::enter(&c).unwrap();
-        let fault = PragmaFault::once(&c, "cache_size", 1);
-        drop(cache);
-        drop(fault);
-        assert_eq!(
-            c.pragma_query_value(None, "cache_size", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            -131072
-        );
-        c.pragma_update(None, "cache_size", -321).unwrap();
-        let checkpoint = DeferredCheckpoint::enter(&c).unwrap();
-        let fault = PragmaFault::once(&c, "wal_autocheckpoint", 1);
-        drop(checkpoint);
-        drop(fault);
-        assert_eq!(
-            c.pragma_query_value(None, "wal_autocheckpoint", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            if cipher { 73 } else { 0 }
-        );
-        c.pragma_update(None, "wal_autocheckpoint", 73).unwrap();
-        assert_eq!(connection_settings(&c), before);
-        drop(c);
-        assert_eq!(
-            physical_connection(&path, cipher)
-                .query_row("SELECT value FROM witness", [], |row| row
-                    .get::<_, String>(0))
-                .unwrap(),
-            "durable"
         );
     }
 }

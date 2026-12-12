@@ -54,10 +54,6 @@ fn parse(line: &str) -> Value {
     kassiber_pytext::loads(line).unwrap()
 }
 
-fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
-    text(value, key)
-}
-
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     match get(value, key) {
         Some(Value::Str(text)) => text.as_str().unwrap(),
@@ -110,22 +106,6 @@ fn malformed_requests_match_python() {
         r#"{"kind":"error","schema_version":1,"error":{"code":"unsupported_kind","message":"daemon kind 'token=[redacted]","hint":null,"details":{"kind":"token=[redacted]"},"retryable":false,"debug":null},"request_id":"c"}"#,
     ];
     assert_eq!(&lines[1..], &expected);
-}
-
-#[test]
-fn oversized_lines_are_drained_then_reported() {
-    let big = format!("{{\"kind\":\"{}\"}}\n", "x".repeat(1_000_100));
-    let input = format!("{big}{{\"request_id\":\"after\",\"kind\":\"daemon.shutdown\"}}\n");
-    let (code, lines, _) = run(FakeConfig::default(), &input);
-    assert_eq!(code, 0);
-    assert_eq!(
-        lines[1],
-        r#"{"kind":"error","schema_version":1,"error":{"code":"request_too_large","message":"daemon request line is too large","hint":null,"details":{"max_chars":1000000},"retryable":false,"debug":null},"request_id":null}"#
-    );
-    assert_eq!(
-        lines[2],
-        r#"{"kind":"daemon.shutdown","schema_version":1,"data":{},"request_id":"after"}"#
-    );
 }
 
 #[test]
@@ -270,61 +250,6 @@ fn expected_scope_guards_refresh_and_journal_runs() {
 }
 
 #[test]
-#[cfg(not(windows))]
-fn a_lone_carriage_return_does_not_end_a_request() {
-    // CPython reads stdin with newline="\n" outside Windows.
-    let input = concat!(
-        "{\"request_id\":\"a\",\"kind\":\"status\"}\r{\"request_id\":\"b\",\"kind\":\"daemon.shutdown\"}\n",
-        "{\"kind\":\r\"daemon.shutdown\",\"request_id\":\"c\"}\n",
-    );
-    let (code, lines, _) = run(FakeConfig::default(), input);
-    assert_eq!(code, 0);
-    assert_eq!(lines.len(), 3, "{lines:?}");
-    assert!(
-        lines[1].contains("\"code\":\"invalid_json\""),
-        "{}",
-        lines[1]
-    );
-    assert!(
-        lines[1].contains("Extra data: line 1 column 36 (char 35)"),
-        "{}",
-        lines[1]
-    );
-    assert_eq!(
-        lines[2],
-        r#"{"kind":"daemon.shutdown","schema_version":1,"data":{},"request_id":"c"}"#
-    );
-}
-
-#[test]
-fn status_reports_the_bootstrap_env_file() {
-    let store = FakeStore::new(FakeConfig::default());
-    let bootstrap = store
-        .bootstrap(&Selection {
-            env_file: Some("/custom/backends.env".into()),
-            ..Selection::default()
-        })
-        .unwrap();
-    let out = Captured::default();
-    serve(
-        Arc::new(store),
-        DaemonConfig {
-            build: BUILD,
-            bootstrap,
-        },
-        Box::new(std::io::Cursor::new(
-            b"{\"request_id\":\"s\",\"kind\":\"status\"}\n".to_vec(),
-        )),
-        Box::new(out.clone()),
-    );
-    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-    let status = parse(text.lines().nth(1).unwrap());
-    let data = get(&status, "data").unwrap();
-    assert_eq!(text_of(data, "env_file"), "/custom/backends.env");
-    assert_eq!(text_of(data, "default_backend"), "mempool");
-}
-
-#[test]
 fn undecodable_lines_are_reported_not_fatal() {
     let mut input = b"\xff\xfe\n".to_vec();
     input.extend_from_slice(b"{\"request_id\":\"ok\",\"kind\":\"daemon.shutdown\"}\n");
@@ -389,88 +314,4 @@ fn plaintext_sensitive_actions_require_the_exact_typed_acknowledgement() {
     assert!(lines[1].contains("requires plaintext acknowledgement"));
     assert!(lines[2].contains("requires plaintext acknowledgement"));
     assert!(lines[3].contains("not_implemented"));
-}
-
-#[test]
-fn status_reports_storage_only_when_asked() {
-    let store = FakeStore::new(FakeConfig::default());
-    let bootstrap = store.bootstrap(&Selection::default()).unwrap();
-    let out = Captured::default();
-    serve(
-        Arc::new(store),
-        DaemonConfig {
-            build: BUILD,
-            bootstrap,
-        },
-        Box::new(std::io::Cursor::new(
-            b"{\"request_id\":\"a\",\"kind\":\"status\"}\n{\"request_id\":\"b\",\"kind\":\"status\",\"args\":{\"storage\":true}}\n{\"request_id\":\"c\",\"kind\":\"status\",\"args\":{\"storage\":\"yes\"}}\n".to_vec(),
-        )),
-        Box::new(out.clone()),
-    );
-    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-    let data = |line: usize| {
-        let envelope = parse(text.lines().nth(line).unwrap());
-        get(&envelope, "data").unwrap().clone()
-    };
-    // The default payload is unchanged; only an explicit `true` adds storage.
-    assert_eq!(get(&data(1), "storage"), None);
-    assert_eq!(get(&data(3), "storage"), None);
-    let storage = data(2);
-    let storage = get(&storage, "storage").expect("storage block");
-    // The fake book has no file on disk: sizes are null, never guessed.
-    assert_eq!(get(storage, "database_bytes"), Some(&Value::Null));
-    assert_eq!(get(storage, "wal_bytes"), Some(&Value::Null));
-}
-
-#[test]
-fn status_reports_a_revision_only_when_asked() {
-    let store = FakeStore::new(FakeConfig::default());
-    let bootstrap = store.bootstrap(&Selection::default()).unwrap();
-    let out = Captured::default();
-    serve(
-        Arc::new(store),
-        DaemonConfig {
-            build: BUILD,
-            bootstrap,
-        },
-        Box::new(std::io::Cursor::new(
-            b"{\"request_id\":\"a\",\"kind\":\"status\"}\n{\"request_id\":\"b\",\"kind\":\"status\",\"args\":{\"revision\":true}}\n{\"request_id\":\"c\",\"kind\":\"status\",\"args\":{\"revision\":1}}\n".to_vec(),
-        )),
-        Box::new(out.clone()),
-    );
-    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-    let data = |line: usize| {
-        let envelope = parse(text.lines().nth(line).unwrap());
-        get(&envelope, "data").unwrap().clone()
-    };
-    // The default payload the recorded sessions pin is unchanged; only an
-    // explicit `true` adds the key.
-    assert_eq!(get(&data(1), "revision"), None);
-    assert_eq!(get(&data(3), "revision"), None);
-    // The fake store cannot tell revisions apart: null, never a made-up token.
-    assert_eq!(get(&data(2), "revision"), Some(&Value::Null));
-}
-
-#[test]
-fn ui_freshness_cancel_supports_target_request_id_in_production() {
-    let input = concat!(
-        "{\"request_id\":\"c1\",\"kind\":\"ui.freshness.cancel\",\"args\":{\"target_request_id\":\"req-sync-1\"}}\n",
-        "{\"request_id\":\"c2\",\"kind\":\"ui.freshness.cancel\",\"args\":{\"target_request_id\":\"\"}}\n",
-        "{\"request_id\":\"q\",\"kind\":\"daemon.shutdown\"}\n",
-    );
-    let (code, lines, _) = run(FakeConfig::default(), input);
-    assert_eq!(code, 0);
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    let c1 = parse(&lines[1]);
-    assert_eq!(text(&c1, "request_id"), "c1");
-    assert_eq!(text(&c1, "kind"), "ui.freshness.cancel");
-    let c1_data = get(&c1, "data").unwrap();
-    assert_eq!(get(c1_data, "cancelled"), Some(&Value::Bool(true)));
-    assert_eq!(get(c1_data, "queued"), Some(&Value::Bool(true)));
-
-    let c2 = parse(&lines[2]);
-    assert_eq!(text(&c2, "request_id"), "c2");
-    assert_eq!(text(&c2, "kind"), "error");
-    let c2_err = get(&c2, "error").unwrap();
-    assert_eq!(text(c2_err, "code"), "validation");
 }

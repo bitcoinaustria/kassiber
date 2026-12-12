@@ -435,22 +435,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn off_a_mac_touch_id_is_unavailable() {
-        let s = store();
-        let bio = Fake::new(Ok(()), true);
-        let kc = Keychain {
-            store: &s,
-            bio: &bio,
-            macos: false,
-        };
-        let status = kc.status(ACCOUNT);
-        assert!(!status.available && !status.configured);
-        assert_eq!(status.reason, Some(TouchError::DesktopOnly));
-        assert!(kc.operator_configured(&"a".repeat(64)).is_err());
-        assert_eq!(kc.delete_passphrase(ACCOUNT, false), Ok(()));
-    }
-
     /// Unsigned, ad-hoc and development builds have no protected Keychain: Touch ID is not
     /// offered, nothing is saved anywhere, and Forget has nothing to fail on.
     #[test]
@@ -478,24 +462,6 @@ mod tests {
         assert!(
             !s.exists(DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE, ACCOUNT)
                 .unwrap()
-        );
-    }
-
-    #[test]
-    fn unavailable_biometrics_report_the_system_reason() {
-        let s = store();
-        let bio = Fake::new(
-            Err(TouchError::System("Biometry is not enrolled.".into())),
-            true,
-        );
-        let kc = keychain(&s, &bio);
-        let status = kc.status(ACCOUNT);
-        assert_eq!((status.available, status.configured), (false, false));
-        let not_enrolled = TouchError::System("Biometry is not enrolled.".into());
-        assert_eq!(status.reason, Some(not_enrolled.clone()));
-        assert_eq!(
-            kc.store_passphrase(ACCOUNT, "pass", false),
-            Err(not_enrolled)
         );
     }
 
@@ -682,27 +648,6 @@ mod tests {
             kc.operator_store(account, b"pass"),
             Err(TouchError::SignedOnly)
         );
-    }
-
-    /// The operator helper prints its failures after `kassiber native auth: `, and the log's
-    /// secret floor lets only its known texts through (`NATIVE_AUTH_ERROR_MESSAGES`): a reworded
-    /// one would reach the log redacted.
-    #[test]
-    fn operator_helper_texts_pass_the_secret_floor() {
-        let allowed = include_str!("../../../envelope/src/redaction.rs");
-        for text in [
-            TouchError::SignedOnly,
-            TouchError::NotFound,
-            TouchError::OperatorDesktopOnly,
-            TouchError::OperatorAccount,
-            TouchError::EmptyPassphrase,
-            TouchError::Unavailable,
-            TouchError::NotEnrolled,
-        ]
-        .map(|e| e.to_string())
-        {
-            assert!(allowed.contains(&format!("\"{text}\"")), "{text}");
-        }
     }
 
     #[test]

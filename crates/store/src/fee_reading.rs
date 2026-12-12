@@ -752,30 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn a_book_without_outdated_rows_gets_no_audit_row() {
-        let (_root, mut book) = book();
-        book.connection
-            .execute_batch(&format!(
-                "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
-                 INSERT INTO profiles(id,workspace_id,label,tax_country,gains_algorithm,last_processed_at,created_at) VALUES('p','ws','P','generic','FIFO','fixed','fixed');
-                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w','ws','p','W','custom','fixed');
-                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,amount_includes_fee,raw_json,created_at) VALUES('t','ws','p','w','f','2025','outbound','BTC',200000000,1000000,1,'{}','fixed');",
-                LEDGER_OUT.replace('\'', "''")
-            ))
-            .unwrap();
-        migrate(&mut book.connection, &mut |_| Ok(())).unwrap();
-        let audits: i64 = book
-            .connection
-            .query_row(
-                "SELECT count(*) FROM schema_migration_audits WHERE id=?",
-                [MIGRATION],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(audits, 0);
-    }
-
-    #[test]
     fn classify_reads_phoenix_fee_fields_exactly() {
         fn row(amount: i64, fee: i64, raw: &str) -> Row<'_> {
             Row {

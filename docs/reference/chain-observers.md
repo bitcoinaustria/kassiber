@@ -801,9 +801,8 @@ sidecar links both pinned crates statically on every packaged platform.
 
 The Rust observers are tested in `crates/wallets`: `bdk/tests.rs`,
 `lwk/tests.rs` and `fetch/tests.rs` (route reasons, the compatibility
-fetchers, Core and Silent Payments), the observer-state and publication
-tests, and the recorded wallet-sync sessions that `scripts/replay-sessions.sh`
-replays. The regtest lanes ([testing](testing.md)) keep the live
+fetchers, Core and Silent Payments), and the observer-state and publication
+tests. The regtest lanes ([testing](testing.md)) keep the live
 restart, reorg and replacement checks. The list below is the Python
 inventory at the time of the migration (historical; see the note at the
 top):

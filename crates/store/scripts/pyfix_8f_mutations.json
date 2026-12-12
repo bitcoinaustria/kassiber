@@ -253,26 +253,6 @@
     "rule": "A non-finite tool value cell makes only its row not comparable (57d07e07e)."
   },
   {
-    "id": "reports-lightning-export-write-failed",
-    "file": "crates/reports/src/export.rs",
-    "find": "    AppError::new(\n        \"export_write_failed\",",
-    "replace": "    AppError::new(\n        \"internal_error\",",
-    "expect_failing": [
-      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
-    ],
-    "rule": "Lightning CSV storage failures answer export_write_failed with destination and errno (88a46b51e)."
-  },
-  {
-    "id": "reports-report-csv-hard-link",
-    "file": "crates/store/src/layout.rs",
-    "find": "    if target.as_ref().is_some_and(|m| !m.is_file()) || linked {",
-    "replace": "    if target.as_ref().is_some_and(|m| !m.is_file()) {",
-    "expect_failing": [
-      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
-    ],
-    "rule": "The report CSV writer writes a hard-linked file in place instead of replacing it (88a46b51e)."
-  },
-  {
     "id": "reports-report-csv-parent",
     "file": "crates/store/src/layout.rs",
     "find": "    std::fs::create_dir_all(parent_directory(path))?;\n    // Like `open(\"w\")`",

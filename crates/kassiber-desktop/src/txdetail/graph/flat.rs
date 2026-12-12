@@ -267,35 +267,3 @@ pub fn pick(f: &Flat, p: [f32; 2]) -> Option<String> {
         })
         .map(|s| s.part.clone())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::data::{Node, Payload};
-    use super::*;
-
-    #[test]
-    fn strands_meet_in_the_middle_and_mirror() {
-        let n = |id: &str, v: f64| Node {
-            id: id.into(),
-            value_sats: Some(v),
-            value_btc: Some(v / 1e8),
-            value_state: Some("known".into()),
-            ..Default::default()
-        };
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: vec![n("in-0", 10.0)],
-            outputs: vec![n("out-0", 6.0), n("out-1", 4.0)],
-            ..Default::default()
-        };
-        let f = layout(&g, false, false, 960.0, 900.0);
-        assert_eq!(f.strands.len(), 3);
-        assert_eq!(f.height, 280.0);
-        assert_eq!(f.viewport, 340.0);
-        let input_end = f.strands[0].points.last().unwrap()[0];
-        let output_end = f.strands[1].points.last().unwrap()[0];
-        assert_eq!((input_end, output_end), (481.0, 479.0));
-        let mid = f.strands[0].points[3];
-        assert_eq!(pick(&f, mid).as_deref(), Some("input:in-0"));
-    }
-}

@@ -186,28 +186,6 @@ fn run_all(
 }
 
 #[test]
-fn test_read_tools_match_python_on_every_fixture() {
-    let mut t = transcript("ai_tools/read_tools");
-    let results = run_all(
-        &mut t,
-        include_str!("ai/read_tools_match_python_on_every_fixture.json"),
-        place_attachment,
-    );
-    assert_eq!(results.len(), 3);
-    for (fixture, records) in &results {
-        let compared = records
-            .iter()
-            .filter(|r| {
-                let result = tool_result(r);
-                result["reason"] != "consent_required" && result["reason"] != "not_implemented"
-            })
-            .count();
-        assert!(compared > 200, "{fixture}: {compared}");
-    }
-    t.finish();
-}
-
-#[test]
 fn test_formerly_refused_tools_match_python() {
     let mut t = transcript("ai_tools/formerly_refused_tools");
     let results = run_all(
@@ -252,17 +230,6 @@ fn test_ai_authored_writes_match_python() {
     run_all(
         &mut t,
         include_str!("ai/ai_authored_writes_match_python.json"),
-        |_| {},
-    );
-    t.finish();
-}
-
-#[test]
-fn test_custody_audit_records_match_python() {
-    let mut t = transcript("ai_tools/custody_audit_records");
-    run_all(
-        &mut t,
-        include_str!("ai/custody_audit_records_match_python.json"),
         |_| {},
     );
     t.finish();

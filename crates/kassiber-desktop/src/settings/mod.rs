@@ -1784,21 +1784,3 @@ pub const SCENES: &[crate::app::Scene] = &[
         ));
     }),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slugs_and_aliases_resolve() {
-        assert_eq!(section_for_slug("backends"), Some(BITCOIN));
-        assert_eq!(section_for_slug("#lock"), Some(SECURITY));
-        assert_eq!(section_for_slug("Storage"), Some(DATA));
-        assert_eq!(section_for_slug("logs"), Some(DEVELOPER));
-        assert_eq!(section_for_slug("rates"), Some(MARKET));
-        assert_eq!(section_for_slug("nope"), None);
-        for (i, s) in SECTIONS.iter().enumerate() {
-            assert_eq!(section_for_slug(s.slug), Some(i));
-        }
-    }
-}

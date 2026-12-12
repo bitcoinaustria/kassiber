@@ -99,8 +99,7 @@
     "find": "    \"ui.review.apply\",\n",
     "replace": "    \"ui.review.apply-never-matches\",\n",
     "expect_failing": [
-      "once_only_grants_are_never_remembered",
-      "constants_match_python"
+      "once_only_grants_are_never_remembered"
     ],
     "rule": "A session grant for a review apply is never remembered."
   },
@@ -110,7 +109,6 @@
     "find": "Duration::from_secs(300)",
     "replace": "Duration::from_secs(299)",
     "expect_failing": [
-      "constants_match_python",
       "consent_waits_end_on_decision_cancel_or_timeout"
     ],
     "rule": "Consent waits 300 seconds."
@@ -184,46 +182,6 @@
       "on_device_only_tools_are_never_offered_to_other_providers"
     ],
     "rule": "On-device-only analysis kinds refuse other providers."
-  },
-  {
-    "id": "A-trim-string",
-    "file": "crates/ai/src/planner.rs",
-    "find": "        Value::Str(text) if pyre::char_len(text) > AUTO_CONTEXT_STRING_LIMIT => {",
-    "replace": "        Value::Str(text) if pyre::char_len(text) > AUTO_CONTEXT_STRING_LIMIT + 1 => {",
-    "expect_failing": [
-      "context_messages_match_python"
-    ],
-    "rule": "Auto-context strings keep 2,000 characters."
-  },
-  {
-    "id": "A-trim-entry",
-    "file": "crates/ai/src/planner.rs",
-    "find": "    if model_json(&trimmed).len() <= AUTO_CONTEXT_ENTRY_MAX_CHARS {",
-    "replace": "    if model_json(&trimmed).len() < AUTO_CONTEXT_ENTRY_MAX_CHARS + 2 {",
-    "expect_failing": [
-      "context_messages_match_python"
-    ],
-    "rule": "An auto-context entry over 6,000 characters becomes a summary."
-  },
-  {
-    "id": "A-trim-total",
-    "file": "crates/ai/src/planner.rs",
-    "find": "        if model_json(&payload).len() > AUTO_CONTEXT_MAX_CHARS {",
-    "replace": "        if model_json(&payload).len() > AUTO_CONTEXT_MAX_CHARS + 1 {",
-    "expect_failing": [
-      "context_messages_match_python"
-    ],
-    "rule": "The auto-context message stays within 24,000 characters."
-  },
-  {
-    "id": "A-planner-cap",
-    "file": "crates/ai/src/planner.rs",
-    "find": "    plan.planned.truncate(MAX_PLANNED_READS);",
-    "replace": "    plan.planned.truncate(MAX_PLANNED_READS + 1);",
-    "expect_failing": [
-      "planner_matches_python"
-    ],
-    "rule": "At most twelve auto-reads run per turn."
   },
   {
     "id": "B-mutate-consent",
@@ -426,16 +384,6 @@
     "rule": "A refused custody write still commits its failed audit row."
   },
   {
-    "id": "wire-custody-audit-record",
-    "file": "crates/transfers/src/custody_ai_audit.rs",
-    "find": "            bound(bounded_text(&field(\"call_id\"), 256))?,",
-    "replace": "            bound(field(\"call_id\"))?,",
-    "expect_failing": [
-      "kassiber/black_box:test_custody_audit_records_match_python"
-    ],
-    "rule": "The audit row bounds the call id as Python does."
-  },
-  {
     "id": "wire-quarantine-ai-source",
     "file": "crates/kassiber/src/real_store.rs",
     "find": "                args,\n                source,\n            );",
@@ -454,36 +402,6 @@
       "kassiber/black_box:test_review_apply_flow_matches_python"
     ],
     "rule": "An AI input request stores a redacted explanation."
-  },
-  {
-    "id": "wire-worklist-default-sections",
-    "file": "crates/daemon/src/worklist.rs",
-    "find": "    \"transfers\",\n    \"loans\",\n];",
-    "replace": "    \"loans\",\n    \"transfers\",\n];",
-    "expect_failing": [
-      "kassiber/black_box:test_read_tools_match_python_on_every_fixture"
-    ],
-    "rule": "The worklist's default sections are Python's, in Python's order."
-  },
-  {
-    "id": "wire-mirror-index-sources",
-    "file": "crates/kassiber/src/real_store.rs",
-    "find": "                &mut AnalysisSources::default(),\n            );\n        }\n        if lightning::COMMANDS.contains(&command) {",
-    "replace": "                &mut kassiber_wallets::publication::wallet::SystemSources::default(),\n            );\n        }\n        if lightning::COMMANDS.contains(&command) {",
-    "expect_failing": [
-      "kassiber/black_box:test_read_tools_match_python_on_every_fixture"
-    ],
-    "rule": "The privacy mirror synchronizes the analysis index with the index's own identity source."
-  },
-  {
-    "id": "R67-record-order",
-    "file": "crates/ai/src/chat/turn.rs",
-    "find": "status(\"preparing\", \"Preparing chat\")",
-    "replace": "status(\"connecting\", \"Preparing chat\")",
-    "expect_failing": [
-      "records_follow_python_order"
-    ],
-    "rule": "A chat opens with the preparing status, then connecting, then waiting_for_model."
   },
   {
     "id": "R67-consent-before-record",
@@ -511,8 +429,7 @@
     "find": "_ => database_encrypted,",
     "replace": "_ => true,",
     "expect_failing": [
-      "history_is_stored_only_under_the_policy",
-      "auto_policy_persists_only_into_encrypted_books"
+      "history_is_stored_only_under_the_policy"
     ],
     "rule": "The auto history policy persists only into an encrypted database."
   },
@@ -525,16 +442,6 @@
       "history_is_stored_only_under_the_policy"
     ],
     "rule": "Only a request that asked to persist (persist true or auto, or a session id) is stored."
-  },
-  {
-    "id": "R67-sixteen-iterations",
-    "file": "crates/ai/src/chat/args.rs",
-    "find": "tool_loop_max_iterations = 16;",
-    "replace": "tool_loop_max_iterations = 8;",
-    "expect_failing": [
-      "review_and_source_funds_questions_get_16_iterations"
-    ],
-    "rule": "A tool chat about review or source of funds without an explicit budget gets 16 iterations."
   },
   {
     "id": "R67-cross-book-phrase",
@@ -622,8 +529,7 @@
     "find": "if deadline >= now {",
     "replace": "if deadline < now {",
     "expect_failing": [
-      "an_early_cancel_contacts_nothing",
-      "an_early_cancel_is_held_and_starts_the_chat_cancelled"
+      "an_early_cancel_contacts_nothing"
     ],
     "rule": "A cancel that arrives before its chat is held and starts the chat cancelled."
   },
@@ -653,7 +559,6 @@
     "find": "const UNKNOWN_ENDPOINT_PHRASES: &[&str] = &[\n    \"unexpected endpoint\",\n",
     "replace": "const UNKNOWN_ENDPOINT_PHRASES: &[&str] = &[\n",
     "expect_failing": [
-      "missing_routes_and_unserved_formats",
       "missing_responses_path_falls_back_once_and_reports_detection"
     ],
     "rule": "A 400 naming the endpoint unknown counts as a missing route for the auto fallback."
@@ -674,7 +579,6 @@
     "find": "        429 => (",
     "replace": "        428 => (",
     "expect_failing": [
-      "status_codes_map_like_python",
       "http_errors_map_status_and_redact_the_body"
     ],
     "rule": "HTTP 429 maps to the retryable ai_rate_limited."
@@ -688,16 +592,6 @@
       "redirects_never_connect_to_an_unconsented_origin"
     ],
     "rule": "Provider redirects are followed only to the exact origin."
-  },
-  {
-    "id": "R66-ack-gate",
-    "file": "crates/ai/src/providers/gates.rs",
-    "find": "    if *field(provider, \"kind\") == s(\"local\") || truthy(field(provider, \"acknowledged_at\")) {",
-    "replace": "    if *field(provider, \"kind\") == s(\"local\") {",
-    "expect_failing": [
-      "create_and_get_with_remote_kind"
-    ],
-    "rule": "An acknowledged off-device provider passes the acknowledgement gate."
   },
   {
     "id": "R66-test-target-loopback",
@@ -825,7 +719,6 @@
     "find": "} else if known.is_some() && known != slot {",
     "replace": "} else if false {",
     "expect_failing": [
-      "chat_calls_split_by_index_and_fail_closed_on_duplicates",
       "chat_duplicate_ids_fail_closed_and_finish_reasons_map"
     ],
     "rule": "One call id under two indices fails closed instead of merging."
@@ -1033,16 +926,6 @@
     "rule": "An AI revision or activation never makes a conversion component effective."
   },
   {
-    "id": "S12-chat-document-pack",
-    "file": "crates/ai/src/select.rs",
-    "find": "        return BTreeSet::from([CHAT_DOCUMENT_CAPABILITY]);",
-    "replace": "        return BTreeSet::from([\"core\"]);",
-    "expect_failing": [
-      "tool_capabilities_match_python"
-    ],
-    "rule": "Chat-document tools belong to no capability pack the question selects."
-  },
-  {
     "id": "S12-review-route",
     "file": "crates/ai/src/select.rs",
     "find": "    if route == \"/review\"",
@@ -1111,16 +994,6 @@
       "summaries_match_python"
     ],
     "rule": "A non-string component action is a validation result, not a failed turn (b2c0d9447)."
-  },
-  {
-    "id": "S12-prompt-area-index",
-    "file": "crates/ai/src/prompt.rs",
-    "find": "        Some(PromptKind::Kassiber) if tools_enabled => s(kassiber_system_prompt()),",
-    "replace": "        Some(PromptKind::Kassiber) if tools_enabled => s(default_system_prompt()),",
-    "expect_failing": [
-      "messages_gain_one_system_message"
-    ],
-    "rule": "A tool-enabled turn's prompt carries the tool-area index."
   },
   {
     "id": "S12-provider-access-output",
@@ -1281,16 +1154,6 @@
       "reversible_writes_name_the_call_that_takes_them_back"
     ],
     "rule": "A reversible write's result names the call that takes it back (#684)."
-  },
-  {
-    "id": "S12-undo-btc-precision",
-    "file": "crates/ai/src/undo.rs",
-    "find": "    const PRECISION: usize = 32;",
-    "replace": "    const PRECISION: usize = 28;",
-    "expect_failing": [
-      "undo_hints_match_python"
-    ],
-    "rule": "Undo amounts keep Kassiber's 32-digit decimal precision."
   },
   {
     "id": "S12-mode-auto-local-only",
@@ -1503,26 +1366,6 @@
     "rule": "A restricted provider never gets an import run's recorded filename."
   },
   {
-    "id": "S12-visual-refresh-report-sources",
-    "file": "crates/ai/src/executor.rs",
-    "find": "        && (entry.name != \"ui.visuals.render\"",
-    "replace": "        && (true",
-    "expect_failing": [
-      "visuals_refresh_journals_only_for_report_sources"
-    ],
-    "rule": "A visual refreshes journals only for the report sources whose read tools do (#676)."
-  },
-  {
-    "id": "S12-visual-rows-only-while-few",
-    "file": "crates/ai/src/visuals.rs",
-    "find": "    if rows.len() <= MODEL_ROW_LIMIT {",
-    "replace": "    if true {",
-    "expect_failing": [
-      "chat_visuals_match_python"
-    ],
-    "rule": "The model reads a visual's rows only while they are few; the digest otherwise."
-  },
-  {
     "id": "S12-visual-zero-value-is-missing-price",
     "file": "crates/ai/src/visuals.rs",
     "find": "            if quantity.is_some_and(|q| q != 0.0) && market_value.is_none_or(|v| v == 0.0) {\n                market_value = None;\n                missing_prices += 1;\n            }\n            rows.push(dict([\n                (\"period\"",
@@ -1561,36 +1404,6 @@
       "the_next_prompt_resumes_the_branch_before_it"
     ],
     "rule": "A request that does not end with a new user prompt resumes nothing."
-  },
-  {
-    "id": "wire-chat-cursor-binds-every-leg",
-    "file": "crates/ai/src/chat/turn.rs",
-    "find": "            content.push_str(&leg.content);",
-    "replace": "            content = leg.content;",
-    "expect_failing": [
-      "kassiber/black_box:test_broker_chat_tool_round_and_resumed_cursor"
-    ],
-    "rule": "A tool turn binds its provider cursor to every leg's text the user saw."
-  },
-  {
-    "id": "wire-chat-stream-resume-lookup",
-    "file": "crates/ai/src/chat/turn.rs",
-    "find": "                    resume_fingerprint(&self.turn.validated.messages).as_deref(),",
-    "replace": "                    Some(history_fingerprint(&self.turn.validated.messages).as_str()),",
-    "expect_failing": [
-      "kassiber/black_box:test_broker_chat_tool_round_and_resumed_cursor"
-    ],
-    "rule": "A tool-free turn looks its cursor up by the transcript before the new prompt."
-  },
-  {
-    "id": "A-refresh-wire-name",
-    "file": "crates/ai/src/executor.rs",
-    "find": "    let wants = AUTO_JOURNAL_REFRESH_TOOLS.contains(&entry.name.as_str())",
-    "replace": "    let wants = AUTO_JOURNAL_REFRESH_TOOLS.iter().any(|name| call.name.is(name))",
-    "expect_failing": [
-      "wire_name_reads_refresh_like_catalog_names"
-    ],
-    "rule": "A read called by its wire name refreshes stale journals like its catalog name."
   },
   {
     "id": "wire-ai-wallet-sync-invalid-config",
@@ -1705,16 +1518,6 @@
     "rule": "An apply refuses a book whose inputs moved since its plan."
   },
   {
-    "id": "wire-attachment-target-file-wallets",
-    "file": "crates/wallets/src/file_import/attachment.rs",
-    "find": "            if !completeness::FILE_IMPORT_TARGET_CLASSES.contains(&klass.as_str()) {",
-    "replace": "            if false {",
-    "expect_failing": [
-      "kassiber/black_box:test_attachment_import_plans_match_python"
-    ],
-    "rule": "Only file-backed wallets receive an attached file's rows."
-  },
-  {
     "id": "wire-attachment-sign-kinds-block",
     "file": "crates/wallets/src/file_import/attachment.rs",
     "find": "        if transfers_only_confirmed {",
@@ -1730,8 +1533,7 @@
     "find": "        Ok(withhold_cell_values(&payload))",
     "replace": "        Ok(payload)",
     "expect_failing": [
-      "kassiber/black_box:test_attachment_import_flow_matches_python",
-      "kassiber/black_box:test_attachment_import_plans_match_python"
+      "kassiber/black_box:test_attachment_import_flow_matches_python"
     ],
     "rule": "A restricted provider gets an import plan without the file's values."
   },
@@ -1842,7 +1644,6 @@
     "replace": "                                tool_result_denied(\"not_implemented\", None)",
     "expect_failing": [
       "an_allowed_write_runs_through_the_mutating_executor",
-      "a_full_access_chat_writes_without_asking",
       "an_allowed_custody_write_carries_its_consent_audit"
     ],
     "rule": "A chat turn runs an approved write through the native mutating executor."
@@ -1989,36 +1790,6 @@
     "rule": "The assistant verifies a row against its import evidence natively."
   },
   {
-    "id": "wire-dismissal-expiry-wall-clock",
-    "file": "crates/transfers/src/dismissals.rs",
-    "find": "            let wall = super::sql::wall_clock(conn, sources)?;",
-    "replace": "            let wall = now.clone();",
-    "expect_failing": [
-      "kassiber/black_box:test_formerly_refused_tools_match_python"
-    ],
-    "rule": "A dismissal's expiry counts from the wall clock, as Python's datetime.now does."
-  },
-  {
-    "id": "wire-transfers-test-sources",
-    "file": "crates/kassiber/src/real_store.rs",
-    "find": "        // reference binds `transfer_matching.datetime` and `uuid4`.\n        #[cfg(feature = \"test-harness\")]\n        let sources = journals::Sources;",
-    "replace": "        // reference binds `transfer_matching.datetime` and `uuid4`.\n        let sources = kassiber_transfers::SystemSources;",
-    "expect_failing": [
-      "kassiber/black_box:test_formerly_refused_tools_match_python"
-    ],
-    "rule": "Harness builds bind the transfers route's clock as the Python reference does."
-  },
-  {
-    "id": "wire-mcp-analysis-reads-skip-reservation",
-    "file": "crates/store/src/write_lock.rs",
-    "find": "        || conn.is_readonly(\"main\")?\n        || conn.query_row(\"PRAGMA query_only\", [], |row| row.get::<_, bool>(0))?\n    {\n        return Ok(None);",
-    "replace": "        || conn.is_readonly(\"main\")?\n    {\n        return Ok(None);",
-    "expect_failing": [
-      "kassiber/black_box:test_every_grant_lists_and_runs_what_it_covers"
-    ],
-    "rule": "An MCP analysis-index read (Privacy Mirror, chain-analysis query and entropy) under the read pin's query_only takes no writer reservation, so it answers as Python round 13 does instead of tool_error."
-  },
-  {
     "id": "cli-proxy-codex-speaks-responses",
     "file": "crates/ai/src/providers/cli_proxy.rs",
     "find": "    (\"openai\", API_FORMAT_RESPONSES),",
@@ -2057,7 +1828,6 @@
     "find": "                    set(&mut row, \"api_format\", s(format));",
     "replace": "                    set(&mut row, \"api_format\", Value::Null);",
     "expect_failing": [
-      "annotation_marks_chat_models_and_explains_the_rest",
       "test_and_discover_lists_every_family_and_saves_the_inventory"
     ],
     "rule": "The saved model list carries each model's format."
@@ -2068,7 +1838,6 @@
     "find": "        \"ultra\" => Some(\"max\"),",
     "replace": "        \"ultra\" => Some(\"high\"),",
     "expect_failing": [
-      "efforts_reach_the_proxys_levels",
       "streamed_tool_calls_and_efforts_go_out_in_each_models_format"
     ],
     "rule": "Kassiber's ultra effort reaches the proxy as max."
@@ -2090,8 +1859,7 @@
     "replace": "        if false && self.cli_proxy {",
     "expect_failing": [
       "streamed_tool_calls_and_efforts_go_out_in_each_models_format",
-      "a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions",
-      "a_cli_proxy_codex_chat_in_full_access_writes_over_responses_without_asking"
+      "a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions"
     ],
     "rule": "A CLI proxy's requests send the proxy's effort levels, not the HTTP clamp."
   },

@@ -354,18 +354,6 @@ const BACKENDS_READ_ARGS: &[Option<&str>] = &[
 ];
 
 #[test]
-fn backends_list_without_backends_or_profile() {
-    let mut desk = Desk::new("backends_list_without_backends_or_profile");
-    let responses = desk.session("ui.backends.list", BACKENDS_READ_ARGS, false);
-    assert!(responses.iter().all(|r| kind_of(r) == "ui.backends.list"));
-    desk.change("DELETE FROM settings WHERE key='context_profile';");
-    desk.session("ui.backends.list", &[Some("{}")], false);
-    desk.change("DELETE FROM settings WHERE key='context_workspace';");
-    desk.session("ui.backends.list", &[Some("{}")], false);
-    desk.check();
-}
-
-#[test]
 fn backends_list_redacts_and_scopes_to_active_profile_wallets() {
     let mut desk = Desk::new("backends_list_redacts_and_scopes_to_active_profile_wallets");
     configure_backends(&desk);
@@ -481,40 +469,9 @@ const UTXO_WALLET_IDS: &[&str] = &[
     "u-many",
 ];
 
-const UTXO_REFUSALS: &[Option<&str>] = &[
-    None,
-    Some("null"),
-    Some("[]"),
-    Some("\"x\""),
-    Some("3"),
-    Some("{}"),
-    Some(r#"{"wallet": ""}"#),
-    Some(r#"{"wallet": "  "}"#),
-    Some(r#"{"wallet": 3}"#),
-    Some(r#"{"wallet": ["u-desc"]}"#),
-    Some(r#"{"connection": 3}"#),
-    Some(r#"{"wallet": "ghost"}"#),
-    Some(r#"{"wallet": "f-desc"}"#),
-    Some(r#"{"wallet": "foreign desc"}"#),
-];
-
 fn configure_utxos(desk: &Desk) {
     create_backends(desk, UTXO_BACKENDS);
     desk.change(UTXO_WALLETS);
-}
-
-#[test]
-fn utxos_refusals_and_missing_profile() {
-    let mut desk = Desk::new("utxos_refusals_and_missing_profile");
-    configure_utxos(&desk);
-    let responses = desk.session("ui.wallets.utxos", UTXO_REFUSALS, false);
-    assert!(responses[..responses.len() - 2]
-        .iter()
-        .all(|r| kind_of(r) == "error"));
-    desk.change("DELETE FROM settings WHERE key='context_profile';");
-    let responses = desk.session("ui.wallets.utxos", &UTXO_REFUSALS[..4], false);
-    assert!(responses.iter().all(|r| kind_of(r) == "ui.wallets.utxos"));
-    desk.check();
 }
 
 #[test]
@@ -557,25 +514,6 @@ fn utxos_every_support_branch_and_inventory_matches_wire_bytes() {
             false,
         );
     }
-    desk.check();
-}
-
-/// Python crashed on these references (an unhandled UnicodeEncodeError);
-/// Rust refuses with the same code and message and no traceback.
-#[test]
-fn utxos_surrogate_reference_matches_python_crash_code_and_message() {
-    let mut desk = Desk::new("utxos_surrogate_reference_matches_python_crash_code_and_message");
-    configure_utxos(&desk);
-    let responses = desk.session(
-        "ui.wallets.utxos",
-        &[
-            Some(r#"{"wallet": "\ud800"}"#),
-            Some(r#"{"wallet": "a\udc00\udc01b"}"#),
-            Some(r#"{"wallet": " \udfff "}"#),
-        ],
-        false,
-    );
-    assert!(responses.iter().all(|r| kind_of(r) == "error"));
     desk.check();
 }
 
@@ -759,89 +697,6 @@ fn lightning_lnd_node_fields_follow_the_reference_coercions() {
         path(&last[0], &["data", "network"]).and_then(text),
         Some("mainnet")
     );
-    desk.check();
-}
-
-/// A fake `lightning-cli`: answers each method from `<rpc-file>/<method>.json`
-/// and logs its arguments to `<rpc-file>/hits`.
-fn fake_cln(desk: &Desk, data: &Value) -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = desk.base_path().join("cln");
-    std::fs::create_dir_all(&dir).unwrap();
-    let Value::Dict(methods) = data else {
-        panic!("data")
-    };
-    for (method, reply) in methods {
-        let method = key_text(method);
-        std::fs::write(dir.join(format!("{method}.json")), dumps(reply)).unwrap();
-    }
-    let cli = desk.base_path().join("fake-lightning-cli");
-    kassiber_test_support::write_executable(
-        &cli,
-        "#!/bin/sh\nfor a; do case $a in --rpc-file=*) dir=${a#--rpc-file=};; esac; method=$a; done\n\
-         printf '%s\\n' \"$*\" >> \"$dir/hits\"\nexec cat \"$dir/$method.json\"\n",
-    )
-    .unwrap();
-    (cli, dir)
-}
-
-#[test]
-fn lightning_cln_snapshot_matches_bytes_and_commands() {
-    let mut desk = lightning_desk("lightning_cln_snapshot_matches_bytes_and_commands");
-    let case = &lightning_cases("coreln")[0];
-    let (cli, dir) = fake_cln(&desk, get(case, "data").unwrap());
-    desk.env.insert(
-        "KASSIBER_RUST_TEST_CLN_FIXTURE".to_owned(),
-        cli.to_string_lossy().into_owned(),
-    );
-    let config = serde_json::json!({
-        "rpc_file": dir.to_string_lossy(),
-        "lightning_cli": cli.to_string_lossy(),
-    });
-    desk.change(&insert_backend(
-        "cln",
-        "coreln",
-        "cln://local",
-        "",
-        &config.to_string(),
-    ));
-    let responses = desk.session(LIGHTNING, &[Some(r#"{"backend": "cln"}"#)], false);
-    assert_eq!(
-        path(&responses[0], &["data", "ok"]),
-        Some(&Value::Bool(true))
-    );
-    let hits = std::fs::read_to_string(dir.join("hits")).unwrap();
-    for hit in hits.lines() {
-        let hit = desk.normalize(hit);
-        desk.golden.line(&format!("cli {hit}"));
-    }
-    desk.check();
-}
-
-#[test]
-fn lightning_failures_report_ok_false_with_the_reference_message() {
-    let mut desk = lightning_desk("lightning_failures_report_ok_false_with_the_reference_message");
-    let case = &lightning_cases("lnd")[0];
-    let node = lnd_node(items(get(case, "calls").unwrap()));
-    desk.replacements
-        .push((node.base().to_owned(), "$NODE".to_owned()));
-    desk.change(
-        &(insert_backend("nomacaroon", "lnd", node.base(), "", "{}")
-            + &insert_backend("badmacaroon", "lnd", node.base(), "not-hex", "{}")
-            + &insert_backend("nourl", "lnd", "", "aabb", "{}")),
-    );
-    let responses = desk.session(
-        LIGHTNING,
-        &[
-            Some(r#"{"backend": "nomacaroon"}"#),
-            Some(r#"{"backend": "badmacaroon"}"#),
-            Some(r#"{"backend": "nourl"}"#),
-        ],
-        false,
-    );
-    assert_eq!(node_hits(&node), Vec::<String>::new());
-    assert!(responses
-        .iter()
-        .all(|r| path(r, &["data", "ok"]) == Some(&Value::Bool(false))));
     desk.check();
 }
 

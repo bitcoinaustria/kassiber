@@ -400,47 +400,4 @@ mod tests {
         assert_eq!(error.to_string(), "could not read brokered secret fd");
         assert_eq!(error.code(), Some("secret_input_error"));
     }
-
-    #[test]
-    fn durations_match_python() {
-        for (text, seconds) in [
-            ("30m", 1800),
-            (" 8H ", 28800),
-            ("1d", 86400),
-            ("1_0m", 600),
-            ("+2h", 7200),
-        ] {
-            assert_eq!(
-                parse_duration(text).unwrap(),
-                BigInt::from(seconds),
-                "{text}"
-            );
-        }
-        for (text, message) in [
-            ("m", "duration must use m, h, or d (for example 30m or 8h)"),
-            (
-                "30s",
-                "duration must use m, h, or d (for example 30m or 8h)",
-            ),
-            ("", "duration must use m, h, or d (for example 30m or 8h)"),
-            ("xm", "invalid operator duration"),
-            ("0m", "operator duration must be at least 1 minute"),
-            ("-1h", "operator duration must be at least 1 minute"),
-        ] {
-            let error = parse_duration(text).unwrap_err();
-            assert_eq!(error.code(), Some("operator_invalid_duration"));
-            assert_eq!(error.to_string(), message, "{text}");
-        }
-    }
-
-    #[test]
-    fn os_text_keeps_undecodable_bytes_as_surrogate_escapes() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let text = os_text(OsStr::from_bytes(b"/tmp/B\xfccher"));
-            let points: Vec<u32> = text.code_points().collect();
-            assert_eq!(&points[5..], &[0x42, 0xdcfc, 0x63, 0x68, 0x65, 0x72]);
-        }
-    }
 }

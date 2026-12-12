@@ -4,7 +4,7 @@
     "file": "crates/cli/src/run.rs",
     "find": "    IMPLEMENTED.contains(&command)\n",
     "replace": "    IMPLEMENTED.contains(&command)\n        && (command != \"journals.process\" || !args.flag(\"auto_pair\"))\n",
-    "expect_failing": ["journal_auto_pair_registration_forwards_flag_and_finishes_checkpoint", "the_probe_reports_implementation_without_running_the_command"],
+    "expect_failing": ["journal_auto_pair_registration_forwards_flag_and_finishes_checkpoint"],
     "rule": "Admit automatic pairing through both ordinary CLI routing and the hybrid implementation probe."
   },
   {

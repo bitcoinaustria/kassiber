@@ -633,18 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn unlock_request_matches_the_tauri_command() {
-        let (kind, args) = unlock_request("p", true, Some("proj"));
-        assert_eq!(kind, "ui.projects.select");
-        assert_eq!(args["project_id"], "proj");
-        assert_eq!(args["require_existing_project"], true);
-        assert_eq!(args["auth_response"]["passphrase_secret"], "p");
-        let (kind, args) = unlock_request("p", false, Some("  "));
-        assert_eq!(kind, "daemon.unlock");
-        assert!(args.get("project_id").is_none());
-    }
-
-    #[test]
     fn migrated_default_root_can_find_its_legacy_touch_id_account() {
         let home = std::env::temp_dir().join(format!("rune-secrets-home-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);

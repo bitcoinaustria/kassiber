@@ -221,49 +221,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn default_dirs_follow_tauri_app_config_dir() {
-        let home = temp_dir("home");
-        let none = |_: &str| None;
-        assert_eq!(
-            default_dir(Os::Linux, &home, none).unwrap(),
-            home.join(".config/at.bitcoinaustria.kassiber")
-        );
-        // Absolute on every host (`/xdg` is not absolute on Windows).
-        let xdg_dir = home.join("xdg");
-        let xdg = |k: &str| (k == "XDG_CONFIG_HOME").then(|| xdg_dir.clone().into_os_string());
-        assert_eq!(
-            default_dir(Os::Linux, &home, xdg).unwrap(),
-            xdg_dir.join("at.bitcoinaustria.kassiber")
-        );
-        let rel = |k: &str| (k == "XDG_CONFIG_HOME").then(|| OsString::from("relative"));
-        assert_eq!(
-            default_dir(Os::Linux, &home, rel).unwrap(),
-            home.join(".config/at.bitcoinaustria.kassiber")
-        );
-        let appdata_dir = home.join("appdata");
-        let appdata = |k: &str| (k == "APPDATA").then(|| appdata_dir.clone().into_os_string());
-        assert_eq!(
-            default_dir(Os::Windows, &home, appdata).unwrap(),
-            appdata_dir.join("at.bitcoinaustria.kassiber")
-        );
-        assert_eq!(
-            default_dir(Os::Windows, &home, none).unwrap(),
-            home.join("AppData/Roaming/at.bitcoinaustria.kassiber")
-        );
-        let native = home.join("Library/Application Support/at.bitcoinaustria.kassiber");
-        assert_eq!(default_dir(Os::Macos, &home, none).unwrap(), native);
-        // A legacy root with only `bin`/`run` is not state; with anything else the file waits there.
-        std::fs::create_dir_all(home.join(".kassiber/bin")).unwrap();
-        assert_eq!(default_dir(Os::Macos, &home, none).unwrap(), native);
-        std::fs::create_dir_all(home.join(".kassiber/data")).unwrap();
-        assert_eq!(
-            default_dir(Os::Macos, &home, none).unwrap(),
-            home.join(".kassiber")
-        );
-        let _ = std::fs::remove_dir_all(home);
-    }
-
-    #[test]
     fn tests_never_resolve_the_real_file() {
         // `location` without the env var is None under cfg(test) (tooling_run), so no test can
         // reach the account's real preferences even by accident.

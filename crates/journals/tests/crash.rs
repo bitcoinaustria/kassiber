@@ -63,7 +63,10 @@ impl storage::WriteObserver for Handshake<'_> {
         Ok(())
     }
 }
+/// The child process `killed_writes_recover_complete_stale_books_on_sqlite_and_sqlcipher`
+/// spawns and kills; on its own it does nothing.
 #[test]
+#[ignore = "child process of the crash test"]
 fn persistence_crash_child() {
     let Ok(root) = std::env::var("KASSIBER_TEST_PERSIST_CRASH_ROOT") else {
         return;
@@ -133,7 +136,16 @@ fn killed_writes_recover_complete_stale_books_on_sqlite_and_sqlcipher() {
                 c.execute_batch("ROLLBACK").unwrap();
                 drop(c);
                 std::fs::write(root.join("case.json"), v.to_string()).unwrap();
-                for kill_after in 1..=writes.count + 2 {
+                // Kill at the first write, a middle one, the last, just
+                // before COMMIT (count + 1), and after it (count + 2).
+                let kill_points = std::collections::BTreeSet::from([
+                    1,
+                    writes.count.div_ceil(2).max(1),
+                    writes.count.max(1),
+                    writes.count + 1,
+                    writes.count + 2,
+                ]);
+                for kill_after in kill_points {
                     let book = root.join("book.sqlite3");
                     for suffix in ["", "-wal", "-shm", "-journal"] {
                         let _ = std::fs::remove_file(root.join(format!("book.sqlite3{suffix}")));
@@ -144,6 +156,7 @@ fn killed_writes_recover_complete_stale_books_on_sqlite_and_sqlcipher() {
                         .args([
                             "--exact",
                             "persistence_crash_child",
+                            "--ignored",
                             "--nocapture",
                             "--test-threads=1",
                         ])

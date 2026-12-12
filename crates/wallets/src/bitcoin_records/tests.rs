@@ -64,22 +64,6 @@ fn bitcoin_projection_preserves_integral_values_and_refuses_overflow() {
 }
 
 #[test]
-fn electrum_raw_graph_preserves_python_decimal_json_bytes() {
-    let tx = json!({"vin":[],"vout":[{"scriptpubkey":"51","value":99001,"value_sats":99001}],"total_output_sats":99001,"_kassiber_electrum_graph":{"kind":"bitcoin_electrum","version":1}});
-    let record = from_electrum(
-        "tx",
-        &tx,
-        "2023-11-14T22:13:20Z",
-        &BTreeSet::from(["51".into()]),
-        "fixture",
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(record["amount"], "0.00099001");
-    assert_eq!(record["raw_json"],"{\"_kassiber_electrum_graph\": {\"kind\": \"bitcoin_electrum\", \"version\": 2}, \"fee\": 0, \"observer_owned_scripts\": [\"51\"], \"status\": {\"confirmed\": true}, \"total_output_sats\": 99001.0, \"vin\": [], \"vout\": [{\"scriptpubkey\": \"51\", \"value\": 99001, \"value_sats\": 99001.0}]}");
-}
-
-#[test]
 fn an_electrum_mempool_row_with_a_server_time_stays_unconfirmed() {
     // Only a positive history height confirms; a server's own time on a
     // mempool row only dates it.

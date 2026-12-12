@@ -148,15 +148,12 @@ The new flow for a deliberate change:
 
 Goldens that recorded product sessions follow the same flow with Rust
 tools, never the Python capture tools that made them:
-- **The recorded parity sessions** (`tests/data/sessions/*.tar`) come from
-  the session recorder. The recorder needs the pytest suite, so after
-  Python they are re-made by replaying: `scripts/replay-sessions.sh` names
-  every session that differs, and after review a deliberate change
-  re-records those with `session-replay replay --update`, which writes the
-  new run's output, exit, state and sent inputs into each differing session
-  (same argv, environment and starting state), mapped back to the recorded
-  paths (see [testing](../reference/testing.md#replaying-the-recorded-sessions)). Review the diffs, archive with
-  `session-replay archive`, publish, bump the lock.
+- **The recorded parity sessions** (`tests/data/sessions/*.tar`) came from
+  the session recorder and were re-made by replaying with
+  `session-replay replay --update`. The nightly replay, the archives and
+  `crates/session-replay` were retired in December 2026
+  ([testing](../reference/testing.md#product-subprocesses)); a change now
+  updates the goldens below.
 - **The porters' recorded goldens** (P2's freshness sessions and tapes,
   P3's CLI sessions and books, P1's routing replays) are rewritten by their
   own Rust tests under `KASSIBER_GOLDEN_WRITE=1`. P4's black-box
@@ -219,6 +216,11 @@ Facts that drive D1:
   at least 4 times slower than Rust, so most of that time is Python.
 
 ## Session replay
+
+> **Retired.** The nightly replay, `crates/session-replay`,
+> `scripts/replay-sessions.sh` and the archives were removed in December 2026
+> ([testing](../reference/testing.md#product-subprocesses)). This section
+> records how the replay worked.
 
 Step 3 records every Rust process a parity test starts, once, at the base
 where Rust and Python agree, and replays them against the Rust binary
@@ -483,7 +485,8 @@ vectors compare the transactions CSV to Python's file by value (the new
 `status` column is checked against Python's draft section title instead), and
 no test-data golden holds design CSV text. The recorded sessions under
 `tests/data/sessions` that export a transactions, capital-gains or bundle CSV
-will differ in those bytes and need re-recording.
+differed in those bytes. The replay that compared them was retired in
+December 2026, and `mutating_tools.txt` went with the test purge.
 
 ### Pathological stored values (owner decision 2026-11-11)
 

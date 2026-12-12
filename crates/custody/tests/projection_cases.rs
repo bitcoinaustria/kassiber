@@ -154,32 +154,6 @@ fn projection_quarantine_composition_vectors() {
     }
 }
 
-#[test]
-fn projection_dependency_origins_complete_and_sorted() {
-    let cases: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/custody_projection_quarantines.json"
-    ))
-    .unwrap();
-    let case = cases
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["case"] == "origins_fixed_point")
-        .unwrap();
-    let actual = finalized_projection::primitive(case);
-    let quarantine = actual["expected"]["quarantines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|q| q["transaction_id"] == "other")
-        .unwrap();
-    let detail: Value = serde_json::from_str(quarantine["detail_json"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        detail["blocked_by_transaction_ids"],
-        serde_json::json!(["source", "target"])
-    );
-}
-
 fn check_review(name: &str) {
     let cases: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/custody_projection_review.json"

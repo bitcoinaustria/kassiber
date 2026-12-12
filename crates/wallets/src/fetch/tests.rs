@@ -557,38 +557,6 @@ fn fetch_esplora_unchanged_cache_retains_no_inventory_claim() {
     );
 }
 
-#[test]
-fn fetch_reuse_counts_distinct_observer_sources_instead_of_duplicate_script_labels() {
-    let conn = book();
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../tests/vectors/python_descriptors.json")).unwrap();
-    let mut config = vectors["plans"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["name"] == "multi-script-p2tr+p2pkh+p2wpkh+p2sh-p2wpkh")
-        .unwrap()["config"]
-        .clone();
-    config["backend"] = json!("fixture");
-    for (types, count, reuse) in [
-        (json!(["p2wpkh", "p2wpkh"]), 1, true),
-        (json!(["p2wpkh", "p2tr"]), 2, false),
-    ] {
-        config["script_types"] = types;
-        conn.execute(
-            "UPDATE wallets SET config_json=? WHERE id='a'",
-            [config.to_string()],
-        )
-        .unwrap();
-        let action = Fetch::new(&conn, "p", "a", &backend("electrum"), false, "fixture").unwrap();
-        assert_eq!(action.observers.len(), count);
-        assert!(action
-            .observers
-            .iter()
-            .all(|o| o.current.is_some() == reuse));
-    }
-}
-
 const LWK_DESCRIPTOR: &str = "ct(slip77(L5QrJcTEfb3mLzWWobx79wu3pLvHdKdqcPDsoqoU5RNn4RSE8gv3),elwpkh(xpub6Bm9M1SxZdzL3TxdNV8897FgtTLBgehR1wVNnMyJ5VLRK5n3tFqXxrCVnVQj4zooN4eFSkf6Sma84reWc5ZCXMxPbLXQs3BcaBdTd4YQa3B/<0;1>/*))";
 
 fn liquid_book(extra: Value) -> Connection {

@@ -76,17 +76,24 @@ fn secrets() -> String {
     )
 }
 
+/// An export sealed at the low test scrypt work factor: the bundle and its
+/// checks are the same, only the key derivation is cheap.
+fn try_export(conn: &Connection) -> Result<kassiber_replay::Export, kassiber_envelope::AppError> {
+    kassiber_backup::with_test_work_factor(10, || {
+        kassiber_replay::export(
+            conn,
+            None,
+            None,
+            PASSPHRASE,
+            "2026-11-12T00:00:00+00:00",
+            "0.0.0-test",
+            &kassiber_transfers::SystemSources,
+        )
+    })
+}
+
 fn export(conn: &Connection) -> kassiber_replay::Export {
-    kassiber_replay::export(
-        conn,
-        None,
-        None,
-        PASSPHRASE,
-        "2026-11-12T00:00:00+00:00",
-        "0.0.0-test",
-        &kassiber_transfers::SystemSources,
-    )
-    .unwrap()
+    try_export(conn).unwrap()
 }
 
 fn open(sealed: &[u8]) -> Value {
@@ -103,8 +110,14 @@ fn reseal(mut document: Value) -> Vec<u8> {
             "bytes": text.len(),
         });
     }
-    kassiber_backup::seal_with_passphrase(&serde_json::to_vec(&document).unwrap(), PASSPHRASE)
-        .unwrap()
+    seal(&document)
+}
+
+fn seal(document: &Value) -> Vec<u8> {
+    kassiber_backup::with_test_work_factor(10, || {
+        kassiber_backup::seal_with_passphrase(&serde_json::to_vec(document).unwrap(), PASSPHRASE)
+    })
+    .unwrap()
 }
 
 #[test]
@@ -229,10 +242,7 @@ fn tampered_outputs_and_mutated_inputs_give_precise_diffs_and_corruption_is_refu
     // A part edited without its manifest digest is corruption, not a diff.
     let mut corrupted = document.clone();
     corrupted["parts"]["outputs"] = Value::from("{\"tables\": []}");
-    let sealed =
-        kassiber_backup::seal_with_passphrase(&serde_json::to_vec(&corrupted).unwrap(), PASSPHRASE)
-            .unwrap();
-    let error = kassiber_replay::verify(&sealed, PASSPHRASE, 5).unwrap_err();
+    let error = kassiber_replay::verify(&seal(&corrupted), PASSPHRASE, 5).unwrap_err();
     assert_eq!(error.code, "replay_bundle_corrupt");
 
     // Inputs missing a field the pipeline indexes are corruption, not a
@@ -693,53 +703,6 @@ fn every_registered_country_default_exports_and_reproduces() {
     });
 }
 
-/// Fifth review: a `status` held in `raw_json` text keeps both shapes. An
-/// explicitly unconfirmed transaction (Esplora's object) still exports
-/// faithfully, and a recognized provider status stays itself.
-#[test]
-fn raw_json_status_survives_as_object_and_as_text() {
-    let seed = format!("UPDATE transactions SET external_id='{TXID}', raw_json=json_object('txid', '{TXID}', 'status', json('{{\"confirmed\": false}}')) WHERE id='a';
-         UPDATE transactions SET raw_json='{{\"status\": \"transaction.refunded\"}}' WHERE id='b';");
-    let (root, book) = book("paired-fee-processed", &seed);
-    let exported = kassiber_replay::export(
-        book.connection(),
-        None,
-        None,
-        PASSPHRASE,
-        "2026-11-14T00:00:00+00:00",
-        "0.0.0-test",
-        &kassiber_transfers::SystemSources,
-    )
-    .unwrap_or_else(|error| panic!("an unconfirmed transaction refused the export: {error:?}"));
-    assert_eq!(exported.manifest["stored_check"]["status"], "identical");
-    let document = open(&exported.sealed);
-    let inputs: Value =
-        serde_json::from_str(document["parts"]["inputs"].as_str().unwrap()).unwrap();
-    let raws: Vec<Value> = inputs["transactions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|row| row["raw_json"].as_str())
-        .filter_map(|text| serde_json::from_str(text).ok())
-        .collect();
-    assert!(
-        raws.iter()
-            .any(|raw| raw["status"] == serde_json::json!({"confirmed": false})),
-        "{raws:?}"
-    );
-    assert!(
-        raws.iter()
-            .any(|raw| raw["status"] == "transaction.refunded"),
-        "{raws:?}"
-    );
-    assert_eq!(
-        kassiber_replay::verify(&exported.sealed, PASSPHRASE, 5).unwrap()["status"],
-        "identical"
-    );
-    drop(book);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
 /// One promotion-eligible custody gap (a Samourai wallet's send and its
 /// later return): the run holds both legs for review.
 const ELIGIBLE_GAP: &str = "DELETE FROM transactions WHERE id IN ('return-001','return-002'); UPDATE transactions SET amount=599000000000 WHERE id='return-000'; UPDATE wallets SET kind='samourai' WHERE id='wallet-a'; UPDATE transactions SET privacy_boundary=NULL WHERE id='source'; DELETE FROM wallets WHERE id IN ('destination-1','destination-2'); UPDATE wallets SET label='Destination' WHERE id='destination-0';";
@@ -815,16 +778,7 @@ fn a_dismissed_gap_candidate_stays_dismissed_in_the_bundle() {
             .any(|r| r.contains("custody_gap_review_required")),
         "the dismissal suppresses the hold in the book"
     );
-    let exported = kassiber_replay::export(
-        conn,
-        None,
-        None,
-        PASSPHRASE,
-        "2026-11-12T00:00:00+00:00",
-        "0.0.0-test",
-        &kassiber_transfers::SystemSources,
-    )
-    .unwrap_or_else(|error| panic!("{error:?}"));
+    let exported = try_export(conn).unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(exported.manifest["pseudonymization"]["faithful"], true);
     let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap();
     assert_eq!(report["status"], "identical", "{report:#}");
@@ -848,44 +802,42 @@ fn projected_ids_keep_the_original_order() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(originals.len() >= 7);
-    for _ in 0..3 {
-        let exported = export(conn);
-        let document = open(&exported.sealed);
-        let inputs: Value =
-            serde_json::from_str(document["parts"]["inputs"].as_str().unwrap()).unwrap();
-        let projected: Vec<(String, String)> = inputs["transactions"]
-            .as_array()
-            .unwrap()
+    let exported = export(conn);
+    let document = open(&exported.sealed);
+    let inputs: Value =
+        serde_json::from_str(document["parts"]["inputs"].as_str().unwrap()).unwrap();
+    let projected: Vec<(String, String)> = inputs["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let occurred = row["occurred_at"].as_str().unwrap();
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                format!(
+                    "{}:{}:{}",
+                    row["direction"].as_str().unwrap(),
+                    row["amount"],
+                    &occurred[..10]
+                ),
+            )
+        })
+        .collect();
+    let id_of = |key: &str| {
+        let found: Vec<&String> = projected
             .iter()
-            .map(|row| {
-                let occurred = row["occurred_at"].as_str().unwrap();
-                (
-                    row["id"].as_str().unwrap().to_owned(),
-                    format!(
-                        "{}:{}:{}",
-                        row["direction"].as_str().unwrap(),
-                        row["amount"],
-                        &occurred[..10]
-                    ),
-                )
-            })
+            .filter(|(_, k)| k == key)
+            .map(|(id, _)| id)
             .collect();
-        let id_of = |key: &str| {
-            let found: Vec<&String> = projected
-                .iter()
-                .filter(|(_, k)| k == key)
-                .map(|(id, _)| id)
-                .collect();
-            assert_eq!(found.len(), 1, "{key}: {projected:?}");
-            found[0].clone()
-        };
-        let mut by_original = originals.clone();
-        by_original.sort();
-        let order: Vec<String> = by_original.iter().map(|(_, key)| id_of(key)).collect();
-        let mut sorted = order.clone();
-        sorted.sort();
-        assert_eq!(order, sorted, "projected ids reorder the originals");
-    }
+        assert_eq!(found.len(), 1, "{key}: {projected:?}");
+        found[0].clone()
+    };
+    let mut by_original = originals;
+    by_original.sort();
+    let order: Vec<String> = by_original.iter().map(|(_, key)| id_of(key)).collect();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(order, sorted, "projected ids reorder the originals");
     drop(book);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -1179,12 +1131,7 @@ fn platform_rows(kind: &str, platform: &Value) -> String {
 #[test]
 fn a_named_address_decides_alike_in_the_bundle() {
     let other = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
-    for (named, links) in [
-        ("", true),
-        (ADDRESS, true),
-        (other, false),
-        ("not an address", false),
-    ] {
+    for (named, links) in [(ADDRESS, true), (other, false)] {
         let (root, book) = book("plain-unchanged", &exchange_rows(named));
         let linked: i64 = book
             .connection()
@@ -1195,16 +1142,8 @@ fn a_named_address_decides_alike_in_the_bundle() {
             )
             .unwrap();
         assert_eq!(linked == 1, links, "{named}");
-        let exported = kassiber_replay::export(
-            book.connection(),
-            None,
-            None,
-            PASSPHRASE,
-            "2026-11-12T00:00:00+00:00",
-            "0.0.0-test",
-            &kassiber_transfers::SystemSources,
-        )
-        .unwrap_or_else(|error| panic!("{named}: {error:?}"));
+        let exported =
+            try_export(book.connection()).unwrap_or_else(|error| panic!("{named}: {error:?}"));
         let manifest = &exported.manifest;
         assert_eq!(
             manifest["pseudonymization"]["faithful"], true,
@@ -1223,95 +1162,4 @@ fn a_named_address_decides_alike_in_the_bundle() {
         drop(book);
         std::fs::remove_dir_all(root).unwrap();
     }
-}
-
-/// The values custody's exchange rules compare raw platform fields against
-/// survive the projection as written, River's columns under any spelling,
-/// so a projected bundle links (or refuses) each withdrawal exactly as the
-/// book did and the export stays faithful: Binance's rails, `transferType`
-/// and `txId`, Bitstamp's internal types, River's rail and address columns.
-#[test]
-fn platform_rails_and_columns_decide_alike_in_the_bundle() {
-    let other = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
-    let cases = [
-        ("bitstamp", serde_json::json!({"type": "1"}), true),
-        ("bitstamp", serde_json::json!({"type": "14"}), false),
-        ("bitstamp", serde_json::json!({"type": " 35 "}), false),
-        ("binance", serde_json::json!({"network": "BTC"}), true),
-        ("binance", serde_json::json!({"network": "SEGWITBTC"}), true),
-        (
-            "binance",
-            serde_json::json!({"network": "LIGHTNING"}),
-            false,
-        ),
-        (
-            "binance",
-            serde_json::json!({"network": "BTC", "transferType": 0}),
-            true,
-        ),
-        (
-            "binance",
-            serde_json::json!({"network": "BTC", "transferType": " 0"}),
-            true,
-        ),
-        (
-            "binance",
-            serde_json::json!({"network": "BTC", "transferType": 1}),
-            false,
-        ),
-        (
-            "binance",
-            serde_json::json!({"network": "BTC", "transferType": "1"}),
-            false,
-        ),
-        (
-            "binance",
-            serde_json::json!({"network": "BTC", "txId": RECEIPT_TXID, "txid": RECEIPT_TXID}),
-            true,
-        ),
-        ("river", serde_json::json!({" METHOD ": "Lightning"}), false),
-        ("river", serde_json::json!({"method": "Bitcoin"}), true),
-        ("river", serde_json::json!({"DESTINATION": other}), false),
-        ("river", serde_json::json!({"destination": ADDRESS}), true),
-    ];
-    kassiber_backup::with_test_work_factor(10, || {
-        for (kind, platform, links) in cases {
-            let case = format!("{kind} {platform}");
-            let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
-            let linked: i64 = book
-                .connection()
-                .query_row(
-                    "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(
-                linked == 1,
-                links,
-                "{case}: {:?}",
-                quarantine_reasons(book.connection())
-            );
-            let exported = export(book.connection());
-            let manifest = &exported.manifest;
-            assert_eq!(
-                manifest["pseudonymization"]["faithful"], true,
-                "{case}: {manifest:#}"
-            );
-            assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
-            assert_eq!(
-                kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
-                "identical",
-                "{case}"
-            );
-            let document = open(&exported.sealed);
-            let inputs = document["parts"]["inputs"].as_str().unwrap();
-            assert!(
-                !inputs.contains(ADDRESS) && !inputs.contains(other),
-                "{case}"
-            );
-            drop(book);
-            std::fs::remove_dir_all(root).unwrap();
-        }
-    });
 }

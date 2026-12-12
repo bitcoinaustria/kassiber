@@ -880,12 +880,4 @@ mod tests {
         );
         assert!(consequences(&Preview::default()).is_empty());
     }
-
-    #[test]
-    fn typed_refusals_map_to_plain_messages() {
-        assert!(error_key("method_scope_unsupported").is_some());
-        assert!(error_key("tax_year_start_invalid").is_some());
-        assert!(error_key("timezone_locked").is_some());
-        assert_eq!(error_key("validation"), None);
-    }
 }

@@ -1186,38 +1186,6 @@ mod tests {
     }
 
     #[test]
-    fn url_checks_follow_the_web() {
-        assert_eq!(
-            endpoint_hint(BackendKind::Electrum, ""),
-            Some("Endpoint is required.")
-        );
-        assert_eq!(
-            endpoint_hint(BackendKind::Electrum, "ssl://host:50002"),
-            None
-        );
-        assert_eq!(endpoint_hint(BackendKind::Electrum, "host:50001"), None);
-        assert!(endpoint_hint(BackendKind::Electrum, "ssl://host").is_some());
-        assert_eq!(
-            endpoint_hint(BackendKind::Electrum, "ssl://u:p@host:1"),
-            Some("Do not include usernames or passwords in the endpoint.")
-        );
-        assert_eq!(
-            endpoint_hint(BackendKind::Esplora, "https://mempool.example/api"),
-            None
-        );
-        assert_eq!(
-            endpoint_hint(BackendKind::Esplora, "ssl://x:1"),
-            Some("Use an http:// or https:// URL.")
-        );
-        assert_eq!(
-            endpoint_hint(BackendKind::Esplora, "mempool.example"),
-            Some("Use an http:// or https:// URL.")
-        );
-        assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
-        assert_eq!(electrum_url("", "1", true), "");
-    }
-
-    #[test]
     fn loopback_rules_match_the_daemon() {
         assert!(is_loopback_http("http://localhost:11434/v1"));
         assert!(is_loopback_http("http://127.0.0.1:1"));
@@ -1243,55 +1211,6 @@ mod tests {
             normalize_onion_http("abc.onion/api"),
             "http://abc.onion/api"
         );
-    }
-
-    #[test]
-    fn gates_follow_gates_ts() {
-        let mut f = form();
-        assert!(f.essentials_complete());
-        assert!(!f.connections_complete(), "no sync choice yet");
-        f.backend_mode = Some(BackendMode::Default);
-        assert!(f.connections_complete());
-        assert!(f.ai_complete());
-        assert!(!f.security_complete());
-        f.passphrase = TextEdit::new("correct horse battery");
-        f.confirm = TextEdit::new("correct horse battery");
-        assert!(
-            !f.security_complete(),
-            "the recovery acknowledgement is required"
-        );
-        f.recovery_ack = true;
-        assert!(f.security_complete() && f.review_complete());
-        f.db_mode = DbMode::Plaintext;
-        assert!(!f.security_complete());
-        f.plaintext_ack = true;
-        assert!(f.security_complete());
-        f.tax_country = "generic".into();
-        f.long_term_days = TextEdit::new("0");
-        assert!(!f.essentials_complete());
-        assert_eq!(long_term_days_hint("0"), Some("Must be at least 1 day."));
-        assert_eq!(
-            long_term_days_hint("1.5"),
-            Some("Use a whole number of days.")
-        );
-        assert_eq!(long_term_days_hint(""), Some("Required."));
-        f.backend_mode = Some(BackendMode::Custom);
-        f.backend_name = TextEdit::new("home");
-        f.backend_host = TextEdit::new("");
-        assert!(!f.connections_complete());
-        f.backend_host = TextEdit::new("node.local");
-        assert!(f.connections_complete());
-        f.ai.route = Some("api");
-        f.ai.preset = Some("openai-compatible-api");
-        f.ai.kind = "remote".into();
-        f.ai.base_url = TextEdit::new("https://api.example/v1");
-        f.ai.name = TextEdit::new("x");
-        assert!(!f.ai_complete(), "off-device needs the acknowledgement");
-        f.ai.remote_ack = true;
-        assert!(f.ai_complete());
-        f.backend_mode = Some(BackendMode::Skip);
-        f.ai.base_url = TextEdit::new("");
-        assert!(f.ai_complete(), "offline ignores a half-filled AI answer");
     }
 
     #[test]

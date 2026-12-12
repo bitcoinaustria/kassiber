@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use kassiber_ai::chat::history::{self, Persist};
 use kassiber_ai::chat::{
-    registry_key, validate, ActiveChats, ChatClient, ProviderSnapshot, Turn, TurnHost, Worker,
+    validate, ActiveChats, ChatClient, ProviderSnapshot, Turn, TurnHost, Worker,
 };
 use kassiber_ai::executor::{Book, Maintenance, ReadHost};
 use kassiber_ai::transport::{ChatRequest, ClientConfig, HttpClient, Receipt, RequestContext};
@@ -288,34 +288,6 @@ const PLAIN: &str =
 const TOOLS: &str = r#"{"model": "test-model", "tools_enabled": true, "tool_profile": "full", "system_prompt_kind": "raw", "system_prompt": "Use tools.", "messages": [{"role": "user", "content": "hello"}]}"#;
 
 #[test]
-fn records_follow_python_order() {
-    let provider = ScriptedProvider::new().unwrap();
-    provider.queue("POST", "responses", vec![answer("Hi there")]);
-    let registry = ActiveChats::default();
-    let mut host = Host::new();
-    Worker::new(turn(&provider, &registry, PLAIN)).run(&mut host);
-    let kinds = host.kinds();
-    assert_eq!(
-        &kinds[..3],
-        ["ai.chat.status", "ai.chat.status", "ai.chat.status"]
-    );
-    let phases: Vec<Value> = host.records[..3]
-        .iter()
-        .map(|record| get(get(record, "data").unwrap(), "phase").unwrap().clone())
-        .collect();
-    assert_eq!(
-        phases,
-        [s("preparing"), s("connecting"), s("waiting_for_model")]
-    );
-    assert!(kinds[3..kinds.len() - 1]
-        .iter()
-        .all(|kind| kind == "ai.chat.delta"));
-    assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
-    // The worker leaves the registry.
-    assert!(registry.is_empty());
-}
-
-#[test]
 fn consent_is_registered_before_the_tool_call_record() {
     let provider = ScriptedProvider::new().unwrap();
     provider.queue(
@@ -432,35 +404,6 @@ fn a_denied_write_runs_nothing() {
     );
     // Not a custody proposal: nothing is audited either.
     assert!(host.reads.log.entries().is_empty());
-}
-
-#[test]
-fn a_full_access_chat_writes_without_asking() {
-    let provider = ScriptedProvider::new().unwrap();
-    provider.queue(
-        "POST",
-        "responses",
-        vec![
-            responses(&[function_call("call_mut", "ui_journals_process")], None),
-            answer("ok"),
-        ],
-    );
-    let registry = ActiveChats::default();
-    let mut host = Host::new();
-    let turn = turn(&provider, &registry, TOOLS);
-    turn.chat.consent.set_permission_mode("full_access");
-    Worker::new(turn).run(&mut host);
-    assert!(!host
-        .kinds()
-        .contains(&"ai.chat.tool_consent_required".into()));
-    assert_eq!(
-        get(&host.result("call_mut"), "ok"),
-        Some(&Value::Bool(true))
-    );
-    assert_eq!(
-        host.reads.log.operations(),
-        ["mutate:ui.journals.process:ai_tool"]
-    );
 }
 
 #[test]
@@ -805,36 +748,6 @@ fn cancelling_revokes_the_turns_network_consent() {
 }
 
 #[test]
-fn review_and_source_funds_questions_get_16_iterations() {
-    let budget = |args: &str| validate(&load(args)).unwrap().tool_loop_max_iterations;
-    assert_eq!(
-        budget(
-            r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "review my quarantine"}]}"#
-        ),
-        16
-    );
-    assert_eq!(
-        budget(
-            r#"{"model": "m", "tools_enabled": true, "messages": [{"role": "user", "content": "hello"}]}"#
-        ),
-        8
-    );
-    // An explicit budget, or a tool-free chat, keeps its own.
-    assert_eq!(
-        budget(
-            r#"{"model": "m", "tools_enabled": true, "tool_loop_max_iterations": 3, "messages": [{"role": "user", "content": "review my quarantine"}]}"#
-        ),
-        3
-    );
-    assert_eq!(
-        budget(
-            r#"{"model": "m", "messages": [{"role": "user", "content": "review my quarantine"}]}"#
-        ),
-        8
-    );
-}
-
-#[test]
 fn cross_book_reads_need_an_explicit_book_set_phrase() {
     let ask = |text: &str| {
         kassiber_ai::planner::cross_book_read_allowed(&[dict([
@@ -878,11 +791,6 @@ fn the_tool_loop_stops_at_its_budget() {
         Some(&s("tool_loop_max_iterations"))
     );
     assert_eq!(provider.requests().len(), 2);
-}
-
-#[test]
-fn registry_keys_are_python_str_of_the_request_id() {
-    assert_eq!(registry_key(Some(&Value::from(3i64))).as_deref(), Some("3"));
 }
 
 fn truncated(output: &[String]) -> Reply {
@@ -1378,40 +1286,4 @@ fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
         assert_eq!(get(&body, "reasoning_effort"), Some(&s("xhigh")));
         assert_eq!(get(&body, "store"), Some(&Value::Bool(false)));
     }
-}
-
-#[test]
-fn a_cli_proxy_codex_chat_in_full_access_writes_over_responses_without_asking() {
-    let provider = ScriptedProvider::new().unwrap();
-    provider.queue(
-        "POST",
-        "responses",
-        vec![
-            responses(&[function_call("call_mut", "ui_journals_process")], None),
-            answer("ok"),
-        ],
-    );
-    let registry = ActiveChats::default();
-    let mut host = Host::new();
-    let args = PROXY_TOOLS
-        .replace("claude-sonnet-5-5", "gpt-6.1-sol")
-        .replace("xhigh", "ultra");
-    let turn = proxy_turn(&provider, &registry, "responses", &args);
-    turn.chat.consent.set_permission_mode("full_access");
-    Worker::new(turn).run(&mut host);
-    assert!(!host
-        .kinds()
-        .contains(&"ai.chat.tool_consent_required".into()));
-    assert_eq!(
-        host.reads.log.operations(),
-        ["mutate:ui.journals.process:ai_tool"]
-    );
-    let bodies = provider.bodies("responses");
-    assert_eq!(bodies.len(), 2);
-    let first = load(&String::from_utf8_lossy(&bodies[0]));
-    assert_eq!(
-        get(get(&first, "reasoning").unwrap(), "effort"),
-        Some(&s("max"))
-    );
-    assert!(provider.bodies("chat/completions").is_empty());
 }

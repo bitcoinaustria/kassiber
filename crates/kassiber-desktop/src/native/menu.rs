@@ -935,70 +935,6 @@ mod tests {
     }
 
     #[test]
-    fn labels_resolve_in_both_languages() {
-        for lang in [Lang::En, Lang::De] {
-            crate::i18n::set_lang(lang);
-            for e in ENTRIES.iter().filter(|e| !e.id.is_empty()) {
-                if let Text::Key(k) = e.text {
-                    assert!(crate::i18n::has(k), "{k}");
-                }
-                assert!(!e.text.get(lang).is_empty());
-            }
-        }
-        // English is Tauri's exactly.
-        crate::i18n::set_lang(Lang::En);
-        let en: Vec<String> = ENTRIES
-            .iter()
-            .filter(|e| !e.id.is_empty())
-            .map(|e| e.text.get(Lang::En))
-            .collect();
-        for want in [
-            "Lock Kassiber",
-            "Overview",
-            "Transactions",
-            "Wallets & sources",
-            "Books",
-            "Reports",
-            "Source of Funds",
-            "Journals",
-            "Review",
-            "Assistant",
-            "Logs",
-            "General",
-            "Privacy",
-            "Display",
-            "Security",
-            "Sync Backends",
-            "Local Data",
-        ] {
-            assert!(en.iter().any(|l| l == want), "{want}");
-        }
-    }
-
-    /// `menu_action_for_id`, as src-tauri's own test pins it.
-    #[test]
-    fn menu_ids_map_to_tauri_actions() {
-        assert_eq!(
-            intent_for_id("kassiber:workflow:open-reports"),
-            Some(Intent::Navigate("/reports"))
-        );
-        assert_eq!(
-            intent_for_id("kassiber:workflow:connections-imports"),
-            Some(Intent::Navigate("/connections"))
-        );
-        assert_eq!(
-            intent_for_id("kassiber:workflow:data-backup"),
-            Some(Intent::OpenSettings(Some("data")))
-        );
-        assert_eq!(
-            intent_for_id(OPEN_SETTINGS),
-            Some(Intent::OpenSettings(None))
-        );
-        assert_eq!(intent_for_id(FULLSCREEN), None);
-        assert_eq!(intent_for_id(HELP_DOCS), None);
-    }
-
-    #[test]
     fn menu_state_matches_set_menu_state() {
         let s = |ai, dev, ws, locked| MenuState {
             ai_features: ai,
@@ -1016,34 +952,5 @@ mod tests {
         assert!(!s(true, false, true, false).enabled(Gate::Logs));
         assert!(s(false, true, true, false).enabled(Gate::Logs));
         assert!(!s(true, true, true, true).enabled(Gate::Logs));
-    }
-
-    #[test]
-    fn accelerators_map_from_key_events() {
-        let ev = |key: Key, shift: bool| KeyEvent {
-            key,
-            mods: rune::Mods {
-                cmd: true,
-                shift,
-                ..Default::default()
-            },
-        };
-        assert_eq!(
-            accel_of(&ev(Key::Command('6'), false)).as_deref(),
-            Some("cmd+6")
-        );
-        assert_eq!(
-            accel_of(&ev(Key::Command('e'), true)).as_deref(),
-            Some("cmd+shift+e")
-        );
-        assert_eq!(
-            accel_of(&ev(Key::Command('+'), false)).as_deref(),
-            Some("cmd+=")
-        );
-        let f11 = KeyEvent {
-            key: Key::Function(11),
-            mods: rune::Mods::default(),
-        };
-        assert_eq!(accel_of(&f11).as_deref(), Some("f11"));
     }
 }

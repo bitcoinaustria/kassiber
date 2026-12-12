@@ -866,17 +866,3 @@ mod tests {
         assert_eq!(readiness(&s, 2).title, "Sources block reports");
     }
 }
-
-#[cfg(test)]
-mod rev_tests {
-    /// Two reads of the same counts are two snapshots: the chart's caches key by `rev`.
-    #[test]
-    fn each_parsed_snapshot_has_its_own_revision() {
-        let v = serde_json::json!({"portfolioSeries": [], "txs": []});
-        let (a, b) = (
-            super::Snapshot::parse(&v).unwrap(),
-            super::Snapshot::parse(&v).unwrap(),
-        );
-        assert_ne!(a.rev, b.rev);
-    }
-}

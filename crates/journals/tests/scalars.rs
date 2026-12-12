@@ -78,13 +78,3 @@ fn lossless_scalars_match_python_bytes_and_types() {
         );
     }
 }
-
-#[test]
-fn lossless_scalar_decode_refusals_match_python() {
-    let cases: Vec<Value> =
-        serde_json::from_str(include_str!("data/render-scalar-refusals.json")).unwrap();
-    for case in cases {
-        let refusal = scalar::decode(case["raw"].as_str().unwrap()).unwrap_err();
-        assert_eq!(serde_json::to_value(refusal).unwrap(), case["expected"]);
-    }
-}

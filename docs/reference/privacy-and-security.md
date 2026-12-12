@@ -1386,8 +1386,9 @@ Test recordings and goldens hold complete local accounting operands, so they
 are test fixtures, not product logs, diagnostics or AI projections. Only
 synthetic data is checked in or published to the test-data branch:
 
-- The recorded product sessions replayed by `scripts/replay-sessions.sh`
-  admit only synthetic secrets, the literals of the checked-in test sources
+- The recorded product sessions, whose nightly replay was retired in
+  December 2026, admitted only synthetic secrets, the literals of the
+  checked-in test sources
   ([plan 22](../plan/22-python-removal.md#session-replay)).
 - The custody recordings ([testing](testing.md#custody-recordings)) contain
   raw custody requests, including private component locations. Wallet

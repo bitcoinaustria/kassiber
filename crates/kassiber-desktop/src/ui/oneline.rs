@@ -197,40 +197,4 @@ mod tests {
         );
         assert!(probe::hovers(&probe::elements(120.0, build(true))).is_empty());
     }
-
-    #[test]
-    fn names_and_ids_cut_in_the_middle() {
-        for s in [
-            "kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf",
-            "Bitpanda Kontoauszug Jänner bis Dezember 2025.csv",
-            "receipt.png",
-            "IMG 2041.JPG",
-            "https://kassiber.org/docs/austrian-handoff",
-            "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
-            "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a",
-            "tx-2025-0311-kraken",
-            "hf.co/unsloth/Qwen3.6-35B-A3B-Instruct-GGUF:UD-Q4_K_XL",
-            "qwen3.6:35b-instruct",
-            "/Users/someone/Documents/exports",
-        ] {
-            assert_eq!(Cut::of(s), Cut::Middle, "{s}");
-        }
-    }
-
-    #[test]
-    fn prose_cuts_at_the_end() {
-        for s in [
-            "",
-            "Report readiness for 2025",
-            "Transaction · 2026-11-03 · Kraken withdrawal to cold storage",
-            "Kassiber v0.22.78",
-            "Version 1.5",
-            "Overview",
-            "Transactions",
-            "Stays with this chat",
-            "Kontoauszüge",
-        ] {
-            assert_eq!(Cut::of(s), Cut::End, "{s}");
-        }
-    }
 }

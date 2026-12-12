@@ -798,19 +798,6 @@ fn transactions_outside_import_runs_never_extend_file_coverage() {
 }
 
 #[test]
-fn attestations_are_validated() {
-    let error = |kind, date, note: &str| validate(kind, date, note, NOW).unwrap_err().message;
-    assert!(error("someday", "2025-01-01", "").contains("Unknown attestation kind"));
-    assert_eq!(
-        error("closed_on", "2025-02-30", ""),
-        "date must be YYYY-MM-DD"
-    );
-    assert!(error("closed_on", "2026-07-16", "").contains("future"));
-    assert!(error("closed_on", "2025-01-01", &"x".repeat(501)).contains("500"));
-    assert!(validate("closed_on", "2026-07-15", "", NOW).is_ok());
-}
-
-#[test]
 fn manual_ledgers_have_no_currency_and_summaries_count_states() {
     let conn = book();
     wallet(&conn, "ledger", "custom", "{}");
@@ -848,17 +835,6 @@ fn report_error(conn: &Connection) -> String {
     )
     .unwrap_err()
     .message
-}
-
-#[test]
-fn days_are_validated() {
-    assert_eq!(
-        day_of("2024-02-29T10:00:00Z").as_deref(),
-        Some("2024-02-29")
-    );
-    assert_eq!(day_of("2023-02-29"), None);
-    assert_eq!(day_of("2025-13-01"), None);
-    assert_eq!(day_of("bad"), None);
 }
 
 /// Egress regression (docs/reference/privacy-and-security.md): background

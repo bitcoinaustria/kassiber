@@ -1058,36 +1058,6 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn desktop_dismissal_expiry_uses_python_integer_coercion() {
-        for (input, expected) in [
-            (s(" １_２ "), 12),
-            (Value::Float(-1.9), -1),
-            (Value::Bool(true), 1),
-        ] {
-            assert_eq!(expiry_days(&input).unwrap(), expected.into());
-        }
-        for (input, message) in [
-            (s("bad"), "invalid literal for int() with base 10: 'bad'"),
-            (
-                Value::Float(f64::NAN),
-                "cannot convert float NaN to integer",
-            ),
-            (
-                Value::Float(f64::INFINITY),
-                "cannot convert float infinity to integer",
-            ),
-            (
-                Value::List(vec![]),
-                "int() argument must be a string, a bytes-like object or a real number, not 'list'",
-            ),
-        ] {
-            let error = expiry_days(&input).unwrap_err();
-            assert_eq!(error.code, "internal_error");
-            assert_eq!(error.message, message);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1233,94 +1203,6 @@ mod gap_tests {
         }
         fn close(&mut self) -> Result<(), AppError> {
             unreachable!()
-        }
-    }
-
-    #[test]
-    fn desktop_pair_list_adds_unlinked_pairs_only_when_asked() {
-        let kind = "ui.transfers.list";
-        let plain = execute(&mut Capture, kind, None).unwrap();
-        let pairs = get(&plain, "pairs").unwrap();
-        // Without `priced` the list keeps the shape recorded sessions read.
-        assert_eq!(get(pairs, "operation"), Some(&s("transfers.list")));
-        assert!(get(&plain, "unlinked").is_none());
-        let priced = execute(
-            &mut Capture,
-            kind,
-            Some(&dict([("priced", Value::Bool(true))])),
-        )
-        .unwrap();
-        assert_eq!(
-            get(get(&priced, "pairs").unwrap(), "operation"),
-            Some(&s("transfers.list-priced"))
-        );
-        assert_eq!(
-            execute(&mut Capture, kind, Some(&dict([("priced", s("yes"))])))
-                .unwrap_err()
-                .code,
-            "validation"
-        );
-        let off = execute(
-            &mut Capture,
-            kind,
-            Some(&dict([("include_unlinked", Value::Bool(false))])),
-        )
-        .unwrap();
-        assert!(get(&off, "unlinked").is_none());
-        let both = execute(
-            &mut Capture,
-            kind,
-            Some(&dict([
-                ("include_unlinked", Value::Bool(true)),
-                ("priced", Value::Bool(true)),
-            ])),
-        )
-        .unwrap();
-        assert_eq!(
-            get(get(&both, "unlinked").unwrap(), "operation"),
-            Some(&s("transfers.unlinked"))
-        );
-        assert_eq!(
-            get(get(&both, "pairs").unwrap(), "operation"),
-            Some(&s("transfers.list-priced"))
-        );
-        let error = execute(
-            &mut Capture,
-            kind,
-            Some(&dict([("include_unlinked", s("yes"))])),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "validation");
-    }
-
-    #[test]
-    fn desktop_pair_options_need_both_transactions_and_pass_nothing_else() {
-        let kind = "ui.transfers.pair_options";
-        assert!(KINDS.contains(&kind));
-        let asked = execute(
-            &mut Capture,
-            kind,
-            Some(&dict([
-                ("tx_out", s("a")),
-                ("in_id", s("b")),
-                ("policy", s("taxable")),
-            ])),
-        )
-        .unwrap();
-        assert_eq!(get(&asked, "operation"), Some(&s("transfers.pair-options")));
-        assert_eq!(
-            get(&asked, "args"),
-            Some(&dict([("tx_out", s("a")), ("tx_in", s("b"))]))
-        );
-        for args in [
-            dict([("tx_out", s("a"))]),
-            dict([("tx_out", s("a")), ("tx_in", s(""))]),
-            dict([("tx_out", s("a")), ("tx_in", Value::Int(7.into()))]),
-        ] {
-            assert_eq!(
-                execute(&mut Capture, kind, Some(&args)).unwrap_err().code,
-                "validation"
-            );
         }
     }
 

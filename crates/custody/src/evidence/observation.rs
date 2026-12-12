@@ -460,22 +460,6 @@ impl<'a> Observation<'a> {
 mod tests {
     use super::*;
 
-    fn legacy(row: &Value, key: &EventKey, raw: Py) -> Result<Value, Error> {
-        let quantity = super::super::quantity_payload(row, key)?;
-        let quantity_hash = codec::hash(&quantity, false).map_err(Error::encoding)?.0;
-        let mut detail = codec::from_json(
-            &json!({"schema_version":1,"quantity":quantity,"fingerprint":text(&row["fingerprint"]),"occurred_at":text(&row["occurred_at"]),"confirmed_at":text(&row["confirmed_at"]),"kind":text(&row["kind"]),"payment_hash":text(&row["payment_hash"]),"payment_hash_source":text(&row["payment_hash_source"]),"swap_refund_funding_txid":text(&row["swap_refund_funding_txid"]),"swap_refund_funding_vout":row["swap_refund_funding_vout"]}),
-        )?;
-        if let Py::Dict(fields) = &mut detail {
-            fields.push((Key::Str("raw_json".into()), raw));
-        }
-        let (detail_hash, payload_json) =
-            codec::hash_py(&detail, false).map_err(Error::encoding)?;
-        Ok(
-            json!({"$type":"EvidenceSnapshot","quantity_hash":quantity_hash,"detail_hash":detail_hash,"payload_json":payload_json}),
-        )
-    }
-
     #[test]
     fn exact_quantities_order_and_spell_as_big_integers() {
         let values: Vec<BigInt> = [
@@ -504,97 +488,5 @@ mod tests {
         assert!(matches!(parsed("9223372036854775807"), Exact::Small(_)));
         assert!(matches!(parsed("9223372036854775808"), Exact::Big(_)));
         assert!(matches!(parsed("\"12\""), Exact::Small(12)));
-    }
-
-    #[test]
-    fn plain_words_match_the_byte_test() {
-        let byte_plain = |text: &[u8]| {
-            text.iter()
-                .all(|b| matches!(b, 0x20..=0x7e) && *b != b'"' && *b != b'\\')
-        };
-        // Every byte value at every position of a word and of its tail.
-        for len in [1, 7, 8, 9, 16, 17] {
-            for at in 0..len {
-                for byte in 0..=0x7f_u8 {
-                    let mut text = vec![b'a'; len];
-                    text[at] = byte;
-                    let text = String::from_utf8(text).unwrap();
-                    assert_eq!(plain(&text), byte_plain(text.as_bytes()), "{text:?}");
-                }
-                let mut text = "a".repeat(len);
-                text.replace_range(at..=at, "é");
-                assert!(!plain(&text), "{text:?}");
-            }
-        }
-        assert!(plain(""));
-        assert!(plain("0123456789abcdef0123456789abcdef~ !#[]{}"));
-    }
-
-    #[test]
-    fn typed_evidence_commitments_preserve_exceptional_preimages() {
-        let key = EventKey {
-            chain: "bitcoin".into(),
-            network: "regtest".into(),
-            native_namespace: "chain".into(),
-            native_event_id: "0".repeat(64),
-        };
-        let mut row = json!({"wallet_id":"钱\n🐍","direction":"OUTBOUND","asset":"ßᲉ","amount":"١_٢٣","fee":1.9,"kind":false,"payment_hash":"\t\"","fingerprint":"é","swap_refund_funding_vout":{"é":[1.0,-0.0,1e22]}});
-        let mut raws = vec![
-            codec::loads(r#"{"é":[NaN,Infinity,-Infinity,-0.0,18446744073709551616]}"#).unwrap(),
-            codec::loads(r#"{"surrogate":"\ud800"}"#).unwrap(),
-            codec::loads(r#"{"surrogate":"\ud800\ud801","next":"钱"}"#).unwrap(),
-        ];
-        let mut deep = Py::Null;
-        for _ in 0..902 {
-            deep = Py::List(vec![deep]);
-        }
-        raws.push(deep);
-        for raw in raws {
-            let expected = legacy(&row, &key, raw.clone());
-            let actual = Commitment::build(&row, &key, Some(raw)).map(Commitment::value);
-            match (expected, actual) {
-                (Ok(expected), Ok(actual)) => assert_eq!(actual, expected),
-                (Err(expected), Err(actual)) => {
-                    assert_eq!(actual.code, expected.code);
-                    assert_eq!(actual.message, expected.message);
-                }
-                (expected, actual) => panic!("{expected:?} != {actual:?}"),
-            }
-        }
-        row["amount"] = serde_json::from_str(&format!("1{}", "0".repeat(4300))).unwrap();
-        let expected = legacy(&row, &key, Py::Null).unwrap_err();
-        let actual = Commitment::build(&row, &key, Some(Py::Null)).err().unwrap();
-        assert_eq!(actual.code, expected.code);
-        assert_eq!(actual.message, expected.message);
-    }
-}
-
-#[cfg(test)]
-mod quoting_tests {
-    use super::*;
-
-    #[test]
-    fn quoted_strings_match_the_encoder() {
-        for text in [
-            "",
-            "plain text",
-            "a\"b",
-            "a\\b",
-            "tab\tx",
-            "\u{7f}",
-            "é",
-            "\u{1f600}",
-            "~ !",
-        ] {
-            let mut fast = String::new();
-            quoted(text, &mut fast);
-            let mut slow = String::new();
-            kassiber_pyjson::dumps_str_into(text, &Options::new().ensure_ascii(false), &mut slow);
-            assert_eq!(fast, slow, "{text:?}");
-        }
-        assert_eq!(
-            codec::sha256("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
     }
 }

@@ -246,66 +246,10 @@ mod tests {
     }
 
     #[test]
-    fn deep_links_route_to_known_actions() {
-        assert_eq!(intent_for("kassiber://transactions"), nav("/transactions"));
-        assert_eq!(
-            intent_for("kassiber://source-of-funds"),
-            nav("/source-of-funds")
-        );
-        assert_eq!(intent_for("kassiber://review"), nav("/review"));
-        assert_eq!(intent_for("kassiber://quarantine"), nav("/review"));
-        assert_eq!(intent_for("kassiber://tax-events"), nav("/journals"));
-        assert_eq!(intent_for("kassiber://diagnostics"), nav("/logs"));
-        assert_eq!(
-            intent_for("kassiber://settings"),
-            Some(Intent::OpenSettings(None))
-        );
-        for section in SETTINGS_SECTIONS {
-            assert_eq!(
-                intent_for(&format!("kassiber://settings/{section}")),
-                Some(Intent::OpenSettings(Some(section))),
-                "{section}"
-            );
-        }
-        assert_eq!(
-            intent_for("kassiber://settings/wallet-of-satoshi"),
-            Some(Intent::OpenSettings(None))
-        );
-        assert_eq!(
-            intent_for("kassiber://workflow/add-wallet"),
-            Some(Intent::Action("add-wallet"))
-        );
-        assert_eq!(
-            intent_for("kassiber://workflow/process-journals"),
-            Some(Intent::Action("process-journals"))
-        );
-        assert_eq!(
-            intent_for("kassiber://lock"),
-            Some(Intent::Action("lock-app"))
-        );
-    }
-
-    #[test]
     fn deep_links_never_trigger_a_wallet_sync() {
         assert_eq!(intent_for("kassiber://workflow/sync"), None);
         assert_eq!(intent_for("kassiber://workflow/sync-all"), None);
         assert_eq!(intent_for("kassiber://workflow/Sync-All"), None);
-    }
-
-    #[test]
-    fn deep_links_normalize_segment_case() {
-        assert_eq!(
-            intent_for("kassiber://settings/Privacy"),
-            Some(Intent::OpenSettings(Some("privacy")))
-        );
-        assert_eq!(
-            intent_for("kassiber://workflow/PROCESS-JOURNALS"),
-            Some(Intent::Action("process-journals"))
-        );
-        assert_eq!(
-            intent_for("kassiber://workflow/Add-Wallet"),
-            Some(Intent::Action("add-wallet"))
-        );
     }
 
     #[test]

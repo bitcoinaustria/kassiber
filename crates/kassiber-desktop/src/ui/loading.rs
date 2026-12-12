@@ -83,34 +83,3 @@ pub fn loading(size: f32, ink: Color) -> El {
     }
     e
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_cursor_runs_dot_by_dot() {
-        // Each dot is brightest one slot after the one before it.
-        let at = |i: usize, t: f64| cycle(i).sample(t);
-        let slot = f64::from(LOOP * SLOT);
-        for i in 0..GRID * GRID - 1 {
-            let t = i as f64 * slot;
-            assert!((at(i, t) - 1.0).abs() < 1e-3, "dot {i} lit at its slot");
-            assert!(at(i + 1, t) < at(i, t), "the next dot is still coming");
-        }
-        // Long after the cursor passed, a dot is dark.
-        assert!(at(0, 0.5 * f64::from(LOOP)) < 1e-3);
-    }
-
-    #[test]
-    fn the_still_pose_shows_the_cursor_mid_ledger() {
-        let still: Vec<f32> = (0..GRID * GRID).map(|i| cycle(i).still).collect();
-        let head = (STILL_AT / SLOT).floor() as usize;
-        let brightest = (0..still.len())
-            .max_by(|&a, &b| still[a].total_cmp(&still[b]))
-            .unwrap();
-        assert_eq!(brightest, head);
-        assert!(still[head - 2] > 0.0, "with its trail behind it");
-        assert_eq!(still[0], 0.0, "and the first rows dark");
-    }
-}

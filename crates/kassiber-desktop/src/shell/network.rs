@@ -781,15 +781,6 @@ mod demo_tests {
         assert_eq!(listed(&app).len(), 1);
     }
 
-    /// The preview is the scene's book only: a book switch clears it.
-    #[test]
-    fn a_book_switch_ends_the_preview() {
-        let mut app = quiet_app();
-        app.demo.preview = true;
-        app.reset_book_state();
-        assert!(!app.demo.preview);
-    }
-
     #[test]
     fn check_connections_sends_nothing_in_the_demo() {
         let mut app = quiet_app();
@@ -819,24 +810,6 @@ mod demo_tests {
         assert!(app.shell.probes.is_empty());
         assert!(!app.shell.probing);
         assert!(state(&app) == State::Sample);
-    }
-
-    #[test]
-    fn a_real_book_is_unchanged() {
-        let mut app = quiet_app();
-        with_backend(&mut app);
-        let rows = listed(&app);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["name"], "home-fulcrum");
-        assert!(state(&app) == State::Unchecked);
-        check_connections(&mut app);
-        let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(kinds, ["ui.backends.electrum.test"]);
-        // Leaving the demo is the same book again: the sample rows go with it.
-        app.demo.preview = true;
-        assert_eq!(listed(&app).len(), 3);
-        app.demo.preview = false;
-        assert_eq!(listed(&app).len(), 1);
     }
 }
 

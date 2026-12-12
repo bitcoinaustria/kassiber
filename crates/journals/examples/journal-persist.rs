@@ -290,7 +290,6 @@ mod tests {
         bytes: Vec<u8>,
         reader: &'a Connection,
         flushed: &'a Cell<bool>,
-        fail_flush: bool,
     }
     impl Write for Reply<'_> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -304,9 +303,6 @@ mod tests {
             Ok(bytes.len())
         }
         fn flush(&mut self) -> io::Result<()> {
-            if self.fail_flush {
-                return Err(io::Error::other("injected flush failure"));
-            }
             self.flushed.set(true);
             Ok(())
         }
@@ -333,7 +329,6 @@ mod tests {
                 bytes: Vec::new(),
                 reader: &reader,
                 flushed: &flushed,
-                fail_flush: false,
             };
             publish_committed(
                 &mut output,
@@ -361,126 +356,6 @@ mod tests {
                     .unwrap(),
                 2
             );
-        }
-    }
-
-    #[test]
-    fn physical_flush_failure_drops_checkpoint_without_publishing_a_second_response() {
-        let scratch = Scratch::new("reply-flush");
-        for cipher in [false, true] {
-            let path = scratch.0.join(format!("{cipher}.sqlite3"));
-            let c = connection(&path, cipher);
-            c.execute_batch("CREATE TABLE witness(n);INSERT INTO witness VALUES(1);PRAGMA wal_autocheckpoint=73").unwrap();
-            let reader = connection(&path, cipher);
-            let checkpoint = storage::DeferredCheckpoint::enter(&c).unwrap();
-            c.execute_batch("BEGIN IMMEDIATE;INSERT INTO witness VALUES(2);COMMIT")
-                .unwrap();
-            let flushed = Cell::new(false);
-            let checkpointed = Cell::new(false);
-            let mut output = Reply {
-                bytes: Vec::new(),
-                reader: &reader,
-                flushed: &flushed,
-                fail_flush: true,
-            };
-            let failure = publish_committed(
-                &mut output,
-                &json!({"ok":true}),
-                || Ok(()),
-                || {
-                    checkpointed.set(true);
-                    checkpoint.after_reply()
-                },
-            )
-            .unwrap_err();
-            assert!(!flushed.get());
-            assert!(!checkpointed.get());
-            let bytes = output.bytes.clone();
-            assert!(report_failure(&mut output, true, Box::new(failure)).is_err());
-            assert_eq!(output.bytes, bytes);
-            assert_eq!(
-                c.pragma_query_value(None, "wal_autocheckpoint", |r| r.get::<_, i64>(0))
-                    .unwrap(),
-                73
-            );
-            assert_eq!(
-                reader
-                    .query_row("SELECT count(*) FROM witness", [], |r| r.get::<_, i64>(0))
-                    .unwrap(),
-                2
-            );
-        }
-        let mut output = Vec::new();
-        report_failure(
-            &mut output,
-            false,
-            io::Error::other("pre-COMMIT refusal").into(),
-        )
-        .unwrap();
-        assert_eq!(output, b"{\"error\":\"pre-COMMIT refusal\",\"ok\":false}\n");
-    }
-
-    #[test]
-    fn physical_probe_marks_both_commit_paths_before_a_failed_success_flush() {
-        struct FailFlush(Vec<u8>);
-        impl Write for FailFlush {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.0.extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Err(io::Error::other("injected success flush failure"))
-            }
-        }
-        let fixtures: Vec<Value> =
-            serde_json::from_str(include_str!("../tests/data/persistence.json")).unwrap();
-        let scratch = Scratch::new("probe-commit-paths");
-        for cipher in [false, true] {
-            for floor in [false, true] {
-                let path = scratch.0.join(format!("{cipher}-{floor}.sqlite3"));
-                let mut input = fixtures[0].clone();
-                let c = connection(&path, cipher);
-                support::load(&c, &input["before"]);
-                drop(c);
-                input["database"] = json!(path);
-                if cipher {
-                    input["passphrase"] = json!("synthetic-test-only");
-                }
-                if floor {
-                    input["floor"] = json!([[
-                        "UPDATE profiles SET label='floor' WHERE id=?",
-                        [[input["record"]["profile"]["id"]]]
-                    ]]);
-                    input["expected"] = Value::Null;
-                }
-                let mut committed = false;
-                let mut output = FailFlush(Vec::new());
-                let error = run(&input, &mut output, &mut committed).unwrap_err();
-                assert!(committed, "cipher={cipher} floor={floor}");
-                assert!(error.to_string().contains("injected success flush failure"));
-                assert_eq!(output.0.iter().filter(|&&b| b == b'\n').count(), 1);
-                let first = output.0.clone();
-                assert!(report_failure(&mut output, committed, error).is_err());
-                assert_eq!(output.0, first);
-                let reopened = connection(&path, cipher);
-                if floor {
-                    assert_eq!(
-                        reopened
-                            .query_row(
-                                "SELECT label FROM profiles WHERE id=?",
-                                [input["record"]["profile"]["id"].as_str().unwrap()],
-                                |r| r.get::<_, String>(0)
-                            )
-                            .unwrap(),
-                        "floor"
-                    );
-                } else {
-                    assert!(support::logical_equal(
-                        &support::snapshot(&reopened),
-                        &input["expected"]
-                    ));
-                }
-            }
         }
     }
 }

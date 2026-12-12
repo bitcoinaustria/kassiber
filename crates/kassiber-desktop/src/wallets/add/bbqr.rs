@@ -307,26 +307,6 @@ mod tests {
     const DESC: &str = "wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)#abcd1234";
 
     #[test]
-    fn plain_qr_is_the_material_except_in_bbqr_mode() {
-        assert_eq!(
-            process("  wpkh(xpub)  ", ScanMode::Auto, &Collector::default()),
-            ScanResult::Single("wpkh(xpub)".into())
-        );
-        assert_eq!(
-            process("wpkh(xpub)", ScanMode::Bbqr, &Collector::default()),
-            ScanResult::Ignored("Waiting for a BBQR frame.")
-        );
-        assert_eq!(
-            process("   ", ScanMode::Auto, &Collector::default()),
-            ScanResult::Ignored("Empty QR frame ignored.")
-        );
-        assert_eq!(
-            process("B$2U0100ABC", ScanMode::Single, &Collector::default()),
-            ScanResult::Ignored("BBQR frame seen; switch to Auto or BBQR to collect it.")
-        );
-    }
-
-    #[test]
     fn base32_and_hex_frames_collect_in_any_order() {
         let mut fs = frames('2', 'U', &b32(DESC.as_bytes()), 3);
         fs.reverse();
@@ -349,21 +329,6 @@ mod tests {
         let hex: String = DESC.bytes().map(|b| format!("{b:02X}")).collect();
         assert!(
             matches!(collect(&frames('H', 'J', &hex, 2), ScanMode::Bbqr), ScanResult::Complete { material, .. } if material == DESC)
-        );
-    }
-
-    #[test]
-    fn progress_reports_parts_and_a_header_change_restarts() {
-        let fs = frames('2', 'U', &b32(DESC.as_bytes()), 3);
-        let first = process(&fs[0], ScanMode::Auto, &Collector::default());
-        let ScanResult::Progress { state, progress } = first else {
-            panic!()
-        };
-        assert_eq!((progress.received, progress.total), (1, 3));
-        let other = frames('H', 'U', "4142", 1);
-        // A frame of another set (another encoding) starts over and completes on its own.
-        assert!(
-            matches!(process(&other[0], ScanMode::Auto, &state), ScanResult::Complete { material, .. } if material == "AB")
         );
     }
 

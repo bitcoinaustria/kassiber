@@ -160,6 +160,7 @@ mod tests {
     use super::*;
     use crate::{Book, OpenOptions};
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -197,6 +198,48 @@ mod tests {
         holder
     }
 
+    /// Busy-handler calls on the connection under test in
+    /// `write_openers_wait_for_a_held_writer_and_deferred_ones_fail_at_once`
+    /// (the only test that installs `count_wait`).
+    static WAITS: AtomicUsize = AtomicUsize::new(0);
+
+    fn count_wait(_: i32) -> bool {
+        WAITS.fetch_add(1, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(1));
+        true
+    }
+
+    /// Another connection takes the writer and keeps it until `release`
+    /// says so or, with `release` unset, until the connection under test has
+    /// waited for it (its busy handler ran). A bounded fallback keeps a
+    /// regression from hanging the test binary.
+    fn hold_writer_until(
+        root: &Path,
+        passphrase: Option<&str>,
+        release: Option<mpsc::Receiver<()>>,
+    ) -> thread::JoinHandle<()> {
+        let (root, passphrase) = (root.to_owned(), passphrase.map(str::to_owned));
+        let (held, wait) = mpsc::channel();
+        WAITS.store(0, Ordering::SeqCst);
+        let holder = thread::spawn(move || {
+            let other = open(&root, passphrase.as_deref());
+            other.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+            held.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            match release {
+                Some(release) => drop(release.recv_timeout(Duration::from_secs(30))),
+                None => {
+                    while WAITS.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            }
+            other.connection().execute_batch("COMMIT").unwrap();
+        });
+        wait.recv().unwrap();
+        holder
+    }
+
     fn probe(conn: &Connection) -> Option<String> {
         conn.query_row("SELECT value FROM settings WHERE key='probe'", [], |r| {
             r.get(0)
@@ -223,25 +266,30 @@ mod tests {
             let mut book = book(&root, passphrase);
             let conn = book.connection();
 
-            // The race: a deferred savepoint that reads first is refused at once.
-            let holder = hold_writer(&root, passphrase);
+            // Count busy-handler calls instead of timing: a waiting opener
+            // runs the handler, a refused upgrade never does.
+            conn.busy_handler(Some(count_wait)).unwrap();
+
+            // The race: a deferred savepoint that reads first is refused at
+            // once, without waiting for the writer.
+            let (release, released) = mpsc::channel();
+            let holder = hold_writer_until(&root, passphrase, Some(released));
             conn.execute_batch("SAVEPOINT bare").unwrap();
             conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();
-            let started = Instant::now();
             let error = conn
                 .execute("INSERT INTO settings(key,value) VALUES('probe','bare')", [])
                 .unwrap_err();
             assert!(busy(&error), "{error}");
-            assert!(started.elapsed() < HOLD / 2);
+            assert_eq!(WAITS.load(Ordering::SeqCst), 0);
             conn.execute_batch("ROLLBACK TO bare; RELEASE bare")
                 .unwrap();
+            release.send(()).unwrap();
             holder.join().unwrap();
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             begin_write_savepoint(conn, "reserved").unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();
             conn.execute(
@@ -257,10 +305,9 @@ mod tests {
                 Some("savepoint")
             );
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             let tx = write_transaction(conn).unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             tx.execute(
                 "UPDATE settings SET value='transaction' WHERE key='probe'",
                 [],
@@ -273,10 +320,9 @@ mod tests {
                 Some("transaction")
             );
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             let savepoint = write_savepoint(book.connection_mut()).unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             savepoint
                 .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();

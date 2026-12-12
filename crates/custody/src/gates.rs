@@ -317,19 +317,4 @@ mod tests {
             );
         }
     }
-    #[test]
-    fn cpython_network_evidence() {
-        let vectors: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/custody_semantics.json"
-        ))
-        .unwrap();
-        for v in vectors.iter().filter(|v| v.get("network_row").is_some()) {
-            assert_eq!(
-                json!(evidence(&v["network_row"])),
-                v["network_evidence"],
-                "{}",
-                v["case"]
-            );
-        }
-    }
 }

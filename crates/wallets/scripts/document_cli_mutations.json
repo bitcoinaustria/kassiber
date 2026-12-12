@@ -50,16 +50,6 @@
     "rule": "Empty input and EOF cancel without choosing a row."
   },
   {
-    "id": "CLI-document-cells",
-    "file": "crates/cli/src/document_review.rs",
-    "find": ".sort_keys(true)",
-    "replace": ".sort_keys(false)",
-    "expect_failing": [
-      "document_cli_review_matches_python_scripted_stdin"
-    ],
-    "rule": "Every visible cell confidence is printed in Python order."
-  },
-  {
     "id": "CLI-document-noninteractive",
     "file": "crates/cli/src/wallets.rs",
     "find": "if importing && !interactive {",

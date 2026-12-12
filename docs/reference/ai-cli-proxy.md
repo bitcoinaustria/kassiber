@@ -286,10 +286,6 @@ the proxy refuses it, and a new one is refused with
   refresh, and effort levels.
 - `crates/ai/tests/chat.rs` runs whole chat turns through a scripted proxy,
   with consent and `full_access`, in both formats.
-- The recorded `test_rust_cli_proxy_daemon` sessions
-  (`scripts/replay-sessions.sh --only test_rust_cli_proxy_daemon`) replay one
-  daemon session against a loopback fake: no request before Test & discover, the saved list, chats
-  in each model's format, a consented tool call, and the refusals.
 - `crates/ai/src/providers/tests.rs` and `cli_proxy.rs` cover the store rules
   and the family table. Entries named `cli-proxy-*` in
   `crates/ai/scripts/mutations.json` pin each rule to the tests that kill

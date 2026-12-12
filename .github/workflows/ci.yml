@@ -38,8 +38,7 @@ concurrency:
 # `ci` is the fast lane: Rust crates, tooling and the Linux desktop build.
 # `ci-full` adds the full lane: the chain-observer harness and the
 # macOS/Windows desktop builds (plus the platform credential, Linux packaging
-# and prerelease-binary workflows). The recorded-session replay runs nightly
-# and on manual dispatch in `.github/workflows/integration.yml`. The conditions
+# and prerelease-binary workflows). The conditions
 # are spelled out per job because job-level `if:` cannot read workflow `env`:
 #   fast lane:  github.event_name == 'push' || label is `ci` or `ci-full`
 #   full lane:  github.event_name == 'push' || label is `ci-full`
@@ -89,7 +88,7 @@ jobs:
 
       - name: Fetch pinned test data
         shell: bash
-        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
+        run: scripts/fetch-test-data.sh
 
       # rust-toolchain.toml pins one toolchain for every crate and workflow.
       - name: Set up Rust
@@ -156,6 +155,11 @@ jobs:
           cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
           cargo test -p kassiber --features test-harness --locked
 
+      # The freshness scheduler replays need the wallets harness, which no
+      # other pass enables.
+      - name: Run wallet freshness replays
+        run: cargo test -p kassiber-wallets --features test-harness --locked --test freshness
+
   tooling:
     name: Tooling scripts
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
@@ -213,7 +217,7 @@ jobs:
       - name: Fetch pinned test data
         if: steps.observer_paths.outputs.run == 'true'
         shell: bash
-        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
+        run: scripts/fetch-test-data.sh
 
       - name: Set up Rust
         if: steps.observer_paths.outputs.run == 'true'

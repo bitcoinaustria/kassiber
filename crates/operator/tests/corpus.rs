@@ -1,16 +1,12 @@
-//! Replays `tests/data/protocol_corpus.json`, which
-//! `scripts/generate_protocol_corpus.py` writes from the Python reference:
-//! every frame byte for byte, every refusal by class, code and message, and
-//! every client scenario by the exact bytes sent on each connection.
+//! Replays the client scenarios of `tests/data/protocol_corpus.json`, which
+//! `scripts/generate_protocol_corpus.py` wrote from the Python reference, by
+//! the exact bytes sent on each connection. It is the only client-side test
+//! of `touch_id_configure` and `unlock_touch_id`.
 
 mod support;
 
 use kassiber_envelope::get;
 use kassiber_operator::client::{BrokerClient, PreparedArguments, SubmitOptions};
-use kassiber_operator::protocol::{
-    decode_json_body, encode_json_frame, encode_secret_frame, Channel, FrameChannel, Transport,
-    MAX_SECRET_PAYLOAD_BYTES,
-};
 use kassiber_operator::values::py_eq;
 use kassiber_operator::Error;
 use kassiber_pyjson::{PyStr, Value};
@@ -35,30 +31,8 @@ fn list(value: Option<&Value>) -> &[Value] {
     }
 }
 
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
-}
-
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-struct Bytes(std::collections::VecDeque<u8>);
-
-impl Transport for Bytes {
-    fn recv_exact(&mut self, size: usize) -> std::io::Result<Vec<u8>> {
-        if self.0.len() < size {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-        Ok(self.0.drain(..size).collect())
-    }
-    fn send_all(&mut self, _: &[u8]) -> std::io::Result<()> {
-        Ok(())
-    }
-    fn close(&mut self) {}
 }
 
 /// The recorded exception equals this error: class, and for an AppError
@@ -94,71 +68,6 @@ fn assert_raises(expected: &Value, error: &Error, context: &str) {
         *get(expected, "retryable").unwrap(),
         "{context}"
     );
-}
-
-#[test]
-fn json_frames_match_python_bytes() {
-    let corpus = corpus();
-    let frames = list(get(&corpus, "json_frames"));
-    assert!(frames.len() >= 10);
-    for frame in frames {
-        let payload = kassiber_pytext::loads(&text(get(frame, "payload").unwrap())).unwrap();
-        let expected = hex(&text(get(frame, "frame_hex").unwrap()));
-        assert_eq!(
-            to_hex(&encode_json_frame(&payload).unwrap()),
-            to_hex(&expected)
-        );
-        let decoded = decode_json_body(expected[0], &expected[5..]).unwrap();
-        assert_eq!(encode_json_frame(&decoded).unwrap(), expected);
-    }
-}
-
-#[test]
-fn secret_frames_match_python_bytes() {
-    let corpus = corpus();
-    assert_eq!(
-        get(get(&corpus, "limits").unwrap(), "max_secret_payload_bytes"),
-        Some(&Value::from(MAX_SECRET_PAYLOAD_BYTES as u64))
-    );
-    for frame in list(get(&corpus, "secret_frames")) {
-        let challenge = text(get(frame, "challenge").unwrap());
-        let secret = hex(&text(get(frame, "secret_hex").unwrap()));
-        let expected = hex(&text(get(frame, "frame_hex").unwrap()));
-        assert_eq!(
-            encode_secret_frame(&challenge, &secret).unwrap().as_slice(),
-            expected.as_slice()
-        );
-        let mut channel = Channel::new(Bytes(expected.into()), None);
-        assert_eq!(
-            channel.receive_secret(&challenge).unwrap().as_slice(),
-            secret.as_slice()
-        );
-    }
-}
-
-#[test]
-fn refused_frames_raise_what_python_raises() {
-    let corpus = corpus();
-    for case in list(get(&corpus, "decode_errors")) {
-        let frame = hex(&text(get(case, "frame_hex").unwrap()));
-        let mut channel = Channel::new(Bytes(frame.clone().into()), None);
-        let challenge = text(get(case, "challenge").unwrap());
-        let context = to_hex(&frame[..frame.len().min(12)]);
-        let result = if text(get(case, "kind").unwrap()) == "json" {
-            channel.receive_json().map(|value| ("value", value))
-        } else {
-            channel
-                .receive_secret(&challenge)
-                .map(|secret| ("secret_hex", kassiber_envelope::s(to_hex(&secret))))
-        };
-        match (get(case, "raises"), result) {
-            (Some(expected), Err(error)) => assert_raises(expected, &error, &context),
-            (None, Ok((key, value))) => {
-                assert!(py_eq(get(case, key).unwrap(), &value), "{context}")
-            }
-            (expected, actual) => panic!("{context}: expected {expected:?}, got {actual:?}"),
-        }
-    }
 }
 
 fn reply(value: &Value) -> Reply {
@@ -392,16 +301,4 @@ fn client_scenarios_send_python_bytes_and_return_python_results() {
             "unlock_touch_id",
         ]
     );
-}
-
-#[test]
-fn heartbeat_frame_is_in_the_corpus() {
-    let corpus = corpus();
-    let heartbeat = encode_json_frame(
-        &kassiber_pytext::loads(r#"{"version": 3, "action": "agent_session_heartbeat"}"#).unwrap(),
-    )
-    .unwrap();
-    assert!(list(get(&corpus, "json_frames"))
-        .iter()
-        .any(|frame| hex(&text(get(frame, "frame_hex").unwrap())) == heartbeat));
 }

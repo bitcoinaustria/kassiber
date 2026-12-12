@@ -1400,28 +1400,6 @@ mod tests {
     }
 
     #[test]
-    fn replaced_transaction_ids_match_the_hold_stage() {
-        let rows = [
-            spend("bump", 'a', Some(true)),
-            spend("original", 'c', Some(false)),
-        ];
-        let records: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                let fields = row.as_object().unwrap();
-                let mut names: Vec<_> = fields.keys().cloned().collect();
-                names.sort();
-                let values = names.iter().map(|name| fields[name].clone()).collect();
-                crate::snapshot::Record::new(crate::snapshot::Columns::new(names).unwrap(), values)
-            })
-            .collect();
-        assert_eq!(
-            replaced_transaction_ids(&records).unwrap(),
-            ids(["original"])
-        );
-    }
-
-    #[test]
     fn unscoped_groups_read_row_text_and_strict_txids() {
         let row = |id: &str, direction: &str, wallet: &str, external: Value| json!({"id":id,"direction":direction,"wallet_id":wallet,"external_id":external,"asset":"BTC","amount":1000,"raw_json":"{}"});
         let rows = [

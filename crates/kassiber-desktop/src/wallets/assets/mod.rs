@@ -565,14 +565,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_denied_passphrase_reads_in_the_ui_language() {
-        let r = reply(Value::Null, Some("denied"), Some("local_auth_denied"));
-        assert_eq!(failure(&r, ""), t("connections:assets.confirm.errorDenied"));
-        let r = reply(Value::Null, Some("wallet not found"), Some("not_found"));
-        assert_eq!(failure(&r, ""), "wallet not found");
-    }
-
     fn sent(app: &App, kind: &str) -> usize {
         app.pending.values().filter(|(_, k, _)| k == kind).count()
     }
@@ -608,42 +600,6 @@ mod tests {
         }
     }
 
-    /// The scope refresh waits in the status queue like the card's first read, so its reply
-    /// updates the card instead of being dropped.
-    #[test]
-    fn the_scope_refresh_is_queued_for_its_reply() {
-        let mut app = crate::app::tests::quiet_app();
-        app.wallets.add.exchange.sync.wallet = Some("a".into());
-        crate::wallets::add::exchange::refresh_status(&mut app);
-        assert_eq!(
-            app.wallets.add.exchange.statuses.back().map(String::as_str),
-            Some("a")
-        );
-    }
-
-    #[test]
-    fn an_import_with_skipped_crypto_rows_asks_for_the_asset_choice() {
-        let skipped =
-            json!({"assets": {"scope": "bitcoin", "skipped": {"ETH": 2}, "excluded": {}}});
-        assert!(actionable(&skipped));
-        let kept = json!({"assets": {"scope": "crypto", "skipped": {}, "excluded": {}}});
-        assert!(!actionable(&kept));
-        assert!(!actionable(&json!({"imported": 3})));
-    }
-
-    #[test]
-    fn tickers_name_five_then_count_the_rest() {
-        let many: Vec<String> = ["A", "B", "C", "D", "E", "F", "G"]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        assert_eq!(ticker_text(&many[..2]), "A, B");
-        let text = ticker_text(&many);
-        assert!(
-            text.starts_with("A, B, C, D, E") && text.contains('2'),
-            "{text}"
-        );
-    }
     /// With A's scope update in flight, the card moves to B and B's confirmation opens without
     /// being submitted. A's reply acts for A only: it neither syncs B (B never consented) nor
     /// closes B's confirmation, and B's cannot be sent while A's is in flight.

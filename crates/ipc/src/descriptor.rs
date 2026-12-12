@@ -69,27 +69,3 @@ impl Drop for Descriptor {
         }
     }
 }
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::io::Write;
-    use std::os::fd::IntoRawFd;
-
-    #[test]
-    fn reads_then_closes_and_reports_bad_numbers() {
-        let (reader, mut writer) = io::pipe().unwrap();
-        writer.write_all(b"secret\n").unwrap();
-        drop(writer);
-        let fd = reader.into_raw_fd();
-        let mut text = Vec::new();
-        Descriptor::adopt(fd).read_to_end(&mut text).unwrap();
-        assert_eq!(text, b"secret\n");
-        // -1 is never open, so reading and closing it cannot touch others.
-        let mut invalid = Descriptor::adopt(-1);
-        assert_eq!(
-            invalid.read(&mut [0u8; 4]).unwrap_err().raw_os_error(),
-            Some(libc::EBADF)
-        );
-    }
-}

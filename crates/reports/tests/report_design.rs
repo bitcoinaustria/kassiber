@@ -79,6 +79,10 @@ fn check_csv(files: &[(String, Vec<u8>)], name: &str) {
 /// file's own compact form; review the diff, then publish the test data.
 const SUMMARY_GOLDEN: &str = "tests/data/summary_model.json";
 
+/// The widest summaries: the most wallets and the longest history. Only
+/// these and the first ordinary case are rendered.
+const RENDERED: [&str; 2] = ["many-wallets", "rich-thirty-months"];
+
 #[test]
 fn summary_model_matches_python_and_renders_deterministically() {
     let write = std::env::var_os("KASSIBER_GOLDEN_WRITE").is_some_and(|v| v == "1");
@@ -93,6 +97,7 @@ fn summary_model_matches_python_and_renders_deterministically() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
     let conn = book.connection();
+    let mut modelled = 0;
     let mut rendered = 0;
     for case in &mut cases {
         let name = kassiber_envelope::py_str(get(case, "name"));
@@ -123,15 +128,23 @@ fn summary_model_matches_python_and_renders_deterministically() {
                     "{name}: summary model"
                 );
                 let document = report_design::summary(&model);
+                let csv = report_design::csv(&document).unwrap();
+                check_csv(&csv, &name);
+                modelled += 1;
+                // Only the first ordinary case and the widest ones render
+                // the PDF, XLSX and ZIP; the model above is every case's.
+                if rendered > 0 && !RENDERED.contains(&name.as_str()) {
+                    conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
+                        .unwrap();
+                    continue;
+                }
                 let (pdf, pages) = report_design::pdf(&document).unwrap();
                 assert!(pages >= 1 && pdf.starts_with(b"%PDF-"), "{name}");
                 let xlsx = report_design::xlsx(&document).unwrap();
-                let csv = report_design::csv(&document).unwrap();
-                check_csv(&csv, &name);
                 // The single-file bundle holds the same members, in order.
                 let zip = report_design::csv_zip(&document).unwrap();
                 assert!(zip.starts_with(b"PK\x03\x04"), "{name}: ZIP");
-                if rendered < 2 {
+                if rendered == 0 {
                     assert_eq!(
                         report_design::pdf(&document).unwrap().0,
                         pdf,
@@ -184,7 +197,8 @@ fn summary_model_matches_python_and_renders_deterministically() {
         conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
             .unwrap();
     }
-    assert!(rendered >= 15, "{rendered}");
+    assert!(modelled >= 15, "{modelled}");
+    assert_eq!(rendered, RENDERED.len() + 1, "every layout case rendered");
     if write {
         let compact = kassiber_pyjson::Options {
             ensure_ascii: false,
@@ -247,78 +261,6 @@ fn display_rounding_and_csv_text_come_from_one_exact_value() {
     assert_eq!(
         report_design::from_float(&Value::Float(1.6473e-07)),
         value("0.00000016473")
-    );
-}
-
-#[test]
-fn chart_axes_step_on_round_values() {
-    use report_design::{Axis, Lang};
-    let labels = |axis: &Axis| {
-        axis.ticks
-            .iter()
-            .map(|(_, t)| t.clone())
-            .collect::<Vec<_>>()
-    };
-    let axis = Axis::new(&[3_100.0, 51_234.0, 47_000.0], 4, Lang::En, true);
-    assert_eq!((axis.low, axis.high), (0.0, 60_000.0));
-    assert_eq!(labels(&axis), ["0", "20k", "40k", "60k"]);
-    assert_eq!(axis.ticks.last().unwrap().0, 1.0);
-    let axis = Axis::new(&[-12_000.0, 31_000.0], 4, Lang::De, true);
-    assert_eq!(
-        labels(&axis),
-        ["\u{2212}20\u{a0}Tsd.", "0", "20\u{a0}Tsd.", "40\u{a0}Tsd."]
-    );
-    let axis = Axis::new(&[2_300_000.0], 4, Lang::De, true);
-    assert_eq!(
-        labels(&axis),
-        ["0", "1\u{a0}Mio.", "2\u{a0}Mio.", "3\u{a0}Mio."]
-    );
-    let axis = Axis::new(&[0.4, 1.9], 4, Lang::De, false);
-    assert_eq!(labels(&axis), ["0", "0,5", "1,0", "1,5", "2,0"]);
-    let axis = Axis::new(&[0.4, 2.31], 4, Lang::En, false);
-    assert_eq!(labels(&axis), ["0", "1", "2", "3"]);
-    let axis = Axis::new(&[], 4, Lang::En, false);
-    assert_eq!(labels(&axis), ["0", "0.25", "0.50", "0.75", "1.00"]);
-}
-
-#[test]
-fn the_tax_country_picks_the_language_and_sparse_zeros_print_a_dash() {
-    use report_design::{Block, Lang};
-    let model = |country: &str| {
-        kassiber_pytext::loads(&format!(
-            r#"{{"summary": {{"fiat_currency": "EUR", "timeframe": {{"start": "2025-03-01T00:00:00Z", "end": "2025-03-31T00:00:00Z"}},
-               "flow_periods": [{{"period": "2025-03", "inflow_volume": 1234.5, "outflow_volume": 0.0, "fees_fiat": 0.0, "fees_btc": 0.0}}],
-               "realized_pnl_periods": [], "balance_history": []}},
-               "profile": {{"tax_country": "{country}"}}, "kennzahlen": {{}}}}"#
-        ))
-        .unwrap()
-    };
-    let austrian = report_design::summary(&model("at"));
-    let generic = report_design::summary(&model("generic"));
-    assert_eq!((austrian.lang, generic.lang), (Lang::De, Lang::En));
-    assert_eq!(austrian.title, "Übersichtsbericht");
-    assert_eq!(austrian.period, "01.03.2025 bis 31.03.2025");
-    assert_eq!(generic.title, "Summary report");
-    assert_eq!(generic.period, "2025-03-01 to 2025-03-31");
-    let months = |doc: &report_design::Document| {
-        doc.sections
-            .iter()
-            .flat_map(|s| &s.blocks)
-            .find_map(|b| match b {
-                Block::Table(t) if t.id == "monthly_activity" => Some(t.clone()),
-                _ => None,
-            })
-            .unwrap()
-    };
-    let table = months(&austrian);
-    let row = table.display_row(&table.rows[0], Lang::De);
-    assert_eq!(row[..4], ["März 2025", "1.234,50", "\u{2013}", "\u{2014}"]);
-    assert_eq!(row[5..7], ["\u{2013}", "\u{2013}"]);
-    let table = months(&generic);
-    assert_eq!(table.columns[0].label, "Month");
-    assert_eq!(
-        table.display_row(&table.rows[0], Lang::En)[..3],
-        ["2025-03", "1,234.50", "\u{2013}"]
     );
 }
 

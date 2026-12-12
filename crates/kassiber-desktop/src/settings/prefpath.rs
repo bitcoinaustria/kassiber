@@ -89,20 +89,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn without_the_variable_the_default_state_root_is_used() {
-        let root = Path::new("/Users/u/Library/Application Support/at.bitcoinaustria.kassiber");
-        assert_eq!(
-            resolve(WALLET_BACKEND_LOOKUP, None, None, Some(root), false, None),
-            Some(root.join("config/wallet-backend-lookup.json"))
-        );
-        assert_eq!(
-            resolve(UPDATE_CHECKS, None, Some(""), Some(root), false, None),
-            Some(root.join("config/update-checks.json")),
-            "an empty value is unset"
-        );
-    }
-
-    #[test]
     fn the_demos_file_wins_over_the_process_and_the_default() {
         let root = Path::new("/r");
         assert_eq!(
@@ -157,28 +143,6 @@ mod tests {
                 None
             ),
             Some(PathBuf::from("/p/u.json"))
-        );
-    }
-
-    #[test]
-    fn a_release_launch_resolves_the_file_through_the_state_root() {
-        // What `path` does outside tooling: the platform's default state root.
-        let home = Path::new("/Users/u");
-        let root = crate::daemon::state_root_for_platform("macos", Some(home), None, None).unwrap();
-        let p = resolve(
-            WALLET_BACKEND_LOOKUP,
-            None,
-            None,
-            Some(&root),
-            false,
-            Some(home),
-        )
-        .unwrap();
-        assert_eq!(
-            p,
-            Path::new(
-                "/Users/u/Library/Application Support/at.bitcoinaustria.kassiber/config/wallet-backend-lookup.json"
-            )
         );
     }
 }

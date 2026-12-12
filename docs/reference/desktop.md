@@ -1180,7 +1180,7 @@ under the same bounds as an import and compares it with the newest run's
 or `unknown` (no file, refused or over the limit, or a newest run with no
 hash, as for a file too large to fingerprint; an older run's hash says
 nothing about the last import). Other reads never open the file. The book stores the size, not the file's
-time, inode or device: recorded sessions require deterministic stored bytes.
+time, inode or device, so stored bytes stay deterministic.
 Hashing happens only during an explicit import or check, streamed, up to
 256 MiB, after a regular-file check that refuses symlinks and FIFOs. Every exchange API sync,
 CLI or desktop, stores its outcome on the wallet it ran for, also when no
@@ -1378,8 +1378,7 @@ action to the issues section of the PDF and XLSX, `source_coverage.csv` plus a
 `source_coverage,notice` row in `summary.csv`, and `source_coverage_notice` in
 the CSV manifest. Export proceeds, no figure changes, and a book whose sources
 all reach the period end exports exactly as before.
-`ui.report.blockers` is unchanged: recorded sessions and the frozen
-Python-derived goldens pin its payload, and it takes no period. The assistant
+`ui.report.blockers` is unchanged and takes no period. The assistant
 reads `ui_sources_coverage` with the report's period end instead
 ([AI](ai.md)).
 

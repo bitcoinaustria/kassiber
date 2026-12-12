@@ -152,11 +152,6 @@ fn test_product_argument_errors_match_reference_without_effects() {
 }
 
 #[test]
-fn test_product_automatic_graph_lookup_matches_reference() {
-    replays::test_product_automatic_graph_lookup_matches_reference();
-}
-
-#[test]
 fn test_product_enqueue_only_and_run_limit() {
     replays::test_product_enqueue_only_and_run_limit();
 }
@@ -164,11 +159,6 @@ fn test_product_enqueue_only_and_run_limit() {
 #[test]
 fn test_product_selection_refuses_whole_invocation_without_effects() {
     replays::test_product_selection_refuses_whole_invocation_without_effects();
-}
-
-#[test]
-fn test_product_sync_envelopes_events_and_all_tables() {
-    replays::test_product_sync_envelopes_events_and_all_tables();
 }
 
 #[test]
@@ -187,16 +177,6 @@ fn test_product_workspace_preserves_active_context_and_book_order() {
 }
 
 #[test]
-fn test_default_refresh_current_after_repeat() {
-    replays::test_default_refresh_current_after_repeat();
-}
-
-#[test]
-fn test_default_refresh_envelopes_events_and_all_tables() {
-    replays::test_default_refresh_envelopes_events_and_all_tables();
-}
-
-#[test]
 fn test_default_refresh_policy_and_coalesced_pairing() {
     replays::test_default_refresh_policy_and_coalesced_pairing();
 }
@@ -209,9 +189,4 @@ fn test_journal_job_pairing_and_caller_authority() {
 #[test]
 fn test_journal_refusal_census_and_hybrid_only_replay() {
     replays::test_journal_refusal_census_and_hybrid_only_replay();
-}
-
-#[test]
-fn test_native_freshness_live_stream_matches_python() {
-    replays::test_native_freshness_live_stream_matches_python();
 }

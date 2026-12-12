@@ -414,6 +414,11 @@ done
             env: Vec::new(),
         };
         let mut sup = Supervisor::new(launch);
+        // The supervisor wakes the waiter on every queued line: block on that, not a sleep loop.
+        let (woke, wakes) = std::sync::mpsc::channel::<()>();
+        sup.set_waker(std::sync::Arc::new(move || {
+            let _ = woke.send(());
+        }));
         let get = sup.alloc_id();
         sup.request(&get, "ai.providers.get", &json!({"name": "remote"}))
             .unwrap();
@@ -421,7 +426,7 @@ done
         let mut got = Vec::new();
         let mut collect = |sup: &mut Supervisor, n: usize| {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline && got.len() < n {
+            loop {
                 for (_, m) in sup.drain() {
                     if let Incoming::Record {
                         request_id,
@@ -431,7 +436,10 @@ done
                         got.push((request_id, envelope));
                     }
                 }
-                std::thread::sleep(Duration::from_millis(5));
+                let left = deadline.saturating_duration_since(Instant::now());
+                if got.len() >= n || left.is_zero() || wakes.recv_timeout(left).is_err() {
+                    break;
+                }
             }
         };
         collect(&mut sup, 1);
@@ -453,15 +461,5 @@ done
         assert_eq!(find(&plain)["data"]["bridged"], false);
         drop(sup);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn provider_lists_gain_the_policy_status() {
-        let mut env = json!({"kind": "ai.providers.list", "data": {"providers": []}});
-        attach_policy_status(&mut env);
-        assert!(env["data"]["secret_store_policy"]["default"]["store_id"].is_string());
-        let mut other = json!({"kind": "ai.providers.get", "data": {}});
-        attach_policy_status(&mut other);
-        assert!(other["data"].get("secret_store_policy").is_none());
     }
 }

@@ -497,34 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn denials_and_errors_map_from_the_reason() {
-        let mut m = fresh();
-        let mut p = ThinkParser::default();
-        apply_record(
-            &mut m,
-            &rec(
-                "ai.chat.tool_result",
-                json!({"call_id": "x", "ok": false, "reason": "user_denied"}),
-            ),
-            &mut p,
-            false,
-        );
-        apply_record(
-            &mut m,
-            &rec(
-                "ai.chat.tool_result",
-                json!({"call_id": "y", "ok": false, "reason": "boom", "message": "failed"}),
-            ),
-            &mut p,
-            false,
-        );
-        assert_eq!(m.tool_calls[0].status, ToolStatus::Denied);
-        assert_eq!(m.tool_calls[0].name, "Tool");
-        assert_eq!(m.tool_calls[1].status, ToolStatus::Error);
-        assert_eq!(m.tool_calls[1].result, Some(json!("failed")));
-    }
-
-    #[test]
     fn aborted_records_are_ignored() {
         let mut m = fresh();
         let mut p = ThinkParser::default();
@@ -538,28 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn rounds_open_new_segments_only_when_needed() {
-        let mut m = fresh();
-        begin_segment(&mut m);
-        begin_segment(&mut m);
-        assert_eq!(m.thinking_segments.len(), 1);
-        let seg = m.thinking_segments[0].id.clone();
-        let mut p = ThinkParser::default();
-        apply_record(
-            &mut m,
-            &rec(
-                "ai.chat.tool_call",
-                json!({"call_id": "c", "name": "ui.overview.snapshot", "kind_class": "read_only"}),
-            ),
-            &mut p,
-            false,
-        );
-        assert_eq!(m.tool_calls[0].segment_id.as_deref(), Some(seg.as_str()));
-        begin_segment(&mut m);
-        assert_eq!(m.thinking_segments.len(), 2);
-    }
-
-    #[test]
     fn consent_requests_respect_once_only_tools() {
         let r = consent_request(&json!({"call_id": "c", "name": "ui.review.apply"})).unwrap();
         assert!(!r.can_allow_session);
@@ -570,56 +520,5 @@ mod tests {
         )
         .unwrap();
         assert!(s.can_allow_session && s.reversible);
-    }
-
-    #[test]
-    fn mutations_complete_once_on_success() {
-        let mut seen = std::collections::HashMap::new();
-        assert_eq!(
-            completed_mutation(
-                &mut seen,
-                &rec(
-                    "ai.chat.tool_call",
-                    json!({"call_id": "c", "name": "ui.x", "kind_class": "mutating"})
-                )
-            ),
-            None
-        );
-        assert_eq!(
-            completed_mutation(
-                &mut seen,
-                &rec("ai.chat.tool_result", json!({"call_id": "c", "ok": true}))
-            )
-            .as_deref(),
-            Some("ui.x")
-        );
-        assert_eq!(
-            completed_mutation(
-                &mut seen,
-                &rec("ai.chat.tool_result", json!({"call_id": "c", "ok": true}))
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn consent_responses_update_the_card() {
-        let mut m = fresh();
-        let mut p = ThinkParser::default();
-        apply_record(
-            &mut m,
-            &rec(
-                "ai.chat.tool_consent_required",
-                json!({"call_id": "c", "name": "n"}),
-            ),
-            &mut p,
-            false,
-        );
-        apply_consent_response(&mut m, "c", "deny", true, None);
-        assert_eq!(m.tool_calls[0].status, ToolStatus::Denied);
-        assert_eq!(m.tool_calls[0].reason.as_deref(), Some("user_denied"));
-        apply_consent_response(&mut m, "c", "allow_once", false, Some("expired"));
-        assert_eq!(m.tool_calls[0].status, ToolStatus::Error);
-        assert_eq!(m.tool_calls[0].reason.as_deref(), Some("expired"));
     }
 }

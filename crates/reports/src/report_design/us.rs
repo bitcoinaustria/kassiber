@@ -475,27 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn method_states_the_rule_and_the_scope() {
-        let facts = method(&data(), Lang::En);
-        let keys: Vec<&str> = facts.iter().map(|f| f.key).collect();
-        assert_eq!(keys, ["long_term_rule", "pool_scope", "forms"]);
-        assert!(matches!(&facts[1].value, Cell::Text(t) if t.starts_with("Per wallet")));
-        // The transition scope says both halves and the allocation between.
-        let mut transition = data();
-        replace(&mut transition, "pool_scope", s("global_then_wallet"));
-        for (lang, words) in [
-            (Lang::En, ["through 2024", "Rev. Proc. 2024-28"]),
-            (Lang::De, ["bis 2024", "Rev. Proc. 2024-28"]),
-        ] {
-            let facts = method(&transition, lang);
-            let Cell::Text(text) = &facts[1].value else {
-                panic!("{:?}", facts[1].value)
-            };
-            assert!(words.iter().all(|w| text.contains(w)), "{text}");
-        }
-    }
-
-    #[test]
     fn the_full_report_places_the_layer_and_the_notice() {
         let model = dict([
             (

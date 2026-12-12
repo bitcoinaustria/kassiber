@@ -317,23 +317,3 @@ pub fn analyze_attached_file(
     kassiber_envelope::set(&mut analysis, "source", source);
     Ok(analysis)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splitext_matches_posixpath() {
-        for (path, suffix) in [
-            ("export.CSV", ".CSV"),
-            (".hidden", ""),
-            ("..csv", ""),
-            ("a.b.tsv", ".tsv"),
-            ("dir.d/file", ""),
-            ("noext", ""),
-            ("", ""),
-        ] {
-            assert_eq!(splitext(path), suffix, "{path}");
-        }
-    }
-}

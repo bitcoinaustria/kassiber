@@ -161,7 +161,7 @@ and send users to the release page.
 a verified newer release. `verify-download` without every input also reports
 `file` (the name on disk), `version`, `manifest_source` (`files` or
 `update_check`), `built_in_key` and `newer_than_running`. `update --once` is
-left out of `kassiber update --help`'s usage (recorded sessions pin that line).
+left out of `kassiber update --help`'s usage.
 
 ## User verification
 

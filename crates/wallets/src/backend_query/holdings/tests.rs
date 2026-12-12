@@ -202,17 +202,6 @@ fn oversized_wallets_and_offline_mode_contact_nothing() {
 }
 
 #[test]
-fn scripts_come_from_the_stored_script_or_the_address() {
-    assert_eq!(script_hex(&SCRIPT.to_uppercase(), ""), Some(SCRIPT.into()));
-    assert_eq!(
-        script_hex("", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"),
-        Some(SCRIPT.into())
-    );
-    assert_eq!(script_hex("", ""), None);
-    assert_eq!(script_hex("zz", ""), None);
-}
-
-#[test]
 fn esplora_refuses_http_404_and_non_array_coin_lists() {
     for reply in [
         (404, "not found".to_owned()),

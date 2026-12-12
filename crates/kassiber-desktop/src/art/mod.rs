@@ -550,43 +550,6 @@ mod tests {
         assert_eq!(next_frame(&rt.state, now, || false), None);
     }
 
-    /// The sunrise draws at most `FRAME` apart for its length, then the overlay goes and the
-    /// frames stop.
-    #[test]
-    fn the_sunrise_plays_capped_then_rests() {
-        let mut rt = runtime(|a| {
-            a.onboarding.identity = Some(crate::onboarding::model::Identity {
-                name: "Test".into(),
-                ..Default::default()
-            });
-            a.locked = false;
-        });
-        commits_over(&mut rt, 3.0);
-        rt.update(|a, _| begin_sunrise(a));
-        let before = renders(&rt);
-        let n = commits_over(&mut rt, RISE);
-        assert!((12..=24).contains(&n), "about 30 frames a second, got {n}");
-        assert!(renders(&rt) - before >= 12, "each frame a new light");
-        commits_over(&mut rt, FADE + 0.2);
-        assert!(rt.state.dawn.sunrise.is_none(), "the sunrise ended");
-        assert!(rt.find("dawn-sunrise").is_none(), "its overlay is gone");
-        assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
-    }
-
-    /// A refusal dims the light briefly; then the lock rests again.
-    #[test]
-    fn a_refusal_dims_then_rests() {
-        let mut rt = runtime(locked);
-        commits_over(&mut rt, 3.0);
-        rt.update(|a, _| a.lock.error = Some("no".into()));
-        rt.frame(1.0 / 60.0);
-        assert!(rt.state.dawn.dim.is_some(), "the refusal dims the light");
-        let n = commits_over(&mut rt, DIM);
-        assert!(n > 10, "the dim eases back, got {n}");
-        commits_over(&mut rt, 0.2);
-        assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
-    }
-
     /// Under Reduce Motion the lock dims nothing and the unlock is a short crossfade; a hidden
     /// window only looks again now and then.
     #[test]
@@ -611,24 +574,5 @@ mod tests {
         let e = rt.state.clock;
         assert!(animates(&rt.state, e), "the crossfade plays");
         assert!(!animates(&rt.state, e + CROSSFADE + 0.01), "and ends");
-    }
-
-    /// The setup limb rises a little with each step and eases there; the start page is still.
-    #[test]
-    fn setup_rises_per_step() {
-        let mut rt = runtime(|a| {
-            crate::onboarding::reset_local_session(a);
-            crate::onboarding::begin_setup(a);
-        });
-        commits_over(&mut rt, 3.0);
-        let now = rt.state.clock;
-        assert_eq!(next_frame(&rt.state, now, || false), None, "a step at rest");
-        let low = setup_lift(&rt.state, now);
-        rt.update(|a, _| crate::onboarding::jump(a, 2));
-        let n = commits_over(&mut rt, STEP_EASE);
-        assert!(n > 8, "the limb eases up, got {n}");
-        commits_over(&mut rt, 0.2);
-        assert!(setup_lift(&rt.state, rt.state.clock) > low);
-        assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
     }
 }

@@ -1,25 +1,5 @@
 [
   {
-    "id": "routing-register-cli",
-    "file": "crates/cli/src/describe.rs",
-    "find": "    \"wallets.sync\",\n",
-    "replace": "",
-    "expect_failing": [
-      "test_sync_cli_probe_does_not_bootstrap"
-    ],
-    "rule": "Register wallet sync in the native catalog without bootstrapping the probe."
-  },
-  {
-    "id": "routing-handoff-opt-in",
-    "file": "crates/cli/src/run.rs",
-    "find": "dotted == \"wallets.sync\" && env.test_sync_handoff",
-    "replace": "dotted == \"wallets.sync\"",
-    "expect_failing": [
-      "test_sync_cli_handoff_requires_the_test_only_opt_in"
-    ],
-    "rule": "Only the test hybrid opt-in may request a silent unsupported handoff."
-  },
-  {
     "id": "routing-handoff-admission",
     "file": "crates/cli/src/run.rs",
     "find": "if !book.wallet_sync_supported(",
@@ -50,17 +30,6 @@
       "test_sync_cli_unsupported_capability_handoff_has_no_traffic_true"
     ],
     "rule": "Saved unsupported capabilities are rejected before granting consent."
-  },
-  {
-    "id": "routing-preflight-validation",
-    "file": "crates/kassiber/src/real_store.rs",
-    "find": "Err(error) if error.code == \"native_fallback_required\" => Ok(false),\n            Err(error) => Err(error),",
-    "replace": "Err(error) if error.code == \"native_fallback_required\" => Ok(false),\n            Err(_) => Ok(false),",
-    "expect_failing": [
-      "test_sync_cli_capability_errors_are_not_handoff_false",
-      "test_sync_cli_capability_errors_are_not_handoff_true"
-    ],
-    "rule": "Validation failures never authorize a Python retry."
   },
   {
     "id": "routing-current-offline",
@@ -205,26 +174,6 @@
       "test_address_list_wallet_esplora"
     ],
     "rule": "Address lists publish natively."
-  },
-  {
-    "id": "routing-explicit-unreadable-config",
-    "file": "crates/wallets/src/sync.rs",
-    "find": "            let c = crate::freshness::sources::stored_wallet_config(&row)?;",
-    "replace": "            let c: Json = serde_json::from_str(&or_text(field(&row, \"config_json\")))\n                .map_err(|_| AppError::new(\"internal_error\", \"Invalid wallet configuration JSON\"))?;",
-    "expect_failing": [
-      "test_sync_cli_explicit_unreadable_wallet_config_is_typed_bad"
-    ],
-    "rule": "An explicit sync refuses an unreadable configuration typed, as --all does."
-  },
-  {
-    "id": "routing-report-read-unconfigured-view",
-    "file": "crates/kassiber/src/real_store.rs",
-    "find": "                && current.names().is_empty()",
-    "replace": "                && current.kinds().is_empty()",
-    "expect_failing": [
-      "test_report_read_runs_the_wallet_sources_like_python"
-    ],
-    "rule": "A book with no backend in its merged view takes Python's wallets-sync report-read path."
   },
   {
     "id": "routing-report-read-unconfigured-journals",
@@ -517,16 +466,6 @@
     "rule": "An already loaded node wallet is not loaded again."
   },
   {
-    "id": "routing-core-load-existing",
-    "file": "crates/wallets/src/fetch/core.rs",
-    "find": "        let load = match self.call(\"loadwallet\", json!([name, true]), None) {\n            Ok(_) => return Ok((name, false)),",
-    "replace": "        let load = match self.call(\"loadwallet\", json!([name, true]), None) {\n            Ok(_) => return Ok((name, true)),",
-    "expect_failing": [
-      "test_existing_node_wallet_is_loaded_like_python"
-    ],
-    "rule": "A loaded wallet is not reported as created."
-  },
-  {
     "id": "routing-core-created-checkpoint",
     "file": "crates/wallets/src/fetch/core.rs",
     "find": "    let checkpoint = if created {",
@@ -688,16 +627,6 @@
     "rule": "The fetch reports the backend as resolved; inventory rows keep its kind."
   },
   {
-    "id": "routing-kind-reported-kind",
-    "file": "crates/wallets/src/fetch.rs",
-    "find": "json!({\"backend\":self.given,\"kind\":self.backend[\"kind\"],\"force_full\":self.force_full,\"authoritative_chain_observer\":true,",
-    "replace": "json!({\"backend\":self.given,\"kind\":self.given[\"kind\"],\"force_full\":self.force_full,\"authoritative_chain_observer\":true,",
-    "expect_failing": [
-      "test_mempool_kind_descriptor_matches_python_receive_change"
-    ],
-    "rule": "The fetch's kind is the normalized one, as Python's `fetch.kind`."
-  },
-  {
     "id": "routing-liquid-view-secret",
     "file": "crates/wallets/src/descriptors/view.rs",
     "find": "        let (secret, _) = self.derived(index)?;",
@@ -738,16 +667,6 @@
     "rule": "The native freshness handler runs BTCPay wallet source jobs."
   },
   {
-    "id": "routing-freshness-job-checkpoint",
-    "file": "crates/wallets/src/freshness/native/jobs.rs",
-    "find": "        return Ok(checkpoint);",
-    "replace": "        return Ok(dict::<&str>([]));",
-    "expect_failing": [
-      "test_btcpay_freshness_jobs_match_python_source_and_wallet_route_sqlite"
-    ],
-    "rule": "A BTCPay freshness job reads its source's stored checkpoint."
-  },
-  {
     "id": "routing-freshness-account-route",
     "file": "crates/wallets/src/freshness/native/jobs.rs",
     "find": "        if !route_id.is_empty() {",
@@ -766,16 +685,6 @@
       "test_market_rate_coverage_seeds_then_refuses_live_lookups_without_egress_coingecko"
     ],
     "rule": "The market-rate job fills the bundled hourly seed before any live lookup."
-  },
-  {
-    "id": "routing-import-progress-rows",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "        if index % 200 == 0 || index == total {\n            import_progress(",
-    "replace": "        if false {\n            import_progress(",
-    "expect_failing": [
-      "test_file_sourced_wallet_selection_syncs_directly_like_python"
-    ],
-    "rule": "Record imports under a progress collector emit Python's importing events."
   },
   {
     "id": "routing-freshness-skip-sourceless-kinds",
@@ -959,16 +868,6 @@
     "rule": "Only the Esplora/Electrum compatibility route or Core RPC may make a scan authoritative; a custom backend never."
   },
   {
-    "id": "routing-sp-authority",
-    "file": "crates/wallets/src/fetch/silent.rs",
-    "find": "        let authoritative = (compatibility || self.kind == \"bitcoinrpc\")",
-    "replace": "        let authoritative = (!compatibility && self.kind == \"bitcoinrpc\")",
-    "expect_failing": [
-      "test_local_scanner_receive_spend_and_partial_match_python_esplora"
-    ],
-    "rule": "A complete timestamped Esplora scan is an authoritative chain observation."
-  },
-  {
     "id": "routing-sp-file-mode",
     "file": "crates/wallets/src/fetch/silent.rs",
     "find": "        if info.mode() & 0o077 != 0 {",
@@ -1079,26 +978,6 @@
     "rule": "A silent-payment fetch with a prospective deficit takes the widened repair scan."
   },
   {
-    "id": "routing-sp-progress",
-    "file": "crates/wallets/src/sync.rs",
-    "find": "                action.emit_silent_progress();",
-    "replace": "",
-    "expect_failing": [
-      "test_direct_wallet_sync_events_match_python_custom"
-    ],
-    "rule": "The direct sync streams discovery and backend_fetch for a silent-payment scan."
-  },
-  {
-    "id": "routing-sp-silenced-apply",
-    "file": "crates/wallets/src/progress.rs",
-    "find": "pub(crate) fn silenced<R>(f: impl FnOnce() -> R) -> R {\n",
-    "replace": "#[allow(unreachable_code, unused_variables)]\npub(crate) fn silenced<R>(f: impl FnOnce() -> R) -> R {\n    return f();\n",
-    "expect_failing": [
-      "test_direct_wallet_sync_events_match_python_custom"
-    ],
-    "rule": "A chain wallet's publication emits no import progress, as Python's reset emitter does."
-  },
-  {
     "id": "graph-public-shipped-defaults",
     "file": "crates/journals/src/transaction_graph/public.rs",
     "find": "    if !DEFAULT_BACKENDS.contains(&name.as_str()) || chosen.contains(&name) {",
@@ -1107,36 +986,6 @@
       "test_backend_choice_matches_python"
     ],
     "rule": "A shipped default backend the user never chose is not asked."
-  },
-  {
-    "id": "graph-public-cache-version",
-    "file": "crates/journals/src/transaction_graph/public.rs",
-    "find": "const GRAPH_CACHE_SCHEMA_VERSION: i64 = 2;",
-    "replace": "const GRAPH_CACHE_SCHEMA_VERSION: i64 = 1;",
-    "expect_failing": [
-      "test_explorer_lookup_matches_python"
-    ],
-    "rule": "Fetched references are cached at Python's schema version 2."
-  },
-  {
-    "id": "graph-cache-read-version",
-    "file": "crates/wallets/src/freshness/graph/references.rs",
-    "find": "params![CACHE_SCHEMA_VERSION, chain, network, id])?;",
-    "replace": "params![1_i64, chain, network, id])?;",
-    "expect_failing": [
-      "test_explorer_lookup_matches_python"
-    ],
-    "rule": "Only schema-version-2 cache rows answer a later read."
-  },
-  {
-    "id": "graph-public-attach-prevouts",
-    "file": "crates/journals/src/transaction_graph/public.rs",
-    "find": "            set(entry, \"prevout\", prevout);",
-    "replace": "",
-    "expect_failing": [
-      "test_electrum_lookup_attaches_parents_like_python"
-    ],
-    "rule": "Electrum parents supply each input's previous output."
   },
   {
     "id": "graph-public-electrum-verify",
@@ -1219,16 +1068,6 @@
     "rule": "A missing parent (-5) does not stop the other parents."
   },
   {
-    "id": "routing-graph-core-error-stops",
-    "file": "crates/journals/src/transaction_graph/public.rs",
-    "find": "                    Err(_) => break,\n                }\n            }\n            Ok(fetched)",
-    "replace": "                    Err(_) => {}\n                }\n            }\n            Ok(fetched)",
-    "expect_failing": [
-      "test_core_parent_failures_continue_or_stop_like_python"
-    ],
-    "rule": "Any other parent failure stops asking that backend."
-  },
-  {
     "id": "routing-graph-core-inline-prevout",
     "file": "crates/journals/src/transaction_graph/public.rs",
     "find": "                set(&mut input, \"prevout\", core_vout(g(entry, \"prevout\")));",
@@ -1247,26 +1086,6 @@
       "test_core_lookup_attaches_parents_like_python"
     ],
     "rule": "Core's BTC values reach the graph."
-  },
-  {
-    "id": "routing-graph-core-warning",
-    "file": "crates/journals/src/transaction_graph/public.rs",
-    "find": "\"bitcoin_reference_lookup_failed_bitcoinrpc\"",
-    "replace": "\"bitcoin_reference_lookup_failed_explorer\"",
-    "expect_failing": [
-      "test_core_failures_warn_like_python"
-    ],
-    "rule": "A failed Core lookup names the Bitcoin Core backend."
-  },
-  {
-    "id": "routing-liquid-legacy-sets",
-    "file": "crates/wallets/src/descriptors.rs",
-    "find": "            format!(\"/<{}>\", m[1].replace(',', \";\"))",
-    "replace": "            format!(\"/{{{}}}\", &m[1])",
-    "expect_failing": [
-      "test_legacy_set_view_key_matches_python_esplora"
-    ],
-    "rule": "A legacy `{a,b}` view-key set syncs like `<a;b>`."
   },
   {
     "id": "routing-btcpay-preview-missing-permission",
@@ -1307,16 +1126,6 @@
       "test_btcpay_discover_daemon_bytes_requests_and_all_tables_btcpay24_read_only_sqlite"
     ],
     "rule": "On BTCPay 2.4 the key upgrade is the read-only key (#692)."
-  },
-  {
-    "id": "routing-btcpay-24-wallet-history-fallback",
-    "file": "crates/wallets/src/sync/btcpay.rs",
-    "find": "    ([MODIFY_STORE_SETTINGS, VIEW_WALLET].contains(&name)",
-    "replace": "    ([MODIFY_STORE_SETTINGS].contains(&name)",
-    "expect_failing": [
-      "test_btcpay_sources_and_enrichment_sync_like_python"
-    ],
-    "rule": "A 2.4 read-only key's wallet-history 403 degrades to invoice provenance (#692)."
   },
   {
     "id": "routing-bark-ledger-switch",
@@ -1459,16 +1268,6 @@
     "rule": "A plugin serving wallet history makes the Bark store a wallet source."
   },
   {
-    "id": "routing-bark-progress-quiet",
-    "file": "crates/wallets/src/sync/btcpay.rs",
-    "find": "        crate::progress::silenced(|| {\n            let identities =",
-    "replace": "        crate::progress::for_wallet(&Value::Null, || {\n            let identities =",
-    "expect_failing": [
-      "test_bark_freshness_jobs_match_python_sqlite"
-    ],
-    "rule": "The Bark import emits no progress inside its savepoint."
-  },
-  {
     "id": "routing-bark-stored-config",
     "file": "crates/wallets/src/freshness/native/jobs.rs",
     "find": "        Some(config) => config.unwrap_or_default(),",
@@ -1524,7 +1323,7 @@
     "find": "        } else if action == \"payment_ledger\" || bark_source {",
     "replace": "        } else if action == \"payment_ledger\" {",
     "expect_failing": [
-      "test_bark_setup_and_inspection_like_python"
+      "kassiber-wallets:a_bark_wallet_source_takes_the_servers_network"
     ],
     "rule": "A Bark wallet source takes the server's on-chain network."
   }

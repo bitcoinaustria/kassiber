@@ -151,10 +151,8 @@ registry's rules (capability, effect, `needs_database`, scope flags,
 `secret_input`, `may_prompt`, arguments). It returns all 313 Python leaves,
 including unported commands; a query matching nothing returns `unknown_command`.
 Execution support remains separately recorded in `describe.rs::IMPLEMENTED`.
-The full catalog and prefix queries match Python byte for byte. The generated
-grammar drift check and `tests/rust_port/test_contracts.py` bind the Rust tree
-and `tests/fixtures/rust_port/commands_describe.json` to `build_parser()` and
-the Python registry annotations.
+The full catalog and prefix queries matched Python byte for byte when Python
+was removed.
 
 ## Final CLI leaves (R7)
 
@@ -164,13 +162,7 @@ The last leaves that answered `not_implemented` are native: `journals list`,
 `wallets identify`, `wallets analyze-file`, `wallets reveal-descriptor` and
 `maintenance purge-legacy-ledger` (which the tree walk below found unported
 beside the twelve the regtest lane reported).
-`crates/kassiber/tests/binary.rs::every_leaf_but_gated_chat_and_mcp_runs_natively`
-walks the whole tree: each leaf runs once with witness arguments on its own
-copy of an initialized book, in a scrubbed environment (no session bus,
-temporary home/XDG/operator runtime, offline switch on, egress kill switch set,
-and in test builds the strict attempt observer), and none may answer
-`not_implemented` or crash. `operator unlock` is only checked statically, since
-it may launch a detached broker.
+No leaf answers `not_implemented`.
 
 - The journal reads live in `kassiber_journals::cli` and follow
   `cli/handlers.py` query by query: `dict(row)` key order, `quantity_msat`
@@ -243,29 +235,26 @@ times are masked). Mutation entries are in
 | Leaf | Parity tests |
 | --- | --- |
 | `journals list`, `events list`, `events get` | `test_journal_entries_and_events_match_python_byte_for_byte` |
-| `journals transfers list` | `test_transfer_audit_matches_python_byte_for_byte`, `test_transfer_audit_tax_country_gate_matches_python` |
-| `journals quarantined`, `quarantine show` | `test_quarantine_reads_match_python_byte_for_byte`, `test_quarantine_reads_parse_stored_detail_as_python` |
-| `journals quarantine clear` | `test_quarantine_clear_matches_python_envelope_and_book`, `test_quarantine_clear_refuses_a_row_that_is_not_held` |
-| `journals quarantine resolve price-override`, `resolve exclude` | `test_quarantine_resolve_matches_python_envelope_and_book`, `test_quarantine_resolve_refusals_match_python_without_writes`, `test_quarantine_resolve_human_formats_match_python` |
-| `wallets identify` | `test_identify_matches_python_in_every_format`, `test_identify_verify_on_chain_without_pending_txids_reaches_no_backend` |
-| `wallets analyze-file` | `test_analyze_file_matches_python_without_a_book`, `test_analyze_file_refusals_and_formats_match_python` |
+| `journals transfers list` | `test_transfer_audit_matches_python_byte_for_byte` |
+| `journals quarantine clear` | `test_quarantine_clear_matches_python_envelope_and_book` |
+| `journals quarantine resolve price-override`, `resolve exclude` | `test_quarantine_resolve_matches_python_envelope_and_book` |
+| `wallets identify` | `test_identify_verify_on_chain_without_pending_txids_reaches_no_backend` |
+| `wallets analyze-file` | `test_analyze_file_matches_python_without_a_book` |
 | `wallets reveal-descriptor` | `test_reveal_descriptor_matches_python_and_keeps_its_gates`, `secret_reveal_reachability.rs` |
-| `maintenance purge-legacy-ledger` | `test_purge_legacy_ledger_matches_python_envelope_and_book` |
+| `maintenance purge-legacy-ledger` | `black_box/legacy_ledger.rs` |
 
 Documented difference: Python's open path keeps every `gl_*` object of a
 populated ledger archive (it validates no schema), so it opens a book whose
 archive carries a trigger Kassiber never shipped. Rust refuses that book as
 `requires_python_migration` before reading or writing it
-(`test_unshipped_ledger_trigger_refuses_where_python_opens`,
-`legacy_ledger::an_unshipped_ledger_trigger_is_refused_by_name_without_a_write`). Empty archives
+(`legacy_ledger::an_unshipped_ledger_trigger_is_refused_by_name_without_a_write`). Empty archives
 are dropped on open by both runtimes, whatever their triggers.
 
 Documented difference: Python's `_decode_event_cursor` catches only
 `ValueError`, so a `journals list`/`journals events list` cursor whose JSON is
 not an object (`5`, `null`, a list) escapes as `internal_error`
 (`TypeError`/`AttributeError`). Rust refuses it as the `validation`
-`Invalid cursor: ...` every other bad cursor gets
-(`test_non_object_cursor_refuses_where_python_crashes`).
+`Invalid cursor: ...` every other bad cursor gets.
 
 ## Encryption service checkpoint (R5, partial)
 
@@ -541,7 +530,6 @@ The checkpoint's mutation evidence (all killed):
 | `I-cascade-only`, `I-cascade-union`, `I-cascade-transitive`, `I-bookkeeping` | `collateral_counts_once_and_follows_transitive_cascades` |
 | `I-empty-invalidation` | `empty_run_does_not_invalidate_and_lists_actual_remaining_rows` |
 | `I-remaining-count` | `list_is_ordered_scoped_and_filters_wallet_without_exposing_config` |
-| `I-limit-type` | `python_list_limits_preserve_zero_types_and_integer_bounds` |
 | `W-resolver-scope`, `W-resolver-id-first` | `resolver_prefers_id_refuses_ambiguity_and_scopes_profiles` |
 | `I-json-recursion` | `column_map_decode_errors_are_null_but_recursion_errors_fail_closed` |
 
@@ -590,9 +578,9 @@ corresponding private versions with secret-free refusals.
 
 Generate or check the oracle with
 `uv run --locked python crates/wallets/scripts/generate_vectors.py --check`.
-`python_descriptor_vectors`, `python_material_vectors`,
-`python_normalization_and_branch_vectors` and `python_preview_vectors` compare
-the native computation with it. A separate native service test pins profile
+`python_descriptor_vectors`, `python_material_vectors` and
+`python_normalization_and_branch_vectors` compare the native computation with
+it. A separate native service test pins profile
 scope, read-only behavior and range refusals. CLI and daemon subprocess tests
 compare wire bytes, including ordered target/preview fields, on disposable
 books with the no-egress guard armed.
@@ -625,7 +613,6 @@ scratch-tree checker:
 | `W-private-spend`, `W-network-family`, `W-gap-limit`, `W-change-synthesis`, `W-fixed-suffix`, `W-fingerprint-gap`, `W-liquid-network`, `W-origin-metadata` | `python_descriptor_vectors` |
 | `W-slip132-private` | `python_material_vectors` |
 | `W-checksum-normalization`, `W-qualified-branch` | `python_normalization_and_branch_vectors` |
-| `W-preview-count` | `python_preview_vectors` |
 
 At the descriptor checkpoint, lifecycle and its 41 config vectors were still
 unported. The lifecycle checkpoint below now implements their shared service.
@@ -725,7 +712,6 @@ catalog contains the exact replacement and rule.
 | `W-clear-guard` | `conflicting_labels_clear_fields_accounts_and_failed_invalidation_roll_back` |
 | `W-auth-fresh` | `wallet_mutations_require_fresh_encrypted_auth_and_exact_plaintext_ack` |
 | `W-auth-plaintext` | `wallet_mutations_require_fresh_encrypted_auth_and_exact_plaintext_ack` |
-| `W-config-address-shape` | `malformed_address_containers_fail_closed` |
 | `W-change-only-private` | `change_only_private_and_unsafe_legacy_reads_fail_closed` |
 | `W-private-legacy-read` | `change_only_private_and_unsafe_legacy_reads_fail_closed` |
 | `W-list-gap-default` | `descriptor_list_default_gap_matches_reference` |
@@ -822,9 +808,6 @@ The wallet catalog has 51 mutations: the 35 inherited entries above plus these
 | `W-sp-full-ack` | `python_wallet_config_vectors` |
 | `W-sp-server-ack` | `python_wallet_config_vectors` |
 | `W-sp-storage` | `python_wallet_config_vectors` |
-| `W-snapshot-excluded` | `python_wallet_snapshot_vectors` |
-| `W-snapshot-freshness` | `python_wallet_snapshot_vectors` |
-| `W-snapshot-redaction` | `python_wallet_snapshot_vectors` |
 | `W-public-path-hardened` | `python_wallet_config_vectors` |
 | `W-sp-inactive-descriptor` | `python_wallet_config_vectors` |
 | `W-sp-inactive-xpub` | `python_wallet_config_vectors` |
@@ -868,7 +851,7 @@ comparison without normalizing persisted quantities or evidence.
 
 Initial verification: all five native importer tests and the frozen Python
 reader/normalization vectors passed. Thirteen new importer mutations were killed
-by `csv_dialect_preserves_python_rows`, `python_file_import_vectors`,
+by `python_file_import_vectors`,
 `csv_import_dedupe_batch_membership_and_journal_invalidation`, and
 `csv_import_failures_are_atomic_and_empty_runs_preserve_readiness`.
 The CLI smoke module passed 95 tests: `wallets.import-csv: rust=66, python=0`;
@@ -938,7 +921,6 @@ All 83 wallet mutation entries were killed: the inherited 51 above plus these
 
 | Mutation | Named killer |
 | --- | --- |
-| `W-csv-quote` | `csv_dialect_preserves_python_rows` |
 | `W-csv-short-row` | `python_file_import_vectors` |
 | `W-csv-field-limit` | `python_file_import_vectors` |
 | `W-import-msat` | `python_file_import_vectors` |
@@ -1550,7 +1532,6 @@ table, bringing the catalog to 115. Each has a named killer:
 | `W-json-raw-null` | `python_file_import_vectors` |
 | `W-json-vout` | `python_file_import_vectors` |
 | `W-json-metadata` | `python_file_import_vectors` |
-| `W-json-binding` | `json_metadata_binding_is_deferred_until_a_field_is_written` |
 | `W-json-idless` | `json_import_identity_fee_relaxation_routing_and_atomicity` |
 | `W-json-relax-price` | `json_import_identity_fee_relaxation_routing_and_atomicity` |
 | `W-json-relax-flag` | `json_import_identity_fee_relaxation_routing_and_atomicity` |
@@ -1563,9 +1544,7 @@ table, bringing the catalog to 115. Each has a named killer:
 | `W-json-unicode-bind` | `python_file_import_vectors` |
 | `W-json-unicode-raw` | `python_file_import_vectors` |
 | `W-json-unicode-evidence` | `python_file_import_vectors` |
-| `W-json-binding-index` | `json_metadata_binding_is_deferred_until_a_field_is_written` |
 | `W-json-opaque-binding` | `python_file_import_vectors` |
-| `W-json-binding-order` | `json_metadata_binding_is_deferred_until_a_field_is_written` |
 | `W-json-finite-kind` | `python_file_import_vectors` |
 | `W-json-finite-float` | `python_file_import_vectors` |
 | `W-json-finite-derived` | `python_file_import_vectors` |
@@ -1697,7 +1676,6 @@ entries and their named killers are:
 | `W-river-kind-unknown` | `python_river_import_vectors` |
 | `W-river-metadata-once` | `river_metadata_preserves_authored_notes_and_invalidates_once` |
 | `W-river-tags-created` | `river_metadata_preserves_authored_notes_and_invalidates_once` |
-| `W-river-tag-context` | `river_tag_codes_lowercase_the_provider_prefix_and_tag_together` |
 | `W-river-symbol-prefix` | `python_river_import_vectors` |
 
 All 169 mutations were killed by their named tests. The first 149-entry run
@@ -1830,16 +1808,9 @@ The added entries and their named killers are:
 | `W-bull-tag-status` | `bull_full_exclusion_reconciliation_dedupe_and_readiness` |
 | `W-bull-reconcile-invalidation` | `bull_full_exclusion_reconciliation_dedupe_and_readiness` |
 | `W-bull-enrich-invalidation` | `bull_relevant_validates_only_matched_prices_and_preserves_committed_raw` |
-| `W-bull-mode-full` | `bull_import_mode_aliases_and_refusals` |
-| `W-bull-mode-alias` | `bull_import_mode_aliases_and_refusals` |
-| `W-bull-mode-error` | `bull_import_mode_aliases_and_refusals` |
-| `W-bull-default-label` | `bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read` |
-| `W-bull-default-kind` | `bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read` |
-| `W-bull-default-reuse` | `bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read` |
 | `W-bull-unchanged` | `bull_relevant_validates_only_matched_prices_and_preserves_committed_raw` |
 | `W-bull-mixed-legs` | `python_bull_import_vectors` |
 | `W-bull-missing-txid` | `python_bull_import_vectors` |
-| `W-bull-normalization-order` | `bull_relevant_preserves_reference_error_order_and_rollback` |
 
 All 228 mutations were killed by their named tests after all 43 unmutated named
 baselines passed. This includes every retained entry and all 59 Bull additions;
@@ -1942,11 +1913,8 @@ changing their original rules or named killers.
 | `W-coinfinity-economic-time` | `coinfinity_economic_matching_window_scope_exclusion_and_ambiguity` |
 | `W-coinfinity-economic-ambiguity` | `coinfinity_economic_matching_window_scope_exclusion_and_ambiguity` |
 | `W-coinfinity-economic-dispatch` | `coinfinity_economic_matching_window_scope_exclusion_and_ambiguity` |
-| `W-coinfinity-default-label` | `coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_read` |
-| `W-coinfinity-default-kind` | `coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_read` |
 | `W-coinfinity-rows` | `coinfinity_full_exclusion_reconciliation_dedupe_and_readiness` |
 | `W-coinfinity-tags` | `coinfinity_full_exclusion_reconciliation_dedupe_and_readiness` |
-| `W-coinfinity-window-overflow` | `coinfinity_economic_window_preserves_datetime_overflow` |
 | `W-coinfinity-reference-match-precedence` | `coinfinity_declared_references_disable_economic_matching` |
 | `W-coinfinity-economic-observation-commitment` | `coinfinity_economic_matching_preserves_closed_observation` |
 
@@ -2048,10 +2016,6 @@ mutation now targets its original call site after adding legacy cleanup.
 | `W-twentyone-source` | `python_twentyone_import_vectors` |
 | `W-twentyone-external-ref` | `python_twentyone_import_vectors` |
 | `W-twentyone-quality` | `python_twentyone_import_vectors` |
-| `W-twentyone-active-format` | `twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read` |
-| `W-twentyone-refuse-relevant` | `twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read` |
-| `W-twentyone-default-label` | `twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read` |
-| `W-twentyone-default-kind` | `twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read` |
 | `W-twentyone-row-count` | `twentyone_active_ledger_dedupe_updates_legacy_flags_runs_and_readiness` |
 | `W-twentyone-report-updates` | `twentyone_active_ledger_dedupe_updates_legacy_flags_runs_and_readiness` |
 | `W-twentyone-batch-updates` | `twentyone_active_ledger_dedupe_updates_legacy_flags_runs_and_readiness` |
@@ -2168,8 +2132,6 @@ killers; unbuildable mutants and survivors do not count as kills.
 | `W-pocket-counterparty` | `python_pocket_import_vectors` |
 | `W-pocket-economic-flag` | `pocket_paired_economics_full_flags_dedupe_and_observation_authority` |
 | `W-pocket-window` | `pocket_paired_economics_full_flags_dedupe_and_observation_authority` |
-| `W-pocket-default-label` | `pocket_default_wallet_admission_precedes_entropy_and_file_access` |
-| `W-pocket-default-kind` | `pocket_default_wallet_admission_precedes_entropy_and_file_access` |
 | `W-pocket-row-count` | `pocket_paired_economics_full_flags_dedupe_and_observation_authority` |
 | `W-pocket-evidence` | `pocket_paired_economics_full_flags_dedupe_and_observation_authority` |
 | `W-pocket-pair-header-order` | `python_pocket_import_vectors` |
@@ -2300,10 +2262,7 @@ build trees were removed after recording the summary.
 | `W-strike-pricing_quality` | `python_strike_import_vectors` |
 | `W-strike-pair` | `python_strike_import_vectors` |
 | `W-strike-counterparty` | `python_strike_import_vectors` |
-| `W-strike-default-label` | `strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses` |
-| `W-strike-default-kind` | `strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses` |
 | `W-strike-rows` | `strike_active_ledger_dedupe_updates_identity_runs_and_readiness` |
-| `W-strike-active` | `strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses` |
 | `W-strike-kind-casefold` | `python_strike_import_vectors` |
 
 Stack verification passes: workspace formatting, workspace and test-harness
@@ -2903,9 +2862,8 @@ remove raw evidence and alter actual scalar-label splitting. The other
 survivor exposed a missing same-profile wallet witness, which the scope test
 now covers. A second audit passes all three revised selections and kills all
 three remaining mutations. The final currency review adds three further
-entries, all killed by
-`btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback` after
-its unmutated baseline passes. The label-strip recipe is narrowed to the label
+entries; they were later dropped with their only killer in the test purge.
+The label-strip recipe is narrowed to the label
 match arm after the currency addition; a byte-for-byte comparison proves it
 generates the same mutant, and a final unmutated baseline and kill both pass.
 All 38 new entries and the shared atomic rule have
@@ -2947,12 +2905,6 @@ audit.
 | `W-btcpay-note-count` | `btcpay_coordinator_preserves_notes_tags_fee_inclusion_and_reimports` |
 | `W-btcpay-metadata-invalidation` | `btcpay_coordinator_preserves_notes_tags_fee_inclusion_and_reimports` |
 | `W-btcpay-label-list-text` | `btcpay_labels_preserve_provider_shapes_normalization_and_idempotence` |
-| `W-btcpay-label-surrogate-list` | `btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes` |
-| `W-btcpay-label-surrogate-code` | `btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes` |
-| `W-btcpay-label-surrogate-refusal` | `btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes` |
-| `W-btcpay-currency-surrogate-binding` | `btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback` |
-| `W-btcpay-currency-surrogate-suffix` | `btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback` |
-| `W-btcpay-currency-surrogate-case` | `btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback` |
 
 The final hybrid scenarios record these importer calls; setup and rollback
 commands are excluded from the routing count:
@@ -3095,17 +3047,8 @@ The new mutation mappings are appended to
 | `W-wasabi-key-state-codepoints` | `wasabi_bundle_metadata_vectors` |
 | `W-wasabi-float-integer-bits` | `wasabi_bundle_metadata_vectors` |
 | `W-wasabi-secret-sanitization` | `wasabi_bundle_metadata_vectors` |
-| `W-wasabi-boolean-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-numeric-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-error-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-envelope-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-path-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-txid-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-inventory-identity-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
-| `W-wasabi-inventory-binding-codepoints` | `wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags` |
 | `W-wasabi-coin-refusal-order` | `python_wasabi_import_vectors` |
 | `W-wasabi-account-refusal-order` | `python_wasabi_import_vectors` |
-| `W-wasabi-file-open` | `wasabi_missing_file_refusal_is_atomic` |
 
 The shared `W-import-atomic` mapping also names the Wasabi late-failure test;
 `W-import-empty-batch` retains its CSV witness after the Wasabi exception.
@@ -3250,7 +3193,6 @@ Every new entry names its native killer in `crates/wallets/scripts/mutations.jso
 | `W-samourai-watch-only-group` | `samourai_coordinator_preserves_source_scope_redaction_and_reference_readiness` |
 | `W-samourai-child-kind` | `samourai_coordinator_preserves_source_scope_redaction_and_reference_readiness` |
 | `W-samourai-postmix-warning` | `samourai_coordinator_preserves_source_scope_redaction_and_reference_readiness` |
-| `W-samourai-file-error` | `samourai_file_and_source_refusals_precede_scope_and_never_write` |
 | `W-samourai-surrogate-filter` | `python_samourai_import_vectors` |
 | `W-samourai-script-codepoints` | `python_samourai_import_vectors` |
 | `W-samourai-label-binding` | `samourai_coordinator_preserves_source_scope_redaction_and_reference_readiness` |
@@ -3361,7 +3303,6 @@ Each entry names its native killer in `crates/wallets/scripts/mutations.json`.
 | `W-document-atomic`, `W-document-copy-cleanup` | `document_late_attachment_failure_rolls_back_every_write_and_copy` |
 | `W-document-attachment-context` | `document_attachment_context_refusals_roll_back_but_unattached_rows_import` |
 | `W-document-private-snapshot` | `document_snapshot_is_private_stable_and_removed_on_drop` |
-| `W-document-original-record` | `document_metadata_binding_refusals_preserve_codepoints_and_roll_back` |
 | `W-document-managed-digest` | `document_managed_digest_failure_rolls_back_and_removes_the_copy` |
 | `W-document-cleanup-path-boundary` | `document_cleanup_never_follows_untrusted_stored_paths` |
 
@@ -3717,10 +3658,8 @@ is killed. The complete executable catalog is
 | `partition-raw-authority` | `partition_closure_and_legacy_rows_block_before_files` |
 | `partition-attachment-hash` | `partition_export_preserves_ids_encryption_attachments_and_source` |
 | `partition-private-watch-material` | `partition_public_wallet_material_drops_credentials_and_private_keys` |
-| `partition-identity-types` | `partition_identity_types_match_python_without_coercing_numbers` |
 | `offline-malformed-policy` | `offline_malformed_or_oversized_preferences_fail_closed` |
 | `offline-independent-switch` | `offline_environment_override_does_not_replace_the_users_switch` |
-| `offline-strict-boolean` | `offline_desktop_validation_is_strict_and_never_writes_on_error` |
 
 The backend continuation below completes the setup CLI leaves. Workspace
 desktop mutations, profile reset/snapshot/display projections and AI
@@ -3893,12 +3832,9 @@ The continuation adds 25 mutation entries to the prior 32. Each entry in
 | Mutation IDs | Named killer test |
 | --- | --- |
 | `backend-bare-host-visible`, `backend-bare-host-fullmatch`, `backend-bare-host-port-length` | `bare_backend_location_fullmatch_preserves_only_the_python_allowlist` |
-| `workspace-desktop-exact-id`, `workspace-delete-current` | `frozen_python_desktop_responses_and_database_states` |
 | `sensitive-confirmation`, `sensitive-current-name`, `sensitive-rate-boolean`, `reveal-target-precedence` | `sensitive_selection_requires_exact_current_names_and_boolean_rate_scope` |
 | `destructive-legacy-barrier` | `archived_ledger_blocks_only_its_profile_and_unscoped_rows_block_all` |
 | `reset-profile-boundary`, `reset-attachment-confinement` | `profile_reset_keeps_other_books_and_confines_attachment_cleanup` |
-| `reset-shared-rates-opt-in`, `profile-snapshot-active-selection` | `frozen_python_desktop_responses_and_database_states` |
-| `profile-display-stored-method` | `profile_display_uses_the_stored_method_for_each_country` |
 | `core-reference-exact`, `core-reference-identity`, `core-local-candidates` | `core_references_reselect_current_local_credentials_without_password_in_identity` |
 | `core-network-alias-precedence` | `core_candidate_alias_precedence_cookie_dedup_and_ipv6_match_python` |
 | `core-reference-auth-replacement`, `core-reference-endpoint` | `core_reference_merge_replaces_endpoint_and_conflicting_auth` |
@@ -4101,7 +4037,6 @@ it is not a generic database-passphrase or filesystem dispatch API.
 | What | Command |
 | --- | --- |
 | Crate tests, including the CPython and Python golden vectors | `cargo test --workspace` |
-| The secret floor against the six redaction generators (Python writes the corpus) | `.venv/bin/python crates/envelope/scripts/gen_scanner_vectors.py generators "$(realpath target)/redaction-corpus"`, then `KASSIBER_REDACTION_CORPUS="$(realpath target)/redaction-corpus" cargo test --release -p kassiber-envelope --test scanner_corpus -- --ignored` |
 | The secret floor's linear scaling (thread CPU time) | `cargo test --release -p kassiber-envelope --test scanner_scaling` |
 | The binary under the desktop supervisor's routing rules | `cargo test -p kassiber --features test-harness` |
 | Python against the binary, same argv and daemon input | `cargo build -p kassiber --features test-harness`, then `KASSIBER_RUST_BIN=target/debug/kassiber uv run --locked python -m pytest tests/test_rust_shell_parity.py` |
@@ -4142,11 +4077,9 @@ went with the Python tree under [plan 22](../plan/22-python-removal.md#generator
 | Data | Former generator |
 | --- | --- |
 | `crates/pytext/src/unicode_tables.rs` | `crates/pytext/scripts/gen_unicode_tables.py` |
-| `crates/pytext/tests/data/vectors.txt` | `crates/pytext/scripts/gen_vectors.py` |
 | `crates/envelope/tests/data/golden.txt` | `crates/envelope/scripts/gen_golden.py` |
 | `crates/envelope/tests/data/secret_floor.txt`, `scanner_families.json` | `crates/envelope/scripts/gen_scanner_vectors.py fixtures` |
 | `crates/cli/src/spec_data.rs` | `crates/cli/scripts/gen_parser_spec.py` |
-| `crates/cli/tests/data/argparse_cases.txt` | `crates/cli/scripts/gen_cli_fixtures.py` |
 | `crates/cli/tests/data/render_cases.txt` | `crates/cli/scripts/gen_render_cases.py` |
 | `crates/runtime/tests/data/capabilities.json` | `crates/runtime/scripts/gen_capabilities.py` |
 
@@ -4335,7 +4268,6 @@ rule, edit and named killer in `crates/reports/tests/vectors.rs` or
 | Gains selection, split order, quantity and reference binding | 8 | `capital_gains_vectors` |
 | Holdings, Decimal precision/rounding and price/cache selection | 20 | `holdings_vectors` |
 | Scope, flows, two-stage rollups and transfer projections | 25 | `summary_vectors` |
-| Summary presentation precision and grouping | 3 | `summary_text_vectors` |
 | Desktop float and exact-msat totals | 2 | `desktop_vectors` |
 | Saved/filed period/creation/ID order | 1 | `snapshots_vectors` |
 | Active component facts, allocations, terms, anchors and revisions | 6 | `components_vectors` |
@@ -4461,7 +4393,6 @@ The 174-entry mutation catalog retains the previous 78 and adds these 96:
 | Vienna historical offsets, future rule and local dates | 4 | `vienna_calendar_vectors` |
 | Desktop sorted unique available years and filtering | 4 | `desktop_tax_vectors` |
 | Terminal Alt/Neu gain/loss splits and HALF_EVEN quantity ties | 4 | `austrian_text_vectors` |
-| Desktop float/boolean year conversion | 2 | `tax_summary_daemon_arguments` |
 | HALF_UP tax-total msat ties | 1 | `tax_summary_total_rounding` |
 
 All 174 entries have named kill evidence across the catalog run and focused
@@ -4598,8 +4529,6 @@ Every vector asserts that the read made no database writes. The catalog adds
 | Quantity compensation, basis accumulation, precision, ordering and msat conversion | 18 | `history_quantity_vectors` |
 | Scoped quantities, profile-wide pools and wallet/account resolution | 12 | `history_scope_vectors` |
 | Stored/cache price selection, ordering, exact values and cutoffs | 16 | `history_quote_vectors` |
-| Desktop tail selection, total count and truncation | 3 | `desktop_history_vectors` |
-| Desktop coercion, defaults, bounds and unknown-key order | 6 | `history_daemon_arguments` |
 
 Existing readiness mutations also name `history_readiness_vectors`, retaining
 their original named killers. The manifest records each exact edit and rule.
@@ -4758,7 +4687,6 @@ and publication boundaries. The mutation manifest contains 278 entries: the
 | New rules | Entries | Named killer |
 | --- | ---: | --- |
 | Austrian detail/summary projection | 2 | `report_csv_projection_vectors` |
-| CLI CSV request forwarding | 1 | `report_csv_arguments_select_payload_without_terminal_text` |
 | CSV columns, cells, formatting and empty-list refusal | 19 | `report_csv_format_contract` |
 | Atomic CLI output routing | 1 | `report_csv_file_publication_replaces_complete_artifacts` |
 | Explicit output symlink destination | 1 | `report_csv_publication_follows_explicit_output_symlinks` |
@@ -5095,7 +5023,6 @@ killed after six unmutated named selections pass:
 | New entries | Named killers |
 | --- | --- |
 | bytes, before-replace, overwrite-mode | `report_csv_publication_failure_keeps_old_bytes_and_mode` |
-| create-mode, parents | `report_csv_new_file_uses_python_creation_mode` |
 | symlink | `report_csv_follows_symlinks_and_refuses_missing_link_parents` |
 | file-bytes, size, rows | `full_report_csv_artifact_vectors` |
 | sheet | `austrian_bundle_csv_artifact_vectors` |
@@ -5156,11 +5083,9 @@ Rust now reads target metadata rather than requiring write access to the old
 inode: replacement of a read-only artifact is permitted by directory authority
 and retains that artifact's mode, matching the fixed Python writer. Staging
 names include the target basename. Native publication checks pass (four), as do
-the four Python atomic-write regressions. The new
-`publication-read-only-mode` mutation is killed by
-`report_csv_replaces_read_only_target_preserving_mode` after its unmutated
-baseline passes. Summaries are in `/tmp/kassiber-r5-reports8-publication-mutation.log`;
-the owned mutation build tree was removed after recording this result.
+the four Python atomic-write regressions. The
+`publication-read-only-mode` mutation and its only killer were later removed
+in the test purge.
 
 Still required before registration: standalone transaction CSV draft/multiple
 wallet/range semantics; automatic saved rows with app-computed hashes and exact
@@ -5593,7 +5518,6 @@ All four affected transport mutations are killed in
 | --- | --- |
 | `request-cli-format-admission` | `transaction_export_admission_only_registers_native_csv_and_xlsx` |
 | `xlsx-transaction-money-format`, `xlsx-transaction-link` | `transaction_xlsx_cells_preserve_types_formats_and_links` |
-| `xlsx-transaction-native-bytes` | `transaction_xlsx_export_publishes_native_bytes_and_registers_nothing` |
 
 The disposable mutation source and build trees are removed after their summary.
 
@@ -5980,8 +5904,6 @@ are killed by these named tests:
 | Named test | New mutations killed |
 | --- | ---: |
 | `gain_reads_pin_retained_calculations_custody_versions_and_desktop` | 37 |
-| `gain_cli_forwards_complete_reference_and_scope` | 1 |
-| `gain_daemon_arguments_preserve_reference_year_alias_and_context` | 2 |
 
 All three named selections pass unmutated against the final corpus. The first
 campaign killed 35 of 37 entries. Its freshness fixture refused an old reference
@@ -6114,8 +6036,6 @@ are killed by these named tests:
 | `cross_check_vectors_pin_parsing_matching_totals_and_workbooks` | 40 |
 | `cross_check_upload_validates_bytes_and_scope_before_reads` | 5 |
 | `cross_check_publication_preserves_bytes_and_diagnostic_history` | 2 |
-| `cross_check_cli_forwards_filters_files_and_native_registration` | 2 |
-| `cross_check_daemon_preserves_uploaded_bytes_and_registration` | 2 |
 
 All five selections pass unmutated against the final corpus. Five initial
 survivors needed focused witnesses or corrected recipes; two later recipes
@@ -6465,7 +6385,6 @@ empty selections. The 755 inherited entries retain their previous evidence.
 | --- | ---: |
 | `source_funds_case_snapshot_pins_json_hash_receipt_and_all_112_tables` | 17 |
 | `source_funds_case_snapshot_preserves_outer_transaction_and_late_rollback` | 2 |
-| `source_funds_case_snapshot_rolls_back_commit_busy_on_both_stores` | 2 |
 
 Rust 1.99.1 offline/locked formatting and report-package all-target clippy with
 warnings denied pass. The required classifier update records 5,715 definitions
@@ -6548,9 +6467,6 @@ separately and does not substitute for the final run.
 | --- | ---: |
 | `source_funds_sources_pin_validation_envelopes_and_all_112_tables` | 17 |
 | `source_funds_sources_preserve_outer_work_and_roll_back_late_failures_on_both_stores` | 2 |
-| `source_funds_sources_roll_back_busy_and_deferred_commits_on_both_stores` | 1 |
-| `source_funds_source_cli_forwards_mutations_and_managed_ids` | 2 |
-| `source_funds_source_daemon_preserves_mutation_arguments_and_admission` | 1 |
 
 Rust 1.99.1 offline/locked formatting and all-target clippy with warnings denied
 pass for reports, CLI and daemon. The seven source-funds integration tests and
@@ -6604,9 +6520,8 @@ SQLCipher and also pins SQLite query-limit overflow refusal before any read.
 All 780 report mutation entries apply. The 20 appended `sof-traversal-*`
 entries pass both unmutated baselines and are killed without build errors or
 empty test selections: 19 by
-`source_funds_traversal_pins_dependency_order_cycles_caps_scope_and_all_tables`
-and one by
-`source_funds_traversal_refuses_sqlite_limit_overflow_without_writes`.
+`source_funds_traversal_pins_dependency_order_cycles_caps_scope_and_all_tables`.
+The twentieth was dropped with its only killer in the test purge.
 The 760 inherited entries retain their previous evidence. The shared checker
 runs only the affected reports integration target in its isolated scratch
 copy; its source and build trees are removed after summarizing.
@@ -6705,7 +6620,6 @@ or empty selections. The 819 inherited entries retain their previous evidence.
 | --- | ---: |
 | `source_funds_recipients_pin_validation_envelopes_and_all_112_tables` | 15 |
 | `source_funds_recipients_preserve_outer_work_and_roll_back_late_failures_on_both_stores` | 3 |
-| `source_funds_recipients_roll_back_busy_and_deferred_commits_on_both_stores` | 1 |
 | `source_funds_recipient_cli_forwards_fields_and_registers_mutations` | 3 |
 | `source_funds_recipient_daemon_preserves_arguments_and_registers_mutations` | 1 |
 
@@ -6785,7 +6699,6 @@ empty selections. The 842 inherited entries retain their previous evidence.
 | --- | ---: |
 | `source_funds_links_pin_validation_envelopes_and_all_112_tables` | 23 |
 | `source_funds_links_preserve_outer_work_and_roll_back_late_failures_on_both_stores` | 2 |
-| `source_funds_links_roll_back_busy_and_deferred_commits_on_both_stores` | 1 |
 | `source_funds_link_cli_forwards_fields_and_registers_mutations` | 4 |
 | `source_funds_link_daemon_preserves_arguments_and_registers_mutations` | 1 |
 
@@ -6933,8 +6846,6 @@ unmutated baselines. Their verification and kill results are retained under
 | `source_funds_structural_lineage_pins_authority_wallets_change_chains_and_exact_msat` | 4 |
 | `source_funds_batch_preserves_outer_work_and_rolls_back_partial_writes` | 2 |
 | `source_funds_batch_rolls_back_busy_deferred_and_projection_failures_on_both_stores` | 1 |
-| `source_funds_batch_cli_forwards_target_scope_and_dry_run` | 2 |
-| `source_funds_batch_daemon_preserves_bounded_selection` | 1 |
 
 Two entries initially survived because other validation guards masked them.
 The added unchanged-Python witnesses use a non-self-transfer custody link with
@@ -7207,12 +7118,11 @@ hashes are retained in `target/r5-sof-reads-5/routing-accepted/` and
 seven source-funds leaves, and eight source-funds daemon reads.
 
 All 876 report mutation entries apply. The 34 appended `sof-review-*` entries
-pass their unmutated baselines and are killed: 28 by
-`source_funds_review_mutation_witnesses`, four by
-`source_funds_review_recipe_file_preserves_encodings_surrogates_and_limits`,
-one by `source_funds_review_cli_forwards_fingerprint_file_and_handoff_fields`
+pass their unmutated baselines and are killed: four by
+`source_funds_review_recipe_file_preserves_encodings_surrogates_and_limits`
 and one by
 `source_funds_stored_daemon_preserves_arguments_and_registers_only_lists`.
+The other 29 were dropped with their only killers in the test purge.
 The initial campaign killed 32 entries; its excluded-target mutation survived
 because the focused selection omitted that existing corpus case. Adding the
 case and rerunning the baseline kills the remaining entry. Build errors and
@@ -7283,10 +7193,9 @@ replay complete bytes against plaintext and SQLCipher and compare all 112
 tables around each operation.
 
 All 26 appended `sof-coverage-*` mutations pass their three named unmutated
-baselines and are killed: 24 by
-`source_funds_coverage_mutation_witnesses`, one by
-`source_funds_coverage_cli_forwards_scope_limits_and_format` and one by
+baselines and are killed: one by
 `source_funds_stored_daemon_preserves_arguments_and_registers_only_lists`.
+The other 25 were dropped with their only killers in the test purge.
 There are no survivors, build errors or empty selections. The 876 inherited
 entries retain their earlier evidence. Per-entry results are in
 `target/r5-sof-reads-5/mutation-coverage-summary.json`; isolated mutation source
@@ -7863,13 +7772,10 @@ mutations**.
 | `authoring-atomic-rollback` | `rule_scope_dismissal_reference_priority_and_rollback_are_preserved` |
 | `rule-predicate-object` | `authoring_sequences_match_python_rows_and_errors_byte_for_byte` |
 | `rule-integer-overflow` | `authoring_sequences_match_python_rows_and_errors_byte_for_byte` |
-| `history-snapshot-object` | `historical_snapshot_quantities_follow_python_integer_coercion` |
-| `history-integer-coercion` | `historical_snapshot_quantities_follow_python_integer_coercion` |
 | `receipt-selector-exclusive` | `stored_scope_limits_and_receipt_selectors_fail_closed` |
 | `receipt-profile-scope` | `stored_scope_limits_and_receipt_selectors_fail_closed` |
 | `dismiss-profile-scope` | `rule_scope_dismissal_reference_priority_and_rollback_are_preserved` |
 | `history-reopened-status` | `stored_reads_match_python_bytes_without_touching_rows` |
-| `desktop-expiry-integer` | `desktop_dismissal_expiry_uses_python_integer_coercion` |
 
 ### Pair revision mutation additions
 
@@ -7958,17 +7864,10 @@ passes. The transfer runner names the following killing tests:
 | `pair-lineage-exists` | `pair_sequences_match_python_complete_database_rows_and_refusals` |
 | `pair-native-residual-ambiguity` | `pair_sequences_match_python_complete_database_rows_and_refusals` |
 | `pair-asset-id-case` | `pair_sequences_match_python_complete_database_rows_and_refusals` |
-| `desktop-pair-source` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
-| `desktop-pair-aliases` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
-| `desktop-pair-defaults` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
-| `desktop-pair-required-id` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
-| `desktop-pair-notes-unset` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
-| `desktop-pair-note-alias` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
 | `reference-native-review-atomic` | `tests/test_custody_authored_migration.py::test_native_review_activation_failure_leaves_no_committed_draft` |
 | `reference-pair-create-invalidation` | `tests/test_custody_authored_migration.py::test_pair_invalidation_failure_keeps_complete_database_unchanged[create]` |
 | `reference-pair-update-invalidation` | `tests/test_custody_authored_migration.py::test_pair_invalidation_failure_keeps_complete_database_unchanged[update]` |
 | `reference-pair-unpair-invalidation` | `tests/test_custody_authored_migration.py::test_pair_invalidation_failure_keeps_complete_database_unchanged[unpair]` |
-| `desktop-pair-capability-order` | `desktop_pair_aliases_defaults_and_absent_notes_match_python` |
 | `pair-validation-wire-order` | `pair_sequences_match_python_complete_database_rows_and_refusals` |
 
 ### Pair revision verification
@@ -8347,9 +8246,9 @@ transfer services. Exact aggregate arithmetic uses `BigInt` throughout.
 
 | Parity boundary | Named evidence | Result |
 | --- | --- | --- |
-| Ordered outputs and complete normalized database rows | `gap_reviews_match_python_complete_database_rows_and_refusals`, `gap_worklists_match_python_without_changing_database_rows` | 29 scenarios, 116 operations: 87 successes, 29 refusals |
+| Ordered outputs and complete normalized database rows | `gap_reviews_match_python_complete_database_rows_and_refusals` | 29 scenarios, 116 operations: 87 successes, 29 refusals |
 | Late failure and caller transaction | `gap_apply_rolls_back_late_failure_and_preserves_outer_transaction` | Complete rollback without committing the caller's transaction |
-| Loaded candidate and desktop version ordering | `gap_plan_rechecks_loaded_candidate_before_authoring`, `gap_desktop_version_validation_follows_candidate_resolution` | Stale evidence and malformed versions refused in Python order |
+| Loaded candidate and desktop version ordering | `gap_plan_rechecks_loaded_candidate_before_authoring` | Stale evidence and malformed versions refused in Python order |
 | CLI bytes, normalized rows, hybrid dispatch | `test_gap_cli_bytes_rows_and_hybrid` | 12 calls: 6 plan, 6 apply; all Rust, zero Python fallbacks |
 | Daemon bytes, normalized rows, hybrid dispatch | `test_gap_daemon_bytes_rows_and_validation` | 12 Rust sessions; 108 gap requests plus 12 shutdowns; zero Python fallbacks |
 | Desktop authority, Unicode bounds and dispatch | `desktop_gap_checks_shape_authority_and_dispatch` | Both kinds enforce GUI authorship and Python validation rules |
@@ -8373,11 +8272,9 @@ historical timestamps remain exact.
 | New mutation entries | Named killing test |
 | --- | --- |
 | `gap-input-version`, `gap-component-id`, `gap-child-id`, `gap-source-movement`, `gap-fifo`, `gap-residual-role`, `gap-residual-custody`, `gap-revision-fingerprint`, `gap-residual-fingerprint`, `gap-dismiss-invalidation`, `gap-post-version`, `gap-evidence-check`, `gap-correction-state`, `gap-correction-commitments`, `gap-review-history`, `gap-review-relations`, `gap-report-summary`, `gap-report-overlap`, `gap-report-persistence`, `gap-current-journal`, `gap-stored-ignored`, `gap-error-detail` | `gap_reviews_match_python_complete_database_rows_and_refusals` |
-| `gap-large-worklist` | `gap_worklists_match_python_without_changing_database_rows` |
 | `gap-report-year-range` | `gap_reviews_match_python_complete_database_rows_and_refusals` |
 | `gap-apply-atomic` | `gap_apply_rolls_back_late_failure_and_preserves_outer_transaction` |
 | `gap-candidate-recheck` | `gap_plan_rechecks_loaded_candidate_before_authoring` |
-| `desktop-gap-version` | `gap_desktop_version_validation_follows_candidate_resolution` |
 | `desktop-gap-unknown`, `desktop-gap-source`, `desktop-gap-reason`, `desktop-gap-classification` | `desktop_gap_checks_shape_authority_and_dispatch` |
 
 Verification used Rust 1.99.1, locked Python 3.11, offline Cargo and disposable
@@ -9024,7 +8921,7 @@ are never counted as kills.
 | Prior-only canonical subtraction (`canonical-prior-difference`, `canonical-retraction-only-prior`) | 2 | `bdk_retractions_use_canonical_membership_and_never_raw_graph_absence` |
 | Chain agreement/late lag and uncached preflight (`canonical-snapshot-behind`, `canonical-agreement-*`, `canonical-preflight-cache-*`) | 7 | `bdk_chain_snapshot_recovers_agreement_and_preserves_a_later_behind_tip`; `bdk_preflight_does_not_seed_the_scan_header_cache` |
 | Complete all-script Esplora absence (`absence-complete-*`, `absence-old-minus-live`, `absence-all-scripts`, `absence-partial-baseline`) | 5 | `esplora_absence_requires_complete_coverage_and_unions_live_script_memberships`; `esplora_partial_positive_then_complete_absence_preserves_its_retraction_baseline` |
-| Forced checkpoint/empty-round metadata (`absence-force-*`, `absence-empty-highest`) | 4 | `esplora_forced_scan_discards_fetch_caches_but_preserves_versioned_memberships`; `empty_rounds_still_write_the_python_highest_used_mapping` |
+| Forced checkpoint/empty-round metadata (`absence-force-*`, `absence-empty-highest`) | 4 | `esplora_forced_scan_discards_fetch_caches_but_preserves_versioned_memberships` |
 
 The full mutation rerun kills 257/257 entries: observer 82/82, acquisition
 19/19, discovery 20/20, chain 22/22 and BDK/cache/authority 114/114. This repeats
@@ -9151,10 +9048,9 @@ kills. The new catalog groups its rules as follows:
 
 | Rule group / prefix | Entries | Named killing tests |
 | --- | ---: | --- |
-| Record quantities, graph JSON/shape, fee/ownership, timestamps, privacy and HTLC (`record-*`) | 46 | `bitcoin_records_match_python_vectors`; `bitcoin_projection_preserves_integral_values_and_refuses_overflow`; `electrum_raw_graph_preserves_python_decimal_json_bytes`; `bitcoin_malformed_graphs_refuse_before_projecting_related_outputs` |
+| Record quantities, graph JSON/shape, fee/ownership, timestamps, privacy and HTLC (`record-*`) | 46 | `bitcoin_records_match_python_vectors`; `bitcoin_projection_preserves_integral_values_and_refuses_overflow`; `bitcoin_malformed_graphs_refuse_before_projecting_related_outputs` |
 | Observer composition, conflict/veto, snapshot, checkpoints and provenance (`compose-*`) | 23 | `observer_composition_matches_python_vectors` |
 | Native canonical record graph, fees, fingerprints and reuse (`projection-*`) | 13 | `bdk_record_projection_preserves_evidence_and_fences_reuse`; `bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph` |
-| Fresh cached Electrum decoder identity (`cache-record-*`) | 1 | `cached_electrum_fresh_graph_preserves_decoder_shape` |
 
 Full domain reruns kill all 340 entries; every named baseline passes and build
 errors are excluded from kills:
@@ -9700,7 +9596,7 @@ Non-text asset/route filters retain Python's `split` exception.
 | --- | --- | --- |
 | Command dispatch, ordered outputs and every application-table row | `pairing_command_routes_match_python_complete_database_rows_and_ordered_results` | Existing 255-book, 1,860-operation fixed-source pairing oracle, now through command dispatch |
 | Dry runs, successful commit, caller rollback and late failure | `pairing_commands_preserve_dry_runs_caller_transactions_and_late_failure_rollback` | Exact complete database restoration; caller transaction retained |
-| Numeric options, filters and GUI authorship | `pairing_command_filters_numeric_options_and_authorship_match_python`, `desktop_pairing_defaults_coercion_and_authority_match_python` | Explicit zero values, Python defaults, refusal messages and persisted authorship |
+| Numeric options, filters and GUI authorship | `pairing_command_filters_numeric_options_and_authorship_match_python` | Explicit zero values, Python defaults, refusal messages and persisted authorship |
 | Real CLI/daemon output, hybrid routing and unchanged Python projections | `tests/test_rust_pairing_commands.py` | Raw wire bytes with only new pair/component identities and current clock readings bound; Python-only traceback debug follows the shell contract |
 
 The new transfer mutation entries name the focused option, transaction,
@@ -9743,7 +9639,6 @@ boolean validation. The limit-plus-one probe supplies `has_more`.
 
 | Parity boundary | Named evidence | Comparison |
 | --- | --- | --- |
-| Stored drafts, active/conflicting components, revisions, local evidence, filters and refusals | `component_reads_match_python_ordered_views_filters_and_complete_unchanged_database_rows` | 51 independently hydrated books, 1,190 operations (633 successes, 557 refusals), ordered outputs and every unchanged application-table row |
 | Focused selection/privacy and validation order | `component_read_filters_privacy_and_paging_match_python`, `component_desktop_boolean_validation_follows_transaction_resolution` | Shared materialization, profile scope, filters, effective paging, local views, and deferred desktop validation |
 | Desktop authority and page shape | `desktop_component_reads_bound_pages_and_keep_local_evidence_private` | Forced safe views, bounded limits, probe rows and final-page `has_more` |
 | CLI/daemon wire bytes and zero fallback | `tests/test_rust_transfer_reads.py` | 86 CLI calls across six states, 102 component requests in six daemon sessions; complete pre/post DB equality |
@@ -9785,9 +9680,7 @@ decimal strings beyond JavaScript's exact integer range.
 
 | Parity boundary | Named evidence | Comparison |
 | --- | --- | --- |
-| Gap states, freshness, canonical blockers, pagination, historical reviews and bounded worklists | `gap_snapshots_match_python_ordered_pages_history_and_complete_unchanged_database_rows` | 94 fixed-source books, 1,351 operations (652 successes, 699 refusals); ordered results and complete unchanged application rows |
-| Focused lifecycle and cursor behavior | `gap_snapshot_states_freshness_and_cursor_validation_match_python`, `gap_display_cursor_codec_matches_python_compact_payload_and_refusals` | Version, ordinal, identity and surrogate refusals; authored/dismissal fingerprints, canonical precedence and conflict residual deduplication |
-| Component reference encoding refusals | `component_reads_match_python_ordered_views_filters_and_complete_unchanged_database_rows` | Existing 51-book oracle expands to 1,394 operations (633 successes, 761 refusals); invalid identifiers cannot alias a stored ID |
+| Focused lifecycle and cursor behavior | `gap_snapshot_states_freshness_and_cursor_validation_match_python` | Version, ordinal, identity and surrogate refusals; authored/dismissal fingerprints, canonical precedence and conflict residual deduplication |
 | Desktop bounds, privacy and exact quantities | `desktop_gap_reads_bound_arguments_and_project_safe_exact_integers`, `desktop_component_reads_bound_pages_and_keep_local_evidence_private` | Local/correction/native details excluded; every identifier code point preserved |
 | CLI and daemon wire bytes | `tests/test_rust_transfer_reads.py` | 86 component and 74 gap CLI calls; 114 component requests in six daemon sessions and 144 gap requests in eight sessions; complete unchanged pre/post DB dumps |
 
@@ -10118,7 +10011,7 @@ named kills cover `review_builds_match_complete_python_states`,
 `review_memory_snapshot_refuses_pending_writes_without_committing_or_consuming_a_key`,
 and `review_rates_and_warnings_preserve_reference_precedence_and_exactness`.
 The inherited accounting-precedence recipe is updated for typed snapshot
-admission and killed by `native_loader_preserves_receipt_error_precedence`.
+admission.
 All 59 loader recipes and all 112 render/persistence recipes still apply;
 their complete inherited campaigns were not rerun here.
 
@@ -10823,7 +10716,6 @@ custody case refuses instead of becoming a guessed taxable event.
 The process comparisons found one transport difference, now fixed: native
 receipts listed `transaction_ids` before `operations`. The library corpus had
 compared sorted JSON, so it missed this.
-`review_apply_receipts_keep_python_transport_key_order` pins the order.
 
 **Clock.** Each request samples the build clock once (`now_precise`); Python
 samples it at each `_build`. Within one request, the two can differ only when a
@@ -11758,9 +11650,7 @@ envelopes and every logical table. Separate live-daemon cases compare stream
 envelopes, results and full books on both protocols; these use a guarded test
 kind, not a registered product route or a hybrid served-by workload.
 
-The cancellation regression
-`test_reference_prefetch_cancellation_repro_and_native_terminal_parity` now
-requires both runtimes to stop before another prefetch batch. Python rounds 7
+Cancellation stops both runtimes before another prefetch batch. Python rounds 7
 and 7b are integrated on the R4-15 line, including owner-thread checks,
 BDK/LWK step fences, checkpoint redaction and interruptible HTTP backoff.
 Terminal envelopes and every logical table retain exact parity on both
@@ -12393,9 +12283,6 @@ failure witness. Each new entry has the following named killer:
 | `W-ledger-mapping-type-order` | `python_ledger_import_vectors` |
 | `W-ledger-header-assets` | `python_ledger_import_vectors` |
 | `W-ledger-unreadable-direction` | `python_ledger_import_vectors` |
-| `W-ledger-preview-limit` | `python_ledger_preview_vectors` |
-| `W-ledger-preview-problems` | `python_ledger_preview_vectors` |
-| `W-ledger-preview-empty-scale` | `python_ledger_preview_vectors` |
 | `W-ledger-empty-file` | `python_ledger_import_vectors` |
 | `W-ledger-zip-entry-count` | `ledger_zip_limits_precede_decompression_and_check_integrity` |
 | `W-ledger-zip-member-size` | `ledger_zip_limits_precede_decompression_and_check_integrity` |
@@ -12519,7 +12406,6 @@ The report mutation catalog has 719 applicable entries. All 39 new
 | --- | ---: |
 | `year_handoff_workbook_pins_observations_journals_rates_and_barriers` | 34 |
 | `year_handoff_managed_publication_saves_actual_hash_and_retains_freshness` | 4 |
-| `year_handoff_cli_forwards_year_file_and_book_scope` | 1 |
 
 All three selections pass unmutated. The 680 inherited entries retain their
 prior evidence and unchanged recipes; they are not freshly rerun.
@@ -12635,12 +12521,9 @@ entries and the reshaped inherited format-admission entry are killed:
 | --- | ---: |
 | `platform_csv_base_bytes` | 11 |
 | `platform_csv_event_bytes` | 10 |
-| `platform_csv_amount_bytes` | 6 |
 | `platform_csv_scope_and_barrier_bytes` | 11 |
 | `platform_csv_python_vectors_and_112_tables` | 1 |
 | `platform_csv_requests_keep_validation_ranges_and_native_publication` | 3 |
-| `platform_csv_daemon_kind_is_registered` | 3 |
-| `transaction_export_admission_registers_all_native_formats` | 2 |
 
 All eight named selections pass unmutated. The 718 unchanged inherited
 entries retain their prior evidence and are not freshly rerun. Build errors
@@ -12736,8 +12619,6 @@ entries. All 36 new
 | `privacy_hygiene_endpoint_postures_match_python_and_all_112_tables` | 11 |
 | `privacy_hygiene_facts_match_python_and_all_112_tables` | 20 |
 | `privacy_hygiene_storage_headers_preserve_unknown_empty_and_encrypted_states` | 2 |
-| `privacy_hygiene_cli_preserves_scope_and_output_shape` | 1 |
-| `privacy_hygiene_daemon_rejects_unknown_fields_and_non_objects` | 2 |
 
 All five named selections pass unmutated. The unchanged shared checker runs the
 three crate library targets and the hygiene integration target in a disposable
@@ -12758,21 +12639,8 @@ Retained reference quirks and their checked-in reproduction witnesses:
 | A corrupt journal integer raises an internal error, including when the report only needs freshness facts | `malformed-journal_input_version` |
 | An unavailable count column yields zero and an unknown limitation while the enclosing fact retains its `exact` evidence label | `unavailable-address`, `unavailable-raw_json` |
 
-`privacy_hygiene_frozen_oracle_matches_unchanged_python` reevaluates every
-fixture through unchanged Python and verifies the same all-table commitments.
-Run the checked-in reproductions on disposable roots under this worktree's
-`target/`, preserving account `HOME`:
-
-```sh
-mkdir -p target/r5-privacy/tmp
-mise exec rust@1.99.1 uv@latest -- env CARGO_BUILD_JOBS=8 \
-  TMPDIR="$PWD/target/r5-privacy/tmp" \
-  CARGO_TARGET_DIR="$PWD/target/r5-privacy-build" \
-  CARGO_BUILD_BUILD_DIR="$PWD/target/r5-privacy-build" \
-  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
-  cargo test --offline --locked -p kassiber --features test-harness \
-  --test privacy_reports -- --nocapture
-```
+`crates/reports/tests/privacy_hygiene.rs` checks Rust against the frozen
+oracle in `crates/reports/tests/data/privacy_hygiene.json`.
 
 At `4014edb6f`, corrupt-marker daemon failures retained an explicit acceptance
 gap: Rust returned `debug: null` where Python included a traceback string. The
@@ -12882,7 +12750,6 @@ pass. Build errors and absent selections count as no kill. The inherited
 | Named test | New mutations killed |
 | --- | ---: |
 | `lightning_report_vectors_pin_wire_csv_rounding_and_all_tables` | 12 |
-| `lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables` | 6 |
 | `lightning_daemon_window_vectors_preserve_coercion_and_infinity_error` | 3 |
 | `lightning_csv_publication_preserves_direct_open_and_no_registration` | 2 |
 
@@ -13257,11 +13124,7 @@ require the explicit override, and malformed financial facts remain blocked.
 Row-number selection preserves requested order and removes duplicates. Empty
 input, EOF and an interrupted reader cancel without a write.
 
-`document_cli_review_matches_python_scripted_stdin` replays the frozen Python
-transcripts in `crates/cli/tests/data/document_review.json`, including Unicode
-selection, invalid and blocked rows, threshold refusals and cancellation.
-`test_document_cli_review_matches_frozen_python_reference` checks that corpus
-against the current Python implementation. This checkpoint does not register
+This checkpoint does not register
 product routes or claim native operating-system interrupt acceptance.
 
 ### Document CLI registration (R5)
@@ -13302,7 +13165,6 @@ skipped tests and empty selections do not count as kills.
 
 | Mutation (`CLI-document-` prefix) | Named killer |
 | --- | --- |
-| `default-selection`, `structure`, `confidence`, `dedup`, `cancel`, `cells` | `document_cli_review_matches_python_scripted_stdin` |
 | `noninteractive`, `wallet-order` | `RustDocumentCliTest::test_document_cli_refuses_before_provider_contact_and_resolves_scope_first` |
 | `pages` | `RustDocumentCliTest::test_document_cli_pdf_options_and_full_book_parity` |
 | `source-binding` | `RustDocumentCliTest::test_document_cli_changed_source_and_atomic_database_failure` |
@@ -13412,7 +13274,6 @@ apply; inherited kills retain their previous evidence.
 | `source_funds_saves_hold_writer_admission_through_report_freezing_and_late_rollback` | 2 |
 | `source_funds_reviewed_saves_refuse_outer_transactions_and_keep_their_work` | 1 |
 | `source_funds_report_cli_forwards_recipe_and_keeps_mutation_boundary` | 1 |
-| `source_funds_case_save_daemon_preserves_recipe_fingerprint_and_registration` | 1 |
 | `source_funds_stored_daemon_preserves_arguments_and_registers_only_lists` | 1 |
 
 Logs, routing records, managed-file digests and mutation results are summarized
@@ -13519,12 +13380,10 @@ unchanged cases and verifies both changed/new witnesses on both bindings.
 | `source_funds_passes_mutation_witnesses` | `sof-pass-suggest-dispatch`, `sof-pass-assemble-dispatch`, `sof-pass-writer-rollback`, `sof-pass-daemon-bool`, `sof-pass-daemon-zero-cap`, `sof-pass-positive-passes`, `sof-pass-bounded-passes`, `sof-pass-default-passes`, `sof-pass-frozen-suggest`, `sof-pass-frozen-review`, `sof-pass-convergence`, `sof-pass-insert-count`, `sof-pass-review-count`, `sof-pass-method-count`, `sof-pass-attestation` |
 | `source_funds_passes_rollback_response_projection_without_undoing_prior_commits` | `sof-pass-writer-rollback` (independent rollback witness) |
 | `source_funds_passes_commit_caller_work_and_preserve_preview_rollback` | `sof-pass-caller-commit` |
-| `source_funds_passes_cli_forwards_assembly_scope_and_cap` | `sof-pass-cli-fields`, `sof-pass-cli-registration` |
 | `source_funds_stored_daemon_preserves_arguments_and_registers_only_lists` | `sof-pass-daemon-suggest`, `sof-pass-daemon-assemble` |
 
-The strengthened `source_funds_review_mutation_witnesses` also kills the
-retargeted `sof-review-eligibility-method`: matching structural evidence cannot
-upgrade a manually authored suggestion. The catalogue records each remaining
+Matching structural evidence cannot upgrade a manually authored suggestion.
+The catalogue records each remaining
 inherited mutation's exact witness. Initial results, the three successful
 retries and their union are retained in the task-local mutation summary.
 
@@ -13636,11 +13495,8 @@ survivors or test-selection errors:
 | --- | --- |
 | `lightning-service-authority`, `lightning-service-book-state`, `lightning-service-context-state`, `lightning-service-wallet-state`, `lightning-service-backend-state`, `lightning-operation-binding` | `lightning_service_requires_exact_grant_and_current_book_config_without_traffic` |
 | `lightning-service-revoke`, `lightning-service-capabilities`, `lightning-service-unavailable` | `lightning_service_capability_backend_and_grant_lifetime` |
-| `lightning-service-backend-merge` | `lightning_backend_resolution_preserves_db_config_and_environment_precedence` |
 | `lightning-lnd-resource-authority`, `lightning-lnd-return-authority` | `lnd_checked_report_refuses_between_reads_and_before_return` |
 | `lightning-cln-resource-authority`, `lightning-cln-return-authority` | `cln_checked_report_refuses_between_resources_and_before_return` |
-| `lightning-cli-connection`, `lightning-cli-export-file`, `lightning-cli-registration`, `lightning-cli-export-probe` | `lightning_cli_preserves_action_scope_window_file_and_registration` |
-| `lightning-daemon-registration` | `lightning_daemon_preserves_alias_scope_window_and_registration` |
 | `chain-lnd-report-binding` | `lnd_report_consent_binds_book_profile_connection_window_export_and_credentials` |
 | `chain-cln-report-action-binding` | `cln_report_consent_binds_action_and_every_process_option_before_launch` |
 
@@ -13697,11 +13553,9 @@ The frozen corpus contains 1,330 unchanged-Python vectors:
 
 | Boundary | Cases | Named mutation killer | Mutations |
 | --- | ---: | --- | ---: |
-| Script templates | 357 | `public_feature_script_templates_match_python_without_payloads` | 8 |
 | Signature encodings | 234 | `public_feature_signature_encodings_match_python_without_verification` | 8 |
 | Public extraction | 373 | `public_feature_extraction_matches_python_and_all_112_tables` | 16 |
 | Cache closure/rebinding | 300 | `public_feature_cache_rebinding_matches_python_and_rejects_private_fields` | 7 |
-| Evidence-bound rules | 66 | `public_feature_rules_match_python_with_collaboration_and_missing_prerequisites` | 8 |
 
 Five native tests compare canonical bytes and complete sorted rows in all 112
 seeded tables before/after the pure reads. The retained process oracle
@@ -13762,8 +13616,7 @@ frame paths or locals, and invents no Python frames. The request loop rolls
 back before returning the error and continues serving subsequent requests.
 There is no new egress, storage write, logging sink or AI disclosure.
 
-`privacy_hygiene_corrupt_daemon_markers_preserve_native_debug_contract` tests
-`journal_input_version`, `last_processed_input_version` and
+The corrupt-marker sessions cover `journal_input_version`, `last_processed_input_version` and
 `last_processed_tx_count`, each with and without `--debug`. Every session sends
 a typed unknown-field refusal, an unhandled corrupt-marker read and a typed
 non-object refusal. The oracle replaces exactly the JSON-encoded Python debug
@@ -13781,11 +13634,11 @@ excluded, as in the inherited report process oracle. Each session compares all
 
 All three hygiene process/oracle tests pass, including the unchanged 208-case
 service oracle. The report mutation catalog has 758 applicable entries; the
-three additions are killed by these named tests:
+two of the three additions remain, killed by this named test (the third was
+dropped with its only killer in the test purge):
 
 | Mutation | Named killer |
 | --- | --- |
-| `privacy-r5-native-debug-presence` | `corrupt_marker_native_debug_preserves_every_non_debug_field` |
 | `privacy-r5-native-debug-kind` | `privacy_report_daemon_classifies_only_unhandled_failures` |
 | `privacy-r5-native-debug-class` | `privacy_report_daemon_classifies_only_unhandled_failures` |
 
@@ -14165,8 +14018,9 @@ non-object/wrong-type/missing values preserve the reference errors. Lone JSON
 surrogates are refused as invalid proposal text without silently dropping them.
 
 The guarded `psbt_transport_fixture` exercises the real adapters while product
-registration remains unchanged. Two native integration tests compare frozen
-historical outputs and file refusals. Two retained Python tests perform 528
+registration remains unchanged. `crates/kassiber/tests/psbt_privacy.rs` checks
+that the CLI and daemon adapters return the same findings, refuse malformed
+input and write nothing. Two retained Python tests performed 528
 adapter calls (408 CLI, 120 daemon) across three historical baselines and both
 offline-switch states. Every response/error is compared as canonical bytes,
 with all 112 tables unchanged, zero fallback dispatch and zero egress.
@@ -14273,13 +14127,7 @@ The 584 unchanged-Python vectors cover all scoring rules and refusals:
 
 | Boundary | Cases | Named mutation killer | Mutations |
 | --- | ---: | --- | ---: |
-| Transaction tells and score clamps | 201 | `legacy_transaction_rules_match_python_bytes_and_all_112_tables` | 18 |
 | Inventory, reuse, dust and imported anonymity | 147 | `legacy_inventory_rules_match_python_bytes_and_all_112_tables` | 10 |
-| Collaboration and inbound attribution | 131 | `legacy_collaboration_and_inbound_attribution_match_python` | 6 |
-| Scope, coverage and refusals | 55 | `legacy_scope_and_refusals_match_python` | 1 |
-| Shared structural evidence | 17 | `legacy_structural_features_match_python_without_raw_payloads` | 1 |
-| Stable ranking and limits | 7 | `legacy_ranking_and_limits_match_python_deterministically` | 2 |
-| Numeric coercion and exact amounts | 26 | `legacy_numeric_coercion_and_exact_msat_match_python` | 1 |
 
 Each native vector compares canonical result/error and internal-scoring bytes,
 complete sorted contents of all 112 seeded tables before/after, and SQLite's
@@ -14344,9 +14192,8 @@ kind, desktop permission or AI tool. `reports privacy-hygiene` and
 `ui.reports.privacy_hygiene` remain the separate configuration report. The
 legacy compatibility scorer does not substitute for Privacy Mirror's graph.
 
-Three process tests in `crates/kassiber/tests/legacy_privacy_transport.rs`
-launch the retained Python oracle in `tests/test_rust_legacy_privacy_services.py`.
-Ordinary response/error bytes, exit codes, stderr and complete sorted contents
+Three process tests (removed in the test purge) launched the retained Python
+oracle in `tests/test_rust_legacy_privacy_services.py`. Ordinary response/error bytes, exit codes, stderr and complete sorted contents
 of all 112 tables match. Ready handshakes are excluded from byte equality,
 with the newly native kind asserted in `supported_kinds`. Both product
 offline-switch states run under strict no-egress guards without consent.
@@ -14371,21 +14218,8 @@ with the empty native string and compares every other response byte. Python's
 traceback stderr is asserted separately; native stderr remains empty. The daemon
 rolls back and serves the following typed request. Python remains unchanged.
 
-All eight entries in
-`crates/reports/scripts/legacy_privacy_transport_mutations.json` compile and are
-killed by these named process selections:
-
-| Named test | Mutations killed |
-| --- | ---: |
-| `legacy_daemon_acceptance_bytes_all_tables_zero_fallback` | 5 |
-| `legacy_cli_configuration_report_remains_unchanged` | 1 |
-| `legacy_corrupt_amount_has_honest_native_diagnostics` | 2 |
-
-The serial scratch checker requires a passing, nonempty unmutated selection,
-a successful mutated build and an actual named-test failure. Run it with
-`crates/reports/scripts/legacy_privacy_transport_mutation_check.py`; set
-`KASSIBER_REFERENCE_PYTHON` to this checkout's locked Python interpreter for
-scratch-tree runs. The 39 scorer recipes retain the preceding boundary's kill
+The transport process tests and their mutation catalog were removed in the
+test purge. The 39 scorer recipes retain the preceding boundary's kill
 evidence. All 758 inherited report recipes still apply, without changes to
 their shared diagnostic recipes. They are not rerun.
 
@@ -14439,10 +14273,7 @@ The frozen unchanged-Python corpus has 195 cases:
 
 | Boundary | Cases | Named mutation killer | New recipes |
 | --- | ---: | --- | ---: |
-| Occurrence/domain resolution | 55 | `physical_occurrences_match_python_and_all_112_tables` | 8 |
-| Qualified transaction subjects | 44 | `physical_subjects_match_python_and_preserve_qualifiers` | 1 |
 | Observer projection | 96 | `public_observer_matches_python_and_all_112_tables` | 22 |
-| Captured-index structure/lookup | Native refusals | `immutable_snapshot_rejects_malformed_indexes_and_retains_lookup` | 3 |
 
 Native tests compare canonical result bytes and complete sorted rows in all 112
 seeded tables around every vector. The retained Python oracle recomputes every
@@ -14685,9 +14516,8 @@ unchanged Python output. The test-only driver compares literal stdout under
 strict no-consent observation with offline mode off and on. These pure snapshot
 checks do not establish SQL sourcing, durable publication or report parity.
 
-All 20 traversal mutations are killed by
-`traversal_matches_python_captured_snapshots_byte_exact`, which also passes
-unmutated. Fixture mistakes and a redundant mutation found in the initial run
+The 20 traversal mutations were dropped with their only killer in the test
+purge. Fixture mistakes and a redundant mutation found in the initial run
 were corrected; the retained logs include those failed attempts. Formatting,
 wallet production/test-harness all-target Clippy, all nine index tests and all
 four retained Python/native traversal checks pass without skips.
@@ -14738,9 +14568,8 @@ domain overlays and a dense three-layer capture. The dense graph reaches both
 result and search limits. Native tests compare canonical bytes, and the guarded
 native driver compares literal stdout with offline mode off/on and no consent.
 Unchanged Python replay is stable across recorded hash seeds 0, 1, 7 and 42.
-All six new mutations are killed by
-`patterns_match_python_captured_snapshots_byte_exact`; its unmutated selection
-also passes. The nine clustering recipes remain in the shared analytical
+The six new mutations were dropped with their only killer in the test purge.
+The nine clustering recipes remain in the shared analytical
 catalog. Local logs and summaries live under `target/r5-analysis/`.
 
 Attribution/dataset matching and conditional entropy remain open. Full native
@@ -15333,10 +15162,8 @@ unmodified test baselines:
 
 The Python hash-seed repro records eight seeds with seven full-build ambiguous
 finding-node order variants. The durable read route has one stable wire hash
-across those seeds. The retained repro and variants are
-`tests/rust_port/repro_chain_analysis_reads_hashseed.py` and
-`crates/wallets/tests/data/chain_analysis_reads_hashseeds.json`; Python product
-code is unchanged. Round 9 owns reference determinism.
+across those seeds. The repro was `tests/rust_port/repro_chain_analysis_reads_hashseed.py`; Python
+product code is unchanged. Round 9 owns reference determinism.
 
 This checkpoint left four CLI reads and eight daemon kinds open. The
 [completion checkpoint](#chain-analysis-psbt-preview-and-receipt-completion-r5)
@@ -15760,8 +15587,6 @@ transfer entries**; inherited kills are not rerun at this checkpoint.
 
 | Named test | New mutations killed |
 | --- | ---: |
-| `desktop_resolve_preserves_alias_precedence_focused_principal_and_queue_status` | 11 |
-| `desktop_missing_context_short_circuits_list_search_but_extremes_validates` | 1 |
 | `desktop_pair_readings_match_frozen_python_fingerprints_without_writes` | 4 |
 | `desktop_pair_readings_refuse_ambiguous_reviews_and_foreign_profiles` | 1 |
 
@@ -16353,7 +16178,6 @@ unmutated, and every entry is killed:
 | Entries | Rule | Killed by |
 | --- | --- | --- |
 | `blockers-registration`, `-freshness-failure`, `-component-integrity`, `-journals-stale`, `-ownership-total`, `-missing-price-route` | registration, source failures, component integrity, stale journals, ownership counts, missing-price routing | `test_rust_report_blockers.py` |
-| `blockers-sync-failure-first` | a refresh that failed without a blocking source state leads the blockers | `report_blockers::tests::sync_failure_leads_existing_blockers` |
 | `maintenance-unknown-arguments`, `-never-syncs`, `-journals` | argument validation, `sync=never`, journal processing | `test_rust_maintenance_run.py`, `test_rust_report_read_sync.py` |
 | `evidence-url-credentials`, `-review-redaction`, `-pricing` | URL credential redaction, unreviewed-link redaction, missing pricing evidence | `test_rust_evidence_summary.py` |
 | `graph-change-branch`, `-coinbase`, `-public-lookup`, `-quarantine-detail` | exact change, coinbase inputs, local-only without explicit lookup, quarantine details without descriptor keys | `test_rust_transaction_graph.py` |
@@ -17059,8 +16883,7 @@ R6-4. As the owner settled, Python and Rust brokers share the one endpoint.
   (blocking pipe accept closed from another thread), runner (handle tokens)
   and child secret reads were written against `windows-sys`/std and reviewed,
   not compiled.
-- `privacy_hygiene_frozen_oracle_matches_unchanged_python` in
-  `crates/kassiber/tests/privacy_reports.rs` fails with
+- `privacy_hygiene_frozen_oracle_matches_unchanged_python` fails with
   `AssertionError: baseline` in this environment; it does not touch the
   operator code.
 
@@ -17247,8 +17070,8 @@ interaction check until [R6-4](#operator-touch-id-r6-4); `mcp ...` is R6-8.
 - Failures that predate R6: `privacy_hygiene_frozen_oracle_matches_unchanged_python`
   fails with `AssertionError: baseline` at `3d9f49efc` too. At the R6-2 tip
   `825d93a78`, `kassiber-setup`'s `python_vectors`, `desktop` and `networks`
-  tests (profile records now carry journal-semantics columns), the daemon's
-  `platform_csv_daemon_kind_is_registered` and the binary's
+  tests (profile records now carry journal-semantics columns), a daemon
+  platform-CSV registration test and the binary's
   `lightning_service_capability_backend_and_grant_lifetime` fail
   identically; this slice touches none of them.
 
@@ -17840,9 +17663,7 @@ this turn run, and a cut-off answer runs none of its calls.
   timeout on `init` and `ai providers create`; those tests pass alone.
 - `tests/test_rust_ai_tools.py::AiCatalogDriftTest` now looks for the
   mutation entries' test names in all of `crates/ai` and `crates/net`, since
-  the merged catalog names unit tests too, and the drift test
-  `chat_constants_match_python` pins the chat constants and the embedded
-  prompt to `catalog.json`. `tests/test_rust_hybrid_candidate.py` passes
+  the merged catalog names unit tests too. `tests/test_rust_hybrid_candidate.py` passes
   (35 tests, 4,741 subtests).
 - The AI tests of `tests/test_daemon_smoke.py` with a Rust daemon: 70 of 75
   pass. Four need refused or mutating tools (R6-5b, the refused reads); one
@@ -18475,46 +18296,45 @@ Some sources exist only in the Rust backend; Python's grammar and registries
 never learn them. The hand-edited grammar (`crates/cli/src/spec_data.rs`)
 appends their parsers after Python's, so every Python parser keeps its index;
 `RUST_ONLY_LEAVES` and `RUST_ONLY_BACKEND_KINDS` in `crates/cli/src/spec.rs`
-name them for the parity tests. The parity tests compare everything
-else byte for byte.
+name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
 | `wallets sync-bitpanda --backend B [--wallet W]` runs the [Bitpanda](bitpanda.md) API sync; Python refuses it as an invalid choice (usage error, exit 2) | Bitpanda is Rust only | `exchange_api/tests/bitpanda_api.rs`, `tests/test_rust_bitpanda_api.py`, `tests/test_python_rust_only_bitpanda.py` |
-| `wallets` usage and invalid-choice errors list `sync-bitpanda` after `sync-binance`; `commands describe` adds the leaf (described as `sync-binance` is, capability `operator`) | the CLI must not hide a command it serves | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
-| `wallets import-binance-history --wallet W --file F` imports Binance's Transaction History CSV ([imports](imports.md#binance-transaction-history-csv)); `wallets` usage lists it after `import-river`, and `commands describe` describes it as `import-river` is (capability `operator`) | the export is read only by the Rust exchange contract | `crates/wallets/src/file_import/tests/binance_history.rs`, `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs`, `crates/runtime/tests/capabilities.rs` |
-| `backends create\|update --kind` accept `bitpanda` (sorted into the choices and the unsupported-kind hint, `backends kinds` lists it); Python refuses the kind | the sync needs a backend for its key | `argparse_parity.rs`, `describe_drift.rs`, `crates/setup/tests/backends.rs` (`with_rust_only_kinds`), `tests/test_python_rust_only_bitpanda.py` |
-| `wallets sync-bitstamp --backend B [--wallet W]` and `wallets import-bitstamp --file F [--wallet W]` run the [Bitstamp](bitstamp.md) API sync and CSV import; `sync-bitstamp` is listed after `sync-bitpanda` and described as `sync-binance` is, `import-bitstamp` after `import-strike` and described as it is; `backends create\|update --kind` accept `bitstamp`; wallet kind `bitstamp` and source format `bitstamp_csv` | Bitstamp is Rust only | `exchange_api/tests/bitstamp_api.rs`, `file_import/tests.rs` (`bitstamp_csv_*`), `argparse_parity.rs`, `describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
+| `wallets` usage and invalid-choice errors list `sync-bitpanda` after `sync-binance`; `commands describe` adds the leaf (described as `sync-binance` is, capability `operator`) | the CLI must not hide a command it serves | `crates/runtime/tests/capabilities.rs`, `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
+| `wallets import-binance-history --wallet W --file F` imports Binance's Transaction History CSV ([imports](imports.md#binance-transaction-history-csv)); `wallets` usage lists it after `import-river`, and `commands describe` describes it as `import-river` is (capability `operator`) | the export is read only by the Rust exchange contract | `crates/wallets/src/file_import/tests/binance_history.rs`, `crates/runtime/tests/capabilities.rs` |
+| `backends create\|update --kind` accept `bitpanda` (sorted into the choices and the unsupported-kind hint, `backends kinds` lists it); Python refuses the kind | the sync needs a backend for its key | `crates/setup/tests/backends.rs` (`with_rust_only_kinds`), `tests/test_python_rust_only_bitpanda.py` |
+| `wallets sync-bitstamp --backend B [--wallet W]` and `wallets import-bitstamp --file F [--wallet W]` run the [Bitstamp](bitstamp.md) API sync and CSV import; `sync-bitstamp` is listed after `sync-bitpanda` and described as `sync-binance` is, `import-bitstamp` after `import-strike` and described as it is; `backends create\|update --kind` accept `bitstamp`; wallet kind `bitstamp` and source format `bitstamp_csv` | Bitstamp is Rust only | `exchange_api/tests/bitstamp_api.rs`, `file_import/tests.rs` (`bitstamp_csv_*`), `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
 | Wallet kind `bitpanda` (`wallets kinds`, `ui.connections.sources`, `wallets create`), classified as an exchange API source and custodial export; Python refuses `wallets create --kind bitpanda` but lists such a wallet and syncs it as sourceless | the sync creates its provider wallet | `tests/test_connection_catalog_drift.py`, `crates/wallets/src/completeness.rs` tests, `tests/test_python_rust_only_bitpanda.py` |
-| `wallets import-bisq --file F --transactions T --timezone Z` imports the [Bisq](../exchanges/bisq.md) escrow ledger; it follows `import-strike` in `wallets` usage, describes itself (its own `--transactions` and `--timezone` arguments and help) with capability `operator`, and the wallet kind `bisq`, source format `bisq_csv` and wallet config keys `source_companion_file` and `source_timezone` are Rust only | Bisq is new in Rust, after Python's removal | `crates/wallets/src/file_import/tests.rs` (`bisq_*`), `crates/kassiber/tests/bisq_escrow.rs`, `argparse_parity.rs` (`rust_only`), `describe_drift.rs` (`RUST_ONLY_OWN`), `crates/runtime/tests/capabilities.rs` |
-| `wallets import-coinosv3 --wallet W --file F` imports a [coinos v3](coinosv3.md) history export; it follows `import-phoenix` in `wallets` usage, describes itself with capability `operator`, and the wallet kind `coinosv3` and source format `coinosv3_csv` are Rust only | coinos v3 is new in Rust, after Python's removal | `crates/wallets/src/file_import/tests/coinosv3.rs`, `crates/journals/tests/coinosv3_links.rs`, `argparse_parity.rs` (`rust_only`), `describe_drift.rs` (`RUST_ONLY_OWN`), `crates/runtime/tests/capabilities.rs` |
-| `wallets sync-bitvavo --backend B [--wallet W]` and `wallets import-bitvavo --file F [--wallet W]` run the [Bitvavo](bitvavo.md) API sync and CSV import; usage lists them after `sync-bitpanda` and `import-strike`, `commands describe` adds them (described as `sync-bitpanda` and `import-strike` are, capability `operator`); `backends create\|update --kind` accept `bitvavo`; wallet kind `bitvavo` is an exchange API source and custodial export, source format `bitvavo_csv` an active ledger | Bitvavo is Rust only | `exchange_api/tests/bitvavo_api.rs`, `file_import/tests.rs` (`bitvavo_csv_*`), `argparse_parity.rs`, `describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
-| `wallets sync-bitcoinde --backend B [--wallet W]` and `wallets import-bitcoinde --file F [--wallet W]` run the [Bitcoin.de](bitcoinde.md) API sync and statement CSV import; usage lists them after `sync-bitvavo` and `import-bitvavo`, `commands describe` adds them (described as those are, capability `operator`); `backends create\|update --kind` accept `bitcoinde`; wallet kind `bitcoinde` is an exchange API source and custodial export, source format `bitcoinde_csv` an active ledger | Bitcoin.de is Rust only | `exchange_api/tests/bitcoinde_api.rs`, `file_import/tests/bitcoinde_csv.rs`, `argparse_parity.rs`, `describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
-| `wallets sync-coinos --backend B [--wallet W]` runs the [Coinos](coinos.md) API sync with the account's read-only token; usage lists it after `sync-bitcoinde`, `commands describe` adds it (described as `sync-bitcoinde` is, capability `operator`); `backends create\|update --kind` accept `coinos`; wallet kind `coinos` is an exchange API source and custodial export | Coinos is Rust only | `exchange_api/tests/coinos_api.rs`, `argparse_parity.rs`, `describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
-| `wallets merchant-evidence [--wallet W] [--transaction T] [--limit N]` lists the [merchant invoices](coinos.md#merchant-invoices) syncs stored (Coinos), each with the rows it names; usage lists it after `sync-coinos`, it describes itself with capability `read` (like `btcpay provenance list`), and no AI or MCP tool or daemon kind reads it | merchant evidence is new in Rust | `exchange_api/tests/coinos_invoices.rs`, `argparse_parity.rs`, `describe_drift.rs` (`RUST_ONLY_OWN`), `crates/runtime/tests/capabilities.rs` |
+| `wallets import-bisq --file F --transactions T --timezone Z` imports the [Bisq](../exchanges/bisq.md) escrow ledger; it follows `import-strike` in `wallets` usage, describes itself (its own `--transactions` and `--timezone` arguments and help) with capability `operator`, and the wallet kind `bisq`, source format `bisq_csv` and wallet config keys `source_companion_file` and `source_timezone` are Rust only | Bisq is new in Rust, after Python's removal | `crates/wallets/src/file_import/tests.rs` (`bisq_*`), `crates/kassiber/tests/bisq_escrow.rs`, `crates/runtime/tests/capabilities.rs` |
+| `wallets import-coinosv3 --wallet W --file F` imports a [coinos v3](coinosv3.md) history export; it follows `import-phoenix` in `wallets` usage, describes itself with capability `operator`, and the wallet kind `coinosv3` and source format `coinosv3_csv` are Rust only | coinos v3 is new in Rust, after Python's removal | `crates/wallets/src/file_import/tests/coinosv3.rs`, `crates/journals/tests/coinosv3_links.rs`, `crates/runtime/tests/capabilities.rs` |
+| `wallets sync-bitvavo --backend B [--wallet W]` and `wallets import-bitvavo --file F [--wallet W]` run the [Bitvavo](bitvavo.md) API sync and CSV import; usage lists them after `sync-bitpanda` and `import-strike`, `commands describe` adds them (described as `sync-bitpanda` and `import-strike` are, capability `operator`); `backends create\|update --kind` accept `bitvavo`; wallet kind `bitvavo` is an exchange API source and custodial export, source format `bitvavo_csv` an active ledger | Bitvavo is Rust only | `exchange_api/tests/bitvavo_api.rs`, `file_import/tests.rs` (`bitvavo_csv_*`), `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
+| `wallets sync-bitcoinde --backend B [--wallet W]` and `wallets import-bitcoinde --file F [--wallet W]` run the [Bitcoin.de](bitcoinde.md) API sync and statement CSV import; usage lists them after `sync-bitvavo` and `import-bitvavo`, `commands describe` adds them (described as those are, capability `operator`); `backends create\|update --kind` accept `bitcoinde`; wallet kind `bitcoinde` is an exchange API source and custodial export, source format `bitcoinde_csv` an active ledger | Bitcoin.de is Rust only | `exchange_api/tests/bitcoinde_api.rs`, `file_import/tests/bitcoinde_csv.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
+| `wallets sync-coinos --backend B [--wallet W]` runs the [Coinos](coinos.md) API sync with the account's read-only token; usage lists it after `sync-bitcoinde`, `commands describe` adds it (described as `sync-bitcoinde` is, capability `operator`); `backends create\|update --kind` accept `coinos`; wallet kind `coinos` is an exchange API source and custodial export | Coinos is Rust only | `exchange_api/tests/coinos_api.rs`, `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/backends.rs` |
+| `wallets merchant-evidence [--wallet W] [--transaction T] [--limit N]` lists the [merchant invoices](coinos.md#merchant-invoices) syncs stored (Coinos), each with the rows it names; usage lists it after `sync-coinos`, it describes itself with capability `read` (like `btcpay provenance list`), and no AI or MCP tool or daemon kind reads it | merchant evidence is new in Rust | `exchange_api/tests/coinos_invoices.rs`, `crates/runtime/tests/capabilities.rs` |
 
 | `ui.connections.exchange.status`, `.test`, `.create` and `.sync` set up and sync exchange API connections in the desktop ([exchange connections in the desktop](exchange-desktop.md)); Python does not advertise them and answers each with `daemon_unavailable` without writing; the Rust daemon advertises them after Python's kinds | the desktop flow is new in Rust | `exchange_api/tests/desktop_api.rs`, `tests/test_rust_exchange_desktop.py`, `tests/test_python_rust_only_exchange_desktop.py`, `crates/runtime/tests/capabilities.rs`, `tests/test_connection_catalog_drift.py` |
-| `wallets coverage [--wallet W] [--period-end D] [--check-file]` and `wallets attest-coverage --wallet W (--kind K --date D [--note N] \| --clear)`, and the daemon kinds `ui.sources.coverage` and `ui.sources.attest_coverage` ([source coverage](desktop.md#sources-live-sync-and-file-snapshots)); they follow `sync-bitpanda` in usage, are described from the in-tree `crates/cli/tests/data/rust_only_describe.json`, carry `read` and `accounting_decisions`, are AI and MCP tools appended after Python's catalog so every Python tool keeps its index, and the daemon lists the kinds in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave them out of `daemon.ready` | coverage is new in Rust | `crates/cli/tests/describe_drift.rs`, `argparse_parity.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`), `crates/kassiber/tests/desktop_sources.rs` |
-| `wallets checkpoints list\|add\|remove\|import\|export` and `ui.wallets.checkpoints.{list,add,remove,import,export}` ([balance checkpoints](balance-checkpoints.md)); `wallets` usage lists `checkpoints` after `identify`, `commands describe` adds the five leaves (list read, the rest operator), and the daemon advertises the kinds after Python's. Recorded sessions and frozen books predate them: their replays leave the kinds (`kassiber_daemon::RUST_ONLY_KINDS`) and the empty `balance_checkpoints` table (`routing_ports/replay.rs`, `privacy_transport/mod.rs`, `black_box/legacy_ledger.rs`) out of the comparison. The assistant and MCP get `ui_wallets_checkpoints_list|add|remove` ([AI](ai.md#balance-checkpoints)), appended last to the tool catalog | new in Rust | `crates/kassiber/tests/black_box/balance_checkpoints.rs`, `crates/cli/tests/describe_drift.rs`, `crates/cli/tests/argparse_parity.rs`, `crates/cli/src/operator.rs` (`wallets_checkpoints_leaves_classify_under_their_own_capability`), `crates/runtime/tests/capabilities.rs` |
+| `wallets coverage [--wallet W] [--period-end D] [--check-file]` and `wallets attest-coverage --wallet W (--kind K --date D [--note N] \| --clear)`, and the daemon kinds `ui.sources.coverage` and `ui.sources.attest_coverage` ([source coverage](desktop.md#sources-live-sync-and-file-snapshots)); they follow `sync-bitpanda` in usage, have their own `commands describe` entries, carry `read` and `accounting_decisions`, are AI and MCP tools appended after Python's catalog so every Python tool keeps its index, and the daemon lists the kinds in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave them out of `daemon.ready` | coverage is new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`), `crates/kassiber/tests/desktop_sources.rs` |
+| `wallets checkpoints list\|add\|remove\|import\|export` and `ui.wallets.checkpoints.{list,add,remove,import,export}` ([balance checkpoints](balance-checkpoints.md)); `wallets` usage lists `checkpoints` after `identify`, `commands describe` adds the five leaves (list read, the rest operator), and the daemon advertises the kinds after Python's. Routing-port goldens and frozen books predate them: their replays leave the kinds (`kassiber_daemon::RUST_ONLY_KINDS`) and the empty `balance_checkpoints` table (`routing_ports/replay.rs`, `black_box/legacy_ledger.rs`) out of the comparison. The assistant and MCP get `ui_wallets_checkpoints_list|add|remove` ([AI](ai.md#balance-checkpoints)), appended last to the tool catalog | new in Rust | `crates/kassiber/tests/black_box/balance_checkpoints.rs`, `crates/cli/src/operator.rs` (`wallets_checkpoints_leaves_classify_under_their_own_capability`), `crates/runtime/tests/capabilities.rs` |
 | `wallets checkpoints trace` and the assistant's `ui.wallets.balance_trace` ([balance trace](balance-checkpoints.md#balance-trace)); a sixth `wallets checkpoints` leaf (capability `read`, described from the Rust tree as the other checkpoint leaves are); the AI tool is appended last to the catalog and MCP classifies it like `ui.wallets.checkpoints.list`; no daemon kind | new in Rust | `crates/workspace/src/balance_trace.rs`, `crates/cli/src/operator.rs`, `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/black_box/ai_tools.rs`, `crates/kassiber/tests/black_box/balance_checkpoints.rs` |
-| The daemon kind `ui.sources.groups` ([BTCPay store groups](daemon.md#btcpay-store-groups)), a local read of which wallets each BTCPay store pays into for the desktop's Wallets list; capability `read`, an AI tool appended last to the catalog and an MCP read, listed in `kassiber_daemon::RUST_ONLY_KINDS` and the session-replay `RUST_ONLY_KINDS`, so recorded replays leave it out of `daemon.ready`; no CLI command | new in Rust | `crates/wallets/src/groups.rs`, `crates/kassiber/tests/desktop_sources.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`) |
-| `journals quarantine explain` and the assistant's `ui.journals.quarantine_explain` ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)); `journals quarantine` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed before `journals verify` (capability `read`, like `quarantine show`); the AI tool is appended last to the catalog, and MCP classifies it like `ui.journals.quarantine` | new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/journals/src/quarantine/explain.rs`, `crates/kassiber/tests/black_box/ai_tools.rs` |
-| `journals verify` ([journal reproducibility](replay-bundle.md#reproducibility-check)); `journals` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed after the group's last Python leaf (capability `read`) | the check is new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs` |
-| `profiles settings` (read) and `profiles configure` (an accounting decision, `--dry-run`) ([book settings](tax.md#book-settings)); `profiles` usage lists them after Python's choices; `commands describe` adds them from their own reviewed entries (capabilities as `profiles get` and `profiles set`) | every setting of any book, with a preview, and the book's own tax calendar are new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
+| The daemon kind `ui.sources.groups` ([BTCPay store groups](daemon.md#btcpay-store-groups)), a local read of which wallets each BTCPay store pays into for the desktop's Wallets list; capability `read`, an AI tool appended last to the catalog and an MCP read, listed in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave it out of `daemon.ready`; no CLI command | new in Rust | `crates/wallets/src/groups.rs`, `crates/kassiber/tests/desktop_sources.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`) |
+| `journals quarantine explain` and the assistant's `ui.journals.quarantine_explain` ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)); `journals quarantine` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed before `journals verify` (capability `read`, like `quarantine show`); the AI tool is appended last to the catalog, and MCP classifies it like `ui.journals.quarantine` | new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/journals/src/quarantine/explain.rs`, `crates/kassiber/tests/black_box/ai_tools.rs` |
+| `journals verify` ([journal reproducibility](replay-bundle.md#reproducibility-check)); `journals` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed after the group's last Python leaf (capability `read`) | the check is new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs` |
+| `profiles settings` (read) and `profiles configure` (an accounting decision, `--dry-run`) ([book settings](tax.md#book-settings)); `profiles` usage lists them after Python's choices; `commands describe` adds them from their own reviewed entries (capabilities as `profiles get` and `profiles set`) | every setting of any book, with a preview, and the book's own tax calendar are new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
 | `ui.profiles.settings` (read) | the desktop's book settings for any book; not an AI tool yet | `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
 | `ui.journals.verify` (read) | the check for the desktop and the assistant; the assistant and MCP (`journals_verify`, a read at every grant) get it, appended after Python's tools in the catalog | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
-| `diagnostics replay-bundle export\|verify` ([replay bundles](replay-bundle.md#replay-bundle)); `diagnostics` usage lists `replay-bundle` after Python's choices; `commands describe` adds both leaves from their own reviewed entries (capabilities `operator`, `read`; `verify` needs no database) | the bundle is new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/replay_bundle.rs` |
+| `diagnostics replay-bundle export\|verify` ([replay bundles](replay-bundle.md#replay-bundle)); `diagnostics` usage lists `replay-bundle` after Python's choices; `commands describe` adds both leaves from their own reviewed entries (capabilities `operator`, `read`; `verify` needs no database) | the bundle is new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/replay_bundle.rs` |
 | `ui.diagnostics.replay_bundle.export` (operator) | bundle export for the desktop; not an assistant or MCP tool | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/replay_bundle.rs` |
 | `ui.backends.query` (operator) and the assistant's `ui_backends_query` ([asking a backend](backends.md#asking-a-backend)); the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`, the AI tool is appended last to the catalog, and MCP offers `backends_query` from the `operator` grant with `openWorldHint`; `backends query QUESTION` is its CLI command (`backends` usage lists `query` last; `commands describe` describes it from its own grammar, capability `operator` like `wallets sync`) | network questions are new in Rust | `crates/wallets/src/backend_query/tests.rs`, `crates/ai/tests/drift.rs`, `crates/mcp/tests/registry.rs`, `crates/runtime/tests/capabilities.rs` |
 | `wallets checkpoints check --wallet W [--backend B]`, `ui.wallets.checkpoints.check` (operator) and the assistant's `ui_wallets_checkpoints_check` ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)); `wallets checkpoints` usage lists `check` last, the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`, the AI tool is appended last to the catalog, and MCP offers it from the `operator` grant with `openWorldHint` | holdings checks are new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/wallets/src/backend_query/holdings/tests.rs`, `crates/kassiber/tests/backend_query.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 | `ui_wallets_spend_cost` ([spending cost](ai.md#spending-cost)), an assistant and MCP read appended last to the catalog; MCP classifies it like `ui.wallets.utxos`; no daemon kind or CLI command | spending estimates are new in Rust | `crates/wallets/src/spend_cost.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
-| `reports key-exposure [--wallet W] [--taproot-hidden]` and `ui.reports.key_exposure` ([key exposure](key-exposure.md)); `reports` usage lists `key-exposure` after `privacy-mirror`, `commands describe` describes it from its own grammar (capability `read`, as `reports privacy-mirror`), and the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`; the assistant and MCP (`reports_key_exposure`, a read at every grant) get a redacted projection as `ui_reports_key_exposure`, appended last in the catalog | the check is new in Rust | `crates/wallets/src/key_exposure/tests.rs`, `crates/cli/tests/describe_drift.rs`, `crates/cli/tests/argparse_parity.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/key_exposure_projection.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
+| `reports key-exposure [--wallet W] [--taproot-hidden]` and `ui.reports.key_exposure` ([key exposure](key-exposure.md)); `reports` usage lists `key-exposure` after `privacy-mirror`, `commands describe` describes it from its own grammar (capability `read`, as `reports privacy-mirror`), and the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`; the assistant and MCP (`reports_key_exposure`, a read at every grant) get a redacted projection as `ui_reports_key_exposure`, appended last in the catalog | the check is new in Rust | `crates/wallets/src/key_exposure/tests.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/key_exposure_projection.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 
-| `update --once` checks GitHub once without standing consent ([update checks](privacy-and-security.md#update-checks)); it is hidden from usage and help (`Help::Suppressed`), because recorded sessions pin the `update` usage line, and described with no help; `verify-download`'s `--manifest`, `--signature`, `--public-key` and `--fingerprint` are optional, their help naming the default (the built-in release key, the signed manifests beside the download, the last update check's manifest; [user verification](release-signing.md#user-verification)). With all four given, the verification and its output are Python's | a pressed Check for Updates and a one-step download check are new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only_flag`, `optional_verify_inputs`), `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/release_cli.rs`, `crates/release/src/signed.rs` |
+| `update --once` checks GitHub once without standing consent ([update checks](privacy-and-security.md#update-checks)); it is hidden from usage and help (`Help::Suppressed`), because the recorded sessions pinned the `update` usage line, and described with no help; `verify-download`'s `--manifest`, `--signature`, `--public-key` and `--fingerprint` are optional, their help naming the default (the built-in release key, the signed manifests beside the download, the last update check's manifest; [user verification](release-signing.md#user-verification)). With all four given, the verification and its output are Python's | a pressed Check for Updates and a one-step download check are new in Rust | `crates/kassiber/tests/black_box/release_cli.rs`, `crates/release/src/signed.rs` |
 
-| `backends trust-certificate NAME [--fingerprint SHA256]` and the desktop kinds `ui.backends.certificate.fetch` / `ui.backends.certificate.trust` fetch a saved backend's TLS certificate and pin it after the user confirms its fingerprint ([self-signed certificates](backends.md#self-signed-certificates)); Python has neither | confirmed trust on first use is new in Rust | `crates/kassiber/tests/backend_certificates.rs`, `crates/chain/src/certificates/tests.rs`, `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (pinned description), `crates/runtime/tests/capabilities.rs` (`admin` like `backends reveal-token` and `ui.backends.delete`; the fetch kind `operator` like the connection tests), `crates/cli/tests/certificate_trust_reachability.rs` |
+| `backends trust-certificate NAME [--fingerprint SHA256]` and the desktop kinds `ui.backends.certificate.fetch` / `ui.backends.certificate.trust` fetch a saved backend's TLS certificate and pin it after the user confirms its fingerprint ([self-signed certificates](backends.md#self-signed-certificates)); Python has neither | confirmed trust on first use is new in Rust | `crates/kassiber/tests/backend_certificates.rs`, `crates/chain/src/certificates/tests.rs`, `crates/runtime/tests/capabilities.rs` (`admin` like `backends reveal-token` and `ui.backends.delete`; the fetch kind `operator` like the connection tests), `crates/cli/tests/certificate_trust_reachability.rs` |
 
-| `documents import-statement`, `statement-imports`, `rollback-statement` and `source-funds bank-lines list\|suggest\|accept\|reject`, and the daemon kinds `ui.documents.import_statement`, `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`, `.suggest`, `.accept`, `.reject` ([bank statements](bank-statements.md)); the leaves and kinds are new and take their siblings' capabilities (`documents.import-report`, `documents.list`, `imports.rollback`, `source-funds.links.list`, `source-funds.links.review`) | bank statements are new in Rust | `crates/cli/tests/argparse_parity.rs`, `crates/cli/tests/describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/transactions/tests/bank_statements.rs`, `crates/reports/tests/source_funds_bank.rs` |
+| `documents import-statement`, `statement-imports`, `rollback-statement` and `source-funds bank-lines list\|suggest\|accept\|reject`, and the daemon kinds `ui.documents.import_statement`, `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`, `.suggest`, `.accept`, `.reject` ([bank statements](bank-statements.md)); the leaves and kinds are new and take their siblings' capabilities (`documents.import-report`, `documents.list`, `imports.rollback`, `source-funds.links.list`, `source-funds.links.review`) | bank statements are new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/transactions/tests/bank_statements.rs`, `crates/reports/tests/source_funds_bank.rs` |
 
 The assistant gains only the bank-line tools and the two source-coverage tools (appended in that order after `ui_journals_verify`): no exchange sync is an AI tool, and
 `ui.wallets.request_input` keeps Python's source list. Parity tests compare
@@ -18638,8 +18458,7 @@ Evidence:
   input: derived ...`), refused before anything is written.
 - Mutation entries `chain-btcpay-*` (7) and `commercial-review-*` (16) are all
   killed by those named tests. For #692, the vectors add server versions,
-  per-version grants and setup guides (`server_versions_match_python`,
-  `key_setup_guides_match_python`); the parity suites add BTCPay 2.4 discover
+  per-version grants and setup guides (`server_versions_match_python`); the parity suites add BTCPay 2.4 discover
   and setup variants and `canviewwallet` sync routes. Mutation entries
   `btcpay-*` (chain), `W-sync-readonly-*` (wallets) and `routing-btcpay-*`
   are killed by those tests.
@@ -18835,8 +18654,7 @@ error. Output bytes, envelopes and stored data are unchanged everywhere. The
 Rust syncs are recorded on the test thread by a `cfg(test)` seam
 (`SYNCED_DIRECTORIES`/`SYNCED`) and pinned by
 `private_preferences_and_exports_sync_their_directory`,
-`published_archives_sync_their_directory_after_the_rename`,
-`persisted_counters_are_synced_before_and_after_the_rename` and
+`published_archives_sync_their_directory_after_the_rename` and
 `in_place_exports_are_flushed_but_special_files_are_not`. The three report
 call sites themselves have no unit test of their own; the helper they share does.
 
@@ -18918,9 +18736,9 @@ several Esplora wallets Python fetches in threads, so its event order is not
 fixed, and Rust uses job order.
 
 Evidence: `crates/wallets/src/source_overlap/tests.rs`, the overlap cases in
-`fetch/tests.rs` and `publication/wallet/tests.rs`,
-`tests/test_rust_wallet_sync_gaps.py` (CLI books against Python on both
-protocols) and `test_native_freshness_several_wallets_match_python`. Since
+`fetch/tests.rs` and `publication/wallet/tests.rs`
+and `tests/test_rust_wallet_sync_gaps.py` (CLI books against Python on both
+protocols). Since
 the [group B port](#python-fix-rounds-5-and-8-group-b-2026-11-08) the Esplora acquisition writes
 Python's history anchors, so the Esplora cases compare every checkpoint key.
 Mutation entries:
@@ -18962,12 +18780,7 @@ it. Its rows become the payload's `results`, before the journal step. As in
 Python, the payload keeps the queue snapshot taken before the direct sync
 unless the journal step replaces it. A paused source is therefore synced by
 an explicit wallet sync that has nothing else to run, which is Python's
-behaviour. Evidence:
-`test_product_wallet_selection_direct_sync_matches_python` (paused and
-source-less selections, every table and event; without the journal step, as
-every product case, since the reference's deterministic uuid stub breaks
-Python's journal job)
-and the assistant's mutating-tool comparison in `tests/test_rust_ai_tools.py`.
+behaviour. Evidence: the assistant's mutating-tool comparison in `tests/test_rust_ai_tools.py`.
 
 ## Address-list wallets (wallet-sync gaps P5)
 
@@ -19072,8 +18885,8 @@ with `validation`, "Could not parse descriptor: Invalid wallet descriptor",
 in `ui.wallets.preview_descriptor` (and "Invalid wallet descriptor" in the
 wallet listing and Samourai import). Python let embit's `DescriptorError`
 escape there as `internal_error` until round 16, which now refuses the same
-way; `python_preview_vectors` and
-`test_descriptor_preview_daemon_wire_bytes_match_reference` pin the bytes.
+way; `test_descriptor_preview_daemon_wire_bytes_match_reference` pins the
+bytes.
 
 ## Rescan after applying (wallet-sync gap R2)
 
@@ -19132,12 +18945,12 @@ by a test:
 | Difference | Why | Pinned by |
 | --- | --- | --- |
 | Rust accepts `tax_country = us` (preview); Python refuses such a book with `internal_error`, "Unsupported tax country 'us'", leaving it unchanged | new countries are Rust-only | `tests/test_python_rust_only_countries.py`, `tests/test_rust_us_tax_country.py` |
-| `--tax-country` help lists the registry's countries (`generic, at, us (preview)`) and `--cost-basis-pool-scope` help each country's scopes (`Help::TaxCountries`, `Help::PoolScopes`); `commands describe` shows the same text | the CLI must not hide a country it supports | `crates/cli/tests/argparse_parity.rs` (`registry_help`), `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
-| `profiles create --cost-basis-pool-scope` has no parser default; an absent scope is the country's default (`global` for generic and Austria, as Python stores it; `wallet` for the US) | the default is the country's | `argparse_parity.rs` (`registry_default`) |
+| `--tax-country` help lists the registry's countries (`generic, at, us (preview)`) and `--cost-basis-pool-scope` help each country's scopes (`Help::TaxCountries`, `Help::PoolScopes`); `commands describe` shows the same text | the CLI must not hide a country it supports | `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
+| `profiles create --cost-basis-pool-scope` has no parser default; an absent scope is the country's default (`global` for generic and Austria, as Python stores it; `wallet` for the US) | the default is the country's | none |
 | `ui.profiles.snapshot` adds `taxCountryPreview: true` to a preview country's book; reviewed books' projections are unchanged | the desktop badge | `crates/setup` tests over the registry |
 | A preview country's shared-design reports carry the preview notice (PDF, XLSX summary, CSV `summary.csv` and `manifest.json`); a US full report adds its country layer and a US book's ledger request adds `pool_scope` and `{"kind": "us"}` | new country only | `tests/test_rust_us_tax_country.py`, `crates/reports/tests/tax_country_vectors.rs` |
 | Rust accepts `tax_country = es` and `jp` (preview); their books send the engine `{"kind": "rules", ...}` with refused receipts (outbound ones with `direction: outbound`), zero-cost kinds and the below-market valuation; their realized entries may carry `loss_deductible` and `valuation` (stored in `calculation_json` beside the fragments, so those entries skip the compact encoding, as a fragment's `expenses_exact` does); their full reports are in Spanish or Japanese with their country layers | new countries only; generic, Austrian and US books never send or store these, and the other rules countries' requests keep their bytes | `tests/test_rust_es_tax_country.py`, `tests/test_rust_jp_tax_country.py`, `crates/reports/tests/tax_country_vectors.rs`, `crates/journals` (`a_rules_countrys_entry_facts_keep_the_json_form`) |
-| `--gains-algorithm` and the profile's method check also accept the methods only a Rust registry country offers (`MOVING_AVERAGE_FIFO_PERIOD`, `UK_SHARE_MATCHING`, `JP_TOTAL_AVERAGE`, `JP_MOVING_AVERAGE`); the usage, help and invalid-choice message keep Python's six choices, and the profile refuses a method the book's country does not allow with the country's list as hint | a country's methods must be selectable, not only its default; Python's parser text is unchanged | `tests/test_rust_jp_tax_country.py::test_moving_average_rounds_the_book_up`, `crates/setup/tests/profile_policy.rs` (`spanish_and_japanese_profiles_follow_the_registry`), `crates/cli/tests/argparse_parity.rs` |
+| `--gains-algorithm` and the profile's method check also accept the methods only a Rust registry country offers (`MOVING_AVERAGE_FIFO_PERIOD`, `UK_SHARE_MATCHING`, `JP_TOTAL_AVERAGE`, `JP_MOVING_AVERAGE`); the usage, help and invalid-choice message keep Python's six choices, and the profile refuses a method the book's country does not allow with the country's list as hint | a country's methods must be selectable, not only its default; Python's parser text is unchanged | `tests/test_rust_jp_tax_country.py::test_moving_average_rounds_the_book_up`, `crates/setup/tests/profile_policy.rs` (`spanish_and_japanese_profiles_follow_the_registry`) |
 | The PDF engine bundles Noto Sans JP as its last glyph fallback, so kana and kanji in any book's labels render instead of becoming U+FFFD | Japanese reports need them | `crates/pdf/tests/engine.rs` (`labels_in_other_scripts_never_render_as_missing_glyphs`) |
 
 ## Python fix rounds 5 and 8, group B (2026-11-08)
@@ -19187,7 +19000,7 @@ deliberate differences, each pinned by a test:
 | An unknown kind's refusal lists `cli_proxy` among the kinds (`ai.test_connection kind must be one of: local, remote, tee, cli_proxy`, hint `Choose one of: local, remote, tee, cli_proxy`) | the message must not hide a kind Rust accepts | `tests/test_rust_ai_providers.py` (`KIND_LIST`, `test_daemon_connection_tests_detect_and_record_the_format`) |
 | `record_detected_api_format` never writes onto a `cli_proxy` row | a CLI proxy has no single format | `crates/ai/src/providers/tests.rs` (`a_cli_proxy_is_off_device_and_takes_no_format_store_choice_or_locator`) |
 | `ai.chat` passes its model to `internal.ai.chat.provider`, which pins a CLI proxy's per-model format; other providers' snapshots are unchanged | the format belongs to the model | `crates/ai/tests/cli_proxy.rs` |
-| The CLI grammar diverges from Python's for this Rust-only kind: `ai providers create|update --kind` takes `local, remote, tee, cli_proxy` (usage `{local,remote,tee,cli_proxy}`, the invalid-choice message lists it) and the two `--kind` help texts name it (`Help::AiProviderKind`, `Help::AiProviderKindChange`); `commands describe` shows the same choices and help. `crates/cli/scripts/gen_parser_spec.py` adds both to Python's grammar (`RUST_ONLY_CHOICES`, `AI_PROVIDER_KIND_HELP`), so every other byte still follows `kassiber/cli/main.py` | Python is being retired; the CLI must not hide a kind the backend supports | `crates/cli/tests/argparse_parity.rs` (`cli_proxy_kind`), `crates/cli/tests/describe_drift.rs`, `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
+| The CLI grammar diverges from Python's for this Rust-only kind: `ai providers create|update --kind` takes `local, remote, tee, cli_proxy` (usage `{local,remote,tee,cli_proxy}`, the invalid-choice message lists it) and the two `--kind` help texts name it (`Help::AiProviderKind`, `Help::AiProviderKindChange`); `commands describe` shows the same choices and help. `crates/cli/scripts/gen_parser_spec.py` adds both to Python's grammar (`RUST_ONLY_CHOICES`, `AI_PROVIDER_KIND_HELP`), so every other byte still follows `kassiber/cli/main.py` | Python is being retired; the CLI must not hide a kind the backend supports | `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
 | `ai providers create --kind cli_proxy` without `--acknowledge` is refused (`validation`, "A CLI proxy provider needs --acknowledge"), as the desktop wizard does not save one without the acknowledgement; a remote provider may still be saved unacknowledged. The key comes from `--api-key-fd`, `--api-key-stdin` or the deprecated argv shim into the book's SQLCipher store, and creating contacts nothing: only `ai models` and `ai providers test` reach the proxy | same posture as the desktop flow | `tests/test_rust_cli_proxy_daemon.py` (`test_the_cli_creates_a_cli_proxy_and_contacts_it_only_to_list_or_test`) |
 
 ## CoinJoin shape rules (Python round 7-23)

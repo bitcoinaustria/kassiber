@@ -11,11 +11,8 @@ Code: `crates/setup/src/book_reset.rs` (keep and re-bind) and
 `profile_reset.rs` (the reset), the claim in
 `crates/wallets/src/file_import.rs` and `publication/insert.rs`, and the hold
 in the journal loader (`reset_hold_quarantines`). It matches the Python
-reference byte for byte. `crates/setup/tests/book_reset.rs` pins each rule,
-the frozen desktop vectors (`crates/setup/fixtures/python_desktop.json`) pin
-the reset envelopes and stored rows, and the recorded
-`test_book_reset_keeps_decisions` sessions (`scripts/replay-sessions.sh`)
-replay the end-to-end reset. The mutation entries in
+reference byte for byte. `crates/setup/tests/book_reset.rs` pins each rule.
+The mutation entries in
 `crates/setup/scripts/book_reset_mutations.json` (the `setup-book-reset` suite
 of `cargo run -p kassiber-mutation-check`) each fail a named test.
 

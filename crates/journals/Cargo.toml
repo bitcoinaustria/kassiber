@@ -33,9 +33,6 @@ bitcoin_hashes = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip"] }
 
-[dev-dependencies]
-kassiber-store = { path = "../store", features = ["test-hooks"] }
-
 [lints.rust]
 unsafe_code = "forbid"
 
@@ -72,6 +69,7 @@ required-features = ["test-harness"]
 name = "journals-bench"
 required-features = ["timing"]
 
-[[example]]
-name = "journal-render"
-test = true
+# It reads the loaded custody snapshot, which only the harness exposes.
+[[test]]
+name = "btcpay_chain_wallet"
+required-features = ["test-harness"]

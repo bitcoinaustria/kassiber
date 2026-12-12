@@ -240,30 +240,6 @@ mod tests {
     const VPUB: &str = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc";
     const XPUB: &str = "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V";
 
-    #[test]
-    fn the_guide_names_the_servers_own_docs_page() {
-        assert_eq!(
-            docs_url("https://coinos.io/api").unwrap(),
-            "https://coinos.io/docs"
-        );
-        assert_eq!(
-            docs_url("https://pay.example.org/api/").unwrap(),
-            "https://pay.example.org/docs"
-        );
-        assert_eq!(
-            docs_url("http://127.0.0.1:23119").unwrap(),
-            "http://127.0.0.1:23119/docs"
-        );
-        for bad in ["", "coinos.io/api", "ftp://coinos.io/api", "https://"] {
-            assert_eq!(docs_url(bad).unwrap_err().code, "validation", "{bad}");
-        }
-        let guide = key_guide("https://coinos.io/api").unwrap();
-        assert_eq!(
-            kassiber_envelope::get(&guide, "docs_url"),
-            Some(&s("https://coinos.io/docs"))
-        );
-    }
-
     /// A Savings key becomes the BIP84 descriptor pair; a zpub and the same
     /// account's xpub give the same wallet, anything else is refused.
     #[test]

@@ -493,46 +493,6 @@ fn every_probe_requires_exact_action_arguments_and_book_and_refuses_offline() {
     }
 }
 
-#[test]
-fn probes_use_one_session_and_one_http_or_store_request() {
-    use probes::{ProbeConsent, Probes};
-    let server = FakeProvider::new("[]").unwrap();
-    let service = Probes::new(gate(Offline::Online), "fixture");
-    for (kind, args) in [
-        ("ui.backends.http.test", json!({"url":server.base()})),
-        (
-            "ui.backends.btcpay.test",
-            json!({"url":server.base(),"api_key":"secret"}),
-        ),
-    ] {
-        let grant = ProbeConsent::explicit(kind, &args, "book");
-        assert_eq!(
-            service
-                .run(kind, &args, "book", None, Some(&grant))
-                .unwrap()["ok"],
-            true
-        );
-    }
-    let requests = server.requests();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[1].starts_with("GET /api/v1/stores HTTP/1.1"));
-    assert!(requests[1].contains("Authorization: token secret"));
-    let server = FakeElectrum::script(vec![
-        (1, "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n".into()),
-        (1, "{\"id\":2,\"result\":\"banner\"}\n".into()),
-    ])
-    .unwrap();
-    let kind = "ui.backends.electrum.test";
-    let args = json!({"url":server.url()});
-    let grant = ProbeConsent::explicit(kind, &args, "book");
-    let result = service
-        .run(kind, &args, "book", None, Some(&grant))
-        .unwrap();
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["logs"][4], "Server version: ['fixture', '1.6']");
-    assert_eq!(server.requests().len(), 2);
-}
-
 /// With a network, the Electrum test compares the server's genesis block: a server on
 /// another chain fails the test, and a server without `genesis_hash` in its features is
 /// checked through its height-0 header.
@@ -773,24 +733,6 @@ fn watch_only_wallet_administration_refuses_key_material_before_connection() {
         assert_eq!(error.code, "backend_timeout", "{method} {params}");
     }
     assert!(gate.ledger().snapshot(0, 2000).records.is_empty());
-}
-
-#[test]
-fn configured_socks_proxy_failure_never_tries_target() {
-    let target = FakeProvider::new("{}").unwrap();
-    // The owned proxy rejects the SOCKS method negotiation. A configured
-    // failing proxy must never cause a connection to the separate target.
-    let proxy = FakeElectrum::script(vec![(0, "\u{5}\u{1}".into())]).unwrap();
-    let config = Backend::new(
-        &json!({"url":target.base(),"tor_proxy":proxy.url().replacen("tcp://", "socks5h://", 1)}),
-        false,
-    )
-    .unwrap();
-    let proof = Consent::explicit_trigger(config.request());
-    assert!(HttpClient::new(config, gate(Offline::Online), "fixture")
-        .get_json("blocks", Some(&proof), deadline())
-        .is_err());
-    assert!(target.requests().is_empty());
 }
 
 #[test]

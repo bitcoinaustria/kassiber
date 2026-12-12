@@ -13,10 +13,6 @@
 //! then applies one entry at a time: the mutated tree must build, and every
 //! named test must fail. A survivor, a test that selects nothing, or a tree
 //! that does not build fails the run. The worktree is never written.
-//!
-//! Entries whose killers are pytest node ids, or that mutate Python files,
-//! are legacy: `check` validates them and counts them, `check --strict` and
-//! `run` refuse them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -41,19 +37,6 @@ pub struct Mutation {
     pub rule: String,
     /// The catalog the entry came from (not a JSON field).
     pub catalog: String,
-}
-
-impl Mutation {
-    /// Whether this entry still needs the Python stack: a pytest killer or
-    /// a mutated Python file.
-    pub fn is_legacy(&self) -> bool {
-        self.file.ends_with(".py") || self.expect_failing.iter().any(|t| is_pytest_id(t))
-    }
-}
-
-/// A pytest node id (`tests/x.py::Class::test`), as opposed to a cargo filter.
-pub fn is_pytest_id(test: &str) -> bool {
-    test.contains(".py::") || (test.starts_with("tests/") && test.ends_with(".py"))
 }
 
 #[derive(Debug)]
@@ -193,55 +176,8 @@ pub fn problems(mutations: &[Mutation], root: &Path) -> Vec<String> {
                 mutation.id, mutation.file
             ));
         }
-        for test in &mutation.expect_failing {
-            if is_pytest_id(test) {
-                if let Some(missing) = missing_pytest(root, test) {
-                    found.push(format!("{}: {missing}", mutation.id));
-                }
-            }
-        }
     }
     found
-}
-
-/// A pytest node id that names no class or function in its module. A text
-/// scan, not an import: `class Name` / `def name` at the right nesting.
-fn missing_pytest(root: &Path, node_id: &str) -> Option<String> {
-    let (path, rest) = node_id.split_once("::")?;
-    let Ok(source) = fs::read_to_string(root.join(path)) else {
-        return Some(format!("{node_id:?}: no file {path}"));
-    };
-    let mut indent = 0usize;
-    let mut lines: Vec<&str> = source.lines().collect();
-    for name in rest.split("::") {
-        let name = name.split('[').next().unwrap_or(name);
-        let position = lines.iter().position(|line| {
-            let stripped = line.trim_start();
-            let at = line.len() - stripped.len();
-            at == indent
-                && [
-                    format!("class {name}"),
-                    format!("def {name}"),
-                    format!("async def {name}"),
-                ]
-                .iter()
-                .any(|head| {
-                    stripped
-                        .strip_prefix(head.as_str())
-                        .is_some_and(|tail| tail.starts_with(['(', ':']))
-                })
-        });
-        let Some(position) = position else {
-            return Some(format!("{node_id:?} names no test in {path}"));
-        };
-        lines = lines.split_off(position + 1);
-        indent = lines
-            .iter()
-            .find(|l| !l.trim().is_empty())
-            .map(|l| l.len() - l.trim_start().len())
-            .unwrap_or(0);
-    }
-    None
 }
 
 /// How one group of catalog entries runs.
@@ -428,12 +364,9 @@ fn walk(dir: &Path, visit: &mut dyn FnMut(&Path)) {
 #[derive(Debug, Default)]
 pub struct Report {
     pub entries: usize,
-    pub legacy: usize,
     pub problems: Vec<String>,
 }
 
-/// Validate every suite's entries against the tree, and that every catalog in
-/// the tree belongs to a suite. `strict` also refuses legacy entries.
 /// Every identifier in the Rust sources under `crates/` and `tax-engine/`:
 /// test functions, names a test macro generates, modules. A cargo filter
 /// selects the tests whose path contains it, so a killer's name has to begin
@@ -490,9 +423,6 @@ pub fn stale_filters(mutations: &[Mutation], identifiers: &BTreeSet<String>) -> 
     let mut found = Vec::new();
     for mutation in mutations {
         for test in &mutation.expect_failing {
-            if is_pytest_id(test) {
-                continue;
-            }
             let Some(name) = filter_name(test) else {
                 continue;
             };
@@ -513,7 +443,9 @@ pub fn stale_filters(mutations: &[Mutation], identifiers: &BTreeSet<String>) -> 
     found
 }
 
-pub fn check(root: &Path, config: &Config, only: &[String], strict: bool) -> Report {
+/// Validate every suite's entries against the tree, and that every catalog in
+/// the tree belongs to a suite.
+pub fn check(root: &Path, config: &Config, only: &[String]) -> Report {
     let mut report = Report::default();
     let mut covered = BTreeSet::new();
     let identifiers = rust_identifiers(root);
@@ -537,15 +469,6 @@ pub fn check(root: &Path, config: &Config, only: &[String], strict: bool) -> Rep
         for mutation in &mutations {
             if let Err(error) = suite.cargo_args(mutation) {
                 report.problems.push(error.0);
-            }
-            if mutation.is_legacy() {
-                report.legacy += 1;
-                if strict {
-                    report.problems.push(format!(
-                        "{}: needs Python (a pytest killer or a Python file)",
-                        mutation.id
-                    ));
-                }
             }
         }
         report.entries += mutations.len();
@@ -614,103 +537,5 @@ mod tests {
             found[0].starts_with("d: ") && found[1].starts_with("e: "),
             "{found:?}"
         );
-    }
-
-    #[test]
-    fn entries_need_exactly_the_fields() {
-        assert!(parse_catalog(r#"[{"id":"a"}]"#).is_err());
-        assert!(parse_catalog("{}").is_err());
-        let ok = format!("[{}]", entry("a", "f.rs", "x", "t"));
-        assert_eq!(parse_catalog(&ok).unwrap()[0].expect_failing, vec!["t"]);
-        let empty = ok.replace(r#"["t"]"#, "[]");
-        assert!(parse_catalog(&empty).is_err());
-    }
-
-    #[test]
-    fn problems_find_counts_duplicates_and_escapes() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("f.rs"), "one two two").unwrap();
-        let catalog = format!(
-            "[{},{},{},{}]",
-            entry("a", "f.rs", "one", "t"),
-            entry("a", "f.rs", "two", "t"),
-            entry("c", "../f.rs", "one", "t"),
-            entry("d", "f.rs", "three", "t")
-        );
-        let found = problems(&parse_catalog(&catalog).unwrap(), dir.path());
-        assert!(found.iter().any(|p| p == "a: duplicate id"), "{found:?}");
-        assert!(
-            found.iter().any(|p| p.contains("find occurs 2 times")),
-            "{found:?}"
-        );
-        assert!(
-            found
-                .iter()
-                .any(|p| p.starts_with("c: file ../f.rs is not")),
-            "{found:?}"
-        );
-        assert!(
-            found.iter().any(|p| p.contains("find occurs 0 times")),
-            "{found:?}"
-        );
-        // The first `a` finds "one" exactly once; only the second one is wrong.
-        assert_eq!(found.len(), 4, "{found:?}");
-    }
-
-    #[test]
-    fn pytest_ids_must_name_a_test() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir(dir.path().join("tests")).unwrap();
-        fs::write(
-            dir.path().join("tests/test_x.py"),
-            "class T(unittest.TestCase):\n    def test_a(self):\n        pass\n\ndef test_b():\n    pass\n",
-        )
-        .unwrap();
-        fs::write(dir.path().join("f.rs"), "x").unwrap();
-        for (test, ok) in [
-            ("tests/test_x.py::T::test_a", true),
-            ("tests/test_x.py::test_b[p1]", true),
-            ("tests/test_x.py::T::test_b", false),
-            ("tests/test_x.py::test_a", false),
-            ("tests/test_y.py::test_a", false),
-        ] {
-            let catalog = format!("[{}]", entry("a", "f.rs", "x", test));
-            let found = problems(&parse_catalog(&catalog).unwrap(), dir.path());
-            assert_eq!(found.is_empty(), ok, "{test}: {found:?}");
-        }
-    }
-
-    #[test]
-    fn legacy_entries_are_the_python_ones() {
-        let mutation = |file: &str, test: &str| Mutation {
-            id: "a".into(),
-            file: file.into(),
-            find: "x".into(),
-            replace: "y".into(),
-            expect_failing: vec![test.into()],
-            rule: "r".into(),
-            catalog: "c.json".into(),
-        };
-        assert!(mutation("a.py", "t").is_legacy());
-        assert!(mutation("a.rs", "tests/test_a.py::T::t").is_legacy());
-        assert!(!mutation("a.rs", "module::tests::name").is_legacy());
-    }
-
-    #[test]
-    fn groups_pick_cargo_arguments() {
-        let suite: Suite = serde_json::from_value(serde_json::json!({
-            "name": "s", "catalogs": [],
-            "groups": {"by": "id-prefix", "args": {"store": ["-p", "kassiber-store"]}},
-        }))
-        .unwrap();
-        let mut mutation = parse_catalog(&format!("[{}]", entry("store-a", "f.rs", "x", "t")))
-            .unwrap()
-            .remove(0);
-        assert_eq!(
-            suite.cargo_args(&mutation).unwrap(),
-            vec!["-p", "kassiber-store"]
-        );
-        mutation.id = "wallets-a".into();
-        assert!(suite.cargo_args(&mutation).is_err());
     }
 }

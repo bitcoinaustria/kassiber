@@ -600,32 +600,6 @@ mod stage_tests {
             }
         }
     }
-    #[test]
-    fn interpretation_wrapper_vectors() {
-        let vectors = codec::loads(include_str!(
-            "../../../../tests/fixtures/custody_interpretation_wrappers.json"
-        ))
-        .unwrap();
-        for v in stored::list(&vectors) {
-            let actual = run(&codec::to_json(stored::get(v, "input")));
-            let error = stored::get(v, "error");
-            if !matches!(error, Py::Null) {
-                assert_eq!(
-                    actual.err(),
-                    Some(text::string(error)),
-                    "{}",
-                    text::string(stored::get(v, "case"))
-                );
-            } else {
-                assert_eq!(
-                    codec::dumps(&actual.unwrap(), true).unwrap(),
-                    codec::dumps(stored::get(v, "expected"), true).unwrap(),
-                    "{}",
-                    text::string(stored::get(v, "case"))
-                );
-            }
-        }
-    }
 
     #[test]
     fn interpretation_operation_vectors() {

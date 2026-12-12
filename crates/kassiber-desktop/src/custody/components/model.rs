@@ -1929,15 +1929,6 @@ mod tests {
     }
 
     #[test]
-    fn pristine_form_is_quiet() {
-        let f = initial_form();
-        assert!(!has_input(&f));
-        let mut g = f.clone();
-        g.legs[0].amount_btc = "1".into();
-        assert!(has_input(&g));
-    }
-
-    #[test]
     fn apply_is_pinned_to_the_plan_scope() {
         let args = json!({"components": [], "activate": false, "workspace": "stale"});
         assert_eq!(

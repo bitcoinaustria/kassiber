@@ -964,7 +964,6 @@ mod tests {
             Some(&"pending_onchain_confirmation")
         );
     }
-
     #[test]
     fn fusion_request_wire_order() {
         let cases: Value = serde_json::from_str(include_str!(

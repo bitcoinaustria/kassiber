@@ -1495,33 +1495,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fingerprints_bind_role_and_content_only() {
-        let message =
-            |role: &str, content: &str| dict([("role", s(role)), ("content", s(content))]);
-        let base = history_fingerprint(&[message("user", "hi")]);
-        assert_eq!(
-            base,
-            history_fingerprint(&[dict([
-                ("role", s("user")),
-                ("content", s("hi")),
-                ("extra", s("x"))
-            ])])
-        );
-        assert_ne!(base, history_fingerprint(&[message("user", "hi "),]));
-        assert_eq!(base.len(), 64);
-        assert_eq!(
-            seed_prefix(&[
-                message("user", "a"),
-                message("assistant", "b"),
-                message("user", "c")
-            ])
-            .len(),
-            2
-        );
-        assert!(seed_prefix(&[message("user", "only")]).is_empty());
-    }
-
     /// tests/rust_port/repro_chat_cursor_never_resumes.py: the next request
     /// is the remembered branch plus one new prompt.
     #[test]

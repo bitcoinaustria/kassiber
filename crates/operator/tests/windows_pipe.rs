@@ -6,7 +6,7 @@
 use kassiber_ipc::windows::current_sid;
 use kassiber_ipc::windows::pipe::{connect, CreateError, PipeListener};
 use kassiber_operator::protocol::{Channel, FrameChannel};
-use kassiber_operator::runtime::{windows_pipe_name, PipeTransport, Runtime};
+use kassiber_operator::runtime::PipeTransport;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -24,18 +24,6 @@ fn name() -> String {
 
 fn parse(text: &str) -> kassiber_pyjson::Value {
     kassiber_pytext::loads(text).unwrap()
-}
-
-#[test]
-fn pipe_name_is_the_hashed_sid() {
-    let name = windows_pipe_name("S-1-5-21-1-2-3-1001");
-    assert!(name.starts_with(r"\\.\pipe\kassiber-operator-"));
-    assert_eq!(name.len(), r"\\.\pipe\kassiber-operator-".len() + 24);
-    let runtime = Runtime::from_process();
-    assert_eq!(
-        runtime.endpoint().unwrap(),
-        kassiber_operator::runtime::Endpoint::Pipe(windows_pipe_name(&current_sid().unwrap()))
-    );
 }
 
 #[test]

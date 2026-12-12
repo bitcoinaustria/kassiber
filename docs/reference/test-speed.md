@@ -267,8 +267,7 @@ sliced without changing their inputs.
 
 `kassiber-wallets`'s lib tests set the Rust wall time, and most of their CPU
 is contention: run one at a time, the 386 tests take 495 s user and 7 s system
-time (the longest, `analysis_index::mirror::tests::mirror_matches_python_report_bytes_and_all_112_tables`,
-93 s); with the default 48 test threads they take 230 s wall with 766 s user
+time (the longest, a Privacy Mirror byte golden since deleted, 93 s); with the default 48 test threads they take 230 s wall with 766 s user
 and 4,294 s system time. Fewer threads are faster:
 
 | `RUST_TEST_THREADS` | Wall | CPU |

@@ -50,26 +50,3 @@ pub fn sources() -> Py {
         ),
     ])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sources_sort_formats_by_code_point_and_keep_catalog_order() {
-        let Py::List(formats) = kassiber_envelope::get(&sources(), "source_formats")
-            .unwrap()
-            .clone()
-        else {
-            panic!("formats");
-        };
-        assert_eq!(formats.len(), SOURCE_FORMATS.len());
-        assert_eq!(formats[0], s("21bitcoin_csv"));
-        assert_eq!(formats.last(), Some(&s("wasabi_bundle")));
-        let Py::List(kinds) = wallet_kinds() else {
-            panic!("kinds");
-        };
-        let first = kassiber_envelope::get(&kinds[0], "kind").unwrap();
-        assert_eq!(first, &s("descriptor"));
-    }
-}

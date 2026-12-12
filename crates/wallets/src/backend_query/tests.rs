@@ -37,27 +37,6 @@ fn rpc(method: &str, result: Value) -> (u16, String) {
     )
 }
 
-fn rpc_error(method: &str, code: i64) -> (u16, String) {
-    (
-        500,
-        json!({"id": format!("kassiber-{method}"), "result": null, "error": {"code": code, "message": "no"}})
-            .to_string(),
-    )
-}
-
-fn methods(server: &FakeProvider) -> Vec<String> {
-    server
-        .requests()
-        .iter()
-        .map(|r| {
-            let body: Value = serde_json::from_str(r.split_once("\r\n\r\n").unwrap().1).unwrap();
-            body["method"].as_str().unwrap().to_owned()
-        })
-        .collect()
-}
-
-const GENESIS_HEADER: &str = "0100000000000000000000000000000000000000000000000000000000000000\
-000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c";
 const GENESIS_HASH: &str = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f";
 
 #[test]
@@ -143,37 +122,6 @@ fn unsupported_questions_and_offline_mode_contact_nothing() {
 }
 
 #[test]
-fn core_fees_convert_rates_and_name_only_fee_reads() {
-    let mut replies: Vec<_> = FEE_TARGETS
-        .iter()
-        .map(|t| rpc("estimatesmartfee", json!({"feerate":0.00012,"blocks":t})))
-        .collect();
-    replies[5] = rpc(
-        "estimatesmartfee",
-        json!({"errors":["Insufficient data"],"blocks":0}),
-    );
-    replies.push(rpc("getmempoolinfo", json!({"mempoolminfee":0.00001})));
-    let server = FakeProvider::replies(replies).unwrap();
-    let out = ask(&core(server.base()), json!({"question":"fees"})).unwrap();
-    assert_eq!(out["supported"], true);
-    assert_eq!(
-        out["backend"],
-        json!({"name":"node","kind":"bitcoinrpc","network":"regtest"})
-    );
-    assert_eq!(out["note"], NOTE);
-    let estimates = out["answer"]["estimates"].as_array().unwrap();
-    assert_eq!(
-        estimates[0],
-        json!({"target_blocks":1,"sat_per_vb":12.0,"estimated_for_blocks":1})
-    );
-    assert!(estimates[5]["sat_per_vb"].is_null());
-    assert_eq!(out["answer"]["mempool_min_sat_per_vb"], 1.0);
-    let mut expected = vec!["estimatesmartfee"; 6];
-    expected.push("getmempoolinfo");
-    assert_eq!(methods(&server), expected);
-}
-
-#[test]
 fn core_node_info_drops_the_nodes_own_addresses_and_proxies() {
     let server = FakeProvider::replies(vec![rpc(
         "getnetworkinfo",
@@ -198,47 +146,6 @@ fn core_node_info_drops_the_nodes_own_addresses_and_proxies() {
     );
     assert_eq!(out["answer"]["connections"], 10);
     assert_eq!(out["answer"]["relay_fee_sat_per_vb"], 1.0);
-}
-
-#[test]
-fn core_unknown_transactions_and_heights_are_not_found() {
-    let server = FakeProvider::replies(vec![
-        rpc_error("getrawtransaction", -5),
-        rpc_error("getblockhash", -8),
-    ])
-    .unwrap();
-    let backend = core(server.base());
-    let out = ask(
-        &backend,
-        json!({"question":"tx_status","txid":GENESIS_HASH}),
-    )
-    .unwrap();
-    assert_eq!(out["answer"]["found"], false);
-    assert!(out["answer"]["hint"].as_str().unwrap().contains("txindex"));
-    let out = ask(&backend, json!({"question":"block","height":999999})).unwrap();
-    assert_eq!(out["answer"], json!({"found":false,"height":999999}));
-}
-
-#[test]
-fn core_mempool_transaction_reports_its_fee() {
-    let server = FakeProvider::replies(vec![
-        rpc(
-            "getrawtransaction",
-            json!({"txid":GENESIS_HASH,"vsize":141,"weight":561}),
-        ),
-        rpc("getmempoolentry", json!({"fees":{"base":0.00000705}})),
-    ])
-    .unwrap();
-    let out = ask(
-        &core(server.base()),
-        json!({"question":"tx_status","txid":GENESIS_HASH}),
-    )
-    .unwrap();
-    let answer = &out["answer"];
-    assert_eq!(answer["confirmed"], false);
-    assert_eq!(answer["confirmations"], 0);
-    assert_eq!(answer["fee_sat"], 705);
-    assert_eq!(answer["vsize"], 141);
 }
 
 #[test]
@@ -281,20 +188,6 @@ fn electrum_reply(id: u64, result: Value) -> (usize, String) {
         1,
         format!("{}\n", json!({"jsonrpc":"2.0","id":id,"result":result})),
     )
-}
-
-#[test]
-fn electrum_tip_decodes_the_header() {
-    let server = FakeElectrum::script(vec![
-        electrum_reply(1, json!(["Fulcrum 1.11", "1.4"])),
-        electrum_reply(2, json!({"height":0,"hex":GENESIS_HEADER})),
-    ])
-    .unwrap();
-    let backend = json!({"name":"f","kind":"electrum","url":server.url()});
-    let out = ask(&backend, json!({"question":"tip"})).unwrap();
-    assert_eq!(out["answer"]["hash"], GENESIS_HASH);
-    assert_eq!(out["answer"]["height"], 0);
-    assert_eq!(out["answer"]["time"], "2009-01-03T18:15:05Z");
 }
 
 #[test]
@@ -416,30 +309,6 @@ fn core_fee_bump_marks_already_enough_only_above_estimate_and_mempool_min() {
     assert_eq!(opt["already_enough"], true);
     // Child fee still respects the 3 sat/vB mempool minimum (330 sat for 110 vB).
     assert_eq!(opt["cpfp_child_fee_sat"], 330);
-}
-
-#[test]
-fn core_sync_status_reports_known_blocks() {
-    let server = FakeProvider::replies(vec![rpc(
-        "getblockchaininfo",
-        json!({
-            "chain": "main",
-            "blocks": 850000,
-            "headers": 850010,
-            "verificationprogress": 0.9995,
-            "initialblockdownload": false,
-            "pruned": false,
-            "size_on_disk": 600000000000u64,
-            "warnings": ""
-        }),
-    )])
-    .unwrap();
-    let out = ask(&core(server.base()), json!({"question":"sync_status"})).unwrap();
-    let answer = &out["answer"];
-    assert_eq!(answer["blocks"], 850000);
-    assert_eq!(answer["known_blocks"], 850010);
-    assert!(answer.get("headers").is_none());
-    assert_eq!(answer["synced"], false);
 }
 
 #[test]

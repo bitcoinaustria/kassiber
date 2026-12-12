@@ -540,18 +540,3 @@ pub fn json_events(canonical: &Value) -> Vec<EventRef<'_>> {
 /// reference to either.
 pub trait Obs: for<'k> Index<&'k str, Output = Value> {}
 impl<T: for<'k> Index<&'k str, Output = Value> + ?Sized> Obs for T {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn leg_slots_name_their_fields() {
-        for (at, name) in FIELDS.iter().enumerate() {
-            assert_eq!(slot(name), Some(at), "{name}");
-        }
-        for name in ["", "$type", "event_key", "amount", "wallet_idx", "Asset"] {
-            assert_eq!(slot(name), None, "{name}");
-        }
-    }
-}

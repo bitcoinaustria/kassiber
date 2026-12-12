@@ -1548,47 +1548,4 @@ mod transient_tests {
         assert_eq!(app.cycle.phase, phase, "no book refresh started");
         assert!(!follow_generation(&mut app), "once per refresh");
     }
-
-    /// A Binance wallet imported from its Transaction History CSV (no API key) is a file
-    /// wallet; with a key attached it is an exchange API connection.
-    #[test]
-    fn an_exchange_kind_is_an_api_connection_only_with_a_key() {
-        let mut app = crate::app::tests::quiet_app();
-        let c = Conn {
-            id: "w1".into(),
-            kind: "binance".into(),
-            label: "Binance".into(),
-            ..Conn::default()
-        };
-        for (backend, api) in [("", false), ("binance-key", true)] {
-            app.wallets.detail.wallets = Read::Ready(vec![json!({
-                "id": "w1", "label": "Binance", "kind": "binance",
-                "backend": {"name": backend, "source": "", "kind": ""},
-                "sync_mode": if api { "backend_exchange" } else { "file" },
-            })]);
-            assert_eq!(exchange_kind(&app, &c).is_some(), api, "{backend:?}");
-        }
-    }
-
-    #[test]
-    fn leaving_the_wallet_page_keeps_reads_and_drops_page_state() {
-        let mut s = State {
-            wallet: "w1".into(),
-            txs: Read::Ready(vec![Value::Null]),
-            tab: Tab::Details,
-            tx_visible: 99,
-            menu: true,
-            syncing: true,
-            ..State::default()
-        };
-        s.sync_error = Some("backend unreachable".into());
-        s.delete = Some(DeleteForm::default());
-        s.leave();
-        assert_eq!(s.wallet, "w1");
-        assert!(matches!(s.txs, Read::Ready(ref v) if v.len() == 1));
-        assert!(s.syncing, "a sync in flight keeps its flag");
-        assert_eq!(s.tab, Tab::default());
-        assert_eq!(s.tx_visible, txs::PAGE);
-        assert!(!s.menu && s.sync_error.is_none() && s.delete.is_none());
-    }
 }

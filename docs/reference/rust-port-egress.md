@@ -669,9 +669,7 @@ canonical-chain, retraction, ownership or tax authority. The future coordinator
 must still obtain exact-action consent through the existing gate before any
 protocol operation, even on a restart with reusable records.
 
-`observer_state_load_and_reuse_are_inert_without_consent_online_and_offline`
-checks both policy states, no supplied consent, empty independent attempt and
-ledger buffers, and unchanged database write counts. The subprocess regression
+The subprocess regression
 `test_state_restart_reads_match_python_preserve_complete_book_without_consent`
 runs under the strict egress observer, including offline mode, and compares the
 complete pre-existing book before/after repeated reads. The existing chokepoint

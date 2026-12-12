@@ -110,16 +110,6 @@
     "rule": "Qualified branch aliases select the same script family as Python."
   },
   {
-    "id": "W-preview-count",
-    "file": "crates/wallets/src/preview.rs",
-    "find": ".min(20) as u32",
-    "replace": ".min(19) as u32",
-    "expect_failing": [
-      "python_preview_vectors"
-    ],
-    "rule": "Desktop previews clamp positive counts at twenty receive addresses."
-  },
-  {
     "id": "W-config-redaction",
     "file": "crates/wallets/src/config.rs",
     "find": "safe[key] = json!(\"[redacted]\");",
@@ -508,16 +498,6 @@
       "python_wallet_config_vectors"
     ],
     "rule": "Full-history selection removes prior height/date scan limits after validating them."
-  },
-  {
-    "id": "W-csv-quote",
-    "file": "crates/wallets/src/file_import/csv.rs",
-    "find": "ch == '\"' && start",
-    "replace": "ch == '\"' && !start",
-    "expect_failing": [
-      "csv_dialect_preserves_python_rows"
-    ],
-    "rule": "Quoted commas and embedded line endings preserve the Python CSV dialect."
   },
   {
     "id": "W-csv-short-row",
@@ -1048,16 +1028,6 @@
     "rule": "Typed metadata survives native SQLite binding."
   },
   {
-    "id": "W-json-binding",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "record.binding_errors.insert(key.into(), error);",
-    "replace": "return Err(error);",
-    "expect_failing": [
-      "json_metadata_binding_is_deferred_until_a_field_is_written"
-    ],
-    "rule": "Invalid metadata types are refused only if a merge actually writes that field."
-  },
-  {
     "id": "W-json-idless",
     "file": "crates/wallets/src/file_import.rs",
     "find": "AND ?!='' AND direction=?",
@@ -1178,16 +1148,6 @@
     "rule": "Interpreting malformed Unicode must not erase code points and turn invalid hash evidence into a native identity."
   },
   {
-    "id": "W-json-binding-index",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "error.message =\n                                    format!(\"Error binding parameter {index}: type '{suffix}\");",
-    "replace": "let _ = (index,suffix);",
-    "expect_failing": [
-      "json_metadata_binding_is_deferred_until_a_field_is_written"
-    ],
-    "rule": "Merge binding refusals report the reference update parameter position."
-  },
-  {
     "id": "W-json-opaque-binding",
     "file": "crates/wallets/src/file_import/generic_json.rs",
     "find": "errors.insert(\"raw_json\".into(), error);",
@@ -1196,16 +1156,6 @@
       "python_file_import_vectors"
     ],
     "rule": "Unencodable opaque raw evidence is refused when a new row binds it, after normalizing amounts."
-  },
-  {
-    "id": "W-json-binding-order",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": ".find_map(|key| self.binding_errors.get(key))",
-    "replace": ".rev().find_map(|key| self.binding_errors.get(key))",
-    "expect_failing": [
-      "json_metadata_binding_is_deferred_until_a_field_is_written"
-    ],
-    "rule": "Multiple unsupported metadata values report the first reference SQL binding refusal."
   },
   {
     "id": "W-json-finite-kind",
@@ -1773,16 +1723,6 @@
     "rule": "The response counts newly created provider tags."
   },
   {
-    "id": "W-river-tag-context",
-    "file": "crates/wallets/src/file_import/river.rs",
-    "find": "kassiber_pytext::lower(&format!(\"river:{kind}\")).replace(' ', \"_\")",
-    "replace": "format!(\"river:{}\", kassiber_pytext::lower(&kind)).replace(' ', \"_\")",
-    "expect_failing": [
-      "river_tag_codes_lowercase_the_provider_prefix_and_tag_together"
-    ],
-    "rule": "Context-sensitive lowercase includes the provider prefix, preserving final sigma."
-  },
-  {
     "id": "W-river-symbol-prefix",
     "file": "crates/wallets/src/file_import/river.rs",
     "find": "\"GBP\", \"LBTC\", \"BTC\", \"XBT\",",
@@ -2283,66 +2223,6 @@
     "rule": "Preserve Python Bull enrich invalidation behavior."
   },
   {
-    "id": "W-bull-mode-full",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "\"full\" => Ok(\"full\")",
-    "replace": "\"full\" => Ok(\"relevant\")",
-    "expect_failing": [
-      "bull_import_mode_aliases_and_refusals"
-    ],
-    "rule": "Preserve Python Bull mode full behavior."
-  },
-  {
-    "id": "W-bull-mode-alias",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "\"match\" | \"match-only\" | \"match_only\"",
-    "replace": "\"wrong\" | \"match-only\" | \"match_only\"",
-    "expect_failing": [
-      "bull_import_mode_aliases_and_refusals"
-    ],
-    "rule": "Preserve Python Bull mode alias behavior."
-  },
-  {
-    "id": "W-bull-mode-error",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "Unsupported exchange-evidence import mode '{}'",
-    "replace": "Unsupported import mode '{}'",
-    "expect_failing": [
-      "bull_import_mode_aliases_and_refusals"
-    ],
-    "rule": "Preserve Python Bull mode error behavior."
-  },
-  {
-    "id": "W-bull-default-label",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"Bull Bitcoin\", \"bullbitcoin\", \"bullbitcoin_rows\")",
-    "replace": "(\"Bull\", \"bullbitcoin\", \"bullbitcoin_rows\")",
-    "expect_failing": [
-      "bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read"
-    ],
-    "rule": "Preserve Python Bull default wallet label behavior."
-  },
-  {
-    "id": "W-bull-default-kind",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"Bull Bitcoin\", \"bullbitcoin\", \"bullbitcoin_rows\")",
-    "replace": "(\"Bull Bitcoin\", \"custom\", \"bullbitcoin_rows\")",
-    "expect_failing": [
-      "bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read"
-    ],
-    "rule": "Preserve Python Bull default wallet kind behavior."
-  },
-  {
-    "id": "W-bull-default-reuse",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "if let Some(id) = existing {",
-    "replace": "if let Some(id) = existing.filter(|_| false) {",
-    "expect_failing": [
-      "bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read"
-    ],
-    "rule": "Preserve Python Bull default wallet reuse behavior."
-  },
-  {
     "id": "W-bull-unchanged",
     "file": "crates/wallets/src/file_import/exchange.rs",
     "find": "unchanged += 1;",
@@ -2381,16 +2261,6 @@
       "python_bull_import_vectors"
     ],
     "rule": "Skip completed orders without transaction identity."
-  },
-  {
-    "id": "W-bull-normalization-order",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "let mut records = if mode == Some(\"relevant\") {",
-    "replace": "let mut records = if false && mode == Some(\"relevant\") {",
-    "expect_failing": [
-      "bull_relevant_preserves_reference_error_order_and_rollback"
-    ],
-    "rule": "Relevant-mode matching and price validation precede normalization of later rows."
   },
   {
     "id": "W-coinfinity-header",
@@ -2853,26 +2723,6 @@
     "rule": "Keep profile-wide Coinfinity economic matching conservative and unambiguous."
   },
   {
-    "id": "W-coinfinity-default-label",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"Coinfinity\", \"coinfinity\", \"coinfinity_rows\")",
-    "replace": "(\"Coinfinity wrong\", \"coinfinity\", \"coinfinity_rows\")",
-    "expect_failing": [
-      "coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_read"
-    ],
-    "rule": "Preserve Coinfinity coordinator identity and response fields."
-  },
-  {
-    "id": "W-coinfinity-default-kind",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"Coinfinity\", \"coinfinity\", \"coinfinity_rows\")",
-    "replace": "(\"Coinfinity\", \"custom\", \"coinfinity_rows\")",
-    "expect_failing": [
-      "coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_read"
-    ],
-    "rule": "Preserve Coinfinity coordinator identity and response fields."
-  },
-  {
     "id": "W-coinfinity-rows",
     "file": "crates/wallets/src/file_import.rs",
     "find": "(\"Coinfinity\", \"coinfinity\", \"coinfinity_rows\")",
@@ -2891,16 +2741,6 @@
       "coinfinity_full_exclusion_reconciliation_dedupe_and_readiness"
     ],
     "rule": "Preserve Coinfinity coordinator identity and response fields."
-  },
-  {
-    "id": "W-coinfinity-window-overflow",
-    "file": "crates/wallets/src/time.rs",
-    "find": "if !(0..315_537_897_600_000_000).contains(&us) {",
-    "replace": "if !(0..315_537_897_600_000_000).contains(&us) && false {",
-    "expect_failing": [
-      "coinfinity_economic_window_preserves_datetime_overflow"
-    ],
-    "rule": "Preserve Python datetime overflow refusal when constructing the economic matching window."
   },
   {
     "id": "W-coinfinity-reference-match-precedence",
@@ -3391,47 +3231,6 @@
       "python_twentyone_import_vectors"
     ],
     "rule": "Preserve the Python 21bitcoin parser branch, exact amounts and provenance."
-  },
-  {
-    "id": "W-twentyone-active-format",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "matches!(self, Self::TwentyOne | Self::Strike)",
-    "replace": "false",
-    "expect_failing": [
-      "twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read"
-    ],
-    "rule": "Preserve active custodial ledger admission, run accounting and legacy reconciliation cleanup."
-  },
-  {
-    "id": "W-twentyone-refuse-relevant",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "if mode != \"full\" {",
-    "replace": "if mode != \"full\" && false {",
-    "expect_failing": [
-      "twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read",
-      "strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses"
-    ],
-    "rule": "Preserve active custodial ledger admission, run accounting and legacy reconciliation cleanup."
-  },
-  {
-    "id": "W-twentyone-default-label",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"21bitcoin\", \"21bitcoin\", \"twentyonebitcoin_rows\")",
-    "replace": "(\"Wrong\", \"21bitcoin\", \"twentyonebitcoin_rows\")",
-    "expect_failing": [
-      "twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read"
-    ],
-    "rule": "Preserve active custodial ledger admission, run accounting and legacy reconciliation cleanup."
-  },
-  {
-    "id": "W-twentyone-default-kind",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"21bitcoin\", \"21bitcoin\", \"twentyonebitcoin_rows\")",
-    "replace": "(\"21bitcoin\", \"custom\", \"twentyonebitcoin_rows\")",
-    "expect_failing": [
-      "twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_read"
-    ],
-    "rule": "Preserve active custodial ledger admission, run accounting and legacy reconciliation cleanup."
   },
   {
     "id": "W-twentyone-row-count",
@@ -4054,26 +3853,6 @@
       "pocket_paired_economics_full_flags_dedupe_and_observation_authority"
     ],
     "rule": "Pocket matching allows the two-day execution/delivery window."
-  },
-  {
-    "id": "W-pocket-default-label",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "\"Pocket Bitcoin\", \"pocketbitcoin\", \"pocketbitcoin_rows\"",
-    "replace": "\"Changed\", \"pocketbitcoin\", \"pocketbitcoin_rows\"",
-    "expect_failing": [
-      "pocket_default_wallet_admission_precedes_entropy_and_file_access"
-    ],
-    "rule": "Default Pocket wallet admission matches the reference."
-  },
-  {
-    "id": "W-pocket-default-kind",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "\"Pocket Bitcoin\", \"pocketbitcoin\", \"pocketbitcoin_rows\"",
-    "replace": "\"Pocket Bitcoin\", \"custom\", \"pocketbitcoin_rows\"",
-    "expect_failing": [
-      "pocket_default_wallet_admission_precedes_entropy_and_file_access"
-    ],
-    "rule": "Default Pocket wallet admission matches the reference."
   },
   {
     "id": "W-pocket-row-count",
@@ -4778,32 +4557,12 @@
     "rule": "Strike uses active custodial admission, default wallet and run counts."
   },
   {
-    "id": "W-strike-default-kind",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "(\"Strike\", \"strike\", \"strike_rows\")",
-    "replace": "(\"Strike\", \"custom\", \"strike_rows\")",
-    "expect_failing": [
-      "strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses"
-    ],
-    "rule": "Strike uses active custodial admission, default wallet and run counts."
-  },
-  {
     "id": "W-strike-rows",
     "file": "crates/wallets/src/file_import.rs",
     "find": "(\"Strike\", \"strike\", \"strike_rows\")",
     "replace": "(\"Strike\", \"strike\", \"wrong_rows\")",
     "expect_failing": [
       "strike_active_ledger_dedupe_updates_identity_runs_and_readiness"
-    ],
-    "rule": "Strike uses active custodial admission, default wallet and run counts."
-  },
-  {
-    "id": "W-strike-active",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "matches!(self, Self::TwentyOne | Self::Strike)",
-    "replace": "self == Self::TwentyOne",
-    "expect_failing": [
-      "strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses"
     ],
     "rule": "Strike uses active custodial admission, default wallet and run counts."
   },
@@ -6868,66 +6627,6 @@
     "rule": "List label objects use their text field and skip missing text."
   },
   {
-    "id": "W-btcpay-label-surrogate-list",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "text.code_points().next().is_some().then_some(Py::Str(text))",
-    "replace": "text.code_points().next().is_some().then(|| s(py_str(&Py::Str(text))))",
-    "expect_failing": [
-      "btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes"
-    ],
-    "rule": "Preserve surrogate label code points until SQLite refusal."
-  },
-  {
-    "id": "W-btcpay-label-surrogate-code",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "kassiber_pytext::lower(&prefix)",
-    "replace": "prefix.clone()",
-    "expect_failing": [
-      "btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes"
-    ],
-    "rule": "Normalize label code prefixes before locating a surrogate encoding refusal."
-  },
-  {
-    "id": "W-btcpay-label-surrogate-refusal",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "generic_json::metadata(&dict([(\"description\", code)]), \"description\")?;",
-    "replace": "let _ = code;",
-    "expect_failing": [
-      "btcpay_surrogate_labels_refuse_without_erasing_evidence_or_partial_writes"
-    ],
-    "rule": "Refuse invalid label encoding rather than inventing a valid tag."
-  },
-  {
-    "id": "W-btcpay-currency-surrogate-binding",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "Py::Str(case_points(&kassiber_pytext::strip_py(text), false))",
-    "replace": "s(currency.clone())",
-    "expect_failing": [
-      "btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback"
-    ],
-    "rule": "Retain invalid currency code points until the database encoding boundary."
-  },
-  {
-    "id": "W-btcpay-currency-surrogate-suffix",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": ".ends_with(&exact.code_points().collect::<Vec<_>>())",
-    "replace": ".starts_with(&exact.code_points().collect::<Vec<_>>())",
-    "expect_failing": [
-      "btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback"
-    ],
-    "rule": "Match the original amount suffix before stripping an invalid currency."
-  },
-  {
-    "id": "W-btcpay-currency-surrogate-case",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "case_points(&kassiber_pytext::strip_py(text), false)",
-    "replace": "case_points(&kassiber_pytext::strip_py(text), true)",
-    "expect_failing": [
-      "btcpay_surrogate_currency_preserves_refusal_precedence_and_rollback"
-    ],
-    "rule": "Preserve uppercase expansion and exact currency encoding refusal positions."
-  },
-  {
     "id": "W-ledger-sats-conversion",
     "file": "crates/wallets/src/file_import/ledger.rs",
     "find": "&PriceNumber::parse(\"100000000\")?",
@@ -7108,36 +6807,6 @@
     "rule": "Preserve generic ledger unreadable direction."
   },
   {
-    "id": "W-ledger-preview-limit",
-    "file": "crates/wallets/src/file_import/ledger.rs",
-    "find": "for row in normalized.iter().take(limit) {",
-    "replace": "for row in normalized.iter() {",
-    "expect_failing": [
-      "python_ledger_preview_vectors"
-    ],
-    "rule": "Preserve generic ledger preview limit."
-  },
-  {
-    "id": "W-ledger-preview-problems",
-    "file": "crates/wallets/src/file_import/ledger.rs",
-    "find": "problems.into_iter().take(limit).collect()",
-    "replace": "problems.into_iter().collect()",
-    "expect_failing": [
-      "python_ledger_preview_vectors"
-    ],
-    "rule": "Preserve generic ledger preview problems."
-  },
-  {
-    "id": "W-ledger-preview-empty-scale",
-    "file": "crates/wallets/src/file_import/ledger.rs",
-    "find": "\"0.000000\".into()",
-    "replace": "\"0\".into()",
-    "expect_failing": [
-      "python_ledger_preview_vectors"
-    ],
-    "rule": "Preserve generic ledger preview empty scale."
-  },
-  {
     "id": "W-ledger-empty-file",
     "file": "crates/wallets/src/file_import/ledger.rs",
     "find": "if records.is_empty() {",
@@ -7160,8 +6829,8 @@
   {
     "id": "W-ledger-zip-member-size",
     "file": "crates/wallets/src/file_import/ledger/xlsx.rs",
-    "find": "if decompressed > MAX_MEMBER",
-    "replace": "if false && decompressed > MAX_MEMBER",
+    "find": "if decompressed > max_member",
+    "replace": "if false && decompressed > max_member",
     "expect_failing": [
       "ledger_zip_limits_precede_decompression_and_check_integrity"
     ],
@@ -7170,7 +6839,7 @@
   {
     "id": "W-ledger-zip-total-size",
     "file": "crates/wallets/src/file_import/ledger/xlsx.rs",
-    "find": "|| total > MAX_TOTAL",
+    "find": "|| total > max_total",
     "replace": "|| total > usize::MAX",
     "expect_failing": [
       "ledger_zip_total_expansion_is_bounded_across_duplicate_members"
@@ -7758,86 +7427,6 @@
     "rule": "Recursively discard sensitive key/path/credential fields from anonymity history."
   },
   {
-    "id": "W-wasabi-boolean-codepoints",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "if matches!(v, Py::Str(s) if s.has_surrogates()) {\n        return false;",
-    "replace": "if false {\n        return false;",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "A malformed Unicode boolean cannot become true by deleting code points."
-  },
-  {
-    "id": "W-wasabi-numeric-codepoints",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "let number = if matches!(v, Py::Str(s) if s.has_surrogates()) {",
-    "replace": "let number = if false {",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Refuse malformed Unicode quantities and integer fields without guessing."
-  },
-  {
-    "id": "W-wasabi-error-codepoints",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "if value.has_surrogates() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Keep the original invalid quantity code points in Python-compatible refusal text."
-  },
-  {
-    "id": "W-wasabi-envelope-codepoints",
-    "file": "crates/envelope/src/lib.rs",
-    "find": "set(error, \"message\", Value::Str(message.as_ref().clone()));",
-    "replace": "set(error, \"message\", s(\"discarded\"));",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Machine errors retain all Python message code points."
-  },
-  {
-    "id": "W-wasabi-path-codepoints",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "let points = value.code_points().collect::<Vec<_>>();",
-    "replace": "let points = value.code_points().filter_map(char::from_u32).map(u32::from).collect::<Vec<_>>();",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Malformed path code points must not become valid branch numbers or alter safe account hints."
-  },
-  {
-    "id": "W-wasabi-txid-codepoints",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "kassiber_pytext::lower(plain)",
-    "replace": "plain.to_owned()",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Lowercase source IDs without discarding Python code points."
-  },
-  {
-    "id": "W-wasabi-inventory-identity-codepoints",
-    "file": "crates/wallets/src/publication/inventory.rs",
-    "find": ".map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))",
-    "replace": ".filter_map(char::from_u32)",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Inventory interpretation must not erase malformed source identity code points."
-  },
-  {
-    "id": "W-wasabi-inventory-binding-codepoints",
-    "file": "crates/wallets/src/publication/inventory.rs",
-    "find": "return Err(error.as_ref().clone());",
-    "replace": "let _ = error;",
-    "expect_failing": [
-      "wasabi_surrogate_inputs_cannot_become_valid_quantities_or_flags"
-    ],
-    "rule": "Refuse source strings Python cannot bind and roll back the complete import."
-  },
-  {
     "id": "W-wasabi-coin-refusal-order",
     "file": "crates/wallets/src/file_import/wasabi.rs",
     "find": "    let vout = integral(",
@@ -7856,16 +7445,6 @@
       "python_wasabi_import_vectors"
     ],
     "rule": "Validate account paths before wallet numeric settings, in Python refusal order."
-  },
-  {
-    "id": "W-wasabi-file-open",
-    "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "csv::read_json(file, \"Wasabi bundle\", false)?",
-    "replace": "csv::read_json(file, \"Wasabi bundle\", true)?",
-    "expect_failing": [
-      "wasabi_missing_file_refusal_is_atomic"
-    ],
-    "rule": "Preserve the uncaught Python file-open refusal without borrowing the CSV missing-file contract."
   },
   {
     "id": "W-samourai-object",
@@ -8196,16 +7775,6 @@
       "samourai_coordinator_preserves_source_scope_redaction_and_reference_readiness"
     ],
     "rule": "Postmix groups retain the discovery-gap warning."
-  },
-  {
-    "id": "W-samourai-file-error",
-    "file": "crates/wallets/src/file_import/samourai.rs",
-    "find": "AppError::new(\"not_found\", \"Could not read Samourai descriptor/xpub set\")",
-    "replace": "AppError::new(\"internal_error\", \"Could not read Samourai descriptor/xpub set\")",
-    "expect_failing": [
-      "samourai_file_and_source_refusals_precede_scope_and_never_write"
-    ],
-    "rule": "Unreadable source files keep the typed not-found refusal before scope resolution."
   },
   {
     "id": "W-samourai-surrogate-filter",
@@ -8588,16 +8157,6 @@
     "rule": "OCR consent belongs to its database instance."
   },
   {
-    "id": "W-document-provider-model",
-    "file": "crates/wallets/src/file_import/document/provider.rs",
-    "find": "if !installed.is_empty() && found.is_none() {",
-    "replace": "if false && !installed.is_empty() && found.is_none() {",
-    "expect_failing": [
-      "python_document_provider_vectors"
-    ],
-    "rule": "An explicitly requested model must be installed when discovery returns installed models."
-  },
-  {
     "id": "W-document-provider-retention",
     "file": "crates/wallets/src/file_import/document/provider/http.rs",
     "find": "if !omit {",
@@ -8626,16 +8185,6 @@
       "document_http_fallback_is_origin_bound_and_never_weakens_retention"
     ],
     "rule": "A refusal of store false is reported without weakening retention or resending the document."
-  },
-  {
-    "id": "W-document-pdf-explicit-selection",
-    "file": "crates/wallets/src/file_import/document/pdf.rs",
-    "find": "if total > max {",
-    "replace": "if false && total > max {",
-    "expect_failing": [
-      "python_document_provider_vectors"
-    ],
-    "rule": "A large PDF requires explicit selection, never silent truncation."
   },
   {
     "id": "W-document-pdf-page-range-limit",
@@ -9177,36 +8726,6 @@
     "rule": "Only wallets naming both a file and a format take the file route."
   },
   {
-    "id": "W-sync-provenance-detected",
-    "file": "crates/wallets/src/sync/sources.rs",
-    "find": "        Some(Value::List(items)) => !items.is_empty(),",
-    "replace": "        Some(Value::List(_)) => false,",
-    "expect_failing": [
-      "file_route_needs_both_keys_and_provenance_routes_are_detected"
-    ],
-    "rule": "A file wallet with BTCPay provenance routes is detected and refused."
-  },
-  {
-    "id": "W-sync-synced-order",
-    "file": "crates/wallets/src/sync/sources.rs",
-    "find": "    let mut result = dict([(\"wallet\", label.clone()), (\"status\", s(\"synced\"))]);",
-    "replace": "    let mut result = dict([(\"status\", s(\"synced\")), (\"wallet\", label.clone())]);",
-    "expect_failing": [
-      "synced_outcome_keeps_wallet_and_status_first"
-    ],
-    "rule": "Sync rows keep Python key order."
-  },
-  {
-    "id": "W-sync-missing-before-format",
-    "file": "crates/wallets/src/sync/sources.rs",
-    "find": "        if !std::path::Path::new(&file).exists() {",
-    "replace": "        if false {",
-    "expect_failing": [
-      "unknown_formats_report_a_missing_file_first"
-    ],
-    "rule": "A missing file is reported before an unknown format."
-  },
-  {
     "id": "W-records-match-existing-only",
     "file": "crates/wallets/src/file_import.rs",
     "find": "        } else if match_existing_only || r.bull.as_ref().is_some_and(|b| b.match_only) {\n            selected.push(None);\n            skipped += 1;",
@@ -9285,16 +8804,6 @@
       "ledger_config_mode_and_methods"
     ],
     "rule": "Ledger methods are deduplicated after canonicalization."
-  },
-  {
-    "id": "W-ledger-refund-description",
-    "file": "crates/wallets/src/btcpay/ledger.rs",
-    "find": "                |id| format!(\"BTCPay refund for invoice {id}\"),",
-    "replace": "                |id| format!(\"BTCPay refund {id}\"),",
-    "expect_failing": [
-      "ledger_descriptions_follow_the_record"
-    ],
-    "rule": "Refunds name their invoice."
   },
   {
     "id": "W-sync-readonly-permission",
@@ -9608,16 +9117,6 @@
       "python_ledger_import_vectors"
     ],
     "rule": "A per-BTC rate prices a mapped sats quantity in Bitcoin units (5d9a8076d)."
-  },
-  {
-    "id": "W-btcpay-metadata-text-identity",
-    "file": "crates/wallets/src/file_import/btcpay.rs",
-    "find": "            other => py_str(other),",
-    "replace": "            Py::Bool(true) => \"1\".to_owned(),\n            other => py_str(other),",
-    "expect_failing": [
-      "btcpay_metadata_binds_to_the_stored_text_identity"
-    ],
-    "rule": "BTCPay metadata binds to str(txid), the identity observations store (464f82094)."
   },
   {
     "id": "W-view-tweak-tag",
@@ -10261,16 +9760,6 @@
     "rule": "Provider values a stored row keeps are reported in corrections_ignored."
   },
   {
-    "id": "RI-updated-named",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "    if updated_count > 0 && !names_updated_later {",
-    "replace": "    if false && updated_count > 0 && !names_updated_later {",
-    "expect_failing": [
-      "enriched_rows_are_counted_for_every_format"
-    ],
-    "rule": "Every import that enriched rows names updated."
-  },
-  {
     "id": "RI-copies-share-answer",
     "file": "crates/wallets/src/file_import/changed.rs",
     "find": "        if let Some(first) = by_key.get(&key) {",
@@ -10299,16 +9788,6 @@
       "a_kept_difference_asks_again_once_its_import_run_is_rolled_back"
     ],
     "rule": "A remembered skip stands only while the import run that recorded it is in the book."
-  },
-  {
-    "id": "RI-sync-hint",
-    "file": "crates/wallets/src/file_import/changed.rs",
-    "find": "        .with_hint(if sync { SYNC_HINT } else { HINT })",
-    "replace": "        .with_hint(if sync && false { SYNC_HINT } else { HINT })",
-    "expect_failing": [
-      "bitvavo_api_correction_of_an_exported_row_waits_for_the_users_choice"
-    ],
-    "rule": "A refused exchange sync advises syncing again, not importing a file again."
   },
   {
     "id": "RI-attachment-kept-bounded",

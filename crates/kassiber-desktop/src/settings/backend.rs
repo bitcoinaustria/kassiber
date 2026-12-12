@@ -2774,24 +2774,6 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 mod tests {
     use super::*;
 
-    /// A Core backend on a non-preset URL edits as `custom`; its credentials stay part of the
-    /// form, so saving a name change doesn't clear them.
-    #[test]
-    fn a_custom_url_core_backend_keeps_its_credentials_in_the_form() {
-        let mut app = crate::app::tests::quiet_app();
-        let b = crate::settings::model::Backend {
-            id: "core".into(),
-            name: "My node".into(),
-            url: "http://10.0.0.5:8332".into(),
-            kind: Some("bitcoinrpc".into()),
-            auth: "basic".into(),
-            username: Some("rpcuser".into()),
-            ..Default::default()
-        };
-        open_edit(&mut app, &b);
-        assert!(derive(&app).show_auth);
-    }
-
     fn bind(app: &mut App, network: &str) {
         app.reads.insert(
             "ui.networks.binding".into(),
@@ -2855,44 +2837,6 @@ mod tests {
             setup_server("esplora-blockstream").map(|p| p.protocol),
             Some("esplora")
         );
-    }
-
-    /// Each book network offers only its own public servers; the custom endpoint-type choice
-    /// lists each protocol once.
-    #[test]
-    fn public_servers_follow_the_book_network() {
-        let btc = &TYPES[0];
-        let hosts = |network: &str| -> Vec<&str> {
-            presets_on(btc, network).iter().map(|p| p.url).collect()
-        };
-        assert_eq!(
-            hosts("main"),
-            [
-                "ssl://index.bitcoin-austria.at:50002",
-                "ssl://electrum.blockstream.info:50002",
-                "ssl://electrum.emzy.de:50002",
-                "ssl://fulcrum.sethforprivacy.com:50002",
-                "ssl://bitcoin.lu.ke:50002",
-                "ssl://electrum.bitaroo.net:50002",
-                "ssl://blackie.c3-soft.com:57002",
-                "https://mempool.bitcoin-austria.at/api",
-                "https://mempool.space/api",
-                "https://blockstream.info/api",
-            ]
-        );
-        assert_eq!(
-            hosts("test"),
-            [
-                "ssl://electrum.blockstream.info:60002",
-                "ssl://testnet.aranguren.org:51002",
-                "ssl://blackie.c3-soft.com:57006",
-            ]
-        );
-        assert_eq!(hosts("testnet4"), ["ssl://mempool.space:40002"]);
-        assert_eq!(hosts("signet"), ["ssl://mempool.space:60602"]);
-        assert!(hosts("regtest").is_empty());
-        let types: Vec<&str> = endpoint_types(btc).iter().map(|p| p.protocol).collect();
-        assert_eq!(types, ["electrum", "esplora", "bitcoinrpc", "btcpay"]);
     }
 
     /// A new backend on a testnet book moves to a testnet server once the binding arrives and

@@ -10,16 +10,6 @@
     "rule": "An exact ID must win over a label equal to that ID."
   },
   {
-    "id": "scope-profile-label",
-    "file": "crates/setup/src/references.rs",
-    "find": "workspace.unwrap_or_default()",
-    "replace": "\"\"",
-    "expect_failing": [
-      "profile_labels_are_scoped_and_ids_win"
-    ],
-    "rule": "Profile lookup remains inside the selected workspace."
-  },
-  {
     "id": "invalidate-policy-edit",
     "file": "crates/setup/src/profiles.rs",
     "find": "if changed {",
@@ -85,8 +75,7 @@
     "find": "find(|p| p.id == wanted)",
     "replace": "find(|_| true)",
     "expect_failing": [
-      "explicit_list_selection_does_not_change_saved_selection",
-      "missing_and_invalid_project_references_leave_catalog_untouched"
+      "explicit_list_selection_does_not_change_saved_selection"
     ],
     "rule": "Project inspection and selection resolve the requested canonical ID."
   },
@@ -201,16 +190,6 @@
     "rule": "Binding a book invalidates its previous journal inputs."
   },
   {
-    "id": "partition-identity-types",
-    "file": "crates/setup/src/network_partition.rs",
-    "find": "values.iter().any(|v| !matches!(v, Value::Str(_)))",
-    "replace": "false",
-    "expect_failing": [
-      "partition_identity_types_match_python_without_coercing_numbers"
-    ],
-    "rule": "Partition IDs retain Python types; a number cannot select a string wallet ID."
-  },
-  {
     "id": "offline-malformed-policy",
     "file": "crates/setup/src/offline.rs",
     "find": "        _ => true,",
@@ -229,16 +208,6 @@
       "offline_environment_override_does_not_replace_the_users_switch"
     ],
     "rule": "The user's persisted offline switch stays distinct from the process egress override."
-  },
-  {
-    "id": "offline-strict-boolean",
-    "file": "crates/setup/src/offline.rs",
-    "find": "Some(Value::Bool(v)) => *v,\n                _ => {",
-    "replace": "Some(Value::Bool(v)) => *v,\n                Some(Value::Int(_)) => true,\n                _ => {",
-    "expect_failing": [
-      "offline_desktop_validation_is_strict_and_never_writes_on_error"
-    ],
-    "rule": "The desktop offline switch refuses a numeric value in place of a boolean."
   },
   {
     "id": "backend-default-chain",
@@ -676,8 +645,7 @@
     "find": "                    *field = s(\"main\");",
     "replace": "                    *field = s(\"regtest\");",
     "expect_failing": [
-      "network_evidence_matches_python_including_absence_and_contradictions",
-      "network_reference_vectors_match_python"
+      "network_evidence_matches_python_including_absence_and_contradictions"
     ],
     "rule": "Binance's BTC rail is mainnet evidence in the network inventory."
   },

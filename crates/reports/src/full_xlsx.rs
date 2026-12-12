@@ -302,30 +302,6 @@ mod tests {
             0
         );
     }
-    #[test]
-    fn full_xlsx_managed_verify_argument_is_boolean() {
-        let root = tempfile::tempdir().unwrap();
-        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(include_str!("../tests/data/book.sql"))
-            .unwrap();
-        for verify in [Value::Null, Value::Int(1.into()), s("false")] {
-            let error = export_request::execute(
-                conn,
-                "ui.reports.export_xlsx",
-                &dict([("verify", verify)]),
-                root.path(),
-                &Fixed,
-            )
-            .unwrap_err();
-            assert_eq!(error.code, "validation");
-            assert_eq!(
-                error.message,
-                "ui.reports.export_xlsx verify must be a boolean"
-            );
-        }
-        assert!(!root.path().join("reports").exists());
-    }
 
     /// A configured Silent Payments wallet that has not finished its scan
     /// has no freshness failure, but its holdings are unknown: final

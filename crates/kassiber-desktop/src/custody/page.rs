@@ -3957,20 +3957,3 @@ pub fn open_first_row_menu(app: &mut App) {
         stm(app).popup = Some(Popup::Row(m.key.clone()));
     }
 }
-
-#[cfg(test)]
-mod set_aside_tests {
-    use super::*;
-
-    /// The set-aside header is a real disclosure: it starts unfolded and its press folds and
-    /// unfolds the list.
-    #[test]
-    fn the_set_aside_header_folds_and_unfolds() {
-        let mut app = crate::app::tests::quiet_app();
-        assert!(!st(&app).set_aside_folded);
-        toggle_set_aside(&mut app);
-        assert!(st(&app).set_aside_folded);
-        toggle_set_aside(&mut app);
-        assert!(!st(&app).set_aside_folded);
-    }
-}

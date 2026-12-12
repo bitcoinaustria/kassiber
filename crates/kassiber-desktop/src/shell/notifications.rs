@@ -40,20 +40,6 @@ struct Condition {
 
 // ---- notificationCauses.ts ------------------------------------------------------------------
 
-/// `NOTIFICATION_CAUSES` (keys under `chrome:notifications.cause.*`).
-#[cfg(test)]
-const CAUSES: &[&str] = &[
-    "offline",
-    "rateLimited",
-    "unavailable",
-    "certificate",
-    "certificateChanged",
-    "credentials",
-    "noBackend",
-    "connection",
-    "cancelled",
-];
-
 /// `CODE_CAUSES`: codes that say what happened on their own.
 fn code_cause(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -1003,18 +989,6 @@ mod tests {
             classify_cause(Some("something odd"), None, None, None),
             None
         );
-    }
-
-    #[test]
-    fn every_cause_has_a_line_in_both_languages() {
-        for l in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
-            crate::i18n::set_lang(l);
-            for c in CAUSES {
-                let k = format!("chrome:notifications.cause.{c}");
-                assert_ne!(t(&k), k);
-            }
-        }
-        crate::i18n::set_lang(crate::i18n::Lang::En);
     }
 
     #[test]

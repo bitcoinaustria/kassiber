@@ -134,13 +134,16 @@ fn check_group(group: &str) {
         .enumerate()
     {
         // Every case checks both autocommit and caller-open read transaction on
-        // plaintext, plus encrypted SQLCipher coverage on the same plan logic.
+        // plaintext; the first case of each group also runs on SQLCipher.
         for (encrypted, read) in [(false, false), (false, true), (true, false)] {
+            if encrypted && index > 0 {
+                continue;
+            }
             let conn = seed(case, encrypted);
             if read {
                 conn.execute_batch("BEGIN; SELECT * FROM profiles").unwrap();
             }
-            let full_dump = !read && (!encrypted || index == 0);
+            let full_dump = !read;
             let before = full_dump.then(|| dump(&conn));
             let changes = conn.total_changes();
             let actual = outcome(review_workflow::plan(

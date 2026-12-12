@@ -1165,18 +1165,20 @@ mod tests {
                     case["name"].as_str().unwrap(),
                 );
                 // The PDF renders this same report in the shared design, the
-                // same bytes every time (repeat-verified on the first two cases).
-                let pdf = exit_pdf::prepare(conn, &args, &Fixed).unwrap();
-                assert!(pdf.files[0].bytes.starts_with(b"%PDF-"), "{}", case["name"]);
+                // same bytes every time. Rendering is the slow part and the
+                // model above is checked for every case, so only the first
+                // two cases render (twice, to compare the bytes).
                 if pdf_checked < 2 {
+                    let pdf = exit_pdf::prepare(conn, &args, &Fixed).unwrap();
+                    assert!(pdf.files[0].bytes.starts_with(b"%PDF-"), "{}", case["name"]);
                     let again = exit_pdf::prepare(conn, &args, &Fixed).unwrap();
                     assert!(
                         pdf.files[0].bytes == again.files[0].bytes,
                         "{} PDF bytes repeat",
                         case["name"]
                     );
+                    pdf_checked += 1;
                 }
-                pdf_checked += 1;
                 check_assumed_price(conn, &args, &report, case["name"].as_str().unwrap());
             }
             conn.execute_batch("ROLLBACK TO exit_vector; RELEASE exit_vector")

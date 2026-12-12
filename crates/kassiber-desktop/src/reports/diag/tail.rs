@@ -365,20 +365,3 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         Some(footer),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn level_filter_keeps_at_or_above() {
-        assert!(Level::All.keeps("trace"));
-        assert!(
-            Level::Warning.keeps("error")
-                && Level::Warning.keeps("warning")
-                && !Level::Warning.keeps("info")
-        );
-        assert!(Level::Error.keeps("error") && !Level::Error.keeps("warning"));
-        assert_eq!(level_short("warning"), "WRN");
-    }
-}

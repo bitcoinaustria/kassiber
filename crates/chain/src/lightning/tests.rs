@@ -51,6 +51,10 @@ pub(super) fn projected(snapshot: ProfitabilitySnapshot) -> Value {
     ])
 }
 
+/// The 581 frozen LND vectors: snapshot, AI snapshot and projection, plus
+/// the exact reads each one issues. They run against an in-memory node that
+/// answers like the loopback fake (the last reply repeats); one vector also
+/// goes through the real HTTP route to pin the bytes on the wire.
 #[test]
 fn lnd_report_python_vectors_pin_projection_and_exact_requests() {
     let Value::List(cases) =
@@ -59,91 +63,126 @@ fn lnd_report_python_vectors_pin_projection_and_exact_requests() {
         panic!("fixture cases");
     };
     assert_eq!(cases.len(), 581);
-    for case in cases {
-        let name = py_str(field(&case, "name"));
-        let Value::List(calls) = field(&case, "calls") else {
-            panic!("fixture calls");
-        };
-        let replies = calls
-            .iter()
-            .map(|call| {
-                (
-                    200,
-                    kassiber_pyjson::dumps(field(call, "response"), &Default::default()).unwrap(),
-                )
-            })
-            .collect();
-        let node = FakeProvider::replies(replies).unwrap();
-        let mut a = action();
-        a.window_days = u16::try_from(integer(field(&case, "window")).unwrap()).unwrap();
-        let client = LndReportClient::new(&config(node.base()), gate(), "test", a).unwrap();
-        let result = client.snapshot_checked(
+    for case in &cases {
+        let replies = vector_replies(case);
+        let client = vector_client(case, "http://127.0.0.1:1");
+        let mut requests = Vec::new();
+        let result = client.snapshot_with(
             Some(&Consent::explicit_trigger(client.request())),
             deadline(),
             || Ok(()),
+            |path, body| {
+                let method = if body.is_some() { "POST" } else { "GET" };
+                let body = body.map_or_else(String::new, |b| b.to_string());
+                requests.push(format!("{method} {path} HTTP/1.1\r\n\r\n{body}"));
+                decode(replies[(requests.len() - 1).min(replies.len() - 1)].as_bytes())
+            },
         );
-        if truthy(field(&case, "error")) {
-            // Python exceptions surface as internal errors; an AppError keeps its code.
-            let error = py_str(field(&case, "error"));
-            let code = error.strip_prefix("AppError:").unwrap_or("internal_error");
-            assert_eq!(result.unwrap_err().code, code, "{name}");
-        } else {
-            let snapshot = result.unwrap();
-            assert_eq!(
-                snapshot.to_dict(),
-                field(&case, "snapshot").clone(),
-                "{name}"
-            );
-            assert_eq!(
-                snapshot.to_ai_dict(),
-                field(&case, "ai_snapshot").clone(),
-                "{name}"
-            );
-            assert_eq!(
-                projected(snapshot.profitability()),
-                field(&case, "expected").clone(),
-                "{name}"
+        check_vector(case, result, &requests);
+    }
+    // The wire: the successful vector with the most reads, POST bodies and
+    // query strings included, through the loopback node.
+    let case = cases
+        .iter()
+        .filter(|case| !truthy(field(case, "error")))
+        .max_by_key(|case| match field(case, "calls") {
+            Value::List(calls) => calls.len(),
+            _ => 0,
+        })
+        .unwrap();
+    let node = FakeProvider::replies(vector_replies(case).into_iter().map(|r| (200, r)).collect())
+        .unwrap();
+    let client = vector_client(case, node.base());
+    let result = client.snapshot_checked(
+        Some(&Consent::explicit_trigger(client.request())),
+        deadline(),
+        || Ok(()),
+    );
+    check_vector(case, result, &node.requests());
+}
+
+fn vector_replies(case: &Value) -> Vec<String> {
+    let Value::List(calls) = field(case, "calls") else {
+        panic!("fixture calls");
+    };
+    calls
+        .iter()
+        .map(|call| kassiber_pyjson::dumps(field(call, "response"), &Default::default()).unwrap())
+        .collect()
+}
+
+fn vector_client(case: &Value, url: &str) -> LndReportClient {
+    let mut a = action();
+    a.window_days = u16::try_from(integer(field(case, "window")).unwrap()).unwrap();
+    LndReportClient::new(&config(url), gate(), "test", a).unwrap()
+}
+
+/// `requests` as raw HTTP (request line, headers, blank line, body).
+fn check_vector(case: &Value, result: Result<NodeSnapshot>, requests: &[String]) {
+    let name = py_str(field(case, "name"));
+    let Value::List(calls) = field(case, "calls") else {
+        panic!("fixture calls");
+    };
+    if truthy(field(case, "error")) {
+        // Python exceptions surface as internal errors; an AppError keeps its code.
+        let error = py_str(field(case, "error"));
+        let code = error.strip_prefix("AppError:").unwrap_or("internal_error");
+        assert_eq!(result.unwrap_err().code, code, "{name}");
+    } else {
+        let snapshot = result.unwrap();
+        assert_eq!(
+            snapshot.to_dict(),
+            field(case, "snapshot").clone(),
+            "{name}"
+        );
+        assert_eq!(
+            snapshot.to_ai_dict(),
+            field(case, "ai_snapshot").clone(),
+            "{name}"
+        );
+        assert_eq!(
+            projected(snapshot.profitability()),
+            field(case, "expected").clone(),
+            "{name}"
+        );
+    }
+    assert_eq!(requests.len(), calls.len(), "{name}");
+    for (request, call) in requests.iter().zip(calls) {
+        let mut path = py_str(field(call, "path"));
+        if let Value::Dict(params) = field(call, "params") {
+            path.push('?');
+            path.push_str(
+                &params
+                    .iter()
+                    .map(|(key, value)| {
+                        let kassiber_pyjson::Key::Str(key) = key else {
+                            panic!("query key");
+                        };
+                        format!("{}={}", key.as_str().unwrap(), py_str(value))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("&"),
             );
         }
-        let requests = node.requests();
-        assert_eq!(requests.len(), calls.len(), "{name}");
-        for (request, call) in requests.iter().zip(calls) {
-            let mut path = py_str(field(call, "path"));
-            if let Value::Dict(params) = field(call, "params") {
-                path.push('?');
-                path.push_str(
-                    &params
-                        .iter()
-                        .map(|(key, value)| {
-                            let kassiber_pyjson::Key::Str(key) = key else {
-                                panic!("query key");
-                            };
-                            format!("{}={}", key.as_str().unwrap(), py_str(value))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                );
-            }
+        assert_eq!(
+            request.lines().next().unwrap(),
+            format!("{} {path} HTTP/1.1", py_str(field(call, "method"))),
+            "{name}"
+        );
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        if matches!(field(call, "payload"), Value::Null) {
+            assert!(body.is_empty(), "{name}");
+        } else {
+            let parsed = kassiber_pytext::loads(body).unwrap();
+            let options = kassiber_pyjson::Options {
+                sort_keys: true,
+                ..Default::default()
+            };
             assert_eq!(
-                request.lines().next().unwrap(),
-                format!("{} {path} HTTP/1.1", py_str(field(call, "method"))),
+                kassiber_pyjson::dumps(&parsed, &options).unwrap(),
+                kassiber_pyjson::dumps(field(call, "payload"), &options).unwrap(),
                 "{name}"
             );
-            let body = request.split("\r\n\r\n").nth(1).unwrap();
-            if matches!(field(call, "payload"), Value::Null) {
-                assert!(body.is_empty(), "{name}");
-            } else {
-                let parsed = kassiber_pytext::loads(body).unwrap();
-                let options = kassiber_pyjson::Options {
-                    sort_keys: true,
-                    ..Default::default()
-                };
-                assert_eq!(
-                    kassiber_pyjson::dumps(&parsed, &options).unwrap(),
-                    kassiber_pyjson::dumps(field(call, "payload"), &options).unwrap(),
-                    "{name}"
-                );
-            }
         }
     }
 }

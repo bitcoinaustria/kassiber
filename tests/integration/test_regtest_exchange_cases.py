@@ -22,7 +22,8 @@ from tests.integration import regtest_demo
 from tests.integration.regtest_demo import run_cli
 from tests.integration.regtest_exchange_cases import EXPECTED, FAST_TXIDS, native_replay_lifecycle, write_exports
 from tests.integration.runtime_parity import (
-    Masker, canonical, child_env, jsonable, load_golden, masked_book, scrub_paths, write_golden,
+    Masker, canonical, child_env, jsonable, load_golden, mask_app_version, masked_book, scrub_paths,
+    write_golden,
 )
 
 RECORD = os.environ.get("KASSIBER_RECORD_GOLDENS") == "1"
@@ -124,7 +125,8 @@ class RegtestExchangeGoldenTest(unittest.TestCase):
         if RECORD:
             write_golden(GOLDEN, actual)
             self.skipTest(f"recorded {GOLDEN} from {cli.binary()}")
-        expected = load_golden(GOLDEN)
+        expected = mask_app_version(load_golden(GOLDEN))
+        actual = mask_app_version(actual)
         self.assertEqual(len(actual["steps"]), len(expected["steps"]))
         order_only = []
         for (args, want, want_blind), (got_args, got, got_blind) in zip(expected["steps"], actual["steps"]):

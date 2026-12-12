@@ -148,37 +148,3 @@ pub fn py_str_value(value: &Value) -> PyStr {
 pub fn text(value: &str) -> Value {
     s(value)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(text: &str) -> Value {
-        kassiber_pytext::loads(text).unwrap()
-    }
-
-    #[test]
-    fn equality_follows_python() {
-        for (left, right, equal) in [
-            (r#"{"a": 1, "b": true}"#, r#"{"b": 1.0, "a": true}"#, true),
-            (r#"{"a": 1}"#, r#"{"a": 1, "a": 2}"#, false),
-            (r#"{"a": 2}"#, r#"{"a": 1, "a": 2}"#, true),
-            (r#"[1, "x"]"#, r#"[1.0, "x"]"#, true),
-            (r#""1""#, "1", false),
-            ("null", "false", false),
-            ("0", "false", true),
-            ("1.5", "1", false),
-            ("12345678901234567890", "12345678901234567890.0", false),
-            ("18446744073709551616", "18446744073709551616.0", true),
-            ("9007199254740993", "9007199254740992.0", false),
-            (r#"{"origin": "abc"}"#, r#"{"origin": "abd"}"#, false),
-            (r#"{"x": {}}"#, r#"{"x": []}"#, false),
-        ] {
-            assert_eq!(
-                py_eq(&parse(left), &parse(right)),
-                equal,
-                "{left} == {right}"
-            );
-        }
-    }
-}

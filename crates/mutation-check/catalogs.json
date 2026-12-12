@@ -242,11 +242,8 @@
     "crates/journals/scripts/pipeline_mutations.json",
     "crates/journals/scripts/prebuild_binary_mutations.json",
     "crates/journals/scripts/prebuild_branch_mutations.json",
-    "crates/journals/scripts/prebuild_edge_mutations.json",
     "crates/journals/scripts/prebuild_mutations.json",
-    "crates/journals/scripts/probe_mutations.json",
     "crates/journals/scripts/process_native_mutations.json",
-    "crates/journals/scripts/recorder_mutations.json",
     "crates/journals/scripts/scalar_mutations.json"
    ],
    "cargo": [
@@ -1300,7 +1297,6 @@
     "crates/wallets/scripts/analysis_handles_mutations.json",
     "crates/wallets/scripts/analysis_index_mutations.json",
     "crates/wallets/scripts/analysis_ingestion_mutations.json",
-    "crates/wallets/scripts/analysis_legacy_mutations.json",
     "crates/wallets/scripts/analysis_mirror_mutations.json",
     "crates/wallets/scripts/analysis_ops_mutations.json",
     "crates/wallets/scripts/analysis_sources_mutations.json",

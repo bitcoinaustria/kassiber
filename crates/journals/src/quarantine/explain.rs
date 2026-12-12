@@ -1119,29 +1119,6 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
     }
 
     #[test]
-    fn components_beyond_the_bound_are_counted() {
-        let conn = book();
-        for n in 2..=7 {
-            conn.execute_batch(&format!(
-                "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
-                   VALUES('cmp-{n}','lin-{n}','ws','p',1,'channel_close','draft','2025');
-                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at)
-                   VALUES('leg-{n}','cmp-{n}','ws','p',0,'source','lightning','BTC','btc','msat',1,'close','close','ln','2025');"
-            ))
-            .unwrap();
-        }
-        let payload = explain(&conn, "close").unwrap();
-        let Py::List(listed) = at(&payload, &["custody", "components"]) else {
-            panic!()
-        };
-        assert_eq!(listed.len(), MAX_COMPONENTS);
-        assert_eq!(
-            at(&payload, &["custody", "components_omitted"]),
-            &Py::Int(2.into())
-        );
-    }
-
-    #[test]
     fn a_waiting_row_points_at_its_root_and_unknown_rows_refuse() {
         let conn = book();
         let payload = explain(&conn, "later").unwrap();

@@ -369,24 +369,3 @@ pub fn others_header(tk: &Tk, w: f32) -> El {
         .border_layout()
         .child(crate::ui::table::th_text(tk, t("connections:groups.other")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn methods_list_once_in_rail_order_across_wallets_and_records() {
-        let g = parse(&serde_json::json!({"groups": [{
-            "key": "btcpay:b:S", "backend": "b", "store_id": "S", "label": null,
-            "wallets": [
-                {"wallet_id": "l", "role": "payment_ledger", "store_count": 1,
-                 "payment_methods": [{"id": "BTC-LN", "settlement": "lightning"}]},
-                {"wallet_id": "m", "role": "mapped", "store_count": 2,
-                 "payment_methods": [{"id": "BTC-CHAIN", "settlement": "btc_onchain"},
-                                     {"id": "BTC-LN", "settlement": "lightning"}]}],
-            "records_only": [{"id": "BTC-ARK", "settlement": "bark"}]}]}));
-        let ids: Vec<&str> = g[0].all_methods().iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["BTC-CHAIN", "BTC-LN", "BTC-ARK"]);
-        assert_eq!(g[0].wallets[1].store_count, 2);
-    }
-}

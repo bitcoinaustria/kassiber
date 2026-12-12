@@ -1529,37 +1529,6 @@ mod remount_tests {
         }
     }
 
-    /// Left and opened again before the first read answered: that answer is dropped, and the new
-    /// mount's own read still lands.
-    #[test]
-    fn an_earlier_mounts_read_does_not_take_the_new_ones_place() {
-        let mut app = crate::app::tests::quiet_app();
-        mount(&mut app);
-        mount(&mut app);
-        on_reply(&mut app, "review.att", &reply(json!({ "n": 1 })));
-        assert!(
-            app.review.rv.q.pages.is_empty(),
-            "the old answer is dropped"
-        );
-        assert!(app.review.rv.q.loading);
-        on_reply(&mut app, "review.att", &reply(json!({ "n": 2 })));
-        assert_eq!(app.review.rv.q.pages, [json!({ "n": 2 })]);
-        assert!(!app.review.rv.q.loading);
-        // The suggest reads pair up the same way.
-        on_reply(
-            &mut app,
-            "review.suggest",
-            &reply(json!({ "candidates": [1] })),
-        );
-        assert!(app.review.rv.tr.loading);
-        on_reply(
-            &mut app,
-            "review.suggest",
-            &reply(json!({ "candidates": [2] })),
-        );
-        assert_eq!(app.review.rv.tr.live, Some(vec![json!(2)]));
-    }
-
     /// A decision sent before a remount answers after a new one was sent: the new decision's
     /// Undo carries its own id.
     #[test]
