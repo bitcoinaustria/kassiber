@@ -1108,11 +1108,15 @@ surfaces use a nearly opaque fill without backdrop blur, turns snap to quarter
 turns and the transaction graph draws its 2.5D view. A window on a software GPU
 also gets reduced motion. `KASSIBER_REDUCED_EFFECTS=1` enables these changes on
 any renderer. With `=0`, a GPU uses full effects. The CPU painter always keeps
-the compatible view. On every renderer, masked editors keep their outlines
-and accept typing, paste and assistive editing actions. Screen readers can
-focus and edit the fields without receiving their contents. Rune's protected
-editing mode disables copy, cut, undo and input method composition while
-masked. Editing a masked field clears its undo history.
+the compatible view.
+
+On every renderer, masked editors keep their outlines. Assistive tools can
+focus them as protected fields without receiving their contents. Type or
+paste after focusing the field. The macOS accessibility adapter also accepts
+direct value changes. The Linux AT-SPI and Windows UI Automation adapters
+omit their direct text setters for these protected fields. Rune disables
+copy, cut, undo and input method composition while masked. Editing a masked
+field clears its undo history.
 
 The evidence source picker numbers hidden transactions so its menu and
 selected value don't reveal transaction IDs, dates or wallet names. The
