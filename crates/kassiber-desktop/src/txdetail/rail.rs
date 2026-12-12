@@ -319,10 +319,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             true,
         )
         .help(t("transactions:attachments.reuseEvidenceHelp"))
-        .on_press(|a: &mut App| {
-            let c = super::dialogs::reuse_candidates(a);
-            super::actions::open_reuse(a, &c);
-        })
+        .on_press(super::actions::open_reuse)
     });
     c = c.child(head.child(tail.child(attach).child(links).children(reuse)));
     if !list.is_empty() {

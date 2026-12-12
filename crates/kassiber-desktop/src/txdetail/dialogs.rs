@@ -2,6 +2,7 @@
 //! (AttachLinksDialog), Reuse evidence (TransactionEvidenceReuseDialog.tsx), the revert
 //! confirmation, and the split payout card (TransactionSplitPayoutCard.tsx).
 
+use crate::gpu::Frost;
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
@@ -123,8 +124,7 @@ fn dialog_capped(
         .role("dialog")
         .w(w)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .clip_rounded(tk.r(1.0))
@@ -426,8 +426,29 @@ fn close_links(a: &mut App) {
     }
 }
 
-/// Every loaded row except the current one: `(id, "txnId · date · wallet")`.
-pub fn reuse_candidates(app: &App) -> Vec<(String, String)> {
+/// Keep the ID for selection, but never send private labels to the trigger, tooltip
+/// or open list. The ordinal distinguishes choices without naming the transaction.
+fn reuse_label(index: usize, hidden: bool, label: impl FnOnce() -> String) -> String {
+    if hidden {
+        format!("{} · {}", t("common:state.hidden"), index + 1)
+    } else {
+        label()
+    }
+}
+
+#[test]
+fn private_reuse_choices_are_distinct_without_the_transaction_label() {
+    let first = reuse_label(0, true, || panic!("private label requested"));
+    let second = reuse_label(1, true, || panic!("private label requested"));
+    assert_ne!(first, second);
+    assert_eq!(
+        reuse_label(0, false, || "tx · date · wallet".into()),
+        "tx · date · wallet"
+    );
+}
+
+/// Every loaded row except the current one, with its display label.
+pub(super) fn reuse_candidates(app: &App) -> Vec<(String, String)> {
     let current = app
         .detail
         .open
@@ -444,11 +465,10 @@ pub fn reuse_candidates(app: &App) -> Vec<(String, String)> {
         .filter(|t| t.id != current && seen.insert(t.id.clone()))
         .take(200)
         .map(|t| {
-            // `transactionOptionLabel`: the full `txnId`, date and wallet.
             let txn = if t.external_id.is_empty() {
-                t.id.clone()
+                &t.id
             } else {
-                t.external_id.clone()
+                &t.external_id
             };
             let date = crate::format::tx_date(&t.date, t.conf > 0.0);
             (t.id.clone(), format!("{txn} · {date} · {}", t.account))
@@ -456,15 +476,82 @@ pub fn reuse_candidates(app: &App) -> Vec<(String, String)> {
         .collect()
 }
 
+#[test]
+fn reuse_keeps_focused_ordinals_bound_to_the_same_source_until_reopened() {
+    use crate::{app::Load, model::Snapshot};
+    use rune::{AppSpec, Env, Key, KeyEvent};
+    let size = (1024.0, 900.0);
+    let spec = AppSpec::new("reuse", size, crate::app::tests::quiet_app, |app, _| {
+        let mut layer = Vec::new();
+        reuse(
+            app,
+            &app.tk(),
+            app.detail.open.as_ref().unwrap(),
+            &mut layer,
+        );
+        rune_kit::root(col(), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.0));
+    let snapshot = |ids: &[&str]| {
+        Load::Ready(Snapshot {
+            txs: ids
+                .iter()
+                .map(|id| crate::model::Tx {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    super::open(&mut rt.state, "target", "details");
+    rt.state.overview = snapshot(&["tx-first", "tx-focused"]);
+    super::actions::open_reuse(&mut rt.state);
+    toggle_select(&mut rt.state, Select::ReuseSource);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    rt.state.overview = snapshot(&["tx-new", "tx-first", "tx-focused"]);
+    rt.state.prefs.privacy = crate::app::Privacy::HideAmounts;
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("tx-focused") && !tree.contains("tx-first"));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    let source = |a: &App| {
+        a.detail
+            .open
+            .as_ref()
+            .unwrap()
+            .reuse
+            .as_ref()
+            .unwrap()
+            .source
+            .clone()
+    };
+    assert_eq!(source(&rt.state).as_deref(), Some("tx-focused"));
+    close_reuse(&mut rt.state);
+    super::actions::open_reuse(&mut rt.state);
+    assert_eq!(source(&rt.state).as_deref(), Some("tx-new"));
+}
+
 fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let hide = app.prefs.hide_sensitive();
     let Some(re) = &o.reuse else { return };
-    let cands = reuse_candidates(app);
     let current = re.source.clone().unwrap_or_default();
-    let current_label = cands
+    let current_label = re
+        .candidates
         .iter()
-        .find(|c| c.0 == current)
-        .map(|c| c.1.clone())
+        .enumerate()
+        .find(|(_, c)| c.0 == current)
+        .map(|(i, c)| reuse_label(i, hide, || c.1.clone()))
         .unwrap_or_else(|| t("transactions:evidenceReuse.chooseTransaction"));
     // The open list mounts above the dialog (after it), or its modal would cover it.
     let mut popups = Vec::new();
@@ -473,7 +560,11 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
             tk,
             &mut popups,
             "txd-reuse-source",
-            cands.clone(),
+            re.candidates
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label))| (id.clone(), reuse_label(i, hide, || label.clone())))
+                .collect(),
             &current,
             super::actions::pick_reuse_source,
         );
@@ -613,10 +704,10 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                                 true,
                             )
                             .w_full()
-                            .select_trigger(o.select == Some(Select::ReuseSource), |a: &mut App| {
-                                toggle_select(a, Select::ReuseSource)
-                            })
-                            .blur(if hide { 3.5 } else { 0.0 }),
+                            .select_trigger(
+                                o.select == Some(Select::ReuseSource),
+                                |a: &mut App| toggle_select(a, Select::ReuseSource),
+                            ),
                         ),
                 )
                 .child(

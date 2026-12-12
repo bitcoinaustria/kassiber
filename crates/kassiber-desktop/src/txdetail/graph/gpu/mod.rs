@@ -36,9 +36,10 @@ pub const MARK_BASE: u32 = 0x4b47_0000;
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the GPU view draws (a compositor is installed and its pipelines built).
+/// Whether the GPU view draws (a compositor is installed, its pipelines built, and the window
+/// doesn't keep to the CPU renderer, `crate::gpu`).
 pub fn available() -> bool {
-    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed)
+    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed) && !crate::gpu::cpu_safe()
 }
 
 /// What one view asks the compositor to draw.
@@ -982,11 +983,31 @@ pub struct GlassCompositor {
     /// A job's rendered size lagged its slot this frame: draw another.
     pending: bool,
     drew: bool,
+    /// The device whose adapter `crate::gpu` last saw.
+    observed: Option<DeviceKey>,
 }
 
 impl Compositor<App> for GlassCompositor {
     fn render(&mut self, f: &mut Frame<'_, App>) {
+        // A fallback frame must not keep a previous device's resize redraw alive.
+        self.pending = false;
         let key = f.device_key();
+        // The adapter decides reduced effects (`crate::gpu`): a change rebuilds the view under it.
+        if self.observed != Some(key) {
+            self.observed = Some(key);
+            if crate::gpu::observe(f.device) {
+                f.rt.invalidate();
+            }
+        }
+        // While the view keeps to the CPU renderer (a software adapter here) the views draw the
+        // 2.5D fallback (`available`): no pipelines.
+        if crate::gpu::cpu_safe() {
+            self.pipes = None;
+            self.views.clear();
+            f.draw_ui();
+            self.drew = false;
+            return;
+        }
         if !FAILED.load(Ordering::Relaxed) && self.pipes.as_ref().is_none_or(|p| p.key != key) {
             self.views.clear();
             // A device that can't build the pipelines (validation, out of memory) turns the GPU
@@ -1033,7 +1054,6 @@ impl Compositor<App> for GlassCompositor {
         for v in self.views.values_mut() {
             v.seen = false;
         }
-        self.pending = false;
         // The part of each slot its scroll viewports show (window device pixels, x0 y0 x1 y1).
         let mut visible: HashMap<u32, [f32; 4]> = HashMap::new();
         for (mark, job) in &jobs {

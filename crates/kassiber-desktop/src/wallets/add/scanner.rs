@@ -9,6 +9,7 @@
 //! scan stops the camera on its last frame, dimmed. Headless runs and platforms without
 //! capture show the web's "no camera" state ("Camera not found.").
 
+use crate::gpu::Frost;
 use rune::{Color, Cx, El, Key, KeyEvent, Shadow, Tx, col, el, row, text};
 
 use super::bbqr::{self, Collector, Progress, ScanMode, ScanResult};
@@ -849,8 +850,7 @@ fn mount(
         .w(width)
         .max_h(max_h)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(if tk.dark { 16.0 } else { 12.0 })
+        .frost(tk.background.alpha(0.8), if tk.dark { 16.0 } else { 12.0 })
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()

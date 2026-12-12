@@ -27,6 +27,7 @@ pub mod scanner;
 mod setup;
 mod submit;
 
+use crate::gpu::Frost;
 use std::collections::HashMap;
 
 use rune::{Color, Cx, El, Key, KeyEvent, Shadow, TextEdit, Tx, col, el, row, text};
@@ -916,8 +917,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .w(width)
         .h(height)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(if tk.dark { 16.0 } else { 12.0 })
+        .frost(tk.background.alpha(0.8), if tk.dark { 16.0 } else { 12.0 })
         .transition(crate::shell::dialog_enter())
         .border(1.0, rim)
         .border_layout()

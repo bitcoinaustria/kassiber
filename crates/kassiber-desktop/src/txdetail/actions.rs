@@ -503,10 +503,12 @@ pub fn rail_label(a: &Value) -> String {
 
 // ---- Evidence reuse (§6.2) ---------------------------------------------------------------------
 
-pub fn open_reuse(app: &mut App, candidates: &[(String, String)]) {
+pub fn open_reuse(app: &mut App) {
+    let candidates = super::dialogs::reuse_candidates(app);
     let first = candidates.first().map(|c| c.0.clone());
     if let Some(o) = app.detail.open.as_mut() {
         o.reuse = Some(Reuse {
+            candidates,
             source: first.clone(),
             list: None,
             selected: vec![],

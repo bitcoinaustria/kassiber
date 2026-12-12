@@ -19,6 +19,7 @@ mod daemon;
 mod demo;
 mod fixtures;
 mod format;
+mod gpu;
 mod i18n;
 mod icons;
 mod kinds;
@@ -140,6 +141,12 @@ const MONO: &str = "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospa
 /// shell (or alone, when the shell is what fails) instead of ending the app.
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     i18n::set_lang(app.prefs.lang);
+    // What draws this run (`gpu`): the CPU renderer keeps the view to what it draws, and a
+    // software GPU (or KASSIBER_REDUCED_EFFECTS=1) draws with reduced motion: fewer frames.
+    gpu::observe_renderer(cx.renderer_kind());
+    if gpu::reduced_effects() {
+        cx.reduced_motion(true);
+    }
     let tk = app.tk();
     // Windows: Rune draws the caption buttons over the title bar's right end. Their symbols follow
     // the app's theme, not the system's light or dark setting.
@@ -964,8 +971,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("detail-reuse", |a| {
         txdetail::scene_open(a, "details", |_| true);
-        let c = txdetail::dialogs::reuse_candidates(a);
-        txdetail::actions::open_reuse(a, &c);
+        txdetail::actions::open_reuse(a);
         txdetail::settle(a);
         for _ in 0..100 {
             a.pump();
