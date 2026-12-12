@@ -200,6 +200,16 @@ pub const ERROR_DETAIL_CODES: [&str; 13] = [
 /// `_AI_TOOL_ERROR_DETAILS_MAX_CHARS`.
 pub(crate) const ERROR_DETAILS_MAX_CHARS: usize = 12_000;
 
+pub(crate) fn bounded_details(details: Value) -> Option<Value> {
+    let safe = redact_ai_tool_result(&kassiber_envelope::json_ready(details));
+    let encoded = kassiber_pyjson::dumps(
+        &safe,
+        &kassiber_pyjson::Options::new().sort_keys(true).compact(),
+    )
+    .ok()?;
+    (encoded.chars().count() <= ERROR_DETAILS_MAX_CHARS).then_some(safe)
+}
+
 /// `_ai_default_remediation(code, entry)`: code-level remediation for errors
 /// raised without a specific target.
 fn default_remediation(code: &str, entry: Option<&str>) -> Option<Value> {
@@ -281,13 +291,7 @@ pub fn tool_result_from_app_error(error: &AppError, entry: Option<&str>) -> Valu
             .cloned()
             .collect();
         if !details.is_empty() {
-            let safe = redact_ai_tool_result(&kassiber_envelope::json_ready(Value::Dict(details)));
-            let encoded = kassiber_pyjson::dumps(
-                &safe,
-                &kassiber_pyjson::Options::new().sort_keys(true).compact(),
-            )
-            .unwrap_or_default();
-            if encoded.chars().count() <= ERROR_DETAILS_MAX_CHARS {
+            if let Some(safe) = bounded_details(Value::Dict(details)) {
                 kassiber_envelope::set(&mut result, "details", safe);
             } else {
                 kassiber_envelope::set(&mut result, "details_truncated", Value::Bool(true));
@@ -857,17 +861,13 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
     let Some(Value::List(advertised)) = get(state, "advertised_tools") else {
         unreachable!("checked above");
     };
-    let added: Vec<&ToolEntry> = definitions
-        .iter()
-        .copied()
-        // Only the chat loop with a staged table can grant these tools.
-        .filter(|tool| !crate::workbook::TOOL_NAMES.contains(&tool.name.as_str()))
-        .filter(|tool| {
-            !advertised
-                .iter()
-                .any(|name| matches!(name, Value::Str(name) if name.is(tool.provider_name())))
-        })
-        .collect();
+    let (offered, mut added): (Vec<_>, Vec<_>) = definitions.iter().copied().partition(|tool| {
+        advertised
+            .iter()
+            .any(|name| matches!(name, Value::Str(name) if name.is(tool.provider_name())))
+    });
+    // Only the chat loop with a staged table can grant these tools.
+    added.retain(|tool| !crate::workbook::TOOL_NAMES.contains(&tool.name.as_str()));
     let added_names: Vec<Value> = added.iter().map(|tool| s(tool.provider_name())).collect();
     let mut advertised = advertised.clone();
     advertised.extend(added_names.iter().cloned());
@@ -887,10 +887,7 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
                 dict([
                     ("areas", Value::List(areas)),
                     ("added_tools", Value::List(added_names)),
-                    (
-                        "already_offered",
-                        Value::Int((definitions.len() - added.len()).into()),
-                    ),
+                    ("already_offered", Value::from(offered.len())),
                 ]),
             ),
         ),

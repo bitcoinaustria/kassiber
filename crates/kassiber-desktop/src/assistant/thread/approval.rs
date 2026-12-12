@@ -328,10 +328,14 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             }
             for issue in ["blockers", "warnings"] {
                 for warning in w[issue].as_array().into_iter().flatten() {
-                    dl = dl.child(detail(
-                        "assistant:consent.workbook.check",
-                        text_of(&warning["message"]),
-                    ));
+                    let code = warning["code"].as_str().unwrap_or_default();
+                    let key = format!("assistant:consent.workbook.checks.{code}");
+                    let message = if crate::i18n::has(&key) {
+                        tr(&key, &[("wallet", &text_of(&warning["wallet"]))])
+                    } else {
+                        text_of(&warning["message"])
+                    };
+                    dl = dl.child(detail("assistant:consent.workbook.check", message));
                 }
             }
         }

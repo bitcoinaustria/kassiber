@@ -648,6 +648,25 @@
   },
   "consent": {
     "workbook": {
+      "checks": {
+        "no_such_key": "Dieser Schlüsselverweis fehlt in der Datei.",
+        "other_network": "Der Schlüssel gehört zu einem anderen Bitcoin-Netzwerk als dieses Buch.",
+        "unsupported_script_type": "Wähle für den erweiterten öffentlichen Schlüssel p2pkh, p2sh-p2wpkh, p2wpkh oder p2tr.",
+        "script_types_needed": "Keine Adresse in der Datei verrät den Skripttyp. Wähle den Typ, den die Wallet verwendet hat.",
+        "script_type_conflict": "Der Schlüssel oder Deskriptor gibt den Skripttyp bereits vor.",
+        "already_in_book": "Die Wallet „{{wallet}}“ beobachtet diesen Schlüssel bereits.",
+        "overlapping_wallet": "Prüfe Überschneidungen mit aktuellen und früheren Wallets. Wähle nur fehlende Zweige aus.",
+        "shares_keys_with_wallet": "Prüfe, ob sich Adressen mit „{{wallet}}“ überschneiden, um Doppelzählungen zu vermeiden.",
+        "same_wallet_twice": "Zwei Wallets im Plan decken denselben Zweig ab. Behalte nur eine.",
+        "label_taken": "Dieser Wallet-Name ist bereits vergeben.",
+        "unknown_account": "Wähle ein vorhandenes Konto in diesem Buch.",
+        "wallet_config_refused": "Die Wallet-Konfiguration ist ungültig.",
+        "checksum_invalid": "Die Prüfsumme ist ungültig. Prüfe die Originaldatei.",
+        "not_a_valid_descriptor": "Der Wallet-Deskriptor ist ungültig.",
+        "not_a_valid_key": "Der erweiterte öffentliche Schlüssel ist ungültig.",
+        "cosigner_key_only": "Ein einzelner Schlüssel reicht nicht aus. Verwende den vollständigen Multisig-Deskriptor.",
+        "not_supported_as_a_wallet": "Kassiber kann diese Wallet mit den vorliegenden Angaben nicht beobachten."
+      },
       "walletTitle": "Wallets zur Beobachtung hinzufügen",
       "linkTitle": "Beleglink speichern",
       "own": "Das sind meine Wallets",

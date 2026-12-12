@@ -648,6 +648,25 @@
   },
   "consent": {
     "workbook": {
+      "checks": {
+        "no_such_key": "This key reference is missing from the file.",
+        "other_network": "The key belongs to a different Bitcoin network than this book.",
+        "unsupported_script_type": "Use p2pkh, p2sh-p2wpkh, p2wpkh or p2tr for an extended public key.",
+        "script_types_needed": "No address in the file identifies the script type. Choose the type the wallet used.",
+        "script_type_conflict": "The key or descriptor already specifies the script type.",
+        "already_in_book": "The wallet “{{wallet}}” already watches this key.",
+        "overlapping_wallet": "Check for overlap with active or previous wallets. Select only missing branches.",
+        "shares_keys_with_wallet": "Check for shared addresses with “{{wallet}}” to avoid double counting.",
+        "same_wallet_twice": "Two wallets in the plan cover the same branch. Keep only one.",
+        "label_taken": "This wallet name is already in use.",
+        "unknown_account": "Choose an existing account in this book.",
+        "wallet_config_refused": "This wallet configuration failed validation.",
+        "checksum_invalid": "The checksum is invalid. Check the original file.",
+        "not_a_valid_descriptor": "The wallet descriptor is invalid.",
+        "not_a_valid_key": "The extended public key is invalid.",
+        "cosigner_key_only": "A single cosigner key is insufficient. Use the complete multisig descriptor.",
+        "not_supported_as_a_wallet": "Kassiber cannot watch this wallet as specified."
+      },
       "walletTitle": "Add watch-only wallets",
       "linkTitle": "Keep a document link",
       "own": "These wallets are mine",

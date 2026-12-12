@@ -2142,8 +2142,10 @@ A chat attachment can be imported, not only analyzed.
 the staged file inside a rolled-back savepoint and returns its exact effect
 with a plan digest, the file's SHA-256 and the book's input version;
 `ui_wallets_import_attachment_apply` repeats it and commits only when all three
-still match, after once-only consent. The approval row shows the plan the daemon
-recomputes then, and its summary names the row count and target. When the
+still match. Approval mode shows the recomputed plan, row count and target
+for one decision. Auto and Full access can approve this reversible local
+import immediately. Adding wallets and saving private workbook links always
+require separate confirmation. When the
 book keeps values the file states differently, the plan, its digest and the
 apply result carry `corrections_ignored` as counts per field and the first 20
 transaction ids, never the values; a file whose rows look like rows the book

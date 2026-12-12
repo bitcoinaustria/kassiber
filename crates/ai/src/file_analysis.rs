@@ -89,7 +89,6 @@ pub const COLUMN_NOT_IN_FILE: &str = "column_not_in_file";
 /// The file's columns a [`COLUMN_NOT_IN_FILE`] error lists, and their size
 /// together, so the details stay under the executor's bound.
 const ERROR_COLUMNS_MAX: usize = 120;
-const ERROR_COLUMNS_MAX_CHARS: usize = 6000;
 
 /// `_EGRESS_DROPPED_KEYS`: per-row messages and normalized rows.
 const DROPPED_KEYS: [&str; 2] = ["problems", "preview"];
@@ -528,32 +527,38 @@ pub(crate) fn name_file_columns(
         .iter()
         .filter(|column| **column == s(WITHHELD_HEADER))
         .count();
-    let mut listed = Vec::new();
-    let mut chars = 0;
-    for column in &columns {
-        chars += pyre::char_len(&str_of(column));
-        if listed.len() == ERROR_COLUMNS_MAX || chars > ERROR_COLUMNS_MAX_CHARS {
-            break;
+    let details_for = |n: usize| {
+        let mut shown = vec![
+            (
+                "field",
+                get(details, "field").cloned().unwrap_or(Value::Null),
+            ),
+            (
+                "column",
+                get(details, "column").cloned().unwrap_or(Value::Null),
+            ),
+            ("columns", Value::List(columns[..n].to_vec())),
+        ];
+        if withheld > 0 {
+            shown.push(("columns_withheld", Value::from(withheld)));
         }
-        listed.push(column.clone());
-    }
-    let truncated = listed.len() < columns.len();
-    let mut shown = vec![
-        (
-            "field",
-            get(details, "field").cloned().unwrap_or(Value::Null),
-        ),
-        (
-            "column",
-            get(details, "column").cloned().unwrap_or(Value::Null),
-        ),
-        ("columns", Value::List(listed)),
-    ];
-    if withheld > 0 {
-        shown.push(("columns_withheld", Value::from(withheld)));
-    }
-    if truncated {
-        shown.push(("columns_truncated", Value::Bool(true)));
+        if n < columns.len() {
+            shown.push(("columns_truncated", Value::Bool(true)));
+        }
+        dict(shown)
+    };
+    // Size the actual model copy, including JSON escapes and truncation metadata.
+    let mut high = columns.len().min(ERROR_COLUMNS_MAX);
+    if crate::executor::bounded_details(details_for(high)).is_none() {
+        let mut low = 0;
+        while low < high {
+            let mid = (low + high).div_ceil(2);
+            if crate::executor::bounded_details(details_for(mid)).is_some() {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
     }
     let hint = if withheld > 0 {
         "This file's first row is withheld from this provider: it is not a row of column names, or holds values. Do not guess a name; ask the user what the columns are called."
@@ -563,7 +568,7 @@ pub(crate) fn name_file_columns(
     ToolError::App(
         AppError::new(COLUMN_NOT_IN_FILE, error.message.clone())
             .with_hint(hint)
-            .with_details(dict(shown)),
+            .with_details(details_for(high)),
     )
 }
 
@@ -983,6 +988,28 @@ mod tests {
             panic!()
         };
         assert_eq!(listed.len(), ERROR_COLUMNS_MAX);
+        let headers = (0..40)
+            .map(|i| s(format!("{i}{}", "ä".repeat(60))))
+            .collect();
+        let error = AppError::new("validation", "m").with_details(dict([
+            ("field", s("amount")),
+            ("column", s("Qty")),
+            ("headers", Value::List(headers)),
+        ]));
+        let denial = denial_for(
+            name_file_columns(
+                ToolError::App(error),
+                &state(true),
+                &mut book,
+                "/x",
+                &Value::Null,
+            ),
+            None,
+        );
+        let details = get(&denial, "details").unwrap();
+        assert!(
+            matches!(get(details, "columns"), Some(Value::List(names)) if (1..40).contains(&names.len()))
+        );
         assert_eq!(get(details, "columns_truncated"), Some(&Value::Bool(true)));
     }
 
