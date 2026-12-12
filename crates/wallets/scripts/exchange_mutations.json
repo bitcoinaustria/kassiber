@@ -717,6 +717,26 @@
     ]
   },
   {
+    "id": "desktop-bitpanda-trading-check",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": "    refuse_trading_keys(client)?;\n    currencies(&read(client, \"/v1/currencies\")?)?;",
+    "replace": "    currencies(&read(client, \"/v1/currencies\")?)?;",
+    "rule": "The Bitpanda key check refuses a key that can trade.",
+    "expect_failing": [
+      "bitpanda_check_refuses_trading_keys_then_reads_with_both_scopes"
+    ]
+  },
+  {
+    "id": "desktop-kraken-both-histories",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "    for path in [\"/0/private/TradesHistory\", \"/0/private/Ledgers\"] {",
+    "replace": "    for path in [\"/0/private/TradesHistory\"] {",
+    "rule": "The Kraken key check reads both histories the sync needs.",
+    "expect_failing": [
+      "kraken_check_signs_the_first_page_of_both_histories"
+    ]
+  },
+  {
     "id": "desktop-probe-consent",
     "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
     "find": "    let consent = consent(&route);",
@@ -734,6 +754,16 @@
     "rule": "The key check withholds an echoed key and secret.",
     "expect_failing": [
       "checks_withhold_an_echoed_key_and_secret"
+    ]
+  },
+  {
+    "id": "desktop-read-only-verdict",
+    "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
+    "find": "(\"read_only\", read_only.map_or(Py::Null, Py::Bool)),",
+    "replace": "(\"read_only\", Py::Bool(true)),",
+    "rule": "Only an exchange that reports a key's permissions confirms it is read-only.",
+    "expect_failing": [
+      "kraken_check_signs_the_first_page_of_both_histories"
     ]
   },
   {
@@ -1568,6 +1598,16 @@
     "rule": "A row imported into a second an earlier import filled with an opposite-direction row is tagged for review with it."
   },
   {
+    "id": "exchange-same-second-profile-index",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "WHERE profile_id=?1 AND occurred_at=?3",
+    "replace": "WHERE ?1<>'' AND occurred_at=?3",
+    "expect_failing": [
+      "same_second_tagging_uses_the_profile_time_index"
+    ],
+    "rule": "Same-second tagging reads one second of one profile through the profile/time index, never by scanning the table."
+  },
+  {
     "id": "exchange-exact-msat-without-rounding",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
     "find": "    let scale = u32::try_from(exponent.checked_add(DECIMALS)?).ok()?;",
@@ -1890,6 +1930,16 @@
       "bitstamp_orders_same_second_rows_by_time_and_tags_them_across_syncs"
     ],
     "rule": "A Bitstamp sync tags rows whose same-second order across imports is uncertain."
+  },
+  {
+    "id": "bitstamp-csv-tags-same-second",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    if exchange_api::tags_same_second(request.format) {",
+    "replace": "    if request.format == Format::Bitvavo {",
+    "expect_failing": [
+      "bitstamp_csv_tags_same_second_rows_across_imports"
+    ],
+    "rule": "A Bitstamp CSV import tags rows whose same-second order across imports is uncertain."
   },
   {
     "id": "bitstamp-csv-active-ledger",
@@ -2342,6 +2392,16 @@
       "bitcoinde_malformed_pages_fail_closed"
     ],
     "rule": "A Bitcoin.de page that is not the one asked for fails closed."
+  },
+  {
+    "id": "bitcoinde-error-code-documented-only",
+    "file": "crates/wallets/src/file_import/exchange_api/bitcoinde.rs",
+    "find": "let code = known_number(at(&first, \"code\"), &documented);",
+    "replace": "let code = at(&first, \"code\").clone();",
+    "expect_failing": [
+      "bitcoinde_errors_keep_the_status_and_a_documented_code"
+    ],
+    "rule": "A Bitcoin.de error keeps only a documented code number, else \"unknown\", never the provider's value."
   },
   {
     "id": "bitcoinde-numbers-keep-their-digits",
@@ -2856,6 +2916,16 @@
     "rule": "The Bitcoin.de statement import reads only BTC, in either scope, and counts other coins as unread."
   },
   {
+    "id": "exchange-z-alias-kraken-only",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        \"XETH\" => \"ETH\".into(),\n        _ => code,",
+    "replace": "        \"XETH\" => \"ETH\".into(),\n        _ if code.starts_with('Z') && code.chars().count() == 4 => code[1..].into(),\n        _ => code,",
+    "expect_failing": [
+      "assets_follow_normalize_asset_code_and_exchange_aliases"
+    ],
+    "rule": "Only fiat fields drop Kraken's Z prefix: a four-letter Z crypto ticker (ZETA) stays as written."
+  },
+  {
     "id": "binance-reads-only-btc-histories",
     "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
     "find": "    let btc = [(\"coin\", \"BTC\")];",
@@ -3035,6 +3105,16 @@
     "expect_failing": [
       "bitvavo_sync_with_a_preview_token_refuses_a_changed_history",
       "kraken_bitcoin_only_answer_syncs_the_ledger_its_scope_reads"
+    ]
+  },
+  {
+    "id": "file-preview-token-binds-bytes",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    if file_preview_token(profile, format, file)? == token {",
+    "replace": "    if true || file_preview_token(profile, format, file)? == token {",
+    "rule": "A create or import after the asset question refuses a file that changed.",
+    "expect_failing": [
+      "the_preview_names_other_crypto_assets_and_whether_bitcoin_only_can_import"
     ]
   },
   {

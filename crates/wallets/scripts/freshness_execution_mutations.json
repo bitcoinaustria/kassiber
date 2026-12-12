@@ -30,6 +30,16 @@
     "rule": "Partial success stays stale and retains report blocking."
   },
   {
+    "id": "freshness-execution-backoff-cap",
+    "file": "crates/wallets/src/freshness/execution.rs",
+    "find": ".min(21600);",
+    "replace": ".min(30);",
+    "expect_failing": [
+      "test_freshness_execution_exponential_backoff"
+    ],
+    "rule": "Exponential backoff grows to the Python six-hour cap."
+  },
+  {
     "id": "freshness-execution-busy-rollback",
     "file": "crates/wallets/src/freshness/execution.rs",
     "find": "                    rollback(conn)?;",
@@ -48,6 +58,16 @@
       "test_freshness_execution_removed_job_never_resurrects_source"
     ],
     "rule": "A disappeared exact job discards uncommitted handler writes without recreating its source."
+  },
+  {
+    "id": "freshness-execution-dispatch-recheck",
+    "file": "crates/wallets/src/freshness/execution.rs",
+    "find": "Queue::new(conn, sources).dispatchable(profile, &id)?",
+    "replace": "Queue::new(conn, sources).job(&id).ok()",
+    "expect_failing": [
+      "test_freshness_execution_requested_dispatch_rechecks_controls"
+    ],
+    "rule": "Selected jobs must remain dispatchable after earlier handlers change pause or cooldown controls."
   },
   {
     "id": "freshness-execution-url-redaction",
@@ -98,5 +118,25 @@
       "test_native_freshness_full_book_execution_matches_python"
     ],
     "rule": "Daemon completion preserves the separate wallet sync marker write."
+  },
+  {
+    "id": "freshness-native-force-full",
+    "file": "crates/wallets/src/freshness/native.rs",
+    "find": "truthy(field(field(job, \"payload\"), \"force_full\"))",
+    "replace": "false",
+    "expect_failing": [
+      "test_native_freshness_forced_reviewed_restart_matches_python"
+    ],
+    "rule": "The effective selected job controls forced scanning across reviewed restarts."
+  },
+  {
+    "id": "freshness-execution-removal-lookalike",
+    "file": "crates/wallets/src/freshness/execution.rs",
+    "find": "\"SELECT id FROM freshness_jobs WHERE id=?\"",
+    "replace": "\"SELECT id FROM freshness_jobs WHERE id=? AND 0\"",
+    "expect_failing": [
+      "test_freshness_execution_generic_failure_and_handler_not_found"
+    ],
+    "rule": "A handler removal-shaped AppError remains a failed job when the exact job still exists."
   }
 ]

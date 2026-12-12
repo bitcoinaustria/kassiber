@@ -99,10 +99,12 @@ log/
 /crates/kassiber/tests/data/sessions/onboarding_document_profile_switch_withdraws_grants.txt
 /crates/kassiber/tests/data/sessions/onboarding_document_reviewed_rows_import_and_end_the_session.txt
 /crates/kassiber/tests/data/sessions/onboarding_identify_no_active_profile_and_sqlcipher_match_wire_bytes.txt
+/crates/kassiber/tests/data/sessions/onboarding_import_csv_with_journals_disabled.txt
 /crates/kassiber/tests/data/sessions/onboarding_import_inline_wasabi_bundle.txt
 /crates/kassiber/tests/data/sessions/onboarding_import_json_runs_the_journal_step.txt
 /crates/kassiber/tests/data/sessions/onboarding_import_refusals_keep_the_session_and_match_python.txt
 /crates/kassiber/tests/data/sessions/onboarding_ledger_preview_sqlcipher_matches_wire_bytes.txt
+/crates/kassiber/tests/data/sessions/onboarding_onchain_cancel_mid_request_and_before_registration_match_python.txt
 /crates/kassiber/tests/data/sessions/onboarding_onchain_local_answers_refusals_and_lookups_match_python.txt
 /crates/kassiber/tests/data/sessions/onboarding_reveal_encrypted_books_require_a_fresh_passphrase.txt
 /crates/kassiber/tests/data/sessions/onboarding_reveal_plaintext_acknowledgement_and_material_match_python.txt
@@ -112,6 +114,7 @@ log/
 /crates/kassiber/tests/data/sessions/review_count_journal_runs_recount_and_badges_match_python.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_matches_python.txt
 /crates/kassiber/tests/data/sessions/review_legacy_repair_apply_stores_the_same_rows_on_every_run.txt
+/crates/kassiber/tests/data/sessions/review_term_apply_pair_apply_recounts_candidates_like_python.txt
 /crates/kassiber/tests/data/sessions/settings_configure_refusals_leave_every_table_unchanged.txt
 /crates/kassiber/tests/data/sessions/settings_configure_writes_match_bytes_and_tables.txt
 /crates/kassiber/tests/data/sessions/settings_maintenance_profile_flags_commit_before_policy_validation.txt
@@ -130,6 +133,7 @@ log/
 /crates/reports/tests/data/commercial.json
 /crates/reports/tests/data/completion.json
 /crates/reports/tests/data/cross_check.json
+/crates/reports/tests/data/csv_write.json
 /crates/reports/tests/data/exit_tax.json
 /crates/reports/tests/data/export_requests.json
 /crates/reports/tests/data/export_sequences.json
@@ -269,6 +273,8 @@ log/
 /crates/wallets/tests/data/analysis_analytics.json
 /crates/wallets/tests/data/analysis_dataset_import.json
 /crates/wallets/tests/data/analysis_datasets.json
+/crates/wallets/tests/data/analysis_durable.json
+/crates/wallets/tests/data/analysis_entropy.json
 /crates/wallets/tests/data/analysis_features.json
 /crates/wallets/tests/data/analysis_grants.json
 /crates/wallets/tests/data/analysis_handles.json
@@ -279,6 +285,7 @@ log/
 /crates/wallets/tests/data/analysis_ops.json
 /crates/wallets/tests/data/analysis_sources.json
 /crates/wallets/tests/data/analysis_synchronize.json
+/crates/wallets/tests/data/analysis_traversal.json
 /crates/wallets/tests/data/analysis_views.json
 /crates/wallets/tests/data/analysis_watches.json
 /crates/wallets/tests/data/chain_analysis_dataset_preview.json
@@ -307,6 +314,7 @@ log/
 /crates/wallets/tests/vectors/python_coinfinity_imports.json
 /crates/wallets/tests/vectors/python_cointracking_imports.json
 /crates/wallets/tests/vectors/python_descriptors.json
+/crates/wallets/tests/vectors/python_document_providers.json
 /crates/wallets/tests/vectors/python_document_review.json
 /crates/wallets/tests/vectors/python_document_rows.json
 /crates/wallets/tests/vectors/python_exchange_api.json

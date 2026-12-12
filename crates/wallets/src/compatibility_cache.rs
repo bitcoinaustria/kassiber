@@ -297,6 +297,43 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn compatibility_cache_explicit_times_match_python_recheck_policy() {
+        for value in [
+            json!(null),
+            json!(""),
+            json!(0),
+            json!(0.0),
+            json!(false),
+            json!("0"),
+            json!("malformed"),
+            json!(1e30),
+            json!(1_000_000_000_000i64),
+        ] {
+            let h = json!([{"tx_hash":"a", "height":0, "timestamp":value}]);
+            assert!(changed_entries(&h, &json!({})).unwrap().2, "{value}");
+        }
+        for value in [
+            json!("2024-01-02T03:04:05Z"),
+            json!("2024-W01-2"),
+            json!(20240102),
+            json!(" 1700000000 "),
+            json!(1700000000.9),
+            json!(true),
+            json!("00"),
+            json!(0.5),
+        ] {
+            let h = json!([{"tx_hash":"a", "height":0, "timestamp":value}]);
+            assert!(!changed_entries(&h, &json!({})).unwrap().2, "{value}");
+        }
+        let h = json!([{"tx_hash":"a", "height":"2024-01-02"}]);
+        assert!(!changed_entries(&h, &json!({})).unwrap().2);
+        let h =
+            json!([{"tx_hash":"a", "height":0, "timestamp":"malformed", "blocktime":1700000000}]);
+        assert!(!changed_entries(&h, &json!({})).unwrap().2);
+    }
+
     #[test]
     fn compatibility_cache_binds_membership_source_and_dirty_history() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});

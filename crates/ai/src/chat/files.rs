@@ -846,4 +846,26 @@ mod tests {
         assert_eq!(parts.len(), 2);
         std::fs::remove_dir_all(&directory).unwrap();
     }
+
+    #[test]
+    fn files_are_chosen_by_id_and_kind() {
+        let state = dict([(
+            "chat_files",
+            Value::List(vec![
+                entry("file-1", "a.csv", "delimited", true),
+                entry("file-2", "b.pdf", "pdf", true),
+            ]),
+        )]);
+        let tables = Some(&CHAT_TABLE_KINDS[..]);
+        let chosen = ai_chat_file(&state, &dict::<&str>([]), tables).unwrap();
+        assert_eq!(get(&chosen, "id"), Some(&s("file-1")));
+        let error = ai_chat_file(&state, &dict([("file", s("file-2"))]), tables).unwrap_err();
+        assert_eq!(error.code, "ai_attachment_unsupported");
+        let error = ai_chat_file(&state, &dict([("file", s("file-9"))]), tables).unwrap_err();
+        assert_eq!(error.code, "ai_attachment_missing");
+        let error = ai_chat_file(&state, &dict::<&str>([]), None).unwrap_err();
+        assert_eq!(error.code, "ai_attachment_ambiguous");
+        let error = ai_chat_file(&dict::<&str>([]), &dict::<&str>([]), None).unwrap_err();
+        assert_eq!(error.message, "No file is attached to this chat");
+    }
 }

@@ -280,6 +280,16 @@
     "rule": "Plaintext mutations require the exact scope-specific acknowledgement."
   },
   {
+    "id": "W-config-address-shape",
+    "file": "crates/wallets/src/config.rs",
+    "find": "return Err(AppError::new(\n                \"internal_error\",\n                format!(\"'{kind}' object is not iterable\"),\n            ));",
+    "replace": "return Ok(vec![]);",
+    "expect_failing": [
+      "malformed_address_containers_fail_closed"
+    ],
+    "rule": "Malformed address containers must never become an empty watch policy."
+  },
+  {
     "id": "W-change-only-private",
     "file": "crates/wallets/src/config.rs",
     "find": "|| config.get(\"change_descriptor\").is_some_and(truthy)",
@@ -418,6 +428,36 @@
       "python_wallet_config_vectors"
     ],
     "rule": "Persist compact watch-only scan material rather than its safe projection."
+  },
+  {
+    "id": "W-snapshot-excluded",
+    "file": "crates/wallets/src/snapshot.rs",
+    "find": "AND t.excluded=0",
+    "replace": "AND 1=1",
+    "expect_failing": [
+      "python_wallet_snapshot_vectors"
+    ],
+    "rule": "Desktop wallet counts exclude inactive observations."
+  },
+  {
+    "id": "W-snapshot-freshness",
+    "file": "crates/wallets/src/snapshot.rs",
+    "find": "profile.5 != profile.6",
+    "replace": "false",
+    "expect_failing": [
+      "python_wallet_snapshot_vectors"
+    ],
+    "rule": "Journal input versions remain a delivery barrier on wallet snapshots."
+  },
+  {
+    "id": "W-snapshot-redaction",
+    "file": "crates/wallets/src/snapshot.rs",
+    "find": "projection(&samourai(&c))",
+    "replace": "projection(&c[\"samourai\"])",
+    "expect_failing": [
+      "python_wallet_snapshot_vectors"
+    ],
+    "rule": "Samourai snapshot fields are independently allowlisted."
   },
   {
     "id": "W-public-path-hardened",
@@ -4507,6 +4547,16 @@
     "rule": "Keep Strike as counterparty independently of pricing."
   },
   {
+    "id": "W-strike-default-label",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "(\"Strike\", \"strike\", \"strike_rows\")",
+    "replace": "(\"Changed\", \"strike\", \"strike_rows\")",
+    "expect_failing": [
+      "strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses"
+    ],
+    "rule": "Strike uses active custodial admission, default wallet and run counts."
+  },
+  {
     "id": "W-strike-rows",
     "file": "crates/wallets/src/file_import.rs",
     "find": "(\"Strike\", \"strike\", \"strike_rows\")",
@@ -8047,6 +8097,16 @@
     "rule": "Imports read a private stable snapshot, not the mutable original source."
   },
   {
+    "id": "W-document-original-record",
+    "file": "crates/wallets/src/file_import/document/coordinator.rs",
+    "find": "original: Some(record.clone()),",
+    "replace": "original: None,",
+    "expect_failing": [
+      "document_metadata_binding_refusals_preserve_codepoints_and_roll_back"
+    ],
+    "rule": "Retain original reviewed code points until SQL binding; lone surrogates refuse rather than becoming replacement text."
+  },
+  {
     "id": "W-document-managed-digest",
     "file": "crates/wallets/src/file_import/document/coordinator.rs",
     "find": "if field(&attachment, \"sha256\") != &s(&source_hash) {",
@@ -8097,6 +8157,16 @@
     "rule": "OCR consent belongs to its database instance."
   },
   {
+    "id": "W-document-provider-retention",
+    "file": "crates/wallets/src/file_import/document/provider/http.rs",
+    "find": "if !omit {",
+    "replace": "if false && !omit {",
+    "expect_failing": [
+      "python_document_provider_vectors"
+    ],
+    "rule": "Chat Completions sends store false unless the user explicitly opted out."
+  },
+  {
     "id": "W-document-provider-local-offline",
     "file": "crates/wallets/src/file_import/document/provider/http.rs",
     "find": "NetRequest::new(Subsystem::Ai, endpoint, tls).on_device_ai()",
@@ -8115,6 +8185,16 @@
       "document_http_fallback_is_origin_bound_and_never_weakens_retention"
     ],
     "rule": "A refusal of store false is reported without weakening retention or resending the document."
+  },
+  {
+    "id": "W-document-pdf-page-range-limit",
+    "file": "crates/wallets/src/file_import/document/pdf.rs",
+    "find": "if count > max as i64 {",
+    "replace": "if false && count > max as i64 {",
+    "expect_failing": [
+      "python_document_provider_vectors"
+    ],
+    "rule": "Selected contiguous ranges cannot exceed the reviewed page limit."
   },
   {
     "id": "W-document-pdf-dpi",
@@ -8634,6 +8714,16 @@
       "bull_routes_normalize_dedupe_and_refuse_malformed_config"
     ],
     "rule": "A malformed Bull route config refuses the sync."
+  },
+  {
+    "id": "W-sync-file-both-keys",
+    "file": "crates/wallets/src/sync/sources.rs",
+    "find": "        present(config, \"source_format\")?,",
+    "replace": "        present(config, \"source_format\").unwrap_or(Value::Null),",
+    "expect_failing": [
+      "file_route_needs_both_keys_and_provenance_routes_are_detected"
+    ],
+    "rule": "Only wallets naming both a file and a format take the file route."
   },
   {
     "id": "W-records-match-existing-only",

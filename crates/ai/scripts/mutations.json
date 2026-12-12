@@ -384,6 +384,16 @@
     "rule": "A refused custody write still commits its failed audit row."
   },
   {
+    "id": "wire-quarantine-ai-source",
+    "file": "crates/kassiber/src/real_store.rs",
+    "find": "                args,\n                source,\n            );",
+    "replace": "                args,\n                \"gui\",\n            );",
+    "expect_failing": [
+      "kassiber/black_box:test_ai_authored_writes_match_python"
+    ],
+    "rule": "An AI quarantine resolution is authored ai_tool."
+  },
+  {
     "id": "wire-review-request-redaction",
     "file": "crates/daemon/src/review.rs",
     "find": "            &kassiber_ai::redact::redact_ai_tool_result(args),",
@@ -482,6 +492,26 @@
       "a_repeated_call_id_is_denied_without_consent"
     ],
     "rule": "A call id repeated within one answer is denied without running."
+  },
+  {
+    "id": "R67-cut-off",
+    "file": "crates/ai/src/chat/turn.rs",
+    "find": "    tool_calls.clear();\n    if let Some(output) = response_output.as_mut() {",
+    "replace": "    if let Some(output) = response_output.as_mut() {",
+    "expect_failing": [
+      "cut_off_answers_drop_their_calls"
+    ],
+    "rule": "An answer cut off by its token limit or a content filter runs none of its tool calls."
+  },
+  {
+    "id": "R67-advertised",
+    "file": "crates/ai/src/chat/turn.rs",
+    "find": "let advertised = entry.is_some_and(|entry| is_advertised(entry, &self.turn.state));",
+    "replace": "let advertised = entry.is_some();",
+    "expect_failing": [
+      "a_tool_not_offered_this_turn_never_runs"
+    ],
+    "rule": "Only a tool offered this turn runs."
   },
   {
     "id": "R67-on-device-strip",
@@ -896,6 +926,16 @@
     "rule": "An AI revision or activation never makes a conversion component effective."
   },
   {
+    "id": "S12-review-route",
+    "file": "crates/ai/src/select.rs",
+    "find": "    if route == \"/review\"",
+    "replace": "    if route == \"/reviewx\"",
+    "expect_failing": [
+      "selection_matches_python"
+    ],
+    "rule": "The Review screen selects the bounded review pack."
+  },
+  {
     "id": "S12-load-tools-restricted",
     "file": "crates/ai/src/executor.rs",
     "find": "        crate::select::build_area_tools(&names, profile),\n        full_access(state),",
@@ -914,6 +954,26 @@
       "load_tools_adds_requested_areas_only_when_offered"
     ],
     "rule": "load_tools works only on turns that offered it."
+  },
+  {
+    "id": "S12-once-only-rollback",
+    "file": "crates/ai/src/consent.rs",
+    "find": "    \"ui.imports.rollback\",\n",
+    "replace": "    \"ui.imports.rollback.plan\",\n",
+    "expect_failing": [
+      "constants_match_python"
+    ],
+    "rule": "Each import rollback is its own plan-bound decision."
+  },
+  {
+    "id": "S12-planner-visuals",
+    "file": "crates/ai/src/planner.rs",
+    "find": "        plan.add(\"ui.visuals.render\", arguments);",
+    "replace": "        let _ = arguments;",
+    "expect_failing": [
+      "planner_matches_python"
+    ],
+    "rule": "A chart request plans the chart's local read."
   },
   {
     "id": "S12-summary-group",
@@ -1236,6 +1296,16 @@
     "rule": "A resumed session gets earlier files in a message of their own, which it skips."
   },
   {
+    "id": "S12-files-tool-reads-its-kinds",
+    "file": "crates/ai/src/chat/files.rs",
+    "find": "        if !reads(found) {",
+    "replace": "        if false && !reads(found) {",
+    "expect_failing": [
+      "files_are_chosen_by_id_and_kind"
+    ],
+    "rule": "A tool reads only the kinds of file it takes, by id."
+  },
+  {
     "id": "S12-history-keeps-file-cards",
     "file": "crates/ai/src/chat/history.rs",
     "find": "    let user_provenance = if exchange.user_attachments.is_empty() {",
@@ -1294,6 +1364,26 @@
       "a_rollback_runs_only_on_the_plan_the_user_saw"
     ],
     "rule": "A restricted provider never gets an import run's recorded filename."
+  },
+  {
+    "id": "S12-visual-zero-value-is-missing-price",
+    "file": "crates/ai/src/visuals.rs",
+    "find": "            if quantity.is_some_and(|q| q != 0.0) && market_value.is_none_or(|v| v == 0.0) {\n                market_value = None;\n                missing_prices += 1;\n            }\n            rows.push(dict([\n                (\"period\"",
+    "replace": "            if false {\n                market_value = None;\n                missing_prices += 1;\n            }\n            rows.push(dict([\n                (\"period\"",
+    "expect_failing": [
+      "chat_visuals_match_python"
+    ],
+    "rule": "A held balance valued at zero is a missing price, never plotted as zero."
+  },
+  {
+    "id": "S12-visual-names-own-wallets-only",
+    "file": "crates/ai/src/visuals.rs",
+    "find": "                if [\"owned\", \"ambiguous\"].contains(&ownership.as_str())",
+    "replace": "                if true",
+    "expect_failing": [
+      "chat_visuals_match_python"
+    ],
+    "rule": "A flow visual names only the user's own wallets; other parties stay generic."
   },
   {
     "id": "A-chat-resume-before-prompt",
@@ -1378,6 +1468,16 @@
     "rule": "The client withholds its own API key from every provider error."
   },
   {
+    "id": "wire-wallets-sync-payload-order",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "                if !self.request.wallets_sync {\n                    if let Some(journals) = journals.take() {",
+    "replace": "                if self.request.wallets_sync || !self.request.wallets_sync {\n                    if let Some(journals) = journals.take() {",
+    "expect_failing": [
+      "kassiber/black_box:test_mutating_tools_match_python_on_every_fixture"
+    ],
+    "rule": "A wallet sync's journal step follows the snapshot in the payload, as _wallets_sync_payload adds it."
+  },
+  {
     "id": "wire-attachment-plan-rolls-back",
     "file": "crates/wallets/src/file_import/attachment.rs",
     "find": "\"ROLLBACK TO SAVEPOINT {SAVEPOINT}; RELEASE SAVEPOINT {SAVEPOINT}\"",
@@ -1416,6 +1516,16 @@
       "kassiber/black_box:test_attachment_import_flow_matches_python"
     ],
     "rule": "An apply refuses a book whose inputs moved since its plan."
+  },
+  {
+    "id": "wire-attachment-sign-kinds-block",
+    "file": "crates/wallets/src/file_import/attachment.rs",
+    "find": "        if transfers_only_confirmed {",
+    "replace": "        if true {",
+    "expect_failing": [
+      "kassiber/black_box:test_attachment_import_plans_match_python"
+    ],
+    "rule": "Row kinds taken from the amount sign block until the user confirms a transfers-only export."
   },
   {
     "id": "wire-attachment-restricted-withheld",
@@ -1668,6 +1778,16 @@
       "kassiber/black_box:test_formerly_refused_tools_match_python"
     ],
     "rule": "The assistant reads quarantine root-cause groups natively."
+  },
+  {
+    "id": "wire-transaction-verify-read",
+    "file": "crates/daemon/src/ai_tools.rs",
+    "find": "        return transaction_verify_for_ai(daemon, raw);",
+    "replace": "        let _ = transaction_verify_for_ai;\n        return Err(AppError::new(\"not_implemented\", \"verify\"));",
+    "expect_failing": [
+      "kassiber/black_box:test_formerly_refused_tools_match_python"
+    ],
+    "rule": "The assistant verifies a row against its import evidence natively."
   },
   {
     "id": "cli-proxy-codex-speaks-responses",
@@ -2014,6 +2134,16 @@
       "readback_shows_details_only_where_the_result_did"
     ],
     "rule": "Recent-failure readback shows details only where the failed result itself showed them."
+  },
+  {
+    "id": "A-failures-core-profile",
+    "file": "crates/ai/src/select.rs",
+    "find": "            .chain(RUST_CORE_TOOL_NAMES.iter())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_tool_filter_accepts_every_public_spelling"
+    ],
+    "rule": "The core tool profile allows the recent-failures read."
   },
   {
     "id": "A-failures-no-echoes",

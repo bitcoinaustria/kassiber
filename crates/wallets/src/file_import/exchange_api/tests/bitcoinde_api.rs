@@ -224,6 +224,34 @@ fn bitcoinde_refuses_keys_that_can_write() {
     }
 }
 
+/// Errors keep the status and a documented code (else "unknown"), never
+/// Bitcoin.de's text; nothing is imported.
+#[test]
+fn bitcoinde_errors_keep_the_status_and_a_documented_code() {
+    let cases = [
+        (403, "3", "auth_error", "Bitcoin.de refused the API key (HTTP 403)", "3"),
+        (403, "14", "auth_error", "Bitcoin.de refused a method the sync needs (HTTP 403)", "14"),
+        (403, "4", "auth_error", "Bitcoin.de refused the request nonce (HTTP 403)", "4"),
+        (422, "13", "upstream_error", "Bitcoin.de Trading API is unavailable (HTTP 422)", "13"),
+        (422, "31", "protocol_error", "Bitcoin.de refused the request (HTTP 422)", "31"),
+        (401, "999", "auth_error", "Bitcoin.de refused the API key (HTTP 401)", "\"unknown\""),
+        (401, "\"3\"", "auth_error", "Bitcoin.de refused the API key (HTTP 401)", "\"unknown\""),
+        (200, "26", "protocol_error", "Bitcoin.de refused the request (HTTP 200)", "\"unknown\""),
+    ];
+    for (status, code, kind, message, shown) in cases {
+        let body = format!(r#"{{"errors":[{{"message":"bad {}","code":{code},"field":"X-API-KEY"}}],"credits":3}}"#, loopback::KEY);
+        let (_, run) = sync(Script { faults: vec![(1, status, body)], ..Script::new() });
+        let error = run.result.unwrap_err();
+        assert_eq!((error.code.as_str(), error.message.as_str(), error.retryable), (kind, message, kind == "upstream_error"), "{code}");
+        assert_eq!(json_text(error.details.as_ref().unwrap()), format!(r#"{{"http_status": {status}, "bitcoinde_error_code": {shown}}}"#));
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+    // Another status keeps the shared transport's withheld body prefix.
+    let body = format!("{}{}", "x".repeat(195), loopback::SECRET);
+    let error = refusal(Script { faults: vec![(1, 500, body)], ..Script::new() });
+    assert!(error.message.ends_with("x<reda") && !error.message.contains("synth"), "{}", error.message);
+}
+
 /// A throttled read is retried by the transport with a fresh nonce (the fake
 /// refuses one that does not rise); exhausted retries import nothing.
 #[test]

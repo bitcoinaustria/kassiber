@@ -936,6 +936,68 @@ mod tests {
             json!({"5":123,"6":124}).as_object().unwrap().clone()
         );
     }
+
+    #[test]
+    fn compatibility_cached_metadata_coercions_never_establish_complete_counts() {
+        for (value, expected) in [
+            (json!(null), 0),
+            (json!(false), 0),
+            (json!(""), 0),
+            (json!("١"), 1),
+            (json!(true), 1),
+            (json!(1.9), 1),
+            (json!(-1), -1),
+        ] {
+            assert_eq!(metadata_count(&value).unwrap(), expected.into());
+            assert_eq!(
+                count(&json!({"chain_stats":{"tx_count":value},"mempool_stats":{"tx_count":0}})),
+                None
+            );
+        }
+        assert!(metadata_count(&json!("invalid")).is_err());
+        assert_eq!(
+            count(&json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}})),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives() {
+        for output in [
+            json!({"scriptpubkey":"51"}),
+            json!({"script_hex":"51"}),
+            json!({"scriptPubKey":{"hex":"51"}}),
+            json!({"scriptPubKey":"51"}),
+        ] {
+            assert!(matches(&json!({"vin":[],"vout":[output.clone()]}), "51"));
+            assert!(matches(
+                &json!({"vin":[{"prevout":output}],"vout":[]}),
+                "51"
+            ));
+        }
+        assert!(!matches(
+            &json!({"vin":[],"vout":[{"scriptpubkey":"52"}]}),
+            "51"
+        ));
+        assert!(!matches(&json!({"vout":[{"scriptpubkey":"51"}]}), "51"));
+        let prior = BTreeMap::from([("s".into(), json!({"txids":["a"],"complete":true}))]);
+        let current = BTreeMap::from([(
+            "s".into(),
+            json!({"txids":["b"],"fingerprint":"f","complete":false}),
+        )]);
+        let p = finish_members(&prior, current, "k").0;
+        assert_eq!(p["scripts"]["s"]["txids"], json!(["a", "b"]));
+        assert_eq!(p["scripts"]["s"]["complete"], false);
+        let current = BTreeMap::from([(
+            "s".into(),
+            json!({"txids":["b"],"fingerprint":"f","complete":true}),
+        )]);
+        assert_eq!(
+            finish_members(&prior, current, "k").0["scripts"]["s"]["txids"],
+            json!(["b"])
+        );
+    }
+
     #[test]
     fn compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});

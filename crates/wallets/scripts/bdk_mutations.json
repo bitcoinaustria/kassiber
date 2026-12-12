@@ -570,6 +570,46 @@
     "rule": "Positive heights settle history dirty state."
   },
   {
+    "id": "cache-explicit-zero-time",
+    "file": "crates/wallets/src/compatibility_cache.rs",
+    "find": "value.as_str() != Some(\"0\")",
+    "replace": "true",
+    "expect_failing": [
+      "compatibility_cache_explicit_times_match_python_recheck_policy"
+    ],
+    "rule": "Zero time sentinel is still unknown, rather than settled history."
+  },
+  {
+    "id": "cache-explicit-zero-number",
+    "file": "crates/wallets/src/compatibility_cache.rs",
+    "find": "value.as_f64() != Some(0.0)",
+    "replace": "true",
+    "expect_failing": [
+      "compatibility_cache_explicit_times_match_python_recheck_policy"
+    ],
+    "rule": "Zero numeric time sentinel stays unknown."
+  },
+  {
+    "id": "cache-explicit-range",
+    "file": "crates/wallets/src/compatibility_cache.rs",
+    "find": ".and_then(kassiber_chain::format_unix_time)",
+    "replace": ".map(|_| String::new())",
+    "expect_failing": [
+      "compatibility_cache_explicit_times_match_python_recheck_policy"
+    ],
+    "rule": "Out-of-range historical timestamps do not settle history."
+  },
+  {
+    "id": "cache-count-strict",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "stats[\"chain_stats\"][\"tx_count\"]\n        .as_u64()?",
+    "replace": "metadata_count(&stats[\"chain_stats\"][\"tx_count\"]).ok().and_then(|n|u64::try_from(n).ok())?",
+    "expect_failing": [
+      "compatibility_cached_metadata_coercions_never_establish_complete_counts"
+    ],
+    "rule": "Coerced display counters must never establish complete history coverage."
+  },
+  {
     "id": "cache-member-coverage",
     "file": "crates/wallets/src/acquisition/cached.rs",
     "find": "prior.keys().all(|s| current.contains_key(s))",
@@ -578,6 +618,26 @@
       "compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership"
     ],
     "rule": "Omitted scripts retain old membership and invalidate complete status."
+  },
+  {
+    "id": "cache-member-script",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "vin.iter().any(|i| output(&i[\"prevout\"]) == script)",
+    "replace": "vin.iter().any(|i| { let _ = i; false })",
+    "expect_failing": [
+      "compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives"
+    ],
+    "rule": "Input prevouts as well as outputs can establish script membership."
+  },
+  {
+    "id": "cache-member-foreign-script",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "vout.iter().any(|o| output(o) == script)",
+    "replace": "vout.iter().any(|o| { let _ = (o,script); true })",
+    "expect_failing": [
+      "compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives"
+    ],
+    "rule": "A graph for a different script is not complete membership evidence."
   },
   {
     "id": "cache-skip-inventory",

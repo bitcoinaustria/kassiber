@@ -232,6 +232,19 @@ fn replay_held(module: &str, test: &str, hold: impl Fn(&str) -> Option<Hold>) {
 
 // tests/test_rust_freshness_queue.py
 #[test]
+fn test_freshness_queue_singleflight_force_and_running_owner() {
+    replay(
+        "queue",
+        "test_freshness_queue_singleflight_force_and_running_owner",
+    );
+}
+
+#[test]
+fn test_freshness_queue_journal_merge() {
+    replay("queue", "test_freshness_queue_journal_merge");
+}
+
+#[test]
 fn test_freshness_queue_paused_enqueue_keeps_private_checkpoint() {
     replay(
         "queue",
@@ -244,6 +257,30 @@ fn test_freshness_queue_recovery_excludes_graph_and_other_profiles() {
     replay(
         "queue",
         "test_freshness_queue_recovery_excludes_graph_and_other_profiles",
+    );
+}
+
+#[test]
+fn test_freshness_queue_dispatch_rechecks_pause_cooldown_profile_and_running() {
+    replay(
+        "queue",
+        "test_freshness_queue_dispatch_rechecks_pause_cooldown_profile_and_running",
+    );
+}
+
+#[test]
+fn test_freshness_queue_due_order_and_timestamp_boundaries() {
+    replay(
+        "queue",
+        "test_freshness_queue_due_order_and_timestamp_boundaries",
+    );
+}
+
+#[test]
+fn test_freshness_queue_state_precedence_and_preservation() {
+    replay(
+        "queue",
+        "test_freshness_queue_state_precedence_and_preservation",
     );
 }
 
@@ -264,6 +301,22 @@ fn test_freshness_queue_redacts_results_and_retains_private_state() {
 }
 
 #[test]
+fn test_freshness_queue_removed_progress_cannot_recreate_source() {
+    replay(
+        "queue",
+        "test_freshness_queue_removed_progress_cannot_recreate_source",
+    );
+}
+
+#[test]
+fn test_freshness_queue_policy_updates_and_invalid_class() {
+    replay(
+        "queue",
+        "test_freshness_queue_policy_updates_and_invalid_class",
+    );
+}
+
+#[test]
 fn test_freshness_queue_redaction_key_collisions_and_surrogates() {
     replay(
         "queue",
@@ -272,10 +325,26 @@ fn test_freshness_queue_redaction_key_collisions_and_surrogates() {
 }
 
 #[test]
+fn test_freshness_queue_selected_batches_and_duplicates() {
+    replay(
+        "queue",
+        "test_freshness_queue_selected_batches_and_duplicates",
+    );
+}
+
+#[test]
 fn test_freshness_admission_is_inert_and_matches_source_plan() {
     replay(
         "admission",
         "test_freshness_admission_is_inert_and_matches_source_plan",
+    );
+}
+
+#[test]
+fn test_freshness_admission_refuses_unsupported_whole_shapes() {
+    replay(
+        "admission",
+        "test_freshness_admission_refuses_unsupported_whole_shapes",
     );
 }
 
@@ -305,6 +374,11 @@ fn test_freshness_execution_success_checkpoint_and_progress() {
 }
 
 #[test]
+fn test_freshness_execution_exponential_backoff() {
+    replay("execution", "test_freshness_execution_exponential_backoff");
+}
+
+#[test]
 fn test_freshness_execution_database_busy_rolls_back_and_retries() {
     replay(
         "execution",
@@ -321,10 +395,26 @@ fn test_freshness_execution_errors_and_ui_redaction() {
 }
 
 #[test]
+fn test_freshness_execution_generic_failure_and_handler_not_found() {
+    replay(
+        "execution",
+        "test_freshness_execution_generic_failure_and_handler_not_found",
+    );
+}
+
+#[test]
 fn test_freshness_execution_removed_job_never_resurrects_source() {
     replay(
         "execution",
         "test_freshness_execution_removed_job_never_resurrects_source",
+    );
+}
+
+#[test]
+fn test_freshness_execution_requested_dispatch_rechecks_controls() {
+    replay(
+        "execution",
+        "test_freshness_execution_requested_dispatch_rechecks_controls",
     );
 }
 
@@ -334,6 +424,30 @@ fn test_native_freshness_full_book_execution_matches_python() {
     replay(
         "native",
         "test_native_freshness_full_book_execution_matches_python",
+    );
+}
+
+#[test]
+fn test_native_freshness_negative_balance_repair_matches_python() {
+    replay(
+        "native",
+        "test_native_freshness_negative_balance_repair_matches_python",
+    );
+}
+
+#[test]
+fn test_native_freshness_rescan_after_apply_matches_python() {
+    replay(
+        "native",
+        "test_native_freshness_rescan_after_apply_matches_python",
+    );
+}
+
+#[test]
+fn test_native_freshness_forced_reviewed_restart_matches_python() {
+    replay(
+        "native",
+        "test_native_freshness_forced_reviewed_restart_matches_python",
     );
 }
 
@@ -396,6 +510,25 @@ fn test_native_freshness_controls_between_fetch_batches() {
                 act: Box::new(on_book(sql)),
             })
         },
+    );
+}
+
+// tests/test_rust_freshness_graph.py: the graph follow-up fixture on a taped chain
+#[test]
+fn test_native_graph_reference_full_book_parity() {
+    replay("graph", "test_native_graph_reference_full_book_parity");
+}
+
+#[test]
+fn test_native_graph_core_rpc_parity() {
+    replay("graph", "test_native_graph_core_rpc_parity");
+}
+
+#[test]
+fn test_native_graph_shared_prevout_budget_leaves_refused_row_first() {
+    replay(
+        "graph",
+        "test_native_graph_shared_prevout_budget_leaves_refused_row_first",
     );
 }
 

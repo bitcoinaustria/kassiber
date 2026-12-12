@@ -354,4 +354,22 @@ mod tests {
             "Unsupported Bull Bitcoin wallet network 'doge'"
         );
     }
+
+    #[test]
+    fn file_route_needs_both_keys_and_provenance_routes_are_detected() {
+        assert!(file_source(&py(r#"{"source_file": "a", "source_format": "csv"}"#)).is_some());
+        for raw in [
+            r#"{"source_file": "a"}"#,
+            r#"{"source_format": "csv"}"#,
+            r#"{"source_file": "", "source_format": "csv"}"#,
+            r#"{"source_file": "a", "source_format": null}"#,
+        ] {
+            assert!(file_source(&py(raw)).is_none(), "{raw}");
+        }
+        assert!(has_btcpay_provenance(&py(r#"{"btcpay_provenance": [{}]}"#)));
+        assert!(!has_btcpay_provenance(&py(r#"{"btcpay_provenance": []}"#)));
+        assert!(!has_btcpay_provenance(&py(
+            r#"{"btcpay_provenance": null}"#
+        )));
+    }
 }

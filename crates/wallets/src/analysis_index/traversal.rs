@@ -680,6 +680,9 @@ pub fn query_read(index: &impl super::views::GraphRead, args: &Value) -> Result<
     ]))
 }
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(any(test, feature = "test-harness"))]
 pub fn evaluate_fixture(case: &Value, snapshots: &Value) -> Value {
     let result = if text(case, "operation") == "normalize" {

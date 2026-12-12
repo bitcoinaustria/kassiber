@@ -65,6 +65,66 @@ fn settings(c: &Connection) -> (i64, i64) {
 }
 
 #[test]
+fn process_complete_dumps_match_python_from_raw_books() {
+    for v in cases() {
+        let c = Connection::open_in_memory().unwrap();
+        support::load(&c, &v["before"]);
+        let old = settings(&c);
+        let mut ids = v["ids"].as_array().unwrap().iter();
+        let mut phases = Vec::new();
+        let result = process::process(
+            &c,
+            &mut prepared(&v),
+            v["created_at"].as_str().unwrap(),
+            &mut || Ok(ids.next().expect("UUID tape").as_str().unwrap().to_owned()),
+            &mut |phase| phases.push(phase),
+            &mut (),
+        )
+        .unwrap();
+        assert!(ids.next().is_none(), "unused UUID for {}", v["name"]);
+        assert!(c.is_autocommit());
+        assert_eq!(
+            phases,
+            [
+                "writer_wait",
+                "preparing",
+                "repairing",
+                "pricing",
+                "building",
+                "storing",
+                "complete"
+            ]
+        );
+        let actual = support::snapshot(&c);
+        for (table, expected) in v["expected"].as_object().unwrap() {
+            assert!(
+                support::logical_equal(&actual[table], expected),
+                "{} table {table}:\nactual {}\nexpected {expected}",
+                v["name"],
+                actual[table]
+            );
+        }
+        assert_eq!(
+            actual.as_object().unwrap().len(),
+            v["expected"].as_object().unwrap().len()
+        );
+        let columns = v["expected"]["profiles"]["columns"].as_array().unwrap();
+        let at = columns
+            .iter()
+            .position(|c| c == "last_processed_at")
+            .unwrap();
+        assert_eq!(
+            result.payload["processed_at"],
+            v["expected"]["profiles"]["rows"][0][at]
+        );
+        assert_eq!(result.payload["profile"], v["record"]["profile"]["label"]);
+        assert!(result.payload["custody_quantity"]["economic_relations"].is_number());
+        result.after_reply().unwrap();
+        assert_eq!(settings(&c), old);
+    }
+}
+
+#[test]
 fn process_prebuild_refusals_and_phase_panics_restore_the_entire_book() {
     let v = &cases()[0];
     for fail in [

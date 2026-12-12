@@ -285,3 +285,128 @@ fn a_residual_network_fee_leg_plans_without_a_compile_failure() {
     );
     assert!(draft["data"].get("compile_failures").is_none(), "{draft}");
 }
+
+/// Every refused component of a batch is named, past any small cap: 21
+/// independent closes, each with a fee leg its row does not record, plan with
+/// 21 failures. Once applied, each component's held rows form their own cause,
+/// so one component's explanation never stands in for another's.
+#[test]
+fn every_refused_component_of_a_batch_is_named_and_grouped_alone() {
+    const N: i64 = 21;
+    let root = desk();
+    book(&root);
+    let db = root.connection();
+    let (workspace, profile): (String, String) = db
+        .query_row("SELECT workspace_id, id FROM profiles", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    let mut components = Vec::new();
+    for i in 0..N {
+        let fee = 1_000 * (i + 1);
+        let txid = format!("{:064x}", i + 1);
+        for (id, wallet, external, direction, amount) in [
+            (
+                format!("close-{i}"),
+                "breez",
+                None,
+                "outbound",
+                1_000_000 + fee,
+            ),
+            (
+                format!("in-{i}"),
+                "sparrow",
+                Some(txid.clone()),
+                "inbound",
+                1_000_000,
+            ),
+        ] {
+            db.execute(
+                "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_rate_exact,kind,raw_json,created_at)
+                 VALUES(?1,?2,?3,?4,?5,?1,'2025-08-01T00:00:00Z','2025-08-01T00:00:00Z',?6,'BTC',?7,0,'EUR',50000.0,'50000','withdrawal','{}','2025-01-01T00:00:00Z')",
+                params![id, workspace, profile, wallet, external, direction, amount],
+            )
+            .unwrap();
+        }
+        components.push(json!({"component_type": "manual_bridge",
+            "evidence_kind": "manual_claim", "evidence_grade": "reviewed",
+            "legs": [
+                {"role": "source", "transaction": format!("close-{i}"), "amount_msat": 1_000_000 + fee},
+                {"role": "destination", "transaction": format!("{txid}:Sparrow"), "amount_msat": 1_000_000},
+                {"role": "fee", "transaction": format!("close-{i}"), "amount_msat": fee}
+            ]}));
+    }
+    drop(db);
+    let spec = root.base_path().join("batch.json");
+    std::fs::write(&spec, Value::Array(components).to_string()).unwrap();
+    let spec = spec.to_str().unwrap();
+    let plan = cli(
+        &root,
+        &[
+            "transfers",
+            "components",
+            "plan",
+            "--action",
+            "create",
+            "--file",
+            spec,
+        ],
+    );
+    let failures = plan["data"]["compile_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), N as usize, "{plan}");
+    let ids: std::collections::BTreeSet<_> = failures
+        .iter()
+        .map(|f| f["component_id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), N as usize, "{plan}");
+    assert!(
+        plan["data"].get("compile_check_incomplete").is_none(),
+        "{plan}"
+    );
+
+    cli(
+        &root,
+        &[
+            "transfers",
+            "components",
+            "apply",
+            "--action",
+            "create",
+            "--file",
+            spec,
+            "--expected-input-version",
+            &version(&plan),
+        ],
+    );
+    cli(&root, &["journals", "process"]);
+    let snapshot = daemon(
+        &root,
+        json!({"request_id": "q", "kind": "ui.journals.quarantine",
+        "args": {"limit": 100}}),
+    );
+    let group = |id: &str| {
+        snapshot["data"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{snapshot}"))
+            .iter()
+            .find(|row| row["transaction_id"] == id)
+            .unwrap_or_else(|| panic!("{id} is held: {snapshot}"))["group_key"]
+            .clone()
+    };
+    assert!(group("close-0").is_string(), "{snapshot}");
+    assert_eq!(group("close-0"), group("in-0"), "{snapshot}");
+    assert_ne!(group("close-0"), group("close-1"), "{snapshot}");
+}
+
+/// One request to the binary's daemon (through the shared harness), its
+/// terminal response.
+fn daemon(root: &Desk, request: Value) -> Value {
+    let response = root.ask(
+        request["kind"].as_str().unwrap(),
+        &request["args"].to_string(),
+    );
+    serde_json::from_str(
+        &kassiber_pyjson::dumps(&response, &kassiber_pyjson::Options::new()).unwrap(),
+    )
+    .unwrap()
+}

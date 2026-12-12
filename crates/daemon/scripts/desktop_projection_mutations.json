@@ -190,6 +190,16 @@
     "rule": "Report-read refresh only runs source classes the policy enables."
   },
   {
+    "id": "dashboard-alias-buckets",
+    "file": "crates/transactions/src/desktop/dashboard.rs",
+    "find": "            bucket_size(canonical_period(&period), history_years(earliest, end_us)?)\n",
+    "replace": "            bucket_size(&period, history_years(earliest, end_us)?)\n",
+    "expect_failing": [
+      "kassiber/black_box:test_period_aliases_bucket_like_their_canonical_names"
+    ],
+    "rule": "Dashboard transactions bucket by the canonical period, whatever its spelling."
+  },
+  {
     "id": "audit-url-query-redaction",
     "file": "crates/journals/src/evidence_summary.rs",
     "find": "            if reason.is_empty() {\n                reason = \"secret-like query parameter\".into();\n            }\n            *value = \"REDACTED\".into();",

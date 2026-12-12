@@ -869,6 +869,59 @@ mod tests {
     }
 
     #[test]
+    fn desktop_pairing_defaults_coercion_and_authority_match_python() {
+        for kind in [
+            "ui.transfers.suggest",
+            "ui.transfers.bulk_pair",
+            "ui.transfers.rules.apply",
+        ] {
+            assert!(KINDS.contains(&kind));
+            let args = dict([
+                ("time_window_seconds", 0.into()),
+                ("fee_pct_max", Value::Float(0.0)),
+                ("fee_sats_min", Value::Bool(false)),
+                ("authored_source", s("untrusted")),
+                ("dry_run", Value::Bool(true)),
+                ("skip_user_unpaired", Value::Bool(true)),
+            ]);
+            let payload = pairing_args(kind, &args, "gui").unwrap();
+            assert_eq!(get(&payload, "time_window_seconds"), Some(&86400.into()));
+            assert_eq!(get(&payload, "fee_pct_max"), Some(&Value::Float(0.01)));
+            assert_eq!(get(&payload, "fee_sats_min"), Some(&2500.into()));
+            assert_eq!(get(&payload, "authored_source"), Some(&s("gui")));
+            assert!(get(&payload, "dry_run").is_none());
+            assert!(get(&payload, "skip_user_unpaired").is_none());
+            if kind == "ui.transfers.bulk_pair" {
+                assert_eq!(get(&payload, "confidence"), Some(&s("exact")));
+            } else {
+                assert!(get(&payload, "confidence").is_none());
+            }
+            let args = dict([
+                ("time_window_seconds", s(" ８６_４００ ")),
+                ("fee_pct_max", s("0.5")),
+                ("fee_sats_min", Value::Float(2500.9)),
+            ]);
+            let payload = pairing_args(kind, &args, "gui").unwrap();
+            assert_eq!(get(&payload, "time_window_seconds"), Some(&86400.into()));
+            assert_eq!(get(&payload, "fee_pct_max"), Some(&Value::Float(0.5)));
+            assert_eq!(get(&payload, "fee_sats_min"), Some(&2500.into()));
+            let error = pairing_args(
+                kind,
+                &dict([
+                    ("time_window_seconds", s("bad")),
+                    ("fee_pct_max", s("also bad")),
+                ]),
+                "gui",
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.message,
+                "invalid literal for int() with base 10: 'bad'"
+            );
+        }
+    }
+
+    #[test]
     fn desktop_component_review_caps_aliases_versions_and_authority() {
         let plan = "ui.transfers.components.plan";
         let apply = "ui.transfers.components.apply";
@@ -945,6 +998,64 @@ mod tests {
                 error.message,
                 "ui.transfers.payouts.delete requires payout_id"
             );
+        }
+    }
+
+    #[test]
+    fn desktop_pair_aliases_defaults_and_absent_notes_match_python() {
+        assert_eq!(
+            &KINDS[..9],
+            &[
+                "ui.transfers.suggest",
+                "ui.transfers.review_context",
+                "ui.transfers.list",
+                "ui.transfers.payouts.list",
+                "ui.transfers.payouts.create",
+                "ui.transfers.payouts.delete",
+                "ui.transfers.pair",
+                "ui.transfers.unpair",
+                "ui.transfers.update"
+            ]
+        );
+        let mut args = dict([
+            ("tx_out", s("")),
+            ("out_id", s("out")),
+            ("tx_in", s("in")),
+            ("in_id", s("ignored")),
+            ("kind", Value::Bool(false)),
+            ("pair_source", s("")),
+            ("policy", 42.into()),
+            ("notes", s("")),
+            ("note", s("alias note")),
+            ("authored_source", s("untrusted")),
+        ]);
+        normalize_pair_args("ui.transfers.pair", &mut args, "gui").unwrap();
+        for (key, expected) in [
+            ("tx_out", "out"),
+            ("tx_in", "in"),
+            ("kind", "manual"),
+            ("pair_source", "manual"),
+            ("policy", "42"),
+            ("notes", "alias note"),
+            ("authored_source", "gui"),
+        ] {
+            assert_eq!(get(&args, key), Some(&s(expected)), "{key}");
+        }
+        let mut args = dict([("pair_id", 17.into()), ("kind", Value::Bool(false))]);
+        normalize_pair_args("ui.transfers.update", &mut args, "gui").unwrap();
+        assert_eq!(get(&args, "pair_id"), Some(&s("17")));
+        assert_eq!(get(&args, "kind"), Some(&s("False")));
+        assert!(get(&args, "notes").is_none());
+        kassiber_envelope::set(&mut args, "notes", s(""));
+        normalize_pair_args("ui.transfers.update", &mut args, "gui").unwrap();
+        assert_eq!(get(&args, "notes"), Some(&Value::Null));
+        for kind in ["ui.transfers.update", "ui.transfers.unpair"] {
+            for id in [Value::Null, s(""), Value::Bool(false)] {
+                let mut args = dict([("pair_id", id)]);
+                let error = normalize_pair_args(kind, &mut args, "gui").unwrap_err();
+                assert_eq!(error.code, "validation");
+                assert_eq!(error.message, format!("{kind} requires pair_id"));
+            }
         }
     }
 }

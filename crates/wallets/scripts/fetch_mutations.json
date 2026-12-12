@@ -491,6 +491,16 @@
     "rule": "A stored graph must still match its provenance hash."
   },
   {
+    "id": "fetch-electrum-explicit-time-zero",
+    "file": "crates/wallets/src/fetch/electrum.rs",
+    "find": "if key != \"height\" && !zero {",
+    "replace": "if key != \"height\" {",
+    "expect_failing": [
+      "electrum_explicit_times_follow_python_coercions"
+    ],
+    "rule": "A zero timestamp is no explicit time."
+  },
+  {
     "id": "fetch-electrum-occurred-at-header",
     "file": "crates/wallets/src/fetch/electrum.rs",
     "find": "                header_time(&headers[height.to_string()])?.unwrap_or_else(|| UNKNOWN.into())",

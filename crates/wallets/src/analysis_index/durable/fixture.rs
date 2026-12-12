@@ -192,6 +192,33 @@ mod tests {
     }
 
     #[test]
+    fn durable_triggers_and_contributions_match_python_all_112_tables() {
+        let cases =
+            kassiber_pytext::loads(include_str!("../../../tests/data/analysis_durable.json"))
+                .unwrap();
+        for case in list(&cases) {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!(
+                "../../../../reports/tests/data/privacy_hygiene_seed.sql"
+            ))
+            .unwrap();
+            conn.execute_batch(include_str!("../../../../reports/tests/data/book.sql"))
+                .unwrap();
+            conn.execute_batch(field(case, "sql").as_str().unwrap_or(""))
+                .unwrap();
+            let actual = evaluate(case, &conn).unwrap();
+            assert_eq!(
+                encoded(&Value::from_py(&actual)).unwrap(),
+                encoded(&Value::from_py(field(case, "expected"))).unwrap(),
+                "{}",
+                field(case, "name").as_str().unwrap()
+            );
+            assert!(conn.is_autocommit());
+        }
+        assert!(list(&cases).len() >= 15);
+    }
+
+    #[test]
     fn durable_sources_preserve_caller_transaction_and_closed_tables() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!(

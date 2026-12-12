@@ -785,3 +785,5 @@ pub fn analyze_transaction_entropy(
 
 #[cfg(any(test, feature = "test-harness"))]
 pub mod fixture;
+#[cfg(test)]
+mod tests;

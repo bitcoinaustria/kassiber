@@ -500,6 +500,25 @@ mod tests {
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
+    /// A directory the writer may change but not open still gets the
+    /// complete file; its refused fsync is a platform limit, not a failure.
+    #[cfg(unix)]
+    #[test]
+    fn report_csv_tolerates_unopenable_directories_for_fsync() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("write-only");
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("report.csv");
+        std::fs::write(&path, b"prior\r\n").unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let result = super::write_report_csv(&path, b"new\r\n");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+    }
+
     #[cfg(unix)]
     #[test]
     fn report_csv_follows_symlinks_and_refuses_missing_link_parents() {

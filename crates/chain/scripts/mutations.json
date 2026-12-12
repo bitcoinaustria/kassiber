@@ -110,6 +110,16 @@
     "rule": "Untrusted Retry-After dates cannot overflow calendar arithmetic."
   },
   {
+    "id": "esplora-token",
+    "file": "crates/chain/src/http.rs",
+    "find": "format!(\"Bearer {s}\")",
+    "replace": "format!(\"token {s}\")",
+    "expect_failing": [
+      "esplora_headers_paths_json_text_and_auth_match_python"
+    ],
+    "rule": "Esplora tokens use Bearer authorization."
+  },
+  {
     "id": "probe-book-binding",
     "file": "crates/chain/src/probes.rs",
     "find": "c.args == *args && c.book == book",
@@ -138,6 +148,26 @@
       "detect_candidates_ignore_remote_configuration_and_refs_exclude_secrets"
     ],
     "rule": "Detect Core must skip non-loopback configuration before I/O."
+  },
+  {
+    "id": "positive-batch",
+    "file": "crates/chain/src/config.rs",
+    "find": "if number == 0 {",
+    "replace": "if false {",
+    "expect_failing": [
+      "invalid_batch_size_is_refused_before_transport"
+    ],
+    "rule": "Zero and invalid batch sizes must fail before transport."
+  },
+  {
+    "id": "probe-argument-types",
+    "file": "crates/chain/src/probes.rs",
+    "find": "validate_args(kind, args)?;",
+    "replace": "// no argument validation",
+    "expect_failing": [
+      "probe_invalid_inputs_refuse_before_any_connection"
+    ],
+    "rule": "Malformed form arguments fail before transport instead of defaulting silently."
   },
   {
     "id": "probe-timeout-overflow",
@@ -1131,6 +1161,16 @@
       "key_grants_match_python"
     ],
     "rule": "With an unknown version a capability either table grants counts."
+  },
+  {
+    "id": "btcpay-read-only-asks-view-wallet",
+    "file": "crates/chain/src/btcpay/permissions.rs",
+    "find": "        permissions: &[VIEW_STORE_SETTINGS, VIEW_WALLET],",
+    "replace": "        permissions: &[VIEW_STORE_SETTINGS],",
+    "expect_failing": [
+      "key_setup_guides_match_python"
+    ],
+    "rule": "The read-only preset asks for canviewwallet, which 2.3 drops (#692)."
   },
   {
     "id": "btcpay-wallet-settings-include-view",

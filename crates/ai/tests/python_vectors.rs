@@ -3,10 +3,12 @@
 
 use std::sync::OnceLock;
 
+use kassiber_ai::planner::planned_auto_reads;
 use kassiber_ai::redact::{redact_ai_tool_result, redact_tool_arguments};
+use kassiber_ai::select::{build_responses_tools, select_tool_capabilities};
 use kassiber_ai::summary::summarize_tool_call;
 use kassiber_ai::validate::{validate_arguments, validate_schema_value};
-use kassiber_ai::{get_tool, ToolError};
+use kassiber_ai::{get_tool, tools, ToolError};
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::{PyStr, Value};
 
@@ -35,6 +37,13 @@ fn text(value: &Value) -> &str {
     }
 }
 
+fn optional_text(value: &Value) -> Option<&str> {
+    match value {
+        Value::Null => None,
+        other => Some(text(other)),
+    }
+}
+
 fn message(error: &AppError) -> Value {
     match &error.message_codepoints {
         Some(message) => Value::Str((**message).clone()),
@@ -57,6 +66,74 @@ fn outcome(result: Result<(), ToolError>) -> Value {
             ]),
         )]),
         Err(other) => dict([("exception", s(format!("{other:?}")))]),
+    }
+}
+
+fn messages(value: &Value) -> Option<&[Value]> {
+    match value {
+        Value::List(items) => Some(items),
+        Value::Null => None,
+        other => panic!("messages: {other:?}"),
+    }
+}
+
+/// Tools only the Rust runtime offers (`docs/reference/rust-shell.md#rust-only-commands`),
+/// last in the catalog so every Python tool keeps its index; the frozen
+/// vectors never name them.
+const RUST_ONLY_TOOLS: &[&str] = &[
+    "ui.journals.verify",
+    "ui.sources.coverage",
+    "ui.sources.attest_coverage",
+    "ui.reports.wealth_preview",
+    "ui.wallets.checkpoints.add",
+    "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.remove",
+    "ui.diagnostics.recent_failures",
+    "ui.journals.quarantine_explain",
+    "ui.wallets.balance_trace",
+    "ui.sources.groups",
+    "ui.reports.key_exposure",
+    "ui.backends.query",
+    "ui.wallets.checkpoints.check",
+    "ui.wallets.spend_cost",
+];
+
+#[test]
+fn selection_matches_python() {
+    for case in section("selection") {
+        let screen = match field(case, "screen_context") {
+            Value::Null => None,
+            other => Some(other),
+        };
+        let profile = optional_text(field(case, "profile"));
+        let have = match build_responses_tools(messages(field(case, "messages")), screen, profile) {
+            Ok(selected) => {
+                let indexes: Vec<Value> = selected
+                    .iter()
+                    .filter(|tool| {
+                        !RUST_ONLY_TOOLS.contains(&tool.name.as_str())
+                            && !kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&tool.name.as_str())
+                    })
+                    .map(|tool| {
+                        Value::from(
+                            tools()
+                                .iter()
+                                .position(|entry| std::ptr::eq(entry, *tool))
+                                .unwrap(),
+                        )
+                    })
+                    .collect();
+                dict([("tools", Value::List(indexes))])
+            }
+            Err(error) => outcome(Err(ToolError::App(error))),
+        };
+        assert_eq!(&have, field(case, "result"), "{case:?}");
+        if profile != Some("bogus") {
+            let capabilities = select_tool_capabilities(messages(field(case, "messages")), screen)
+                .map(|set| Value::List(set.into_iter().map(s).collect()))
+                .unwrap_or(Value::Null);
+            assert_eq!(&capabilities, field(case, "capabilities"), "{case:?}");
+        }
     }
 }
 
@@ -139,6 +216,19 @@ fn summaries_match_python() {
                 "{case:?}"
             ),
         }
+    }
+}
+
+#[test]
+fn planner_matches_python() {
+    for case in section("planner") {
+        let kind = optional_text(field(case, "system_prompt_kind"));
+        let planned: Vec<Value> =
+            planned_auto_reads(kind, messages(field(case, "messages")).unwrap())
+                .into_iter()
+                .map(|read| Value::List(vec![s(read.name), read.arguments]))
+                .collect();
+        assert_eq!(&Value::List(planned), field(case, "planned"), "{case:?}");
     }
 }
 
@@ -274,5 +364,49 @@ fn planned_review_artifact_checks_match_python() {
             expected,
         );
         assert_eq!(&have, expected, "{case:?}");
+    }
+}
+
+#[test]
+fn chat_visuals_match_python() {
+    use kassiber_ai::visuals::{
+        build_chat_visual, model_digest, normalize_visual_args, readiness_from_blockers,
+    };
+    let visuals = field(vectors(), "visuals");
+    let list = |key: &str| match field(visuals, key) {
+        Value::List(items) => items.as_slice(),
+        other => panic!("{key}: {other:?}"),
+    };
+    for case in list("normalize") {
+        let have = match normalize_visual_args(field(case, "args")) {
+            Ok(spec) => dict([("ok", spec)]),
+            Err(error) => outcome(Err(ToolError::App(error))),
+        };
+        assert_eq!(&have, field(case, "outcome"), "{case:?}");
+    }
+    for case in list("readiness") {
+        assert_eq!(
+            &readiness_from_blockers(field(case, "payload")),
+            field(case, "readiness"),
+            "{case:?}"
+        );
+    }
+    let now = kassiber_pytext::iso_datetime(text(field(vectors(), "visuals_now")))
+        .unwrap()
+        .utc_us();
+    let optional = |value: &'static Value| (*value != Value::Null).then_some(value);
+    assert!(list("build").len() > 40);
+    for case in list("build") {
+        let built = build_chat_visual(
+            field(case, "spec"),
+            field(case, "payload"),
+            text(field(case, "fiat_currency")),
+            optional(field(case, "readiness")),
+            optional(field(case, "local_reference")),
+            field(case, "context"),
+            now,
+        );
+        assert_eq!(&built, field(case, "visual"), "{:?}", field(case, "spec"));
+        assert_eq!(&model_digest(&built), field(case, "model_digest"));
     }
 }

@@ -857,6 +857,35 @@ fn a_repeated_call_id_is_denied_without_consent() {
 }
 
 #[test]
+fn a_tool_not_offered_this_turn_never_runs() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call("call_sf", "ui_source_funds_sources_create")],
+                None,
+            ),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    let core = TOOLS.replace(r#""tool_profile": "full""#, r#""tool_profile": "core""#);
+    Worker::new(turn(&provider, &registry, &core)).run(&mut host);
+    assert_eq!(
+        get(&host.result("call_sf"), "reason"),
+        Some(&s("tool_not_advertised"))
+    );
+    // Not offered: no consent is asked for it either.
+    assert!(!host
+        .kinds()
+        .iter()
+        .any(|kind| kind == "ai.chat.tool_consent_required"));
+}
+
+#[test]
 fn on_device_tools_are_never_offered_to_other_providers() {
     let offered = |on_device: bool| {
         let provider = ScriptedProvider::new().unwrap();

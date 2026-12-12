@@ -12,6 +12,9 @@ use crate::support::{number_hex, Live, Sandbox, Transcript};
 pub const CLOCK: &str = "2026-03-04T05:06:07Z";
 const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 const REPORTS: &str = include_str!("../../../reports/tests/data/book.sql");
+
+pub const ATTACHMENT_CSV: &str =
+    "Date,Type,Amount,Fee\n2025-01-02,Buy,0.01,0\n2025-01-03,Sell,0.005,0\n";
 pub const LEDGER_CSV: &str = "Type,Date,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Fiat Value,Note,Tx-ID\n\
 Deposit,2025-01-02,0.01,BTC,,,,,,From the exchange,\n\
 Withdrawal,2025-01-05,,,0.004,BTC,0.00001,BTC,,To cold storage,\n\
@@ -134,6 +137,10 @@ fn fixtures(session: &Value) -> Vec<String> {
         .collect()
 }
 
+fn place_attachment(sandbox: &Sandbox) {
+    std::fs::write(sandbox.base.join("export.csv"), ATTACHMENT_CSV).unwrap();
+}
+
 /// Run every session of a frozen file; `compare` sessions as reads,
 /// `compare_writes` sessions as writes. Sessions run on their own books,
 /// a few at a time; the transcript keeps their order.
@@ -195,6 +202,18 @@ fn test_formerly_refused_tools_match_python() {
 }
 
 #[test]
+fn test_mutating_tools_match_python_on_every_fixture() {
+    let mut t = transcript("ai_tools/mutating_tools");
+    let results = run_all(
+        &mut t,
+        include_str!("ai/mutating_tools_match_python_on_every_fixture.json"),
+        |_| {},
+    );
+    assert!(results.iter().all(|(_, records)| !records.is_empty()));
+    t.finish();
+}
+
+#[test]
 fn test_custody_writes_are_audited_or_rolled_back() {
     let mut t = transcript("ai_tools/custody_writes_audited_or_rolled_back");
     run_all(
@@ -202,6 +221,43 @@ fn test_custody_writes_are_audited_or_rolled_back() {
         include_str!("ai/custody_writes_are_audited_or_rolled_back.json"),
         |_| {},
     );
+    t.finish();
+}
+
+#[test]
+fn test_ai_authored_writes_match_python() {
+    let mut t = transcript("ai_tools/ai_authored_writes");
+    run_all(
+        &mut t,
+        include_str!("ai/ai_authored_writes_match_python.json"),
+        |_| {},
+    );
+    t.finish();
+}
+
+#[test]
+fn test_attachment_import_plans_match_python() {
+    let mut t = transcript("ai_tools/attachment_import_plans");
+    let results = run_all(
+        &mut t,
+        include_str!("ai/attachment_import_plans_match_python.json"),
+        place_attachment,
+    );
+    let mut outputs = String::new();
+    for (_, records) in &results {
+        assert!(records.len() > 40);
+        for record in records {
+            assert_ne!(tool_result(record)["reason"], "not_implemented");
+            outputs.push_str(record["data"]["output"].as_str().unwrap_or_default());
+        }
+    }
+    for code in [
+        "target_not_file_wallet",
+        "row_kinds_from_amount_sign",
+        "wallet_label_taken",
+    ] {
+        assert!(outputs.contains(&format!("\"code\":\"{code}\"")), "{code}");
+    }
     t.finish();
 }
 

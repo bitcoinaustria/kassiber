@@ -95,6 +95,11 @@ fn run(group: &str) {
 }
 
 #[test]
+fn public_feature_script_templates_match_python_without_payloads() {
+    run("script");
+}
+
+#[test]
 fn public_feature_signature_encodings_match_python_without_verification() {
     run("signature");
 }
@@ -105,4 +110,9 @@ fn public_feature_extraction_matches_python_and_all_112_tables() {
 #[test]
 fn public_feature_cache_rebinding_matches_python_and_rejects_private_fields() {
     run("normalize");
+}
+
+#[test]
+fn public_feature_rules_match_python_with_collaboration_and_missing_prerequisites() {
+    run("rules");
 }

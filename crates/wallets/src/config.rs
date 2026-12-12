@@ -780,6 +780,25 @@ mod tests {
             assert_eq!(error.code, "validation");
         }
     }
+
+    #[test]
+    fn malformed_address_containers_fail_closed() {
+        for value in [json!(true), json!(false), json!(0), json!(1), json!(1.5)] {
+            let error = validate("custom", &json!({"addresses":value})).unwrap_err();
+            assert_eq!(error.code, "internal_error");
+            assert!(error.message.ends_with("object is not iterable"));
+        }
+        assert_eq!(
+            addresses(Some(&json!({"one":0,"two":1}))).unwrap(),
+            vec!["one", "two"]
+        );
+        assert_eq!(addresses(Some(&Value::Null)).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            canonical(&json!({"script_types":[false,0,null,"P2TR","p2tr"]}))["script_types"],
+            json!(["p2tr"])
+        );
+    }
+
     #[test]
     fn a_platform_binds_only_a_generic_import_wallet() {
         let config = validate("custom", &json!({ BINDING: " Kraken " })).unwrap();

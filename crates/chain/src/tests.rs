@@ -216,6 +216,35 @@ fn electrum_protocol_and_rpc_errors_are_typed_and_redacted() {
     }
 }
 #[test]
+fn esplora_headers_paths_json_text_and_auth_match_python() {
+    let server =
+        FakeProvider::replies(vec![(200, "{\"height\":42}".into()), (200, "42".into())]).unwrap();
+    let config = Backend::new(
+        &json!({"url":format!("{}/api?key=x",server.base()),"token":"secret"}),
+        false,
+    )
+    .unwrap();
+    let proof = Consent::explicit_trigger(config.request());
+    let client = HttpClient::new(config, gate(Offline::Online), "fixture");
+    assert_eq!(
+        client
+            .get_json("tx/test", Some(&proof), deadline())
+            .unwrap(),
+        json!({"height":42})
+    );
+    assert_eq!(
+        client
+            .get_text("blocks/tip/height", Some(&proof), deadline())
+            .unwrap(),
+        "42"
+    );
+    let requests = server.requests();
+    assert!(requests[0].starts_with("GET /api/tx/test?key=x HTTP/1.1\r\n"));
+    assert!(requests[0].contains("Authorization: Bearer secret\r\n"));
+    assert!(requests[0].contains("User-Agent: kassiber/fixture\r\n"));
+    assert!(requests[1].contains("Accept: text/plain\r\n"));
+}
+#[test]
 fn core_request_shape_wallet_path_and_typed_http_error_mapping() {
     let server = FakeProvider::replies(vec![
         (200,"{\"id\":\"kassiber-getwalletinfo\",\"result\":{\"ok\":true},\"error\":null}".into()),
@@ -707,6 +736,42 @@ fn watch_only_wallet_administration_refuses_key_material_before_connection() {
 }
 
 #[test]
+fn probe_invalid_inputs_refuse_before_any_connection() {
+    let gate = gate(Offline::Online);
+    let service = probes::Probes::new(gate.clone(), "fixture");
+    for (kind, args, message) in [
+        (
+            "ui.backends.http.test",
+            json!({"url":3}),
+            "url must be a string",
+        ),
+        (
+            "ui.backends.electrum.test",
+            json!({"url":"tcp://127.0.0.1:1","proxy":false}),
+            "proxy must be a string",
+        ),
+        (
+            "ui.backends.bitcoinrpc.test",
+            json!({"url":"http://127.0.0.1:1","config":[]}),
+            "config must be an object",
+        ),
+        (
+            "ui.backends.bitcoinrpc.test",
+            json!({"url":"http://127.0.0.1:1","birthday":"bad"}),
+            "Invalid occurred_at/date value 'bad'",
+        ),
+    ] {
+        let consent = probes::ProbeConsent::explicit(kind, &args, "book");
+        let error = service
+            .run(kind, &args, "book", None, Some(&consent))
+            .unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert_eq!(error.message, message);
+    }
+    assert!(gate.attempts().records.is_empty());
+}
+
+#[test]
 fn oversized_probe_timeouts_refuse_before_connection() {
     let http = FakeProvider::new("{}").unwrap();
     let electrum = FakeElectrum::script(vec![
@@ -801,6 +866,13 @@ fn detect_candidates_ignore_remote_configuration_and_refs_exclude_secrets() {
         );
     }
     assert!(gate.ledger().snapshot(0, 2000).records.is_empty());
+}
+
+#[test]
+fn invalid_batch_size_is_refused_before_transport() {
+    for size in [json!(0), json!(-1), json!("bad")] {
+        assert!(Backend::new(&json!({"url":"tcp://127.0.0.1:1","batch_size":size}), true).is_err());
+    }
 }
 
 #[test]

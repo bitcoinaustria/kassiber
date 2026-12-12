@@ -7,11 +7,11 @@
 
 mod support;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use kassiber_net::test_support::{FakeJsonRpc, FakeService, Reply};
 use kassiber_pyjson::Value;
-use support::{kind_of, list, path, text, Desk, DESKTOP_SQL};
+use support::{kind_of, list, path, text, Daemon, Desk, DESKTOP_SQL};
 
 const XPUB: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
@@ -165,21 +165,51 @@ impl Http {
     }
 }
 
-/// Esplora `/tx/<txid>`.
+/// Esplora `/tx/<txid>`; the held txid blocks until released.
 struct Esplora {
     http: Http,
+    gate: Arc<(Mutex<(bool, bool)>, Condvar)>,
 }
 
 impl Esplora {
-    fn new() -> Self {
+    fn new(hold: Option<String>) -> Self {
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        let waiting = gate.clone();
         let http = Http::serve(Arc::new(move |_, target, _| {
             let txid = target.rsplit('/').next().unwrap_or_default();
+            if hold.as_deref() == Some(txid) {
+                let (lock, signal) = &*waiting;
+                let mut state = lock.lock().unwrap();
+                state.0 = true;
+                signal.notify_all();
+                let _ = signal
+                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| !s.1)
+                    .unwrap();
+            }
             match known_tx(txid) {
                 Some(body) => (200, body),
                 None => (404, "Transaction not found".to_owned()),
             }
         }));
-        Self { http }
+        Self { http, gate }
+    }
+
+    fn wait_held(&self) {
+        let (lock, signal) = &*self.gate;
+        let state = lock.lock().unwrap();
+        let (state, timeout) = signal
+            .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| !s.0)
+            .unwrap();
+        assert!(
+            state.0 && !timeout.timed_out(),
+            "the held lookup never arrived"
+        );
+    }
+
+    fn release(&self) {
+        let (lock, signal) = &*self.gate;
+        lock.lock().unwrap().1 = true;
+        signal.notify_all();
     }
 }
 
@@ -276,7 +306,7 @@ fn terminals(records: &[Value], kind: &str) -> Vec<Value> {
 
 #[test]
 fn onboarding_onchain_local_answers_refusals_and_lookups_match_python() {
-    let (esplora, electrum) = (Esplora::new(), Electrum::new());
+    let (esplora, electrum) = (Esplora::new(None), Electrum::new());
     let mut desk = onchain_desk(
         "onboarding_onchain_local_answers_refusals_and_lookups_match_python",
         &esplora,
@@ -334,6 +364,89 @@ fn onboarding_onchain_local_answers_refusals_and_lookups_match_python() {
         Some("undetermined")
     );
     assert_eq!(kind_of(&terminal[11]), "error");
+    desk.check();
+}
+
+#[test]
+fn onboarding_onchain_cancel_mid_request_and_before_registration_match_python() {
+    let held = format!(
+        "[\"{}\", \"{}\", \"{}\"]",
+        "a".repeat(64),
+        "b".repeat(64),
+        "d".repeat(64)
+    );
+    let (esplora, electrum) = (Esplora::new(Some("a".repeat(64))), Electrum::new());
+    let mut desk = onchain_desk(
+        "onboarding_onchain_cancel_mid_request_and_before_registration_match_python",
+        &esplora,
+        &electrum,
+    );
+    let lookup = format!(r#"{{"txids": {held}, "backend": "esp"}}"#);
+    let records = desk.scripted(false, &|line| line.to_owned(), |daemon: &mut Daemon| {
+        daemon.request(ONCHAIN, "v", Some(&lookup));
+        // Progress 0 of 3.
+        loop {
+            let row = kassiber_pytext::loads(&daemon.read()).unwrap();
+            if path(&row, &["request_id"]).and_then(text) == Some("v") {
+                break;
+            }
+        }
+        esplora.wait_held();
+        daemon.step(
+            "c",
+            "ui.wallets.identify_onchain.cancel",
+            Some(r#"{"target_request_id": "v"}"#),
+        );
+        esplora.release();
+        daemon.terminal("v");
+        for (index, args) in [
+            None,
+            Some("{}"),
+            Some(r#"{"target_request_id": ""}"#),
+            Some(r#"{"target_request_id": 7}"#),
+            Some(r#"{"target_request_id": "v"}"#),
+            Some(r#"{"target_request_id": "later"}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            daemon.step(&format!("x{index}"), "ui.wallets.identify_onchain.cancel", args);
+        }
+        daemon.step("later", ONCHAIN, Some(&lookup));
+        daemon.send(&format!(
+            r#"{{"request_id": 7, "kind": "{ONCHAIN}", "args": {{"txids": ["{}"], "backend": "esp"}}}}"#,
+            "b".repeat(64)
+        ));
+        loop {
+            let row = kassiber_pytext::loads(&daemon.read()).unwrap();
+            if path(&row, &["request_id"]) == Some(&Value::from(7))
+                && !kind_of(&row).ends_with(".progress")
+            {
+                break;
+            }
+        }
+        false
+    });
+    record_traffic(&mut desk, &esplora, &electrum);
+    let reports: Vec<&Value> = records.iter().filter(|r| kind_of(r) == ONCHAIN).collect();
+    assert_eq!(
+        path(reports[0], &["data", "cancelled"]),
+        Some(&Value::Bool(true))
+    );
+    let last_warning = |report: &Value| {
+        list(report, &["data", "warnings"])
+            .last()
+            .and_then(text)
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        last_warning(reports[0]).as_deref(),
+        Some("Stopped after 1 of 3 on-chain lookups; the rest stay unknown.")
+    );
+    assert_eq!(
+        last_warning(reports[1]).as_deref(),
+        Some("Stopped after 0 of 3 on-chain lookups; the rest stay unknown.")
+    );
     desk.check();
 }
 
@@ -432,6 +545,23 @@ fn onboarding_import_json_runs_the_journal_step() {
         &format!(
             r#"{{"source_format": "json", "source_file": {}, "wallet": " Imports ", "amount_includes_fee": false}}"#,
             file_arg(&files, "rows.json")
+        ),
+    );
+    desk.check();
+}
+
+#[test]
+fn onboarding_import_csv_with_journals_disabled() {
+    let (mut desk, files) = import_desk("onboarding_import_csv_with_journals_disabled");
+    desk.change(
+        "INSERT INTO settings(key,value) VALUES('freshness.policy.profile.p',\
+         '{\"source_classes\": {\"journals\": false}}');",
+    );
+    import(
+        &mut desk,
+        &format!(
+            r#"{{"source_format": "csv", "source_file": {}, "wallet": "imports", "amount_includes_fee": false}}"#,
+            file_arg(&files, "rows.csv")
         ),
     );
     desk.check();

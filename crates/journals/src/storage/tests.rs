@@ -117,6 +117,61 @@ fn reused_insert_bindings_match_full_binds_for_every_scalar_transition() {
     }
 }
 #[test]
+fn entry_deltas_rewrite_timestamp_groups_and_retain_untouched_rowids() {
+    let c = Connection::open_in_memory().unwrap();
+    table(&c, "journal_entries", &ENTRY_COLUMNS);
+    let a = entry("a", "2024-01-01", "first");
+    let b = entry("b", "2024-01-01", "first");
+    let other = entry("other", "2024-02-01", "first");
+    replace_journal_entries(&c, "p", &[a.clone(), b.clone(), other.clone()], &mut ()).unwrap();
+    let before = snapshot::<29>(&c, "journal_entries");
+    let mut same = vec![a.clone(), b.clone(), other.clone()];
+    for r in &mut same {
+        r[28] = Sql::Text("later".into());
+    }
+    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
+    assert_eq!(snapshot::<29>(&c, "journal_entries"), before);
+    same[0][24] = Sql::Text("changed".into());
+    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
+    let after = snapshot::<29>(&c, "journal_entries");
+    assert_eq!(
+        after.iter().find(|(_, r)| r[0] == other[0]).unwrap(),
+        &before[2]
+    );
+    for (_, r) in &after {
+        if r[6] == a[6] {
+            assert_eq!(r[28], Sql::Text("later".into()));
+        }
+    }
+    // Appended equal-time rows rewrite all siblings, in the new engine order.
+    let new = entry("new", "2024-01-01", "third");
+    for r in &mut same {
+        r[28] = Sql::Text("third".into());
+    }
+    same.insert(0, new);
+    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
+    let ids: Vec<_> = snapshot::<29>(&c, "journal_entries")
+        .into_iter()
+        .filter(|(_, r)| r[6] == a[6])
+        .map(|(_, r)| r[0].clone())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![Sql::Text("new".into()), a[0].clone(), b[0].clone()]
+    );
+    // Removed entries are deleted; removal alone does not dirty the survivors.
+    let before = snapshot::<29>(&c, "journal_entries");
+    same.remove(1);
+    replace_journal_entries(&c, "p", &same, &mut ()).unwrap();
+    assert_eq!(
+        snapshot::<29>(&c, "journal_entries"),
+        before
+            .into_iter()
+            .filter(|(_, r)| r[0] != a[0])
+            .collect::<Vec<_>>()
+    );
+}
+#[test]
 fn removing_a_mixed_clock_sibling_keeps_the_survivors_rowid_and_creation_time() {
     for (survivor, removed) in [("a", "z"), ("z", "a")] {
         let c = Connection::open_in_memory().unwrap();
@@ -734,4 +789,44 @@ fn every_entry_real_column_preserves_the_negative_zero_rewrite_rule() {
             );
         }
     }
+}
+
+#[test]
+fn compact_key_sets_and_scalar_guards_preserve_exact_shapes() {
+    assert!(keys(&json!({}), &[]));
+    assert!(keys(&json!({"required":null}), &["required"]));
+    assert!(!keys(&json!({"required":null,"future":1}), &["required"]));
+    assert!(!keys(&json!({"future":1}), &["required"]));
+    assert!(!keys(&json!({}), &["required"]));
+    for value in [Value::Null, json!(false), json!(0), json!(""), json!([])] {
+        assert!(!keys(&value, &[]));
+    }
+    assert!(text(&Value::Null));
+    assert!(text(&json!("")));
+    for value in [json!(true), json!(0), json!(1.0), json!([]), json!({})] {
+        assert!(!text(&value));
+    }
+    for spelling in [
+        "0",
+        "-1",
+        "18446744073709551616",
+        "999999999999999999999999999999999999999999999999",
+    ] {
+        let value = serde_json::from_str(spelling).unwrap();
+        assert!(integer(&value));
+        assert!(exact_integer_text(&value, Some(spelling)));
+        assert!(!exact_integer_text(&value, Some("different")));
+        assert!(!exact_integer_text(&value, None));
+    }
+    for spelling in ["1.0", "1e0", "1E0", "-0.0"] {
+        let value = Value::Number(serde_json::Number::from_string_unchecked(spelling.into()));
+        assert!(!integer(&value));
+        assert!(!exact_integer_text(&value, Some(spelling)));
+    }
+    for value in [Value::Null, json!(true), json!("1"), json!([]), json!({})] {
+        assert!(!integer(&value));
+        assert!(!exact_integer_text(&value, Some("1")));
+    }
+    let zero = Value::Number(serde_json::Number::from_string_unchecked("-0".into()));
+    assert_eq!(compact_tuple(&zero).as_deref(), Some("0"));
 }

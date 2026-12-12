@@ -2,7 +2,8 @@
 use super::normalize::{self, field, text};
 use super::payment_methods as methods;
 use super::permissions::{
-    capability_permissions, permission_label, server_version, wallet_history_preset, KeyGrant,
+    authorize_url, capability_permissions, permission_label, server_version, setup_guide,
+    wallet_history_preset, KeyGrant,
 };
 use super::url::from_py;
 use kassiber_envelope::{dict, get, s, truthy, AppError};
@@ -143,6 +144,40 @@ fn server_versions_match_python() {
             s(wallet_history_preset(version)),
             *field(&case, "history_preset"),
             "{case:?}"
+        );
+    }
+}
+
+#[test]
+fn key_setup_guides_match_python() {
+    for case in section("guides") {
+        let server = match field(&case, "server") {
+            Value::Null => None,
+            other => Some(arg(other)),
+        };
+        let preset = arg(field(&case, "preset"));
+        let scope = match field(&case, "scope") {
+            Value::Null => None,
+            other => Some(arg(other)),
+        };
+        same(
+            outcome(setup_guide(server.as_deref(), &preset, scope.as_deref())),
+            field(&case, "guide"),
+            &format!("{case:?}"),
+        );
+        let stores = ["s1", " ", "s 2"].map(str::to_owned);
+        same(
+            outcome(
+                authorize_url(
+                    server.as_deref().unwrap_or("https://shop.example"),
+                    &preset,
+                    &stores,
+                    scope.as_deref(),
+                )
+                .map(s),
+            ),
+            field(&case, "scoped_url"),
+            &format!("{case:?}"),
         );
     }
 }

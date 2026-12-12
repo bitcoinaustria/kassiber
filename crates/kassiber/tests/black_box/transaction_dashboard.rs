@@ -2,12 +2,45 @@
 //! `tests/test_rust_transaction_dashboard.py`. Every request names its
 //! `until`, so no bucket depends on the day the test runs.
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::desktop::{self, compare, some, ACTIVITY, DECADE};
 use crate::support::Transcript;
 
 const KIND: &str = "ui.transactions.dashboard";
+
+fn window(period: &str) -> Value {
+    json!({"period": period, "since": "2025-01-01T00:00:00Z", "until": "2025-06-30T23:59:59Z"})
+}
+
+#[test]
+fn test_period_aliases_bucket_like_their_canonical_names() {
+    let sandbox = desktop::book();
+    sandbox.sql(ACTIVITY);
+    let mut t = Transcript::new("transaction_dashboard/period_aliases");
+    let mut args = Vec::new();
+    let periods = [
+        "30d", "30day", "3m", "3month", "6m", "1y", "1years", "5y", "5year", "10y", "15year",
+    ];
+    for period in periods {
+        args.push(window(period));
+        args.push(json!({"period": period, "since": "2024-10-20T00:00:00Z",
+            "until": "2025-04-10T12:00:00Z", "timezone": "Europe/Vienna"}));
+    }
+    let responses = compare(&mut t, &sandbox, KIND, &some(args));
+    let keys = |index: usize| -> Vec<String> {
+        responses[index * 2]["data"]["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["bucketKey"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(keys(0)[..2], ["2025-01-01", "2025-01-02"]);
+    assert_eq!(keys(2)[..2], ["2024-12-30", "2025-01-06"]);
+    assert_eq!(keys(7), ["2025-Q1", "2025-Q2"]);
+    t.finish();
+}
 
 #[test]
 fn test_years_index_and_bucket_sizes_match_wire_bytes() {

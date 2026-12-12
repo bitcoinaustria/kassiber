@@ -202,6 +202,16 @@
     "rule": "Report CSVs stage under a short private name, so long destination names still publish (1750ae701)."
   },
   {
+    "id": "S-r58a-directory-fsync",
+    "file": "crates/store/src/layout.rs",
+    "find": "        Err(error) if !unsupported(&error) => Err(error),",
+    "replace": "        Err(error) => Err(error),",
+    "expect_failing": [
+      "report_csv_tolerates_unopenable_directories_for_fsync"
+    ],
+    "rule": "A directory the platform cannot open or fsync does not fail a complete report (1750ae701)."
+  },
+  {
     "id": "write-lock-reservation-only-reads",
     "file": "crates/store/src/write_lock.rs",
     "find": "const RESERVE: &str = \"UPDATE settings SET value = value WHERE 0\";",

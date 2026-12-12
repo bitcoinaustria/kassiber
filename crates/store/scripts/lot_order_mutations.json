@@ -50,6 +50,26 @@
     "rule": "Journals stamped before the same-time order are stale."
   },
   {
+    "id": "store-order-source-position",
+    "file": "crates/store/src/transaction_order.rs",
+    "find": "[BLOCK_HEIGHT, SOURCE_POSITION]",
+    "replace": "[BLOCK_HEIGHT]",
+    "expect_failing": [
+      "matches_python_text"
+    ],
+    "rule": "The file position follows the block height in the source order."
+  },
+  {
+    "id": "store-order-block-height",
+    "file": "crates/store/src/transaction_order.rs",
+    "find": "[BLOCK_HEIGHT, SOURCE_POSITION]",
+    "replace": "[SOURCE_POSITION, BLOCK_HEIGHT]",
+    "expect_failing": [
+      "matches_python_text"
+    ],
+    "rule": "A confirmed chain row's block height orders before its file position."
+  },
+  {
     "id": "journals-loader-order",
     "file": "crates/journals/src/loader.rs",
     "find": "    transactions_sql(&kassiber_store::transaction_order::transaction_order_sql(\n        \"t\", false,\n    ))\n",
@@ -98,6 +118,16 @@
       "projection_adapter_input_families"
     ],
     "rule": "The Python-value adapter hands the compiler the snapshot's transaction order."
+  },
+  {
+    "id": "wallets-source-position",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "params![batch,id,position]",
+    "replace": "params![batch,id,None::<i64>]",
+    "expect_failing": [
+      "csv_import_records_each_created_rows_source_position"
+    ],
+    "rule": "A file import records each created row's place among the run's created rows."
   },
   {
     "id": "reports-holdings-order",

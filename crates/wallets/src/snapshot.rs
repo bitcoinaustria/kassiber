@@ -391,3 +391,39 @@ pub fn snapshot(
         ),
     ]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn python_wallet_snapshot_vectors() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
+        let schema: Value =
+            serde_json::from_str(include_str!("../../store/fixtures/creation.json")).unwrap();
+        for case in vectors["snapshots"].as_array().unwrap() {
+            let conn = Connection::open_in_memory().unwrap();
+            for sql in schema["statements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(case["statements"].as_array().unwrap())
+            {
+                conn.execute_batch(sql.as_str().unwrap()).unwrap();
+            }
+            let kinds = case["runtime"]["backends"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v["kind"].as_str().unwrap().to_owned()))
+                .collect();
+            let result =
+                snapshot(&conn, case["runtime"]["default_backend"].as_str(), &kinds).unwrap();
+            let result: Value = serde_json::from_str(
+                &kassiber_pyjson::dumps(&result, &Default::default()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(result, case["expected"]["ok"], "{}", case["name"]);
+        }
+    }
+}

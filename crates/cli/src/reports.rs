@@ -693,6 +693,76 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn source_funds_source_cli_forwards_mutations_and_managed_ids() {
+        for tail in [
+            vec![
+                "create",
+                "--type",
+                "income",
+                "--label",
+                "Origin",
+                "--asset",
+                "LBTC",
+                "--amount",
+                "1.00000000001",
+                "--fiat-value",
+                "12.34",
+                "--fiat-currency",
+                "EUR",
+                "--acquired-at",
+                "2024-01-01",
+                "--description",
+                "Evidence",
+                "--attachment",
+                "a-a",
+                "--attachment",
+                "a-z",
+            ],
+            vec!["attach", "--source", "s-z", "--attachment", "a-a"],
+        ] {
+            let mut argv = vec!["source-funds", "sources"];
+            argv.extend(tail);
+            argv.extend(["--workspace", "Main", "--profile", "Book"]);
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let command = format!(
+                "source-funds.sources.{}",
+                args.text("source_funds_sources_command").unwrap()
+            );
+            assert!(COMMANDS.contains(&command.as_str()));
+            assert!(crate::describe::IMPLEMENTED.contains(&command.as_str()));
+            let actual = execute(&mut SourceFundsCapture, &command, &args).unwrap();
+            let request = get(&actual, "args").unwrap();
+            for key in [
+                "workspace",
+                "profile",
+                "source_type",
+                "label",
+                "asset",
+                "amount",
+                "fiat_currency",
+                "fiat_value",
+                "acquired_at",
+                "description",
+                "attachments",
+                "source",
+                "attachment",
+            ] {
+                assert_eq!(
+                    get(request, key).unwrap(),
+                    args.get(key).unwrap_or(&Value::Null),
+                    "{key}"
+                );
+            }
+        }
+    }
     struct SourceFundsCapture;
     impl Book for SourceFundsCapture {
         fn reports(&mut self, command: &str, args: &Value) -> Result<Value, AppError> {
@@ -724,6 +794,47 @@ mod tests {
             unreachable!()
         }
     }
+    #[test]
+    fn source_funds_batch_cli_forwards_target_scope_and_dry_run() {
+        let command = "source-funds.links.bulk-review";
+        assert!(COMMANDS.contains(&command));
+        assert!(crate::describe::IMPLEMENTED.contains(&command));
+        for dry_run in [false, true] {
+            let mut argv = vec![
+                "source-funds",
+                "links",
+                "bulk-review",
+                "--target-transaction",
+                "out",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ];
+            if dry_run {
+                argv.push("--dry-run")
+            }
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let result = execute(&mut SourceFundsCapture, command, &args).unwrap();
+            let payload = get(&result, "args").unwrap();
+            for (key, expected) in [
+                ("target_transaction", "out"),
+                ("workspace", "Main"),
+                ("profile", "Book"),
+            ] {
+                assert_eq!(get(payload, key), Some(&kassiber_envelope::s(expected)));
+            }
+            assert_eq!(get(payload, "dry_run"), Some(&Value::Bool(dry_run)));
+        }
+    }
+
     #[test]
     fn source_funds_stored_cli_forwards_scope_filters_and_registers_only_lists() {
         let argv = [
@@ -907,6 +1018,159 @@ mod tests {
         }
     }
     #[test]
+    fn cross_check_cli_forwards_filters_files_and_native_registration() {
+        let args = crate::argparse::parse_args(
+            &[
+                "reports",
+                "cross-check",
+                "--tool",
+                "cointracking",
+                "--file",
+                "source.csv",
+                "--wallet",
+                "cold",
+                "--wallet",
+                "hot",
+                "--year",
+                "2024",
+                "--source",
+                "Exchange",
+                "--include-tool-wallets",
+                "--xlsx",
+                "out.xlsx",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ]
+            .map(String::from),
+            crate::argparse::Context {
+                width: 78,
+                version: "test",
+            },
+        )
+        .unwrap();
+        let payload = cross_check_request(&args);
+        for k in [
+            "workspace",
+            "profile",
+            "tool",
+            "file",
+            "wallets",
+            "year",
+            "tool_sources",
+            "include_tool_wallets",
+            "xlsx",
+        ] {
+            assert_eq!(get(&payload, k), args.get(k));
+        }
+        assert!(COMMANDS.contains(&"reports.cross-check"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.cross-check"));
+    }
+
+    #[test]
+    fn gain_cli_forwards_complete_reference_and_scope() {
+        let args = crate::argparse::parse_args(
+            &[
+                "reports",
+                "explain-capital-gain",
+                "--reference",
+                r#"{"entry_id":"z"}"#,
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ]
+            .map(String::from),
+            crate::argparse::Context {
+                width: 78,
+                version: "test",
+            },
+        )
+        .unwrap();
+        let payload = request(&args);
+        for key in ["reference", "workspace", "profile"] {
+            assert_eq!(get(&payload, key), args.get(key));
+        }
+        assert!(COMMANDS.contains(&"reports.explain-capital-gain"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.explain-capital-gain"));
+    }
+
+    #[test]
+    fn exit_tax_transport_forwards_departure_and_destination() {
+        for command in ["exit-tax", "export-exit-tax-xlsx"] {
+            let mut argv = vec![
+                "reports",
+                command,
+                "--departure-date",
+                "2024-01-01",
+                "--destination",
+                "third_country",
+            ];
+            if command.ends_with("xlsx") {
+                argv.extend(["--file", "exit.xlsx"]);
+            }
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let request = if command.ends_with("xlsx") {
+                export_request(&args)
+            } else {
+                request(&args)
+            };
+            assert_eq!(
+                kassiber_envelope::get(&request, "departure_date"),
+                Some(&kassiber_envelope::s("2024-01-01"))
+            );
+            assert_eq!(
+                kassiber_envelope::get(&request, "destination"),
+                Some(&kassiber_envelope::s("third_country"))
+            );
+            let full = format!("reports.{command}");
+            assert!(COMMANDS.contains(&full.as_str()));
+            assert!(crate::describe::IMPLEMENTED.contains(&full.as_str()));
+        }
+    }
+
+    #[test]
+    fn full_xlsx_transport_retains_verification_scope_and_history() {
+        for verify in [true, false] {
+            let mut argv = vec![
+                "reports",
+                "export-xlsx",
+                "--file",
+                "full.xlsx",
+                "--wallet",
+                "hot",
+                "--history-limit",
+                "1",
+            ];
+            if !verify {
+                argv.push("--no-verify");
+            }
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let request = export_request(&args);
+            assert_eq!(get(&request, "verify"), Some(&Value::Bool(verify)));
+            assert_eq!(get(&request, "wallet"), args.get("wallet"));
+            assert_eq!(get(&request, "history_limit"), args.get("history_limit"));
+            assert!(COMMANDS.contains(&"reports.export-xlsx"));
+            assert!(crate::describe::IMPLEMENTED.contains(&"reports.export-xlsx"));
+        }
+    }
+
+    #[test]
     fn snapshot_create_transport_keeps_authored_fields() {
         let argv = [
             "reports",
@@ -969,5 +1233,300 @@ mod tests {
             kind("reports.filed-snapshots.create"),
             Some("reports.filed-snapshots.create")
         );
+    }
+
+    #[test]
+    fn report_csv_arguments_select_payload_without_terminal_text() {
+        for format in ["csv", "table", "plain", "json"] {
+            let argv = [
+                "--format",
+                format,
+                "reports",
+                "austrian-tax-summary",
+                "--year",
+                "2024",
+            ]
+            .map(String::from);
+            let args = crate::argparse::parse_args(
+                &argv,
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let request = request(&args);
+            assert_eq!(get(&request, "csv"), Some(&Value::Bool(format == "csv")));
+            assert_eq!(
+                get(&request, "text"),
+                Some(&Value::Bool(matches!(format, "table" | "plain")))
+            );
+            assert_eq!(get(&request, "year"), Some(&Value::Int(2024.into())));
+        }
+    }
+
+    #[test]
+    fn year_handoff_cli_forwards_year_file_and_book_scope() {
+        let args = crate::argparse::parse_args(
+            &[
+                "reports",
+                "export-year-handoff",
+                "--year",
+                "2024",
+                "--file",
+                "book.xlsx",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ]
+            .map(str::to_owned),
+            crate::argparse::Context {
+                width: 78,
+                version: "test",
+            },
+        )
+        .unwrap();
+        let request = export_request(&args);
+        assert_eq!(get(&request, "year"), Some(&Value::Int(2024.into())));
+        assert_eq!(
+            get(&request, "file"),
+            Some(&kassiber_envelope::s("book.xlsx"))
+        );
+        assert_eq!(
+            get(&request, "workspace"),
+            Some(&kassiber_envelope::s("Main"))
+        );
+        assert_eq!(
+            get(&request, "profile"),
+            Some(&kassiber_envelope::s("Book"))
+        );
+        assert!(COMMANDS.contains(&"reports.export-year-handoff"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.export-year-handoff"));
+    }
+
+    #[test]
+    fn privacy_hygiene_cli_preserves_scope_and_output_shape() {
+        for format in ["json", "table", "plain", "csv"] {
+            let args = crate::argparse::parse_args(
+                &[
+                    "--format",
+                    format,
+                    "reports",
+                    "privacy-hygiene",
+                    "--workspace",
+                    "Main",
+                    "--profile",
+                    "Book",
+                ]
+                .map(str::to_owned),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let payload = request(&args);
+            assert_eq!(
+                get(&payload, "workspace"),
+                Some(&kassiber_envelope::s("Main"))
+            );
+            assert_eq!(
+                get(&payload, "profile"),
+                Some(&kassiber_envelope::s("Book"))
+            );
+            assert_eq!(get(&payload, "csv"), Some(&Value::Bool(format == "csv")));
+            assert_eq!(
+                get(&payload, "text"),
+                Some(&Value::Bool(matches!(format, "table" | "plain")))
+            );
+        }
+        assert!(COMMANDS.contains(&"reports.privacy-hygiene"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.privacy-hygiene"));
+        assert!(COMMANDS.contains(&"reports.privacy-mirror"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.privacy-mirror"));
+        assert!(COMMANDS.contains(&"reports.key-exposure"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.key-exposure"));
+        assert!(COMMANDS.contains(&"reports.psbt-privacy"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.psbt-privacy"));
+    }
+
+    #[test]
+    fn source_funds_review_cli_forwards_fingerprint_file_and_handoff_fields() {
+        for command in ["review-context", "request-input"] {
+            let mut argv = vec![
+                "source-funds",
+                command,
+                "--target-transaction",
+                "in",
+                "--recipe-file",
+                "inspection.json",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ];
+            if command == "request-input" {
+                argv.extend([
+                    "--action",
+                    "attach_evidence",
+                    "--expected-review-fingerprint",
+                    "hash",
+                    "--explanation",
+                    "Evidence",
+                ]);
+            }
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let command = format!("source-funds.{command}");
+            assert!(COMMANDS.contains(&command.as_str()));
+            assert!(crate::describe::IMPLEMENTED.contains(&command.as_str()));
+            assert!(crate::run::implemented(&command, &args));
+            let actual = execute(&mut SourceFundsCapture, &command, &args).unwrap();
+            for key in [
+                "workspace",
+                "profile",
+                "target_transaction",
+                "recipe_file",
+                "action",
+                "expected_review_fingerprint",
+                "explanation",
+            ] {
+                assert_eq!(
+                    get(get(&actual, "args").unwrap(), key),
+                    Some(&args.get(key).cloned().unwrap_or(Value::Null))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn source_funds_coverage_cli_forwards_scope_limits_and_format() {
+        let args = crate::argparse::parse_args(
+            &[
+                "--format",
+                "plain",
+                "source-funds",
+                "coverage",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+                "--max-depth",
+                "64",
+                "--max-transactions",
+                "0",
+            ]
+            .map(String::from),
+            crate::argparse::Context {
+                width: 78,
+                version: "test",
+            },
+        )
+        .unwrap();
+        let command = "source-funds.coverage";
+        assert!(COMMANDS.contains(&command));
+        assert!(crate::describe::IMPLEMENTED.contains(&command));
+        assert!(crate::run::implemented(command, &args));
+        let actual = execute(&mut SourceFundsCapture, command, &args).unwrap();
+        for key in [
+            "workspace",
+            "profile",
+            "max_depth",
+            "max_transactions",
+            "format",
+        ] {
+            assert_eq!(get(get(&actual, "args").unwrap(), key), args.get(key));
+        }
+    }
+
+    #[test]
+    fn source_funds_suggest_cli_forwards_preview_and_persistence() {
+        for preview in [false, true] {
+            let mut argv: Vec<String> = [
+                "source-funds",
+                "suggest",
+                "--target-transaction",
+                "target",
+                "--workspace",
+                "workspace",
+                "--profile",
+                "profile",
+                "--max-suggestions",
+                "2",
+                "--include-broad-hints",
+            ]
+            .map(String::from)
+            .into();
+            if preview {
+                argv.push("--dry-run".into());
+            }
+            let args = crate::argparse::parse_args(
+                &argv,
+                crate::argparse::Context {
+                    width: 80,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            assert!(crate::run::implemented("source-funds.suggest", &args));
+            let actual = execute(&mut SourceFundsCapture, "source-funds.suggest", &args).unwrap();
+            let request = get(&actual, "args").unwrap();
+            for key in [
+                "workspace",
+                "profile",
+                "target_transaction",
+                "max_suggestions",
+                "include_broad_hints",
+                "dry_run",
+            ] {
+                assert_eq!(get(request, key), args.get(key));
+            }
+        }
+    }
+
+    #[test]
+    fn source_funds_passes_cli_forwards_assembly_scope_and_cap() {
+        let argv = [
+            "source-funds",
+            "assemble",
+            "--target-transaction",
+            "target",
+            "--max-passes",
+            "3",
+            "--include-broad-hints",
+            "--workspace",
+            "Main",
+            "--profile",
+            "Book",
+        ]
+        .map(String::from);
+        let args = crate::argparse::parse_args(
+            &argv,
+            crate::argparse::Context {
+                width: 80,
+                version: "test",
+            },
+        )
+        .unwrap();
+        assert!(COMMANDS.contains(&"source-funds.assemble"));
+        assert!(crate::run::implemented("source-funds.assemble", &args));
+        let actual = execute(&mut SourceFundsCapture, "source-funds.assemble", &args).unwrap();
+        let request = get(&actual, "args").unwrap();
+        for key in [
+            "target_transaction",
+            "max_passes",
+            "include_broad_hints",
+            "workspace",
+            "profile",
+        ] {
+            assert_eq!(get(request, key), args.get(key));
+        }
     }
 }

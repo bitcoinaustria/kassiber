@@ -10,6 +10,26 @@
     "rule": "Revalidate the captured wallet before queueing or transport."
   },
   {
+    "id": "graph-refused-cursor",
+    "file": "crates/wallets/src/freshness/graph/worker.rs",
+    "find": "last_rowid = resume;",
+    "replace": "let _ = resume;",
+    "expect_failing": [
+      "test_native_graph_shared_prevout_budget_leaves_refused_row_first"
+    ],
+    "rule": "A budget-refused row must remain first in the next pass."
+  },
+  {
+    "id": "graph-local-conflict",
+    "file": "crates/wallets/src/freshness/graph/references.rs",
+    "find": "return Ok(Local::Conflict);\n        }\n        combined.extend",
+    "replace": "return Ok(Local::Absent);\n        }\n        combined.extend",
+    "expect_failing": [
+      "test_native_graph_reference_full_book_parity"
+    ],
+    "rule": "Conflicting local physical facts must prevent public graph lookup."
+  },
+  {
     "id": "graph-cache-network",
     "file": "crates/wallets/src/freshness/graph/references.rs",
     "find": "schema_version=? AND chain=? AND network=? AND txid=?",
@@ -68,6 +88,16 @@
       "test_native_graph_cancels_between_electrum_prevout_batches"
     ],
     "rule": "Revalidate graph authority between every Electrum prevout batch and before writes."
+  },
+  {
+    "id": "graph-invalid-row-identity",
+    "file": "crates/wallets/src/freshness/graph/worker.rs",
+    "find": "if explicit_id {",
+    "replace": "if false && explicit_id {",
+    "expect_failing": [
+      "test_native_graph_reference_full_book_parity"
+    ],
+    "rule": "A malformed explicit transaction ID must not authorize lookup using a different row identity."
   },
   {
     "id": "graph-output-closure",
@@ -138,5 +168,35 @@
       "test_native_graph_worker_controls_and_owned_connection"
     ],
     "rule": "Cancelling a running graph job must stop cache publication at the next check."
+  },
+  {
+    "id": "graph-core-route",
+    "file": "crates/wallets/src/freshness/graph/lookup.rs",
+    "find": "    if backend[\"kind\"] != \"bitcoinrpc\" {",
+    "replace": "    if true {",
+    "expect_failing": [
+      "test_native_graph_core_rpc_parity"
+    ],
+    "rule": "A wallet synced through Bitcoin Core fills its graph from that node."
+  },
+  {
+    "id": "graph-core-missing",
+    "file": "crates/wallets/src/freshness/graph/lookup.rs",
+    "find": "== Some(&kassiber_pyjson::Value::Int((-5).into())) => {}",
+    "replace": "== Some(&kassiber_pyjson::Value::Int((-6).into())) => {}",
+    "expect_failing": [
+      "test_native_graph_core_rpc_parity"
+    ],
+    "rule": "A parent the node cannot see (-5) does not stop the next one."
+  },
+  {
+    "id": "graph-core-value",
+    "file": "crates/wallets/src/freshness/graph/lookup.rs",
+    "find": "\"value\": source[\"value\"],",
+    "replace": "\"value\": null,",
+    "expect_failing": [
+      "test_native_graph_core_rpc_parity"
+    ],
+    "rule": "Core's BTC values reach the graph."
   }
 ]

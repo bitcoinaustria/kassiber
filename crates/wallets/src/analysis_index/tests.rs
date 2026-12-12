@@ -38,6 +38,17 @@ fn run(group: &str) {
     }
     assert!(selected > 20, "empty selection: {group}");
 }
+
+#[test]
+fn physical_occurrences_match_python_and_all_112_tables() {
+    run("occurrences");
+}
+
+#[test]
+fn physical_subjects_match_python_and_preserve_qualifiers() {
+    run("parse");
+}
+
 #[test]
 fn public_observer_matches_python_and_all_112_tables() {
     run("observer");

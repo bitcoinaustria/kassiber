@@ -1120,6 +1120,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gap_desktop_version_validation_follows_candidate_resolution() {
+        let fixture = kassiber_pytext::loads(include_str!("../tests/gaps.json")).unwrap();
+        let scenario = &cs::list(&fixture, "scenarios")[0];
+        let dir = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(dir.path(), None).unwrap();
+        let c = book.connection();
+        for sql in cs::list(scenario, "sql") {
+            c.execute_batch(&py_str(sql)).unwrap();
+        }
+        let scope = Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        };
+        for version in [Value::Null, Value::Bool(true), (-1).into(), s("0")] {
+            let mut args = value(&cs::list(scenario, "cases")[0], "args");
+            set(&mut args, "desktop_kind", s("ui.custody.review.apply"));
+            set(&mut args, "expected_input_version", version);
+            let error =
+                execute(c, &scope, "transfers.gaps.apply", &args, &SystemSources).unwrap_err();
+            assert_eq!(error.code, "validation");
+            assert_eq!(
+                error.message,
+                "ui.custody.review.apply requires a non-negative expected_input_version"
+            );
+            set(&mut args, "gap_id", s("absent"));
+            assert_eq!(
+                execute(c, &scope, "transfers.gaps.apply", &args, &SystemSources)
+                    .unwrap_err()
+                    .code,
+                "custody_gap_not_found"
+            );
+        }
+    }
+
+    #[test]
     fn gap_plan_rechecks_loaded_candidate_before_authoring() {
         let fixture = kassiber_pytext::loads(include_str!("../tests/gaps.json")).unwrap();
         let scenario = &cs::list(&fixture, "scenarios")[0];

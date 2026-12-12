@@ -828,4 +828,30 @@ mod tests {
         // Without a request id a run can never be cancelled.
         assert!(!registry.register(None).load(Ordering::SeqCst));
     }
+
+    #[test]
+    fn strict_base64_matches_cpython_validate_mode() {
+        for (text, expected) in [
+            ("", Some(vec![])),
+            ("AAAA=", Some(vec![0, 0, 0])),
+            ("AAAA====", Some(vec![0, 0, 0])),
+            ("AA==", Some(vec![0])),
+            ("AAA=", Some(vec![0, 0])),
+            ("aGk=", Some(b"hi".to_vec())),
+            ("AA=", None),
+            ("AA=A", None),
+            ("AAA==", None),
+            ("=AAA", None),
+            ("A", None),
+            ("AB", None),
+            ("AA==AA==", None),
+            ("AA== ", None),
+            ("AAAA=A", None),
+            ("AB==\n", None),
+            ("AA-_", None),
+            ("ÄAAA", None),
+        ] {
+            assert_eq!(strict_base64(text), expected, "{text:?}");
+        }
+    }
 }

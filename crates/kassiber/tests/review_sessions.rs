@@ -113,6 +113,12 @@ fn plan(operations: &[String], version: i64) -> String {
     )
 }
 
+fn pair(extra: &str) -> String {
+    format!(
+        r#"{{"type": "pair", "out_transaction_id": "out", "in_transaction_id": "in", "reason": "Same owner"{extra}}}"#
+    )
+}
+
 fn accept(extra: &str) -> String {
     format!(r#"{{"type": "accept_coarse_prices", "reason": "Daily averages reviewed"{extra}}}"#)
 }
@@ -186,6 +192,37 @@ fn review_count_journal_runs_recount_and_badges_match_python() {
     desk.session("ui.review.badges", &[Some("{}")], false);
     desk.cli(&[argv(&["journals", "process", "--auto-pair"])], true);
     desk.session("ui.review.badges", &[Some("{}")], false);
+    desk.check();
+}
+
+#[test]
+fn review_term_apply_pair_apply_recounts_candidates_like_python() {
+    let since = support::started();
+    let mut desk = review_desk(
+        "review_term_apply_pair_apply_recounts_candidates_like_python",
+        &review_seed(),
+    );
+    let artifact = planned(&desk, &[pair("")]);
+    mask_generated(&mut desk, &since);
+    let apply = format!(
+        r#"{{"artifact": {}, "idempotency_key": "pair"}}"#,
+        dumps(&artifact)
+    );
+    desk.session("ui.review.apply", &[Some(&apply), Some(&apply)], true);
+    desk.session(
+        "ui.review.receipt",
+        &[Some(r#"{"idempotency_key": "pair"}"#)],
+        false,
+    );
+    desk.session("ui.review.cases", &[Some("{}")], false);
+    desk.session("ui.review.badges", &[Some("{}")], false);
+    let count: Option<i64> = desk
+        .connection()
+        .query_row("SELECT swap_candidate_count FROM profiles", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(count.is_some());
     desk.check();
 }
 

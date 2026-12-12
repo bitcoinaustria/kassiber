@@ -4,6 +4,22 @@
 use crate::replay;
 
 // tests/test_rust_freshness_product.py
+pub fn test_product_argument_errors_match_reference_without_effects() {
+    replay(
+        "product",
+        "test_product_argument_errors_match_reference_without_effects",
+        &["ui.freshness.run-extra10"],
+    );
+}
+
+pub fn test_product_enqueue_only_and_run_limit() {
+    replay(
+        "product",
+        "test_product_enqueue_only_and_run_limit",
+        &["False-ui.freshness.run"],
+    );
+}
+
 pub fn test_product_selection_refuses_whole_invocation_without_effects() {
     replay(
         "product",
@@ -12,7 +28,43 @@ pub fn test_product_selection_refuses_whole_invocation_without_effects() {
     );
 }
 
+pub fn test_product_sync_restart_sequences() {
+    replay(
+        "product",
+        "test_product_sync_restart_sequences",
+        &[
+            "force-full-ui.wallets.sync-esplora",
+            "force-without-state-ui.workspace.freshness.run-electrum",
+            "force-without-state-ui.workspace.freshness.run-esplora",
+        ],
+    );
+}
+
+pub fn test_product_wallet_selection_direct_sync_matches_python() {
+    replay(
+        "product",
+        "test_product_wallet_selection_direct_sync_matches_python",
+        &["no-source", "paused"],
+    );
+}
+
+pub fn test_product_workspace_preserves_active_context_and_book_order() {
+    replay(
+        "product",
+        "test_product_workspace_preserves_active_context_and_book_order",
+        &["esplora"],
+    );
+}
+
 // tests/test_rust_freshness_journals.py
+pub fn test_default_refresh_policy_and_coalesced_pairing() {
+    replay(
+        "journals",
+        "test_default_refresh_policy_and_coalesced_pairing",
+        &["disabled-ui.freshness.run"],
+    );
+}
+
 pub fn test_journal_job_pairing_and_caller_authority() {
     replay(
         "journals",

@@ -532,4 +532,19 @@ mod tests {
         assert_eq!(legs.outputs, [(Value::from(1), Value::from("51"))]);
         assert_eq!(legs.source, "chain");
     }
+
+    #[test]
+    fn verification_needs_an_esplora_or_electrum_backend() {
+        let error = Verifier::new(&serde_json::json!({"kind": "Core"}))
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.code.as_str(), error.message.as_str()),
+            (
+                "validation",
+                "On-chain verification needs an Esplora or Electrum backend, not 'bitcoinrpc'"
+            )
+        );
+        assert!(Verifier::new(&serde_json::json!({"kind": "liquid-esplora"})).is_ok());
+    }
 }

@@ -4,6 +4,40 @@
 use super::*;
 
 #[test]
+fn assets_follow_normalize_asset_code_and_exchange_aliases() {
+    for (raw, expected) in [
+        (s("xbt"), "BTC"),
+        (s(" XXBT "), "BTC"),
+        (s("l-btc"), "LBTC"),
+        (s("L-BTC"), "LBTC"),
+        (s("XETH"), "ETH"),
+        (s("xeth"), "ETH"),
+        (s("uſd"), "USD"),
+        (s("BTCs"), "BTCS"),
+        (s(""), ""),
+        (Py::Null, ""),
+        (Py::from(0), ""),
+    ] {
+        assert_eq!(asset(&raw), expected, "{raw:?}");
+        assert_eq!(fiat_code(asset(&raw)), expected, "{raw:?}");
+    }
+    // Kraken's `Z` prefix applies to fiat fields only: ZETA is a ticker.
+    for (raw, other, kraken) in [
+        ("zeur", "ZEUR", "EUR"),
+        ("Zé12", "ZÉ12", "É12"),
+        ("ZETA", "ZETA", "ETA"),
+    ] {
+        assert_eq!(
+            (asset(&s(raw)), fiat_code(asset(&s(raw)))),
+            (other.to_owned(), kraken.to_owned()),
+            "{raw}"
+        );
+        assert_eq!(asset_code(raw), other);
+    }
+    assert_eq!(asset(&s("A".repeat(64))), "a".repeat(64));
+}
+
+#[test]
 fn coinbase_ids_quote_like_urllib_and_pages_stay_in_their_collection() {
     for (raw, expected) in [
         ("btc-wallet", "btc-wallet"),
@@ -1370,4 +1404,29 @@ fn exact_amounts_are_whole_msat_by_their_own_digits() {
     ] {
         assert_eq!(strict_decimal(text, signed).is_some(), plain, "{text}");
     }
+}
+
+/// Same-second tagging reads one second of one profile through the
+/// profile/time index, never by scanning the table.
+#[test]
+fn same_second_tagging_uses_the_profile_time_index() {
+    let conn = crate::file_import::tests::fixture();
+    let plan: Vec<String> = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {SAME_SECOND_SQL}"))
+        .unwrap()
+        .query_map(["p", "w", "2024-01-01T00:00:00Z"], |r| r.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("INDEX idx_transactions_profile_page")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|step| step.starts_with("SCAN transactions")),
+        "{plan:?}"
+    );
 }

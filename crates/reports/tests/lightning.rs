@@ -238,6 +238,50 @@ fn lightning_report_vectors_pin_wire_csv_rounding_and_all_tables() {
 }
 
 #[test]
+fn lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables() {
+    let corpus = kassiber_pytext::loads(include_str!("data/lightning.json")).unwrap();
+    let cases = list(v(&corpus, "connections"));
+    assert!(cases.len() >= 30);
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("data"), None).unwrap();
+    // Replay the historical whole-row inserts and snapshots in their original schema.
+    book.connection()
+        .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+        .unwrap();
+    let conn = book.connection();
+    for case in cases {
+        let name = text(case, "name");
+        conn.execute_batch("SAVEPOINT lightning_fixture").unwrap();
+        conn.execute_batch(include_str!("data/book.sql")).unwrap();
+        conn.execute_batch(text(&corpus, "seed")).unwrap();
+        conn.execute_batch(text(case, "sql")).unwrap();
+        let before = wire(&tables(conn));
+        assert_eq!(before, text(case, "tables_wire"), "{name}");
+        let args = kassiber_pytext::loads(text(case, "args_wire")).unwrap();
+        let actual = match lightning::resolve_connection(conn, &args) {
+            Ok(c) => dict([(
+                "ok",
+                dict([
+                    ("id", c.id),
+                    ("label", c.label),
+                    ("kind", s(c.kind)),
+                    ("profile_id", c.profile_id),
+                    (
+                        "backend_name",
+                        c.backend_name.map(Value::Str).unwrap_or(Value::Null),
+                    ),
+                ]),
+            )]),
+            Err(e) => dict([("error", error(e))]),
+        };
+        assert_eq!(wire(&actual), text(case, "expected_wire"), "{name}");
+        assert_eq!(wire(&tables(conn)), before, "{name}");
+        conn.execute_batch("ROLLBACK TO lightning_fixture; RELEASE lightning_fixture")
+            .unwrap();
+    }
+}
+
+#[test]
 fn lightning_csv_publication_uses_the_report_writer_and_no_registration() {
     let corpus = kassiber_pytext::loads(include_str!("data/lightning.json")).unwrap();
     let report = report(&list(v(&corpus, "reports"))[0]).unwrap();

@@ -270,6 +270,16 @@
     "rule": "Detection applies only to bare xpub/tpub keys."
   },
   {
+    "id": "LP-base64-excess",
+    "file": "crates/daemon/src/onboarding.rs",
+    "find": "return (at + 1 == bytes.len()).then_some(out);",
+    "replace": "return Some(out);",
+    "expect_failing": [
+      "strict_base64_matches_cpython_validate_mode"
+    ],
+    "rule": "Data after base64 padding is refused."
+  },
+  {
     "id": "REG-identify",
     "file": "crates/daemon/src/lib.rs",
     "find": "    kinds.push(\"ui.wallets.identify\");\n",
@@ -390,6 +400,26 @@
     "rule": "Electrum verification refuses a backend without a chain."
   },
   {
+    "id": "OC-cancelled-flag",
+    "file": "crates/wallets/src/identify/onchain.rs",
+    "find": "\"cancelled\", Value::Bool(cancelled())",
+    "replace": "\"cancelled\", Value::Bool(false)",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_onchain_cancel_mid_request_and_before_registration_match_python"
+    ],
+    "rule": "The streamed report says whether it was cancelled."
+  },
+  {
+    "id": "OC-kind-check",
+    "file": "crates/wallets/src/identify/onchain.rs",
+    "find": "if ![\"esplora\", \"electrum\"].contains(&kind.as_str()) {",
+    "replace": "if kind.is_empty() {",
+    "expect_failing": [
+      "verification_needs_an_esplora_or_electrum_backend"
+    ],
+    "rule": "Verification needs an Esplora or Electrum backend."
+  },
+  {
     "id": "IM-journal-step",
     "file": "crates/kassiber/src/real_store/onboarding.rs",
     "find": "        set(&mut payload, \"journals\", journals);\n",
@@ -398,6 +428,16 @@
       "kassiber/desktop_onboarding:onboarding_import_json_runs_the_journal_step"
     ],
     "rule": "A desktop import reports its local journal step."
+  },
+  {
+    "id": "IM-journals-disabled",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "if !truthy(field(field(&policy, \"source_classes\"), \"journals\")) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "kassiber/desktop_onboarding:onboarding_import_csv_with_journals_disabled"
+    ],
+    "rule": "A policy without journals reports the step as disabled instead of rebuilding."
   },
   {
     "id": "IM-session-end",

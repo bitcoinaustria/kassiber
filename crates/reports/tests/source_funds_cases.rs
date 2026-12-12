@@ -1,7 +1,7 @@
 #[path = "support/source_funds_cases.rs"]
 mod support;
 
-use kassiber_envelope::{get, set};
+use kassiber_envelope::{get, s, set};
 use kassiber_pyjson::Value;
 use kassiber_store::{rusqlite::Connection, Book};
 use support::{dump, encode, outcome, text, value};
@@ -126,5 +126,53 @@ fn source_funds_case_snapshot_preserves_outer_transaction_and_late_rollback() {
             conn.execute_batch("ROLLBACK").unwrap();
             assert_eq!(encode(&dump(conn)), encode(&committed));
         }
+    }
+}
+
+#[test]
+fn source_funds_case_snapshot_rolls_back_commit_busy_on_both_stores() {
+    let fixture = fixture();
+    let Value::List(cases) = value(&fixture, "cases") else {
+        panic!()
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    for encrypted in [false, true] {
+        let root = scratch.path().join(encrypted.to_string());
+        let passphrase = encrypted.then_some("synthetic-case-passphrase");
+        let book = Book::create(&root, passphrase).unwrap();
+        let conn = book.connection();
+        seed(conn, &fixture);
+        conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let database: String = conn
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name='main'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let observer = Connection::open(database).unwrap();
+        if let Some(passphrase) = passphrase {
+            observer.pragma_update(None, "key", passphrase).unwrap();
+        }
+        observer
+            .execute_batch("BEGIN;SELECT * FROM source_funds_cases")
+            .unwrap();
+        let before = dump(conn);
+        let fixed = support::Fixed::new(&cases[0]);
+        let error = support::save(conn, value(&cases[0], "args"), &fixed).unwrap_err();
+        assert_eq!(error.code, "database_busy");
+        assert!(error.retryable);
+        assert_eq!(
+            fixed.calls.into_inner(),
+            vec![s("uuid"), s("uuid"), s("now")]
+        );
+        assert!(conn.is_autocommit());
+        assert_eq!(encode(&dump(conn)), encode(&before));
+        observer.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            encode(&outcome(conn, &cases[0])),
+            encode(value(&cases[0], "expected"))
+        );
     }
 }

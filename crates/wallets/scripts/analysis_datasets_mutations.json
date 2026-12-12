@@ -58,5 +58,15 @@
       "datasets_match_python_captured_rows_byte_exact"
     ],
     "rule": "Dataset state digests use Python canonical UTF-8 metadata bytes."
+  },
+  {
+    "id": "mirror-datasets-source-shape",
+    "file": "crates/wallets/src/analysis_index/datasets.rs",
+    "find": "if !matches!(source, Value::Dict(_)) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "datasets_reject_nonmapping_captured_source_records"
+    ],
+    "rule": "Malformed captured provenance cannot become an accepted sourced claim."
   }
 ]

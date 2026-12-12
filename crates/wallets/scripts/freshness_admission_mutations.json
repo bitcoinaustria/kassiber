@@ -1,5 +1,25 @@
 [
   {
+    "id": "freshness-admission-journal-policy",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "journals: !request.wallets_sync && included(request.journals, \"journals\"),",
+    "replace": "journals: !request.wallets_sync && request.journals != Some(false),",
+    "expect_failing": [
+      "test_default_refresh_policy_and_coalesced_pairing"
+    ],
+    "rule": "Implicit journal refresh honors the saved journal source policy."
+  },
+  {
+    "id": "freshness-admission-source-boundary",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "            if let Some(error) = action.refusal((!direct).then_some(jobs.as_slice())) {",
+    "replace": "            if let Some(error) = action.refusal((!direct).then_some(jobs.as_slice())).filter(|_| false) {",
+    "expect_failing": [
+      "test_freshness_admission_refuses_unsupported_whole_shapes"
+    ],
+    "rule": "A wallet whose route the native service refuses refuses the whole invocation before mutation."
+  },
+  {
     "id": "freshness-admission-config-recheck",
     "file": "crates/wallets/src/freshness/planning.rs",
     "find": "|| capture(conn, &self.request)? != self.captured",

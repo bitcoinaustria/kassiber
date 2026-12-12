@@ -205,4 +205,39 @@ mod tests {
         assert!(bundle(&prepared, path.parent().unwrap()).is_err());
         assert!(!path.parent().unwrap().exists());
     }
+    /// `Path.resolve()` keeps a pipe's `pipe:[inode]` link target and
+    /// anchors missing relative components at the working directory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolve_follows_links_as_far_as_python_realpath() {
+        use std::os::fd::AsRawFd;
+        let (reader, _writer) = std::io::pipe().unwrap();
+        let fd = Path::new("/proc/self/fd").join(reader.as_raw_fd().to_string());
+        let pipe = std::fs::read_link(&fd).unwrap();
+        assert!(pipe.to_string_lossy().starts_with("pipe:["));
+        assert!(fd.canonicalize().is_err());
+        assert_eq!(
+            resolve(&fd).unwrap(),
+            Path::new("/proc")
+                .join(std::process::id().to_string())
+                .join("fd")
+                .join(&pipe)
+        );
+        assert_eq!(
+            resolve(Path::new("missing/../x/./y")).unwrap(),
+            std::env::current_dir().unwrap().join("x/y")
+        );
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink("absent/target.csv", real.join("dangling.csv")).unwrap();
+        assert_eq!(
+            resolve(&real.join("dangling.csv")).unwrap(),
+            real.join("absent/target.csv")
+        );
+        std::os::unix::fs::symlink("loop.csv", real.join("loop.csv")).unwrap();
+        assert_eq!(
+            resolve(&real.join("loop.csv")).unwrap(),
+            real.join("loop.csv")
+        );
+    }
 }

@@ -3,6 +3,18 @@
 //! catalog itself.
 
 use kassiber_ai::catalog::catalog_document;
+use kassiber_ai::consent::{CONSENT_TIMEOUT, ONCE_ONLY_CONSENT};
+use kassiber_ai::executor::{AUTO_JOURNAL_REFRESH_TOOLS, LOCAL_CUSTODY_READ_KINDS};
+use kassiber_ai::planner::{
+    AUTO_CONTEXT_ENTRY_MAX_CHARS, AUTO_CONTEXT_LIST_LIMIT, AUTO_CONTEXT_MAX_CHARS,
+    AUTO_CONTEXT_STRING_LIMIT, SWAP_REVIEW_DEFAULT_LIMIT,
+};
+use kassiber_ai::redact::SENSITIVE_ARGUMENT_KEY_PARTS;
+use kassiber_ai::select::{
+    CHAT_DOCUMENT_CAPABILITY, CHAT_DOCUMENT_TOOL_NAMES, CORE_CAPABILITY_TOOL_NAMES,
+    CORE_TOOL_NAMES, REVIEW_TOOL_NAMES, TOOL_CAPABILITY_NAMES, TOOL_PROFILE_NAMES,
+    WALLET_IMPORT_TOOL_NAMES,
+};
 use kassiber_ai::skills::{read_skill_reference, SKILL_REFERENCE_NAMES};
 use kassiber_ai::{get_tool, tools, KindClass};
 use kassiber_envelope::get;
@@ -13,6 +25,103 @@ fn constant(name: &str) -> Value {
         .and_then(|constants| get(constants, name))
         .cloned()
         .unwrap_or_else(|| panic!("missing constant {name}"))
+}
+
+fn names(name: &str) -> Vec<String> {
+    match constant(name) {
+        Value::List(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::Str(text) => text.as_str().unwrap().to_owned(),
+                other => panic!("{other:?}"),
+            })
+            .collect(),
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+fn int(name: &str) -> i64 {
+    match constant(name) {
+        Value::Int(n) => i64::try_from(n).unwrap(),
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+fn sorted(items: &[&str]) -> Vec<String> {
+    let mut items: Vec<String> = items.iter().map(|item| (*item).to_owned()).collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn constants_match_python() {
+    assert_eq!(
+        names("sensitive_argument_key_parts"),
+        SENSITIVE_ARGUMENT_KEY_PARTS
+    );
+    assert_eq!(names("skill_reference_names"), SKILL_REFERENCE_NAMES);
+    assert_eq!(names("tool_profile_names"), TOOL_PROFILE_NAMES);
+    assert_eq!(names("tool_capability_names"), TOOL_CAPABILITY_NAMES);
+    assert_eq!(names("core_tool_names"), sorted(&CORE_TOOL_NAMES));
+    assert_eq!(
+        names("wallet_import_tool_names"),
+        sorted(&WALLET_IMPORT_TOOL_NAMES)
+    );
+    assert_eq!(
+        names("chat_document_tool_names"),
+        sorted(&CHAT_DOCUMENT_TOOL_NAMES)
+    );
+    assert_eq!(
+        constant("chat_document_capability"),
+        kassiber_envelope::s(CHAT_DOCUMENT_CAPABILITY)
+    );
+    let Value::Dict(areas) = constant("tool_area_summaries") else {
+        panic!("tool_area_summaries")
+    };
+    let areas: Vec<&str> = areas
+        .iter()
+        .map(|(key, _)| match key {
+            kassiber_pyjson::Key::Str(key) => key.as_str().unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // Every loadable area is a capability pack.
+    assert!(areas
+        .iter()
+        .all(|area| TOOL_CAPABILITY_NAMES.contains(area)));
+    assert_eq!(areas.len(), 11);
+    assert_eq!(names("review_tool_names"), sorted(&REVIEW_TOOL_NAMES));
+    assert_eq!(
+        names("core_capability_tool_names"),
+        sorted(&CORE_CAPABILITY_TOOL_NAMES)
+    );
+    assert_eq!(names("once_only_consent"), sorted(&ONCE_ONLY_CONSENT));
+    assert_eq!(
+        names("auto_journal_refresh_tools"),
+        sorted(&AUTO_JOURNAL_REFRESH_TOOLS)
+    );
+    assert_eq!(
+        names("local_custody_read_kinds"),
+        sorted(&LOCAL_CUSTODY_READ_KINDS)
+    );
+    assert_eq!(
+        constant("consent_timeout_seconds"),
+        Value::Float(CONSENT_TIMEOUT.as_secs_f64())
+    );
+    assert_eq!(int("auto_context_max_chars"), AUTO_CONTEXT_MAX_CHARS as i64);
+    assert_eq!(
+        int("auto_context_entry_max_chars"),
+        AUTO_CONTEXT_ENTRY_MAX_CHARS as i64
+    );
+    assert_eq!(
+        int("auto_context_list_limit"),
+        AUTO_CONTEXT_LIST_LIMIT as i64
+    );
+    assert_eq!(
+        int("auto_context_string_limit"),
+        AUTO_CONTEXT_STRING_LIMIT as i64
+    );
+    assert_eq!(int("swap_review_default_limit"), SWAP_REVIEW_DEFAULT_LIMIT);
 }
 
 #[test]

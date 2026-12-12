@@ -1,0 +1,32 @@
+[
+ {
+  "id": "trigger-old-rowid",
+  "file": "crates/wallets/src/analysis_index/durable.rs",
+  "find": "vec![\"OLD.rowid\".to_owned(), \"NEW.rowid\".to_owned()]",
+  "replace": "vec![\"NEW.rowid\".to_owned()]",
+  "expect_failing": [
+   "durable_triggers_and_contributions_match_python_all_112_tables"
+  ],
+  "rule": "trigger old rowid"
+ },
+ {
+  "id": "trigger-clock",
+  "file": "crates/wallets/src/analysis_index/durable.rs",
+  "find": "UPDATE chain_index_clock SET revision=revision+1 WHERE id=1; {writes}",
+  "replace": "UPDATE chain_index_clock SET revision=revision WHERE id=1; {writes}",
+  "expect_failing": [
+   "durable_triggers_and_contributions_match_python_all_112_tables"
+  ],
+  "rule": "trigger clock"
+ },
+ {
+  "id": "trigger-initial-dirty",
+  "file": "crates/wallets/src/analysis_index/durable.rs",
+  "find": "if added {",
+  "replace": "if false && added {",
+  "expect_failing": [
+   "durable_triggers_and_contributions_match_python_all_112_tables"
+  ],
+  "rule": "trigger initial dirty"
+ }
+]

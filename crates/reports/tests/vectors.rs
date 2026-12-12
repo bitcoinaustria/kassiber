@@ -182,8 +182,16 @@ fn history_readiness_vectors() {
     check("history-readiness");
 }
 #[test]
+fn desktop_history_vectors() {
+    check("desktop-history");
+}
+#[test]
 fn summary_vectors() {
     check("summary");
+}
+#[test]
+fn summary_text_vectors() {
+    check("text");
 }
 #[test]
 fn desktop_vectors() {

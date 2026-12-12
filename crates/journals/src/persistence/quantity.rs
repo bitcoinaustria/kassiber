@@ -704,4 +704,22 @@ mod tests {
             Value::Null
         );
     }
+
+    #[test]
+    fn economic_relation_source_ids_use_first_truthy_id_or_empty_string() {
+        for (relation, expected) in [
+            (json!({}), ""),
+            (json!({"out_id":null,"out_transaction_id":null}), ""),
+            (json!({"out_id":false,"out_transaction_id":0}), ""),
+            (
+                json!({"out_id":"first","out_transaction_id":"second"}),
+                "first",
+            ),
+            (json!({"out_id":"","out_transaction_id":"second"}), "second"),
+            (json!({"out_id":null,"out_transaction_id":"None"}), "None"),
+            (json!({"out_id":1,"out_transaction_id":"second"}), "1"),
+        ] {
+            assert_eq!(relation_source_id(&relation), expected);
+        }
+    }
 }

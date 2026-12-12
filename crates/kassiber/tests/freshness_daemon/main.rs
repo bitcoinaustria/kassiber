@@ -18,6 +18,7 @@ mod golden;
 mod graph;
 mod lifecycle;
 mod live;
+mod product;
 mod replays;
 mod session;
 
@@ -141,8 +142,43 @@ fn test_native_graph_encrypted_worker_handoff_and_cleanup() {
 }
 
 #[test]
+fn test_product_source_controls_remain_available_during_fetch() {
+    product::test_product_source_controls_remain_available_during_fetch();
+}
+
+#[test]
+fn test_product_argument_errors_match_reference_without_effects() {
+    replays::test_product_argument_errors_match_reference_without_effects();
+}
+
+#[test]
+fn test_product_enqueue_only_and_run_limit() {
+    replays::test_product_enqueue_only_and_run_limit();
+}
+
+#[test]
 fn test_product_selection_refuses_whole_invocation_without_effects() {
     replays::test_product_selection_refuses_whole_invocation_without_effects();
+}
+
+#[test]
+fn test_product_sync_restart_sequences() {
+    replays::test_product_sync_restart_sequences();
+}
+
+#[test]
+fn test_product_wallet_selection_direct_sync_matches_python() {
+    replays::test_product_wallet_selection_direct_sync_matches_python();
+}
+
+#[test]
+fn test_product_workspace_preserves_active_context_and_book_order() {
+    replays::test_product_workspace_preserves_active_context_and_book_order();
+}
+
+#[test]
+fn test_default_refresh_policy_and_coalesced_pairing() {
+    replays::test_default_refresh_policy_and_coalesced_pairing();
 }
 
 #[test]

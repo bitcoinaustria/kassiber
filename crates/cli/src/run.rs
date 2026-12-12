@@ -1413,3 +1413,38 @@ pub(crate) fn operator_client(
     }
     kassiber_operator::client::BrokerClient::new(host)
 }
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn transaction_export_admission_registers_all_native_formats() {
+        let mut invalid = Namespace::default();
+        invalid.set("export_format", kassiber_envelope::s("unknown"));
+        assert!(!implemented("transactions.export", &invalid));
+        for format in ["csv", "xlsx", "cointracking-csv", "blockpit-csv"] {
+            let argv = [
+                "transactions",
+                "export",
+                "--export-format",
+                format,
+                "--file",
+                "unused",
+            ]
+            .map(String::from);
+            let args = parse_args(
+                &argv,
+                Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                implemented("transactions.export", &args),
+                ["csv", "xlsx", "cointracking-csv", "blockpit-csv"].contains(&format)
+            );
+        }
+    }
+}

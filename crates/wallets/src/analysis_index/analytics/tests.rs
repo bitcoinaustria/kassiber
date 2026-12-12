@@ -30,6 +30,16 @@ fn clustering_matches_python_captured_snapshots_byte_exact() {
 }
 
 #[test]
+fn patterns_match_python_captured_snapshots_byte_exact() {
+    run("patterns");
+}
+
+#[test]
 fn attribution_matches_python_captured_snapshots_byte_exact() {
     run("attribution");
+}
+
+#[test]
+fn analytics_composition_matches_python_captured_snapshots_byte_exact() {
+    run("full");
 }

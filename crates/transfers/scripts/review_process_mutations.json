@@ -30,6 +30,16 @@
   "rule": "A rebuild without automatic pairing recounts the cached moves."
  },
  {
+  "id": "S4-apply-recounts",
+  "file": "crates/journals/src/review_workflow.rs",
+  "find": "            if review_operations::changes_transfer_candidates(&artifact) {\n",
+  "replace": "            if false {\n",
+  "expect_failing": [
+   "review_term_apply_pair_apply_recounts_candidates_like_python"
+  ],
+  "rule": "A review apply that pairs or dismisses recounts the cached moves."
+ },
+ {
   "id": "S4-desktop-auto-pair-flag",
   "file": "crates/daemon/src/freshness/product.rs",
   "find": "            auto_pair = !matches!(flag, Some(Value::Bool(false)));\n",

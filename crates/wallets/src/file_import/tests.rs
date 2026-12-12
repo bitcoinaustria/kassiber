@@ -421,6 +421,38 @@ fn csv_import_dedupe_batch_membership_and_journal_invalidation() {
         1
     );
 }
+
+#[test]
+fn csv_import_records_each_created_rows_source_position() {
+    // Python's record_batch numbers the rows a run created in file order;
+    // rows a run only skips keep the position of the run that created them.
+    let conn = fixture();
+    import(
+        &conn,
+        "date,txid,direction,asset,amount,fee\n2025-01-02,b,in,BTC,1,0\n2025-01-02,a,in,BTC,1,0\n",
+    )
+    .unwrap();
+    import(&conn, "date,txid,direction,asset,amount,fee\n2025-01-02,c,in,BTC,1,0\n2025-01-02,b,in,BTC,1,0\n2025-01-02,a,in,BTC,1,0\n2025-01-02,d,in,BTC,1,0\n").unwrap();
+    let positions: Vec<(String, i64, i64)> = conn
+        .prepare("SELECT t.external_id,b.import_sequence,l.source_position FROM import_batch_transactions l \
+                  JOIN import_batches b ON b.id=l.batch_id JOIN transactions t ON t.id=l.transaction_id \
+                  ORDER BY b.import_sequence,l.source_position")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        positions,
+        [
+            ("b".into(), 1, 1),
+            ("a".into(), 1, 2),
+            ("c".into(), 2, 1),
+            ("d".into(), 2, 2)
+        ]
+    );
+}
+
 #[test]
 fn csv_import_failures_are_atomic_and_empty_runs_preserve_readiness() {
     let conn = fixture();
@@ -2939,6 +2971,56 @@ fn strike_active_ledger_dedupe_updates_identity_runs_and_readiness() {
         3
     );
 }
+
+#[test]
+fn strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses() {
+    let conn = fixture();
+    let request = |mode| Request {
+        profile_id: "p".into(),
+        wallet: String::new(),
+        file: "missing-strike-input.csv".into(),
+        format: Format::Strike,
+        mode,
+        companion: None,
+        timezone: None,
+        changed_rows: None,
+        amount_includes_fee: None,
+    };
+    let error = execute(&conn, request(Some("relevant".into())), None).unwrap_err();
+    assert_eq!(
+        (&*error.code, &*error.message),
+        (
+            "validation",
+            "strike_csv is an active custodial ledger import"
+        )
+    );
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Import the complete platform ledger, then review custody-transfer candidates.")
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 1);
+    conn.execute_batch("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','2025-01-01')").unwrap();
+    let identity = Identity {
+        ids: vec!["provider".into()],
+        timestamp: "2025-01-01T00:00:00Z".into(),
+    };
+    let error = execute(&conn, request(None), Some(&identity)).unwrap_err();
+    assert_eq!(error.code, "not_found");
+    assert_eq!(scalar(&conn,"SELECT count(*) FROM wallets WHERE id='provider' AND label='Strike' AND kind='strike' AND account_id='treasury' AND config_json='{\"source_format\": \"strike_csv\"}'"),1);
+    let error = execute(
+        &conn,
+        request(Some("full".into())),
+        Some(&Identity {
+            ids: vec![],
+            timestamp: "2025-01-01".into(),
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "not_found");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
+    assert!(conn.is_autocommit());
+}
+
 #[test]
 fn strike_late_failure_rolls_back_observations_runs_and_readiness() {
     let conn = fixture();
@@ -6588,6 +6670,30 @@ fn bitstamp_csv_refuses_what_it_cannot_book_by_name() {
         assert_eq!(error.message, expected, "{content}");
         assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
     }
+}
+
+/// A later import's row in a second an earlier import filled with the
+/// opposite direction is tagged for review with it.
+#[test]
+fn bitstamp_csv_tags_same_second_rows_across_imports() {
+    let conn = bitstamp_book();
+    let buy =
+        "60,Main Account,Market,Buy,2024-08-01T10:00:00.9Z,0.001,BTC,60.00,EUR,60000,EUR,0.15,EUR,";
+    let sell = "61,Main Account,Market,Sell,2024-08-01T10:00:00.1Z,0.001,BTC,60.00,EUR,60000,EUR,0.15,EUR,";
+    import_kind(
+        &conn,
+        &format!("{BITSTAMP_HEADER}{buy}\n"),
+        Format::Bitstamp,
+    )
+    .unwrap();
+    import_kind(
+        &conn,
+        &format!("{BITSTAMP_HEADER}{buy}\n{sell}\n"),
+        Format::Bitstamp,
+    )
+    .unwrap();
+    let tagged = "SELECT count(*) FROM transaction_tags x JOIN tags g ON g.id=x.tag_id WHERE g.code='same-second-order-uncertain'";
+    assert_eq!(scalar(&conn, tagged), 2);
 }
 
 #[test]

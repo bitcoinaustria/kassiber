@@ -357,6 +357,7 @@ pub fn export_with(
 mod tests {
     use super::*;
     use kassiber_store::rusqlite;
+    use std::collections::BTreeMap;
 
     thread_local! {
         /// Files `sync_written` flushed on this test thread.
@@ -680,5 +681,317 @@ mod tests {
             })
             .unwrap();
         assert_eq!(count, 0);
+    }
+    /// The shared report design (docs/reference/report-design.md) renders a
+    /// report's layout natively while Python stays the reference for its
+    /// data, so a successful export's layout (byte and row counts, section
+    /// names, the content hash, and the text and rows that carry it) is left
+    /// out of the writer comparison. Where the file lands, which tables
+    /// change, the data summaries and every refusal stay exact.
+    fn without_layout(value: &Value) -> Value {
+        let mut value = value.clone();
+        if let Value::Dict(fields) = &mut value {
+            fields.retain(|(key, _)| {
+                !["bytes", "rows", "sections", "files", "sheets"]
+                    .iter()
+                    .any(|n| *key == (*n).into())
+            });
+            for (key, snapshot) in fields.iter_mut() {
+                if *key == "report_snapshot".into() {
+                    if let Value::Dict(snapshot) = snapshot {
+                        snapshot.retain(|(key, _)| *key != "content_sha256".into());
+                    }
+                }
+            }
+        }
+        value
+    }
+    /// A bundle's member names are the design's: a refusal while writing
+    /// the Austrian bundle names the design's first member (`summary.csv`)
+    /// where Python names its first (`00_uebersicht.csv`).
+    fn without_member_names(text: String) -> String {
+        text.replace("/summary.csv", "/<first-member>")
+            .replace("/00_uebersicht.csv", "/<first-member>")
+    }
+    fn row_counts(value: &Value) -> Value {
+        match value {
+            Value::Dict(tables) => Value::Dict(
+                tables
+                    .iter()
+                    .map(|(table, rows)| {
+                        let count = match rows {
+                            Value::List(rows) => rows.len() as i64,
+                            _ => -1,
+                        };
+                        (table.clone(), Value::from(count))
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    fn text_presence(value: &Value) -> Value {
+        match value {
+            Value::Dict(pairs) => Value::Dict(
+                pairs
+                    .iter()
+                    .map(|(key, item)| {
+                        if *key == "text".into() {
+                            (key.clone(), Value::Bool(true))
+                        } else {
+                            (key.clone(), text_presence(item))
+                        }
+                    })
+                    .collect(),
+            ),
+            Value::List(items) => Value::List(items.iter().map(|_| Value::Bool(true)).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// Python's shared report CSV writer at every `_export_csv_rows` export:
+    /// parents, special targets, staging, typed failures and registration.
+    #[cfg(unix)]
+    #[test]
+    fn csv_exports_follow_the_python_report_writer() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let vectors = kassiber_pytext::loads(include_str!("../tests/data/csv_write.json")).unwrap();
+        let cases = artifact_csv::list(&vectors);
+        assert!(cases.len() >= 20);
+        // One book, each case in a savepoint rolled back afterwards: creating
+        // a book per case only multiplies its syncs on a busy disk.
+        let (_data, book) = book();
+        let conn = book.connection();
+        for case in cases {
+            let name = text(case, "name");
+            let root = tempfile::tempdir().unwrap();
+            conn.execute_batch("SAVEPOINT csv_case").unwrap();
+            conn.execute_batch(&text(case, "sql")).unwrap();
+            let before = dump(conn);
+            let artifacts = root.path().canonicalize().unwrap().join("artifacts");
+            std::fs::create_dir(&artifacts).unwrap();
+            let target = match text(case, "target").as_str() {
+                "new-nested" => artifacts.join("a/b/report.csv"),
+                "existing" => {
+                    std::fs::write(artifacts.join("existing.csv"), b"old\r\n").unwrap();
+                    artifacts.join("existing.csv")
+                }
+                "final-symlink" => {
+                    std::fs::write(artifacts.join("real.csv"), b"old\r\n").unwrap();
+                    symlink("real.csv", artifacts.join("link.csv")).unwrap();
+                    artifacts.join("link.csv")
+                }
+                "parent-file" => {
+                    std::fs::write(artifacts.join("parent"), "file").unwrap();
+                    artifacts.join("parent/missing/report.csv")
+                }
+                // Raw text, as a CLI argument arrives.
+                "unnormalized-parent-file" => {
+                    std::fs::write(artifacts.join("parent"), "file").unwrap();
+                    PathBuf::from(format!(
+                        "{}/parent//missing/./report.csv",
+                        artifacts.display()
+                    ))
+                }
+                "trailing-separator-directory" => {
+                    std::fs::create_dir(artifacts.join("directory.csv")).unwrap();
+                    PathBuf::from(format!("{}/directory.csv/", artifacts.display()))
+                }
+                "read-only-parent" => {
+                    let locked = artifacts.join("locked");
+                    std::fs::create_dir(&locked).unwrap();
+                    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500))
+                        .unwrap();
+                    locked.join("missing/report.csv")
+                }
+                "directory" => {
+                    std::fs::create_dir(artifacts.join("directory.csv")).unwrap();
+                    artifacts.join("directory.csv")
+                }
+                "long-name" => artifacts.join(format!("{}.csv", "r".repeat(240))),
+                "dev-null" => PathBuf::from("/dev/null"),
+                "fifo" => {
+                    let fifo = artifacts.join("report.pipe");
+                    assert!(std::process::Command::new("mkfifo")
+                        .arg(&fifo)
+                        .status()
+                        .unwrap()
+                        .success());
+                    fifo
+                }
+                other => panic!("unknown target {other}"),
+            };
+            let reader = (text(case, "target") == "fifo").then(|| {
+                let fifo = target.clone();
+                std::thread::spawn(move || {
+                    String::from_utf8_lossy(&std::fs::read(fifo).unwrap()).into_owned()
+                })
+            });
+            let result = match export(
+                conn,
+                &text(case, "command"),
+                value(case, "args"),
+                &target,
+                &Fixed("00000000-0000-0000-0000-000000000001".into()),
+            ) {
+                Ok(v) => dict([("ok", v)]),
+                Err(e) => dict([(
+                    "error",
+                    dict([
+                        ("code", s(e.code)),
+                        ("message", s(e.message)),
+                        ("hint", e.hint.map(s).unwrap_or(Value::Null)),
+                        ("details", e.details.unwrap_or(Value::Null)),
+                        ("retryable", Value::Bool(e.retryable)),
+                    ]),
+                )]),
+            };
+            if let Some(reader) = &reader {
+                // An export that never opened the pipe must not leave the
+                // reader blocked: a non-blocking writer releases it.
+                use std::os::unix::fs::OpenOptionsExt;
+                if !reader.is_finished() {
+                    let _ = std::fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(0o4000)
+                        .open(&target);
+                }
+            }
+            let received = reader.map(|r| r.join().unwrap());
+            if artifacts.join("locked").exists() {
+                std::fs::set_permissions(
+                    artifacts.join("locked"),
+                    std::fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
+            let root_text = root.path().canonicalize().unwrap();
+            let expected = value(case, "expected");
+            let succeeded = get(expected, "ok").is_some();
+            let shown = |value: &Value| {
+                if succeeded {
+                    dict([(
+                        "ok",
+                        without_layout(get(value, "ok").unwrap_or(&Value::Null)),
+                    )])
+                } else {
+                    value.clone()
+                }
+            };
+            assert_eq!(
+                without_member_names(
+                    encode(&shown(&result))
+                        .replace(&root_text.to_string_lossy().to_string(), "<root>")
+                ),
+                without_member_names(encode(&shown(expected))),
+                "{name}"
+            );
+            let after = dump(conn);
+            let changed = match (&before, &after) {
+                (Value::Dict(before), Value::Dict(after)) => Value::Dict(
+                    after
+                        .iter()
+                        .filter(|(table, rows)| {
+                            before.iter().find(|(t, _)| t == table).map(|(_, r)| r) != Some(rows)
+                        })
+                        .cloned()
+                        .collect(),
+                ),
+                _ => unreachable!(),
+            };
+            let (changed, expected_changed) = if succeeded {
+                (row_counts(&changed), row_counts(value(case, "changed")))
+            } else {
+                (changed, value(case, "changed").clone())
+            };
+            assert_eq!(
+                encode(&changed),
+                encode(&expected_changed),
+                "{name}: tables"
+            );
+            let received = received.map_or(Value::List(vec![]), |text| Value::List(vec![s(text)]));
+            assert_eq!(
+                text_presence(&received),
+                text_presence(value(case, "received")),
+                "{name}: pipe"
+            );
+            let mut files = BTreeMap::new();
+            let mut pending = vec![artifacts.clone()];
+            while let Some(directory) = pending.pop() {
+                for entry in std::fs::read_dir(&directory).unwrap() {
+                    let path = entry.unwrap().path();
+                    let key = path
+                        .strip_prefix(&artifacts)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    let metadata = std::fs::symlink_metadata(&path).unwrap();
+                    let kind =
+                        if metadata.file_type().is_symlink() {
+                            dict([("symlink", path_text(&std::fs::read_link(&path).unwrap()))])
+                        } else if metadata.is_dir() {
+                            pending.push(path);
+                            dict([("directory", Value::Bool(true))])
+                        } else if metadata.is_file() {
+                            dict([(
+                                "text",
+                                s(String::from_utf8_lossy(&std::fs::read(&path).unwrap())
+                                    .into_owned()),
+                            )])
+                        } else {
+                            dict([("special", Value::Bool(true))])
+                        };
+                    files.insert(key, kind);
+                }
+            }
+            let expected_files = match value(case, "files") {
+                Value::Dict(files) => files
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            py_str(&match k {
+                                kassiber_pyjson::Key::Str(k) => Value::Str(k.clone()),
+                                _ => unreachable!(),
+                            }),
+                            encode(&text_presence(v)),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+                _ => unreachable!(),
+            };
+            // Nothing staged is left behind, whatever the design names its files.
+            assert!(
+                files
+                    .keys()
+                    .all(|key| !key.split('/').any(|part| part.starts_with('.'))),
+                "{name}: staged leftovers {:?}",
+                files.keys().collect::<Vec<_>>()
+            );
+            // A successful bundle's member files are the design's; its
+            // directory is still compared.
+            let bundle = succeeded
+                .then(|| get(get(expected, "ok").unwrap(), "dir"))
+                .flatten()
+                .map(|dir| format!("{}/", py_str(dir).trim_start_matches("<root>/artifacts/")));
+            let outside = |key: &String| {
+                bundle
+                    .as_ref()
+                    .is_none_or(|dir| !key.starts_with(dir.as_str()))
+            };
+            assert_eq!(
+                files
+                    .into_iter()
+                    .filter(|(k, _)| outside(k))
+                    .map(|(k, v)| (k, encode(&text_presence(&v))))
+                    .collect::<BTreeMap<_, _>>(),
+                expected_files
+                    .into_iter()
+                    .filter(|(k, _)| outside(k))
+                    .collect::<BTreeMap<_, _>>(),
+                "{name}: artifacts"
+            );
+            conn.execute_batch("ROLLBACK TO csv_case; RELEASE csv_case")
+                .unwrap();
+        }
     }
 }

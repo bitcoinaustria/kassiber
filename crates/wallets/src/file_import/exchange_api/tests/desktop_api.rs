@@ -89,6 +89,28 @@ fn binance(restrictions: &'static str) -> loopback::Fake {
 }
 
 #[test]
+fn kraken_check_signs_the_first_page_of_both_histories() {
+    let fake = serve("kraken", |o, _, t| kraken_page(o, t));
+    let (result, _) = check(&backend("kraken", &fake.url), true, false);
+    let result = result.unwrap();
+    assert_eq!(at(&result, "exchange"), &s("kraken"));
+    assert_eq!(at(&result, "ok"), &Py::Bool(true));
+    // Kraken does not say what else a key may do.
+    assert_eq!(at(&result, "read_only"), &Py::Null);
+    let seen = fake.seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|r| r.signed), "{seen:?}");
+    assert_eq!(
+        seen.iter()
+            .map(|r| {
+                let (path, body) = r.target.split_once('?').unwrap();
+                format!("{path} {}", body.rsplit_once('&').unwrap().1)
+            })
+            .collect::<Vec<_>>(),
+        ["/0/private/TradesHistory ofs=0", "/0/private/Ledgers ofs=0"]
+    );
+}
+
+#[test]
 fn binance_check_accepts_only_read_only_keys() {
     let fake = binance(BINANCE_READ_ONLY);
     let result = check(&backend("binance", &fake.url), true, false)
@@ -141,6 +163,59 @@ fn binance_check_accepts_only_read_only_keys() {
         .0
         .unwrap_err();
     assert_eq!(error.code, "protocol_error");
+}
+
+/// Bitpanda's documented shapes: one BTC crypto asset, EUR, one operation.
+fn bitpanda(limits: (u16, &'static str)) -> loopback::Fake {
+    serve("bitpanda", move |_, _, target| {
+        match target.split('?').next().unwrap() {
+            "/v1/trading-limits" => (limits.0, limits.1.to_owned()),
+            "/v1/currencies" => (
+                200,
+                r#"{"data":[{"id":"b88b8466-efe3-11eb-b56f-0691764446a7","symbol":"EUR"}]}"#.into(),
+            ),
+            "/v1/operations" => (
+                200,
+                r#"{"data":[],"self_cursor":"","next_cursor":null,"has_next_page":false}"#.into(),
+            ),
+            _ => (404, r#"{"error":{"code":"not_found"}}"#.into()),
+        }
+    })
+}
+
+#[test]
+fn bitpanda_check_refuses_trading_keys_then_reads_with_both_scopes() {
+    let fake = bitpanda((401, r#"{"error":{"code":"insufficient_scope"}}"#));
+    let result = check(&backend("bitpanda", &fake.url), true, false)
+        .0
+        .unwrap();
+    assert_eq!(at(&result, "read_only"), &Py::Bool(true));
+    let seen: Vec<String> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.target.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "/v1/trading-limits",
+            "/v1/currencies",
+            "/v1/operations?page_size=1"
+        ]
+    );
+    for limits in [
+        (200, r#"{"data":[]}"#),
+        (404, r#"{"error":{"code":"not_found"}}"#),
+    ] {
+        let fake = bitpanda(limits);
+        let error = check(&backend("bitpanda", &fake.url), true, false)
+            .0
+            .unwrap_err();
+        assert_eq!(error.code, "auth_error");
+        assert_eq!(targets(&fake), ["/v1/trading-limits"]);
+    }
 }
 
 /// The Coinos check: the local token check, one payment, then `/me`, which
