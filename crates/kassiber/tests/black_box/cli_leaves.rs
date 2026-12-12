@@ -758,6 +758,121 @@ fn test_reveal_descriptor_matches_python_and_keeps_its_gates() {
 }
 
 #[test]
+fn test_identify_matches_python_in_every_format() {
+    let sandbox = wallet_book();
+    let mut t = Transcript::new("cli_leaves/identify");
+    // A wallet whose stored configuration is not an object fails the scan.
+    for wallet in ["odd", "twin2"] {
+        t.machine(&sandbox, &["wallets", "identify", "--address", LISTED]);
+        sandbox.sql(&format!("DELETE FROM wallets WHERE id='{wallet}'"));
+    }
+    let owned = t
+        .machine(&sandbox, &["wallets", "identify", "--address", LISTED])
+        .json();
+    assert_eq!(owned["data"]["results"][0]["status"], "owned", "{owned}");
+    let before = sandbox.dump();
+    let f64 = "f".repeat(64);
+    let candidates = sandbox.path("candidates.txt");
+    std::fs::write(
+        &candidates,
+        format!("# owned?\r\n{LISTED}\r\n{f64}\rbc1qnope\n"),
+    )
+    .unwrap();
+    let sheet = sandbox.path("sheet.csv");
+    std::fs::write(
+        &sheet,
+        format!(
+            "date,address,txid\n2024-01-01,{LISTED},{}\n2024-01-02,BC1QNOPE,\n",
+            "e".repeat(64)
+        ),
+    )
+    .unwrap();
+    let binary = sandbox.path("binary.txt");
+    std::fs::write(&binary, b"bc1q\x00").unwrap();
+    let latin = sandbox.path("latin.txt");
+    std::fs::write(&latin, b"caf\xe9").unwrap();
+    let p = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let (candidates, sheet, binary, latin) = (p(&candidates), p(&sheet), p(&binary), p(&latin));
+    let missing_txt = p(&sandbox.path("missing.txt"));
+    let missing_csv = p(&sandbox.path("missing.csv"));
+    let base = p(&sandbox.base);
+    let upper = LISTED.to_uppercase();
+    let cases: Vec<Vec<&str>> = vec![
+        vec![
+            "--address",
+            LISTED,
+            "--txid",
+            &f64,
+            "--candidate",
+            "lnbc1bogus",
+            "--candidate",
+            "xpub-nope",
+        ],
+        vec!["--address", &upper, "--wallet", "Watch list"],
+        vec!["--address", LISTED, "--wallet", "desc"],
+        vec!["--address", LISTED, "--wallet", "missing"],
+        vec!["--address", LISTED, "--wallet", "Twin"],
+        vec!["--file", &candidates],
+        vec!["--csv", &sheet],
+        vec!["--file", &candidates, "--csv", &sheet],
+        vec!["--file", &missing_txt],
+        vec!["--csv", &missing_csv],
+        vec!["--file", &base],
+        vec!["--file", &binary],
+        vec!["--file", &latin],
+        vec!["--file", ""],
+        vec!["--address", LISTED, "--scan-to-index", "0"],
+        vec!["--address", LISTED, "--scan-to-index", "-1"],
+        vec![
+            "--address",
+            LISTED,
+            "--scan-to-index",
+            "99999999999999999999",
+        ],
+        vec![],
+        vec!["--scan-to-index", "-1"],
+        vec!["--address", ""],
+        vec![
+            "--txid",
+            &f64,
+            "--verify-on-chain",
+            "--verify-backend",
+            "core",
+        ],
+        vec![
+            "--txid",
+            &f64,
+            "--verify-on-chain",
+            "--verify-backend",
+            "missing",
+        ],
+        vec!["--address", LISTED, "--profile", "missing"],
+    ];
+    for argv in &cases {
+        t.machine(&sandbox, &[&["wallets", "identify"][..], argv].concat());
+    }
+    for fmt in ["table", "plain", "csv", "json"] {
+        t.run(
+            &sandbox,
+            &[
+                "--format",
+                fmt,
+                "wallets",
+                "identify",
+                "--address",
+                LISTED,
+                "--txid",
+                &f64,
+                "--candidate",
+                "nonsense",
+            ],
+        );
+    }
+    assert_eq!(sandbox.dump(), before);
+    t.finish();
+}
+
+#[test]
 fn test_identify_verify_on_chain_without_pending_txids_reaches_no_backend() {
     let sandbox = wallet_book();
     sandbox.sql(

@@ -677,4 +677,42 @@ mod tests {
         assert_eq!(error.code, "not_found");
         assert_eq!(node.requests().len(), 9);
     }
+
+    #[test]
+    fn lightning_backend_resolution_preserves_db_config_and_environment_precedence() {
+        let root = tempfile::tempdir().unwrap();
+        let (book, _, _) = fixture(root.path(), "http://must-not-resolve.invalid");
+        let conn = book.connection();
+        conn.execute("UPDATE backends SET config_json='{\"lightning_cli\":\"private-wrapper\",\"custom\":\"preserved\"}' WHERE name='fake'", []).unwrap();
+        let config = Config::load_with_env(
+            &root.path().join("absent.env"),
+            &[
+                ("KASSIBER_BACKEND_FAKE_KIND".into(), "lnd".into()),
+                (
+                    "KASSIBER_BACKEND_FAKE_URL".into(),
+                    "http://must-not-resolve.invalid".into(),
+                ),
+                ("KASSIBER_BACKEND_FAKE_TOKEN".into(), "ccdd".into()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .unwrap();
+        let raw = config.resolve_lightning(conn, " FAKE ").unwrap();
+        assert_eq!(get(&raw, "token"), Some(&s("ccdd")));
+        assert_eq!(get(&raw, "lightning_cli"), Some(&s("private-wrapper")));
+        assert_eq!(get(&raw, "custom"), Some(&s("preserved")));
+        conn.execute(
+            "UPDATE backends SET config_json='malformed' WHERE name='fake'",
+            [],
+        )
+        .unwrap();
+        let raw = config.resolve_lightning(conn, "fake").unwrap();
+        assert_eq!(get(&raw, "token"), Some(&s("ccdd")));
+        assert!(get(&raw, "lightning_cli").is_none());
+        assert_eq!(
+            config.resolve_lightning(conn, "missing").unwrap_err().code,
+            "not_found"
+        );
+    }
 }

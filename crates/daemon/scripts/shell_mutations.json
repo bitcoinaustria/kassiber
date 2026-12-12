@@ -110,6 +110,16 @@
     "rule": "A required calculation-semantics stamp must match the current version before journals count as current."
   },
   {
+    "id": "workspace-price-choice",
+    "file": "crates/workspace/src/readiness.rs",
+    "find": "let uncovered = truthy(&val(&summary, \"cache_uncovered_missing\"));",
+    "replace": "let uncovered = !truthy(&val(&summary, \"cache_uncovered_missing\"));",
+    "expect_failing": [
+      "workspace_next_actions_matches_python_priority_prices_and_reports"
+    ],
+    "rule": "Cached and uncovered missing prices suggest different actions."
+  },
+  {
     "id": "workspace-root-unique-basis",
     "file": "crates/workspace/src/readiness.rs",
     "find": "                if matches.len() == 1 {",
@@ -188,6 +198,26 @@
       "book_set_overview_matches_python_rollups_and_book_boundaries"
     ],
     "rule": "Book sets with several fiat currencies are never summed into one currency."
+  },
+  {
+    "id": "wire-onboarding-liquid",
+    "file": "crates/setup/src/onboarding.rs",
+    "find": "                if include_liquid {",
+    "replace": "                if false {",
+    "expect_failing": [
+      "kassiber/black_box:test_onboarding_matches_python_wire_and_all_tables"
+    ],
+    "rule": "Choosing Liquid presets during onboarding restores them instead of omitting them."
+  },
+  {
+    "id": "wire-onboarding-manual-tombstones",
+    "file": "crates/setup/src/onboarding.rs",
+    "find": "                removed.extend(BUILTINS.iter().map(|n| (*n).to_owned()));",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/black_box:test_onboarding_matches_python_wire_and_all_tables"
+    ],
+    "rule": "Custom and skipped backend setup tombstones every bundled preset."
   },
   {
     "id": "wire-secrets-migrate-flag",

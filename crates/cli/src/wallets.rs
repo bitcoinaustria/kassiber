@@ -894,4 +894,43 @@ mod tests {
             "validation"
         );
     }
+    #[test]
+    fn cli_config_creates_a_bark_wallet_source_with_setups_checks() {
+        let bark = |extra: &[(&str, Value)]| {
+            let mut fields = vec![
+                ("store_id", s("shop")),
+                ("payment_method_id", s("btc-ark")),
+                ("kind", s("custom")),
+                ("network", s("regtest")),
+            ];
+            for (key, value) in extra {
+                fields.retain(|(k, _)| k != key);
+                fields.push((key, value.clone()));
+            }
+            cli_config(&inputs(&fields), false, &mut &b""[..], &mut Vec::new())
+        };
+        let c = bark(&[]).unwrap();
+        assert_eq!(c["payment_method_id"], "BTC-ARK");
+        assert_eq!(c["sync_source"], "btcpay");
+        assert_eq!(c["chain"], "bitcoin");
+        assert_eq!(c["network"], "regtest");
+        for refused in [
+            bark(&[("kind", s("descriptor"))]),
+            bark(&[("chain", s("liquid"))]),
+            bark(&[("network", s(""))]),
+        ] {
+            assert_eq!(refused.unwrap_err().code, "validation");
+        }
+        let n = inputs(&[
+            ("store_id", s("shop")),
+            ("payment_method_id", s("btc-ark")),
+            ("kind", s("custom")),
+        ]);
+        assert_eq!(
+            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
+                .unwrap_err()
+                .code,
+            "validation"
+        );
+    }
 }

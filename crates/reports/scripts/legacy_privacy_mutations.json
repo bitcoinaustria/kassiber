@@ -10,6 +10,76 @@
     "rule": "Malformed active amounts fail closed instead of becoming zero-valued dust."
   },
   {
+    "id": "legacy-privacy-unnecessary",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "inputs.len() >= 2 && known.len() == 2",
+    "replace": "inputs.len() > 2 && known.len() == 2",
+    "expect_failing": [
+      "legacy_transaction_rules_match_python_bytes_and_all_112_tables"
+    ],
+    "rule": "The unnecessary-input heuristic requires two locally valued inputs."
+  },
+  {
+    "id": "legacy-privacy-rbf",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "*n < 0xfffffffe_u64.into()",
+    "replace": "*n <= 0xfffffffe_u64.into()",
+    "expect_failing": [
+      "legacy_transaction_rules_match_python_bytes_and_all_112_tables"
+    ],
+    "rule": "A locktime-enabled final-minus-one sequence is not RBF."
+  },
+  {
+    "id": "legacy-privacy-mix",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "if all > 1 {",
+    "replace": "if all > 2 {",
+    "expect_failing": [
+      "legacy_transaction_rules_match_python_bytes_and_all_112_tables"
+    ],
+    "rule": "Two meaningful script families retain the mixed-type tell."
+  },
+  {
+    "id": "legacy-privacy-change",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "&& input_types.len() == 1",
+    "replace": "&& input_types.len() == 2",
+    "expect_failing": [
+      "legacy_transaction_rules_match_python_bytes_and_all_112_tables"
+    ],
+    "rule": "The change-type heuristic retains the two-output prerequisite."
+  },
+  {
+    "id": "legacy-privacy-attribution",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "item[\"impact\"] = json!(0);",
+    "replace": "item[\"impact\"] = json!(-1);",
+    "expect_failing": [
+      "legacy_transaction_rules_match_python_bytes_and_all_112_tables"
+    ],
+    "rule": "Inbound counterparty tells do not lower the receiving wallet score."
+  },
+  {
+    "id": "legacy-privacy-invalid-boundary",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "Some(\"unknown\".into())",
+    "replace": "Some(\"sweep\".into())",
+    "expect_failing": [
+      "legacy_collaboration_and_inbound_attribution_match_python"
+    ],
+    "rule": "Invalid metadata preserves uncertainty and suppresses incompatible heuristics."
+  },
+  {
+    "id": "legacy-privacy-excluded",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "load_transactions(conn, &profile, None, None, true)?",
+    "replace": "load_transactions(conn, &profile, None, None, false)?",
+    "expect_failing": [
+      "legacy_collaboration_and_inbound_attribution_match_python"
+    ],
+    "rule": "Excluded observations still supply collaboration evidence."
+  },
+  {
     "id": "legacy-privacy-reuse",
     "file": "crates/reports/src/legacy_privacy.rs",
     "find": "-(12 + reused.len() as i64 * 6).min(30)",
@@ -90,6 +160,56 @@
     "rule": "Ambiguous inventory never grants an owner or fallback value."
   },
   {
+    "id": "legacy-privacy-domain",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "matches!(chain.as_str(), \"bitcoin\" | \"liquid\")",
+    "replace": "matches!(chain.as_str(), \"bitcoin\" | \"liquid\" | \"lightning\")",
+    "expect_failing": [
+      "legacy_scope_and_refusals_match_python"
+    ],
+    "rule": "Lightning remains an unsupported on-chain scoring domain."
+  },
+  {
+    "id": "legacy-privacy-feature",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "if item[\"authority\"] == \"hypothesis\"",
+    "replace": "if item[\"authority\"] != \"hypothesis\"",
+    "expect_failing": [
+      "legacy_structural_features_match_python_without_raw_payloads"
+    ],
+    "rule": "Structural hypotheses retain their evidence level."
+  },
+  {
+    "id": "legacy-privacy-limit",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "n.min(200.into())",
+    "replace": "n.min(1.into())",
+    "expect_failing": [
+      "legacy_ranking_and_limits_match_python_deterministically"
+    ],
+    "rule": "Returned transaction limits preserve ranked results."
+  },
+  {
+    "id": "legacy-privacy-rank",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "small(&r[\"score\"])\n            },",
+    "replace": "-small(&r[\"score\"])\n            },",
+    "expect_failing": [
+      "legacy_ranking_and_limits_match_python_deterministically"
+    ],
+    "rule": "Transactions rank lowest score first with deterministic ties."
+  },
+  {
+    "id": "legacy-privacy-value-btc",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "&Decimal::from(100_000_000),",
+    "replace": "&Decimal::from(100_000_001),",
+    "expect_failing": [
+      "legacy_numeric_coercion_and_exact_msat_match_python"
+    ],
+    "rule": "BTC-valued decimal legs preserve exact satoshi conversion."
+  },
+  {
     "id": "legacy-privacy-msat",
     "file": "crates/reports/src/legacy_privacy.rs",
     "find": "let q = &n / 1000;",
@@ -98,5 +218,25 @@
       "legacy_inventory_rules_match_python_bytes_and_all_112_tables"
     ],
     "rule": "Inventory amounts remain integer msat before the satoshi comparison."
+  },
+  {
+    "id": "legacy-privacy-coinjoin-observed-values",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": ".map(|v| shape(&v.observed, &v.script))",
+    "replace": ".map(|v| shape(&v.value, &v.script))",
+    "expect_failing": [
+      "legacy_collaboration_and_inbound_attribution_match_python"
+    ],
+    "rule": "Inventory amounts never complete the public distinct-value ratio."
+  },
+  {
+    "id": "legacy-privacy-coinjoin-input-script",
+    "file": "crates/reports/src/legacy_privacy.rs",
+    "find": "            script: hex(script(&v[\"prevout\"])),\n        })",
+    "replace": "            script: hex(script(v)),\n        })",
+    "expect_failing": [
+      "legacy_collaboration_and_inbound_attribution_match_python"
+    ],
+    "rule": "The raw collaboration path reads input scripts from the prevout."
   }
 ]

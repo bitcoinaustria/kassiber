@@ -1,6 +1,76 @@
 use super::*;
 
 #[test]
+fn native_loader_scalar_helpers_preserve_types_and_missing_values() {
+    use kassiber_pyjson::PyStr;
+    for (source, expected) in [
+        ("null", "null"),
+        ("true", "true"),
+        ("9223372036854775808", "9223372036854775808"),
+        ("1.25", "1.25"),
+        ("\"钱\"", "\"钱\""),
+        ("[1, false]", "[1,false]"),
+        ("{\"a\": [1]}", "{\"a\":[1]}"),
+    ] {
+        assert_eq!(
+            convert(kassiber_pytext::loads(source).unwrap())
+                .unwrap()
+                .to_string(),
+            expected
+        );
+    }
+    assert!(convert(Value::Str(PyStr::from_code_points(vec![0xd800]).unwrap())).is_err());
+    assert!(convert(Value::Dict(vec![(Key::Int(1.into()), Value::Null)])).is_err());
+    assert!(convert(Value::Dict(vec![(
+        Key::Str(PyStr::from_code_points(vec![0xd800]).unwrap()),
+        Value::Null
+    )]))
+    .is_err());
+    assert!(convert(Value::Decimal(kassiber_pydecimal::Decimal::zero())).is_err());
+    assert!(!truth(&Value::Decimal(kassiber_pydecimal::Decimal::zero())));
+    assert!(truth(&Value::Decimal("0.01".parse().unwrap())));
+    for (source, expected) in [
+        ("null", false),
+        ("false", false),
+        ("true", true),
+        ("0", false),
+        ("1", true),
+        ("0.0", false),
+        ("-0.1", true),
+        ("\"\"", false),
+        ("\"x\"", true),
+        ("[]", false),
+        ("[0]", true),
+        ("{}", false),
+        ("{\"a\": 0}", true),
+    ] {
+        assert_eq!(
+            truth(&kassiber_pytext::loads(source).unwrap()),
+            expected,
+            "{source}"
+        );
+    }
+    let mut row = dict([("first", Value::from(1))]);
+    set(&mut row, "first", Value::from(2));
+    set(&mut row, "second", Value::from(3));
+    assert_eq!(
+        row,
+        dict([("first", Value::from(2)), ("second", Value::from(3))])
+    );
+    assert_eq!(get(&row, "missing"), &Value::Null);
+    assert_eq!(get(&row, "first"), &Value::from(2));
+    assert_eq!(get(&Value::Null, "first"), &Value::Null);
+    for value in [Value::Null, Value::from("bad JSON"), Value::from("null")] {
+        assert_eq!(parsed(&value), Value::Null);
+    }
+    assert_eq!(
+        parsed(&Value::from("{\"a\": 1}")),
+        dict([("a", Value::from(1))])
+    );
+    assert_eq!(sql_value(ValueRef::Null).unwrap(), Value::Null);
+}
+
+#[test]
 fn native_loader_refusal_attributes_and_display_keep_private_values_out() {
     let error = kassiber_envelope::AppError::new("validation", "synthetic")
         .with_hint("hint")
@@ -396,6 +466,42 @@ fn native_loader_worklist_ranks_sources_across_assets_before_budgeting() {
         .all(|row| get(row, "asset") == &Value::from("L-BTC")));
     assert_eq!(get(&rows[0], "id"), &Value::from("L-BTC-000"));
     assert_eq!(get(&rows[63], "id"), &Value::from("L-BTC-063"));
+}
+
+#[test]
+fn native_loader_preserves_receipt_error_precedence() {
+    let Value::List(cases) =
+        kassiber_pytext::loads(include_str!("../../tests/data/loader_errors.json")).unwrap()
+    else {
+        panic!("cases")
+    };
+    for case in cases {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&text(get(&case, "sql"))).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let changes = conn.total_changes();
+        let result = load(
+            &conn,
+            get(&case, "profile").clone(),
+            &text(get(&case, "as_of")),
+        );
+        let Err(Error::Reference(refusal)) = result else {
+            panic!("expected reference refusal: {}", text(get(&case, "name")))
+        };
+        let actual = serde_json::to_value(refusal).unwrap();
+        let expected = convert(get(&case, "expected").clone()).unwrap();
+        for key in ["family", "message", "code"] {
+            assert_eq!(
+                actual[key],
+                expected[key],
+                "{}: {key}",
+                text(get(&case, "name"))
+            );
+        }
+        assert!(!conn.is_autocommit());
+        assert_eq!(changes, conn.total_changes());
+        conn.execute_batch("ROLLBACK").unwrap();
+    }
 }
 
 #[test]

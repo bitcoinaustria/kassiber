@@ -40,6 +40,7 @@ log/
 /crates/envelope/tests/data/secret_floor.txt
 /crates/ipc/tests/data/list2cmdline.json
 /crates/journals/tests/data/loader.json
+/crates/journals/tests/data/loader_errors.json
 /crates/journals/tests/data/msat-machine.json
 /crates/journals/tests/data/persistence-stages.json
 /crates/journals/tests/data/persistence.json
@@ -62,9 +63,11 @@ log/
 /crates/journals/tests/data/render.json
 /crates/journals/tests/data/review-builds.json
 /crates/journals/tests/data/storage.json
+/crates/kassiber/tests/data/privacy_transport.json
 /crates/kassiber/tests/data/sessions/backends_list_redacts_and_scopes_to_active_profile_wallets.txt
 /crates/kassiber/tests/data/sessions/document_cli_changed_source_and_atomic_database_failure.txt
 /crates/kassiber/tests/data/sessions/document_cli_imports_only_selected_rows.txt
+/crates/kassiber/tests/data/sessions/document_cli_pdf_options_and_full_book_parity.txt
 /crates/kassiber/tests/data/sessions/document_cli_preview_review_reimport_and_zero_fallback.txt
 /crates/kassiber/tests/data/sessions/document_cli_refuses_before_provider_contact_and_resolves_scope_first.txt
 /crates/kassiber/tests/data/sessions/document_cli_sigint_cancels_without_writes.txt
@@ -166,6 +169,7 @@ log/
 /crates/reports/tests/data/vectors.json
 /crates/reports/tests/data/year_handoff.json
 /crates/runtime/tests/data/capabilities.json
+/crates/setup/fixtures/python_desktop.json
 /crates/setup/fixtures/python_networks.json
 /crates/transactions/tests/data/desktop-vectors.json
 /crates/transactions/tests/data/lookup-vectors.json
@@ -525,6 +529,7 @@ log/
 /tests/fixtures/historical/pre_pair_fee_c0a015de.sqlite3.gz.b64
 /tests/fixtures/historical/pre_partial_payout_ca9a672f.sqlite3.gz.b64
 /tests/fixtures/historical/pre_sync_bae01537b.sqlite3.gz.b64
+/tests/fixtures/rust_port/commands_describe.json
 /tests/fixtures/rust_port/daemon_kinds.json
 /tests/fixtures/rust_port/environment.json
 /tests/fixtures/rust_port/error_codes.json

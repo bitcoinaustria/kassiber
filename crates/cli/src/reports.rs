@@ -862,6 +862,51 @@ mod tests {
         assert!(crate::run::implemented("reports.source-funds", &saving));
     }
     #[test]
+    fn lightning_cli_preserves_action_scope_window_file_and_registration() {
+        for command in [
+            "lightning-profitability",
+            "export-lightning-profitability-csv",
+        ] {
+            let mut argv = vec![
+                "reports",
+                command,
+                "--connection",
+                "node",
+                "--window-days",
+                "7",
+                "--workspace",
+                "Main",
+                "--profile",
+                "Book",
+            ];
+            if command.starts_with("export") {
+                argv.extend(["--file", "target/report.csv"]);
+            }
+            let args = crate::argparse::parse_args(
+                &argv.into_iter().map(String::from).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let payload = lightning_request(&args);
+            for key in ["connection", "window_days", "workspace", "profile"] {
+                assert_eq!(get(&payload, key), args.get(key));
+                assert!(!matches!(get(&payload, key), None | Some(Value::Null)));
+            }
+            if command.starts_with("export") {
+                assert_eq!(
+                    get(&payload, "file"),
+                    Some(&kassiber_envelope::s("target/report.csv"))
+                );
+            }
+            let full = format!("reports.{command}");
+            assert!(COMMANDS.contains(&full.as_str()));
+            assert!(crate::describe::IMPLEMENTED.contains(&full.as_str()));
+        }
+    }
+    #[test]
     fn snapshot_create_transport_keeps_authored_fields() {
         let argv = [
             "reports",

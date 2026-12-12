@@ -661,4 +661,17 @@ mod tests {
         assert_eq!(error.message, "daemon args must be an object");
         assert_eq!(error.details, Some(dict([("type", s("bool"))])));
     }
+    #[test]
+    fn lightning_daemon_preserves_alias_scope_window_and_registration() {
+        assert!(KINDS.contains(&"ui.reports.lightning_profitability"));
+        let args = dict([
+            ("label", s("node")),
+            ("workspace", s("Main")),
+            ("profile", s("Book")),
+            ("window_days", s("7")),
+        ]);
+        assert_eq!(cross_check_args(Some(&args)).unwrap(), args);
+        assert_eq!(cross_check_args(None).unwrap(), dict::<&str>([]));
+        assert!(cross_check_args(Some(&Value::List(vec![]))).is_err());
+    }
 }

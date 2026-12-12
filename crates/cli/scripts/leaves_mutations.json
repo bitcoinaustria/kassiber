@@ -250,6 +250,56 @@
     "rule": "A root group resolves its root transaction."
   },
   {
+    "id": "WI-wallet-filter",
+    "file": "crates/wallets/src/identify.rs",
+    "find": "        format!(\" AND w.id IN ({})\", vec![\"?\"; wallet_ids.len()].join(\", \"))",
+    "replace": "        String::new()",
+    "expect_failing": [
+      "kassiber/black_box:test_identify_matches_python_in_every_format"
+    ],
+    "rule": "`--wallet` restricts the scan to the selected wallets."
+  },
+  {
+    "id": "WI-scan-negative",
+    "file": "crates/wallets/src/identify.rs",
+    "find": "    if args.scan_to_index < BigInt::from(0) {",
+    "replace": "    if args.scan_to_index < BigInt::from(-1) {",
+    "expect_failing": [
+      "kassiber/black_box:test_identify_matches_python_in_every_format"
+    ],
+    "rule": "A negative scan depth is refused."
+  },
+  {
+    "id": "WI-empty-inputs",
+    "file": "crates/wallets/src/identify.rs",
+    "find": "        && !given(&csv_text)\n",
+    "replace": "        && given(&csv_text)\n",
+    "expect_failing": [
+      "kassiber/black_box:test_identify_matches_python_in_every_format"
+    ],
+    "rule": "Identify without any input is refused."
+  },
+  {
+    "id": "WI-nul",
+    "file": "crates/wallets/src/identify.rs",
+    "find": "    if text.contains('\\0') {",
+    "replace": "    if text.contains('\\u{1}') {",
+    "expect_failing": [
+      "kassiber/black_box:test_identify_matches_python_in_every_format"
+    ],
+    "rule": "A candidate file with NUL bytes is refused as binary."
+  },
+  {
+    "id": "WI-flat-note",
+    "file": "crates/wallets/src/identify.rs",
+    "find": "        (\"note\", or_empty(item, \"note\")),\n    ])\n}",
+    "replace": "        (\"note\", s(\"\")),\n    ])\n}",
+    "expect_failing": [
+      "kassiber/black_box:test_identify_matches_python_in_every_format"
+    ],
+    "rule": "Flat identify rows keep the note."
+  },
+  {
     "id": "WR-material-refusal",
     "file": "crates/cli/src/wallets.rs",
     "find": "        Some(material) if kassiber_envelope::truthy(material) => {",
@@ -408,5 +458,15 @@
       "kassiber/black_box:an_unshipped_ledger_trigger_is_refused_by_name_without_a_write"
     ],
     "rule": "A book holding the unshipped gl_lines_no_delete trigger is refused, never purged."
+  },
+  {
+    "id": "cli-bark-network-required",
+    "file": "crates/cli/src/wallets.rs",
+    "find": "        .is_none_or(|network| network.trim().is_empty())",
+    "replace": "        .is_some_and(|_| false)",
+    "expect_failing": [
+      "cli_config_creates_a_bark_wallet_source_with_setups_checks"
+    ],
+    "rule": "A CLI-created Bark wallet names its Bitcoin network."
   }
 ]

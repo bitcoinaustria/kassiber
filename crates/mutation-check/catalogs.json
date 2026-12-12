@@ -492,6 +492,23 @@
    }
   },
   {
+   "name": "reports-legacy-privacy-transport",
+   "catalogs": [
+    "crates/reports/scripts/legacy_privacy_transport_mutations.json"
+   ],
+   "cargo": [
+    "-p",
+    "kassiber",
+    "--features",
+    "test-harness",
+    "--test",
+    "legacy_privacy_transport"
+   ],
+   "env": {
+    "KASSIBER_TEST_NO_EGRESS": "strict"
+   }
+  },
+  {
    "name": "reports",
    "catalogs": [
     "crates/reports/scripts/mutations.json"

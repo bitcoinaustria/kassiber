@@ -119,6 +119,30 @@ fn run(group: &str) {
     });
 }
 #[test]
+fn legacy_transaction_rules_match_python_bytes_and_all_112_tables() {
+    run("transaction");
+}
+#[test]
 fn legacy_inventory_rules_match_python_bytes_and_all_112_tables() {
     run("inventory");
+}
+#[test]
+fn legacy_collaboration_and_inbound_attribution_match_python() {
+    run("collaboration");
+}
+#[test]
+fn legacy_scope_and_refusals_match_python() {
+    run("scope");
+}
+#[test]
+fn legacy_structural_features_match_python_without_raw_payloads() {
+    run("structure");
+}
+#[test]
+fn legacy_ranking_and_limits_match_python_deterministically() {
+    run("ordering");
+}
+#[test]
+fn legacy_numeric_coercion_and_exact_msat_match_python() {
+    run("coercion");
 }

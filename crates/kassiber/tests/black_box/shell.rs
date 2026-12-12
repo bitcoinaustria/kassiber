@@ -35,6 +35,17 @@ pub fn requests(pairs: &[(&str, Value)]) -> Vec<Value> {
         .collect()
 }
 
+/// A shell session: responses recorded, then the rows it changed.
+pub fn session(t: &mut Transcript, sandbox: &Sandbox, pairs: &[(&str, Value)]) -> Vec<Value> {
+    let before = sandbox.dump();
+    let responses = t.daemon(sandbox, &requests(pairs));
+    t.changes(sandbox, &before, "after the session");
+    for response in &responses {
+        assert_ne!(response["error"]["code"], "not_implemented", "{response}");
+    }
+    responses
+}
+
 /// An initialized empty book, as `kassiber init` leaves it.
 pub fn initialized() -> Sandbox {
     let mut sandbox = Sandbox::empty();
@@ -42,6 +53,83 @@ pub fn initialized() -> Sandbox {
     let out = sandbox.machine(&["init"]);
     assert_eq!(out.code, 0, "{}", out.text());
     sandbox
+}
+
+fn onboarding() -> Vec<(&'static str, Value)> {
+    let base = |extra: Value| {
+        let mut args = json!({"workspace_label": "Main", "profile_label": "Book"});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        ("ui.onboarding.complete", args)
+    };
+    vec![
+        ("ui.onboarding.complete", json!([1])),
+        ("ui.onboarding.complete", json!({})),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": 5, "profile_label": "Book"}),
+        ),
+        (
+            "ui.onboarding.complete",
+            json!({"workspace_label": "Main", "profile_label": " "}),
+        ),
+        base(json!({"tax_long_term_days": "x"})),
+        base(json!({"backend_setup_mode": "odd"})),
+        base(json!({"backend_setup_mode": "skip", "backend": {}})),
+        base(json!({"include_liquid_backends": 1})),
+        base(json!({"backend": []})),
+        base(json!({"backend": {"name": "x"}})),
+        base(json!({"backend": {"name": "x", "kind": "Gopher", "url": "u"}})),
+        base(json!({"backend": {}})),
+    ]
+}
+
+#[test]
+fn test_onboarding_matches_python_wire_and_all_tables() {
+    let finals = [
+        (
+            "custom",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend": {"name": " Node ", "kind": "ESPLORA", "url": "http://127.0.0.1:9",
+                    "chain": "bitcoin", "network": "regtest", "insecure": 0,
+                    "certificate": " cert ", "notes": "n"}}),
+        ),
+        (
+            "default",
+            json!({"workspace_label": " Main ", "profile_label": "Book", "tax_country": "at",
+                "fiat_currency": "eur", "tax_long_term_days": "400"}),
+        ),
+        (
+            "liquid",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "include_liquid_backends": true, "gains_algorithm": "hifo",
+                "tax_long_term_days": 7.9}),
+        ),
+        (
+            "skip",
+            json!({"workspace_label": "Main", "profile_label": "Book",
+                "backend_setup_mode": "skip"}),
+        ),
+    ];
+    let mut t = Transcript::new("shell/onboarding");
+    for (mode, last) in finals {
+        t.note(mode);
+        let sandbox = initialized();
+        let mut pairs = onboarding();
+        let count = pairs.len();
+        pairs.extend([
+            ("ui.onboarding.complete", last.clone()),
+            ("ui.onboarding.complete", last),
+            ("status", json!({})),
+            ("ui.profiles.snapshot", json!({})),
+            ("ui.workspace.health", json!({})),
+        ]);
+        let responses = session(&mut t, &sandbox, &pairs);
+        assert_eq!(responses[count]["kind"], "ui.onboarding.complete");
+        assert_eq!(responses[count + 1]["error"]["code"], "conflict");
+    }
+    t.finish();
 }
 
 /// Files under the sandbox's book layout (not the database or owner

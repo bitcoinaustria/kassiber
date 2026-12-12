@@ -88,6 +88,10 @@ fn replay(group: &str, projection: &str) {
         let clock = overview::Clock::default();
         let actual = match projection {
             "health" => readiness::health(conn, &context, profile.as_ref()),
+            "next_actions" => readiness::next_actions(
+                readiness::health(conn, &context, profile.as_ref()).unwrap(),
+                || Ok(get(&case, "coverage").unwrap().clone()),
+            ),
             "badges" => readiness::badges(conn, profile.as_ref()),
             "overview" => overview::overview(conn, &clock, &sources),
             "workspace_overview" => {
@@ -137,6 +141,12 @@ fn replay(group: &str, projection: &str) {
 fn workspace_health_matches_python_scopes_freshness_semantics_and_queue() {
     for group in ["no_scope", "health", "overview"] {
         replay(group, "health");
+    }
+}
+#[test]
+fn workspace_next_actions_matches_python_priority_prices_and_reports() {
+    for group in ["no_scope", "health", "overview"] {
+        replay(group, "next_actions");
     }
 }
 #[test]

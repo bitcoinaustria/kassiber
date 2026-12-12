@@ -1,0 +1,12 @@
+[
+ {
+  "id": "legacy-transport-registration",
+  "file": "crates/daemon/src/reports.rs",
+  "find": "    \"ui.privacy_hygiene.snapshot\",\n",
+  "replace": "",
+  "expect_failing": [
+   "legacy_daemon_acceptance_bytes_all_tables_zero_fallback"
+  ],
+  "rule": "Advertise and serve the existing legacy snapshot kind natively."
+ }
+]

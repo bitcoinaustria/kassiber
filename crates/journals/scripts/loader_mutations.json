@@ -640,6 +640,16 @@
     "rule": "Receipt inventory stringifies the stored label without the address/descriptor source fallback, including None and empty labels."
   },
   {
+    "id": "JL-owned-outpoint-refusal",
+    "file": "crates/journals/src/loader/ownership.rs",
+    "find": "let vout = outpoint_integer(vout)?;",
+    "replace": "let vout = integer(vout).unwrap_or(0.into());",
+    "expect_failing": [
+      "native_loader_preserves_receipt_error_precedence"
+    ],
+    "rule": "Invalid inventory output indices preserve the reference refusal instead of guessing output zero."
+  },
+  {
     "id": "JL-outpoint-repr-limit",
     "file": "crates/journals/src/loader/ownership.rs",
     "find": ".chars().take(200)",
@@ -988,6 +998,16 @@
       "native_loader_revision_order_preserves_python_numeric_identity"
     ],
     "rule": "Preserve the SQLite scalar type identity in the revision witness."
+  },
+  {
+    "id": "JL-truth-float",
+    "file": "crates/journals/src/loader.rs",
+    "find": "Value::Float(value) => *value != 0.0,",
+    "replace": "Value::Float(value) => *value == 0.0,",
+    "expect_failing": [
+      "native_loader_scalar_helpers_preserve_types_and_missing_values"
+    ],
+    "rule": "Preserve Python scalar, mapping and missing-value semantics in loader helpers."
   },
   {
     "id": "JL-app-family",
@@ -1856,6 +1876,16 @@
     "replace": "let _ = value;",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
+    ],
+    "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
+  },
+  {
+    "id": "JL-confirmation-truth",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "if kassiber_custody::codec::truth(value) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "native_loader_preserves_receipt_error_precedence"
     ],
     "rule": "Preserve loader query boundaries, ordered v1 fields, reference facts and fallback precedence."
   },
