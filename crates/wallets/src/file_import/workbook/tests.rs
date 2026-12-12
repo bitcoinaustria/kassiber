@@ -986,6 +986,49 @@ fn the_manifest_names_sheets_tables_and_limits_without_any_link_text() {
 }
 
 #[test]
+fn windows_include_evidence_only_rows_and_bound_wide_cells() {
+    let xml = sheet(
+        &[
+            (2, vec![text("A2", "first")]),
+            (4, vec![text("A4", "last")]),
+        ],
+        r#"<hyperlinks><hyperlink ref="B5" location="Links!A2"/></hyperlinks>"#,
+    );
+    let mut book = read("sparse.xlsx", &xlsx(&[("Links", "", xml)], &[]));
+    book.sheets[0].comments.push(Comment {
+        row: 3,
+        column: 1,
+        by: None,
+        text: "note".into(),
+        threaded: false,
+    });
+    let found = Artifacts::extract(&book);
+    let page = |start| {
+        inspect_of(
+            &book,
+            &found,
+            &json!({"sheet":1,"start_row":start,"max_rows":1}),
+            Access::Full,
+        )
+        .unwrap()
+    };
+    assert_eq!(page(2)["next_start_row"], 3);
+    assert_eq!(page(3)["comments"][0]["text"], "note");
+    assert_eq!(page(4)["next_start_row"], 5);
+    assert_eq!(page(5)["links"][0]["cell"], "B5");
+    let row = book.sheets[0].rows.get_mut(&2).unwrap();
+    for col in 1..=60 {
+        let mut cell = Cell::text(&"\u{1}".repeat(500));
+        cell.formula = Some("\u{1}".repeat(300));
+        row.insert(col, cell);
+    }
+    let out = inspect_of(&book, &found, &json!({"sheet":1}), Access::Full).unwrap();
+    assert!(out.to_string().len() <= view::MAX_OUTPUT_BYTES);
+    assert_eq!(out["rows"][1]["cells_truncated"], true);
+    assert!(out["next_start_row"] == 3 || out["returned"].as_u64().unwrap() > 1);
+}
+
+#[test]
 fn a_window_pages_rows_with_their_links_comments_and_merged_ranges() {
     let e = evidence();
     let (_temp, path) = written("evidence.xlsx", &evidence_workbook());
@@ -1808,6 +1851,33 @@ mod ledger_tables;
 #[test]
 fn opaque_share_tokens_never_become_transaction_hashes() {
     let opaque = "f1".repeat(32);
+    let xml = sheet(
+        &[(
+            1,
+            vec![
+                text("B1", &opaque),
+                formula(
+                    "C1",
+                    r#"HYPERLINK("https://files.example.org/s/"&B1,"Invoice")"#,
+                    "Invoice",
+                ),
+            ],
+        )],
+        "",
+    );
+    let (_temp, path) = written("links.xlsx", &xlsx(&[("Links", "", xml)], &[]));
+    let private = Workbook::read(&path).unwrap();
+    let refusal =
+        crate::file_import::attachment::with_checked_table(&path, |_| Ok(())).unwrap_err();
+    assert_eq!(refusal.code, "workbook_private_link_cells");
+    let found = Artifacts::extract(&private);
+    assert!(found.txids.is_empty());
+    for view in [
+        inspect_of(&private, &found, &json!({"sheet":1}), Access::Full),
+        artifacts_of(&private, &found, &json!({}), Access::Full),
+    ] {
+        assert!(!view.unwrap().to_string().contains(&opaque));
+    }
     let relative = format!("private docs/note.pdf?txid={opaque}");
     let xml = sheet(
         &[(
@@ -1829,7 +1899,7 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
     let links = Artifacts::extract(&book);
     assert!(!view::shown(&words, &links, 120).0.contains("abandon"));
     let known = "b3".repeat(32);
-    let csv = format!("Link\nhttps://drive.example/file/{opaque}?txid={opaque}#{opaque}\nhttps://mempool.space/?txid={known}\n");
+    let csv = format!("Link\nhttps://drive.example/tx/{opaque}?txid={opaque}#{opaque}\nhttps://mempool.space/?txid={known}\n");
     let (_temp, path) = written("links.csv", csv.as_bytes());
     let workbook = Workbook::read(&path).unwrap();
     let found = Artifacts::extract(&workbook);

@@ -61,7 +61,10 @@ pub fn run(
         .next()
         .unwrap_or_default();
     if !matches!(link.class, LinkClass::Web | LinkClass::Document)
-        || !authority.eq_ignore_ascii_case(host)
+        || !authority
+            .strip_suffix(":443")
+            .unwrap_or(authority)
+            .eq_ignore_ascii_case(host)
         || !host
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))

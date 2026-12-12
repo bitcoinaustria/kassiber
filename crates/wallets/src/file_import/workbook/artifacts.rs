@@ -212,6 +212,12 @@ impl Artifacts {
             .filter_map(|l| l.target.as_deref())
             .map(kassiber_pytext::strip)
             .filter(|s| !s.is_empty() && !s.contains("://"))
+            .chain(workbook.sheets.iter().flat_map(|sheet| {
+                sheet.private_link_cells.iter().filter_map(|&(r, c)| {
+                    let part = kassiber_pytext::strip(&sheet.cell(r, c)?.text);
+                    (!part.is_empty()).then_some(part)
+                })
+            }))
             .collect();
         if !relative.is_empty() {
             scan.out.relative_targets = Some(
@@ -371,7 +377,10 @@ impl Artifacts {
             None => text.to_owned(),
             Some(Ok(re)) => re
                 .replace_all(text, |m: &regex::Captures<'_>| {
-                    format!("[link {}]", self.link_reference(&m[0]).unwrap_or_default())
+                    self.link_reference(&m[0]).map_or_else(
+                        || "[withheld]".into(),
+                        |reference| format!("[link {reference}]"),
+                    )
                 })
                 .into_owned(),
             Some(Err(_)) => "[withheld]".into(),
@@ -555,6 +564,86 @@ fn target(raw: &str) -> Target<'_> {
         path,
         query,
     }
+}
+
+// Even a route named /tx/ can carry a private access token on a document host.
+fn explorer_identifiers(parts: &Target<'_>) -> Vec<Found> {
+    if !parts.web
+        || !matches!(
+            parts.host.as_deref(),
+            Some(
+                "mempool.space"
+                    | "blockstream.info"
+                    | "blockchair.com"
+                    | "blockchain.info"
+                    | "www.blockchain.com"
+            )
+        )
+    {
+        return vec![];
+    }
+    // (the segment or query name before it, the value)
+    let mut segments: Vec<(String, &str)> = vec![];
+    let mut before = String::new();
+    for segment in parts.path.split('/').filter(|s| !s.is_empty()) {
+        segments.push((before, segment));
+        before = segment.to_ascii_lowercase();
+    }
+    for pair in parts
+        .query
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .filter(|pair| !pair.is_empty())
+    {
+        let (name, value) = pair.split_once('=').unwrap_or(("", pair));
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "txid" | "transaction" | "tx" | "address" | "block"
+        ) {
+            segments.push((name.to_ascii_lowercase(), value));
+        }
+    }
+    // A share token can itself look like a transaction id. Ignore fragments.
+    let mut found = vec![];
+    for (before, segment) in &segments {
+        // `<txid>:<output>` names the transaction.
+        let value = match segment.split_once(':') {
+            Some((id, output)) if hex64(id) && output.bytes().all(|b| b.is_ascii_digit()) => id,
+            _ => segment,
+        };
+        // Opaque share ids and API tokens are often 64 hex digits.
+        // Only a named explorer field gives a hash its meaning.
+        if hex64(value)
+            && !TRANSACTION_SEGMENTS.contains(&before.as_str())
+            && !BLOCK_SEGMENTS.contains(&before.as_str())
+        {
+            continue;
+        }
+        if !value.is_empty()
+            && value.len() <= 8
+            && value.bytes().all(|b| b.is_ascii_digit())
+            && HEIGHT_SEGMENTS.contains(&before.as_str())
+        {
+            found.push(Found::Block(None, value.parse().ok()));
+        } else if (hex64(value)
+            || matches!(before.as_str(), "address" | "addr" | "addresses")
+                && address(value).is_some())
+            && value.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            found.extend(token(value, Some(before.as_str())));
+        }
+    }
+    found
+}
+
+pub(super) fn public_link_values(url: &str) -> std::collections::BTreeSet<String> {
+    explorer_identifiers(&target(url))
+        .into_iter()
+        .filter_map(|item| match item {
+            Found::Txid(id) | Found::Block(Some(id), _) | Found::Address(id, _) => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) enum Found {
@@ -741,66 +830,14 @@ impl Scan {
         if raw.is_empty() {
             return;
         }
-        let parts = target(raw);
-        // (the segment or query name before it, the value)
-        let mut segments: Vec<(String, &str)> = vec![];
-        let mut before = String::new();
-        for segment in parts.path.split('/').filter(|s| !s.is_empty()) {
-            segments.push((before, segment));
-            before = segment.to_ascii_lowercase();
-        }
-        for pair in parts
-            .query
-            .filter(|_| {
-                parts.web
-                    && matches!(
-                        parts.host.as_deref(),
-                        Some(
-                            "mempool.space"
-                                | "blockstream.info"
-                                | "blockchair.com"
-                                | "blockchain.info"
-                                | "www.blockchain.com"
-                        )
-                    )
-            })
-            .into_iter()
-            .flat_map(|query| query.split('&'))
-            .filter(|pair| !pair.is_empty())
+        let mut parts = target(raw);
+        let found = explorer_identifiers(&parts);
+        if parts
+            .host
+            .as_deref()
+            .is_some_and(|host| self.out.has_relative(host))
         {
-            let (name, value) = pair.split_once('=').unwrap_or(("", pair));
-            if matches!(
-                name.to_ascii_lowercase().as_str(),
-                "txid" | "transaction" | "tx" | "address" | "block"
-            ) {
-                segments.push((name.to_ascii_lowercase(), value));
-            }
-        }
-        // A share token can itself look like a transaction id. Ignore fragments.
-        let mut found = vec![];
-        for (before, segment) in &segments {
-            // `<txid>:<output>` names the transaction.
-            let value = match segment.split_once(':') {
-                Some((id, output)) if hex64(id) && output.bytes().all(|b| b.is_ascii_digit()) => id,
-                _ => segment,
-            };
-            // Opaque share ids and API tokens are often 64 hex digits.
-            // Only a named explorer field gives a hash its meaning.
-            if hex64(value)
-                && !TRANSACTION_SEGMENTS.contains(&before.as_str())
-                && !BLOCK_SEGMENTS.contains(&before.as_str())
-            {
-                continue;
-            }
-            if !value.is_empty()
-                && value.len() <= 8
-                && value.bytes().all(|b| b.is_ascii_digit())
-                && HEIGHT_SEGMENTS.contains(&before.as_str())
-            {
-                found.push(Found::Block(None, value.parse().ok()));
-            } else if value.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                found.extend(token(value, Some(before.as_str())));
-            }
+            parts.host = None;
         }
         let extension = parts
             .path

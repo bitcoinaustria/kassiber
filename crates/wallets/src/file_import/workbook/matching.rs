@@ -336,14 +336,19 @@ fn amount_msat(cell: &Cell, label: Option<&str>) -> Option<(i64, &'static str)> 
     let (own, figure, stored) = match cell.kind {
         CellKind::Text => {
             let own = stated_unit(written).ok()?;
-            let bare = pattern(&UNIT, r"(?i)(?:\b(?:BTC|XBT|msats?|sats?|satoshis?)\b|₿)")
-                .replace_all(written, "");
-            let bare = kassiber_pytext::strip(&bare);
+            let unit =
+                pattern(&UNIT, r"(?i)(?:\b(?:BTC|XBT|msats?|sats?|satoshis?)\b|₿)").find(written);
+            let bare = match unit {
+                Some(m) if m.start() == 0 => &written[m.end()..],
+                Some(m) if m.end() == written.len() => &written[..m.start()],
+                Some(_) => return None,
+                None => written,
+            };
+            let bare = kassiber_pytext::strip(bare);
             let bare = bare
                 .strip_prefix('(')
                 .and_then(|inner| inner.strip_suffix(')'))
-                .unwrap_or(bare);
-            let bare = bare.trim_start_matches(['+', '-', '\u{2212}']);
+                .unwrap_or_else(|| bare.strip_prefix(['+', '-', '\u{2212}']).unwrap_or(bare));
             (own, kassiber_pytext::strip(bare).to_owned(), false)
         }
         CellKind::Number => {
@@ -351,7 +356,16 @@ fn amount_msat(cell: &Cell, label: Option<&str>) -> Option<(i64, &'static str)> 
                 Some(format) => stated_unit(format).ok()?,
                 None => None,
             };
-            (own, written.trim_start_matches('-').to_owned(), true)
+            // XLSX stores small values in exponent notation. The export
+            // parser bounds the exponent and keeps the decimal exact.
+            let fixed = super::super::exchange_api::strict_decimal(written, true)?
+                .to_fixed_string()
+                .ok()?;
+            (
+                own,
+                fixed.strip_prefix('-').unwrap_or(&fixed).to_owned(),
+                true,
+            )
         }
         _ => return None,
     };
@@ -436,7 +450,12 @@ fn dated_rows(workbook: &Workbook, found: &Artifacts) -> (Vec<Dated>, bool) {
             while let Some((_, end)) = spans.next_if(|(start, _)| start <= row) {
                 through = through.max(end);
             }
-            if sheet.structure.class(*row) != RowClass::Data || *row <= through {
+            if sheet.structure.class(*row) != RowClass::Data
+                || *row <= through
+                || cells
+                    .keys()
+                    .any(|column| sheet.private_link_cells.contains(&(*row, *column)))
+            {
                 continue;
             }
             if read == MAX_CANDIDATE_ROWS {
@@ -619,8 +638,8 @@ fn match_snapshot(
         for row in identify::rows(
             conn,
             "SELECT id, substr(occurred_at, 1, 10), amount FROM transactions \
-             WHERE profile_id = ? AND asset = 'BTC'",
-            &[profile_id],
+             WHERE profile_id = ? AND asset = 'BTC' AND occurred_at <> ?",
+            &[profile_id, kassiber_envelope::occurred_at::UNKNOWN],
         )? {
             if let Ok(amount) = py_str(&row[2]).parse::<i64>() {
                 by_day
@@ -829,6 +848,17 @@ fn match_snapshot(
             entry
         })
         .collect();
+    if reasons.values().filter(|(_, ids)| !ids.is_empty()).count() > MAX_REVIEW_GROUPS {
+        review_out["quarantined"]["by_reason_truncated"] = json!(true);
+    }
+    if named_issues.len() > MAX_REVIEW_GROUPS {
+        review_out["custody_issues"]["issues_truncated"] = json!(true);
+    }
+    view::fit_details(
+        &mut review_out,
+        &[("quarantined", "by_reason"), ("custody_issues", "issues")],
+        view::MAX_OUTPUT_BYTES / 2,
+    );
     out["review"] = review_out;
 
     let rows_of = |rows: &Rows| -> Json {
@@ -923,13 +953,21 @@ fn match_snapshot(
         .flat_map(|kind| (0..length(kind)).map(move |at| (*kind, at)));
     let total: usize = lists.iter().map(|kind| length(kind)).sum();
     let mut pages: BTreeMap<&str, Vec<Json>> = lists.iter().map(|kind| (*kind, vec![])).collect();
-    let (mut returned, mut size) = (0, 0);
-    for (kind, at) in all.skip(offset) {
-        if returned == limit || size > view::MAX_OUTPUT_BYTES {
-            break;
+    // Reserve the fixed list names, counters and cursor before admitting a match.
+    let mut size = out.to_string().len() + 1024;
+    let mut returned = 0;
+    for (kind, at) in all.skip(offset).take(limit) {
+        let mut entry = item(kind, at);
+        let mut bytes = entry.to_string().len() + 1;
+        if size + bytes > view::MAX_OUTPUT_BYTES {
+            if returned > 0 {
+                break;
+            }
+            // Even a single oversized book record must not stall pagination.
+            entry = json!({"details_truncated": true, "index": at});
+            bytes = entry.to_string().len() + 1;
         }
-        let entry = item(kind, at);
-        size += entry.to_string().len();
+        size += bytes;
         pages.entry(kind).or_default().push(entry);
         returned += 1;
     }

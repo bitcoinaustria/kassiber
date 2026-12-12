@@ -697,6 +697,14 @@ fn reject_wallet_material(path: &str) -> Result<(), AppError> {
         super::workbook::keys::sensitive_delimited(path)?
     } else {
         let workbook = Workbook::read(path)?;
+        if workbook
+            .sheets
+            .iter()
+            .any(|sheet| sheet.has_private_link_cells())
+        {
+            return Err(AppError::new("workbook_private_link_cells",
+                "Cells used to assemble private hyperlinks require workbook inspection instead of raw ledger analysis or copying."));
+        }
         Artifacts::extract(&workbook).contains_wallet_material(&workbook)
     };
     if super::workbook::keys::masked(basename(path)) != basename(path) || sensitive {

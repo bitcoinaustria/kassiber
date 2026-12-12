@@ -393,6 +393,31 @@ fn cell(cell: &Cell, found: &Artifacts, access: Access, masked: bool) -> Json {
     out
 }
 
+/// Clip optional detail lists, charging the envelope and JSON escaping too.
+/// Leave space for a truncation flag per list.
+pub(super) fn fit_details(out: &mut Json, lists: &[(&str, &str)], limit: usize) {
+    let mut bytes = out.to_string().len();
+    for &(parent, field) in lists {
+        if bytes <= limit {
+            break;
+        }
+        let group = if parent.is_empty() {
+            &mut *out
+        } else {
+            &mut out[parent]
+        };
+        let Some(items) = group.get_mut(field).and_then(Json::as_array_mut) else {
+            continue;
+        };
+        bytes += field.len() + 24;
+        while bytes > limit {
+            let Some(item) = items.pop() else { break };
+            bytes -= item.to_string().len() + usize::from(!items.is_empty());
+        }
+        group[format!("{field}_truncated")] = json!(true);
+    }
+}
+
 fn window(
     workbook: &Workbook,
     found: &Artifacts,
@@ -409,22 +434,42 @@ fn window(
     let mut emitted = 0;
     let mut next = None;
     let mut last = start.saturating_sub(1);
-    let filled = sheet
-        .rows
+    // Include notes and hyperlink anchors even if no value was stored in the row.
+    let filled: BTreeSet<_> = sheet
+        .structure
+        .classes
         .range(start..)
-        .filter(|(row, _)| sheet.structure.classes.contains_key(row));
-    for (row, cells) in filled {
-        if emitted == limit || size > MAX_OUTPUT_BYTES {
+        .map(|(row, _)| *row)
+        .take(limit + 1)
+        .chain(
+            sheet
+                .comments
+                .iter()
+                .map(|c| c.row)
+                .filter(|row| *row >= start),
+        )
+        .chain(
+            sheet
+                .hyperlinks
+                .iter()
+                .map(|l| l.range.first_row)
+                .filter(|row| *row >= start),
+        )
+        .collect();
+    let empty = BTreeMap::new();
+    // Reserve room for evidence and the bounded sheet summary.
+    let row_budget = MAX_OUTPUT_BYTES * 3 / 4;
+    for row in &filled {
+        let cells = sheet.rows.get(row).unwrap_or(&empty);
+        if emitted == limit {
             next = Some(*row);
             break;
         }
-        if *row > last + 1 {
-            rows.push(json!({
-                "row": last + 1,
-                "through_row": row - 1,
-                "class_guess": "blank",
-            }));
-        }
+        let gap = (*row > last + 1).then(|| {
+            json!({
+                "row": last + 1, "through_row": row - 1, "class_guess": "blank",
+            })
+        });
         let mut shown_cells = Map::new();
         let present: Vec<_> = cells
             .iter()
@@ -432,7 +477,12 @@ fn window(
             .collect();
         for (column, value) in present.iter().take(MAX_ROW_CELLS) {
             let masked = found.masked_cell(sheet.index, *row, **column);
-            shown_cells.insert(column_key(**column), cell(value, found, access, masked));
+            let shown = if access.full() && sheet.private_link_cells.contains(&(*row, **column)) {
+                json!({"type": value.kind.as_str(), "text": "[withheld]"})
+            } else {
+                cell(value, found, access, masked)
+            };
+            shown_cells.insert(column_key(**column), shown);
         }
         let mut entry = json!({
             "row": row,
@@ -443,7 +493,31 @@ fn window(
             entry["cells_truncated"] = json!(true);
             entry["cell_count"] = json!(present.len());
         }
-        size += entry.to_string().len();
+        let mut bytes =
+            entry.to_string().len() + 1 + gap.as_ref().map_or(0, |g| g.to_string().len() + 1);
+        if size + bytes > row_budget && emitted > 0 {
+            next = Some(*row);
+            break;
+        }
+        if bytes > row_budget {
+            entry["cells_truncated"] = json!(true);
+            entry["cell_count"] = json!(present.len());
+            // A single wide row must still advance the cursor.
+            for (column, _) in present.iter().take(MAX_ROW_CELLS).rev() {
+                if bytes + 128 <= row_budget {
+                    break;
+                }
+                if let Some(value) = entry["cells"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(&column_key(**column))
+                {
+                    bytes -= value.to_string().len();
+                }
+            }
+        }
+        size += bytes;
+        rows.extend(gap);
         rows.push(entry);
         emitted += 1;
         last = *row;
@@ -477,6 +551,16 @@ fn window(
             .collect::<Vec<_>>(),
         "reading": if access.full() { READING } else { WITHHELD },
     });
+    if sheet
+        .structure
+        .tables
+        .iter()
+        .filter(|t| t.range.touches_rows(start, through))
+        .nth(MAX_TABLES)
+        .is_some()
+    {
+        out["tables_guess_truncated"] = json!(true);
+    }
     let merged = |range: &&super::Range| range.touches_rows(start, through);
     if sheet.merged.iter().filter(merged).count() > MAX_WINDOW_RANGES {
         out["merged_ranges_truncated"] = json!(true);
@@ -581,6 +665,16 @@ fn window(
         out["link_counts"] = json!(classes);
         out["comment_count"] = json!(comments.len());
     }
+    fit_details(
+        &mut out,
+        &[
+            ("", "tables_guess"),
+            ("", "merged_ranges"),
+            ("", "links"),
+            ("", "comments"),
+        ],
+        MAX_OUTPUT_BYTES,
+    );
     Ok(out)
 }
 
@@ -624,7 +718,7 @@ fn selected<'a>(workbook: &'a Workbook, sheet: &Json) -> Result<&'a Sheet, AppEr
 /// Without `sheet`: the manifest (file, sheets with counts, guessed tables
 /// and document kinds, what was not read). With `sheet` (name or 1-based
 /// index), `start_row` and `max_rows` (default 30, at most 100): a window of
-/// that sheet's non-blank rows with the links, comments and merged ranges
+/// that sheet's populated and evidence-only rows with links, comments and merged ranges
 /// that touch it, `truncated` and `next_start_row`.
 pub fn inspect_of(
     workbook: &Workbook,
@@ -708,8 +802,11 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
                     .take(MAX_CONTEXT_CELLS)
                     .map(|other| {
                         let masked = found.masked_cell(source.sheet_index, other.row, other.column);
+                        let private = sheet.is_some_and(|s| s.private_link_cells.contains(&(other.row,other.column)));
                         let (text, cut) =
-                            if masked {
+                            if private {
+                                ("[withheld]".to_owned(), false)
+                            } else if masked {
                                 (super::keys::WORD_WITHHELD.to_owned(), false)
                             } else {
                                 shown(&other.cell.text, found, MAX_CONTEXT_TEXT)
@@ -723,7 +820,7 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
                         if cut {
                             entry["text_cut"] = json!(true);
                         }
-                        if let Some(iso) = other.cell.iso.as_ref().filter(|_| !masked) {
+                        if let Some(iso) = other.cell.iso.as_ref().filter(|_| !masked && !private) {
                             entry["iso"] = json!(shown(iso, found, MAX_CONTEXT_TEXT).0);
                         }
                         entry

@@ -363,7 +363,17 @@ fn keyword(line: &Line, first: bool) -> Option<RowClass> {
         })
     };
     let dated = line.cells.iter().any(|(_, cell)| {
+        let text = kassiber_pytext::strip(&cell.text);
         cell.kind == CellKind::Date
+            || (text.len() == 8
+                && text.bytes().all(|c| c.is_ascii_digit())
+                && crate::time::timestamp(&format!(
+                    "{}-{}-{}",
+                    &text[..4],
+                    &text[4..6],
+                    &text[6..]
+                ))
+                .is_ok())
             || cell.kind == CellKind::Text
                 && date_shape(kassiber_pytext::strip(&cell.text)).is_some()
     });

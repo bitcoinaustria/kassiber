@@ -252,6 +252,8 @@ pub struct Sheet {
     /// Non-empty cells only, by row then column (both 1-based).
     pub rows: BTreeMap<usize, BTreeMap<usize, Cell>>,
     pub hyperlinks: Vec<Hyperlink>,
+    // Source cells of assembled links can hold credentials in plain text.
+    private_link_cells: std::collections::BTreeSet<(usize, usize)>,
     pub comments: Vec<Comment>,
     pub merged: Vec<Range>,
     /// Rows the file marks hidden; they are read like any other.
@@ -269,6 +271,7 @@ impl Sheet {
             kind: SheetKind::Worksheet,
             rows: BTreeMap::new(),
             hyperlinks: vec![],
+            private_link_cells: Default::default(),
             comments: vec![],
             merged: vec![],
             hidden_rows: 0,
@@ -278,6 +281,9 @@ impl Sheet {
     }
     pub fn cell(&self, row: usize, column: usize) -> Option<&Cell> {
         self.rows.get(&row)?.get(&column)
+    }
+    pub(super) fn has_private_link_cells(&self) -> bool {
+        !self.private_link_cells.is_empty()
     }
     pub fn cell_count(&self) -> usize {
         self.rows.values().map(BTreeMap::len).sum()
@@ -795,17 +801,31 @@ fn worksheet(
         });
     }
     let mut formula_links = vec![];
+    let mut private_link_cells = std::collections::BTreeSet::new();
     for (row, cells) in &sheet.rows {
         for (column, cell) in cells {
             let Some(formula) = cell.formula.as_deref() else {
                 continue;
             };
+            let mut sources = vec![];
             let Some((target, display)) = hyperlink_formula(formula, budget, |r, c| {
-                sheet.cell(r, c).map(|cell| cell.text.as_str())
+                let value = sheet.cell(r, c)?.text.as_str();
+                sources.push(((r, c), value));
+                Some(value)
             })?
             else {
                 continue;
             };
+            let public = target
+                .as_deref()
+                .filter(|_| !sources.is_empty())
+                .map(artifacts::public_link_values)
+                .unwrap_or_default();
+            for (at, value) in sources {
+                if !value.is_empty() && !public.contains(value) && private_link_cells.insert(at) {
+                    budget.charge(64)?;
+                }
+            }
             let Some(target) = target else {
                 continue;
             };
@@ -820,6 +840,7 @@ fn worksheet(
             });
         }
     }
+    sheet.private_link_cells = private_link_cells;
     sheet.hyperlinks.extend(formula_links);
     sheet
         .hyperlinks
@@ -1062,7 +1083,7 @@ type FormulaLink = (Option<String>, Option<String>);
 fn hyperlink_formula<'a>(
     formula: &str,
     budget: &mut Budget,
-    lookup: impl Fn(usize, usize) -> Option<&'a str>,
+    mut lookup: impl FnMut(usize, usize) -> Option<&'a str>,
 ) -> Result<Option<FormulaLink>, AppError> {
     const CALL: &str = "HYPERLINK(";
     let mut quote = None;

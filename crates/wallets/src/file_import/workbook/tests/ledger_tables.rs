@@ -424,7 +424,7 @@ fn a_restricted_provider_selects_the_table_by_number_and_reads_no_name() {
 /// the labels are, with the caller's column map.
 #[test]
 fn a_skipped_subtotal_keeps_the_dated_adjustment_and_source_line_numbers() {
-    let csv = "Report\nDate,Type,Amount,Note\n2025-01-02,Deposit,0.01,Opening balance adjustment\nSubtotal,,0.01,\n2025-01-03,Deposit,oops,\n";
+    let csv = "Report\nDate,Type,Amount,Note\n20250102,Deposit,0.01,Opening balance adjustment\nSubtotal,,0.01,\n2025-01-03,Deposit,oops,\n";
     let (_temp, path) = written("rows.csv", csv.as_bytes());
     let table = Table {
         columns_row: Some(2),

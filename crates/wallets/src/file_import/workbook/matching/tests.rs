@@ -246,7 +246,12 @@ fn ranged_link_is_visible_and_requires_a_match_on_the_selected_row() {
         &[("Notes", "", notes)],
         &[(
             "xl/worksheets/_rels/sheet1.xml.rels",
-            relationships(&[("rId1", "hyperlink", "https://example.org/invoice.pdf", true)]),
+            relationships(&[(
+                "rId1",
+                "hyperlink",
+                "https://example.org:443/invoice.pdf",
+                true,
+            )]),
         )],
     );
     let (_temp, path) = written("links.xlsx", &bytes);
@@ -428,6 +433,15 @@ fn a_quarantine_beyond_the_display_limit_is_still_counted() {
     assert_eq!(out["txids"][0]["transactions_truncated"], true);
     assert_eq!(out["review"]["quarantined"]["named_by_file"], 1);
     assert_eq!(out["summary"]["transactions_named"], MAX_ROWS + 1);
+    conn.execute(
+        "UPDATE journal_quarantines SET reason=? WHERE transaction_id='t-sale'",
+        ["q".repeat(view::MAX_OUTPUT_BYTES)],
+    )
+    .unwrap();
+    let out = matched(&conn, &path, json!({"scan_to_index":1}), Access::Full);
+    assert!(out.to_string().len() <= view::MAX_OUTPUT_BYTES);
+    assert_eq!(out["review"]["quarantined"]["by_reason_truncated"], true);
+    assert_eq!(out["returned"], 1);
 }
 
 #[test]
@@ -530,6 +544,14 @@ fn a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match() {
     // A candidate names no review work: only an id or a payment hash does.
     assert_eq!(out["summary"]["transactions_named"], 4);
     assert!(!out["review"].to_string().contains("t-rent"));
+    conn.execute(
+        "UPDATE transactions SET occurred_at=? WHERE id='t-rent'",
+        [kassiber_envelope::occurred_at::UNKNOWN],
+    )
+    .unwrap();
+    let (_temp, path) = written("dates.csv", b"Date,Amount BTC\n1970-01-01,0.0008\n");
+    let out = matched(&conn, &path, json!({"types":"candidates"}), Access::Full);
+    assert_eq!(out["summary"]["candidates"]["with_none"], 1);
 }
 
 #[test]
@@ -544,6 +566,12 @@ fn a_figure_converts_only_when_it_reads_one_way_and_states_its_unit() {
     };
     let text = |written: &str| cell(CellKind::Text, written, None);
     for (written, label, expected) in [
+        ("--1 BTC", None, None),
+        ("(+1) BTC", None, None),
+        ("−1 BTC", None, Some((100_000_000_000, "btc"))),
+        ("1₿2", None, None),
+        ("₿12 BTC", None, None),
+        ("₿12", None, Some((1_200_000_000_000, "btc"))),
         ("0,015 BTC", None, Some((1_500_000_000, "btc"))),
         ("0.015", Some("Amount (BTC)"), Some((1_500_000_000, "btc"))),
         ("-0,5", Some("Betrag BTC"), Some((50_000_000_000, "btc"))),
@@ -580,7 +608,18 @@ fn a_figure_converts_only_when_it_reads_one_way_and_states_its_unit() {
         amount_msat(&number("1.234", Some("0.00000000 \"BTC\"")), None),
         Some((123_400_000_000, "btc"))
     );
-    assert_eq!(amount_msat(&number("1.5E-3", None), Some("BTC")), None);
+    for (number_text, expected) in [
+        ("1.5E-3", Some((150_000_000, "btc"))),
+        ("1E-05", Some((1_000_000, "btc"))),
+        ("1E-12", None),
+        ("1E+999", None),
+        ("--1", None),
+    ] {
+        assert_eq!(
+            amount_msat(&number(number_text, None), Some("BTC")),
+            expected
+        );
+    }
     assert_eq!(
         amount_msat(&number("0.30000000000000004", None), Some("BTC")),
         None
