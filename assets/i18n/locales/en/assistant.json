@@ -38,6 +38,7 @@
     },
     "label": "Queued messages",
     "held": "Draft · manual send only",
+    "addMessage": "Edit to add a message",
     "files_one": "{{count}} file",
     "files_other": "{{count}} files",
     "sendNow": "Send now",

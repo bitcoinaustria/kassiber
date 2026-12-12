@@ -38,6 +38,7 @@
     },
     "label": "Nachrichten in der Warteschlange",
     "held": "Entwurf · nur manuell senden",
+    "addMessage": "Über „Bearbeiten“ eine Nachricht hinzufügen",
     "files_one": "{{count}} Datei",
     "files_other": "{{count}} Dateien",
     "sendNow": "Jetzt senden",

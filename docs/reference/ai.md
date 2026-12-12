@@ -1286,6 +1286,8 @@ screen; the AI-facing egress tool receives aggregate subsystem counts.
 Manage stored sessions with `kassiber chats list`, `chats show <id>`,
 `chats delete <id>`, and `chats clear`. Machine chat envelopes and the
 terminal `ai.chat` record carry `session_id` (null when nothing persisted).
+When history is off, the desktop and CLI keep the existing session ID
+for continuation notes without saving the new exchange.
 
 On the wire, persistence is per request: `ai.chat` accepts
 `persist: true | false | "auto"` plus `session_id` to append to an existing
@@ -1831,7 +1833,8 @@ request to the assistant (the quarantine fix, Source of Funds, chain analysis,
 PSBT and dataset handoffs) runs with the screen context of the page that made
 it, captured when it is made, and clears the pin, so a pin never replaces the
 tool pack that request needs. Made before a model is chosen, it waits in the
-composer with that context, which survives the user's own edits of its text
+composer or, if a draft is already there, on hold above it. Its context
+survives the user's own edits of its text
 and is dropped when the draft is cleared or any text is put in its place (Ask
 about this, a starter question or suggestion on any composer, a recalled or
 rewound prompt) or the book changes. An evidence continuation likewise uses its own
@@ -2049,6 +2052,10 @@ remove or reorder queued messages there. **Send now** stops the current answer
 and starts the chosen message after the daemon finishes saving the stopped
 turn. Stop alone lets the next queued message run. Editing a queued message
 restores its files, original page selection, chart filters and pinned item.
+Edit waits for uploads to finish. A draft with attachments stays separate
+even before you type. Use Edit to add text to a file-only draft before sending it.
+Page requests, chart follow-ups and edits to posted messages leave the
+composer's unsent files in place.
 If delivery fails before the daemon starts the turn, the question returns
 to the composer. If a different draft is there, the unsent question and its
 files appear separately above it. Switching from a draft to edit a page

@@ -1021,7 +1021,13 @@ fn range_days(range: &str) -> Option<f64> {
 
 /// `onAsk`: a follow-up question sent (or queued) as the user's own.
 fn ask(app: &mut App, prompt: &str) {
-    crate::assistant::chat::send_prompt(app, prompt, None);
+    use crate::assistant::{chat, tray};
+    let Some(book) = chat::book_now(app) else {
+        chat::refuse_book_loading(app, None);
+        return;
+    };
+    let context = tray::capture(app, book);
+    chat::send_prompt(app, prompt, Some(context));
 }
 
 // ---- The card ---------------------------------------------------------------------------------

@@ -481,15 +481,21 @@ fn queue_row(
     layer: &mut Vec<El>,
 ) -> El {
     let key = format!("asst-queue-{host}-{}", q.id);
+    let files_only = q.prompt.is_empty();
+    let title = if files_only {
+        t("assistant:queue.addMessage")
+    } else {
+        q.prompt.clone()
+    };
     let mut body = col().grow(1.0).w(0.0).min_w(tk.r(6.0)).gap(2.0).child(
-        text(q.prompt.clone())
+        text(title.clone())
             .font(tk.tsm(400.0))
             .color(tk.fg)
             .wrap_anywhere()
             .max_lines(2)
-            .help_when_truncated(q.prompt.clone()),
+            .help_when_truncated(title.clone()),
     );
-    if q.held {
+    if q.held && !files_only {
         body = body.child(
             text(t("assistant:queue.held"))
                 .font(tk.txs(400.0))
@@ -545,17 +551,23 @@ fn queue_row(
     })
     .on_press(move |s: &mut App| chat::send_now(s, &id));
     let id = q.id.clone();
-    let edit = icon("edit", &I::PENCIL, t("assistant:queue.edit"))
-        .on_press(move |s: &mut App| chat::edit_queued(s, &id));
+    let edit = icon("edit", &I::PENCIL, t("assistant:queue.edit"));
+    let edit = if chat::uploading(app) {
+        edit.disabled(true)
+            .focusable(false)
+            .opacity(0.5)
+            .help(t("assistant:composer.attachmentUploading"))
+    } else {
+        edit.on_press(move |s: &mut App| chat::edit_queued(s, &id))
+    };
     let id = q.id.clone();
     let remove = icon("remove", &I::TRASH_2, t("assistant:queue.remove"))
         .on_press(move |s: &mut App| chat::remove_queued(s, &id));
-    let mut controls = row()
-        .gap(tk.r(0.125))
-        .center_y()
-        .child(send.mr(tk.r(0.25)))
-        .child(edit)
-        .child(remove);
+    let mut controls = row().gap(tk.r(0.125)).center_y();
+    if !files_only {
+        controls = controls.child(send.mr(tk.r(0.25)));
+    }
+    controls = controls.child(edit).child(remove);
     // On the first row the menu would be empty: it is already at the front. Its place stays,
     // so the rows' controls line up.
     if first {
@@ -615,7 +627,7 @@ fn queue_row(
         .gap(tk.r(0.5))
         .center_y()
         .role("listitem")
-        .label(q.prompt.clone())
+        .label(title)
         .child(body)
         .child(controls)
 }
