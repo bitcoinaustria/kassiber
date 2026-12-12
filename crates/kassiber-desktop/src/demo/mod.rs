@@ -208,11 +208,23 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
     })
 }
 
-/// Runs `kassiber --machine projects demo --example … [--path …]` and waits for it.
-fn run_create(example: Example) -> Result<Session, String> {
+fn active_copy(app: &App, example: Example) -> Option<PathBuf> {
+    app.demo
+        .active
+        .as_ref()
+        .filter(|s| s.example == example)
+        .map(|s| s.state_root.clone())
+}
+
+/// The current daemon needs its copy until the replacement reports ready.
+fn run_create(example: Example, keep: Option<&Path>) -> Result<Session, String> {
     let cmd = crate::native::cli::kassiber_command().map_err(|(m, _)| m)?;
     let mut c = Command::new(&cmd.program);
     c.args(["--machine", "projects", "demo", "--example", example.id()]);
+    c.env_remove("KASSIBER_DEMO_KEEP_ROOT");
+    if let Some(root) = keep {
+        c.env("KASSIBER_DEMO_KEEP_ROOT", root);
+    }
     if let Some(base) = demo_base() {
         c.args(["--path", &base]);
     }
@@ -258,8 +270,9 @@ fn start(app: &mut App, example: Example) {
     }
     app.demo.error = None;
     let (send, recv) = channel();
+    let keep = active_copy(app, example);
     std::thread::spawn(move || {
-        let _ = send.send(run_create(example));
+        let _ = send.send(run_create(example, keep.as_deref()));
     });
     app.demo.job = Some(recv);
 }
@@ -325,12 +338,7 @@ fn identity(example: Example) -> Identity {
 /// the tag and switcher show "Preparing" until it is ready).
 fn open(app: &mut App, session: Session) {
     let example = session.example;
-    let replaced = app
-        .demo
-        .active
-        .as_ref()
-        .filter(|s| s.example == example && s.state_root != session.state_root)
-        .map(|s| s.state_root.clone());
+    let replaced = active_copy(app, example).filter(|root| *root != session.state_root);
     let reset = replaced.is_some();
     // What Leave demo goes back to: the book open now, or (a reset) what the first open saved.
     // The switch ends the copy it replaces (`ended`), so it is carried across.
@@ -722,7 +730,7 @@ fn live_example(a: &mut App, example: Example) {
         a.demo.error = Some("KASSIBER_DEMO_ROOT is not set".into());
         return;
     }
-    match run_create(example) {
+    match run_create(example, active_copy(a, example).as_deref()) {
         Ok(session) => open(a, session),
         Err(e) => fail(a, e),
     }

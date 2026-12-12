@@ -72,9 +72,15 @@ book even after switching between examples.
 The desktop passes `KASSIBER_DEMO_ROOT` as `--path` when it is set, so tests
 and development runs stay out of the real state root.
 
-After writing the copy and carrying the providers of the newest earlier
-copy of that example, the command removes earlier generations of that
-example and unfinished copies under `<base>`. It only removes directories
+The command normally carries providers from the newest earlier copy of
+that example and removes earlier generations and unfinished copies under
+`<base>`. During a desktop reset, the desktop passes the active generation
+to the child process in `KASSIBER_DEMO_KEEP_ROOT`. Only a recognized copy
+of the same example under that base can be retained. That copy supplies
+the providers and stays open until the new daemon is ready. If switching
+fails, the old copy remains usable and a retry prunes the unused replacement.
+
+The command only removes directories
 with a marker and never follows a symlink. Older markers without an
 `example` identify the business book. A copy that
 is still open on Windows stays until the next start. A `--path` that holds
@@ -134,12 +140,14 @@ The demo daemon runs with its own `offline-mode.json`, `agent-access.json`
 and `wallet-backend-lookup.json` under the copy's `config/`, through
 `KASSIBER_OFFLINE_PREFERENCE_FILE`, `KASSIBER_AGENT_ACCESS_FILE` and
 `KASSIBER_WALLET_BACKEND_LOOKUP_FILE`. `projects demo` seeds all three from
-the user's current files (an absent file stays absent, so its default
-applies; `preferences_seeded` says which were copied) and returns the
-variables as `preference_environment`, which the desktop passes to the demo
-daemon and must use for its own writes of these files. The user's offline
-choice therefore
-carries into the demo, while turning offline mode off, enabling external
+the user's current files. An absent file keeps its default (offline mode
+off, agent access off, wallet-backend lookup on). If a present preference
+is a symlink, exceeds 64 KiB or cannot be read safely, creation stops with
+`demo_preference_unreadable` and leaves the prior copy in place.
+`preferences_seeded` says which files were copied. The desktop passes the
+returned `preference_environment` to the demo daemon and uses it for its
+own writes of these files. The user's offline choice carries into the demo,
+while turning offline mode off, enabling external
 agents, or turning on Privacy's "Fill in transaction details from the
 wallet's backend" inside the demo never changes the user's own settings. Window
 and UI preferences (theme, language) stay shared. The desktop never stores
@@ -153,7 +161,7 @@ demo's **Settings → Assistant**, exactly as in a real book. Providers are not
 copied from the user's books, so no key reference or remote acknowledgement
 crosses from a real book into the demo.
 
-For each example, `projects demo` copies the newest earlier generation's
+For each example, `projects demo` copies the active or newest earlier generation's
 `ai_providers`, `ai_provider_secret_refs` and `ai_provider_checks` rows along
 with its `default_ai_provider` and seeded-provider settings. It copies them
 column by column before removing the earlier generation, so a copy migrated

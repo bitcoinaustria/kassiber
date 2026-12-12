@@ -115,14 +115,19 @@ fn base(context: &Context, args: &Value) -> Result<PathBuf, AppError> {
 /// Copies the current machine-wide preference into the demo, so the user's
 /// offline and agent choices carry in while changes made in the demo stay
 /// there. An absent preference stays absent (its default applies).
-fn seed_preference(source: Option<PathBuf>, target: &Path) -> Result<bool, AppError> {
-    let Some(source) = source else {
+fn seed_preference(source: PathBuf, target: &Path) -> Result<bool, AppError> {
+    if kassiber_paths::preference_path_is_absent(&source) {
         return Ok(false);
-    };
-    match kassiber_paths::read_small_regular_file(&source, 64 * 1024) {
-        Some(bytes) => write_private(target, &bytes).map(|_| true),
-        None => Ok(false),
     }
+    // A symlink or an unreadable file must not widen access by silently
+    // substituting the missing-file defaults in the demo.
+    let bytes = kassiber_paths::read_small_regular_file(&source, 64 * 1024).ok_or_else(|| {
+        AppError::new(
+            "demo_preference_unreadable",
+            "Could not safely copy a privacy preference into the demo",
+        )
+    })?;
+    write_private(target, &bytes).map(|_| true)
 }
 
 fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
@@ -347,6 +352,17 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             .with_hint("Choose an empty directory for `--path`; Kassiber only replaces its own demo copies."));
         }
     }
+    // Only a validated generation of this example can be retained or
+    // supply providers. Never open a path taken directly from the environment.
+    let active = context
+        .environ
+        .get(std::ffi::OsStr::new("KASSIBER_DEMO_KEEP_ROOT"))
+        .and_then(|root| {
+            earlier
+                .iter()
+                .find(|p| p.as_os_str() == root && !p.join(PARTIAL).exists())
+        })
+        .cloned();
     let name = generation_name()?;
     let partial = base.join(format!(".tmp-{name}"));
     make_dir(&partial)?;
@@ -364,18 +380,20 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         }
         // Providers set up in an earlier copy stay set up (docs/reference/demo.md#ai-providers).
         // A copy that cannot be read only costs them: the demo still opens.
-        let carried = newest_finished(&earlier)
+        let carried = active
+            .as_ref()
+            .or_else(|| newest_finished(&earlier))
             .map(|dir| earlier_database(dir).and_then(|from| carry_ai_providers(&from, &database)));
         let offline = seed_preference(
-            kassiber_setup::offline::preference_path(context).ok(),
+            kassiber_setup::offline::preference_path(context)?,
             &partial.join("config").join("offline-mode.json"),
         )?;
         let agents = seed_preference(
-            kassiber_setup::agent_access::preference_path(context).ok(),
+            kassiber_setup::agent_access::preference_path(context)?,
             &partial.join("config").join("agent-access.json"),
         )?;
         let lookup = seed_preference(
-            kassiber_setup::wallet_backend_lookup::preference_path(context).ok(),
+            kassiber_setup::wallet_backend_lookup::preference_path(context)?,
             &partial.join("config").join(LOOKUP_FILE),
         )?;
         let marker = kassiber_pyjson::dumps(
@@ -408,7 +426,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
     let mut removed = 0i64;
     let mut kept = 0i64;
     for path in earlier {
-        if fs::remove_dir_all(&path).is_ok() {
+        if active.as_ref() != Some(&path) && fs::remove_dir_all(&path).is_ok() {
             removed += 1;
         } else {
             kept += 1;
@@ -502,6 +520,48 @@ mod tests {
             home: dir.join("home"),
             environ,
         }
+    }
+
+    #[test]
+    fn resetting_keeps_the_active_generation_until_the_desktop_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut context = context(dir.path());
+        let base = dir.path().join("demo");
+        let args = dict([
+            ("path", s(base.to_string_lossy().as_ref())),
+            ("example", s("private")),
+        ]);
+        let create_root = |ctx: &Context| {
+            PathBuf::from(kassiber_envelope::py_str(
+                kassiber_envelope::get(&create(ctx, &args).unwrap(), "state_root").unwrap(),
+            ))
+        };
+        let active = create_root(&context);
+        context.environ.insert(
+            "KASSIBER_DEMO_KEEP_ROOT".into(),
+            active.clone().into_os_string(),
+        );
+        let replacement = create_root(&context);
+        assert!(active.join("config").join(MARKER).is_file());
+        assert_ne!(replacement, active);
+        // A failed switch can be retried without losing the live generation.
+        let retry = create_root(&context);
+        assert!(active.is_dir() && retry.is_dir());
+        assert!(!replacement.exists());
+    }
+
+    #[test]
+    fn unreadable_preferences_never_fall_back_to_more_permissive_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("offline.json");
+        let target = dir.path().join("copy.json");
+        assert!(!seed_preference(source.clone(), &target).unwrap());
+        fs::create_dir(&source).unwrap();
+        assert_eq!(
+            seed_preference(source, &target).unwrap_err().code,
+            "demo_preference_unreadable"
+        );
+        assert!(!target.exists());
     }
 
     /// An earlier copy from another build: a column the new copy has is missing there (it keeps

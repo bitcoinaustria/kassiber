@@ -556,11 +556,18 @@ until that process stops. `kassiber status` reports the effective root.
   [Private and Business demos](demo.md). Choosing an example or running
   `kassiber projects demo` creates a copy outside the project catalog.
   Each carries its own offline, agent-access and wallet-backend lookup files
-  seeded from the user's preferences. Neither example has a sync backend.
+  seeded from the user's preferences. Missing files use the application
+  defaults (offline mode off, agent access off, wallet-backend lookup on).
+  Creation stops if a present file is a symlink, exceeds 64 KiB or cannot
+  be read safely. Neither example has a sync backend.
   Business stores refer to sample domains without credentials. Opening
   either book contacts nothing. Resetting or reopening an example carries
   its AI provider rows, key references and checks into the new copy, then
-  deletes the previous generation of that example. The keychain namespace
+  deletes the previous generation of that example. During a desktop reset
+  the active copy remains until the replacement daemon is ready. The child
+  CLI receives its path in `KASSIBER_DEMO_KEEP_ROOT` and only accepts a
+  recognized generation of the same example under the demo base.
+  The keychain namespace
   is separate per example and demo directory. Business retains the legacy
   namespace. Keys stored inline carry with their provider rows.
 - `<state-root>/.state-root-migration.json` — owner-only migration marker. It is
