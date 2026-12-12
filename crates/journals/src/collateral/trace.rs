@@ -4,6 +4,7 @@ use kassiber_custody::journal_support::collateral_graph;
 use kassiber_store::rusqlite::{Connection, OptionalExtension};
 use kassiber_wallets::freshness::graph::cached_reference;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 fn valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
@@ -83,6 +84,77 @@ enum Spend {
     Intermediate(Value),
 }
 
+// Wallet inventory and derived scripts are indexed across the entire book.
+// The index already stores normalized chain and network names.
+fn script_owners(conn: &Connection, profile: &str, network: &str, g: &Value) -> Result<Value> {
+    let scripts = g["outputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o["script"].as_str().map(str::to_ascii_lowercase))
+        .collect();
+    let (index, _) = crate::loader::owned_index(conn, profile, &scripts)
+        .map_err(|e| kassiber_envelope::AppError::new("internal_error", e.to_string()))?;
+    let mut owners = kassiber_custody::codec::to_json(&index)["by_script"].take();
+    let network = kassiber_wallets::descriptors::normalize_network("bitcoin", network)
+        .map_err(|_| kassiber_envelope::AppError::new("validation", "Invalid Bitcoin network"))?;
+    if let Some(scripts) = owners.as_object_mut() {
+        for entries in scripts.values_mut().filter_map(Value::as_array_mut) {
+            entries.retain(|e| e["chain"] == "bitcoin" && e["network"] == network);
+        }
+    }
+    Ok(owners)
+}
+
+fn receipt_credit(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    wallet: &str,
+    raw: &str,
+    g: &Value,
+) -> Result<Option<i128>> {
+    let Some(outputs) = g["outputs"].as_array() else {
+        return Ok(None);
+    };
+    // The Bitcoin observer records which scripts it tracked for this wallet.
+    // Older observations may have only the book's script inventory.
+    let original: Value = serde_json::from_str(raw).unwrap_or_default();
+    let tracked = original["observer_owned_scripts"]
+        .as_array()
+        .map(|scripts| {
+            scripts
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect::<BTreeSet<_>>()
+        });
+    let owners = if tracked.is_none() {
+        script_owners(conn, profile, network, g)?
+    } else {
+        Value::Null
+    };
+    Ok(outputs.iter().try_fold(0i128, |credit, output| {
+        let script = output["script"].as_str()?.to_ascii_lowercase();
+        let owned = match &tracked {
+            Some(scripts) => scripts.contains(&script),
+            None => {
+                let matches = owners[&script]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                matches.iter().any(|m| m["wallet_id"] == wallet)
+                    || (outputs.len() == 1 && matches.is_empty())
+            }
+        };
+        if owned {
+            credit.checked_add(i128::from(output["value_sats"].as_u64()?) * 1000)
+        } else {
+            Some(credit)
+        }
+    }))
+}
+
 /// Find one spending transaction. Text searches only cut down the candidates.
 /// Require a parsed outpoint and consistent amounts before presenting anything.
 /// Duplicate receipts, competing spends and a truncated search all suppress the hint.
@@ -108,7 +180,7 @@ fn spend(
     };
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, lower(t.external_id), t.occurred_at, t.amount, t.raw_json, w.config_json
+            "SELECT t.id, lower(t.external_id), t.occurred_at, t.amount, t.raw_json, w.config_json, t.wallet_id
          FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
          WHERE t.profile_id=? AND t.excluded=0 AND t.asset='BTC' AND t.direction='inbound'
          AND t.amount>0 AND instr(lower(t.raw_json),?)>0 LIMIT 33",
@@ -135,6 +207,7 @@ fn spend(
         let date: String = row.get(2).map_err(database)?;
         let amount: i64 = row.get(3).map_err(database)?;
         let raw: String = row.get(4).map_err(database)?;
+        let wallet: String = row.get(6).map_err(database)?;
         let Some(mut g) = graph(&raw, &txid, network) else {
             continue;
         };
@@ -144,13 +217,8 @@ fn spend(
             || !output.spent_by(&g)
             || !in_scope(conn, profile, &config, &raw)?
             || kassiber_rates::time::parse(&date).is_none_or(|t| t < start)
-            || !g["outputs"].as_array().is_some_and(|items| {
-                items.iter().any(|o| {
-                    o["value_sats"]
-                        .as_u64()
-                        .is_some_and(|v| i128::from(v) * 1000 == i128::from(amount))
-                })
-            })
+            || receipt_credit(conn, profile, network, &wallet, &raw, &g)?
+                != Some(i128::from(amount))
         {
             return Ok(None);
         }
@@ -248,7 +316,7 @@ pub(super) fn trace(conn: &Connection, profile: &str, id: &str, principal: i128)
     let Some(g) = graph(&raw, &txid, network) else {
         return missing();
     };
-    let outputs = foreign_outputs(conn, profile, &g)?;
+    let outputs = foreign_outputs(conn, profile, network, &g)?;
     let [(n, script, Some(sats))] = outputs.as_slice() else {
         return Ok(json!({"transaction_id":id,"status":"ambiguous"}));
     };
@@ -268,7 +336,7 @@ pub(super) fn trace(conn: &Connection, profile: &str, id: &str, principal: i128)
     match spend(conn, profile, network, start, &[first], true)? {
         Some(Spend::Receipt { data, .. }) => result["receipt"] = data,
         Some(Spend::Intermediate(g)) if g["outputs"].as_array().is_some_and(|v| v.len() <= 4) => {
-            let outputs: Vec<_> = foreign_outputs(conn, profile, &g)?
+            let outputs: Vec<_> = foreign_outputs(conn, profile, network, &g)?
                 .into_iter()
                 .filter_map(|(n, script, sats)| {
                     Some(Output {
@@ -294,6 +362,7 @@ pub(super) fn trace(conn: &Connection, profile: &str, id: &str, principal: i128)
 fn foreign_outputs(
     conn: &Connection,
     profile: &str,
+    network: &str,
     g: &Value,
 ) -> Result<Vec<(u64, String, Option<u64>)>> {
     let outputs: Vec<_> = g["outputs"]
@@ -308,18 +377,24 @@ fn foreign_outputs(
             ))
         })
         .collect();
-    let scripts = outputs.iter().map(|(_, s, _)| s.clone()).collect();
-    let (index, _) = crate::loader::owned_index(conn, profile, &scripts)
-        .map_err(|e| kassiber_envelope::AppError::new("internal_error", e.to_string()))?;
-    let index = kassiber_custody::codec::to_json(&index);
+    let owners = script_owners(conn, profile, network, g)?;
     Ok(outputs
         .into_iter()
-        .filter(|(_, script, _)| {
-            index["by_script"][script]
-                .as_array()
-                .is_none_or(Vec::is_empty)
-        })
+        .filter(|(_, script, _)| owners[script].as_array().is_none_or(Vec::is_empty))
         .collect())
+}
+
+/// An unsupported spend (including multiple inputs) is evidence too. Do not
+/// turn it into an amount match just because the path cannot be traced.
+pub(super) fn inputs_missing(raw: &str) -> bool {
+    let Ok(data) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    [&data, &data["tx"], &data["ownership_graph"]]
+        .iter()
+        .all(|source| {
+            source["vin"].is_null() || source["vin"].as_array().is_some_and(Vec::is_empty)
+        })
 }
 
 /// Only inspect the receipt's direct parent and at most one cached parent.

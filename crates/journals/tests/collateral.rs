@@ -151,6 +151,127 @@ fn same_amount_is_not_a_match_when_two_loans_are_open() {
 }
 
 #[test]
+fn earlier_returns_cannot_borrow_from_a_later_topup() {
+    let db = fixture();
+    db.execute_batch(
+        "UPDATE transactions SET amount=40000000000 WHERE id='rest';
+        UPDATE transactions SET amount=60000000000 WHERE id='back';
+        UPDATE transactions SET occurred_at='2026-03-05T00:00:00Z' WHERE id='extra';",
+    )
+    .unwrap();
+    book_choice(&db, "post", 0);
+    book_choice(&db, "rest", 0);
+    let first = review(&db, "back");
+    assert_eq!(first["choices"][0]["after_msat"], "0");
+    book_choice(&db, "extra", 1);
+    db.execute(
+        "UPDATE transactions SET amount=amount+1 WHERE id='back'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        review(&db, "back")["choices"],
+        json!([]),
+        "later return would overdraw"
+    );
+    db.execute_batch("UPDATE transactions SET amount=60000000000, occurred_at='2026-03-01T00:00:00Z' WHERE id='back';").unwrap();
+    assert_eq!(
+        review(&db, "back")["choices"],
+        json!([]),
+        "simultaneous pledge"
+    );
+    db.execute(
+        "UPDATE transactions SET occurred_at='2026-03-03T00:00:00Z' WHERE id='back'",
+        [],
+    )
+    .unwrap();
+    book_choice(&db, "back", 0);
+    assert_eq!(review(&db, "post")["remaining_msat"], BTC.to_string());
+}
+
+#[test]
+fn reviewing_partial_returns_newest_first_still_reconciles() {
+    let db = fixture();
+    db.execute_batch(
+        "UPDATE transactions SET amount=40000000000 WHERE id='rest';
+        UPDATE transactions SET amount=60000000000 WHERE id='back';",
+    )
+    .unwrap();
+    book_choice(&db, "post", 0);
+    book_choice(&db, "rest", 0);
+    assert!(needs_review(&db, "p").unwrap());
+    book_choice(&db, "back", 0);
+    assert!(!needs_review(&db, "p").unwrap());
+}
+
+#[test]
+fn trace_requires_consistent_parents_and_the_receiving_wallets_credit() {
+    let db = fixture();
+    let send = "ab".repeat(32);
+    let receipt = "cd".repeat(32);
+    let other = "ef".repeat(32);
+    let script = |byte: &str| format!("0014{}", byte.repeat(20));
+    let post = json!({"vin":[{"txid":other,"vout":0}],
+        "vout":[{"n":0,"scriptpubkey":script("01"),"value_sats":100_000_000}]});
+    db.execute(
+        "UPDATE transactions SET external_id=?,raw_json=? WHERE id='post'",
+        [&send, &post.to_string()],
+    )
+    .unwrap();
+    book_choice(&db, "post", 0);
+    let save = |g: &Value| {
+        db.execute(
+            "UPDATE transactions SET external_id=?,raw_json=? WHERE id='back'",
+            [&receipt, &g.to_string()],
+        )
+        .unwrap();
+        review(&db, "back")["choices"][0].clone()
+    };
+    let mut g = json!({"vin":[{"txid":send,"vout":0}],
+        "vout":[{"n":0,"scriptpubkey":script("02"),"value_sats":40_000_000},
+                {"n":1,"scriptpubkey":script("03"),"value_sats":60_000_000}],
+        "observer_owned_scripts":[script("02"),script("03")]});
+    assert_eq!(save(&g)["match"], "path");
+    g["observer_owned_scripts"] = json!([script("02")]);
+    assert!(save(&g)["match"].is_null());
+    g["observer_owned_scripts"] = json!([script("02"), script("03")]);
+    g["tx"] = g.clone();
+    g["vin"][0]["txid"] = json!(other);
+    assert!(save(&g)["match"].is_null(), "conflicting wrapper");
+    g["vin"][0] = json!({});
+    assert_eq!(save(&g)["match"], "path", "enriched input");
+    g["tx"] = Value::Null;
+    g["vin"] = json!([{"txid":other,"vout":0},{"txid":other,"vout":1}]);
+    let manual = save(&g);
+    assert!(manual["match"].is_null());
+    assert_eq!(manual["source"], "post");
+    assert_eq!(save(&json!({}))["match"], "amount");
+}
+
+#[test]
+fn only_ownership_on_the_pledges_network_excludes_change() {
+    let db = fixture();
+    let script = format!("0014{}", "01".repeat(20));
+    let post = json!({"vin":[{"txid":"ef".repeat(32),"vout":0}],
+        "vout":[{"n":0,"scriptpubkey":script,"value_sats":100_000_000}]});
+    db.execute(
+        "UPDATE transactions SET external_id=?,raw_json=? WHERE id='post'",
+        ["ab".repeat(32), post.to_string()],
+    )
+    .unwrap();
+    db.execute("INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,script_pubkey,first_seen_at,last_seen_at)
+        VALUES('utxo','w','p','wal','liquid','liquidv1','L-BTC',1,'tx',0,'tx:0','confirmed',?,'now','now')",[&script]).unwrap();
+    let status = || review(&db, "post")["path"]["status"].clone();
+    assert_eq!(status(), "found");
+    db.execute_batch("UPDATE wallet_utxos SET chain='bitcoin',asset='BTC',network='testnet';")
+        .unwrap();
+    assert_eq!(status(), "found");
+    db.execute_batch("UPDATE wallet_utxos SET network='mainnet';")
+        .unwrap();
+    assert_eq!(status(), "ambiguous");
+}
+
+#[test]
 fn local_outpoints_work_in_both_directions_including_a_cached_prefund() {
     let db = fixture();
     db.execute(

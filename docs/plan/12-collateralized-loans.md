@@ -54,13 +54,17 @@ establish a fee, sale or liquidation. Monitor the loan on its platform.
 Open the outgoing BTC transaction in **Transactions → Classify**, review the
 collateral amount and confirm either a new pledge or a top-up. Open the receipt
 to confirm its source. The row menu opens the same review. Existing marks can
-be grouped under **Linked** or with `loans link`.
+be grouped under **Linked** or with `loans link`. Review partial returns in
+any order. Each return must fit the balance at its timestamp and leave every
+later balance nonnegative. A top-up must precede the return it covers.
 
 The review can show a destination, a possible escrow address and a return.
 It checks the exact spent output directly or through one cached intermediate
 transaction, including a prefund with a separate fee-bump output. The path
-does not identify the provider or prove ownership. When the parent is unknown
-a unique equal balance can be a weaker hint. The user always chooses and confirms.
+does not identify the provider or prove ownership. The receipt can span
+multiple outputs credited to the same wallet. A unique equal balance can be
+a weaker hint when input data is missing. Conflicting or multiple inputs leave
+the choice to the user without a suggestion. The user always confirms.
 No platform credentials, imports, dedicated wallets or monitoring are involved.
 
 ## Architecture note (the one that mattered)

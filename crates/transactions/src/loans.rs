@@ -257,11 +257,28 @@ pub struct Collateral {
     pub locks: Vec<String>,
     pub returns: Vec<String>,
     pub remaining: i128,
-    pub last: i64,
+    // Balance immediately after each movement in chronological order.
+    balances: Vec<(i64, i128)>,
     pub invalid: bool,
 }
 
 impl Collateral {
+    /// An earlier return reduces every subsequent balance. At a tied instant
+    /// returns precede locks, so a simultaneous top-up cannot fund a return.
+    pub fn can_book(&self, at: i64, amount: i128, send: bool) -> bool {
+        if self.invalid || self.remaining <= 0 {
+            return false;
+        }
+        let split = self.balances.partition_point(|(time, _)| *time < at);
+        if send {
+            return split == self.balances.len();
+        }
+        split > 0
+            && self.balances[split - 1..]
+                .iter()
+                .all(|(_, balance)| *balance >= amount)
+    }
+
     pub fn needs_review(&self) -> bool {
         self.invalid || (!self.returns.is_empty() && self.remaining != 0)
     }
@@ -315,7 +332,7 @@ pub fn collateral(conn: &Connection, profile: &str) -> Result<Vec<Collateral>> {
             || text(row, "direction") != if lock { "outbound" } else { "inbound" };
         group.remaining += if lock { amount } else { -amount };
         group.invalid |= group.remaining < 0;
-        group.last = at;
+        group.balances.push((at, group.remaining));
     }
     Ok(groups.into_values().collect())
 }

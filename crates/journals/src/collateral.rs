@@ -112,12 +112,7 @@ fn review(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Value> {
         choices.push(json!({"after_msat":amount.to_string()}));
     }
     for group in groups {
-        if group.asset != "BTC"
-            || group.invalid
-            || group.remaining <= 0
-            || group.last >= at
-            || (!send && group.remaining < amount)
-        {
+        if group.asset != "BTC" || !group.can_book(at, amount, send) {
             continue;
         }
         let Some(first) = group.locks.first() else {
@@ -149,7 +144,12 @@ fn review(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Value> {
     for choice in &mut choices {
         if linked == 1 && choice["path"].is_object() {
             choice["match"] = json!("path");
-        } else if linked == 0 && exact == 1 && choice["after_msat"] == "0" && parents.is_empty() {
+        } else if linked == 0
+            && exact == 1
+            && choice["after_msat"] == "0"
+            && parents.is_empty()
+            && row["raw_json"].as_str().is_none_or(trace::inputs_missing)
+        {
             choice["match"] = json!("amount");
         }
         let binding = json!([
