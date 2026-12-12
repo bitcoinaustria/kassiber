@@ -4,7 +4,8 @@
 //! show as invoice records only. A group is display structure: balances and sync stay per wallet,
 //! and a wallet two stores share is one wallet shown under both.
 
-use rune::{Cx, El, row, text};
+use crate::ui::button::{Size, Variant, button};
+use rune::{Cx, El, col, row, text};
 use serde_json::Value;
 
 use crate::app::App;
@@ -38,6 +39,16 @@ pub struct Group {
     pub label: Option<String>,
     pub wallets: Vec<Member>,
     pub records_only: Vec<Method>,
+    pub record_sync: Option<RecordSync>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct RecordSync {
+    pub last_success_at: Option<String>,
+    pub failed: bool,
+    pub invoices_seen: Option<u64>,
+    pub payouts_seen: Option<u64>,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -82,15 +93,37 @@ pub fn parse(v: &Value) -> Vec<Group> {
                     wallet_id: s(m, "wallet_id"),
                     role: s(m, "role"),
                     methods: methods(m.get("payment_methods")),
-                    store_count: m.get("store_count").and_then(Value::as_u64).unwrap_or(1) as usize,
+                    // A missing count cannot establish exclusive membership for archiving.
+                    store_count: m.get("store_count").and_then(Value::as_u64).unwrap_or(0) as usize,
                 })
                 .collect(),
             records_only: methods(g.get("records_only")),
+            record_sync: g
+                .get("record_sync")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
         })
         .collect()
 }
 
-/// How many BTCPay servers the groups come from (the server name shows only with two or more).
+/// Use only the host and port from the local, redacted settings read. Backend
+/// names remain the identity even when several saved keys use the same domain.
+pub fn server_host(app: &App, backend: &str) -> Option<String> {
+    let b = app.read("ui.backends.settings.list")?["backends"]
+        .as_array()?
+        .iter()
+        .find(|b| b["kind"] == "btcpay" && b["name"] == backend)?;
+    crate::settings::model::Url::parse(b["url"].as_str()?)
+        .map(|u| u.host_port())
+        .filter(|h| !h.is_empty())
+}
+
+pub fn server_label(app: &App, backend: &str) -> String {
+    server_host(app, backend)
+        .filter(|host| host != backend)
+        .map_or_else(|| backend.into(), |host| format!("{host} · {backend}"))
+}
+
+/// Number of saved backends represented by the groups.
 pub fn backend_count(v: &Value) -> usize {
     v.pointer("/summary/backends")
         .and_then(Value::as_u64)
@@ -181,16 +214,15 @@ pub fn header(
     cx: &Cx<App>,
     tk: &Tk,
     g: &Group,
-    show_server: bool,
     collapsed: bool,
-    lead_w: f32,
+    table_w: f32,
     bal_w: f32,
     balance: El,
 ) -> El {
     let name = g.name();
-    let mut meta = vec![t("connections:groups.kind")];
-    if show_server {
-        meta.push(g.backend.clone());
+    let mut meta = vec![server_label(app, &g.backend)];
+    if meta[0].is_empty() {
+        meta[0] = t("connections:groups.kind");
     }
     meta.push(tc("connections:table.wallets", g.wallets.len(), &[]));
     // The badge each member wallet's BTCPay logo gets below it, so the store lines up with them.
@@ -200,17 +232,17 @@ pub fn header(
     };
     let logo = super::common::asset_badge(app, cx, tk, &store, None, false);
     let mut chips = row().gap(tk.r(0.375)).center_y().wrap();
-    for m in g.all_methods() {
-        chips = chips.child(pill(tk, method_label(m)));
+    if collapsed {
+        for m in g.all_methods() {
+            chips = chips.child(pill(tk, method_label(m)));
+        }
     }
     let key = g.key.clone();
-    row()
+    let methods_key = key.clone();
+    let mut heading = row()
         .key(format!("wallets-group-{}", g.key))
         .w_full()
         .items_stretch()
-        .fill(tk.muted.alpha(0.3))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
         .hover(tk.muted.alpha(0.5))
         .role("button")
         .label(tr(
@@ -233,16 +265,18 @@ pub fn header(
             move |a: &mut App, p: rune::PointerPress, _: &mut rune::Tx| {
                 a.wallets.list.row_menu = Some(super::store_link::Menu {
                     target: super::store_link::Target::Store(key.clone()),
-                    at: (p.x, p.y),
+                    at: super::store_link::Anchor::Pointer(p.x, p.y),
                 });
             }
         })
+        .help(format!("{} · {} · {}", name, g.backend, g.store_id))
         .child(
             row()
-                .w(lead_w)
+                .min_w(0.0)
+                .grow(1.0)
                 .pl(tk.r(0.5))
                 .pr(tk.r(1.5))
-                .py(tk.r(0.625))
+                .py(tk.r(0.5))
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(ic(
@@ -258,7 +292,11 @@ pub fn header(
                 .child(
                     rune::col()
                         .min_w(0.0)
-                        .child(crate::ui::table::cell_text(name, tk.tsm(600.0), tk.fg))
+                        .child(crate::ui::table::cell_text(
+                            name.clone(),
+                            tk.tsm(600.0),
+                            tk.fg,
+                        ))
                         .child(
                             crate::ui::table::cell_text(
                                 meta.join(" · "),
@@ -270,6 +308,44 @@ pub fn header(
                 )
                 .child(rune::el().grow(1.0))
                 .child(chips),
+        );
+    if g.record_sync.as_ref().is_some_and(|s| s.failed) {
+        heading = heading.child(chip(
+            tk,
+            Tone::Warning,
+            Some(&I::TRIANGLE_ALERT),
+            t("connections:groups.failed"),
+        ));
+    }
+    row()
+        .w(table_w)
+        .hover_group()
+        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+        .border_layout()
+        .center_y()
+        .fill(tk.muted.alpha(0.3))
+        .child(heading.min_w(0.0).grow(1.0).center_y())
+        .child(
+            button(
+                tk,
+                format!("wallets-methods-{}", g.key),
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("connections:groups.manage"),
+                true,
+            )
+            .label(tr(
+                "connections:storeMethods.title",
+                &[("store", &g.name())],
+            ))
+            .on_press(move |a: &mut App| {
+                super::store_methods::open(
+                    a,
+                    super::store_methods::Kind::Methods,
+                    methods_key.clone(),
+                )
+            }),
         )
         .child(
             row()
@@ -280,49 +356,56 @@ pub fn header(
                 .justify_end()
                 .child(balance),
         )
+        .child(super::store_link::more(
+            app,
+            tk,
+            format!("wallets-more-{}", g.key),
+            super::store_link::Target::Store(g.key.clone()),
+            &name,
+        ))
 }
 
-/// The line under a member wallet's name: the methods that pay into it from this store, the
-/// role when Kassiber does not sync the wallet itself, and other stores sharing it.
-pub fn member_line(tk: &Tk, m: &Member) -> El {
-    let mut r = row().gap(tk.r(0.375)).center_y().wrap().mt(tk.r(0.375));
-    for method in &m.methods {
-        r = r.child(pill(tk, method_label(method)));
-    }
+/// The type column already names the common case (e.g. Lightning).
+/// Keep any additional methods such as LNURL next to that type.
+pub fn additional_methods(m: &Member, category: &str) -> String {
+    m.methods
+        .iter()
+        .map(method_label)
+        .filter(|name| name != category)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Keep store role and wallet details together. A payment ledger still needs
+/// its own warning with the explanation of what the balance excludes.
+pub fn member_line(tk: &Tk, m: &Member, mut meta: Vec<String>) -> El {
+    let mut r = row()
+        .w_full()
+        .gaps(tk.r(0.375), tk.r(0.25))
+        .center_y()
+        .flex_wrap()
+        .mt(tk.r(0.125));
     match m.role.as_str() {
+        "mapped" if m.store_count <= 1 => {
+            meta.push(t("connections:groups.paired"));
+        }
         "wallet_source" => {
-            r = r.child(
-                row()
-                    .help(t("connections:groups.roleHelp.wallet_source"))
-                    .child(chip(
-                        tk,
-                        Tone::Neutral,
-                        None,
-                        t("connections:groups.role.wallet_source"),
-                    )),
-            );
+            meta.push(t("connections:groups.role.wallet_source"));
+            r = r.help(t("connections:groups.roleHelp.wallet_source"));
         }
-        "payment_ledger" => {
-            r = r.child(
-                row()
-                    .help(t("connections:groups.roleHelp.payment_ledger"))
-                    .child(chip(
-                        tk,
-                        Tone::Warning,
-                        Some(&I::TRIANGLE_ALERT),
-                        t("connections:groups.role.payment_ledger"),
-                    )),
-            );
-        }
+        "payment_ledger" => r = r.child(ledger_warning(tk)),
         _ => {}
     }
     if m.store_count > 1 {
-        r = r.child(chip(
-            tk,
-            Tone::Neutral,
-            None,
-            tc("connections:groups.shared", m.store_count - 1, &[]),
-        ));
+        meta.push(tc("connections:groups.shared", m.store_count - 1, &[]));
+    }
+    if !meta.is_empty() {
+        r = r.child(
+            text(meta.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
     }
     r
 }
@@ -357,6 +440,131 @@ pub fn records_line(tk: &Tk, g: &Group, w: f32, indent: f32, last: bool) -> El {
     r
 }
 
+fn ledger_warning(tk: &Tk) -> El {
+    row()
+        .help(t("connections:groups.roleHelp.payment_ledger"))
+        .child(chip(
+            tk,
+            Tone::Warning,
+            Some(&I::TRIANGLE_ALERT),
+            t("connections:groups.role.payment_ledger"),
+        ))
+}
+
+fn paired_records(links: &[&Group]) -> Vec<String> {
+    links
+        .iter()
+        .filter(|g| !g.records_only.is_empty())
+        .map(|g| {
+            let methods = g
+                .records_only
+                .iter()
+                .map(method_label)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let records = tr("connections:groups.recordsOnly", &[("methods", &methods)]);
+            if links.len() > 1 {
+                format!("{} · {records}", g.name())
+            } else {
+                records
+            }
+        })
+        .collect()
+}
+
+/// One wallet can receive payments from many stores. Show the first two
+/// names inline and make every store and backend available on hover.
+pub fn paired_line(tk: &Tk, wallet_id: &str, links: &[&Group]) -> El {
+    let mut names = links
+        .iter()
+        .take(2)
+        .map(|g| g.name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if links.len() > 2 {
+        names.push_str(&format!(" +{}", links.len() - 2));
+    }
+    let all = links
+        .iter()
+        .map(|g| format!("{} · {} · {}", g.name(), g.backend, g.store_id))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut line = col().min_w(0.0).child(
+        text(format!("BTCPay · {names}"))
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .mt(tk.r(0.25))
+            .truncate()
+            .help(all),
+    );
+    let records = paired_records(links);
+    if !records.is_empty() {
+        line = line.child(
+            text(records.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .truncate()
+                .help(format!(
+                    "{}\n{}",
+                    records.join("\n"),
+                    t("connections:groups.recordsOnlyHelp")
+                )),
+        );
+    }
+    if links
+        .iter()
+        .any(|g| g.record_sync.as_ref().is_some_and(|s| s.failed))
+    {
+        line = line.child(chip(
+            tk,
+            Tone::Warning,
+            Some(&I::TRIANGLE_ALERT),
+            t("connections:groups.failed"),
+        ));
+    }
+    if links.iter().any(|g| {
+        g.wallets
+            .iter()
+            .any(|m| m.wallet_id == wallet_id && m.role == "payment_ledger")
+    }) {
+        line = line.child(ledger_warning(tk));
+    }
+    line
+}
+
+/// Expand or collapse all stores on the selected server.
+pub fn fold_stores(app: &App, tk: &Tk, groups: &[Group]) -> El {
+    let list = &app.wallets.list;
+    let keys: Vec<_> = groups
+        .iter()
+        .filter(|g| list.server.is_empty() || g.backend == list.server)
+        .map(|g| g.key.clone())
+        .collect();
+    let expand = keys.iter().all(|k| list.collapsed.contains(k));
+    button(
+        tk,
+        "wallets-fold-stores",
+        Variant::Ghost,
+        Size::Xs,
+        None,
+        &t(if expand {
+            "connections:groups.expandAll"
+        } else {
+            "connections:groups.foldAll"
+        }),
+        true,
+    )
+    .on_press(move |a: &mut App| {
+        for k in &keys {
+            if expand {
+                a.wallets.list.collapsed.remove(k);
+            } else {
+                a.wallets.list.collapsed.insert(k.clone());
+            }
+        }
+    })
+}
+
 /// The divider before wallets no store pays into.
 pub fn others_header(tk: &Tk, w: f32) -> El {
     row()
@@ -387,6 +595,18 @@ mod tests {
             "records_only": [{"id": "BTC-ARK", "settlement": "bark"}]}]}));
         let ids: Vec<&str> = g[0].all_methods().iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["BTC-CHAIN", "BTC-LN", "BTC-ARK"]);
+        let records = paired_records(&[&g[0]]);
+        assert_eq!(
+            records,
+            [tr(
+                "connections:groups.recordsOnly",
+                &[("methods", &method_label(&g[0].records_only[0]))]
+            )]
+        );
         assert_eq!(g[0].wallets[1].store_count, 2);
+        let lightning = t("connections:groups.method.lightning");
+        let on_chain = t("connections:groups.method.btc_onchain");
+        assert_eq!(additional_methods(&g[0].wallets[0], &lightning), "");
+        assert_eq!(additional_methods(&g[0].wallets[1], &on_chain), lightning);
     }
 }

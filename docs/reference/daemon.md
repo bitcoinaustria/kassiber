@@ -818,8 +818,11 @@ names `store_id`, `payment_method_id`, and an `action`:
   wallet history. The wallet config records the payment method's chain, the
   detected network, and the store wallet's `wallet_fingerprint`.
 - `existing_wallet` adds a `btcpay_provenance` route to the wallet named in
-  `wallet`; that wallet keeps its own descriptor/file sync. BTCPay wallet
-  sources cannot be mapping targets.
+  `wallet`. The wallet keeps its own descriptor/file sync. An optional
+  `store_name` is display metadata. Setup refreshes the name across the
+  store's existing mappings for that backend and store ID, even when the
+  key exposes only some payment methods. BTCPay wallet sources cannot be
+  mapping targets.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -827,18 +830,30 @@ names `store_id`, `payment_method_id`, and an `action`:
 - `provenance_only` stores a walletless account route for invoices, payouts,
   and payment requests (Lightning booked by a connected node, shared wallets,
   on-chain stores a read-only key cannot import).
-- `skip` removes an existing route for that store payment method.
+- `skip` removes invoice-only records routing for that store payment
+  method. A named mapping can be detached by including its wallet.
+  To leave a balance source unchanged, the desktop omits the route.
 
-The core validates the whole route set before any write and rejects plans that
-would import the same store wallet twice, either inside the request (same
-`wallet_fingerprint`) or next to an existing wallet source, including one
-created through another API key for the same server, and plans that would book
-one store rail's payments through two keys. Routes are written in one
-transaction; invoice and payout provenance is then fetched per store and a
-failure is reported per store in `provenance` instead of undoing the routes.
+For a new wallet or ledger, the optional `store_label` suggests the store
+portion of the generated wallet name. Setup can disambiguate a suggestion
+that collides with an existing name. An explicit route `label` must be free.
+
+The core validates the whole route set under the same writer lock that
+protects the route changes. A waiting import sees the previous writer's
+committed wallets and backends before it can create a source. The core
+rejects duplicate `wallet_fingerprint` values within a batch and conflicts
+with existing wallet sources, including sources on another backend with
+the same store and method IDs. It also rejects plans that would book one
+store rail's payments through two keys. Routes are written in one transaction.
+After releasing the lock, the core fetches invoice and payout provenance
+per store. It reports failures in `provenance` and keeps the saved routes.
 The legacy `wallet_sources` and `existing_wallets` modes remain for older
-callers. Inline credentials create a local `btcpay` backend row first; wallets
-only ever reference its name.
+callers. Inline credentials get a preliminary route check before the local
+`btcpay` backend is saved. That save is separate from the route transaction.
+If another import claims the same wallet or an explicit wallet label is
+already taken, the backend can remain even though no routes were saved.
+Reuse that backend or remove it before retrying with corrected routes.
+Wallets only reference its name.
 
 `ui.connections.btcpay.discover` accepts the same saved-backend or inline
 credential shape, inspects the server with read-only Greenfield requests, and
@@ -976,6 +991,13 @@ The desktop's Archive dialog is the plaintext acknowledgement on a plaintext boo
 and asks for the passphrase on an encrypted one. Asking for the state the wallet
 is already in writes nothing (journal inputs stay as they are), so a repeated or
 retried request has no effect.
+
+For a store-wide archive or restore the desktop sends each wallet ID with
+`expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition
+is valid only for a change to `deprecated` alone. Under the wallet write
+lock the core rechecks that this wallet belongs only to that backend and
+store. A moved, shared or detached wallet causes a conflict. An individual
+wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
@@ -1442,10 +1464,18 @@ has `wallet_id`, `label`, `kind`, `role`, `payment_methods` and `store_count`
 methods carry `id`, `rail`, `settlement` and an English `label`, in rail order
 (on-chain, Liquid, Lightning, LNURL, Bark, other plugins).
 
-BTCPay's store name is not stored on its own. `label` comes from the
-invoice-only route's label (`label_source: "route"`) or from the name setup
-generated for its wallets, `<connection> - <store> - <method>`
-(`"wallet_label"`); it is `null` once the user renamed those wallets. A group
+A group with stored sync information includes `record_sync` with
+`last_success_at`, `failed`, `invoices_seen` and `payouts_seen`. The counts
+describe the last successful fetch for that backend and store, which can
+be incremental. A `null` payout count means payouts were unavailable or
+omitted on that fetch. Zero means the payout read succeeded and returned
+no rows. A failed attempt preserves the last successful timestamp and counts.
+The read never includes server error messages or invoice contents.
+
+The group takes its `label` from the mapped route's optional `store_name`
+or the invoice-only route's label (`label_source: "route"`). The fallback is
+the store portion of a generated wallet name, `<connection> - <store> - <method>`
+(`"wallet_label"`). Without either source the label is `null`. A group
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
 

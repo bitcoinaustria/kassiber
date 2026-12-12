@@ -195,7 +195,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/analysis_ops.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/analysis_ops/sources.rs` | `run` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
 | `wallets/src/btcpay/provenance.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |
-| `wallets/src/btcpay/setup.rs` | `apply_routes` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |
+| `wallets/src/btcpay/setup.rs` | `apply_routes` | `WriteLock` covers duplicate checks and route writes | write |
 | `wallets/src/file_import/exchange_api.rs` | `execute` | `begin_write_savepoint` (was `SAVEPOINT`; merged with exchange sync) | write |
 | `wallets/src/file_import/attachment.rs` | `plan_or_apply` | `begin_write_savepoint` (was `SAVEPOINT`; merged with the native AI gaps) | write |
 | `wallets/src/file_import/document_chat.rs` | `plan_or_apply` | `begin_write_savepoint` for the plan and apply savepoints (was `SAVEPOINT`; merged with the native AI gaps) | write |
@@ -207,7 +207,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/file_import/document/coordinator.rs` | `import_draft` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/freshness/execution.rs` | `begin` | `BEGIN IMMEDIATE` (was `BEGIN DEFERRED`) | write |
 | `wallets/src/freshness/settings.rs` | `configure` | `write_transaction` (was `unchecked_transaction`) | write |
-| `wallets/src/lifecycle.rs` | `execute_with_creation_source` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
+| `wallets/src/lifecycle.rs` | `execute_with_creation_source` | `WriteLock` (was `SAVEPOINT`, then `begin_write_savepoint`) | write |
 | `wallets/src/publication.rs` | `with_wallet_savepoint` | `write_savepoint` (was `savepoint()`; wallet sync publication) | write |
 | `wallets/src/publication/wallet.rs` | `apply_mode` | `write_savepoint` (was `savepoint()`) | write |
 

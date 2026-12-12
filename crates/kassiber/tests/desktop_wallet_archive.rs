@@ -52,6 +52,29 @@ fn journal_input_version(desk: &Desk) -> i64 {
 }
 
 #[test]
+fn a_store_archive_rechecks_exclusivity_in_the_book_for_each_write() {
+    let desk = Desk::new("desktop_wallet_archive_unrecorded");
+    let link = |routes: &str| {
+        desk.connection().execute("UPDATE wallets SET config_json=json_set(config_json, '$.btcpay_provenance',json(?)) WHERE id='exchange'", [routes]).unwrap();
+    };
+    let change = |to: bool| {
+        desk.ask(UPDATE, &format!(r#"{{"wallet":"exchange","deprecated":{to},"expected_exclusive_store":{{"backend":"west","store_id":"S"}},{ACK}}}"#))
+    };
+    link(r#"[{"backend":"east","store_id":"S"}]"#);
+    assert_eq!(error_code(&change(true)), "conflict");
+    link(r#"[{"backend":"west","store_id":"S"}]"#);
+    assert_eq!(kind_of(&change(true)), UPDATE);
+    let version = journal_input_version(&desk);
+    assert_eq!(kind_of(&change(true)), UPDATE);
+    assert_eq!(journal_input_version(&desk), version);
+    link(r#"[{"backend":"west","store_id":"S"},{"backend":"east","store_id":"S"}]"#);
+    assert_eq!(error_code(&change(false)), "conflict");
+    assert_eq!(deprecated(&desk, "exchange"), Some(true));
+    assert_eq!(journal_input_version(&desk), version);
+    assert_eq!(kind_of(&archive(&desk, false)), UPDATE);
+}
+
+#[test]
 fn archiving_needs_the_plaintext_acknowledgement() {
     let desk = Desk::new("desktop_wallet_archive_unrecorded");
     let unacknowledged = desk.ask(UPDATE, r#"{"wallet": "exchange", "deprecated": true}"#);

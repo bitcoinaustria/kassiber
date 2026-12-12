@@ -965,7 +965,8 @@ pub fn plan(
             })
             .into_iter()
             .filter(|r| {
-                !(text(field(r, "store_id")) == store_id
+                !(text(field(r, "backend")) == backend_key
+                    && text(field(r, "store_id")) == store_id
                     && text(field(r, "payment_method_id")) == method_id)
             })
             .collect();
@@ -995,6 +996,14 @@ pub fn plan(
         let bark_method = method_id == methods::BARK_PAYMENT_METHOD_ID;
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
+        if !imported_here.is_empty() && truthy(field(field(&actions, "wallet_source"), "available"))
+        {
+            set(
+                &mut actions,
+                "wallet_source",
+                entry(false, Some("shared_wallet_already_imported")),
+            );
+        }
         set(method, "actions", actions);
         let rail = text(field(method, "rail"));
         let lightning_rail = rail == RAIL_LIGHTNING || rail == RAIL_LNURL;
@@ -1056,6 +1065,16 @@ pub fn plan(
             (action, why) = ("provenance_only", "read_only_key_upgrade");
         } else {
             (action, why) = ("wallet_source", "import_btcpay_wallet_history");
+        }
+        // Legacy books may already track the same wallet on two servers.
+        // Leave those sources untouched when applying the rest of the plan.
+        if action == "wallet_source" && !imported_here.is_empty() {
+            wallet = Value::Null;
+            (action, why) = if own.is_empty() {
+                ("provenance_only", "shared_wallet_already_imported")
+            } else {
+                ("skip", "shared_wallet_already_imported")
+            };
         }
         if action == "payment_ledger" && field(&caps, "payouts") == &Value::Bool(false) {
             (action, why) = ("provenance_only", "payouts_permission_missing");
@@ -1278,7 +1297,7 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
             continue;
         }
         seen.push(key);
-        routes.push(dict([
+        let mut normalized = dict([
             ("store_id", s(store)),
             ("store_name", opt(route_text(item, &["store_name"]))),
             ("payment_method_id", s(method)),
@@ -1290,7 +1309,11 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
                 opt(route_text(item, &["wallet_fingerprint"])),
             ),
             ("network", opt(network)),
-        ]));
+        ]);
+        if let Some(part) = route_text(item, &["store_label"]) {
+            set(&mut normalized, "store_label", s(part));
+        }
+        routes.push(normalized);
     }
     if !allow_only_skips && routes.iter().all(|r| field(r, "action") == &s("skip")) {
         return Err(validation("BTCPay account setup has no selected routes")
@@ -1455,7 +1478,8 @@ pub fn validate_routes(
             .filter(|(k, _)| *k == fingerprint)
             .flat_map(|(_, v)| v.iter())
         {
-            if field(existing, "store_id") == field(route, "store_id")
+            if text(field(existing, "backend")) == backend_key
+                && field(existing, "store_id") == field(route, "store_id")
                 && field(existing, "payment_method_id") == field(route, "payment_method_id")
             {
                 continue;
@@ -1465,7 +1489,7 @@ pub fn validate_routes(
                     "This store's wallet is already imported as '{}'",
                     text(field(existing, "wallet"))
                 ),
-                "Keep this store as invoice provenance, or map it to that wallet.",
+                "Keep this store as invoice provenance. Only map it if you track the settlement wallet independently.",
                 vec![
                     ("existing_wallet", field(existing, "wallet").clone()),
                     ("wallet_fingerprint", s(fingerprint.as_str())),
@@ -1533,6 +1557,8 @@ pub struct Scope<'a> {
     pub workspace_id: &'a str,
     pub profile_id: &'a str,
     pub profile_label: &'a str,
+    pub backends: &'a Config,
+    pub server_url: Option<&'a str>,
 }
 
 /// `delete_btcpay_account_route` with its freshness source.
@@ -1578,6 +1604,33 @@ fn label_taken(conn: &Connection, profile_id: &str, label: &str) -> Result<bool>
         kassiber_store::rusqlite::Error::QueryReturnedNoRows => Ok(false),
         e => Err(db(e)),
     })
+}
+
+// Allocate inside the savepoint, after checking for an idempotent reuse.
+// Reserve explicit labels even when their routes will be applied later.
+fn generated_label(
+    conn: &Connection,
+    profile: &str,
+    reserved: &std::collections::HashSet<String>,
+    connection: &str,
+    route: &Value,
+    rail: &str,
+) -> Result<String> {
+    let store = opt_str(field(route, "store_label")).unwrap_or_else(|| store_part(route));
+    let id = text(field(route, "store_id"));
+    let mut name = store.clone();
+    for index in 1.. {
+        let candidate = format!("{connection} - {name} - {rail}");
+        if !reserved.contains(&candidate) && !label_taken(conn, profile, &candidate)? {
+            return Ok(candidate);
+        }
+        name = if index == 1 {
+            format!("{store} ({id})")
+        } else {
+            format!("{store} ({id}, {index})")
+        };
+    }
+    unreachable!()
 }
 
 fn label_conflict(label: &str, profile_label: &str) -> AppError {
@@ -1652,26 +1705,47 @@ pub fn apply_routes(
     routes: &[Value],
     label: &str,
 ) -> Result<Value> {
-    kassiber_store::begin_write_savepoint(conn, "btcpay_setup").map_err(db)?;
-    let result = apply_inner(conn, scope, backend_name, routes, label);
-    if result.is_err() {
-        let _ = conn.execute_batch("ROLLBACK TO btcpay_setup");
-    }
-    conn.execute_batch("RELEASE btcpay_setup").map_err(db)?;
-    result
+    let lock =
+        kassiber_store::WriteLock::begin(conn, "btcpay_setup").map_err(crate::database_error)?;
+    let result = apply_inner(&lock, scope, backend_name, routes, label)?;
+    lock.commit().map_err(crate::database_error)?;
+    Ok(result)
 }
 
 fn apply_inner(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
     backend_name: &str,
     routes: &[Value],
     label: &str,
 ) -> Result<Value> {
     let profile = scope.profile_id;
+    // A competing import can add a backend or a wallet after discovery.
+    // Check the committed routes and fingerprints before changing any route.
+    let mut backends = scope.backends.clone();
+    backends.merge(conn)?;
+    validate_routes(
+        conn,
+        profile,
+        routes,
+        backend_name,
+        &backends,
+        scope.server_url,
+    )?;
     let backend_key = lower_strip(backend_name);
     let (mut sources, mut mappings, mut accounts, mut ledgers, mut skipped) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let reserved = routes
+        .iter()
+        .filter(|r| {
+            matches!(
+                text(field(r, "action")).as_str(),
+                "wallet_source" | "payment_ledger"
+            )
+        })
+        .filter_map(|r| opt_str(field(r, "label")))
+        .map(|l| kassiber_pytext::strip(&l).to_owned())
+        .collect();
     let mut ledger_routes: Vec<((String, String), Vec<&Value>)> = Vec::new();
     let mut reused = 0;
     let mut stores: Vec<String> = Vec::new();
@@ -1718,10 +1792,6 @@ fn apply_inner(
                 }
             }
             "wallet_source" => {
-                let source_label = match opt_str(field(route, "label")) {
-                    Some(l) => kassiber_pytext::strip(&l).to_owned(),
-                    None => format!("{label} - {} - {method}", store_part(route)),
-                };
                 let mut found = None;
                 for row in wallets_custom(conn, profile)? {
                     let config = wallet_config(&row);
@@ -1747,6 +1817,10 @@ fn apply_inner(
                     sources.push(wallet_get(conn, profile, &text(field(&row, "id")))?);
                     reused += 1;
                 } else {
+                    let source_label = match opt_str(field(route, "label")) {
+                        Some(l) => kassiber_pytext::strip(&l).to_owned(),
+                        None => generated_label(conn, profile, &reserved, label, route, &method)?,
+                    };
                     if label_taken(conn, profile, &source_label)? {
                         return Err(label_conflict(&source_label, scope.profile_label));
                     }
@@ -1779,9 +1853,7 @@ fn apply_inner(
                     ("store_id", s(store.as_str())),
                     ("payment_method_id", s(method.as_str())),
                 ]);
-                if !existing.contains(&next) {
-                    existing.push(next.clone());
-                }
+                remember_mapping(&mut existing, &next, field(route, "store_name"));
                 let updated =
                     set_wallet_routes(conn, profile, &text(field(&wallet, "id")), existing)?;
                 mappings.push(dict([("wallet", updated), ("route", next)]));
@@ -1825,7 +1897,7 @@ fn apply_inner(
                 } else {
                     methods::classify(&text(field(first, "payment_method_id"))).label
                 };
-                format!("{label} - {} - {rail}", store_part(first))
+                generated_label(conn, profile, &reserved, label, first, &rail)?
             }
         };
         let route_methods: Vec<String> = grouped
@@ -1890,6 +1962,7 @@ fn apply_inner(
         }
         ledgers.push(wallet_create(conn, scope, &ledger_label, config)?);
     }
+    refresh_store_names(conn, profile, &backend_key, routes)?;
     stores.sort();
     let mut wallets: Vec<Value> = sources.iter().chain(ledgers.iter()).cloned().collect();
     wallets.extend(mappings.iter().map(|m| field(m, "wallet").clone()));
@@ -1907,6 +1980,74 @@ fn apply_inner(
             Value::List(stores.into_iter().map(s).collect()),
         ),
     ]))
+}
+
+/// A partial discovery can omit a method whose older mapping sorts first.
+/// Reconcile the display metadata without adding or removing any routes.
+fn refresh_store_names(
+    conn: &Connection,
+    profile: &str,
+    backend: &str,
+    routes: &[Value],
+) -> Result<()> {
+    let names: std::collections::BTreeMap<_, _> = routes
+        .iter()
+        .filter(|r| field(r, "action") != &s("skip"))
+        .filter_map(|r| Some((text(field(r, "store_id")), opt_str(field(r, "store_name"))?)))
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mapped = rows(
+        conn,
+        "SELECT id, config_json FROM wallets WHERE profile_id = ? AND config_json LIKE '%btcpay_provenance%'",
+        &[&profile],
+    )?;
+    for row in mapped {
+        let config = wallet_config(&row);
+        let Value::List(links) = field(&config, "btcpay_provenance") else {
+            continue;
+        };
+        let mut links = links.clone();
+        let mut changed = false;
+        for link in &mut links {
+            if lower_strip(&or_empty(field(link, "backend"))) != backend {
+                continue;
+            }
+            let Some(name) = names.get(&text(field(link, "store_id"))) else {
+                continue;
+            };
+            if field(link, "store_name") != &s(name.as_str()) {
+                set(link, "store_name", s(name.as_str()));
+                changed = true;
+            }
+        }
+        if changed {
+            set_wallet_routes(conn, profile, &text(field(&row, "id")), links)?;
+        }
+    }
+    Ok(())
+}
+
+/// The displayed store name is metadata. Refreshing it must not create another link.
+pub(super) fn remember_mapping(routes: &mut Vec<Value>, next: &Value, name: &Value) {
+    let index = routes
+        .iter()
+        .position(|r| {
+            lower_strip(&or_empty(field(r, "backend")))
+                == lower_strip(&or_empty(field(next, "backend")))
+                && field(r, "store_id") == field(next, "store_id")
+                && methods::canonical(
+                    &opt_str(field(r, "payment_method_id")).unwrap_or_else(|| "BTC-CHAIN".into()),
+                ) == text(field(next, "payment_method_id"))
+        })
+        .unwrap_or_else(|| {
+            routes.push(next.clone());
+            routes.len() - 1
+        });
+    if let Some(label) = opt_str(name) {
+        set(&mut routes[index], "store_name", s(label));
+    }
 }
 
 fn set_wallet_routes(

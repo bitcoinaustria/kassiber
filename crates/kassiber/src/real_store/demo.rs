@@ -1,13 +1,16 @@
-//! `demo.create`: writes the bundled demo book into a fresh directory
-//! (docs/reference/demo.md). The payload is a gzip'd SQL dump built by
+//! `demo.create` writes a private or business example into a fresh directory
+//! (docs/reference/demo.md). Private starts with an empty book. Business
+//! restores the bundled roastery from a gzip'd SQL dump built by
 //! `scripts/build-demo-payload.sh`: no backend rows, no default backend,
 //! manual backend setup with the built-ins tombstoned, attachment files in
 //! the staging table `demo_payload_files`. Nothing here opens a socket.
 //!
 //! Each call writes a new generation `<base>/<stamp>-<hex>/` and then removes
-//! earlier generations under `<base>`: only directories that carry the demo
-//! marker, never anything else, and never by following a symlink. A copy that
-//! cannot be removed (still open on Windows) stays until the next call.
+//! earlier generations of that example and unfinished copies under `<base>`.
+//! Only marked demo directories are eligible. A copy that cannot be removed
+//! (still open on Windows) stays until the next call for that example.
+mod samples;
+
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +27,11 @@ static PAYLOAD: &[u8] = include_bytes!("../../assets/demo-book.sql.gz");
 const MARKER: &str = kassiber_paths::DEMO_MARKER;
 /// Marks a copy still being written (`<tmp>/.kassiber-demo-partial`).
 const PARTIAL: &str = ".kassiber-demo-partial";
+/// A finished reset copy whose daemon the desktop has yet to adopt.
+const PENDING_RESET: &str = ".kassiber-demo-reset-pending";
+/// Keep this file between runs. Single-example writers refuse a base
+/// containing a non-copy entry before carrying providers or pruning.
+const WRITER_LOCK: &str = ".kassiber-demo-v2.lock";
 const STAGING: &str = "demo_payload_files";
 
 fn io_error(context: &str) -> impl Fn(std::io::Error) -> AppError + '_ {
@@ -77,25 +85,14 @@ fn safe_relpath(relpath: &str) -> Option<PathBuf> {
 
 /// Whether `dir` is a finished or partial demo copy this module wrote. A
 /// symlink is never one.
-fn is_demo_copy(dir: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(dir) else {
-        return false;
-    };
-    if !meta.is_dir() {
-        return false;
+fn copy_example(dir: &Path) -> Option<String> {
+    if !fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
     }
     if dir.join(PARTIAL).is_file() {
-        return true;
+        return Some("partial".into());
     }
-    let Some(raw) = kassiber_paths::read_small_regular_file(&dir.join("config").join(MARKER), 4096)
-    else {
-        return false;
-    };
-    std::str::from_utf8(&raw)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok())
-        .and_then(|value| kassiber_envelope::get(&value, "kassiber_demo").cloned())
-        .is_some_and(|v| v == Value::Int(1.into()))
+    kassiber_paths::demo_copy(&dir.join("data")).map(|(_, example)| example.to_owned())
 }
 
 /// The directory that holds demo copies: `--path`, or `demo/` under the
@@ -123,14 +120,19 @@ fn base(context: &Context, args: &Value) -> Result<PathBuf, AppError> {
 /// Copies the current machine-wide preference into the demo, so the user's
 /// offline and agent choices carry in while changes made in the demo stay
 /// there. An absent preference stays absent (its default applies).
-fn seed_preference(source: Option<PathBuf>, target: &Path) -> Result<bool, AppError> {
-    let Some(source) = source else {
+fn seed_preference(source: PathBuf, target: &Path) -> Result<bool, AppError> {
+    if kassiber_paths::preference_path_is_absent(&source) {
         return Ok(false);
-    };
-    match kassiber_paths::read_small_regular_file(&source, 64 * 1024) {
-        Some(bytes) => write_private(target, &bytes).map(|_| true),
-        None => Ok(false),
     }
+    // A symlink or an unreadable file must not widen access by silently
+    // substituting the missing-file defaults in the demo.
+    let bytes = kassiber_paths::read_small_regular_file(&source, 64 * 1024).ok_or_else(|| {
+        AppError::new(
+            "demo_preference_unreadable",
+            "Could not safely copy a privacy preference into the demo",
+        )
+    })?;
+    write_private(target, &bytes).map(|_| true)
 }
 
 fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
@@ -179,7 +181,7 @@ fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
 
 /// The AI provider state a demo copy hands to the next one: the providers
 /// set up in the demo, their key references (keys stay in the keychain under
-/// the copies' shared namespace, `kassiber_paths::demo_copy_base`), their
+/// the example's shared namespace, `kassiber_paths::demo_copy`), their
 /// checks, and which default and seeded rows the demo already settled.
 /// Chats and everything else start fresh with the bundled book.
 const CARRIED_TABLES: &[&str] = &[
@@ -194,12 +196,13 @@ const CARRIED_SETTINGS: &[&str] = &[
     "ai_acp_broker_providers_seeded",
 ];
 
-/// The newest finished copy among `earlier` (generation names sort by time).
+/// A failed or abandoned reset leaves a snapshot alongside the live copy.
+/// Prefer the live copy, which may have received further provider edits.
 fn newest_finished(earlier: &[PathBuf]) -> Option<&PathBuf> {
     earlier
         .iter()
         .filter(|dir| !dir.join(PARTIAL).exists() && dir.join("config").join(MARKER).is_file())
-        .max_by(|a, b| a.file_name().cmp(&b.file_name()))
+        .max_by_key(|dir| (!dir.join(PENDING_RESET).exists(), dir.file_name()))
 }
 
 /// The earlier copy's database, only as a regular file inside that copy: never through a
@@ -314,7 +317,70 @@ fn generation_name() -> Result<String, AppError> {
 /// reaches the user's books.
 const LOOKUP_FILE: &str = "wallet-backend-lookup.json";
 
-pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
+fn earlier_copies(base: &Path, example: &str) -> Result<Vec<PathBuf>, AppError> {
+    let mut earlier = Vec::new();
+    for entry in fs::read_dir(base).map_err(io_error("could not list the demo path"))? {
+        let entry = entry.map_err(io_error("could not list the demo path"))?;
+        if entry.file_name() == WRITER_LOCK && entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if let Some(previous) = copy_example(&path) {
+            if previous == example || previous == "partial" {
+                earlier.push(path);
+            }
+        } else if entry.file_name() != ".DS_Store" {
+            return Err(AppError::new(
+                "demo_path_not_empty",
+                "The demo path holds files that are not Kassiber demo copies",
+            )
+            .with_hint("Choose an empty directory for `--path`; Kassiber only replaces its own demo copies."));
+        }
+    }
+    Ok(earlier)
+}
+
+fn lock_base(base: &Path) -> Result<fs::File, AppError> {
+    let path = base.join(WRITER_LOCK);
+    if !path
+        .try_exists()
+        .map_err(io_error("could not check the demo lock"))?
+    {
+        // Never install a lock in an unrelated directory supplied via --path.
+        earlier_copies(base, "")?;
+        write_private(&path, b"")?;
+    }
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0)
+        || kassiber_ownership::validate_database_file(&path).is_err()
+    {
+        return Err(AppError::new("demo_path_invalid", "Invalid demo lock file"));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(io_error("could not open the demo lock"))?;
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => AppError::new(
+            "demo_in_use",
+            "Another demo is being created in this directory",
+        )
+        .with_hint("Wait until it finishes and try again."),
+        std::fs::TryLockError::Error(e) => io_error("could not lock the demo directory")(e),
+    })?;
+    Ok(file)
+}
+
+pub(super) fn create_locked(
+    context: &Context,
+    args: &Value,
+) -> Result<(Value, fs::File), AppError> {
+    let example = match kassiber_envelope::get(args, "example") {
+        None | Some(Value::Null) => "business",
+        Some(Value::Str(v)) if v.as_str() == Some("private") => "private",
+        Some(Value::Str(v)) if v.as_str() == Some("business") => "business",
+        _ => return Err(AppError::new("invalid_argument", "Unknown demo example")),
+    };
     let base = base(context, args)?;
     if base.exists() {
         let meta =
@@ -328,25 +394,21 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         }
     }
     make_dir(&base)?;
-    // Refuse a directory that holds anything but demo copies: removal below
-    // must never reach the user's own files.
-    let mut earlier = Vec::new();
-    for entry in fs::read_dir(&base).map_err(io_error("could not list the demo path"))? {
-        let path = entry
-            .map_err(io_error("could not list the demo path"))?
-            .path();
-        if is_demo_copy(&path) {
-            earlier.push(path);
-        } else if path.file_name().is_some_and(|n| n == ".DS_Store") {
-            continue;
-        } else {
-            return Err(AppError::new(
-                "demo_path_not_empty",
-                "The demo path holds files that are not Kassiber demo copies",
-            )
-            .with_hint("Choose an empty directory for `--path`; Kassiber only replaces its own demo copies."));
-        }
-    }
+    // Hold the same lock from discovery through publication and cleanup,
+    // including across different examples sharing a directory.
+    let writer = lock_base(&base)?;
+    let earlier = earlier_copies(&base, example)?;
+    // Only a validated generation of this example can be retained or
+    // supply providers. Never open a path taken directly from the environment.
+    let active = context
+        .environ
+        .get(std::ffi::OsStr::new("KASSIBER_DEMO_KEEP_ROOT"))
+        .and_then(|root| {
+            earlier
+                .iter()
+                .find(|p| p.as_os_str() == root && !p.join(PARTIAL).exists())
+        })
+        .cloned();
     let name = generation_name()?;
     let partial = base.join(format!(".tmp-{name}"));
     make_dir(&partial)?;
@@ -356,26 +418,34 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             make_dir(&partial.join(dir))?;
         }
         let database = kassiber_paths::resolve_database_path(&partial.join("data"));
-        restore(&database, &partial.join("attachments"))?;
+        if example == "private" {
+            samples::private(&partial.join("data"))?;
+        } else {
+            restore(&database, &partial.join("attachments"))?;
+            samples::business(&database)?;
+        }
         // Providers set up in an earlier copy stay set up (docs/reference/demo.md#ai-providers).
         // A copy that cannot be read only costs them: the demo still opens.
-        let carried = newest_finished(&earlier)
+        let carried = active
+            .as_ref()
+            .or_else(|| newest_finished(&earlier))
             .map(|dir| earlier_database(dir).and_then(|from| carry_ai_providers(&from, &database)));
         let offline = seed_preference(
-            kassiber_setup::offline::preference_path(context).ok(),
+            kassiber_setup::offline::preference_path(context)?,
             &partial.join("config").join("offline-mode.json"),
         )?;
         let agents = seed_preference(
-            kassiber_setup::agent_access::preference_path(context).ok(),
+            kassiber_setup::agent_access::preference_path(context)?,
             &partial.join("config").join("agent-access.json"),
         )?;
         let lookup = seed_preference(
-            kassiber_setup::wallet_backend_lookup::preference_path(context).ok(),
+            kassiber_setup::wallet_backend_lookup::preference_path(context)?,
             &partial.join("config").join(LOOKUP_FILE),
         )?;
         let marker = kassiber_pyjson::dumps(
             &dict([
                 ("kassiber_demo", Value::Int(1.into())),
+                ("example", s(example)),
                 ("schema_version", Value::Int(1.into())),
                 ("generation", s(name.as_str())),
             ]),
@@ -386,6 +456,9 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         )
         .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         write_private(&partial.join("config").join(MARKER), marker.as_bytes())?;
+        if active.is_some() {
+            write_private(&partial.join(PENDING_RESET), b"")?;
+        }
         fs::remove_file(partial.join(PARTIAL))
             .map_err(io_error("could not finish the demo copy"))?;
         Ok::<_, AppError>((offline, agents, lookup, carried))
@@ -402,7 +475,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
     let mut removed = 0i64;
     let mut kept = 0i64;
     for path in earlier {
-        if fs::remove_dir_all(&path).is_ok() {
+        if active.as_ref() != Some(&path) && fs::remove_dir_all(&path).is_ok() {
             removed += 1;
         } else {
             kept += 1;
@@ -421,9 +494,10 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             text(&lookup_file),
         ),
     ]);
-    Ok(dict([
+    let payload = dict([
         ("schema_version", Value::Int(1.into())),
         ("generation", s(name.as_str())),
+        ("example", s(example)),
         ("path", text(&base)),
         ("state_root", text(&root)),
         ("data_root", text(&data_root)),
@@ -465,7 +539,8 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             "ai_providers_carry_failed",
             Value::Bool(matches!(carried, Some(Err(_)))),
         ),
-    ]))
+    ]);
+    Ok((payload, writer))
 }
 
 // Run once in the workspace test pass rather than duplicating the 19 MB
@@ -473,6 +548,10 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
 #[cfg(all(test, not(feature = "test-harness")))]
 mod tests {
     use super::*;
+
+    fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
+        create_locked(context, args).map(|(payload, _writer)| payload)
+    }
 
     /// A context whose home and preferences live in `dir`: tests never read
     /// the user's state root.
@@ -495,6 +574,114 @@ mod tests {
             home: dir.join("home"),
             environ,
         }
+    }
+
+    #[test]
+    fn the_demo_base_blocks_legacy_pruning_and_concurrent_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = context(dir.path());
+        for args in [
+            dict::<&str>([]),
+            dict([("path", s(dir.path().join("explicit").to_str().unwrap()))]),
+        ] {
+            let base = base(&ctx, &args).unwrap();
+            make_dir(&base).unwrap();
+            let writer = lock_base(&base).unwrap();
+            let staging = base.join(".tmp-other");
+            make_dir(&staging).unwrap();
+            write_private(&staging.join(PARTIAL), b"").unwrap();
+            assert_eq!(create(&ctx, &args).unwrap_err().code, "demo_in_use");
+            assert!(staging.join(PARTIAL).exists());
+            drop(writer);
+            // Legacy writers reject any entry other than a copy or .DS_Store.
+            let guard = base.join(WRITER_LOCK);
+            assert!(guard.is_file());
+            assert_eq!(copy_example(&guard), None);
+            assert_ne!(guard.file_name().unwrap(), ".DS_Store");
+            assert!(lock_base(&base).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_writer_refuses_an_unrelated_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join(WRITER_LOCK);
+        fs::write(&guard, "keep").unwrap();
+        assert_eq!(lock_base(dir.path()).unwrap_err().code, "demo_path_invalid");
+        assert_eq!(fs::read(&guard).unwrap(), b"keep");
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("other");
+            make_dir(&link).unwrap();
+            let target = dir.path().join("empty");
+            write_private(&target, b"").unwrap();
+            std::os::unix::fs::symlink(target, link.join(WRITER_LOCK)).unwrap();
+            assert_eq!(lock_base(&link).unwrap_err().code, "demo_path_invalid");
+        }
+    }
+
+    #[test]
+    fn resetting_keeps_the_active_generation_until_the_desktop_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut context = context(dir.path());
+        let base = dir.path().join("demo");
+        let args = dict([
+            ("path", s(base.to_string_lossy().as_ref())),
+            ("example", s("private")),
+        ]);
+        let create_root = |ctx: &Context| {
+            PathBuf::from(kassiber_envelope::py_str(
+                kassiber_envelope::get(&create(ctx, &args).unwrap(), "state_root").unwrap(),
+            ))
+        };
+        let active = create_root(&context);
+        context.environ.insert(
+            "KASSIBER_DEMO_KEEP_ROOT".into(),
+            active.clone().into_os_string(),
+        );
+        let replacement = create_root(&context);
+        assert!(active.join("config").join(MARKER).is_file());
+        assert_ne!(replacement, active);
+        // A failed switch can be retried without losing the live generation.
+        let retry = create_root(&context);
+        assert!(active.is_dir() && retry.is_dir());
+        assert!(!replacement.exists());
+        assert!(retry.join(PENDING_RESET).is_file());
+
+        // The retry also failed. Edit the surviving demo, leave it and open
+        // it again without KEEP_ROOT. Force the stale snapshot to sort last.
+        fs::rename(&retry, base.join("zzz-unused-reset")).unwrap();
+        let db = |root: &Path| Connection::open(earlier_database(root).unwrap()).unwrap();
+        db(&active).execute_batch(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES('default_ai_provider', 'changed-after-reset')",
+        ).unwrap();
+        context
+            .environ
+            .remove(std::ffi::OsStr::new("KASSIBER_DEMO_KEEP_ROOT"));
+        let reopened = create_root(&context);
+        assert!(!reopened.join(PENDING_RESET).exists());
+        let provider: String = db(&reopened)
+            .query_row(
+                "SELECT value FROM settings WHERE key='default_ai_provider'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(provider, "changed-after-reset");
+    }
+
+    #[test]
+    fn unreadable_preferences_never_fall_back_to_more_permissive_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("offline.json");
+        let target = dir.path().join("copy.json");
+        assert!(!seed_preference(source.clone(), &target).unwrap());
+        fs::create_dir(&source).unwrap();
+        assert_eq!(
+            seed_preference(source, &target).unwrap_err().code,
+            "demo_preference_unreadable"
+        );
+        assert!(!target.exists());
     }
 
     /// An earlier copy from another build: a column the new copy has is missing there (it keeps
@@ -666,7 +853,10 @@ mod tests {
             0
         );
         assert_eq!(
-            count("SELECT count(*) FROM wallets WHERE config_json LIKE '%\"backend\"%'"),
+            count("SELECT count(*) FROM wallets WHERE json_extract(config_json, '$.source_file') IS NOT NULL
+                   OR json_extract(config_json, '$.backend') IS NOT NULL AND NOT (
+                       (id='demo-lnd' AND json_extract(config_json, '$.backend')='lnd.roastery.example')
+                    OR (id='demo-bark' AND json_extract(config_json, '$.backend')='pay.roastery.example'))"),
             0
         );
         let attachment: String = conn
@@ -691,7 +881,7 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        assert!(is_demo_copy(&first_root));
+        assert_eq!(copy_example(&first_root).as_deref(), Some("business"));
         assert_eq!(
             kassiber_paths::demo_copy_base(&first_root.join("data")),
             Some(base.clone())
@@ -711,8 +901,8 @@ mod tests {
             Some(&Value::Bool(false))
         );
         assert!(!first_root.exists());
-        let entries: Vec<_> = fs::read_dir(&base).unwrap().collect();
-        assert_eq!(entries.len(), 1);
+        assert!(base.join(WRITER_LOCK).is_file());
+        assert_eq!(earlier_copies(&base, "business").unwrap().len(), 1);
         // The provider, its key reference, its check and the demo's default carried over;
         // nothing else of the earlier copy did.
         let second_root = PathBuf::from(kassiber_envelope::py_str(
@@ -759,9 +949,10 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, "demo_path_not_empty");
+        assert!(!base.join(WRITER_LOCK).exists());
         assert!(base.join("notes.txt").is_file());
         assert!(base.join("photos").is_dir());
         // A directory that only claims a marker it lacks is foreign too.
-        assert!(!is_demo_copy(&base.join("photos")));
+        assert_eq!(copy_example(&base.join("photos")), None);
     }
 }

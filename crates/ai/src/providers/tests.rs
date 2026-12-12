@@ -1360,7 +1360,7 @@ fn an_acknowledgement_binds_to_the_endpoint_the_user_confirmed() {
 /// A demo copy's provider keys live under the directory that holds the copies, so a provider
 /// carried into the next copy (`projects demo`) still finds its key; a real book keeps its own.
 #[test]
-fn demo_copies_share_one_secret_namespace() {
+fn demo_copies_share_a_secret_namespace_only_with_the_same_example() {
     let open = |copy: &std::path::Path, marker: Option<&str>| {
         let data = copy.join("data");
         std::fs::create_dir_all(copy.join("config")).unwrap();
@@ -1384,6 +1384,17 @@ fn demo_copies_share_one_secret_namespace() {
     );
     assert_eq!(a, b);
     assert_eq!(a, secret_service_id(&canonical(&base).to_string_lossy()));
+    let private = Some(r#"{"kassiber_demo":1,"example":"private"}"#);
+    let personal = open(&base.join("private-a"), private);
+    assert_ne!(a, personal);
+    assert_eq!(personal, open(&base.join("private-b"), private));
+    assert_eq!(
+        a,
+        open(
+            &base.join("business"),
+            Some(r#"{"kassiber_demo":1,"example":"business"}"#)
+        )
+    );
     // Without the marker (or with another one) a directory is a book of its own.
     let plain = base.join("plain");
     let c = open(&plain, None);

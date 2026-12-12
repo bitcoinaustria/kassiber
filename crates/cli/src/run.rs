@@ -715,6 +715,8 @@ pub fn run(
                         None,
                         (&namespace, build.version, &mut diagnostics),
                         |book, _| {
+                            // Both examples add local observations to the fresh copy.
+                            book.auto_process_journals()?;
                             index = book.chain_analysis_ops(
                                 None,
                                 None,
@@ -726,7 +728,17 @@ pub fn run(
                     )?;
                     let mut payload = payload;
                     kassiber_envelope::set(&mut payload, "index", index);
-                    emit(&mut sink, format, command, payload)
+                    emit(&mut sink, format, command, payload)?;
+                    // The desktop closes its pipe after adopting or abandoning
+                    // the replacement. Keep the store's writer lock until then.
+                    if globals.machine
+                        && env.claim_stdio
+                        && !stdin_is_tty
+                        && std::env::var("KASSIBER_DEMO_HANDOFF").as_deref() == Ok("1")
+                    {
+                        let _ = stdin.read(&mut [0]);
+                    }
+                    Ok(())
                 })
             }
         }

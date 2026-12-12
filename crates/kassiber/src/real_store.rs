@@ -102,6 +102,8 @@ fn graph_sources() -> Box<dyn kassiber_wallets::publication::wallet::Sources> {
 #[derive(Default)]
 pub struct RealStore {
     auth: Mutex<()>,
+    // Keep the demo directory reserved through indexing and desktop adoption.
+    demo_writer: Mutex<Option<std::fs::File>>,
 }
 
 fn error(error: kassiber_paths::Error) -> AppError {
@@ -506,7 +508,9 @@ impl BookStore for RealStore {
             };
         }
         if operation == "demo.create" {
-            return demo::create(&context()?, args);
+            let (payload, writer) = demo::create_locked(&context()?, args)?;
+            *self.demo_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
+            return Ok(payload);
         }
         if operation.starts_with("offline.") || operation.starts_with("ui.network.offline") {
             return kassiber_setup::offline::execute(&context()?, operation, args);

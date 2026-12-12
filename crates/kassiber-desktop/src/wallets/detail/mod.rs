@@ -223,10 +223,9 @@ pub static CERT_HOST: crate::settings::certtrust::Host = crate::settings::certtr
 pub struct State {
     /// Counts dialog openings (edit, delete, reveal), for `EditForm::serial` and the like.
     pub dialogs: u64,
-    /// A dialog the Wallets list's row menu asked for, opened once this wallet's details have
-    /// arrived (the Edit form is filled from them; opened earlier it would clear what it never
-    /// read).
-    pub open_when_loaded: Option<fn(&mut App)>,
+    /// Local reads for an edit opened over the list. Dropping these tickets
+    /// on dismissal keeps an earlier response out of a later dialog.
+    list_reads: Vec<crate::app::Ticket>,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -532,48 +531,105 @@ pub fn reload(app: &mut App) {
     if id.is_empty() {
         return;
     }
-    send_reads(app, &id);
+    if app.route.path() != "/connections" {
+        send_reads(app, &id);
+    }
     app.refresh_reads();
 }
 
-/// Opens a wallet's page and runs one of its actions there (the Wallets list's row menu).
-fn on_page(app: &mut App, id: &str, then: fn(&mut App)) {
-    app.navigate(&format!("/connections/{id}"));
-    let Some(c) = current(app) else { return };
-    if app.wallets.detail.wallet != c.id {
-        load(app, &c);
-    }
-    if wallet_detail(app, &c).is_some() {
-        then(app);
-    } else {
-        app.wallets.detail.open_when_loaded = Some(then);
-    }
+/// Use the same forms over the overview. Never hydrate the wallet page's
+/// transaction, graph or history views just to change a setting.
+fn list_target(app: &mut App, id: &str) {
+    let d = &mut app.wallets.detail;
+    d.leave();
+    d.wallet = id.into();
+    d.encrypted = app.encrypted;
+    d.wallets = Read::Loading;
+    d.backends.clear();
 }
 
-/// Opens the dialog the row menu asked for once `c`'s details have arrived.
-fn open_when_loaded(app: &mut App, c: &Conn) -> bool {
-    if app.wallets.detail.open_when_loaded.is_none() || wallet_detail(app, c).is_none() {
-        return false;
-    }
-    if let Some(open) = app.wallets.detail.open_when_loaded.take() {
-        open(app);
-    }
-    true
-}
-
-/// The wallet's page with its Remove dialog.
 pub fn open_remove(app: &mut App, id: &str) {
-    on_page(app, id, actions::open_delete);
+    list_target(app, id);
+    actions::open_delete(app);
 }
 
-/// The wallet's page with its Edit dialog, where the name is changed.
-pub fn open_rename(app: &mut App, id: &str) {
-    on_page(app, id, actions::open_edit);
+pub fn open_edit(app: &mut App, id: &str) {
+    list_target(app, id);
+    let wallets = app.send_ticket("ui.wallets.list", Value::Null, "wallets.detail.list_edit");
+    let backends = app.send_ticket(
+        "ui.backends.options",
+        Value::Null,
+        "wallets.detail.list_edit",
+    );
+    app.wallets.detail.list_reads = vec![wallets, backends];
 }
 
-/// The wallet's page with its Archive confirmation, or Restore (the page's own flow).
-pub fn open_archive(app: &mut App, id: &str) {
-    on_page(app, id, archive::open);
+fn list_edit_reply(app: &mut App, r: &Reply) {
+    let Some(i) = app
+        .wallets
+        .detail
+        .list_reads
+        .iter()
+        .position(|ticket| ticket.answers(app))
+    else {
+        return;
+    };
+    let d = &mut app.wallets.detail;
+    d.list_reads.swap_remove(i);
+    if let Some(e) = &r.error {
+        d.list_reads.clear();
+        app.toast(
+            crate::app::ToastTone::Error,
+            &t("connections:detail.edit.couldNotChange"),
+            Some(e.clone()),
+            None,
+        );
+        return;
+    }
+    if r.kind == "ui.wallets.list" {
+        d.wallets = Read::Ready(r.data["wallets"].as_array().cloned().unwrap_or_default());
+    } else {
+        d.backends = r.data["backends"].as_array().cloned().unwrap_or_default();
+    }
+    if !d.list_reads.is_empty() {
+        return;
+    }
+    if d.wallets
+        .ready()
+        .is_some_and(|rows| rows.iter().any(|w| w["id"] == d.wallet))
+    {
+        actions::open_edit(app);
+    } else {
+        app.toast(
+            crate::app::ToastTone::Error,
+            &t("connections:manage.changed"),
+            None,
+            None,
+        );
+    }
+}
+
+pub fn mount_list_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    let d = &app.wallets.detail;
+    if !d.list_reads.is_empty() {
+        let title = t("common:actions.edit");
+        ui::dialog(
+            app,
+            tk,
+            layer,
+            "wallets-edit-loading",
+            tk.r(24.0),
+            &title,
+            rune::row()
+                .center()
+                .child(crate::ui::loading(tk.r(1.25), tk.fg)),
+            |a| a.wallets.detail.list_reads.clear(),
+        );
+    } else if (d.edit.is_some() || d.delete.is_some())
+        && let Some(c) = super::conn::find(app, &d.wallet)
+    {
+        dialogs::mount(app, tk, layer, &c);
+    }
 }
 
 /// Whether the current route shows a wallet page (not a node page).
@@ -597,7 +653,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     } else {
         changed |= follow_generation(app);
     }
-    changed |= open_when_loaded(app, &c);
+
     if let Some((_, until)) = app.wallets.detail.copied
         && app.clock >= until
     {
@@ -647,6 +703,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        "wallets.detail.list_edit" => list_edit_reply(app, r),
+        // A late wallet-page read must not replace the list dialog's own data.
+        "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
+            if app.route.path() == "/connections" => {}
         "wallets.detail.status" => {
             d.encrypted = r
                 .data
@@ -699,7 +759,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if current(app).is_none() {
+    if app.route.path() == "/connections" {
+        if matches!(ev.key, Key::Escape) && !app.wallets.detail.list_reads.is_empty() {
+            app.wallets.detail.list_reads.clear();
+            return true;
+        }
+        if app.wallets.detail.edit.is_none() && app.wallets.detail.delete.is_none() {
+            return false;
+        }
+    } else if current(app).is_none() {
         return false;
     }
     if super::sources::on_key(app, ev) || super::checks::on_key(app, ev) {
@@ -1458,11 +1526,11 @@ pub fn forget_pending_copy() {
 mod transient_tests {
     use super::*;
 
-    /// Codex on #1002: Rename from the row menu opens the Edit form only once the wallet's
+    /// Codex on #1002: Edit from the row menu opens the Edit form only once the wallet's
     /// details have arrived, so the form starts from the stored birthday (opened earlier it
     /// would clear it on save).
     #[test]
-    fn rename_from_the_row_menu_waits_for_the_wallet_details() {
+    fn edit_from_the_row_menu_waits_for_the_wallet_details() {
         let mut app = crate::app::tests::quiet_app();
         let snapshot = crate::app::Reply {
             kind: "ui.overview.snapshot".into(),
@@ -1474,18 +1542,50 @@ mod transient_tests {
         app.reads.insert("ui.overview.snapshot".into(), snapshot);
         // A book is open, so the shell does not redirect to onboarding.
         app.onboarding.identity = Some(Default::default());
-        open_rename(&mut app, "w");
-        assert!(app.wallets.detail.edit.is_none(), "not before the details");
-        assert!(app.wallets.detail.open_when_loaded.is_some());
-        let c = current(&app).expect("the wallet's page");
-        assert!(!open_when_loaded(&mut app, &c));
-        app.wallets.detail.wallets = Read::Ready(vec![serde_json::json!({
-            "id": "w", "label": "Multi", "kind": "descriptor", "birthday": "2024-03-01"
-        })]);
-        assert!(open_when_loaded(&mut app, &c));
+        app.route = crate::app::Route("/connections".into());
+        open_edit(&mut app, "w");
+        let answer = |app: &mut App, kind: &str, data: Value| {
+            let id = app
+                .pending
+                .iter()
+                .find(|(_, k)| k.1 == kind)
+                .unwrap()
+                .0
+                .clone();
+            app.deliver_as(
+                "wallets.detail.list_edit",
+                &id,
+                crate::app::Reply {
+                    kind: kind.into(),
+                    data,
+                    error: None,
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+        };
+        answer(
+            &mut app,
+            "ui.wallets.list",
+            serde_json::json!({"wallets":[{
+                "id": "w", "label": "Multi", "kind": "descriptor", "birthday": "2024-03-01"
+            }]}),
+        );
+        assert!(app.wallets.detail.edit.is_none());
+        on_reply(
+            &mut app,
+            "wallets.detail.wallets",
+            &crate::scene_reply(serde_json::json!({"wallets": []}), None),
+        );
+        answer(
+            &mut app,
+            "ui.backends.options",
+            serde_json::json!({"backends":[]}),
+        );
+        assert_eq!(app.route.path(), "/connections");
         let form = app.wallets.detail.edit.as_ref().expect("the Edit form");
         assert_eq!(form.birthday.text, "2024-03-01");
-        assert!(app.wallets.detail.open_when_loaded.is_none());
+        assert!(app.wallets.detail.list_reads.is_empty());
     }
 
     /// CodeRabbit on #999: Refresh all still includes an archived wallet until its first sync,

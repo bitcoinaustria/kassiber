@@ -823,7 +823,9 @@ impl App {
     pub fn send(&mut self, kind: &str, args: Value, tag: &'static str) -> Option<String> {
         let id = self.daemon.alloc_id();
         let args = scope_args(kind, args, &self.expected_scope());
-        if let Err(e) = kinds::check(kind, self.prefs.ai_features) {
+        if let Err(e) = kinds::check(kind, self.prefs.ai_features)
+            .and_then(|()| self.demo.check_request(self.session, kind, &args))
+        {
             self.register(&id, kind, tag, &args);
             self.local.push_back((
                 0,

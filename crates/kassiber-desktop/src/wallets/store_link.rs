@@ -10,15 +10,17 @@
 use rune::{El, col, el, row, text};
 use rune_kit::Placement;
 
+use super::bulk::{self, Action};
 use super::conn::Conn;
 use super::detail::ui::{dialog, dialog_footer, dialog_header};
 use super::groups::{self, Group};
 use crate::app::{App, Reply, Ticket, ToastTone};
-use crate::i18n::{t, tr};
+use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
+use crate::ui::popup::TriggerExt;
 
 /// What a right-click opened its menu on.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,8 +34,42 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     pub target: Target,
-    /// The pointer, in window points.
-    pub at: (f32, f32),
+    pub at: Anchor,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Anchor {
+    Pointer(f32, f32),
+    Button(String),
+}
+
+/// Reserved after the balance on both wallet rows and store headers.
+pub const MORE_REM: f32 = 1.75;
+
+/// Both ways of opening a row's actions use the same menu and focus handling.
+pub fn more(app: &App, tk: &Tk, key: String, target: Target, name: &str) -> El {
+    let open = app
+        .wallets
+        .list
+        .row_menu
+        .as_ref()
+        .is_some_and(|m| matches!(&m.at,Anchor::Button(k) if k==&key));
+    crate::ui::button::icon_button(
+        tk,
+        key.clone(),
+        Variant::Ghost,
+        tk.r(MORE_REM),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        tr("connections:storeLink.menu.label", &[("name", name)]),
+    )
+    .group_opacity(if open { 1.0 } else { 0.45 }, 1.0)
+    .menu_trigger(open, move |a: &mut App| {
+        a.wallets.list.row_menu = (!open).then(|| Menu {
+            target: target.clone(),
+            at: Anchor::Button(key.clone()),
+        });
+    })
 }
 
 /// The "Add to store…" dialog: opened from a wallet (pick its store) or from a store (pick the
@@ -53,9 +89,9 @@ pub struct Form {
 
 /// The payment methods a wallet can take from a store, by what it tracks: a Lightning wallet the
 /// store's Lightning and LNURL, an on-chain wallet the matching chain. Wallets setup created from
-/// BTCPay, exchanges, files and backends take none.
+/// BTCPay, exchanges and backends take none.
 pub fn methods_for(c: &Conn) -> Vec<&'static str> {
-    if c.is_backend() || c.sync_source.as_deref() == Some("btcpay") {
+    if c.deprecated || c.is_backend() || c.sync_source.as_deref() == Some("btcpay") {
         return vec![];
     }
     // The wallet's own chain, never its name (a Bitcoin wallet named "Liquid savings" is
@@ -69,7 +105,7 @@ pub fn methods_for(c: &Conn) -> Vec<&'static str> {
             .is_some_and(|a| a.eq_ignore_ascii_case("lbtc"));
     match c.kind.as_str() {
         "lnd" | "core-ln" | "coreln" | "nwc" | "phoenix" => vec!["BTC-LN", "BTC-LNURL"],
-        "descriptor" | "xpub" | "address" => {
+        kind if onchain_settlement(kind) => {
             if liquid {
                 vec!["LBTC-CHAIN"]
             } else {
@@ -78,6 +114,14 @@ pub fn methods_for(c: &Conn) -> Vec<&'static str> {
         }
         _ => vec![],
     }
+}
+
+/// The same on-chain source types are eligible in setup and Manage.
+pub(crate) fn onchain_settlement(kind: &str) -> bool {
+    matches!(
+        kind,
+        "descriptor" | "xpub" | "address" | "wasabi" | "samourai" | "ledgerlive"
+    )
 }
 
 fn settlement(method: &str) -> &'static str {
@@ -235,6 +279,16 @@ fn confirm(a: &mut App) {
     ) else {
         return;
     };
+    // The local snapshot may have refreshed while the dialog was open.
+    if super::conn::find(a, &wallet).is_none_or(|c| {
+        let open = open_methods(&c, g);
+        f.methods.is_empty() || f.methods.iter().any(|m| !open.contains(&m.as_str()))
+    }) {
+        if let Some(form) = &mut a.wallets.list.attach {
+            form.error = Some(t("connections:manage.changed"));
+        }
+        return;
+    }
     let mut out = Vec::new();
     for m in &f.methods {
         let args = serde_json::json!({
@@ -353,11 +407,13 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some(menu) = app.wallets.list.row_menu.clone() else {
         return;
     };
-    let width = tk.r(14.0);
+    let width = tk.r(17.5);
     let inner = width - 2.0 * (tk.r(0.25) + 1.0);
-    let any_store = !stores(app).is_empty();
-    let mut p =
-        crate::ui::popup::Popup::menu("wallets-ctx-at", close_menu).list_key("wallets-ctx-list");
+    let anchor = match &menu.at {
+        Anchor::Pointer(..) => "wallets-ctx-at",
+        Anchor::Button(key) => key.as_str(),
+    };
+    let mut p = crate::ui::popup::Popup::menu(anchor, close_menu).list_key("wallets-ctx-list");
     let name = match &menu.target {
         Target::Wallet(id) => {
             let Some(c) = super::conn::find(app, id) else {
@@ -377,69 +433,112 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 true,
                 false,
             );
-            if any_store && !methods_for(&c).is_empty() {
-                let l = t("connections:storeLink.menu.addToStore");
-                let target = id.clone();
+            if !c.is_backend() {
+                let label = t("connections:manage.transactions");
+                let path = format!(
+                    "/transactions?wallet={}",
+                    super::detail::notices_enc(&c.label)
+                );
                 p.item(
-                    menu_row(tk, "wallets-ctx-add-to-store", &I::PLUS, &l, false)
-                        .on_press(move |a: &mut App| open(a, Some(target.clone()), None)),
-                    "wallets-ctx-add-to-store",
-                    l,
+                    menu_row(
+                        tk,
+                        "wallets-ctx-transactions",
+                        &I::ARROW_LEFT_RIGHT,
+                        &label,
+                        false,
+                    )
+                    .on_press(move |a: &mut App| {
+                        close_menu(a);
+                        a.navigate(&path);
+                    }),
+                    "wallets-ctx-transactions",
+                    label,
                     true,
                     false,
                 );
-            }
-            if !c.is_node() && !c.is_backend() {
-                let l = t("connections:storeLink.menu.rename");
+                if bulk::can_sync(&c) {
+                    let label = t("connections:manage.sync");
+                    let enabled = !super::detail::sync_running(app);
+                    let target = id.clone();
+                    let mut item = menu_row(tk, "wallets-ctx-sync", &I::REFRESH_CW, &label, false);
+                    if enabled {
+                        item =
+                            item.on_press(move |a: &mut App| bulk::open(a, Action::Sync, &target));
+                    } else {
+                        item = item.disabled(true).opacity(0.5);
+                    }
+                    p.item(item, "wallets-ctx-sync", label, enabled, false);
+                }
+                if stores(app).iter().any(|g| !open_methods(&c, g).is_empty()) {
+                    let label = t("connections:storeLink.menu.addToStore");
+                    let target = id.clone();
+                    p.item(
+                        menu_row(tk, "wallets-ctx-add-to-store", &I::PLUS, &label, false)
+                            .on_press(move |a: &mut App| open(a, Some(target.clone()), None)),
+                        "wallets-ctx-add-to-store",
+                        label,
+                        true,
+                        false,
+                    );
+                }
+                let label = t("connections:storeLink.menu.rename");
                 let target = id.clone();
                 p.item(
-                    menu_row(tk, "wallets-ctx-rename", &I::PENCIL, &l, false).on_press(
-                        move |a: &mut App| {
-                            close_menu(a);
-                            super::detail::open_rename(a, &target);
-                        },
-                    ),
+                    menu_row(tk, "wallets-ctx-rename", &I::PENCIL, &label, false)
+                        .on_press(move |a: &mut App| bulk::open(a, Action::Rename, &target)),
                     "wallets-ctx-rename",
-                    l,
+                    label,
                     true,
                     false,
                 );
-                let l = t(if c.deprecated {
-                    "connections:storeLink.menu.restore"
-                } else {
-                    "connections:storeLink.menu.archive"
-                });
+                let label = t("common:actions.edit");
                 let target = id.clone();
                 p.item(
-                    menu_row(tk, "wallets-ctx-archive", &I::FILE_ARCHIVE, &l, false).on_press(
+                    menu_row(tk, "wallets-ctx-edit", &I::SQUARE_PEN, &label, false).on_press(
                         move |a: &mut App| {
                             close_menu(a);
-                            super::detail::open_archive(a, &target);
+                            super::detail::open_edit(a, &target);
                         },
                     ),
-                    "wallets-ctx-archive",
-                    l,
+                    "wallets-ctx-edit",
+                    label,
                     true,
                     false,
                 );
-                p.add(
-                    el().h(1.0)
-                        .mx(-tk.r(0.25))
-                        .my(tk.r(0.25))
-                        .w(inner + tk.r(0.5))
-                        .fill(tk.border),
-                );
-                let l = t("connections:storeLink.menu.remove");
+                let (action, label, icon) = if c.deprecated {
+                    (
+                        Action::Restore,
+                        t("connections:storeLink.menu.restore"),
+                        &I::UNDO_2,
+                    )
+                } else {
+                    (
+                        Action::Archive,
+                        t("connections:storeLink.menu.archive"),
+                        &I::FILE_ARCHIVE,
+                    )
+                };
                 let target = id.clone();
                 p.item(
-                    menu_row(tk, "wallets-ctx-remove", &I::TRASH_2, &l, true).on_press(
+                    menu_row(tk, "wallets-ctx-archive", icon, &label, false)
+                        .on_press(move |a: &mut App| bulk::open(a, action, &target)),
+                    "wallets-ctx-archive",
+                    label,
+                    true,
+                    false,
+                );
+                p.add(el().h(1.0).my(tk.r(0.25)).w(inner).fill(tk.border));
+                let label = t("connections:storeLink.menu.remove");
+                let target = id.clone();
+                p.item(
+                    menu_row(tk, "wallets-ctx-remove", &I::TRASH_2, &label, true).on_press(
                         move |a: &mut App| {
                             close_menu(a);
                             super::detail::open_remove(a, &target);
                         },
                     ),
                     "wallets-ctx-remove",
-                    l,
+                    label,
                     true,
                     false,
                 );
@@ -477,6 +576,36 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 true,
                 false,
             );
+            for (action, id, label_key, icon) in [
+                (
+                    Action::Archive,
+                    "wallets-ctx-store-archive",
+                    "connections:manage.storeArchive",
+                    &I::FILE_ARCHIVE,
+                ),
+                (
+                    Action::Restore,
+                    "wallets-ctx-store-restore",
+                    "connections:manage.storeRestore",
+                    &I::UNDO_2,
+                ),
+            ] {
+                let count = bulk::store_targets(app, &g, action).len();
+                if count == 0 {
+                    continue;
+                }
+                let label = tc(label_key, count, &[]);
+                let target = key.clone();
+                p.item(
+                    menu_row(tk, id, icon, &label, false).on_press(move |a: &mut App| {
+                        bulk::open_store(a, action, &target);
+                    }),
+                    id,
+                    label,
+                    true,
+                    false,
+                );
+            }
             p.add(
                 el().h(1.0)
                     .mx(-tk.r(0.25))
@@ -504,13 +633,14 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             g.name()
         }
     };
-    // The pointer's place anchors the menu and names it.
-    layer.push(
-        el().key("wallets-ctx-at")
-            .absolute(menu.at.0, menu.at.1)
-            .size(1.0, 1.0)
-            .label(tr("connections:storeLink.menu.label", &[("name", &name)])),
-    );
+    if let Anchor::Pointer(x, y) = menu.at {
+        layer.push(
+            el().key("wallets-ctx-at")
+                .absolute(x, y)
+                .size(1.0, 1.0)
+                .label(tr("connections:storeLink.menu.label", &[("name", &name)])),
+        );
+    }
     let list = col()
         .w(inner)
         .label(tr("connections:storeLink.menu.label", &[("name", &name)]));
@@ -523,7 +653,11 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .w(width)
                 .key("wallets-ctx")
         },
-        Placement::BottomStart,
+        if matches!(menu.at, Anchor::Button(_)) {
+            Placement::BottomEnd
+        } else {
+            Placement::BottomStart
+        },
         4.0,
     );
 }
@@ -783,6 +917,9 @@ mod tests {
 
     #[test]
     fn a_wallet_takes_the_methods_of_what_it_tracks() {
+        let mut archived = conn("descriptor", None, Some("bitcoin"));
+        archived.deprecated = true;
+        assert!(methods_for(&archived).is_empty());
         assert_eq!(
             methods_for(&conn("lnd", None, None)),
             ["BTC-LN", "BTC-LNURL"]
@@ -799,7 +936,11 @@ mod tests {
             methods_for(&conn("descriptor", None, Some("liquid"))),
             ["LBTC-CHAIN"]
         );
-        // A store wallet setup created, an exchange, a file wallet: nothing to link.
+        assert_eq!(
+            methods_for(&conn("wasabi", None, Some("bitcoin"))),
+            ["BTC-CHAIN"]
+        );
+        // A BTCPay source, an exchange and a generic file have no settlement method.
         assert!(methods_for(&conn("custom", Some("btcpay"), None)).is_empty());
         assert!(methods_for(&conn("kraken", None, None)).is_empty());
         assert!(methods_for(&conn("custom", None, None)).is_empty());
@@ -822,6 +963,7 @@ mod tests {
                 store_count: 1,
             }],
             records_only: vec![],
+            record_sync: None,
         };
         assert_eq!(open_methods(&conn("lnd", None, None), &g), ["BTC-LNURL"]);
     }

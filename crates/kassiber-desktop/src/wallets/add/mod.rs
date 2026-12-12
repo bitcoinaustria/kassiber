@@ -743,6 +743,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;
+    let btcpay_setup = setup_step && meta(src.id).kind() == SetupKind::Btcpay;
     let busy = submitting(app);
 
     // Header: `px-5 pt-5 pb-4 pr-12`, title `text-lg leading-none font-semibold`, `gap-2`.
@@ -751,7 +752,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         t("connections:add.title")
     };
-    let desc = if setup_step {
+    let desc = if btcpay_setup && btcpay::reviewing(app) {
+        t("connections:add.btcpay.reviewDescription")
+    } else if setup_step {
         t("connections:add.setupDescription")
     } else {
         t("connections:add.description")
@@ -826,11 +829,14 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if setup_step {
+    let primary = if btcpay_setup && s.btcpay.plan.is_none() {
+        btcpay::discover_button(app, tk)
+    } else if setup_step {
         let m = meta(src.id);
         let enabled = !busy
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
+            && (!btcpay_setup || btcpay::can_submit(app))
             && !submit::missing_backend(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
             && !(m.source_format == Some("generic_ledger")
@@ -998,6 +1004,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     if !app.ov.add_open && st(app).opened && !submitting(app) {
         stm(app).opened = false;
+        btcpay::reset(app);
         // The dialog's content unmounts with it: typed exchange keys, the test outcome and the
         // link error go (the sync status the connection page shows stays).
         let ex = std::mem::take(&mut stm(app).exchange.exchange);
@@ -1446,6 +1453,181 @@ mod tests {
                 panic!("missing element {key:?}; present keys: {keys:?}")
             })
             .rect
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn paired_overview_filters_by_server_and_lists_a_shared_balance_once() {
+        let mut rt = headless_descriptor_runtime();
+        close(&mut rt.state);
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
+        });
+        let (_, scene) = crate::wallets::list::SCENES
+            .iter()
+            .find(|(k, _)| *k == "wallets-list-stores")
+            .unwrap();
+        scene(&mut rt.state);
+        let groups = rt.state.wallets.list.groups.take();
+        rt.state.wallets.list.group_by_store = false;
+        rt.state.wallets.list.popup = Some(crate::wallets::list::Popup::Filters);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        el_rect(&rt, "wallets-filter-sub-kind");
+        el_rect(&rt, "wallets-row-ms");
+        assert!(!rt.elements().iter().any(|e| matches!(
+            e.key.as_deref(),
+            Some(
+                "wallets-group-by-store"
+                    | "wallets-filter-sub-server"
+                    | "wallets-import-stores"
+                    | "wallets-fold-stores"
+            )
+        )));
+        rt.state.wallets.list.popup = None;
+        rt.state.wallets.list.groups = groups;
+        rt.state.wallets.list.group_by_store = true;
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let click = |rt: &mut rune::Runtime<App>, k| {
+            let [x, y, w, h] = el_rect(rt, k);
+            click_point(rt, x + w / 2.0, y + h / 2.0);
+        };
+        let current_rows = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .count()
+        };
+        let [left, _, width, _] = el_rect(&rt, "wallets-row-btcpay:shop:cafe-ms");
+        let [menu_x, _, menu_w, _] = el_rect(&rt, "wallets-more-btcpay:shop:cafe-ms");
+        let [store_x, ..] = el_rect(&rt, "wallets-more-btcpay:shop:cafe");
+        assert!((menu_x + menu_w - left - width).abs() <= 1.0);
+        assert!((menu_x - store_x).abs() <= 1.0);
+        el_rect(&rt, "wallets-row-btcpay:shop:web-ms");
+        let toolbar_y = |rt: &rune::Runtime<App>, key| {
+            let [_, y, _, h] = el_rect(rt, key);
+            y + h / 2.0
+        };
+        let filters_y = toolbar_y(&rt, "wallets-filters");
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        for key in ["wallets-by-wallet", "wallets-fold-stores"] {
+            assert!((toolbar_y(&rt, key) - filters_y).abs() <= 1.0, "{key}");
+        }
+        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        assert!(findings.is_empty(), "{findings:#?}");
+        assert!(!rt.elements().iter().any(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("wallets-pick-"))
+        }));
+        click(&mut rt, "wallets-more-btcpay:shop:cafe");
+        click(&mut rt, "wallets-ctx-store-archive");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-confirm");
+        click(&mut rt, "wallets-review-cancel");
+        click(&mut rt, "wallets-by-wallet");
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        assert_eq!(current_rows(&rt, "wallets-row-ms"), 1);
+        assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:cafe-ms"), 0);
+        assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:web-ms"), 0);
+        click(&mut rt, "wallets-more-ms");
+        el_rect(&rt, "wallets-ctx-transactions");
+        click(&mut rt, "wallets-ctx-rename");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-input");
+        click(&mut rt, "wallets-review-close");
+        click(&mut rt, "wallets-filters");
+        click(&mut rt, "wallets-filter-sub-server");
+        click(&mut rt, "wallets-filter-server-1");
+        assert_eq!(rt.state.wallets.list.server, "events-btcpay");
+        assert_eq!(current_rows(&rt, "wallets-row-ln-ev"), 1);
+        assert_eq!(current_rows(&rt, "wallets-row-ms"), 0);
+        click(&mut rt, "wallets-group-by-store");
+        assert_eq!(current_rows(&rt, "wallets-chip-server"), 1);
+        assert!((toolbar_y(&rt, "wallets-chip-server") - filters_y).abs() <= 1.0);
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        click(&mut rt, "wallets-add");
+        assert!(rt.state.ov.add_open);
+        assert_eq!(rt.state.wallets.add.step, Step::Source);
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn btcpay_checklist_selects_matches_across_pages_and_keeps_hidden_selections() {
+        let mut rt = headless_descriptor_runtime();
+        let (_, open_bulk) = btcpay::SCENES
+            .iter()
+            .find(|(name, _)| *name == "wallets-add-btcpay-bulk")
+            .unwrap();
+        open_bulk(&mut rt.state);
+        let click = |rt: &mut rune::Runtime<App>, key| {
+            let [x, y, w, h] = el_rect(rt, key);
+            click_point(rt, x + w / 2.0, y + h / 2.0);
+        };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let visible = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        assert!(!visible(&rt, "btcpay-total-existing_wallet"));
+        assert!(!visible(&rt, "btcpay-shared-refresh"));
+        click(&mut rt, "add-sync-after");
+        assert!(visible(&rt, "btcpay-shared-refresh"));
+        click(&mut rt, "add-sync-after");
+        click(&mut rt, "btcpay-selected");
+        assert!(visible(&rt, "btcpay-total-existing_wallet"));
+        click(&mut rt, "btcpay-selected");
+        click(&mut rt, "btcpay-clear");
+        assert!(!btcpay::can_submit(&rt.state));
+        click(&mut rt, "btcpay-select");
+        assert_eq!(btcpay::selected_count(&rt.state), 12);
+        click(&mut rt, "btcpay-next");
+        click(&mut rt, "btcpay-store-11");
+        assert_eq!(btcpay::selected_count(&rt.state), 11);
+        click(&mut rt, "btcpay-search");
+        rt.paste("CAFÉ");
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        click(&mut rt, "btcpay-clear");
+        assert_eq!(btcpay::selected_count(&rt.state), 6);
+        click(&mut rt, "btcpay-store-3");
+        click(&mut rt, "btcpay-selected");
+        click(&mut rt, "btcpay-batch");
+        click(&mut rt, "btcpay-batch-opt-pair-0");
+        let applied = btcpay::submit(&mut rt.state, "Roastery").unwrap();
+        let routes = applied["routes"].as_array().unwrap();
+        assert!(routes.iter().any(|r| r["store_id"] == "store-03"
+            && r["action"] == "existing_wallet"
+            && r["wallet"] == "Treasury multisig"));
+        click(&mut rt, "btcpay-details-0");
+        el_rect(&rt, "btcpay-action-2");
+        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        assert!(findings.is_empty(), "{findings:#?}");
+        let args = btcpay::submit(&mut rt.state, "Roastery").unwrap();
+        let routes = args["routes"].as_array().unwrap();
+        let stores: std::collections::BTreeSet<_> = routes
+            .iter()
+            .map(|r| r["store_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            stores.into_iter().collect::<Vec<_>>(),
+            [
+                "store-01", "store-02", "store-03", "store-04", "store-07", "store-08", "store-11"
+            ]
+        );
+        assert!(
+            routes
+                .iter()
+                .any(|r| r["payment_method_id"] == "BTC-ARK" && r["action"] == "wallet_source")
+        );
     }
 
     /// Clicking near the bottom of an empty Wallet export textarea focuses it, long spaceless

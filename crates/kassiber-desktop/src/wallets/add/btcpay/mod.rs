@@ -1,12 +1,7 @@
-//! components/kb/btcpay/BtcpaySetupPanel.tsx + btcpaySetupModel.ts: the BTCPay setup panel the
-//! Add connection dialog shows for the `btcpay` source (`setupKind === "btcpay"`).
+//! BTCPay setup. The first step checks a saved or new instance. Discovery switches
+//! to the store checklist and summary, or leaves manual entry available when the key
+//! cannot list methods. Only the user's chosen routes go to the core for validation.
 //!
-//! Contract with the dialog (`wallets::add`):
-//! - `reset` when the BTCPay setup step opens (a fresh draft, errors hidden).
-//! - `panel` draws it; `label_field` / `footer` are the dialog's `renderConnectionLabelField()`
-//!   and `renderSyncAfterCreate(t("add.btcpay.refreshAfter"))`, placed where the web places them.
-//!   `savedInstances` = `app.read("ui.backends.options")["backends"]` filtered to kind "btcpay";
-//!   `wallets` = `app.read("ui.wallets.list")["wallets"]` (the dialog loads both on open).
 //! - `submit` on the dialog's primary button: shows errors (`showErrors`) and returns the
 //!   `ui.connections.btcpay.create` args (`buildCreateArgs`, `connectionLabel` = `label`), or the
 //!   message for the dialog's error line (`add.btcpay.issue.discover_first` when undiscovered).
@@ -15,11 +10,12 @@
 //! - `poll` every frame (from `add::poll`): opens the authorize page a key-guide reply named
 //!   (`openExternalUrl` needs a `Tx`).
 //!
-//! Discover / key guide (`ui.connections.btcpay.discover`, `.key_guide`) contact the BTCPay
-//! server: egress, sent only from their buttons. Tags `"wallets.btcpay.…"`.
+//! Only the explicit discovery button contacts the server during review.
 
+pub use stores::summary;
 pub mod form;
 pub mod model;
+mod stores;
 
 use std::collections::HashMap;
 
@@ -65,15 +61,15 @@ pub struct State {
     pub plan_error: Option<String>,
     pub authorize_error: Option<String>,
     pub choices: HashMap<String, Choice>,
+    stores: stores::Selection,
+    pub(super) label_edited: bool,
     pub manual_store: TextEdit,
     pub manual_method: TextEdit,
     pub manual_action: String,
     pub manual_wallet: String,
     pub show_errors: bool,
-    pub discover_pending: bool,
-    /// The instance (its request arguments) each discovery in flight was for, oldest first.
-    /// Kept across a fresh draft, so an earlier draft's answer is recognized.
-    pub discovering: std::collections::VecDeque<String>,
+    // Dropped whenever the user changes instance or starts another draft.
+    discovering: Option<crate::app::Ticket>,
     pub key_guide_pending: bool,
     /// An authorize URL to open on the next poll.
     pub open_url: Option<String>,
@@ -81,6 +77,7 @@ pub struct State {
     pub select: Option<String>,
     /// `<details>` "Create the key manually".
     pub manual_open: bool,
+    key_help: bool,
 }
 
 impl Default for State {
@@ -98,17 +95,19 @@ impl Default for State {
             plan_error: None,
             authorize_error: None,
             choices: HashMap::new(),
+            stores: Default::default(),
+            label_edited: false,
             manual_store: TextEdit::new(""),
             manual_method: TextEdit::new(DEFAULT_PAYMENT_METHOD_ID),
             manual_action: "provenance_only".into(),
             manual_wallet: String::new(),
             show_errors: false,
-            discover_pending: false,
-            discovering: Default::default(),
+            discovering: None,
             key_guide_pending: false,
             open_url: None,
             select: None,
             manual_open: false,
+            key_help: false,
         }
     }
 }
@@ -160,7 +159,12 @@ pub fn wallet_options(app: &App) -> Vec<WalletOption> {
     app.read("ui.wallets.list")
         .and_then(|d| d.get("wallets"))
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(WalletOption::from_value).collect())
+        .map(|a| {
+            a.iter()
+                .filter(|w| w["deprecated"] != true)
+                .map(WalletOption::from_value)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -267,7 +271,7 @@ fn draft(app: &App, label: &str) -> (Option<&'static str>, Vec<Value>) {
     let Some(plan) = &s.plan else {
         return (Some("discover_first"), vec![]);
     };
-    let entries = model::plan_routes(plan, &s.choices, &wallets);
+    let entries = stores::selected(s, plan, &wallets);
     let manual = manual_route(s);
     let manual = plan.payment_methods.is_empty().then_some(&manual);
     (
@@ -278,23 +282,77 @@ fn draft(app: &App, label: &str) -> (Option<&'static str>, Vec<Value>) {
 
 /// A fresh draft (the setup step opened).
 pub fn reset(app: &mut App) {
-    let discovering = std::mem::take(&mut app.wallets.add.btcpay.discovering);
-    app.wallets.add.btcpay = State {
-        discovering,
-        ..State::default()
-    };
-}
-
-/// The instance a discovery is for, as its request arguments.
-fn instance_key(a: &App) -> Option<String> {
-    instance(a).map(|i| Value::Object(i.args()).to_string())
+    app.wallets.add.btcpay = State::default();
 }
 
 fn reset_plan(a: &mut App) {
+    if !st(a).label_edited
+        && a.wallets.add.btcpay.plan.as_ref().is_some_and(|plan| {
+            !plan.backend.is_empty() && a.wallets.add.form.label.text == plan.backend
+        })
+    {
+        a.wallets.add.form.label = TextEdit::new(super::selected(a).title());
+    }
     let s = stm(a);
+    s.discovering = None;
     s.plan = None;
     s.plan_error = None;
+    s.show_errors = false;
     s.choices.clear();
+    s.stores = Default::default();
+    s.select = None;
+}
+
+fn install_plan(app: &mut App, plan: Plan) {
+    reset_plan(app);
+    let wallets = wallet_options(app);
+    // Keep an explicit label. The generic provider name would otherwise collide
+    // for organisations importing the same store names from several servers.
+    if !st(app).label_edited
+        && !plan.backend.is_empty()
+        && app.wallets.add.form.label.text == super::selected(app).title()
+    {
+        app.wallets.add.form.label = TextEdit::new(&plan.backend);
+    }
+    let s = stm(app);
+    s.choices = model::default_route_choices(&plan, &wallets);
+    // A suggested skip is never a request to remove an existing route.
+    s.choices.retain(|_, c| c.action != "skip");
+    if let [store] = plan.stores.as_slice()
+        && !s.choices.is_empty()
+    {
+        s.stores.checked.insert(store.id.clone());
+        s.stores.expanded.insert(store.id.clone());
+    }
+    s.plan = Some(plan);
+}
+
+pub fn reviewing(app: &App) -> bool {
+    st(app)
+        .plan
+        .as_ref()
+        .is_some_and(|p| !p.payment_methods.is_empty())
+}
+
+pub fn selected_count(app: &App) -> usize {
+    st(app).stores.checked.len()
+}
+
+pub fn can_submit(app: &App) -> bool {
+    let s = st(app);
+    let Some(plan) = &s.plan else { return false };
+    if s.discovering.is_some() {
+        return false;
+    }
+    if plan.payment_methods.is_empty() {
+        return true;
+    }
+    if s.stores.checked.is_empty() {
+        return false;
+    }
+    let wallets = wallet_options(app);
+    let entries = stores::selected(s, plan, &wallets);
+    model::validate(Some(plan), &entries, None, &wallets).is_none()
 }
 
 pub fn submit(app: &mut App, label: &str) -> Result<Value, String> {
@@ -304,8 +362,8 @@ pub fn submit(app: &mut App, label: &str) -> Result<Value, String> {
         return Err(issue_text);
     };
     let (issue, routes) = draft(app, label);
-    if issue.is_some() {
-        return Err(issue_text);
+    if let Some(issue) = issue {
+        return Err(t(&format!("connections:add.btcpay.issue.{issue}")));
     }
     let Some(plan) = st(app).plan.as_ref() else {
         return Err(issue_text);
@@ -321,23 +379,60 @@ pub fn submit(app: &mut App, label: &str) -> Result<Value, String> {
 
 pub fn created(app: &mut App, data: &Value) -> Created {
     let label = data["wallet"]["label"].as_str().unwrap_or("").to_owned();
-    let (_, routes) = draft(app, &label);
-    let created: Vec<String> = ["wallet_sources", "payment_ledgers"]
-        .iter()
-        .flat_map(|k| data[*k].as_array().cloned().unwrap_or_default())
-        .filter_map(|w| w["label"].as_str().map(str::to_owned))
-        .collect();
-    let (sources, mapped) = model::wallets_to_refresh(&routes, &created);
-    let failure = data["provenance"]
+    // The dialog can already be showing a different selection by the time creation completes.
+    let routes = data["routes"]
         .as_array()
-        .and_then(|a| a.iter().find(|r| r["status"] == "error"))
-        .cloned();
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let sync = model::wallets_to_refresh(
+        data["wallets"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    );
+    let records = data["provenance"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let failures: Vec<_> = records.iter().filter(|r| r["status"] == "error").collect();
+    let failure = failures.first();
+    let total_seen = |k: &str| records.iter().filter_map(|r| r[k].as_u64()).sum::<u64>();
     let active = routes.iter().filter(|r| r["action"] != "skip").count();
+    let unavailable = records
+        .iter()
+        .filter(|r| r["payouts_available"] == false)
+        .count();
     let (body, tone) = match &failure {
         Some(f) => (
             tr(
                 "connections:add.btcpay.provenancePartial",
-                &[("message", f["message"].as_str().unwrap_or(""))],
+                &[
+                    ("count", &failures.len().to_string()),
+                    ("message", f["message"].as_str().unwrap_or("")),
+                ],
+            ),
+            ToastTone::Warning,
+        ),
+        None if unavailable > 0 => (
+            tr(
+                if unavailable == records.len() {
+                    "connections:add.btcpay.savedWithoutPayouts"
+                } else {
+                    "connections:add.btcpay.savedPartialPayouts"
+                },
+                &[
+                    ("count", &active.to_string()),
+                    ("invoices", &total_seen("invoices_seen").to_string()),
+                    (
+                        "payouts",
+                        &records
+                            .iter()
+                            .filter(|r| r["payouts_available"] == true)
+                            .filter_map(|r| r["payouts_seen"].as_u64())
+                            .sum::<u64>()
+                            .to_string(),
+                    ),
+                ],
             ),
             ToastTone::Warning,
         ),
@@ -346,24 +441,23 @@ pub fn created(app: &mut App, data: &Value) -> Created {
                 "connections:add.btcpay.accountSavedBody",
                 &[
                     ("count", &active.to_string()),
-                    ("wallets", &created.len().to_string()),
+                    ("invoices", &total_seen("invoices_seen").to_string()),
+                    ("payouts", &total_seen("payouts_seen").to_string()),
                 ],
             ),
             ToastTone::Success,
         ),
     };
-    if let (Some(f), Some(_)) = (&failure, data["wallet"]["id"].as_str()) {
+    if let Some(f) = failure {
         // `recordBtcpayProvenanceIncomplete`: waits in the notification centre.
         let clock = app.clock;
         app.shell.note(
-            &label,
+            if label.is_empty() { "BTCPay" } else { &label },
             f["message"].as_str().map(str::to_owned),
             ToastTone::Warning,
             clock,
         );
     }
-    let mut sync = sources;
-    sync.extend(mapped);
     Created {
         sync,
         title: t("connections:add.btcpay.accountSavedTitle"),
@@ -373,24 +467,30 @@ pub fn created(app: &mut App, data: &Value) -> Created {
 }
 
 fn run_discovery(a: &mut App) {
-    let Some(inst) = instance(a) else { return };
-    if st(a).discover_pending {
+    let Some(inst) = instance(a) else {
+        stm(a).show_errors = true;
+        return;
+    };
+    if st(a).discovering.is_some() {
         return;
     }
-    stm(a).plan_error = None;
-    let args = Value::Object(inst.args());
-    let key = args.to_string();
-    if a.send(
-        "ui.connections.btcpay.discover",
-        args,
-        "wallets.btcpay.discover",
-    )
-    .is_some()
-    {
-        let s = stm(a);
-        s.discover_pending = true;
-        s.discovering.push_back(key);
+    // Pin the chosen backend even if the default changes while the request runs.
+    let s = stm(a);
+    s.user_chose_mode = true;
+    match &inst {
+        Instance::Saved { backend } => {
+            s.mode = Mode::Saved;
+            s.saved_instance.clone_from(backend);
+        }
+        Instance::New { .. } => s.mode = Mode::New,
     }
+    s.plan_error = None;
+    let ticket = a.send_ticket(
+        "ui.connections.btcpay.discover",
+        Value::Object(inst.args()),
+        "wallets.btcpay.discover",
+    );
+    stm(a).discovering = Some(ticket);
 }
 
 fn open_authorize(a: &mut App) {
@@ -421,36 +521,25 @@ fn open_authorize(a: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.btcpay.discover" => {
-            let asked = stm(app).discovering.pop_front();
-            let pending = !st(app).discovering.is_empty();
-            stm(app).discover_pending = pending;
-            // The server, key or saved instance changed since it was asked (or the draft
-            // started over): this plan is not the current instance's.
-            if asked.is_none() || asked != instance_key(app) {
+            if !st(app)
+                .discovering
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
                 return;
             }
+            stm(app).discovering = None;
             let parsed: Option<Plan> = if r.error.is_none() && !r.data.is_null() {
                 serde_json::from_value(r.data.clone()).ok()
             } else {
                 None
             };
             match (&r.error, parsed) {
-                (None, Some(plan)) => {
-                    let wallets = wallet_options(app);
-                    let choices = model::default_route_choices(&plan, &wallets);
-                    let s = stm(app);
-                    s.choices = choices;
-                    s.plan = Some(plan);
-                }
-                (None, None) if r.data.is_null() => {
-                    let s = stm(app);
-                    s.plan = None;
-                    s.choices.clear();
-                }
+                (None, Some(plan)) => install_plan(app, plan),
+                (None, None) if r.data.is_null() => reset_plan(app),
                 (e, _) => {
-                    let s = stm(app);
-                    s.plan = None;
-                    s.plan_error = Some(
+                    reset_plan(app);
+                    stm(app).plan_error = Some(
                         e.clone()
                             .filter(|m| !m.is_empty())
                             .unwrap_or_else(|| t("connections:add.btcpay.discoveryFailed")),
@@ -692,19 +781,22 @@ fn render_method(
     plan: &Plan,
     entries: &[model::Entry],
     idx: usize,
-    m: &Method,
+    wallets: &[WalletOption],
     wide: bool,
 ) -> El {
-    let key = model::route_key(&m.store_id, &m.payment_method_id);
-    let wallets = wallet_options(app);
-    let entry = entries.iter().find(|e| e.key == key);
-    let choice = entry
-        .map(|e| e.choice.clone())
-        .unwrap_or_else(|| Choice::new("skip", ""));
+    let m = entries[idx].method;
+    let key = entries[idx].key.clone();
+    let choice = &entries[idx].choice;
     let store = model::store_name(Some(plan), &m.store_id);
     let wallet_opts =
-        model::wallet_options_for_method(m.chain.as_deref(), &m.payment_method_id, &wallets);
+        model::wallet_options_for_method(m.chain.as_deref(), &m.payment_method_id, wallets);
     let rail = model::rail_kind(&m.rail, m.chain.as_deref(), m.bitcoin_asset);
+    if m.has_links() {
+        let names = m.linked_wallets().collect::<Vec<_>>().join(", ");
+        return boxed(tk, tk.r(0.375), false)
+            .child(sm_medium(tk, format!("{} · {names}", m.label)))
+            .child(xs(tk, t("connections:add.btcpay.manageLinks"), tk.muted_fg));
+    }
     let mut shared: Vec<String> = Vec::new();
     for s in &m.shared_with {
         let n = model::store_name(Some(plan), &s.store_id);
@@ -776,6 +868,18 @@ fn render_method(
             ),
         ));
     }
+    for imported in &m.same_wallet_imported_by {
+        if let (Some(wallet), Some(backend)) = (&imported.wallet, &imported.backend) {
+            left = left.child(notice(
+                tk,
+                Tone::Neutral,
+                tr(
+                    "connections:add.btcpay.alreadyImported",
+                    &[("wallet", wallet), ("backend", backend)],
+                ),
+            ));
+        }
+    }
     if !shared.is_empty() {
         left = left.child(notice(
             tk,
@@ -833,13 +937,24 @@ fn render_method(
             };
             (
                 a.to_string(),
-                t(&format!("connections:add.btcpay.action.{a}")),
+                if *a == "skip" && m.has_balance_source() {
+                    t("connections:add.btcpay.leaveUnchanged")
+                } else if *a == "skip"
+                    && m.removable()
+                    && available
+                    && (choice.action != "skip" || st(app).choices.contains_key(&key))
+                {
+                    t("connections:add.btcpay.remove")
+                } else {
+                    t(&format!("connections:add.btcpay.action.{a}"))
+                },
                 available,
                 title,
             )
         })
         .collect();
     let k2 = key.clone();
+    let store_id = m.store_id.clone();
     let fallback = choice.clone();
     let action_name = tr(
         "connections:add.btcpay.actionLabel",
@@ -865,8 +980,16 @@ fn render_method(
                 .unwrap_or_else(|| fallback.clone());
             c.action = v.to_owned();
             s.choices.insert(k2.clone(), c);
+            stores::recheck(s, &store_id);
         },
     ));
+    if m.has_balance_source() {
+        right = right.child(xs(
+            tk,
+            t("connections:add.btcpay.manageSource"),
+            tk.muted_fg,
+        ));
+    }
     // Lightning and LNURL of one store (or one plugin rail) share a ledger: explain it once.
     if choice.action == "payment_ledger" {
         let group = |e: &model::Entry| {
@@ -1023,12 +1146,16 @@ pub fn panel(
     footer: El,
 ) -> El {
     let s = st(app);
+    let wallets = wallet_options(app);
+    if let Some(plan) = &s.plan
+        && !plan.payment_methods.is_empty()
+    {
+        return plan_view(app, cx, tk, layer, plan, None, &wallets);
+    }
     let saved = saved_instances(app);
     let mode = mode(app);
     let issue_inst = instance_issue(app);
-    let inst = instance(app);
     let (issue, _) = draft(app, "");
-    let wallets = wallet_options(app);
     let inst_err = |target: &str| -> Option<String> {
         (s.show_errors && issue_inst == Some(target)).then(|| {
             t(match target {
@@ -1041,11 +1168,6 @@ pub fn panel(
     };
 
     let mut out = col().key("btcpay-setup").w_full().min_w(0.0).gap(tk.r(1.0));
-    out = out.child(
-        boxed(tk, tk.r(0.25), true)
-            .child(sm_medium(tk, t("connections:add.btcpay.introTitle")))
-            .child(xs(tk, t("connections:add.btcpay.introBody"), tk.muted_fg)),
-    );
     out = out.child(label_field);
 
     // Saved or new instance: one segmented control, the chosen mode raised.
@@ -1078,17 +1200,32 @@ pub fn panel(
     )
     .grow(1.0)
     .on_press(|a: &mut App| {
+        let saved = saved_instances(a);
         let s = stm(a);
+        if s.instance_label.text == "btcpay" && saved.iter().any(|b| b.name == "btcpay") {
+            let suffix = (2..)
+                .find(|n| !saved.iter().any(|b| b.name == format!("btcpay-{n}")))
+                .unwrap();
+            s.instance_label = TextEdit::new(format!("btcpay-{suffix}"));
+        }
         s.user_chose_mode = true;
         s.mode = Mode::New;
         reset_plan(a);
     });
-    out = out.child(crate::ui::segmented(tk, vec![saved_btn, new_btn]).w_full());
+    if !saved.is_empty() {
+        out = out.child(crate::ui::segmented(tk, vec![saved_btn, new_btn]).w_full());
+    }
 
     if mode == Mode::Saved {
         let opts: Vec<form::Opt> = saved
             .iter()
-            .map(|x| (x.name.clone(), instance_display_name(x), true, None))
+            .map(|x| {
+                let mut label = instance_display_name(x);
+                if let Some(host) = crate::wallets::groups::server_host(app, &x.name) {
+                    label.push_str(&format!(" · {host}"));
+                }
+                (x.name.clone(), label.clone(), true, Some(label))
+            })
             .collect();
         let sel = select(
             app,
@@ -1141,12 +1278,14 @@ pub fn panel(
                 &t("connections:add.btcpay.serverUrl"),
                 Some(&t("connections:add.btcpay.serverUrlPlaceholder")),
                 false,
-                reset_plan,
+                |a| {
+                    stm(a).api_key = TextEdit::new("");
+                    reset_plan(a);
+                },
             ),
             inst_err("server_url"),
             Some(t("connections:add.btcpay.serverUrlHelper")),
         ));
-        out = out.child(key_step(app, tk));
         out = out.child(setup_field(
             tk,
             &t("connections:add.btcpay.apiKey"),
@@ -1165,62 +1304,68 @@ pub fn panel(
         ));
     }
 
-    // 2 · Check the key.
-    let pending = s.discover_pending;
-    let check_label = if pending {
-        t("connections:add.btcpay.checking")
-    } else {
-        t("connections:add.btcpay.checkKey")
-    };
-    let mut check = button_busy(
-        tk,
-        "btcpay-discover",
-        Variant::Outline,
-        Size::Sm,
-        pending,
-        None,
-        &check_label,
-        inst.is_some() && !pending,
-    );
-    if inst.is_some() && !pending {
-        check = check.on_press(run_discovery);
-    }
-    let mut check_row = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .child(check);
     if let Some(p) = &s.plan {
-        check_row = check_row.child(xs(
-            tk,
-            tc(
-                "connections:add.btcpay.storesFound",
-                p.stores.len(),
-                &[("methods", &p.payment_methods.len().to_string())],
-            ),
-            tk.muted_fg,
-        ));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(tk.r(0.5))
+                .center_y()
+                .flex_wrap()
+                .child(discover_button(app, tk))
+                .child(xs(
+                    tk,
+                    tc(
+                        "connections:add.btcpay.storesFound",
+                        p.stores.len(),
+                        &[("methods", &p.payment_methods.len().to_string())],
+                    ),
+                    tk.muted_fg,
+                )),
+        );
     }
-    let mut discover = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(sm_medium(tk, t("connections:add.btcpay.discoverStepTitle")))
-        .child(check_row);
     if let Some(e) = &s.plan_error {
-        discover = discover.child(field_error(tk, e.clone(), true));
+        out = out.child(field_error(tk, e.clone(), true));
     }
-    if s.show_errors && issue == Some("discover_first") && s.plan_error.is_none() {
-        discover = discover.child(field_error(
+    if s.show_errors
+        && issue_inst.is_none()
+        && issue == Some("discover_first")
+        && s.plan_error.is_none()
+        && s.discovering.is_none()
+    {
+        out = out.child(field_error(
             tk,
             t("connections:add.btcpay.issue.discover_first"),
             false,
         ));
     }
-    out = out.child(discover);
 
     if let Some(plan) = &s.plan {
         out = out.child(plan_view(app, cx, tk, layer, plan, issue, &wallets));
+    } else if mode == Mode::New {
+        out = out.child(
+            button(
+                tk,
+                "btcpay-key-help",
+                Variant::Outline,
+                Size::Sm,
+                Some(if s.key_help || s.manual_open {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                }),
+                &t("connections:add.btcpay.keyHelp"),
+                true,
+            )
+            .expanded(s.key_help || s.manual_open)
+            .on_press(|a: &mut App| {
+                let s = stm(a);
+                s.key_help = !(s.key_help || s.manual_open);
+                s.manual_open = false;
+            }),
+        );
+        if s.key_help || s.manual_open {
+            out = out.child(key_step(app, tk));
+        }
     }
 
     out = out.child(
@@ -1237,10 +1382,39 @@ pub fn panel(
             .on_press(|a: &mut App| crate::wallets::add::select_source_for_setup(a, "btcpay-csv")),
         ),
     );
-    out.child(footer)
+    if s.plan.is_some() {
+        out.child(footer)
+    } else {
+        out
+    }
 }
 
-/// "1 · Create an API key": presets, store scope, the authorize link and the manual steps.
+pub fn discover_button(app: &App, tk: &Tk) -> El {
+    let pending = st(app).discovering.is_some();
+    let enabled = !pending && !super::submitting(app);
+    let label = t(if pending {
+        "connections:add.btcpay.checking"
+    } else {
+        "connections:add.btcpay.checkKey"
+    });
+    let b = button_busy(
+        tk,
+        "btcpay-discover",
+        Variant::Default,
+        Size::Sm,
+        pending,
+        None,
+        &label,
+        enabled,
+    );
+    if enabled {
+        b.on_press(run_discovery)
+    } else {
+        b
+    }
+}
+
+/// Key presets, store scope, the authorize link and the manual steps.
 fn key_step(app: &App, tk: &Tk) -> El {
     let s = st(app);
     let can_link = match mode(app) {
@@ -1469,152 +1643,175 @@ fn plan_view(
     });
     let mut out = col().w_full().gap(tk.r(0.75));
 
-    // Server and key cards.
-    let version = plan
-        .server
-        .as_ref()
-        .and_then(|x| x.version.clone())
-        .filter(|v| !v.is_empty());
-    let mut server_badges = row().gap(tk.r(0.375)).flex_wrap();
-    match plan.server.as_ref().and_then(|x| x.fully_synced) {
-        Some(false) => {
-            server_badges = server_badges.child(badge(
-                tk,
-                &t("connections:add.btcpay.server.notSynced"),
-                Some(Tone::Warning),
-                false,
-                false,
-            ))
-        }
-        Some(true) => {
-            server_badges = server_badges.child(badge(
-                tk,
-                &t("connections:add.btcpay.server.synced"),
-                None,
-                false,
-                false,
-            ))
-        }
-        None => {}
-    }
-    if let Some(tp) = transport {
-        server_badges = server_badges.child(badge(
-            tk,
-            &t(&format!("connections:add.btcpay.server.transport.{tp}")),
-            (tp == "http").then_some(Tone::Danger),
-            false,
-            false,
-        ));
-    }
-    let server_card = boxed(tk, tk.r(0.25), false)
-        .child(sm_medium(
-            tk,
-            match &version {
-                Some(v) => tr("connections:add.btcpay.server.version", &[("version", v)]),
-                None => t("connections:add.btcpay.server.versionUnknown"),
-            },
-        ))
-        .child(server_badges);
-    let scope_text = if key_info.scope == "selected_stores" {
-        tc(
-            "connections:add.btcpay.key.scope.selected_stores",
-            key_info.store_ids.as_ref().map_or(0, Vec::len),
-            &[],
-        )
-    } else {
-        let sc = if key_info.scope.is_empty() {
-            "unknown"
-        } else {
-            key_info.scope.as_str()
-        };
-        tdef(
-            &format!("connections:add.btcpay.key.scope.{sc}"),
-            &[],
-            &key_info.scope,
-        )
-    };
-    let mut key_card = boxed(tk, tk.r(0.25), false)
-        .child(sm_medium(
-            tk,
-            match key_info.label.as_deref().filter(|l| !l.is_empty()) {
-                Some(l) => tr("connections:add.btcpay.key.labelled", &[("label", l)]),
-                None => t("connections:add.btcpay.key.title"),
-            },
-        ))
-        .child(
-            row()
-                .gap(tk.r(0.375))
-                .flex_wrap()
-                .child(badge(
+    // Keep unsafe keys, insecure transport and sync problems visible.
+    let open = s.stores.connection_open
+        || plan.payment_methods.is_empty()
+        || risk != "read_only"
+        || transport == Some("http")
+        || plan.server.as_ref().and_then(|sv| sv.fully_synced) == Some(false)
+        || key_info
+            .excess_permissions
+            .as_ref()
+            .is_some_and(|p| !p.is_empty());
+    if open {
+        let version = plan
+            .server
+            .as_ref()
+            .and_then(|x| x.version.clone())
+            .filter(|v| !v.is_empty());
+        let mut server_badges = row().gap(tk.r(0.375)).flex_wrap();
+        match plan.server.as_ref().and_then(|x| x.fully_synced) {
+            Some(false) => {
+                server_badges = server_badges.child(badge(
                     tk,
-                    &tdef(
-                        &format!("connections:add.btcpay.key.risk.{risk}"),
-                        &[],
-                        &risk,
-                    ),
-                    Some(model::key_risk_tone(Some(&risk))),
+                    &t("connections:add.btcpay.server.notSynced"),
+                    Some(Tone::Warning),
                     false,
                     false,
                 ))
-                .child(badge(tk, &scope_text, None, false, false)),
-        );
-    if let Some(ex) = key_info
-        .excess_permissions
-        .as_ref()
-        .filter(|e| !e.is_empty())
-    {
-        key_card = key_card.child(xs(
-            tk,
-            tr(
-                "connections:add.btcpay.key.excess",
-                &[("permissions", &ex.join(", "))],
-            ),
-            tk.muted_fg,
-        ));
-    }
-    out = out.child(form::grid2(
-        tk.r(0.5),
-        vec![server_card.h_full(), key_card.h_full()],
-    ));
-
-    if key_info.known && risk == "read_only" {
-        let ink = form::tone_colors(tk, Tone::Neutral).2;
-        let mut parts = vec![xs(
-            tk,
-            t("connections:add.btcpay.key.readOnlyExplainer"),
-            ink,
-        )];
-        if let Some(url) = plan
-            .key_upgrade
-            .as_ref()
-            .and_then(|k| k.authorize_url.clone())
-        {
-            parts.push(
-                button(
+            }
+            Some(true) => {
+                server_badges = server_badges.child(badge(
                     tk,
-                    "btcpay-upgrade",
-                    Variant::Link,
-                    Size::Xs,
-                    Some(&I::EXTERNAL_LINK),
-                    &t("connections:add.btcpay.key.upgrade"),
-                    true,
-                )
-                .on_press(move |a: &mut App| stm(a).open_url = Some(url.clone())),
-            );
+                    &t("connections:add.btcpay.server.synced"),
+                    None,
+                    false,
+                    false,
+                ))
+            }
+            None => {}
         }
-        out = out.child(notice_with(tk, Tone::Neutral, parts));
-    }
-    if !plan.sibling_backends.is_empty() {
-        out = out.child(notice(
-            tk,
-            Tone::Neutral,
-            tr(
-                "connections:add.btcpay.key.siblings",
-                &[("names", &plan.sibling_backends.join(", "))],
-            ),
+        if let Some(tp) = transport {
+            server_badges = server_badges.child(badge(
+                tk,
+                &t(&format!("connections:add.btcpay.server.transport.{tp}")),
+                (tp == "http").then_some(Tone::Danger),
+                false,
+                false,
+            ));
+        }
+        let server_card = boxed(tk, tk.r(0.25), false)
+            .child(sm_medium(
+                tk,
+                match &version {
+                    Some(v) => tr("connections:add.btcpay.server.version", &[("version", v)]),
+                    None => t("connections:add.btcpay.server.versionUnknown"),
+                },
+            ))
+            .child(server_badges);
+        let scope_text = if key_info.scope == "selected_stores" {
+            tc(
+                "connections:add.btcpay.key.scope.selected_stores",
+                key_info.store_ids.as_ref().map_or(0, Vec::len),
+                &[],
+            )
+        } else {
+            let sc = if key_info.scope.is_empty() {
+                "unknown"
+            } else {
+                key_info.scope.as_str()
+            };
+            tdef(
+                &format!("connections:add.btcpay.key.scope.{sc}"),
+                &[],
+                &key_info.scope,
+            )
+        };
+        let mut key_card = boxed(tk, tk.r(0.25), false)
+            .child(sm_medium(
+                tk,
+                match key_info.label.as_deref().filter(|l| !l.is_empty()) {
+                    Some(l) => tr("connections:add.btcpay.key.labelled", &[("label", l)]),
+                    None => t("connections:add.btcpay.key.title"),
+                },
+            ))
+            .child(
+                row()
+                    .gap(tk.r(0.375))
+                    .flex_wrap()
+                    .child(badge(
+                        tk,
+                        &tdef(
+                            &format!("connections:add.btcpay.key.risk.{risk}"),
+                            &[],
+                            &risk,
+                        ),
+                        Some(model::key_risk_tone(Some(&risk))),
+                        false,
+                        false,
+                    ))
+                    .child(badge(tk, &scope_text, None, false, false)),
+            );
+        if let Some(ex) = key_info
+            .excess_permissions
+            .as_ref()
+            .filter(|e| !e.is_empty())
+        {
+            key_card = key_card.child(xs(
+                tk,
+                tr(
+                    "connections:add.btcpay.key.excess",
+                    &[("permissions", &ex.join(", "))],
+                ),
+                tk.muted_fg,
+            ));
+        }
+        out = out.child(form::grid2(
+            tk.r(0.5),
+            vec![server_card.h_full(), key_card.h_full()],
         ));
+
+        if key_info.known
+            && risk == "read_only"
+            && plan
+                .stores
+                .iter()
+                .any(|store| store.capability("wallet_history") == Some(false))
+        {
+            let ink = form::tone_colors(tk, Tone::Neutral).2;
+            let mut parts = vec![xs(
+                tk,
+                t("connections:add.btcpay.key.readOnlyExplainer"),
+                ink,
+            )];
+            if let Some(url) = plan
+                .key_upgrade
+                .as_ref()
+                .and_then(|k| k.authorize_url.clone())
+            {
+                parts.push(
+                    button(
+                        tk,
+                        "btcpay-upgrade",
+                        Variant::Link,
+                        Size::Xs,
+                        Some(&I::EXTERNAL_LINK),
+                        &t("connections:add.btcpay.key.upgrade"),
+                        true,
+                    )
+                    .on_press(move |a: &mut App| stm(a).open_url = Some(url.clone())),
+                );
+            }
+            out = out.child(notice_with(tk, Tone::Neutral, parts));
+        }
+        if !plan.sibling_backends.is_empty() {
+            out = out.child(notice(
+                tk,
+                Tone::Neutral,
+                tr(
+                    "connections:add.btcpay.key.siblings",
+                    &[("names", &plan.sibling_backends.join(", "))],
+                ),
+            ));
+        }
     }
     for w in &plan.warnings {
+        if !open
+            && model::warning_tone(&w.code) == Tone::Neutral
+            && w.severity.as_deref().is_none_or(|s| s == "info")
+        {
+            continue;
+        }
         let store = w
             .store_id
             .as_deref()
@@ -1629,125 +1826,13 @@ fn plan_view(
         };
         out = out.child(notice(tk, model::warning_tone(&w.code), msg));
     }
-    out = out.child(
-        col()
-            .w_full()
-            .gap(tk.r(0.25))
-            .child(sm_medium(tk, t("connections:add.btcpay.storesTitle")))
-            .child(xs(tk, t("connections:add.btcpay.storesBody"), tk.muted_fg)),
-    );
-    out = out.child(notice(
-        tk,
-        Tone::Neutral,
-        t("connections:add.btcpay.staleNote"),
-    ));
-
-    // Stores, each with its payment methods (`@container`: two columns from 36 rem).
-    let wide = cx
-        .layout_size("btcpay-stores")
-        .map(|[w, _]| w >= tk.r(36.0))
-        .unwrap_or(true);
-    let entries = model::plan_routes(plan, &s.choices, wallets);
-    let mut stores = col().key("btcpay-stores").w_full().gap(tk.r(0.75));
+    if !plan.payment_methods.is_empty() {
+        return out.child(stores::list(app, cx, tk, layer, plan, wallets));
+    }
     for store in &plan.stores {
-        let methods: Vec<(usize, &Method)> = plan
-            .payment_methods
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.store_id == store.id)
-            .collect();
-        let missing = STORE_CAPABILITIES
-            .iter()
-            .filter(|c| store.capability(c) == Some(false))
-            .count();
-        let mut ident = col()
-            .min_w(0.0)
-            .grow(1.0)
-            .child(
-                text(store.name.clone())
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .truncate(),
-            )
-            .child(mono11(tk, store.id.clone(), tk.muted_fg).truncate());
-        if let Some(f) = store_freshness_line(tk, store) {
-            ident = ident.child(f);
-        }
-        let mut caps = row().gap(tk.r(0.25)).flex_wrap();
-        for c in STORE_CAPABILITIES {
-            if let Some(v) = store.capability(c) {
-                let mut b = badge(
-                    tk,
-                    &t(&format!("connections:add.btcpay.capability.{c}")),
-                    None,
-                    false,
-                    !v,
-                );
-                if !v {
-                    b = b.help(t("connections:add.btcpay.capabilityMissing"));
-                }
-                caps = caps.child(b);
-            }
-        }
-        let mut card = boxed(tk, tk.r(0.5), false).child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .child(ident)
-                .child(caps),
-        );
-        if missing > 0 && store.capability("invoices") == Some(false) {
-            card = card.child(notice(
-                tk,
-                Tone::Warning,
-                t("connections:add.btcpay.reason.invoices_permission_missing"),
-            ));
-        }
-        if methods.is_empty() {
-            card = card.child(xs(tk, t("connections:add.btcpay.noMethods"), tk.muted_fg));
-        } else {
-            let mut list = col().w_full().gap(tk.r(0.5));
-            for (i, m) in methods {
-                list = list.child(render_method(
-                    app, cx, tk, layer, plan, &entries, i, m, wide,
-                ));
-            }
-            card = card.child(list);
-        }
-        stores = stores.child(card);
+        out = out.child(stores::manual_store(tk, store));
     }
-    out = out.child(stores);
-
-    if plan.payment_methods.is_empty() {
-        out = out.child(manual_box(app, cx, tk, layer, plan, issue, wallets));
-    } else {
-        let counts = model::summarize_routes(&entries);
-        let mut ul = col().w_full().gap(tk.r(0.125)).role("list");
-        for (i, a) in ACTIONS.iter().enumerate() {
-            if counts[i] > 0 {
-                ul = ul.child(
-                    xs(
-                        tk,
-                        tc(
-                            &format!("connections:add.btcpay.summary.{a}"),
-                            counts[i],
-                            &[],
-                        ),
-                        tk.muted_fg,
-                    )
-                    .role("listitem"),
-                );
-            }
-        }
-        out = out.child(
-            boxed(tk, tk.r(0.25), true)
-                .child(sm_medium(tk, t("connections:add.btcpay.summary.title")))
-                .child(ul),
-        );
-    }
+    out = out.child(manual_box(app, cx, tk, layer, plan, issue, wallets));
     if s.show_errors
         && let Some(i) = issue.filter(|i| *i != "discover_first" && *i != "manual_store_id")
     {
@@ -1847,7 +1932,7 @@ fn manual_box(
     );
     let mut second = vec![action_sel];
     if s.manual_action == "existing_wallet" {
-        let settle = model::settlement_wallet_options(wallets);
+        let settle = model::wallet_options_for_method(None, method_name.trim(), wallets);
         let opts: Vec<form::Opt> = settle
             .iter()
             .map(|w| (w.label.clone(), w.label.clone(), true, None))
@@ -1964,10 +2049,7 @@ fn fill_new(a: &mut App) {
 fn with_plan(a: &mut App, read_only: bool) {
     fill_new(a);
     let plan = synthetic_plan(read_only);
-    let wallets = wallet_options(a);
-    let s = stm(a);
-    s.choices = model::default_route_choices(&plan, &wallets);
-    s.plan = Some(plan);
+    install_plan(a, plan);
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
@@ -1992,6 +2074,108 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-add-btcpay-plan", |a| {
         scene_open(a);
         with_plan(a, true);
+    }),
+    // SYNTHETIC: a multi-page account, including Bark, Lightning and on-chain together.
+    ("wallets-add-btcpay-bulk", |a| {
+        scene_open(a);
+        fill_new(a);
+        a.reads.insert("ui.wallets.list".into(),crate::scene_reply(json!({"wallets":[{"label":"Treasury multisig","kind":"descriptor","chain":"bitcoin","id":"ms"}]}),None));
+        let mut plan = synthetic_plan(true);
+        plan.server.as_mut().unwrap().version = Some("2.4.7".into());
+        plan.warnings.clear();
+        plan.stores.clear();
+        plan.payment_methods.clear();
+        for (i, name) in [
+            "Vienna · Online shop",
+            "Donations",
+            "Events · Tickets",
+            "Graz · Café",
+            "Innsbruck · Café",
+            "Linz · Café",
+            "Memberships",
+            "Merchandise",
+            "Salzburg · Café",
+            "Vienna · Café",
+            "Workshops",
+            "Wholesale",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("store-{:02}", i + 1);
+            plan.stores.push(Store {
+                id: id.clone(),
+                name: name.into(),
+                ..Default::default()
+            });
+            let methods = [
+                ("BTC-CHAIN", "Bitcoin on-chain", "onchain", "wallet_source"),
+                ("BTC-LN", "Lightning", "lightning", "payment_ledger"),
+                ("BTC-ARK", "Bark (Ark)", "plugin", "wallet_source"),
+            ];
+            for (method, label, rail, action) in methods
+                .into_iter()
+                .skip(usize::from(i % 3 == 1))
+                .take(if i == 0 {
+                    3
+                } else if i % 3 == 1 {
+                    1
+                } else {
+                    2
+                })
+            {
+                plan.payment_methods.push(Method {
+                    store_id: id.clone(),
+                    payment_method_id: method.into(),
+                    label: label.into(),
+                    rail: rail.into(),
+                    enabled: true,
+                    sync_supported: rail == "onchain",
+                    ledger_group: (rail == "lightning").then(|| "lightning".into()),
+                    actions: Some(HashMap::from([(
+                        action.into(),
+                        model::Availability {
+                            available: true,
+                            ..Default::default()
+                        },
+                    )])),
+                    recommendation: Some(model::Recommendation {
+                        action: action.into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            }
+        }
+        for m in &mut plan.payment_methods {
+            if m.rail == "onchain" && ["store-01", "store-04"].contains(&m.store_id.as_str()) {
+                m.owned_by = Some(model::OwnedBy {
+                    wallet: "Treasury multisig".into(),
+                    wallet_id: "ms".into(),
+                });
+                m.recommendation = Some(model::Recommendation {
+                    action: "existing_wallet".into(),
+                    wallet: Some("Treasury multisig".into()),
+                    reason: Some("wallet_recognised".into()),
+                    ..Default::default()
+                });
+            }
+        }
+        install_plan(a, plan);
+        a.wallets.add.form.label = TextEdit::new("Roastery");
+        stm(a)
+            .stores
+            .checked
+            .extend(["store-01".into(), "store-03".into(), "store-04".into()]);
+    }),
+    ("wallets-add-btcpay-selected", |a| {
+        let (_, bulk) = SCENES
+            .iter()
+            .find(|(k, _)| *k == "wallets-add-btcpay-bulk")
+            .unwrap();
+        bulk(a);
+        stm(a).stores.only_checked = true;
+        stm(a).select = Some("btcpay-batch".into());
     }),
     ("wallets-add-btcpay-plan-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
@@ -2020,15 +2204,192 @@ pub const SCENES: &[crate::app::Scene] = &[
 mod discovery_tests {
     use super::*;
 
+    #[test]
+    fn new_pairings_exclude_archived_wallets() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.wallets.list".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "wallets": [
+                        {"label":"Retired","kind":"lnd","deprecated":true},
+                        {"label":"Active","kind":"lnd","deprecated":false}
+                    ]
+                }),
+                None,
+            ),
+        );
+        let options = wallet_options(&app);
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].label, "Active");
+    }
+
+    #[test]
+    fn an_explicit_label_equal_to_the_server_name_survives_rediscovery() {
+        let mut app = crate::app::tests::quiet_app();
+        app.wallets.add.form.label = TextEdit::new("west");
+        install_plan(
+            &mut app,
+            Plan {
+                backend: "west".into(),
+                ..Default::default()
+            },
+        );
+        stm(&mut app).label_edited = true;
+        reset_plan(&mut app);
+        install_plan(
+            &mut app,
+            Plan {
+                backend: "east".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.wallets.add.form.label.text, "west");
+    }
+
+    #[test]
+    fn payout_feedback_distinguishes_empty_missing_and_partial_results() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = crate::app::tests::quiet_app();
+        let reply = |values: Value| json!({"provenance":values});
+        let empty = created(
+            &mut app,
+            &reply(json!([{"payouts_available":true,"payouts_seen":0}])),
+        );
+        let missing = created(
+            &mut app,
+            &reply(json!([{"payouts_available":false,"payouts_seen":0}])),
+        );
+        let mixed = created(
+            &mut app,
+            &reply(
+                json!([{"payouts_available":false},{"payouts_available":true,"payouts_seen":3}]),
+            ),
+        );
+        assert!(empty.body.contains("0 payouts"));
+        assert!(!missing.body.contains("0 payouts"));
+        assert!(mixed.body.contains("3 payouts"));
+        assert!(matches!(mixed.tone, ToastTone::Warning));
+    }
+
+    #[test]
+    fn failed_rediscovery_clears_only_the_automatic_label() {
+        for (initial, expected) in [("west", "east"), ("Custom", "Custom")] {
+            let mut app = crate::app::tests::quiet_app();
+            app.wallets.add.form.label = TextEdit::new(initial);
+            install_plan(
+                &mut app,
+                Plan {
+                    backend: "west".into(),
+                    ..Default::default()
+                },
+            );
+            let kind = "ui.connections.btcpay.discover";
+            let tag = "wallets.btcpay.discover";
+            let (id, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+            stm(&mut app).discovering = Some(ticket);
+            app.deliver_as(
+                tag,
+                &id,
+                Reply {
+                    kind: kind.into(),
+                    data: Value::Null,
+                    error: Some("offline".into()),
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+            assert!(st(&app).plan_error.is_some());
+            install_plan(
+                &mut app,
+                Plan {
+                    backend: "east".into(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(app.wallets.add.form.label.text, expected);
+        }
+    }
+
+    #[test]
+    fn only_checked_stores_can_validate_create_or_remove_routes() {
+        let mut app = crate::app::tests::quiet_app();
+        with_plan(&mut app, true);
+        assert_eq!(selected_count(&app), 0);
+        assert!(submit(&mut app, "Shop").is_err());
+
+        // The unchecked store needs a wallet. Its validation must not block the café.
+        stm(&mut app).stores.checked.insert("store-cafe".into());
+        let routes = submit(&mut app, "Shop").unwrap()["routes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().all(|r| r["store_id"] == "store-cafe"));
+        assert_eq!(routes[0]["action"], "payment_ledger");
+        assert_eq!(routes[1]["action"], "provenance_only");
+
+        let key = model::route_key("store-cafe", "BTC-CHAIN");
+        stm(&mut app).choices.insert(key, Choice::new("skip", ""));
+        assert_eq!(
+            submit(&mut app, "Shop").unwrap()["routes"][1]["action"],
+            "skip"
+        );
+        stm(&mut app).stores.checked.clear();
+        assert!(draft(&app, "Shop").1.is_empty());
+        stm(&mut app).stores.checked.insert("store-cafe".into());
+        assert_eq!(
+            submit(&mut app, "Shop").unwrap()["routes"][1]["action"],
+            "skip"
+        );
+        with_plan(&mut app, true);
+        assert_eq!(selected_count(&app), 0);
+    }
+
+    #[test]
+    fn suggested_skip_does_not_remove_a_configured_method() {
+        let mut app = crate::app::tests::quiet_app();
+        fill_new(&mut app);
+        let mut plan = synthetic_plan(true);
+        plan.stores.remove(0);
+        plan.payment_methods.remove(0);
+        plan.payment_methods[1]
+            .recommendation
+            .as_mut()
+            .unwrap()
+            .action = "skip".into();
+        install_plan(&mut app, plan);
+        assert_eq!(selected_count(&app), 1);
+        let args = submit(&mut app, "Shop").unwrap();
+        assert_eq!(args["routes"].as_array().unwrap().len(), 1);
+        assert_eq!(args["routes"][0]["payment_method_id"], "BTC-LN");
+    }
+
+    #[test]
+    fn refresh_uses_the_applied_routes_after_the_dialog_changes() {
+        let mut app = crate::app::tests::quiet_app();
+        let reply = json!({
+            "routes": [{"action": "existing_wallet", "wallet": "Shared"},
+                       {"action": "existing_wallet", "wallet": "wallet-id"},
+                       {"action": "skip", "wallet": "Removed"}],
+            "wallets": [{"id":"bark-id","label":"Bark"}, {"id":"wallet-id","label":"Shared"},
+                         {"id":"wallet-id","label":"Shared"}]
+        });
+        assert_eq!(created(&mut app, &reply).sync, ["Bark", "Shared"]);
+    }
+
     /// Discovery of instance A answering after the server changed: A's plan is not installed
     /// for the current instance.
     #[test]
     fn an_earlier_instances_plan_is_not_installed() {
         let mut app = crate::app::tests::quiet_app();
-        stm(&mut app)
-            .discovering
-            .push_back("{\"server_url\":\"https://a.example\"}".into());
-        stm(&mut app).discover_pending = true;
+        let kind = "ui.connections.btcpay.discover";
+        let tag = "wallets.btcpay.discover";
+        let (old_id, old) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        stm(&mut app).discovering = Some(old);
+        reset(&mut app);
+        let (new_id, new) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        stm(&mut app).discovering = Some(new);
         let plan = Reply {
             kind: "ui.connections.btcpay.discover".into(),
             data: json!({"stores": []}),
@@ -2036,8 +2397,11 @@ mod discovery_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         };
-        on_reply(&mut app, "wallets.btcpay.discover", &plan);
+        app.deliver_as(tag, &old_id, plan.clone());
         assert!(st(&app).plan.is_none());
-        assert!(!st(&app).discover_pending);
+        assert!(st(&app).discovering.is_some());
+        app.deliver_as(tag, &new_id, plan);
+        assert!(st(&app).plan.is_some());
+        assert!(st(&app).discovering.is_none());
     }
 }
