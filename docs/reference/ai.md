@@ -2679,6 +2679,11 @@ a wallet affects future ownership checks and invalidates journals. It
 does not start a sync. A bare key needs evidence of the script type or
 the user's answer. Resolve ambiguity before applying.
 
+Kassiber compares the receive and change branches it would watch. Two
+descriptors can share a key and script type while deriving different
+addresses. A disjoint path can be proposed separately. Overlap with a
+current or retired wallet or another selection blocks the plan.
+
 `ui_chat_files_reference_plan` accepts a link reference, sheet number,
 cell and exact transaction id. The row must contain one transaction hash
 matching that payment. The confirmation shows the host and payment.

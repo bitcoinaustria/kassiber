@@ -784,6 +784,47 @@ fn adding_a_second_script_cannot_silently_duplicate_the_first() {
 }
 
 #[test]
+fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
+    // Spending watches /0/* and synthesized /1/* under the zpub encoding.
+    let xpub = standard_text(ZPUB);
+    let rows = ["2/*", "3/*", "1/*", "<1;2>/*", "0/123"]
+        .iter()
+        .enumerate()
+        .map(|(i, path)| row(i + 1, &[("A", &format!("wpkh([aabbccdd]{xpub}/{path})"))]))
+        .collect::<Vec<_>>();
+    let sheet = sheet(&rows, "");
+    let (_temp, path) = written("paths.xlsx", &xlsx(&[("Paths", "", sheet)], &[]));
+    let f = Fixture {
+        conn: book(None),
+        _temp,
+        path,
+    };
+    let out = f.keys(json!({"scan_to_index": 1}), Access::Full);
+    assert_eq!(key(&out, "K1")["book"]["status"], "partial");
+    assert_eq!(key(&out, "K3")["book"]["status"], "in_book");
+    let blocked = f.plan(json!({"wallets": [{"key":"K3"}, {"key":"K4"}, {"key":"K5"}]}));
+    assert_eq!(
+        blocked["wallets"][0]["blockers"][0]["code"],
+        "already_in_book"
+    );
+    for i in [1, 2] {
+        assert_eq!(
+            blocked["wallets"][i]["blockers"][0]["code"],
+            "overlapping_wallet"
+        );
+    }
+    let selection = json!({"wallets": [{"key":"K1"}, {"key":"K2"}]});
+    let plan = f.plan(selection.clone());
+    assert_eq!(plan["ready"], true, "{plan}");
+    f.apply(selection.clone(), &plan).unwrap();
+    let replay = f.plan(selection);
+    assert_eq!(
+        replay["wallets"][0]["blockers"][0]["code"],
+        "already_in_book"
+    );
+}
+
+#[test]
 fn overlapping_scripts_in_one_plan_are_blocked_despite_different_order() {
     let f = Fixture::new(None);
     let plan = f.plan(json!({"wallets":[

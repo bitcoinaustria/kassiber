@@ -236,7 +236,7 @@ fn compute(
     let in_book = BookKeys::load(book.conn, book.profile_id)?;
     let bound = book_network(book)?;
     let mut derivation = None;
-    let mut planned: Vec<(Vec<Vec<u8>>, Vec<String>)> = vec![];
+    let mut planned = BTreeSet::new();
     let mut labels: BTreeSet<String> = BTreeSet::new();
     let mut shown = vec![];
     let mut work = vec![];
@@ -328,9 +328,11 @@ fn compute(
             (stated, "stated")
         };
         let kinds: Vec<&str> = types.iter().map(String::as_str).collect();
+        let built = key.config(&kinds);
+        let branches = built.as_ref().map(keys::branches).unwrap_or_default();
         // Already watched, or twice in this plan.
         let mut already = None;
-        if let Some((wallet_id, label)) = in_book.watched(key, &kinds) {
+        if let Some((wallet_id, label)) = in_book.watched(&branches) {
             blockers.push(json!({
                 "code": "already_in_book",
                 "message": "A wallet of this book already watches this key; nothing to add.",
@@ -338,8 +340,8 @@ fn compute(
                 "wallet_id": wallet_id,
             }));
             already = Some((wallet_id, label));
-        } else if in_book.overlaps(key, &kinds) {
-            blockers.push(blocker("overlapping_wallet","An existing or retired wallet covers part of this selection. Review its history and select only missing script types."));
+        } else if in_book.overlaps(key, &branches) {
+            blockers.push(blocker("overlapping_wallet","An existing or retired wallet may cover part of this selection. Review its history and select only missing branches."));
         } else {
             let (_, relations) = in_book.of(key);
             for mut wallet in relations {
@@ -348,16 +350,13 @@ fn compute(
                 warnings.push(wallet);
             }
         }
-        let identity = (key.ids().to_vec(), types.clone());
-        if planned.iter().any(|(ids, scripts)| {
-            *ids == identity.0 && scripts.iter().any(|kind| types.contains(kind))
-        }) {
+        if keys::intersect(&planned, &branches) {
             blockers.push(blocker(
                 "same_wallet_twice",
-                "Another wallet in this plan uses the same keys with overlapping script types. Keep one wallet.",
+                "Another wallet in this plan watches an overlapping branch. Keep one wallet.",
             ));
         }
-        planned.push(identity);
+        planned.extend(branches);
         // The label.
         let label = entry.label.clone().unwrap_or_else(|| {
             let place = match (sheet_name(workbook, key), cell_of(key)) {
@@ -399,7 +398,7 @@ fn compute(
         // create will check it.
         let mut config = Json::Null;
         if blockers.is_empty() {
-            match key.config(&kinds) {
+            match built {
                 Ok(mut built) => {
                     built["network"] = json!(network);
                     let checked =
