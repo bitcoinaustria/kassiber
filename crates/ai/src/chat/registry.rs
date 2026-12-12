@@ -55,7 +55,8 @@ struct State {
     session_allows: Vec<(String, SessionAllows)>,
     /// History fingerprint → the note of a turn that ran out of rounds
     /// (`resume.rs`), oldest first, at most `resume::MAX_NOTES`.
-    cut_off_notes: Vec<(String, String)>,
+    /// None marks conflicting outcomes for indistinguishable histories.
+    cut_off_notes: Vec<(String, Option<String>)>,
 }
 
 /// `_session_allows_locked(session_id)`: the session's set, most recently
@@ -249,9 +250,18 @@ impl ActiveChats {
     /// turn, bound to the visible history it ended with.
     pub fn remember_cut_off(&self, fingerprint: &str, note: String) {
         let mut state = self.lock();
-        state
+        // Two callers of one saved chat may have sent the same visible text
+        // with different files. Never pick one caller's outcomes by recency.
+        let mut note = Some(note);
+        if let Some(i) = state
             .cut_off_notes
-            .retain(|(known, _)| known != fingerprint);
+            .iter()
+            .position(|(key, _)| key == fingerprint)
+        {
+            if state.cut_off_notes.remove(i).1 != note {
+                note = None;
+            }
+        }
         state.cut_off_notes.push((fingerprint.to_owned(), note));
         let over = state
             .cut_off_notes
@@ -268,7 +278,7 @@ impl ActiveChats {
             .cut_off_notes
             .iter()
             .find(|(known, _)| known == fingerprint)
-            .map(|(_, note)| note.clone())
+            .and_then(|(_, note)| note.clone())
     }
 
     /// `record_consent(target_request_id, call_id, decision)`.
@@ -320,8 +330,11 @@ mod tests {
         let chats = ActiveChats::default();
         assert_eq!(chats.cut_off_note(None), None);
         chats.remember_cut_off("h1", "first".into());
+        chats.remember_cut_off("h1", "first".into());
+        assert_eq!(chats.cut_off_note(Some("h1")).as_deref(), Some("first"));
         chats.remember_cut_off("h1", "again".into());
-        assert_eq!(chats.cut_off_note(Some("h1")).as_deref(), Some("again"));
+        chats.remember_cut_off("h1", "again".into());
+        assert_eq!(chats.cut_off_note(Some("h1")), None);
         assert_eq!(chats.cut_off_note(Some("h2")), None);
         for n in 0..super::super::resume::MAX_NOTES {
             chats.remember_cut_off(&format!("x{n}"), n.to_string());
