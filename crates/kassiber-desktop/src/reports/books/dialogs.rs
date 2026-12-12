@@ -46,6 +46,7 @@ pub fn request_create_profile(app: &mut App, ws: &Workspace, source: Option<&Pro
     b.dialog = Some(Dialog::CreateProfile {
         ws: ws.id.clone(),
         source: source.map(|p| p.id.clone()),
+        pool: model::default_pool_scope(&country),
         country,
         method,
     });
@@ -100,11 +101,21 @@ pub fn set_country(app: &mut App, c: &str) {
     let b = &mut app.reports.books;
     b.error = None;
     if let Some(Dialog::CreateProfile {
-        country, method, ..
+        country,
+        method,
+        pool,
+        ..
     }) = b.dialog.as_mut()
     {
+        *pool = model::default_pool_scope(c);
         *country = c.to_owned();
         *method = model::default_method(c);
+    }
+}
+
+fn set_pool(app: &mut App, value: &str) {
+    if let Some(Dialog::CreateProfile { pool, .. }) = app.reports.books.dialog.as_mut() {
+        *pool = value.to_owned();
     }
 }
 
@@ -142,6 +153,7 @@ pub fn submit(app: &mut App) {
             source,
             country,
             method,
+            pool,
         } => {
             if label.is_empty() {
                 app.reports.books.error = Some(t("onboarding:books.create.errorEmptyName"));
@@ -153,6 +165,7 @@ pub fn submit(app: &mut App) {
                 None => {
                     args["tax_country"] = json!(country);
                     args["gains_algorithm"] = json!(method);
+                    args["cost_basis_pool_scope"] = json!(pool);
                 }
             }
             send(
@@ -450,6 +463,7 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
             source,
             country,
             method,
+            pool,
         } => {
             let w = profiles.workspace(ws);
             let src = source
@@ -583,6 +597,30 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
                 ));
                 if country == "at" {
                     m = m.child(note(tk, &t("onboarding:books.create.austrianMethodNote")));
+                }
+                if let Some(c) = model::country(country) {
+                    let opts = c
+                        .pool_scopes
+                        .iter()
+                        .map(|s| (s.to_string(), model::pool_scope_label(s), false))
+                        .collect();
+                    m = m.child(select_field(
+                        app,
+                        tk,
+                        &mut inner,
+                        "pool",
+                        &t("onboarding:books.settings.pool.label"),
+                        &model::pool_scope_label(pool),
+                        false,
+                        opts,
+                        pool,
+                        !busy && c.pool_scopes.len() > 1,
+                        true,
+                        set_pool,
+                    ));
+                    if let Some(help) = model::pool_scope_help(pool) {
+                        m = m.child(note(tk, &help));
+                    }
                 }
                 body = body.child(m);
             }
