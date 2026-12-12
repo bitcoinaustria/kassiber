@@ -258,6 +258,16 @@ pub fn policy_identity(config: &Value) -> Value {
 }
 pub fn sync_identity(config: &Value) -> Value {
     let mut config = config.clone();
+    // Discovery can rename a store without changing what the wallet
+    // observes. Keep backend, store ID and payment method significant.
+    if let Some(routes) = config
+        .get_mut("btcpay_provenance")
+        .and_then(Value::as_array_mut)
+    {
+        for route in routes.iter_mut().filter_map(Value::as_object_mut) {
+            route.remove("store_name");
+        }
+    }
     config.as_object_mut().unwrap().remove("deprecated");
     // Accounting configuration: binding a wallet to a platform changes how
     // its rows book, not what its source observes.

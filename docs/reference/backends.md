@@ -600,7 +600,8 @@ wallet you already track.
   wallet cannot redirect its stores to another wallet with the old name.
   Eligible on-chain wallets include Wasabi, Samourai and Ledger Live file
   wallets on the matching chain. A saved store name updates the other
-  mappings of that same store and backend.
+  mappings of that same store and backend. A name change alone keeps
+  the wallet's sync checkpoint and UTXO inventory intact.
 - Saving loads invoice records for the active routes. If some stores cannot
   supply payouts, the result flags the payout count as incomplete.
   **Refresh wallets after

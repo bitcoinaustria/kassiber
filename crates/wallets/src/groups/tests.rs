@@ -467,6 +467,14 @@ fn a_partial_discovery_updates_the_whole_store_but_keeps_other_servers_separate(
         {"backend":"east","store_id":"S","store_name":"Other"}]}"#,
     );
     wallet(&conn, "p", "liquid", "Z", "custom", "{}");
+    conn.execute_batch(
+        "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,txid,vout,outpoint,asset,
+         amount,chain,network,confirmation_status,first_seen_at,last_seen_at)
+         VALUES('u','ws','p','btc','t',0,'t:0','BTC',1,'bitcoin','main','confirmed','fixed','fixed');
+         INSERT INTO wallet_utxo_refreshes(wallet_id,workspace_id,profile_id,backend_name,
+         backend_kind,chain,network,observed_count,active_count,last_seen_at)
+         VALUES('btc','ws','p','node','electrum','bitcoin','main',1,1,'fixed');",
+    ).unwrap();
     let scope = setup::Scope {
         workspace_id: "ws",
         profile_id: "p",
@@ -480,6 +488,16 @@ fn a_partial_discovery_updates_the_whole_store_but_keeps_other_servers_separate(
         ("payment_method_id", s("LBTC-CHAIN")),
     ]);
     setup::apply_routes(&conn, &scope, "west", &[route], "Shop").unwrap();
+    let inventory = || {
+        conn.query_row(
+            "SELECT count(*) FROM wallet_utxos JOIN wallet_utxo_refreshes USING(wallet_id)
+         WHERE wallet_id='btc' AND amount=1 AND active_count=1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(inventory(), 1);
     let groups = groups(&conn, "p").unwrap();
     assert_eq!(groups.len(), 2);
     for g in groups {
@@ -488,6 +506,15 @@ fn a_partial_discovery_updates_the_whole_store_but_keeps_other_servers_separate(
             Some(if g.backend == "west" { "New" } else { "Other" })
         );
     }
+    // A real change to the set of linked stores still resets inventory.
+    let link = dict([
+        ("store_id", s("second")),
+        ("action", s("existing_wallet")),
+        ("wallet", s("btc")),
+        ("payment_method_id", s("BTC-CHAIN")),
+    ]);
+    setup::apply_routes(&conn, &scope, "west", &[link], "Shop").unwrap();
+    assert_eq!(inventory(), 0);
 }
 
 #[test]
