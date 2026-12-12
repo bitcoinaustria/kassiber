@@ -715,11 +715,8 @@ pub fn run(
                         None,
                         (&namespace, build.version, &mut diagnostics),
                         |book, _| {
-                            // The personal sample ships observations only. Use the same
-                            // local journal computation as a newly imported book.
-                            if kassiber_envelope::get(&payload, "example") == Some(&kassiber_envelope::s("private")) {
-                                book.auto_process_journals()?;
-                            }
+                            // Both examples add local observations to the fresh copy.
+                            book.auto_process_journals()?;
                             index = book.chain_analysis_ops(
                                 None,
                                 None,

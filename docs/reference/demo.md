@@ -8,19 +8,19 @@ with sample prices, separate from the user's books.
   January 2024 through November 2026. Monthly purchases, spending and two
   sales run through the regular journal engine. There are no stores.
 - **Business demo** opens the original roastery book with four BTCPay stores
-  on two sample domains. Open **Wallets & sources → Filters → Group by store**.
+  on two sample domains. Open **Wallets & sources → Stores**.
   Café Wien and Online shop share the Merchant 2022 wallet, Tasting tickets
   uses the earlier Merchant wallet, and Wholesale uses Liquid Payments.
-  Café Wien also keeps Lightning invoice records only. **Manage** shows
-  the payment methods and sample record counts. The 72 invoices and payments
-  refer to existing receipts and add no new balance. The domains have no
-  configured server, credentials or live sync.
+  Online shop maps Lightning to a separate LND wallet. Café Wien uses a
+  Bark (Ark) wallet for BTC-ARK and keeps Lightning invoices as records only.
+  **Manage** shows the payment methods and sample record counts. The 72
+  invoice and payment pairs refer to existing receipts and add no new balance.
 
 ## The roastery
 
 The book `Regtest Demo` represents a small, invented Austrian
-roastery holding about 13 BTC across thirteen
-wallets on Bitcoin and Liquid from 2017 to 2026. Exchange purchases fund the
+roastery holding about 13 BTC. Its active profile has 18 wallet connections
+and covers 2017 to 2026. Exchange purchases fund the
 treasury, customers pay the merchant wallet, the hot wallets are swept to
 treasury and cold storage, wallets are rotated to newer script types, and rent,
 payroll, hosting, tax advice, contractors and hardware are paid in bitcoin,
@@ -28,9 +28,15 @@ each with its sample invoice or payslip attached. It also holds reviewed
 custody, source-of-funds cases, filed reports and evidence, priced with
 synthetic regtest rates. It is an Austrian book (moving average): coins
 bought before 1 March 2021 are Altbestand, so its reports show tax-free
-disposals beside taxable Neubestand gains. Every Bitcoin transaction's
-graph is complete offline; only Liquid's confidential amounts stay hidden. It is a
-disposable copy, kept apart from the user's own books.
+disposals beside taxable Neubestand gains. Every on-chain Bitcoin transaction's
+graph is complete offline. Liquid's confidential amounts stay hidden.
+
+The sample adds eight November 2026 transactions after the original history.
+Bitstamp and Bitvavo each have two purchases in a sample statement. The LND
+and Bark wallets each have two sales receipts, separate from the 72 invoices.
+The watch-only 2-of-3 multisig reserve starts empty. The journal engine
+processes the new activity when creating the copy. Existing filed reports
+stay as they were.
 
 ## Starting it
 
@@ -94,9 +100,11 @@ rows. Its wallets have no source path. The bundled business book has no sync
 backend. The payload build removed every backend row and the default backend,
 set backend setup to manual, and tombstoned the built-in public defaults, so
 none of them is added on open. It also removed the generator's wallet
-`backend` and `source_file` keys. As a result:
+`backend` and `source_file` keys. The local sample builder uses reserved
+`.example` names to identify the LND node and the BTCPay stores. These
+names have no server configuration, credentials or live connection.
 
-- live wallet sync in the business example fails closed with `backend_not_configured`;
+- live wallet sync in the business example cannot reach a server;
 - the desktop's title-bar **Outbound connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
@@ -216,7 +224,8 @@ file. The analysis index and AI tables are stripped; journals, rates, filed
 reports and transaction graph references (`transaction_graph_cache`) are
 kept. Attachment files travel in a staging table (`demo_payload_files`) that
 `projects demo` extracts and drops. The local sample builder in
-`crates/kassiber/src/real_store/demo/samples.rs` adds the store links and
+`crates/kassiber/src/real_store/demo/samples.rs` adds five wallets, eight
+transactions and the store links when creating a copy. It
 uses the BTCPay provenance writer for sample invoices and payments.
 The same module builds Private independently using a fresh schema.
 

@@ -673,7 +673,10 @@ mod tests {
             0
         );
         assert_eq!(
-            count("SELECT count(*) FROM wallets WHERE json_extract(config_json, '$.backend') IS NOT NULL"),
+            count("SELECT count(*) FROM wallets WHERE json_extract(config_json, '$.source_file') IS NOT NULL
+                   OR json_extract(config_json, '$.backend') IS NOT NULL AND NOT (
+                       (id='demo-lnd' AND json_extract(config_json, '$.backend')='lnd.roastery.example')
+                    OR (id='demo-bark' AND json_extract(config_json, '$.backend')='pay.roastery.example'))"),
             0
         );
         let attachment: String = conn
