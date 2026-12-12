@@ -141,6 +141,7 @@ fn inspect_store(
     grant: &KeyGrant,
     major: Option<i64>,
     version: Option<(i64, i64)>,
+    bark_supported: bool,
 ) -> Result<StoreResult> {
     let store_id = from_py(&text(field(&entry, "id")));
     let mut capabilities = if grant.known {
@@ -272,8 +273,59 @@ fn inspect_store(
         }
         result.methods.push(method);
     }
+    if bark_supported && field(&capabilities, "wallet_history") != &Value::Bool(false) {
+        if let Some(method) = unlisted_bark_wallet(reads, &store_py, &result.methods)? {
+            result.methods.push(method);
+        }
+    }
     bark_network(&mut result.methods);
     Ok(result)
+}
+
+/// A store can switch Ark checkout off while its Bark wallet still settles
+/// its Lightning payments: BTCPay then lists `BTC-LN` (or LNURL) but no
+/// `BTC-ARK`. Such a store's Bark wallet is asked for once, inside this
+/// inspection, and offered with checkout off (`enabled: false`) when the
+/// plugin serves its history, or with `wallet_history_error: "unavailable"`
+/// while barkd is unreachable. No Bark set up for the store, a plugin before
+/// 0.10 (`not_served`) or a key that cannot view it (`missing_permission`)
+/// offer nothing: none of them shows that the store has a Bark wallet.
+fn unlisted_bark_wallet(
+    reads: Reads<'_>,
+    store_id: &PyStr,
+    listed: &[Value],
+) -> Result<Option<Value>> {
+    let bark = s(methods::BARK_PAYMENT_METHOD_ID);
+    let lightning = [s(methods::RAIL_LIGHTNING), s(methods::RAIL_LNURL)];
+    if listed
+        .iter()
+        .any(|method| field(method, "payment_method_id") == &bark)
+        || !listed.iter().any(|method| {
+            truthy(field(method, "enabled")) && lightning.contains(field(method, "rail"))
+        })
+    {
+        return Ok(None);
+    }
+    let (available, error) =
+        match super::fetch::bark_wallet_history_status(reads, &from_py(store_id))? {
+            None => (Value::Bool(true), Value::Null),
+            Some("unavailable") => (Value::Null, s("unavailable")),
+            Some(_) => return Ok(None),
+        };
+    let raw = dict([("paymentMethodId", bark), ("enabled", Value::Bool(false))]);
+    let Some(mut method) = normalize::normalize_payment_method(store_id, &raw) else {
+        return Ok(None);
+    };
+    for (key, value) in [
+        ("wallet_history_available", available),
+        ("wallet_fingerprint", Value::Null),
+        ("network", Value::Null),
+        ("preview_error", Value::Null),
+        ("wallet_history_error", error),
+    ] {
+        set(&mut method, key, value);
+    }
+    Ok(Some(method))
 }
 
 /// No Bark field names the network, so a store's `BTC-ARK` method takes the
@@ -342,6 +394,8 @@ pub fn inspect(reads: Reads<'_>) -> Result<Inspection> {
         }
     }
     let major = major_version(&version);
+    // Plugins before 0.10 named it `BARK`, which `canonical` maps here too.
+    let bark_supported = supported.contains(&s(methods::BARK_PAYMENT_METHOD_ID));
     let server = dict([
         ("version", version.clone().map_or(Value::Null, s)),
         (
@@ -435,7 +489,7 @@ pub fn inspect(reads: Reads<'_>) -> Result<Inspection> {
     let mut previews = Vec::new();
     for entry in stores {
         let id = from_py(&text(field(&entry, "id")));
-        let result = inspect_store(reads, entry, &grant, major, wallet_version)?;
+        let result = inspect_store(reads, entry, &grant, major, wallet_version, bark_supported)?;
         public_stores.push(result.store);
         payment_methods.extend(result.methods);
         if !result.previews.is_empty() {
@@ -519,4 +573,181 @@ pub fn inspect(reads: Reads<'_>) -> Result<Inspection> {
         previews,
         grant,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kassiber_net::{test_support::HandledProvider, Consent, Gate, Ledger, Offline};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const LIGHTNING: &str = r#"[{"paymentMethodId":"BTC-LN","enabled":true}]"#;
+
+    /// Inspects a fixture server, with a consent bound to another request
+    /// unless `right_consent`. Returns the payment methods and the paths asked.
+    fn inspect_fixture(
+        supported: &'static str,
+        stores: &'static [(&'static str, &'static str, u16)],
+        right_consent: bool,
+    ) -> (Option<Vec<Value>>, Vec<String>) {
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let recorded = hits.clone();
+        let server = HandledProvider::start(move |request| {
+            assert_eq!(request.method, "GET");
+            let target = request.target.clone();
+            recorded.lock().unwrap().push(target.clone());
+            let store = |suffix: &str| {
+                stores
+                    .iter()
+                    .find(|(id, _, _)| target == format!("/api/v1/stores/{id}/{suffix}"))
+            };
+            let (status, body) = if target == "/api/v1/server/info" {
+                (
+                    200,
+                    format!(r#"{{"version":"2.4.7","supportedPaymentMethods":{supported}}}"#),
+                )
+            } else if target == "/api/v1/api-keys/current" {
+                (404, "{}".into())
+            } else if target == "/api/v1/stores" {
+                let ids: Vec<String> = stores
+                    .iter()
+                    .map(|(id, _, _)| format!(r#"{{"id":"{id}"}}"#))
+                    .collect();
+                (200, format!("[{}]", ids.join(",")))
+            } else if let Some((_, methods, _)) = store("payment-methods?onlyEnabled=true") {
+                (200, (*methods).to_owned())
+            } else if let Some((_, _, wallet)) = store("payment-methods/BTC-ARK/wallet") {
+                (*wallet, r#"{"balance":"0.01"}"#.to_owned())
+            } else {
+                (400, "{}".into())
+            };
+            (status, body)
+        })
+        .unwrap();
+        let client = |binding| {
+            super::super::client::Greenfield::from_backend(
+                &serde_json::json!({"url": server.base(), "token": "fixture-key"}),
+                Gate::new(|| Offline::Online, Ledger::default()),
+                "test",
+                binding,
+                None,
+            )
+            .unwrap()
+        };
+        let asked = client([1; 32]);
+        let consenting = if right_consent {
+            client([1; 32])
+        } else {
+            client([2; 32])
+        };
+        let consent = Consent::explicit_trigger(consenting.request());
+        let result = inspect(Reads {
+            client: &asked,
+            consent: &consent,
+            deadline: Instant::now() + Duration::from_secs(30),
+            progress: None,
+        });
+        if right_consent {
+            if let Err(error) = &result {
+                panic!("{error:?}");
+            }
+        }
+        let methods = result.ok().map(|inspection| {
+            let Value::List(methods) = field(&inspection.public, "payment_methods").clone() else {
+                panic!("missing payment methods");
+            };
+            methods
+        });
+        let hits = hits.lock().unwrap().clone();
+        (methods, hits)
+    }
+
+    fn bark_methods(methods: &[Value]) -> Vec<(String, Value, Value, Value)> {
+        methods
+            .iter()
+            .filter(|method| field(method, "payment_method_id") == &s("BTC-ARK"))
+            .map(|method| {
+                (
+                    from_py(&text(field(method, "store_id"))),
+                    field(method, "enabled").clone(),
+                    field(method, "wallet_history_available").clone(),
+                    field(method, "wallet_history_error").clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lightning_store_with_ark_checkout_off_offers_its_bark_wallet() {
+        let stores: &[(&str, &str, u16)] = &[
+            ("bark", LIGHTNING, 200),
+            ("down", LIGHTNING, 503),
+            ("none", LIGHTNING, 404),
+            ("denied", LIGHTNING, 403),
+            ("quiet", "[]", 200),
+        ];
+        let supported = r#"["BTC-CHAIN","BTC-LN","BTC-ARK"]"#;
+        // A consent bound to another request asks nothing.
+        let (methods, hits) = inspect_fixture(supported, stores, false);
+        assert!(methods.is_none());
+        assert!(hits.is_empty(), "{hits:?}");
+
+        let (methods, hits) = inspect_fixture(supported, stores, true);
+        assert_eq!(
+            bark_methods(&methods.unwrap()),
+            vec![
+                (
+                    "bark".into(),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                    Value::Null
+                ),
+                (
+                    "down".into(),
+                    Value::Bool(false),
+                    Value::Null,
+                    s("unavailable")
+                ),
+            ]
+        );
+        // A store without Lightning is never asked.
+        assert!(!hits
+            .iter()
+            .any(|hit| hit.starts_with("/api/v1/stores/quiet/payment-methods/BTC-ARK")));
+        for store in ["bark", "none", "denied"] {
+            let path = format!("/api/v1/stores/{store}/payment-methods/BTC-ARK/wallet");
+            assert_eq!(
+                hits.iter().filter(|hit| **hit == path).count(),
+                1,
+                "{hits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_listed_bark_method_or_a_server_without_bark_asks_nothing_extra() {
+        let listed: &[(&str, &str, u16)] = &[(
+            "bark",
+            r#"[{"paymentMethodId":"BTC-LN","enabled":true},{"paymentMethodId":"BTC-ARK","enabled":true}]"#,
+            200,
+        )];
+        let (methods, hits) = inspect_fixture(r#"["BTC-LN","BTC-ARK"]"#, listed, true);
+        assert_eq!(
+            bark_methods(&methods.unwrap()),
+            vec![(
+                "bark".into(),
+                Value::Bool(true),
+                Value::Bool(true),
+                Value::Null
+            )]
+        );
+        let wallet = "/api/v1/stores/bark/payment-methods/BTC-ARK/wallet";
+        assert_eq!(hits.iter().filter(|hit| *hit == wallet).count(), 1);
+
+        let lightning: &[(&str, &str, u16)] = &[("bark", LIGHTNING, 200)];
+        let (methods, hits) = inspect_fixture(r#"["BTC-CHAIN","BTC-LN"]"#, lightning, true);
+        assert!(bark_methods(&methods.unwrap()).is_empty());
+        assert!(!hits.iter().any(|hit| hit.contains("BTC-ARK")), "{hits:?}");
+    }
 }

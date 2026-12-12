@@ -5,7 +5,8 @@
 # cannot reach the internet: BTCPay (rates, Branta lookups, plugin update
 # checks), barkd, captaind and both CLN nodes only see each other. A small
 # forwarder on a second network is the only way in, and it publishes the
-# bitcoind RPC, BTCPay and the Esplora API on 127.0.0.1.
+# bitcoind RPC, BTCPay, the Esplora API and electrs' Electrum port on
+# 127.0.0.1.
 #
 # Images: captaind, cln-hold and bark come from Second's regtest compose
 # (bark repo, contrib/docker); electrs is an Esplora-API electrs that barkd
@@ -288,7 +289,7 @@ services:
       - default
       - edge
     environment:
-      FORWARDS: "18443=bitcoind:18443,49392=btcpayserver:49392,3002=electrs:3002"
+      FORWARDS: "18443=bitcoind:18443,49392=btcpayserver:49392,3002=electrs:3002,60401=electrs:60401"
     configs:
       - source: edge_forward_py
         target: /forward.py
@@ -297,6 +298,7 @@ services:
       - "127.0.0.1:${KASSIBER_REGTEST_RPC_PORT:?}:18443"
       - "127.0.0.1:${KASSIBER_REGTEST_BTCPAY_PORT:?}:49392"
       - "127.0.0.1:${KASSIBER_REGTEST_BARK_ESPLORA_PORT:?}:3002"
+      - "127.0.0.1:${KASSIBER_REGTEST_BARK_ELECTRUM_PORT:?}:60401"
 
 volumes:
   bark-electrs-regtest:

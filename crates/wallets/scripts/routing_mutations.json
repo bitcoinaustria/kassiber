@@ -1527,5 +1527,65 @@
       "test_bark_setup_and_inspection_like_python"
     ],
     "rule": "A Bark wallet source takes the server's on-chain network."
+  },
+  {
+    "id": "routing-bark-checkout-off-not-disabled",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "is_some_and(|v| !truthy(v)) && !bark_method {",
+    "replace": "is_some_and(|v| !truthy(v)) {",
+    "expect_failing": [
+      "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
+    ],
+    "rule": "A Bark wallet found with Ark checkout off is recommended, not skipped as disabled."
+  },
+  {
+    "id": "routing-declared-network-bark-source",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "if !(action == \"payment_ledger\" || action == \"wallet_source\" && bark)",
+    "replace": "if !(action == \"payment_ledger\")",
+    "expect_failing": [
+      "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
+    ],
+    "rule": "A Bark wallet source with no address evidence takes the BTCPay backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-setup-cli",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "    let declared = setup::unbound_declaration(book.conn, &profile, &backend)?;\n    setup::fill_declared_network(&mut routes, declared.as_deref());\n",
+    "replace": "",
+    "expect_failing": [
+      "a_store_with_ark_checkout_off_sets_up_its_bark_wallet"
+    ],
+    "rule": "`btcpay setup` gives a Lightning-only store's routes the backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-account",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "    let declared = setup::unbound_declaration(book.conn, &profile, &candidate.backend)?;\n    setup::fill_declared_network(&mut routes, declared.as_deref());\n",
+    "replace": "",
+    "expect_failing": [
+      "the_desktop_setup_gives_routes_the_new_instance_network"
+    ],
+    "rule": "The desktop's account setup gives a Lightning-only store's routes the backend's declared network."
+  },
+  {
+    "id": "routing-declared-network-new-instance",
+    "file": "crates/wallets/src/btcpay/create.rs",
+    "find": "\"token\": key, \"network\": network}",
+    "replace": "\"token\": key}",
+    "expect_failing": [
+      "the_desktop_setup_gives_routes_the_new_instance_network"
+    ],
+    "rule": "A BTCPay instance created during setup declares, for its routes, the network it is saved with."
+  },
+  {
+    "id": "routing-declared-network-bound-book",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "    if field(&book_network(conn, profile_id)?, \"state\") == &s(\"bound\") {\n        return Ok(None);\n    }\n",
+    "replace": "",
+    "expect_failing": [
+      "a_bound_book_keeps_giving_its_network"
+    ],
+    "rule": "A book bound to a network keeps giving it to BTCPay routes no address proves; the backend's declaration does not override it."
   }
 ]

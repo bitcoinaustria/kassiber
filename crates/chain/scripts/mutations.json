@@ -1371,5 +1371,25 @@
       "bark_method_network_comes_only_from_certain_store_peers"
     ],
     "rule": "A tb1 test prefix never gives a Bark method a network."
+  },
+  {
+    "id": "btcpay-bark-checkout-off-only-served",
+    "file": "crates/chain/src/btcpay/discovery.rs",
+    "find": "            Some(_) => return Ok(None),\n",
+    "replace": "            Some(_) => (Value::Bool(false), Value::Null),\n",
+    "expect_failing": [
+      "a_lightning_store_with_ark_checkout_off_offers_its_bark_wallet"
+    ],
+    "rule": "With Ark checkout off, only a served or unreachable Bark wallet is offered; a 404 or 403 offers nothing."
+  },
+  {
+    "id": "btcpay-bark-checkout-off-server-support",
+    "file": "crates/chain/src/btcpay/discovery.rs",
+    "find": "    if bark_supported && field(&capabilities, \"wallet_history\")",
+    "replace": "    if field(&capabilities, \"wallet_history\")",
+    "expect_failing": [
+      "a_listed_bark_method_or_a_server_without_bark_asks_nothing_extra"
+    ],
+    "rule": "A server that does not support BTC-ARK is never asked for a Bark wallet."
   }
 ]

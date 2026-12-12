@@ -627,6 +627,20 @@ tell such plugins from older ones; setup then recommends a `wallet_source`.
 Older plugins, stores without Bark set up, and keys that cannot view the
 wallet keep a payment ledger.
 
+Ark checkout off. A store can switch its `BTC-ARK` checkout off while the
+Bark wallet still settles its Lightning payments; BTCPay then lists only
+`BTC-LN` (or LNURL). When the server supports `BTC-ARK`, the key may view
+wallets and such a store takes Lightning, inspection asks the same
+`/payment-methods/BTC-ARK/wallet` once for it (2026-12-07). A served wallet
+is offered as the store's `BTC-ARK` method with `enabled: false` and
+recommended as a `wallet_source`, as for a listed one; while barkd is
+unreachable (BTCPay answers 503) it is offered with `wallet_history_error:
+"unavailable"` and recommended as a `BTC-ARK` payment ledger, which switches
+to the Bark wallet once it answers. A 404 (no Bark for the store, or a plugin
+before 0.10) or a 403 offers nothing. Without the Bark wallet in the book, the
+store's Lightning payments live only in a `BTC-LN` payment ledger, which never
+sees Bark send them on, so a sweep to an own wallet reads as new money.
+
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
 fee included, to the msat:
@@ -705,8 +719,14 @@ Network. No Bark field names the network; `btcpay inspect` shows a store's
 `BTC-ARK` method with the network its own on-chain Bitcoin methods' addresses
 prove when they name exactly one that a prefix fixes (`main` or `regtest`;
 2026-12-05), and none otherwise. Setup takes the server's on-chain
-network for the wallet, as for ledgers; `wallets create --kind custom
---payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
+network for the wallet, as for ledgers. Where no on-chain address proves one
+(a store that takes only Lightning and Bark), a book bound to a network gives
+the Bark wallet and the Lightning and LNURL payment ledgers its own; in a book
+with no network they take the Bitcoin network declared on the BTCPay backend
+(`backends create --network`; an instance created during setup saves `main`
+unless told otherwise), and without a declaration `main`. Address evidence
+wins over both.
+`wallets create --kind custom --payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
 `book_network_mismatch` before anything is booked. A server whose on-chain

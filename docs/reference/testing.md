@@ -706,7 +706,13 @@ BTCPay 2.4.7 with the plugin mounted, on an internal Docker network with no
 internet access. It drives every row kind the plugin's wallet history
 produces (receives, board, Ark and Lightning sends, payouts, refresh,
 offboards, on-chain sends, an emergency exit) and records the Greenfield
-answers. It needs at least 40 GB of available memory and the plugin package
+answers. Then it switches the store's Ark checkout off, pays a Lightning sale
+into Bark and sweeps part of it to the owner's descriptor wallet, and checks
+with `$KASSIBER_RUST_BIN` that inspection still offers the Bark wallet, that
+the sweep books as a `bark_txid_exact` transfer over Electrum, and that a book
+which first kept the store's Lightning in a `BTC-LN` payment ledger moves that
+sale into the Bark wallet once it is added (`checkout-off` in the stack
+script). It needs at least 40 GB of available memory and the plugin package
 from the BTCPay plugin builder in
 `$KASSIBER_BARK_PLUGIN_CACHE/<version>/BTCPayServer.Plugins.Bark.btcpay`
 (nothing in the lane downloads it), and takes about 15 minutes.

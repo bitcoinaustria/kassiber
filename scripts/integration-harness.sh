@@ -1537,7 +1537,7 @@ run_btcpay_bark() (
     echo "btcpay-bark: free -g reports ${available:-?} GB available, need at least 40" >&2
     return 1
   fi
-  for port in "$base_port" "$((base_port + 1))" "$((base_port + 2))"; do
+  for port in "$base_port" "$((base_port + 1))" "$((base_port + 2))" "$((base_port + 4))"; do
     if ! python3 -I -c 'import socket, sys; socket.socket().bind(("127.0.0.1", int(sys.argv[1])))' "$port" 2>/dev/null; then
       echo "btcpay-bark: port $port is in use" >&2
       return 1
@@ -1561,6 +1561,16 @@ run_btcpay_bark() (
   bark_stack scenario --state "$state"
   bark_stack record --state "$state" --out "$out"
   echo "btcpay-bark: fixtures recorded in $out"
+  # After recording: Ark checkout off, a Lightning sale and a sweep to an own
+  # descriptor wallet, booked by $KASSIBER_RUST_BIN. Plugins before 0.10 serve
+  # no wallet history, so there is no Bark wallet to offer.
+  case "$plugin" in
+    0.[0-9].*) echo "btcpay-bark: plugin $plugin serves no wallet history; Ark checkout off step skipped" ;;
+    *)
+      bark_stack checkout-off --state "$state" > "$scratch/checkout-off.json"
+      echo "btcpay-bark: Ark checkout off booked as expected ($scratch/checkout-off.json)"
+      ;;
+  esac
 )
 
 run_silent_payments() {

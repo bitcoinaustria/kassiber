@@ -10873,5 +10873,35 @@
       "unstamped_bark_rows_make_one_full_read"
     ],
     "rule": "An unstamped Bark on-chain principal row naming its transaction makes the next Bark read take the whole history once."
+  },
+  {
+    "id": "W-btcpay-declared-network-keeps-evidence",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "            || truthy(field(route, \"network\"))\n",
+    "replace": "            || false\n",
+    "expect_failing": [
+      "address_evidence_and_other_routes_keep_their_network"
+    ],
+    "rule": "A BTCPay route's address-proven network wins over the backend's declared one."
+  },
+  {
+    "id": "W-btcpay-declared-network-bitcoin-only",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "    let Some(declared) = declared.filter(|n| DECLARED_NETWORKS.contains(n)) else {\n",
+    "replace": "    let Some(declared) = declared else {\n",
+    "expect_failing": [
+      "address_evidence_and_other_routes_keep_their_network"
+    ],
+    "rule": "Only a declared Bitcoin network stands in for a Lightning or Bark route's missing one."
+  },
+  {
+    "id": "W-btcpay-declared-network-ledgers",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "if !(action == \"payment_ledger\" || action == \"wallet_source\" && bark)",
+    "replace": "if !(action == \"wallet_source\" && bark)",
+    "expect_failing": [
+      "ledgers_and_bark_take_the_declared_network_without_address_evidence"
+    ],
+    "rule": "A payment ledger with no address evidence takes the BTCPay backend's declared network."
   }
 ]

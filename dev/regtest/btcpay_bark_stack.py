@@ -51,7 +51,9 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 from urllib import error, parse, request
@@ -138,6 +140,11 @@ def save_state(path: str, state: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------- docker compose
 
 
+def electrum_port(state: dict[str, Any]) -> int:
+    # The NBXplorer port takes esplora_port + 1.
+    return state.get("electrum_port", state["esplora_port"] + 2)
+
+
 def compose_env(state: dict[str, Any]) -> dict[str, str]:
     env = dict(os.environ)
     env.pop("XDG_DATA_HOME", None)
@@ -149,6 +156,7 @@ def compose_env(state: dict[str, Any]) -> dict[str, str]:
         KASSIBER_REGTEST_BTCPAY_PORT=str(state["btcpay_port"]),
         KASSIBER_REGTEST_BARK_ESPLORA_PORT=str(state["esplora_port"]),
         KASSIBER_REGTEST_BTCPAY_NBXPLORER_PORT=str(state["esplora_port"] + 1),
+        KASSIBER_REGTEST_BARK_ELECTRUM_PORT=str(electrum_port(state)),
         KASSIBER_REGTEST_BITCOIND_IMAGE=BITCOIND_IMAGE,
         KASSIBER_REGTEST_BTCPAY_IMAGE=BTCPAY_IMAGE,
         KASSIBER_REGTEST_BTCPAY_NBXPLORER_IMAGE=NBXPLORER_IMAGE,
@@ -480,7 +488,8 @@ def preflight(state: dict[str, Any]) -> None:
     gib = available_gib()
     if gib < MIN_AVAILABLE_GIB:
         raise SystemExit(f"only {gib:.0f} GiB memory available, need {MIN_AVAILABLE_GIB}")
-    taken = [p for p in (state["rpc_port"], state["btcpay_port"], state["esplora_port"]) if not port_free(p)]
+    taken = [p for p in (state["rpc_port"], state["btcpay_port"], state["esplora_port"], electrum_port(state))
+             if not port_free(p)]
     if taken:
         raise SystemExit(f"ports already in use: {taken}")
 
@@ -495,6 +504,7 @@ def up(args) -> None:
         "project": args.project, "plugin": args.plugin, "workdir": str(workdir),
         "rpc_user": "bark", "rpc_password": password, "rpc_auth": f"bark:{salt}${digest}",
         "rpc_port": args.base_port, "btcpay_port": args.base_port + 1, "esplora_port": args.base_port + 2,
+        "electrum_port": args.base_port + 4,
         "admin_email": "bark-admin@example.com", "admin_password": secrets.token_urlsafe(18),
         "steps": [], "snapshots": [],
     }
@@ -934,6 +944,225 @@ STEP_ORDER = [
 ]
 
 
+# --------------------------------------------------------------------------- Ark checkout off
+
+
+class Book:
+    """One disposable Kassiber book on the stack, driven through `--machine`."""
+
+    def __init__(self, binary: str, root: Path, state: dict[str, Any]):
+        self.binary, self.root, self.state = binary, root, state
+        if root.exists():
+            shutil.rmtree(root)
+        root.mkdir(parents=True)
+        self.run("init")
+        self.run("workspaces", "create", "Shop")
+        self.run("profiles", "create", "--workspace", "Shop", "--fiat-currency", "EUR", "Book")
+        self.run("context", "set", "--workspace", "Shop", "--profile", "Book")
+        # A regtest book. A store that lists no on-chain method takes the
+        # backend's declared regtest even without it; the binding also holds
+        # every other wallet here to regtest.
+        instance = state.setdefault("chain_instance_id", str(uuid.uuid4()))
+        plan = self.run("networks", "plan", "--environment", "regtest", "--chain-instance-id", instance)
+        self.run("networks", "bind", "--environment", "regtest", "--chain-instance-id", instance,
+                 "--plan-id", plan["plan_id"])
+        self.run("backends", "create", "electrum", "--kind", "electrum", "--url",
+                 f"tcp://127.0.0.1:{electrum_port(state)}", "--chain", "bitcoin", "--network", "regtest")
+        self.run("backends", "create", "shop", "--kind", "btcpay", "--url", state["base"],
+                 "--network", "regtest", "--token-stdin", stdin=state["keys"]["read_only"])
+
+    def run(self, *argv: str, stdin: str | None = None) -> Any:
+        # Every preference and state file inside the disposable root.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KASSIBER_")}
+        env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"),
+                   XDG_DATA_HOME=str(self.root / "data-home"), XDG_STATE_HOME=str(self.root / "state"),
+                   KASSIBER_DISABLE_UPDATE_CHECK="1",
+                   KASSIBER_OFFLINE_PREFERENCE_FILE=str(self.root / "offline.json"),
+                   KASSIBER_UPDATE_PREFERENCE_FILE=str(self.root / "updates.json"),
+                   KASSIBER_UPDATE_CACHE_FILE=str(self.root / "update-cache.json"),
+                   KASSIBER_AGENT_ACCESS_FILE=str(self.root / "agents.json"))
+        result = subprocess.run([self.binary, "--data-root", str(self.root / "data"), "--machine", *argv],
+                                input=stdin, capture_output=True, text=True, env=env, timeout=600)
+        try:
+            envelope = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"kassiber {' '.join(argv[:3])}: exit {result.returncode}: {result.stderr[-600:]}")
+        if result.returncode != 0 or envelope.get("kind") == "error":
+            raise RuntimeError(f"kassiber {' '.join(argv[:3])}: {json.dumps(envelope.get('error'))[:800]}")
+        return envelope.get("data")
+
+    def descriptor_wallet(self, descriptors: dict[str, str]) -> None:
+        self.run("wallets", "create", "--label", "Multisig", "--kind", "descriptor", "--backend", "electrum",
+                 "--chain", "bitcoin", "--network", "regtest", "--descriptor", descriptors["receive"],
+                 "--change-descriptor", descriptors["change"])
+
+    def totals(self) -> dict[str, Any]:
+        """Per wallet: rows, net msat and inbound msat; plus the transfers journals found."""
+        self.run("journals", "process", "--auto-pair")
+        wallets: dict[str, dict[str, int]] = {}
+        rows = self.run("transactions", "list", "--limit", "1000")
+        rows = rows.get("transactions", rows) if isinstance(rows, dict) else rows
+        for row in rows:
+            entry = wallets.setdefault(row["wallet"], {"rows": 0, "net_msat": 0, "inbound_msat": 0})
+            entry["rows"] += 1
+            amount = int(row.get("amount_msat") or 0)
+            fee = int(row.get("fee_msat") or 0)
+            if row.get("direction") == "inbound":
+                entry["net_msat"] += amount
+                entry["inbound_msat"] += amount
+            else:
+                entry["net_msat"] -= amount + fee
+        transfers = self.run("journals", "transfers", "list")
+        transfers = transfers.get("transfers", transfers) if isinstance(transfers, dict) else transfers
+        return {"wallets": wallets, "transfers": transfers}
+
+
+def methods_of(plan: dict[str, Any], store: str) -> dict[str, dict[str, Any]]:
+    return {m["payment_method_id"]: m for m in plan["payment_methods"] if m["store_id"] == store}
+
+
+def check(condition: bool, message: str, detail: Any = None) -> None:
+    if not condition:
+        raise RuntimeError(message + (f": {json.dumps(detail, default=str)[:1500]}" if detail is not None else ""))
+
+
+def checkout_off_chain(state: dict[str, Any], session: Session) -> dict[str, Any]:
+    """Ark checkout off, one Lightning sale into Bark, Bark's sweep to the
+    owner's descriptor wallet (bitcoind wallet `owner`)."""
+    store = state["store_id"]
+    out: dict[str, Any] = {}
+    log("switching Ark checkout off")
+    api_ok(state, "PUT", f"/api/v1/stores/{store}/payment-methods/BTC-ARK", body={"enabled": False})
+    listed = api_ok(state, "GET", f"/api/v1/stores/{store}/payment-methods?onlyEnabled=true", key="read_only")
+    listed_ids = sorted(m["paymentMethodId"] for m in listed)
+    check("BTC-ARK" not in listed_ids and "BTC-LN" in listed_ids, "Ark checkout is still listed", listed_ids)
+    out["listed"] = listed_ids
+
+    log("a Lightning sale settling into Bark")
+    before = count_kind(state, "lightning-receive")
+    invoice = create_invoice(state, "0.002", "checkout-off-sale", ["BTC-LN"])
+    cln(state, "ext-cln", "pay", invoice["prompts"]["BTC-LN"]["destination"], timeout=300)
+    wait_for("sale settled", lambda: invoice_settled(state, invoice["id"]), timeout=180, interval=3)
+    wait_new_row(state, "lightning-receive", before)
+    out["sale"] = {"invoice": invoice["id"], "amount_sat": 200_000}
+
+    log("Bark sweeps to the owner's descriptor wallet")
+    if "owner" not in (rpc(state, "listwallets") or []):
+        rpc(state, "createwallet", ["owner"])
+    descriptors = {}
+    for item in rpc(state, "listdescriptors", [], wallet="owner")["descriptors"]:
+        if item["desc"].startswith("wpkh("):
+            descriptors["change" if item.get("internal") else "receive"] = item["desc"].split("#")[0]
+    out["descriptors"] = descriptors
+    destination = rpc(state, "getnewaddress", ["", "bech32"], wallet="owner")
+    before = count_kind(state, "send-onchain")
+    store_send(state, session, destination, 100_000, "ark", labels=["kassiber-sweep"])
+    wait_new_row(state, "send-onchain", before)
+    sweep = wait_for("sweep with its transaction", lambda: next(
+        (r for r in wallet_rows(state)[1] if r.get("kind") == "send-onchain" and r.get("transactionHash")
+         and r.get("status") == "Confirmed" and destination_paid(state, r["transactionHash"], destination)), None),
+        timeout=180, interval=5)
+    mine(state, 2)
+    time.sleep(5)
+    out["sweep"] = {"txid": sweep["transactionHash"], "amount": sweep.get("amount"), "fee": sweep.get("fee")}
+
+    return out
+
+
+def checkout_off(args) -> None:
+    """Ark checkout off, Lightning settling into Bark: inspection still offers
+    the store's Bark wallet; a Lightning sale books once and Bark's sweep to
+    an own descriptor wallet books as a transfer, also in a book that first
+    kept the store's Lightning in a payment ledger."""
+    state = load_state(args.state)
+    session = Session(state)
+    store = state["store_id"]
+    binary = args.kassiber or os.environ.get("KASSIBER_RUST_BIN") or str(ROOT / "target/debug/kassiber")
+    out: dict[str, Any] = {}
+
+    if "checkout_off_chain" in state:
+        out.update(state["checkout_off_chain"])
+    else:
+        out.update(checkout_off_chain(state, session))
+        state["checkout_off_chain"] = {k: out[k] for k in ("listed", "sale", "descriptors", "sweep")}
+        save_state(args.state, state)
+    descriptors = out["descriptors"]
+    status, overview = api(state, "GET", f"/api/v1/stores/{store}/payment-methods/BTC-ARK/wallet", key="read_only")
+    status_rows, rows = wallet_rows(state)
+    out["truth"] = {
+        "bark_balance_btc": overview.get("balance") if status == 200 else status,
+        "bark_rows": len(rows) if status_rows == 200 else status_rows,
+        "owner_balance_btc": rpc(state, "getbalance", ["*", 1], wallet="owner"),
+    }
+
+    workdir = Path(state["workdir"]) / "checkout-off"
+
+    log("book A: inspection offers Bark, setup adds it")
+    book = Book(binary, workdir / "a", state)
+    plan = book.run("btcpay", "inspect", "--backend", "shop")
+    methods = methods_of(plan, store)
+    bark_method = methods.get("BTC-ARK")
+    check(bark_method is not None and bark_method["enabled"] is False
+          and bark_method["wallet_history_available"] is True, "inspection did not offer the Bark wallet", methods)
+    check(bark_method["recommendation"]["action"] == "wallet_source", "Bark not recommended", bark_method["recommendation"])
+    out["inspection"] = {pm: {"enabled": m["enabled"], "recommendation": m["recommendation"]["action"],
+                              "reason": m["recommendation"]["reason"]} for pm, m in sorted(methods.items())}
+    applied = book.run("btcpay", "setup", "--backend", "shop", "--label", "Shop", "--recommended", "--no-sync")
+    sources = [w["label"] for w in applied.get("wallet_sources") or []]
+    ledgers = [w["label"] for w in applied.get("payment_ledgers") or []]
+    check(len(sources) == 1, "setup did not add the Bark wallet", applied)
+    out["a_setup"] = {"wallet_sources": sources, "payment_ledgers": ledgers}
+    book.descriptor_wallet(descriptors)
+    synced = book.run("wallets", "sync", "--all")
+    check(all(r["status"] == "synced" for r in synced), "a book A wallet failed to sync", synced)
+    out["a"] = book.totals()
+    booked_once(out["a"], sources[0], out, ledgers)
+
+    log("book B: a Lightning payment ledger first, then the Bark wallet")
+    book = Book(binary, workdir / "b", state)
+    book.run("btcpay", "setup", "--backend", "shop", "--label", "Shop", "--route",
+             f"{store}:BTC-LN=payment_ledger", "--no-sync")
+    book.descriptor_wallet(descriptors)
+    synced = book.run("wallets", "sync", "--all")
+    check(all(r["status"] == "synced" for r in synced), "a book B wallet failed to sync", synced)
+    out["b_before"] = book.totals()
+    book.run("btcpay", "setup", "--backend", "shop", "--label", "Shop", "--route",
+             f"{store}:BTC-ARK=wallet_source", "--no-sync")
+    synced = book.run("wallets", "sync", "--all")
+    bark_sync = next(r for r in synced if r.get("payment_method_id") == "BTC-ARK")
+    out["b_moved"] = bark_sync["bark"]["lightning_ledger_rows_moved"]
+    check(out["b_moved"] >= 1, "the ledger's Lightning sale did not move into the Bark wallet", bark_sync)
+    out["b_after"] = book.totals()
+    booked_once(out["b_after"], bark_sync["wallet"], out, [r["wallet"] for r in synced
+                                                            if r.get("payment_method_id") == "BTC-LN"
+                                                            or r["wallet"] not in (bark_sync["wallet"], "Multisig")])
+    state["checkout_off"] = out
+    save_state(args.state, state)
+    print(json.dumps(out, indent=2, default=str))
+
+
+def booked_once(totals: dict[str, Any], bark_wallet: str, out: dict[str, Any], ledgers: list[str]) -> None:
+    """The Bark wallet and the multisig hold what Bark and bitcoind say, every
+    ledger holds nothing, and the sweep is an exact Bark transfer."""
+    wallets = totals["wallets"]
+    msat = lambda btc: int(Decimal(str(btc)) * 100_000_000_000)  # noqa: E731
+    check(wallets[bark_wallet]["net_msat"] == msat(out["truth"]["bark_balance_btc"]),
+          "the Bark wallet's booked balance is not Bark's", wallets)
+    check(wallets["Multisig"]["net_msat"] == msat(out["truth"]["owner_balance_btc"]),
+          "the multisig's booked balance is not the wallet's", wallets)
+    for ledger in ledgers:
+        check(wallets.get(ledger, {}).get("net_msat", 0) == 0, "a payment ledger still books the sale", wallets)
+    pairs = [p for p in totals["transfers"]["same_asset_transfers"]
+             if p["pairing_source"] == "bark_txid_exact" and p["from_wallet"] == bark_wallet
+             and p["to_wallet"] == "Multisig" and out["sweep"]["txid"] in p["transfer_group_id"]]
+    check(len(pairs) == 1, "the sweep is not a Bark transfer", totals["transfers"]["same_asset_transfers"])
+
+
+def destination_paid(state: dict[str, Any], txid: str, address: str) -> bool:
+    tx = rpc(state, "getrawtransaction", [txid, True])
+    return any(o.get("scriptPubKey", {}).get("address") == address for o in tx["vout"])
+
+
 # --------------------------------------------------------------------------- record
 
 
@@ -1136,7 +1365,7 @@ def down(args) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("command", choices=("up", "scenario", "record", "upgrade", "down"))
+    parser.add_argument("command", choices=("up", "scenario", "record", "upgrade", "checkout-off", "down"))
     parser.add_argument("--state", required=True)
     parser.add_argument("--plugin", default="0.13.0", choices=sorted(PLUGINS))
     parser.add_argument("--plugin-package")
@@ -1148,10 +1377,12 @@ def main() -> int:
     parser.add_argument("--exit-budget", type=int, default=600, help="seconds to drive an emergency exit")
     parser.add_argument("--no-restart", action="store_true", help="record without restarting BTCPay")
     parser.add_argument("--allow-failures", action="store_true", help="scenario exits 0 even when steps fail")
+    parser.add_argument("--kassiber", help="kassiber binary for checkout-off (default: $KASSIBER_RUST_BIN or target/debug)")
     args = parser.parse_args()
     if args.command == "record" and not args.out:
         parser.error("record needs --out")
-    {"up": up, "scenario": scenario, "record": record, "upgrade": upgrade, "down": down}[args.command](args)
+    {"up": up, "scenario": scenario, "record": record, "upgrade": upgrade, "checkout-off": checkout_off,
+     "down": down}[args.command](args)
     return 0
 
 

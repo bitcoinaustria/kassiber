@@ -94,8 +94,10 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
     }
     let (name, server, key) = inline_args(args)?;
     if !create {
+        // The network the instance will be saved with (`setup_network`).
+        let network = setup_network(args)?;
         return Ok(Instance {
-            backend: serde_json::json!({"name": name, "kind": "btcpay", "url": server, "token": key}),
+            backend: serde_json::json!({"name": name, "kind": "btcpay", "url": server, "token": key, "network": network}),
             safe: dict([
                 ("name", s(name.as_str())),
                 ("kind", s("btcpay")),
@@ -529,10 +531,12 @@ fn without_checkpoint(mut value: Value) -> Value {
 /// `_create_btcpay_account_setup_payload`.
 fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let saved = opt_str(args, "backend")?.is_some();
-    let routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
+    let mut routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
     let candidate = resolve(book, args, false)?;
+    let declared = setup::unbound_declaration(book.conn, &profile, &candidate.backend)?;
+    setup::fill_declared_network(&mut routes, declared.as_deref());
     let server = candidate.backend["url"]
         .as_str()
         .map(kassiber_pytext::strip)
@@ -1085,7 +1089,9 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
     let server = backend["url"].as_str().map(str::to_owned);
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
-    let routes = setup::normalize_routes(&Value::List(routes), true)?;
+    let mut routes = setup::normalize_routes(&Value::List(routes), true)?;
+    let declared = setup::unbound_declaration(book.conn, &profile, &backend)?;
+    setup::fill_declared_network(&mut routes, declared.as_deref());
     setup::validate_routes(
         book.conn,
         &profile,
