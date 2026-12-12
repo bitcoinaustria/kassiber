@@ -19,6 +19,8 @@ pub(super) struct State {
     result: Value,
     error: Option<String>,
     details: bool,
+    references: bool,
+    advanced: bool,
 }
 
 fn label(k: &str) -> String {
@@ -43,6 +45,24 @@ impl State {
             &self.choice
         }
     }
+    // Closing the options must not conceal a rule that changes the comparison.
+    fn overrides(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.method.is_empty() {
+            parts.push(model::method_label(&self.method));
+        }
+        if !self.order.is_empty() {
+            parts.push(value_text("disposal_order", &json!(self.order)));
+        }
+        if !self.fee.is_empty() {
+            parts.push(label(&self.fee));
+        }
+        if !self.name.text.trim().is_empty() {
+            parts.push(self.name.text.trim().to_owned());
+        }
+        parts.join(" · ")
+    }
+
     fn rules(&self, base: &Settings) -> Option<Value> {
         let k = self.choice(base);
         let mut v = match k {
@@ -192,6 +212,7 @@ fn request(a: &mut App, save: bool) {
     state.result = Value::Null;
     state.submitted = rules;
     state.details = false;
+    state.references = false;
 }
 
 pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
@@ -242,69 +263,66 @@ mod summary;
 pub(super) use summary::history;
 use summary::results;
 
-/// A radio card keeps the explanation visible under each scope, including on narrow screens.
-fn pool_card(tk: &Tk, key: &'static str, selected: bool, enabled: bool) -> El {
-    let (icon, help) = match key {
-        "global" => (&I::BOOK_OPEN, "globalHelp"),
-        "wallet" => (&I::WALLET, "walletHelp"),
-        _ => (&I::WALLET_CARDS, "groupHint"),
-    };
-    let accent = tk.chart_btc;
-    let ink = if selected { kit::amber(tk) } else { tk.fg };
+/// A choice row pairs the rule with what it means for a sale.
+fn pool_option(tk: &Tk, key: &'static str, selected: bool, enabled: bool) -> El {
+    let help = label(match key {
+        "global" => "globalHelp",
+        "wallet" => "walletHelp",
+        _ => "groupHint",
+    });
     let marker = if selected {
-        ic(&I::CIRCLE_CHECK, tk.r(1.0), ink)
+        ic(&I::CIRCLE_CHECK, tk.r(1.125), kit::amber(tk))
     } else {
-        el().size(tk.r(1.0), tk.r(1.0))
-            .radius(tk.r(0.5))
+        el().size(tk.r(1.125), tk.r(1.125))
+            .radius(tk.r(0.5625))
             .border(1.0, tk.input)
     };
-    let mut card = col()
+    let mut option = row()
         .key(format!("books-scope-{key}"))
-        .gap(tk.r(0.5))
-        .padding(tk.r(0.875))
-        .radius(tk.r(0.75))
-        .border(1.0, if selected { accent } else { tk.border })
-        .fill(if selected {
-            accent.alpha(0.07)
-        } else {
-            tk.muted.alpha(0.15)
-        })
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.875))
+        .py(tk.r(0.875))
+        .px(tk.r(0.5))
+        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_layout()
         .role("radio")
         .label(title(key))
-        .description(label(help))
+        .description(help.clone())
         .checked(selected)
         .focus_selected(selected)
         .focusable(enabled)
         .disabled(!enabled)
+        .child(marker.a11y_hidden())
         .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.5))
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(tk.r(0.25))
                 .a11y_hidden()
-                .child(ic(icon, tk.r(1.125), ink))
                 .child(
                     text(title(key))
-                        .font(tk.tsm(600.0))
+                        .font(tk.tsm(if selected { 600.0 } else { 500.0 }))
                         .color(tk.fg)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
+                        .wrap()
+                        .w_full(),
                 )
-                .child(marker),
-        )
-        .child(note(tk, &label(help)).a11y_hidden());
+                .child(note(tk, &help)),
+        );
     if enabled {
-        card = card
-            .hover(tk.muted.alpha(0.45))
+        option = option
+            .hover(tk.row_hover)
             .on_press(move |a: &mut App| choose(a, key));
     }
-    card
+    option
 }
 
 fn choose(a: &mut App, key: &str) {
     let c = &mut form(a).comparison;
     c.choice = key.to_owned();
+    if key.is_empty() {
+        c.advanced = true;
+    }
     c.error = None;
     a.reports.books.popup = None;
 }
@@ -461,16 +479,18 @@ pub(super) fn view(
                     )
                     .child(note(tk, &summary)),
             )
-            .child(more(app, tk, layer, base, k, enabled)),
+            .children((!pool).then(|| more(app, tk, layer, base, k, enabled))),
     ];
     if pool {
         let cards = ["global", "wallet", "group"]
             .into_iter()
             .filter(|s| *s != "group" || base.wallets.len() >= 2)
-            .map(|s| pool_card(tk, s, s == k, enabled))
-            .collect();
+            .map(|s| pool_option(tk, s, s == k, enabled));
         fields.push(
-            columns(tk, horizontal, cards)
+            col()
+                .w_full()
+                .children(cards)
+                .focus_group()
                 .key("books-variant-scopes")
                 .role("radiogroup")
                 .label(label("scope")),
@@ -484,7 +504,7 @@ pub(super) fn view(
                     Variant::Outline,
                     Size::Sm,
                     Some(&I::CHEVRON_LEFT),
-                    &label("scope"),
+                    &label("back"),
                     enabled,
                 )
                 .on_press(|a: &mut App| choose(a, "")),
@@ -494,7 +514,57 @@ pub(super) fn view(
     if k == "group" {
         fields.push(wallet_group(tk, base, c, horizontal, enabled));
     }
+    let advanced = c.advanced || !pool;
     if pool {
+        let mut controls = row()
+            .key("books-variant-options")
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(tk.r(0.5))
+            .flex_wrap()
+            .child(
+                button(
+                    tk,
+                    "books-advanced",
+                    Variant::Link,
+                    Size::Sm,
+                    Some(if advanced {
+                        &I::CHEVRON_DOWN
+                    } else {
+                        &I::CHEVRON_RIGHT
+                    }),
+                    &label(if advanced { "less" } else { "advanced" }),
+                    enabled,
+                )
+                .expanded(advanced)
+                .on_press(|a: &mut App| {
+                    let state = &mut form(a).comparison;
+                    state.advanced = !state.advanced;
+                    a.reports.books.popup = None;
+                }),
+            );
+        if advanced {
+            controls = controls.child(more(app, tk, layer, base, k, enabled));
+        }
+        fields.push(controls);
+        if !advanced {
+            let selected = c.overrides();
+            if !selected.is_empty() {
+                fields.push(
+                    note(
+                        tk,
+                        &tr(
+                            "onboarding:books.settings.comparison.overrides",
+                            &[("values", &selected)],
+                        ),
+                    )
+                    .key("books-variant-overrides"),
+                );
+            }
+        }
+    }
+    if pool && advanced {
         let mut rules = Vec::new();
         let methods = ["", "fifo", "lifo", "hifo", "lofo", "moving_average"];
         let method_label =
@@ -614,7 +684,15 @@ pub(super) fn view(
         .gap(tk.r(0.75))
         .items_end()
         .justify_end();
-    if k != "saved" {
+    if !advanced {
+        actions = actions.center_y().child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .w(0.0)
+                .child(note(tk, &label("lead"))),
+        );
+    } else if k != "saved" {
         let l = label("name");
         let name = labelled(
             tk,
@@ -651,7 +729,9 @@ pub(super) fn view(
     )
     .on_press(preview);
     fields.push(actions.child(action));
-    fields.push(note(tk, &label("lead")).key("books-variant-hint"));
+    if advanced {
+        fields.push(note(tk, &label("lead")).key("books-variant-hint"));
+    }
     if let Some(e) = &c.error {
         fields.push(error_box(tk, e).key("books-variant-error"));
     }
@@ -677,6 +757,7 @@ pub(super) fn view(
                 .on_press(|a: &mut App| {
                     let state = &mut form(a).comparison;
                     state.details = !state.details;
+                    state.references = false;
                 }),
             );
         }
@@ -696,6 +777,9 @@ pub(super) fn view(
         }
         if !hidden || save {
             fields.push(footer.key("books-variant-footer"));
+        }
+        if c.details && !hidden {
+            summary::entries(tk, c, base, &mut fields);
         }
     }
     col()
@@ -731,6 +815,23 @@ mod tests {
             Some(json!({"name":"Trial","pool":"global"}))
         );
         assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn collapsed_options_keep_non_default_rules_visible() {
+        let c = State {
+            method: "lifo".into(),
+            fee: "disposal".into(),
+            order: TAX_FREE_FIRST.into(),
+            name: te("Trial"),
+            ..State::default()
+        };
+        let hint = c.overrides();
+        assert!(hint.contains("Trial"));
+        assert!(hint.contains(&model::method_label("lifo")));
+        assert!(hint.contains(&label("disposal")));
+        assert!(hint.contains(&value_text("disposal_order", &json!(TAX_FREE_FIRST))));
+        assert!(State::default().overrides().is_empty());
     }
 
     #[test]

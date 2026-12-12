@@ -88,13 +88,13 @@
       "wallet": "Per wallet"
     },
     "method": {
-      "MOVING_AVERAGE_AT": "Moving average (Austrian)",
-      "MOVING_AVERAGE": "Moving average (average cost)",
+      "MOVING_AVERAGE_AT": "Moving average (Austria)",
+      "MOVING_AVERAGE": "Moving average",
       "MOVING_AVERAGE_FIFO_PERIOD": "Average cost per wallet, holding period by FIFO",
-      "FIFO": "FIFO (first in, first out)",
-      "LIFO": "LIFO (last in, first out)",
-      "HIFO": "HIFO (highest in, first out)",
-      "LOFO": "LOFO (lowest in, first out)",
+      "FIFO": "FIFO · Oldest first",
+      "LIFO": "LIFO · Newest first",
+      "HIFO": "HIFO · Highest cost first",
+      "LOFO": "LOFO · Lowest cost first",
       "UK_SHARE_MATCHING": "UK share matching (same day, 30 days, pool)",
       "JP_TOTAL_AVERAGE": "Total average (Japan, 総平均法)",
       "JP_MOVING_AVERAGE": "Moving average (Japan, 移動平均法)"
@@ -137,15 +137,16 @@
       "description": "Changes apply to this book only. You see what will change before anything is saved.",
       "loadError": "Could not load this book's settings.",
       "reviewChanges": "Review changes",
+      "reviewSummary": "Prices up to {{minutes}} min old",
       "discardChanges": "Discard changes",
       "afterSwitch": "Save the region first; you can change this afterwards.",
       "on": "On",
       "off": "Off",
       "sections": {
-        "book": "Book",
+        "book": "Book name",
         "country": "Country and currency",
         "taxYear": "Tax year",
-        "costBasis": "Cost basis",
+        "costBasis": "Gains and losses",
         "holding": "Holding period",
         "review": "Review options"
       },
@@ -174,14 +175,14 @@
         }
       },
       "pool": {
-        "label": "Cost basis pool",
+        "label": "Which purchases count when you sell?",
         "global": {
-          "label": "Whole book (total)",
-          "help": "One pool per coin across all wallets: a sale uses the book's cost basis, whichever wallet it leaves."
+          "label": "Whole book",
+          "help": "A sale can use purchases of the same coin from any wallet."
         },
         "wallet": {
           "label": "Per wallet",
-          "help": "Each wallet keeps its own pool: a sale uses only that wallet's cost basis, and moving coins takes their cost basis along."
+          "help": "Only coins in the wallet you sell from count. When you transfer coins, their cost basis moves with them."
         },
         "global_then_wallet": {
           "label": "Whole book, then per wallet from 2025",
@@ -190,11 +191,12 @@
         "unsupported": "Not available with {{method}}.",
         "regionUnsupported": "Not available for {{country}} books.",
         "default": "Default",
-        "only": "This is the only pool {{country}} books can use.",
+        "only": "The {{country}} profile fixes this choice. You can compare alternatives under Tax scenarios.",
         "perCoin": "Each Bitcoin layer keeps its own pool: on-chain BTC and L-BTC never share one. Cost basis moves between layers only as set under Review options."
       },
       "holding": {
-        "note": "Coins held longer than this count as long-term.",
+        "default": "Country default",
+        "note": "Coins held longer than this count as long-term. Enter 0 to use the country default.",
         "invalid": "Enter a whole number of days, 0 or more.",
         "oneYear": "{{country}}: coins held for more than one year count as long-term.",
         "never": "{{country}} books don't use a long-term holding period.",
@@ -204,7 +206,7 @@
       "comparison": {
         "group": "Wallet group",
         "groupHelp": "Select at least two wallets. All other wallets remain separate.",
-        "references": "Wallet and row IDs",
+        "references": "Lots and technical IDs",
         "fee": "Fees paid in coins",
         "unchanged": "Use active profile",
         "disposal": "Value as a disposal",
@@ -220,17 +222,24 @@
         "timeline": "History",
         "planning": "Planning only",
         "active": "Active profile",
-        "scope": "How to pool cost basis",
-        "more": "More scenarios",
-        "globalHelp": "All wallets share one pool per coin.",
-        "walletHelp": "Each wallet keeps a separate pool per coin.",
-        "groupHint": "Selected wallets share one pool per coin.",
-        "delta": "Change in gain",
+        "scope": "Which purchases count when you sell?",
+        "advanced": "More options",
+        "less": "Hide options",
+        "overrides": "Also selected · {{values}}",
+        "back": "Back to wallet choices",
+        "higher": "Net gains increase by {{amount}} {{currency}}.",
+        "lower": "Net gains decrease by {{amount}} {{currency}}.",
+        "equal": "Net gains stay the same.",
+        "more": "Try other rules",
+        "globalHelp": "Purchases in other wallets can count toward the sale.",
+        "walletHelp": "Only coins in the wallet you sell from count.",
+        "groupHint": "Choose which wallets to treat as one.",
+        "delta": "Difference",
         "lossYes": "Deductible loss",
         "lossNo": "Non-deductible loss",
         "empty": "No saved scenarios or profile changes yet.",
         "title": "Tax scenarios",
-        "lead": "The comparison uses processed journals and excludes unsaved edits. Results do not estimate tax due.",
+        "lead": "Compare all tax years against the saved profile. This preview leaves your book unchanged and does not calculate tax due.",
         "option": "Scenario",
         "name": "Scenario name (optional)",
         "annual": "Annual average",

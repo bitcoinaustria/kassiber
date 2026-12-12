@@ -88,13 +88,13 @@
       "wallet": "Pro Wallet"
     },
     "method": {
-      "MOVING_AVERAGE_AT": "Gleitender Durchschnittspreis (österreichisch)",
-      "MOVING_AVERAGE": "Gleitender Durchschnittspreis (allgemein)",
+      "MOVING_AVERAGE_AT": "Gleitender Durchschnitt (Österreich)",
+      "MOVING_AVERAGE": "Gleitender Durchschnitt",
       "MOVING_AVERAGE_FIFO_PERIOD": "Durchschnittspreis pro Wallet, Behaltedauer nach FIFO",
-      "FIFO": "FIFO (First In, First Out)",
-      "LIFO": "LIFO (Last In, First Out)",
-      "HIFO": "HIFO (Highest In, First Out)",
-      "LOFO": "LOFO (Lowest In, First Out)",
+      "FIFO": "FIFO · Älteste Käufe zuerst",
+      "LIFO": "LIFO · Neueste Käufe zuerst",
+      "HIFO": "HIFO · Teuerste Käufe zuerst",
+      "LOFO": "LOFO · Günstigste Käufe zuerst",
       "UK_SHARE_MATCHING": "UK-Share-Matching (gleicher Tag, 30 Tage, Pool)",
       "JP_TOTAL_AVERAGE": "Gesamtdurchschnitt (Japan, 総平均法)",
       "JP_MOVING_AVERAGE": "Gleitender Durchschnittspreis (Japan, 移動平均法)"
@@ -137,15 +137,16 @@
       "description": "Änderungen gelten nur für dieses Buch. Du siehst vor dem Speichern, was sich ändert.",
       "loadError": "Die Einstellungen dieses Buchs konnten nicht geladen werden.",
       "reviewChanges": "Änderungen prüfen",
+      "reviewSummary": "Kurse höchstens {{minutes}} Min. alt",
       "discardChanges": "Änderungen verwerfen",
       "afterSwitch": "Speichere zuerst die Region; danach kannst du das ändern.",
       "on": "Ein",
       "off": "Aus",
       "sections": {
-        "book": "Buch",
+        "book": "Buchname",
         "country": "Land und Währung",
         "taxYear": "Steuerjahr",
-        "costBasis": "Anschaffungskosten",
+        "costBasis": "Gewinne und Verluste",
         "holding": "Behaltedauer",
         "review": "Prüfoptionen"
       },
@@ -174,14 +175,14 @@
         }
       },
       "pool": {
-        "label": "Pool der Anschaffungskosten",
+        "label": "Welche Käufe zählen beim Verkauf?",
         "global": {
           "label": "Gesamtes Buch",
-          "help": "Ein Pool pro Coin über alle Wallets: Ein Verkauf nutzt die Anschaffungskosten des Buchs, egal aus welcher Wallet."
+          "help": "Für einen Verkauf zählen Käufe desselben Coins aus allen Wallets."
         },
         "wallet": {
           "label": "Pro Wallet",
-          "help": "Jede Wallet hat ihren eigenen Pool: Ein Verkauf nutzt nur die Anschaffungskosten dieser Wallet, und verschobene Coins nehmen ihre Anschaffungskosten mit."
+          "help": "Es zählen nur die Coins der Wallet, aus der du verkaufst. Bei einem Transfer wandern die Anschaffungskosten mit."
         },
         "global_then_wallet": {
           "label": "Gesamtes Buch, ab 2025 pro Wallet",
@@ -190,11 +191,12 @@
         "unsupported": "Mit {{method}} nicht verfügbar.",
         "regionUnsupported": "In Büchern für {{country}} nicht verfügbar.",
         "default": "Standard",
-        "only": "Bücher für {{country}} können nur diesen Pool verwenden.",
+        "only": "Für {{country}} ist diese Zuordnung im Profil vorgegeben. Andere Varianten kannst du unter „Steuervarianten“ vergleichen.",
         "perCoin": "Jeder Bitcoin-Layer hat seinen eigenen Pool: On-chain-BTC und L-BTC teilen sich nie einen Pool. Anschaffungskosten werden zwischen den Layern nur so übernommen, wie unter Prüfoptionen eingestellt."
       },
       "holding": {
-        "note": "Coins, die länger gehalten werden, gelten als langfristig.",
+        "default": "Standard des Landes",
+        "note": "Coins, die länger gehalten werden, gelten als langfristig. Mit 0 gilt der Standard des Landes.",
         "invalid": "Gib eine ganze Zahl an Tagen ein, 0 oder mehr.",
         "oneYear": "{{country}}: Coins, die länger als ein Jahr gehalten werden, gelten als langfristig.",
         "never": "Bücher für {{country}} verwenden keine langfristige Behaltedauer.",
@@ -204,7 +206,7 @@
       "comparison": {
         "group": "Wallet-Gruppe",
         "groupHelp": "Wähle mindestens zwei Wallets aus. Alle anderen Wallets bleiben getrennt.",
-        "references": "Wallet- und Zeilen-IDs",
+        "references": "Lose und technische IDs",
         "fee": "Gebühren in Coins",
         "unchanged": "Wie im aktiven Profil",
         "disposal": "Als Veräußerung bewerten",
@@ -220,17 +222,24 @@
         "timeline": "Verlauf",
         "planning": "Nur zur Planung",
         "active": "Aktives Profil",
-        "scope": "Anschaffungskosten zuordnen",
-        "more": "Weitere Varianten",
-        "globalHelp": "Alle Wallets teilen sich je Coin einen Bestand.",
-        "walletHelp": "Jede Wallet führt ihren eigenen Bestand je Coin.",
-        "groupHint": "Nur die gewählten Wallets teilen ihren Bestand.",
-        "delta": "Gewinnänderung",
+        "scope": "Welche Käufe zählen beim Verkauf?",
+        "advanced": "Weitere Optionen",
+        "less": "Optionen ausblenden",
+        "overrides": "Zusätzlich gewählt · {{values}}",
+        "back": "Zur Wallet-Auswahl",
+        "higher": "Das Ergebnis aus Gewinnen und Verlusten steigt um {{amount}} {{currency}}.",
+        "lower": "Das Ergebnis aus Gewinnen und Verlusten sinkt um {{amount}} {{currency}}.",
+        "equal": "Gewinne und Verluste ergeben insgesamt denselben Betrag.",
+        "more": "Andere Regeln testen",
+        "globalHelp": "Auch Käufe aus anderen Wallets können für den Verkauf zählen.",
+        "walletHelp": "Es zählen nur die Coins der Wallet, aus der du verkaufst.",
+        "groupHint": "Du wählst aus, welche Wallets gemeinsam zählen.",
+        "delta": "Differenz",
         "lossYes": "Verlust abzugsfähig",
         "lossNo": "Verlust nicht abzugsfähig",
         "empty": "Noch keine Varianten gespeichert oder Profiländerungen erfasst.",
         "title": "Steuervarianten",
-        "lead": "Die Vorschau nutzt das gespeicherte Profil und die berechneten Journale. Sie ändert dein Buch nicht und berechnet keine Steuer.",
+        "lead": "Vergleich mit dem gespeicherten Profil über alle Steuerjahre. Dein Buch bleibt unverändert. Die Vorschau berechnet keine Steuer.",
         "option": "Variante",
         "name": "Name der Variante (optional)",
         "annual": "Jahresdurchschnitt",

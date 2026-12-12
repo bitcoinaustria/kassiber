@@ -8,6 +8,7 @@ use crate::i18n::{Lang, t};
 
 /// (section index, anchor, label key in `settings:`).
 pub const ENTRIES: &[(usize, &str, &str)] = &[
+    (super::BOOK, "bookName", "bookPage.name"),
     (super::BOOK, "bookCountry", "bookPage.country"),
     (super::BOOK, "bookTaxYear", "bookPage.taxYear"),
     (super::BOOK, "bookCostBasis", "bookPage.costBasis"),
@@ -148,13 +149,17 @@ pub fn anchor_ready(app: &App, anchor: &str) -> bool {
         "bookNetwork" => app.read("ui.networks.binding").is_some(),
         "aiModels" | "externalAgents" | "chatHistory" => app.read("ai.providers.list").is_some(),
         "assistantDock" => app.prefs.ai_features,
-        "bookCountry"
+        "bookName"
+        | "bookCountry"
         | "bookTaxYear"
         | "bookCostBasis"
         | "bookScenarios"
         | "bookHolding"
         | "coarsePricingReview"
-        | "bitcoinRails" => app.reports.books.form.page && app.reports.books.form.base.is_some(),
+        | "bitcoinRails" => {
+            let b = &app.reports.books;
+            b.form.page && b.form.base.is_some() && b.form.preview.is_none() && !b.submitting
+        }
         _ => true,
     }
 }

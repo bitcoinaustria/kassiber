@@ -233,7 +233,7 @@ pub struct Ui {
     /// A search result's row: washed until `highlight_until`.
     pub highlight: Option<&'static str>,
     pub highlight_until: f64,
-    /// Requested by a search result; revealed once its section shows (stale after 3 s).
+    /// Book links wait for the local read or review. Other search jumps expire after 3 s.
     pub pending_anchor: Option<(&'static str, f64)>,
     /// Reads made for this opening: (section loaded last, modal was open).
     pub was_open: bool,
@@ -328,7 +328,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     // A search result scrolls its row into view once the section shows it.
     if let Some((anchor, at)) = app.settings.pending_anchor {
-        if app.clock - at > 3.0 {
+        let book_link = search::section_of(anchor) == Some(BOOK);
+        if book_link && current(app) != BOOK || !book_link && app.clock - at > 3.0 {
             app.settings.pending_anchor = None;
         } else if search::section_of(anchor) == Some(current(app))
             && search::anchor_ready(app, anchor)
@@ -345,7 +346,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             app.settings.pending_anchor = None;
             tx.wake_after(std::time::Duration::from_millis(1550));
             changed = true;
-        } else {
+        } else if !book_link {
             tx.wake_after(std::time::Duration::from_millis(100));
         }
     }
@@ -383,6 +384,7 @@ fn step(app: &mut App) -> bool {
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
+            app.settings.pending_anchor = None;
             if let Some(prev) = app.settings.loaded {
                 leave_section(app, prev);
             }
@@ -663,15 +665,12 @@ pub fn open_section(app: &mut App, slug: &str) {
 }
 
 fn reveal_book_tab(app: &mut App, anchor: &str) {
-    use crate::reports::books::settings::{Tab, show_tab};
-    show_tab(
-        app,
-        if anchor == "bookScenarios" {
-            Tab::Scenarios
-        } else {
-            Tab::Profile
-        },
-    );
+    use crate::reports::books::settings::{Tab, reveal_profile, show_tab};
+    if anchor == "bookScenarios" {
+        show_tab(app, Tab::Scenarios);
+    } else {
+        reveal_profile(app, anchor);
+    }
 }
 
 /// Headless runs: load what the open section needs before the first frame.
@@ -697,7 +696,10 @@ pub fn prime(app: &mut App) {
     }
     subpage::settle(app);
     // A requested anchor is revealed without the scroll (the snapshot shows the wash).
-    if let Some((a, _)) = app.settings.pending_anchor.take() {
+    if let Some((a, _)) = app.settings.pending_anchor
+        && (current(app) != BOOK || search::anchor_ready(app, a))
+    {
+        app.settings.pending_anchor = None;
         if current(app) == BOOK {
             reveal_book_tab(app, a);
         }
@@ -1866,6 +1868,19 @@ mod tests {
         let count = a.pending.len();
         on_reply(&mut a, "app.profiles", &reply);
         assert_eq!(a.pending.len(), count);
+    }
+
+    #[test]
+    fn book_links_wait_for_review_and_save_to_finish() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.books.form.page = true;
+        a.reports.books.form.base = Some(Default::default());
+        a.reports.books.form.preview = Some(Default::default());
+        assert!(!search::anchor_ready(&a, "bookScenarios"));
+        crate::reports::books::settings::back(&mut a);
+        assert!(search::anchor_ready(&a, "bookScenarios"));
+        a.reports.books.submitting = true;
+        assert!(!search::anchor_ready(&a, "bookCostBasis"));
     }
 
     #[test]

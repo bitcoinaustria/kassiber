@@ -12,11 +12,34 @@ fn decimal(raw: &str) -> String {
     }
 }
 
+// Compare the sign and digits directly so a tiny change never rounds to zero.
+fn outcome(delta: &Value, currency: &str, hidden: bool) -> Option<String> {
+    if hidden {
+        return None;
+    }
+    let raw = delta.as_str()?;
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    if !digits.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+        return Some(label("equal"));
+    }
+    Some(tr(
+        if raw.starts_with('-') {
+            "onboarding:books.settings.comparison.lower"
+        } else {
+            "onboarding:books.settings.comparison.higher"
+        },
+        &[("amount", &decimal(digits)), ("currency", currency)],
+    ))
+}
+
 fn number(v: &Value) -> String {
     v.as_str().map(decimal).unwrap_or_else(|| "—".into())
 }
 
-fn change(v: &Value) -> String {
+fn entry_values(v: &Value, references: bool) -> String {
     let mut entries = Vec::new();
     for d in rows(v) {
         let mut parts = vec![
@@ -27,13 +50,15 @@ fn change(v: &Value) -> String {
         if let Some(deductible) = d["loss_deductible"].as_bool() {
             parts.push(label(if deductible { "lossYes" } else { "lossNo" }));
         }
-        for lot in rows(&d["lots"]) {
-            parts.push(format!(
-                "{} {} × {}",
-                label("lot"),
-                display(&lot["lot"]),
-                number(&lot["quantity"])
-            ));
+        if references {
+            for lot in rows(&d["lots"]) {
+                parts.push(format!(
+                    "{} {} × {}",
+                    label("lot"),
+                    display(&lot["lot"]),
+                    number(&lot["quantity"])
+                ));
+            }
         }
         entries.push(parts.join(" · "));
     }
@@ -119,47 +144,37 @@ pub(super) fn results(tk: &Tk, c: &State, base: &Settings, hidden: bool, fields:
                 hidden,
             ));
         }
-        for (y, n) in v["year_deltas"].as_object().into_iter().flatten() {
-            table = table.child(line(
-                tk,
-                [
-                    y.clone(),
-                    decimal(baseline["years"][y].as_str().unwrap_or("0")),
-                    decimal(v["years"][y].as_str().unwrap_or("0")),
-                    number(n),
-                ],
-                false,
-                hidden,
-            ));
-        }
-        let mut items = vec![table];
-        if c.details && !hidden {
-            if v["truncated"] == true {
-                items.push(note(tk, &label("truncated")));
-            }
-            for d in rows(&v["changes"]) {
-                items.push(
-                    col()
-                        .w_full()
-                        .gap(tk.r(0.25))
-                        .child(
-                            text(display(&d["row"]).to_owned())
-                                .font(tk.tsm(500.0))
-                                .color(tk.fg)
-                                .wrap()
-                                .w_full(),
-                        )
-                        .child(note(
-                            tk,
-                            &format!("{} · {}", label("active"), change(&d["before"])),
-                        ))
-                        .child(note(
-                            tk,
-                            &format!("{} · {}", label("option"), change(&d["after"])),
-                        )),
-                );
+        if c.details
+            || v["year_deltas"]
+                .as_object()
+                .is_some_and(|years| years.len() > 1)
+        {
+            for (y, n) in v["year_deltas"].as_object().into_iter().flatten() {
+                table = table.child(line(
+                    tk,
+                    [
+                        y.clone(),
+                        decimal(baseline["years"][y].as_str().unwrap_or("0")),
+                        decimal(v["years"][y].as_str().unwrap_or("0")),
+                        number(n),
+                    ],
+                    false,
+                    hidden,
+                ));
             }
         }
+        let mut items = Vec::new();
+        if let Some(sentence) = outcome(&v["delta"], fiat, hidden) {
+            items.push(
+                text(sentence)
+                    .font(tk.tbase(600.0))
+                    .color(tk.fg)
+                    .wrap()
+                    .w_full()
+                    .role("status"),
+            );
+        }
+        items.push(table);
         let heading = format!(
             "{}  ·  {} ({})",
             display(&v["rules"]["name"]),
@@ -175,7 +190,84 @@ pub(super) fn results(tk: &Tk, c: &State, base: &Settings, hidden: bool, fields:
             items,
         ));
     }
-    if c.details && !hidden {
+}
+
+pub(super) fn entries(tk: &Tk, c: &State, base: &Settings, fields: &mut Vec<El>) {
+    let r = &c.result;
+    fields.push(
+        row().key("books-references-toggle").child(
+            button(
+                tk,
+                "books-toggle-ids",
+                Variant::Link,
+                Size::Sm,
+                Some(if c.references {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                }),
+                &label("references"),
+                true,
+            )
+            .expanded(c.references)
+            .on_press(|a: &mut App| {
+                let state = &mut form(a).comparison;
+                state.references = !state.references;
+            }),
+        ),
+    );
+    for (i, v) in rows(&r["variants"]).enumerate() {
+        let mut items = Vec::new();
+        if v["truncated"] == true {
+            items.push(note(tk, &label("truncated")));
+        }
+        for d in rows(&v["changes"]) {
+            items.push(
+                col()
+                    .w_full()
+                    .gap(tk.r(0.25))
+                    .child(
+                        text(if c.references {
+                            format!("{} · {}", entry_label(d, r, base), display(&d["row"]))
+                        } else {
+                            entry_label(d, r, base)
+                        })
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(note(
+                        tk,
+                        &format!(
+                            "{} · {}",
+                            label("active"),
+                            entry_values(&d["before"], c.references)
+                        ),
+                    ))
+                    .child(note(
+                        tk,
+                        &format!(
+                            "{} · {}",
+                            label("option"),
+                            entry_values(&d["after"], c.references)
+                        ),
+                    )),
+            );
+        }
+
+        if !items.is_empty() {
+            fields.push(section(
+                tk,
+                &format!("books-entries-{i}"),
+                display(&v["rules"]["name"]),
+                None,
+                true,
+                items,
+            ));
+        }
+    }
+    if c.references {
         let references = rows(&r["row_references"])
             .map(|v| {
                 format!(
@@ -201,6 +293,23 @@ pub(super) fn results(tk: &Tk, c: &State, base: &Settings, hidden: bool, fields:
             &references.join("\n"),
         ));
     }
+}
+
+fn entry_label(change: &Value, report: &Value, base: &Settings) -> String {
+    let Some(entry) = rows(&report["row_references"]).find(|r| r["row"] == change["row"]) else {
+        return display(&change["row"]).to_owned();
+    };
+    let wallet = display(&entry["wallet_id"]);
+    let name = base
+        .wallets
+        .iter()
+        .find(|(id, _)| id == wallet)
+        .map_or(wallet, |(_, n)| n.as_str());
+    format!(
+        "{} · {name} · {}",
+        display(&entry["at"]),
+        display(&entry["asset"])
+    )
 }
 
 pub(in crate::reports::books::settings) fn history(tk: &Tk, base: &Settings, hidden: bool) -> El {
@@ -313,12 +422,22 @@ mod tests {
     }
 
     #[test]
+    fn outcome_respects_privacy_and_exact_changes() {
+        let show = |n: &str| outcome(&json!(n), "EUR", false).unwrap();
+        assert_eq!(show("-0.000"), label("equal"));
+        assert_ne!(show("0.00000000001"), show("-0.00000000001"));
+        assert!(show("-9007199254740993.00000000001").contains("EUR"));
+        assert_eq!(outcome(&json!("-12"), "EUR", true), None);
+        assert_eq!(outcome(&Value::Null, "EUR", false), None);
+    }
+
+    #[test]
     fn zero_delta_can_still_change_loss_deductibility() {
         let mut rows =
             json!([{"asset":"BTC", "gain":"-100", "basis":"150", "loss_deductible":false}]);
-        let before = change(&rows);
+        let before = entry_values(&rows, false);
         rows[0]["loss_deductible"] = json!(true);
-        let after = change(&rows);
+        let after = entry_values(&rows, false);
         assert!(before.contains(&label("lossNo")));
         assert!(after.contains(&label("lossYes")));
         assert_ne!(before, after);

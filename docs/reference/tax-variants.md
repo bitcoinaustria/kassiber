@@ -1,7 +1,8 @@
 # Comparing tax policies
 
-Open **Settings → Book → Book settings → Tax scenarios** after processing
-the journals. You can also search Settings for **Tax scenarios**.
+After processing the journals, open **Reports → Tax scenarios** or choose
+**Tax scenarios** in **Settings → Book settings**. The comparison covers
+all tax years, even when Reports shows a single year.
 Try **Per wallet** and **Whole book** with the same method. To combine
 some of the wallets, choose **Wallet group** and select two or more
 wallets by name. Select a member again to remove it. Use custom rules for
@@ -9,11 +10,13 @@ several disjoint groups. In Austria you can change the order for old and
 new holdings in the comparison without editing the saved election.
 
 The default method comes from the saved book. The comparison ignores
-unsaved edits in the rest of the form. You can also choose another method,
-try different fee treatment, or use **More scenarios** to compare saved
-scenarios together or enter custom rules. The results show the active
-profile and the scenario side by side. **Show entries** reveals the
-affected lots and whether a loss is deductible.
+unsaved edits in the rest of the form. Open **More options** to name the
+scenario, change the method or try different fee treatment. Choose
+**Try other rules** there to compare saved scenarios together or enter
+custom rules. The results explain the change in net gains and show the
+active profile and scenario side by side. **Show entries** reveals the
+affected transactions and whether a loss is deductible. Open **Lots and
+technical IDs** for the lot, wallet and row references.
 **Save scenario** records a revision only after the comparison succeeds.
 **History** lists saved scenarios and recent profile changes. Switching
 between tabs keeps your drafts until you close book settings.

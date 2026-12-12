@@ -111,10 +111,11 @@
     }
   },
   "bookPage": {
+    "name": "Book name",
     "scenarios": "Tax scenarios",
     "country": "Country and currency",
     "taxYear": "Tax year",
-    "costBasis": "Cost basis method",
+    "costBasis": "Gains and losses",
     "holding": "Holding period",
     "pricingMoved": "Daily-rate review and the BTC/L-BTC carrying value belong to each book: they are in Book settings.",
     "openBook": "Open Book settings"
@@ -1081,7 +1082,9 @@
     "keywords": {
       "bookCountry": "region, tax country, Austria, Germany, currency, fiat",
       "bookTaxYear": "fiscal year, tax year start, time zone",
-      "bookCostBasis": "FIFO, LIFO, HIFO, moving average, pool, per wallet, cost basis",
+      "bookName": "Rename, label",
+      "bookScenarios": "Compare, simulation, preview, per wallet, wallet group, global, tax",
+      "bookCostBasis": "Accounting method, FIFO, LIFO, HIFO, LOFO, moving average, pool, per wallet, global, cost basis",
       "bookHolding": "holding period, tax-free, long-term, speculation period",
       "theme": "dark mode, light mode, colors, design",
       "denomination": "currency, sats, BTC, EUR, fiat, units",

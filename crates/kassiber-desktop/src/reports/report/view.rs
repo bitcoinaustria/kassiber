@@ -215,7 +215,7 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 }
 
 /// The page header in the sibling pages' pattern (Journals, Transfers): the period select on
-/// the left, the running export's status beside it; the page's actions live in the Files card.
+/// the left, the running export's status beside it and a link to the book-wide simulation.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
@@ -267,7 +267,18 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
     if locked {
         left = left.child(lc::inline_status(tk, t("reports:page.exporting")));
     }
-    lc::page_header(tk, left, None)
+    let compare = w::button(
+        tk,
+        "rep-compare",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::GIT_COMPARE_ARROWS),
+        &t("onboarding:books.settings.comparison.title"),
+        !locked,
+    )
+    .help(t("onboarding:books.settings.comparison.lead"))
+    .on_press(|a: &mut App| crate::settings::open_section(a, "book#bookScenarios"));
+    lc::page_header(tk, left, Some(compare))
 }
 
 /// `TaxCountryPreviewNotice`: `rounded-md border px-3 py-2 text-xs leading-5`.

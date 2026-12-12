@@ -111,10 +111,11 @@
     }
   },
   "bookPage": {
+    "name": "Buchname",
     "scenarios": "Steuervarianten",
     "country": "Land und Währung",
     "taxYear": "Steuerjahr",
-    "costBasis": "Bewertungsmethode",
+    "costBasis": "Gewinne und Verluste",
     "holding": "Behaltedauer",
     "pricingMoved": "Die Prüfung von Tageskursen und die Buchwertfortführung bei BTC/L-BTC gehören zu jedem Buch: Du findest sie in den Bucheinstellungen.",
     "openBook": "Bucheinstellungen öffnen"
@@ -1081,7 +1082,9 @@
     "keywords": {
       "bookCountry": "Region, Steuerland, Österreich, Deutschland, Währung, Fiat",
       "bookTaxYear": "Veranlagungsjahr, Wirtschaftsjahr, Geschäftsjahr, Beginn des Steuerjahres, Zeitzone",
-      "bookCostBasis": "FIFO, LIFO, HIFO, LOFO, ATM, gleitender Durchschnittspreis, gleitender Durchschnitt, Pool, pro Wallet, Anschaffungskosten",
+      "bookName": "Umbenennen, Bezeichnung",
+      "bookScenarios": "Vergleichen, Simulation, Vorschau, pro Wallet, Wallet-Gruppe, global, Steuern",
+      "bookCostBasis": "Bewertungsmethode, FIFO, LIFO, HIFO, LOFO, gleitender Durchschnittspreis, gleitender Durchschnitt, Pool, pro Wallet, global, Anschaffungskosten, Altbestand, Neubestand",
       "bookHolding": "Behaltedauer, Haltedauer, Altbestand, Neubestand, steuerfrei, Spekulationsfrist, langfristig",
       "theme": "Dunkelmodus, Hellmodus, Farben, Design, Theme",
       "denomination": "Währung, Sats, BTC, EUR, Fiat, Einheiten",

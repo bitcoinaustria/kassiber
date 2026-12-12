@@ -38,6 +38,13 @@ and no capital gains tax ([specification](tax-country-none.md)).
 
 ## Book settings
 
+Open **Settings → Book settings → Profile**. Each row shows the current
+value. Open **Gains and losses** to choose how purchases are matched to
+sales and whether wallets share cost basis. The book's country determines
+which choices are available. Open **Review options** for the age limit on
+cached prices. Review the effects of tax changes before applying them.
+If you only rename the book, **Save** updates the name directly.
+
 Use [tax scenarios](tax-variants.md) to compare methods, global and wallet
 pools, groups and custom lot choices on the same journal inputs. Each
 settings read includes `default_method`, `default_pool_scope`,
