@@ -93,7 +93,8 @@ pub fn parse(v: &Value) -> Vec<Group> {
                     wallet_id: s(m, "wallet_id"),
                     role: s(m, "role"),
                     methods: methods(m.get("payment_methods")),
-                    store_count: m.get("store_count").and_then(Value::as_u64).unwrap_or(1) as usize,
+                    // A missing count cannot establish exclusive membership for archiving.
+                    store_count: m.get("store_count").and_then(Value::as_u64).unwrap_or(0) as usize,
                 })
                 .collect(),
             records_only: methods(g.get("records_only")),
@@ -214,7 +215,7 @@ pub fn header(
     tk: &Tk,
     g: &Group,
     collapsed: bool,
-    lead_w: f32,
+    table_w: f32,
     bal_w: f32,
     balance: El,
 ) -> El {
@@ -264,7 +265,7 @@ pub fn header(
             move |a: &mut App, p: rune::PointerPress, _: &mut rune::Tx| {
                 a.wallets.list.row_menu = Some(super::store_link::Menu {
                     target: super::store_link::Target::Store(key.clone()),
-                    at: (p.x, p.y),
+                    at: super::store_link::Anchor::Pointer(p.x, p.y),
                 });
             }
         })
@@ -275,7 +276,7 @@ pub fn header(
                 .grow(1.0)
                 .pl(tk.r(0.5))
                 .pr(tk.r(1.5))
-                .py(tk.r(0.625))
+                .py(tk.r(0.5))
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(ic(
@@ -291,7 +292,11 @@ pub fn header(
                 .child(
                     rune::col()
                         .min_w(0.0)
-                        .child(crate::ui::table::cell_text(name, tk.tsm(600.0), tk.fg))
+                        .child(crate::ui::table::cell_text(
+                            name.clone(),
+                            tk.tsm(600.0),
+                            tk.fg,
+                        ))
                         .child(
                             crate::ui::table::cell_text(
                                 meta.join(" · "),
@@ -313,7 +318,8 @@ pub fn header(
         ));
     }
     row()
-        .w(lead_w + bal_w)
+        .w(table_w)
+        .hover_group()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .border_layout()
         .center_y()
@@ -350,50 +356,56 @@ pub fn header(
                 .justify_end()
                 .child(balance),
         )
+        .child(super::store_link::more(
+            app,
+            tk,
+            format!("wallets-more-{}", g.key),
+            super::store_link::Target::Store(g.key.clone()),
+            &name,
+        ))
 }
 
-/// The line under a member wallet's name: the methods that pay into it from this store, the
-/// role when Kassiber does not sync the wallet itself, and other stores sharing it.
-pub fn member_line(tk: &Tk, m: &Member) -> El {
+/// The type column already names the common case (e.g. Lightning).
+/// Keep any additional methods such as LNURL next to that type.
+pub fn additional_methods(m: &Member, category: &str) -> String {
+    m.methods
+        .iter()
+        .map(method_label)
+        .filter(|name| name != category)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Keep store role and wallet details together. A payment ledger still needs
+/// its own warning with the explanation of what the balance excludes.
+pub fn member_line(tk: &Tk, m: &Member, mut meta: Vec<String>) -> El {
     let mut r = row()
         .w_full()
         .gaps(tk.r(0.375), tk.r(0.25))
         .center_y()
         .flex_wrap()
-        .mt(tk.r(0.375));
-    for method in &m.methods {
-        r = r.child(pill(tk, method_label(method)));
-    }
+        .mt(tk.r(0.125));
     match m.role.as_str() {
         "mapped" if m.store_count <= 1 => {
-            r = r.child(
-                text(t("connections:groups.paired"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg),
-            );
+            meta.push(t("connections:groups.paired"));
         }
         "wallet_source" => {
-            r = r.child(
-                row()
-                    .help(t("connections:groups.roleHelp.wallet_source"))
-                    .child(chip(
-                        tk,
-                        Tone::Neutral,
-                        None,
-                        t("connections:groups.role.wallet_source"),
-                    )),
-            );
+            meta.push(t("connections:groups.role.wallet_source"));
+            r = r.help(t("connections:groups.roleHelp.wallet_source"));
         }
         "payment_ledger" => r = r.child(ledger_warning(tk)),
         _ => {}
     }
     if m.store_count > 1 {
-        r = r.child(chip(
-            tk,
-            Tone::Neutral,
-            None,
-            tc("connections:groups.shared", m.store_count - 1, &[]),
-        ));
+        meta.push(tc("connections:groups.shared", m.store_count - 1, &[]));
+    }
+    if !meta.is_empty() {
+        r = r.child(
+            text(meta.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
     }
     r
 }
@@ -485,62 +497,37 @@ pub fn paired_line(tk: &Tk, wallet_id: &str, links: &[&Group]) -> El {
     line
 }
 
-/// Contextual actions in the list header, only when grouped by store.
-pub fn store_actions(app: &App, tk: &Tk, groups: &[Group]) -> El {
+/// Expand or collapse all stores on the selected server.
+pub fn fold_stores(app: &App, tk: &Tk, groups: &[Group]) -> El {
     let list = &app.wallets.list;
-    let bar = row().gap(tk.r(0.5)).center_y();
     let keys: Vec<_> = groups
         .iter()
         .filter(|g| list.server.is_empty() || g.backend == list.server)
         .map(|g| g.key.clone())
         .collect();
     let expand = keys.iter().all(|k| list.collapsed.contains(k));
-    let bar = bar.child(
-        button(
-            tk,
-            "wallets-fold-stores",
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            &t(if expand {
-                "connections:groups.expandAll"
-            } else {
-                "connections:groups.foldAll"
-            }),
-            true,
-        )
-        .on_press(move |a: &mut App| {
-            for k in &keys {
-                if expand {
-                    a.wallets.list.collapsed.remove(k);
-                } else {
-                    a.wallets.list.collapsed.insert(k.clone());
-                }
-            }
+    button(
+        tk,
+        "wallets-fold-stores",
+        Variant::Ghost,
+        Size::Xs,
+        None,
+        &t(if expand {
+            "connections:groups.expandAll"
+        } else {
+            "connections:groups.foldAll"
         }),
-    );
-    bar.child(
-        button(
-            tk,
-            "wallets-import-stores",
-            Variant::Outline,
-            Size::Sm,
-            Some(&I::PLUS),
-            &t("connections:groups.add"),
-            true,
-        )
-        .on_press(|a: &mut App| {
-            let backend = a.wallets.list.server.clone();
-            super::add::open(a, Some("btcpay"));
-            // Sample domains are store metadata, never a saved connection.
-            if !backend.is_empty() && a.demo.active.is_none() {
-                let s = &mut a.wallets.add.btcpay;
-                s.mode = super::add::btcpay::Mode::Saved;
-                s.user_chose_mode = true;
-                s.saved_instance = backend;
-            }
-        }),
+        true,
     )
+    .on_press(move |a: &mut App| {
+        for k in &keys {
+            if expand {
+                a.wallets.list.collapsed.remove(k);
+            } else {
+                a.wallets.list.collapsed.insert(k.clone());
+            }
+        }
+    })
 }
 
 /// The divider before wallets no store pays into.
@@ -574,5 +561,9 @@ mod tests {
         let ids: Vec<&str> = g[0].all_methods().iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["BTC-CHAIN", "BTC-LN", "BTC-ARK"]);
         assert_eq!(g[0].wallets[1].store_count, 2);
+        let lightning = t("connections:groups.method.lightning");
+        let on_chain = t("connections:groups.method.btc_onchain");
+        assert_eq!(additional_methods(&g[0].wallets[0], &lightning), "");
+        assert_eq!(additional_methods(&g[0].wallets[1], &on_chain), lightning);
     }
 }

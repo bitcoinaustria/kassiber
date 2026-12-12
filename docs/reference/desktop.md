@@ -1220,17 +1220,38 @@ wallets with any transaction as "Up to date" now counts current sources.
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │
  └───────────────┴───────────────┴────────────────┘
- Wallets & sources  6                       [ Needs action 2 ] [ Filters ]
+ Wallets & sources  6     [ Search wallets ] [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
  Kraken          Exchange    ● API + CSV · synced 1 d ago          0.20000
- Bitpanda CSV    Exchange    ▲ File · covers through 30 Jun 2026   0.10000
+ Bitpanda CSV    Exchange    ▲ File · through 30 Jun 2026          0.10000
  Old Strike      Exchange    ● File · no activity after 2025       0.00000
  Lightning node  Lightning   ✕ Sync failed                         0.13450
  Ledger import   Generic     ○ Manual entries                      0.00000
 ```
 
-The header shows removable selections beside the wallet count. **Clear all**
+Search matches wallet names and types, linked store names, store IDs and server
+names. Search includes folded wallets. The archive at the bottom starts closed
+and contains empty archived wallets without outstanding sync issues. Archived
+wallets with funds remain visible. **Filters → Archived wallets only** shows
+all archived wallets. Their history and links remain in the book. Restore one
+before choosing it for a new BTCPay link.
+
+Use a wallet's **…** menu to archive or restore it individually. In **Stores**,
+the store's **…** menu can archive its active wallets or restore its archived
+wallets together. This includes linked and imported wallets even when filtered
+out. Wallets shared across stores can only be changed individually. The dialog
+lists the store, server and affected wallets before confirmation. Store links
+and invoice records remain in place. To find a store whose wallets have all
+moved to the archive, use **Filters → Archived wallets only** in **Stores**.
+The BTCPay importer keeps its own store selection checkboxes. Archive and
+restore use the same authentication as the wallet page. If two wallets track
+the same coins, the active wallet takes precedence. Each request targets
+one wallet in the selected book. **Stop after this wallet** lets the current
+request finish. Stopping or encountering an error keeps earlier changes and
+leaves the remaining wallets unchanged.
+
+The header shows removable filters beside the wallet count. **Clear all**
 appears when several filters are active. **Needs action** is a single toggle.
 It filters to `behind`, `sync_failed`, and `never_imported`. The
 shell's Needs attention condition "N sources need action for 2025"
@@ -1248,16 +1269,16 @@ Where a wallet has links, its row names the stores. Hover for all linked
 stores, backend names and IDs. An invoice-only store without a wallet keeps
 its own section so its records remain accessible.
 
-- **Filters → Group by store** appears only in books with BTCPay stores.
+- **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
   **Collapse all** reduces the sections to their headers and payment methods.
   **Manage** opens payment methods, the latest record sync status and
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.
 - **Filters → BTCPay server** appears when stores span multiple backends.
-  It filters either view. While grouped, **Add stores** starts setup on the
-  selected backend. The book metrics remain book-wide. Remove the **By store**
-  chip to return to the wallet list. Changing views or filters contacts no server.
+  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
+  The book metrics remain book-wide. Choose **Wallets**
+  to return to the wallet list. Changing views or filters contacts no server.
 
 When a wallet receives payments from several stores, each store shows
 **Shared wallet** in place of a subtotal. Its balance belongs to the wallet.
@@ -1267,16 +1288,15 @@ BTCPay, or an amber payment ledger. Ledgers see payments and payouts through
 BTCPay and can miss withdrawals made elsewhere. Sort and wallet filters
 apply within groups. The list stays flat until the first groups read succeeds.
 
-The store's header carries the same BTCPay badge as its wallets. A right-click
-on a wallet row opens Open, "Add to store…" (for an on-chain wallet or a
-Lightning node, when a store exists), and for a wallet that is not a node
-"Rename…" (the wallet page's Edit dialog), "Archive…" or "Restore" (the
-page's archive flow, authenticated like the page's own) and "Remove wallet…"
-(its Remove dialog), each opened once the wallet's details have arrived; on a store header it opens "Payment methods…", "Add wallet to store…" and
-"Remove store…". Payment methods lists, per method, the wallets it pays into
+Use **…** or right-click a wallet or Lightning node to open it, show its
+transactions, sync a live source, rename, edit, archive, restore or delete it.
+Rename changes only the label. Edit and Delete use the wallet page's dialogs
+over the list. Compatible active wallets also offer **Add to store**.
+The store header also offers **Payment methods**, **Add wallet to store**
+and **Unlink store**. Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
-(Stop records); Remove store unlinks every linked wallet and stops the
+(Stop records); Unlink store disconnects every linked wallet and stops the
 records of every method, keeping balances, history and imported wallets
 (it is disabled for a store that has only imported wallets). Both dialogs
 apply only the answers to their own requests and hold their choices while a

@@ -157,7 +157,12 @@ pub fn wallet_options(app: &App) -> Vec<WalletOption> {
     app.read("ui.wallets.list")
         .and_then(|d| d.get("wallets"))
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(WalletOption::from_value).collect())
+        .map(|a| {
+            a.iter()
+                .filter(|w| w["deprecated"] != true)
+                .map(WalletOption::from_value)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -2159,6 +2164,26 @@ pub const SCENES: &[crate::app::Scene] = &[
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    #[test]
+    fn new_pairings_exclude_archived_wallets() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.wallets.list".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "wallets": [
+                        {"label":"Retired","kind":"lnd","deprecated":true},
+                        {"label":"Active","kind":"lnd","deprecated":false}
+                    ]
+                }),
+                None,
+            ),
+        );
+        let options = wallet_options(&app);
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].label, "Active");
+    }
 
     #[test]
     fn only_checked_stores_can_validate_create_or_remove_routes() {

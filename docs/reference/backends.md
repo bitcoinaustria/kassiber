@@ -551,7 +551,7 @@ wallet you already track.
 
 #### Multiple stores and keys
 
-- In the desktop, open **BTCPay Server**, select a saved instance or
+- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
   enter a new one and press **Check key and stores**. Each batch uses one
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show
@@ -572,7 +572,7 @@ wallet you already track.
   to review or adjust the result before saving.
 - The Save button counts checked stores even when a search hides them.
   Unchecked stores keep their current setup. Choose
-  **Wallets & sources → Filters → Group by store**, then **Manage** to unlink
+  **Wallets & sources → Stores**, then **Manage** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
   route. If store names repeat in the list, new wallet labels include
   the store ID.
@@ -582,9 +582,9 @@ wallet you already track.
   shared wallet, check which store imports its history or maps it to a
   tracked wallet.
 - In **Wallets & sources**, each wallet appears once by default.
-  **Filters → Group by store** groups stores by saved backend and store ID.
+  **Stores** groups stores by saved backend and store ID.
   With multiple backends, **Filters → BTCPay server** narrows the list.
-  In the grouped view, **Add stores** starts with that backend selected. The filter contacts no server. When two servers return the same
+  The filter contacts no server. When two servers return the same
   wallet fingerprint, the core refuses a second wallet source even if the
   store IDs and payment methods match.
 - A second key for the same server (for example one per store owner, or a

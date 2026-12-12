@@ -35,6 +35,37 @@
     "needsAttentionNoFailed": "Keine fehlgeschlagenen Quellen",
     "balanceNoMarketRate": "Kein Marktkurs · Fiat-Wert nicht verfügbar"
   },
+  "manage": {
+    "view": "Ansicht",
+    "wallets": "Wallets",
+    "stores": "Stores",
+    "search": "Wallet, Store oder Server",
+    "searchWallets": "Wallet suchen",
+    "clearSearch": "Suche leeren",
+    "archivedOnly": "Nur archivierte Wallets",
+    "clearArchive": "Archivfilter aufheben",
+    "archive_one": "Archiv · {{count}} leere Wallet",
+    "archive_other": "Archiv · {{count}} leere Wallets",
+    "storeArchive_one": "{{count}} Wallet archivieren…",
+    "storeArchive_other": "{{count}} Wallets archivieren…",
+    "storeRestore_one": "{{count}} Wallet wiederherstellen…",
+    "storeRestore_other": "{{count}} Wallets wiederherstellen…",
+    "storeScope": "Die Aktion gilt auch für ausgefilterte Wallets dieses Stores. Gemeinsam genutzte Wallets bleiben unverändert.",
+    "sync": "Synchronisieren",
+    "syncBody": "Kassiber ruft neue Daten für die folgenden Wallets bei ihren jeweiligen Anbietern ab.",
+    "archiveBody": "Verlauf und Store-Verknüpfungen bleiben erhalten. Nach dem ersten Sync überspringen automatische Updates und „Alle aktualisieren“ diese Wallets. Manuelle Updates und ein vollständiger Neuscan bleiben möglich. Erfassen zwei Wallets dieselben Coins, hat die aktive Wallet Vorrang.",
+    "restoreBody": "Automatische Updates und „Alle aktualisieren“ beziehen diese Wallets wieder ein. Wenn mehrere Wallets dieselben Coins erfassen, kann sich deren Zuordnung ändern.",
+    "rename": "Umbenennen",
+    "newName": "Neuer Wallet-Name",
+    "transactions": "Transaktionen anzeigen",
+    "changed": "Die Wallets oder ihre Verknüpfungen haben sich geändert. Öffne die Aktion erneut.",
+    "progress": "{{done}} von {{total}} abgeschlossen",
+    "stop": "Nach dieser Wallet stoppen",
+    "stopping": "Wird gestoppt …",
+    "stopped": "Nach {{done}} von {{total}} Wallets gestoppt. Bisherige Änderungen bleiben erhalten.",
+    "done_one": "{{count}} Wallet aktualisiert",
+    "done_other": "{{count}} Wallets aktualisiert"
+  },
   "filters": {
     "heading": "Wallets & Quellen",
     "menu": "Filter",
@@ -122,7 +153,6 @@
     "recordsOnly": "{{methods}}: nur Rechnungsdaten",
     "recordsOnlyHelp": "Keine Wallet in diesem Store verbucht diese Zahlungen. Füge den Node oder die Wallet hinzu, in der sie ankommen.",
     "other": "Weitere Wallets",
-    "byStore": "Nach Store",
     "groupByStore": "Nach Store gruppieren",
     "ungroup": "Gruppierung aufheben",
     "server": "BTCPay-Server",
@@ -130,7 +160,6 @@
     "allServers": "Alle BTCPay-Server",
     "expandAll": "Alle aufklappen",
     "foldAll": "Alle zuklappen",
-    "add": "Stores hinzufügen",
     "manage": "Verwalten",
     "paired": "Verknüpfte Wallet",
     "sharedBalance": "Gemeinsame Wallet",
@@ -152,14 +181,14 @@
     "nowhere": "Keine Wallet nimmt diese Zahlungen auf.",
     "done": "Fertig",
     "failed": "Der Store konnte nicht geändert werden.",
-    "removeTitle": "{{store}} entfernen?",
+    "removeTitle": "Verknüpfungen mit {{store}} lösen?",
     "removeDesc_one": "Kassiber verknüpft die Zahlungen dieses Stores nicht mehr: {{count}} verknüpfte Wallet wird getrennt, und seine Rechnungen werden nicht mehr als Rechnungsdaten geführt. Guthaben und Verlauf bleiben.",
     "removeDesc_other": "Kassiber verknüpft die Zahlungen dieses Stores nicht mehr: {{count}} verknüpfte Wallets werden getrennt, und seine Rechnungen werden nicht mehr als Rechnungsdaten geführt. Guthaben und Verlauf bleiben.",
     "removeKeeps": "Aus BTCPay importierte Wallets bleiben ({{wallets}}): Archiviere eine, um ihren Verlauf zu behalten, oder entferne sie auf ihrer Seite, was ihre Transaktionen löscht.",
     "removeNothing": "Dieser Store hat nur aus BTCPay importierte Wallets, es gibt also nichts zu trennen. Archiviere oder entferne sie auf ihren Seiten.",
-    "removeConfirm": "Store entfernen",
-    "removing": "Wird entfernt…",
-    "removedTitle": "{{store}} entfernt"
+    "removeConfirm": "Verknüpfungen lösen",
+    "removing": "Wird getrennt…",
+    "removedTitle": "Verknüpfungen mit {{store}} gelöst"
   },
   "storeLink": {
     "title": "Zu einem Store hinzufügen",
@@ -183,12 +212,12 @@
       "open": "Öffnen",
       "addToStore": "Zu Store hinzufügen…",
       "addWallet": "Wallet zum Store hinzufügen…",
-      "remove": "Wallet entfernen…",
+      "remove": "Wallet löschen…",
       "methods": "Zahlungsarten…",
-      "removeStore": "Store entfernen…",
+      "removeStore": "Store-Verknüpfungen lösen…",
       "rename": "Umbenennen…",
       "archive": "Archivieren…",
-      "restore": "Wiederherstellen"
+      "restore": "Wiederherstellen…"
     }
   },
   "detail": {
@@ -1513,7 +1542,7 @@
       "storeColumn": "Store",
       "methodsColumn": "Zahlungsarten",
       "importColumn": "Import",
-      "manageLinks": "Wähle unter „Wallets & Quellen“ im Filtermenü „Nach Store gruppieren“ und dann beim Store „Verwalten“."
+      "manageLinks": "Wähle unter „Wallets & Quellen“ die Ansicht „Stores“ und beim gewünschten Store „Verwalten“."
     },
     "bip329": {
       "labelFilePath": "Pfad zur Label-Datei",
@@ -1843,7 +1872,7 @@
     },
     "line": {
       "synced": "{{mode}} · gesynct {{when}}",
-      "coversThrough": "{{mode}} · deckt bis {{date}} ab",
+      "coversThrough": "{{mode}} · bis {{date}}",
       "noActivityAfter": "{{mode}} · keine Aktivität nach {{date}}",
       "closedOn": "{{mode}} · geschlossen am {{date}}",
       "manual": "Manuelle Einträge",

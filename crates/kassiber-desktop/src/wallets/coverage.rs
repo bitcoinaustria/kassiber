@@ -148,7 +148,7 @@ fn mode_word(c: &Value) -> String {
 }
 
 /// `coverageSummary`: the Connections list's one line (`Live · synced 2h ago`,
-/// `File · covers through Jun 30, 2026`, `Behind for 2025`, `Sync failed`).
+/// `File · through Jun 30, 2026`, `Behind for 2025`, `Sync failed`).
 pub fn summary(c: &Value, period_end: Option<&str>, now: f64) -> String {
     let m = mode_word(c);
     match state(c) {
@@ -299,10 +299,7 @@ mod tests {
         assert_eq!(summary(&never, None, 0.0), "Live · never synced");
         let behind = cov(json!({"freshness_state": "behind", "covered_through": "2025-06-30"}));
         assert_eq!(summary(&behind, Some("2025-12-31"), 0.0), "Behind for 2025");
-        assert_eq!(
-            summary(&behind, None, 0.0),
-            "File · covers through Jun 30, 2025"
-        );
+        assert_eq!(summary(&behind, None, 0.0), "File · through Jun 30, 2025");
         let attested = cov(json!({
             "reason": "attested",
             "attestation": {"kind": "closed_on", "date": "2026-01-31"},

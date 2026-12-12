@@ -1502,39 +1502,57 @@ mod tests {
                 .filter(|e| !e.exiting && e.key.as_deref() == Some(key))
                 .count()
         };
-        el_rect(&rt, "wallets-row-btcpay:shop:cafe-ms");
+        let [left, _, width, _] = el_rect(&rt, "wallets-row-btcpay:shop:cafe-ms");
+        let [menu_x, _, menu_w, _] = el_rect(&rt, "wallets-more-btcpay:shop:cafe-ms");
+        let [store_x, ..] = el_rect(&rt, "wallets-more-btcpay:shop:cafe");
+        assert!((menu_x + menu_w - left - width).abs() <= 1.0);
+        assert!((menu_x - store_x).abs() <= 1.0);
         el_rect(&rt, "wallets-row-btcpay:shop:web-ms");
         let toolbar_y = |rt: &rune::Runtime<App>, key| {
             let [_, y, _, h] = el_rect(rt, key);
             y + h / 2.0
         };
         let filters_y = toolbar_y(&rt, "wallets-filters");
-        for key in [
-            "wallets-chip-stores",
-            "wallets-fold-stores",
-            "wallets-import-stores",
-        ] {
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        for key in ["wallets-by-wallet", "wallets-fold-stores"] {
             assert!((toolbar_y(&rt, key) - filters_y).abs() <= 1.0, "{key}");
         }
         let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
         assert!(findings.is_empty(), "{findings:#?}");
-        click(&mut rt, "wallets-chip-stores");
+        assert!(!rt.elements().iter().any(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("wallets-pick-"))
+        }));
+        click(&mut rt, "wallets-more-btcpay:shop:cafe");
+        click(&mut rt, "wallets-ctx-store-archive");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-confirm");
+        click(&mut rt, "wallets-review-cancel");
+        click(&mut rt, "wallets-by-wallet");
         assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
         assert_eq!(current_rows(&rt, "wallets-row-ms"), 1);
         assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:cafe-ms"), 0);
         assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:web-ms"), 0);
+        click(&mut rt, "wallets-more-ms");
+        el_rect(&rt, "wallets-ctx-transactions");
+        click(&mut rt, "wallets-ctx-rename");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-input");
+        click(&mut rt, "wallets-review-close");
         click(&mut rt, "wallets-filters");
         click(&mut rt, "wallets-filter-sub-server");
         click(&mut rt, "wallets-filter-server-1");
         assert_eq!(rt.state.wallets.list.server, "events-btcpay");
         assert_eq!(current_rows(&rt, "wallets-row-ln-ev"), 1);
         assert_eq!(current_rows(&rt, "wallets-row-ms"), 0);
-        click(&mut rt, "wallets-filters");
         click(&mut rt, "wallets-group-by-store");
         assert_eq!(current_rows(&rt, "wallets-chip-server"), 1);
         assert!((toolbar_y(&rt, "wallets-chip-server") - filters_y).abs() <= 1.0);
-        click(&mut rt, "wallets-import-stores");
-        assert_eq!(rt.state.wallets.add.btcpay.saved_instance, "events-btcpay");
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        click(&mut rt, "wallets-add");
+        assert!(rt.state.ov.add_open);
+        assert_eq!(rt.state.wallets.add.step, Step::Source);
     }
 
     #[cfg(feature = "tooling")]

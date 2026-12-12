@@ -24,6 +24,7 @@ pub mod add;
 pub mod asset_choice;
 pub mod assets;
 pub mod behind;
+mod bulk;
 pub mod checks;
 pub mod common;
 pub mod conn;
@@ -129,6 +130,12 @@ pub fn on_leave(app: &mut App, from: &str) {
         let l = &mut app.wallets.list;
         l.kind = None;
         l.status = None;
+        l.bulk = Default::default();
+        l.query = Default::default();
+        l.archived_only = false;
+        l.row_menu = None;
+        app.wallets.detail.leave();
+        app.wallets.detail.wallet.clear();
         l.popup = None;
     } else if from.starts_with("/connections/") {
         app.wallets.detail.leave();
@@ -159,6 +166,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     list::on_reply(app, tag, r);
+    bulk::on_reply(app, tag, r);
     store_link::on_reply(app, tag, r);
     store_methods::on_reply(app, tag, r);
     imports::on_reply(app, tag, r);
