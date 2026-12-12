@@ -3,7 +3,7 @@
 //! entries. The assistant's own handlers (`kassiber_ai::file_analysis`,
 //! `kassiber_ai::chat_imports`) run over a real book, so the selection is
 //! followed from the tool arguments to the stored rows and the run record.
-use super::{number, sheet, text, written, xlsx};
+use super::{chat_state, written};
 use crate::file_import::analysis;
 use crate::file_import::attachment::{plan_or_apply, AttachmentImport, Identities};
 use crate::file_import::ledger::{self, ColumnMap, Table};
@@ -16,71 +16,8 @@ use kassiber_ai::ToolError;
 use kassiber_envelope::{dict, get, s};
 use kassiber_pyjson::Value as Py;
 use kassiber_store::rusqlite::Connection;
+use kassiber_test_support::xlsx::journal_workbook;
 use serde_json::{json, Value as Json};
-
-/// A journal below a two-row title: three entries, a subtotal and a total.
-fn journal() -> String {
-    let entry = |row: usize, date: &str, kind: &str, amount: &str, note: &str| {
-        (
-            row,
-            vec![
-                text(&format!("A{row}"), date),
-                text(&format!("B{row}"), kind),
-                number(&format!("C{row}"), amount, 0),
-                text(&format!("D{row}"), note),
-            ],
-        )
-    };
-    let sum = |row: usize, label: &str, amount: &str| {
-        (
-            row,
-            vec![
-                text(&format!("A{row}"), label),
-                number(&format!("C{row}"), amount, 0),
-            ],
-        )
-    };
-    sheet(
-        &[
-            (1, vec![text("A1", "Buchungsjournal 2025")]),
-            (2, vec![text("A2", "Konto: Hauptwallet")]),
-            (
-                3,
-                vec![
-                    text("A3", "Datum"),
-                    text("B3", "Typ"),
-                    text("C3", "Betrag"),
-                    text("D3", "Notiz"),
-                ],
-            ),
-            entry(4, "2025-01-02", "Kauf", "0.01", "Erster Kauf"),
-            entry(5, "2025-01-15", "Kauf", "0.02", "Zweiter Kauf"),
-            sum(6, "Zwischensumme", "0.03"),
-            entry(7, "2025-02-01", "Verkauf", "0.005", "Teilverkauf"),
-            sum(8, "Summe", "0.025"),
-        ],
-        "",
-    )
-}
-
-/// A cover sheet, the journal on sheet 2 and a copy of it on sheet 3.
-fn workbook() -> Vec<u8> {
-    let cover = sheet(
-        &[
-            (1, vec![text("A1", "Kunde Mustermann GmbH")]),
-            (2, vec![text("A2", "Steuerjahr 2025")]),
-        ],
-        "",
-    );
-    xlsx(
-        &[
-            ("Deckblatt", "", cover),
-            ("Buchungen", "", journal()),
-            ("Kopie", "", journal()),
-        ],
-        &[],
-    )
-}
 
 /// A book that answers the two chat tools the way the daemon's does
 /// (`kassiber_daemon::onboarding::analyze_source`, `RealStore`).
@@ -133,21 +70,6 @@ impl AiBook for Chat<'_> {
             &Identities::default(),
         )?)
     }
-}
-
-fn state(path: &str, kind: &str, full_access: bool) -> Py {
-    dict([
-        ("provider_full_access", Py::Bool(full_access)),
-        (
-            "chat_files",
-            Py::List(vec![dict([
-                ("id", s("file-1")),
-                ("source_file", s(path)),
-                ("filename", s("Buchhaltung Mustermann.xlsx")),
-                ("kind", s(kind)),
-            ])]),
-        ),
-    ])
 }
 
 fn args(value: Json) -> Py {
@@ -203,6 +125,14 @@ fn stored(conn: &Connection) -> Vec<(String, String, i64)> {
         .collect()
 }
 
+fn approved(mut request: Json, plan: &Json) -> Json {
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(plan["apply_with"].as_object().unwrap().clone());
+    request
+}
+
 fn blocker_codes(plan: &Json) -> Vec<&str> {
     plan["blockers"]
         .as_array()
@@ -215,8 +145,8 @@ fn blocker_codes(plan: &Json) -> Vec<&str> {
 #[test]
 fn a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is() {
     let conn = fixture();
-    let (_temp, path) = written("Buchhaltung Mustermann.xlsx", &workbook());
-    let full = state(&path, "spreadsheet", true);
+    let (_temp, path) = written("Buchhaltung Mustermann.xlsx", &journal_workbook());
+    let full = chat_state(&path, "spreadsheet", true);
 
     // As the file is read without a selection: the cover sheet. The model
     // is told which sheets hold tables and where to read instead.
@@ -354,13 +284,7 @@ fn a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is() {
     // The digest binds the selection: the same approval does not apply to
     // the identical table on another sheet, to another last row, or without
     // the decision about the rows that are not entries.
-    let approved = |request: &Json| {
-        let mut approved = request.clone();
-        for (key, value) in plan["apply_with"].as_object().unwrap() {
-            approved[key] = value.clone();
-        }
-        approved
-    };
+    let approval = approved(request.clone(), &plan);
     for (drift, reason) in [
         (json!({"sheet": 3}), "import_plan_stale"),
         (json!({"sheet": "Kopie"}), "import_plan_stale"),
@@ -371,17 +295,17 @@ fn a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is() {
         // The cover sheet has no row 3.
         (json!({"sheet": null}), "validation"),
     ] {
-        let mut drifted = request.clone();
+        let mut drifted = approval.clone();
         for (key, value) in drift.as_object().unwrap() {
             drifted[key] = value.clone();
         }
-        let (refusal, denial) = call(&conn, &full, "apply", approved(&drifted)).unwrap_err();
+        let (refusal, denial) = call(&conn, &full, "apply", drifted).unwrap_err();
         assert_eq!(refusal, reason, "{drift}: {denial}");
         assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
     }
 
     // The approved plan applies: exactly the entry rows are in the book.
-    let applied = call(&conn, &full, "apply", approved(&request)).unwrap();
+    let applied = call(&conn, &full, "apply", approval).unwrap();
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(applied["rows"]["to_import"], 3);
     assert_eq!(
@@ -428,8 +352,8 @@ fn a_ledger_on_the_second_sheet_below_a_title_is_imported_where_it_is() {
 #[test]
 fn a_restricted_provider_selects_the_table_by_number_and_reads_no_name() {
     let conn = fixture();
-    let (_temp, path) = written("Buchhaltung Mustermann.xlsx", &workbook());
-    let restricted = state(&path, "spreadsheet", false);
+    let (_temp, path) = written("Buchhaltung Mustermann.xlsx", &journal_workbook());
+    let restricted = chat_state(&path, "spreadsheet", false);
     let names = ["Buchungen", "Deckblatt", "Kopie"];
     let withheld = |value: &Json| {
         let text = value.to_string();
@@ -489,10 +413,7 @@ fn a_restricted_provider_selects_the_table_by_number_and_reads_no_name() {
     assert_eq!(plan["non_entry_rows"]["count"], 2);
     // The digest is over the plan as computed, name included: a restricted
     // provider's approval applies.
-    let mut approved = request;
-    for (key, value) in plan["apply_with"].as_object().unwrap() {
-        approved[key] = value.clone();
-    }
+    let approved = approved(request, &plan);
     let applied = call(&conn, &restricted, "apply", approved).unwrap();
     withheld(&applied);
     assert_eq!(applied["applied"], true);
@@ -507,7 +428,7 @@ fn a_csv_with_a_preamble_is_imported_through_columns_row() {
     let csv = "Kontoauszug Hauptwallet\nZeitraum 2025\nDatum,Art der Buchung,Stueck,Notiz\n\
         2025-01-02,Kauf,0.01,a\n2025-01-15,Verkauf,0.005,b\n";
     let (_temp, path) = written("auszug.csv", csv.as_bytes());
-    let full = state(&path, "delimited", true);
+    let full = chat_state(&path, "delimited", true);
     let first = call(&conn, &full, "analyze", json!({})).unwrap();
     assert_eq!(first["first_row_is_preamble"], true, "{first}");
     assert_eq!(first["next_step"]["action"], "pass_columns_row");
@@ -533,8 +454,13 @@ fn a_csv_with_a_preamble_is_imported_through_columns_row() {
     for access in [true, false] {
         let mut wrong = request.clone();
         wrong["column_map"]["amount"] = json!("Menge");
-        let (refusal, denial) =
-            call(&conn, &state(&path, "delimited", access), "plan", wrong).unwrap_err();
+        let (refusal, denial) = call(
+            &conn,
+            &chat_state(&path, "delimited", access),
+            "plan",
+            wrong,
+        )
+        .unwrap_err();
         assert_eq!(refusal, "column_not_in_file");
         assert_eq!(
             denial["details"]["columns"],
@@ -548,10 +474,7 @@ fn a_csv_with_a_preamble_is_imported_through_columns_row() {
     assert_eq!(plan["table"]["sheet"], 1);
     assert_eq!(plan["table"]["sheet_name"], Json::Null);
     assert_eq!(plan.get("non_entry_rows"), None);
-    let mut approved = request;
-    for (key, value) in plan["apply_with"].as_object().unwrap() {
-        approved[key] = value.clone();
-    }
+    let approved = approved(request, &plan);
     let applied = call(&conn, &full, "apply", approved).unwrap();
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(
@@ -598,7 +521,7 @@ fn nothing_selected_reads_the_file_as_before() {
     assert_eq!(importer, chat);
     let plan = call(
         &conn,
-        &state(&path, "delimited", true),
+        &chat_state(&path, "delimited", true),
         "plan",
         json!({"wallet": "Source"}),
     )
@@ -609,7 +532,7 @@ fn nothing_selected_reads_the_file_as_before() {
     }
     // The importer's own preview of a titled sheet keeps its fields: the
     // layout is the assistant's.
-    let (_temp, path) = written("Buchhaltung.xlsx", &workbook());
+    let (_temp, path) = written("Buchhaltung.xlsx", &journal_workbook());
     let preview = shown(&ledger::preview(&path, None, 5).unwrap());
     for added in [
         "table",
@@ -627,8 +550,9 @@ fn nothing_selected_reads_the_file_as_before() {
 /// What a selection cannot name is refused before anything is read as money.
 #[test]
 fn a_selection_that_names_nothing_is_refused() {
-    let (_temp, path) = written("Buchhaltung.xlsx", &workbook());
-    let table = |value: Json| Table::from_python(&args(value)).unwrap();
+    let (_temp, path) = written("Buchhaltung.xlsx", &journal_workbook());
+    let preview =
+        |value| ledger::preview_table(&path, None, 5, &Table::from_python(&args(value)).unwrap());
     for (selection, message) in [
         (json!({"sheet": 4}), "No such sheet in this workbook"),
         (
@@ -640,33 +564,17 @@ fn a_selection_that_names_nothing_is_refused() {
             "columns_row 40 is an empty row",
         ),
     ] {
-        let error = ledger::preview_table(&path, None, 5, &table(selection.clone())).unwrap_err();
+        let error = preview(selection.clone()).unwrap_err();
         assert_eq!(error.code, "validation", "{selection}");
         assert_eq!(error.message, message, "{selection}");
     }
     // A name is matched exactly, then without case, then as a number.
     for sheet in [json!("Buchungen"), json!(" buchungen "), json!("2")] {
-        let preview = shown(
-            &ledger::preview_table(
-                &path,
-                None,
-                5,
-                &table(json!({"sheet": sheet, "columns_row": 3})),
-            )
-            .unwrap(),
-        );
+        let preview = shown(&preview(json!({"sheet": sheet, "columns_row": 3})).unwrap());
         assert_eq!(preview["table"]["sheet"], 2, "{sheet}");
     }
     // `last_row` ends the table: the rows below it are not read.
-    let preview = shown(
-        &ledger::preview_table(
-            &path,
-            None,
-            5,
-            &table(json!({"sheet": 2, "columns_row": 3, "last_row": 5})),
-        )
-        .unwrap(),
-    );
+    let preview = shown(&preview(json!({"sheet": 2, "columns_row": 3, "last_row": 5})).unwrap());
     assert_eq!(preview["rows_read"], 2);
     assert_eq!(preview["table"]["last_row"], 5);
     assert_eq!(preview.get("non_entry_rows_guess"), None);

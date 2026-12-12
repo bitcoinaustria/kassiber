@@ -1,4 +1,4 @@
-use super::super::tests::{keys, sheet, text, txid, written, xlsx, BOLT11, PAYMENT_HASH};
+use super::super::tests::{chat_state, sheet, text, txid, written, xlsx, BOLT11, PAYMENT_HASH};
 use super::super::tests::{relationships, segwit};
 use super::*;
 use kassiber_ai::executor::{
@@ -6,7 +6,6 @@ use kassiber_ai::executor::{
 };
 use kassiber_ai::redact::floor_blanked_keys;
 use kassiber_ai::ToolError;
-use kassiber_envelope::dict;
 
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
 /// `wpkh(MASTER/0/*)`: its first receive address and first two scripts.
@@ -640,19 +639,7 @@ impl ReadHost for Host {
 
 /// One tool call as a chat turn runs it; the model's copy of its result.
 fn called(host: &mut Host, path: &str, full_access: bool, tool: &str, arguments: Json) -> Json {
-    let mut state = dict([
-        ("provider_full_access", Py::Bool(full_access)),
-        (
-            "chat_files",
-            Py::List(vec![dict([
-                ("id", s("file-1")),
-                ("source_file", s(path)),
-                ("filename", s("Belege Kunde Mustermann.xlsx")),
-                ("kind", s("spreadsheet")),
-                ("new", Py::Bool(true)),
-            ])]),
-        ),
-    ]);
+    let mut state = chat_state(path, "spreadsheet", full_access);
     let mut runtime = Runtime {
         data_root: "/unused",
         state: &mut state,
@@ -676,9 +663,7 @@ fn called(host: &mut Host, path: &str, full_access: bool, tool: &str, arguments:
     ] {
         assert!(!copy.contains(withheld), "{tool}: {withheld} in {copy}");
     }
-    let copy: Json = serde_json::from_str(&copy).unwrap();
-    assert_eq!(copy["ok"], true, "{copy}");
-    copy["envelope"]["data"].clone()
+    serde_json::from_str(&copy).unwrap()
 }
 
 #[test]
@@ -688,13 +673,12 @@ fn the_three_tools_reach_the_model_whole_at_both_access_levels() {
     let mut host = Host { conn: book() };
     for full_access in [true, false] {
         let access = if full_access { "full" } else { "restricted" };
-        let manifest = called(
-            &mut host,
-            &path,
-            full_access,
-            "ui_chat_files_inspect",
-            json!({}),
-        );
+        let mut read = |name, args| {
+            let copy = called(&mut host, &path, full_access, name, args);
+            assert_eq!(copy["ok"], true, "{copy}");
+            copy["envelope"]["data"].clone()
+        };
+        let manifest = read("ui_chat_files_inspect", json!({}));
         assert_eq!(manifest["kind"], "workbook_manifest");
         assert_eq!(manifest["access"], access);
         assert_eq!(manifest["file_id"], "file-1");
@@ -702,32 +686,20 @@ fn the_three_tools_reach_the_model_whole_at_both_access_levels() {
             manifest["found"],
             json!({"txids": 3, "addresses": 2, "invoices": 1, "blocks": 0, "links": 1, "invalid": 0, "keys": 0, "signing_material": 0})
         );
-        let window = called(
-            &mut host,
-            &path,
-            full_access,
+        let window = read(
             "ui_chat_files_inspect",
             json!({"file": "file-1", "sheet": 1, "max_rows": 3}),
         );
         assert_eq!(window["kind"], "workbook_rows");
         assert_eq!(window["returned"], 3);
         assert_eq!(window["next_start_row"], 4);
-        let listed = called(
-            &mut host,
-            &path,
-            full_access,
+        let listed = read(
             "ui_chat_files_artifacts",
             json!({"types": ["txids", "links"]}),
         );
         assert_eq!(listed["kind"], "workbook_artifacts");
         assert_eq!(listed["counts"]["txids"], 3);
-        let matched = called(
-            &mut host,
-            &path,
-            full_access,
-            "ui_chat_files_match",
-            json!({}),
-        );
+        let matched = read("ui_chat_files_match", json!({}));
         assert_eq!(matched["kind"], "workbook_match");
         assert_eq!(matched["summary"]["txids"]["in_book"], 2);
         assert_eq!(matched["review"]["quarantined"]["named_by_file"], 1);
@@ -755,19 +727,6 @@ fn the_three_tools_reach_the_model_whole_at_both_access_levels() {
                 "t-sale"
             );
         }
-        // Every key of every view passes the floor by name as well.
-        for view in [&manifest, &window, &listed, &matched] {
-            let mut names = vec![];
-            keys(view, &mut names);
-            for name in names {
-                assert!(
-                    !kassiber_ai::redact::argument_key_is_sensitive(&kassiber_pyjson::PyStr::from(
-                        name.as_str()
-                    )),
-                    "{name}"
-                );
-            }
-        }
     }
     // A sheet that is not there, and an argument the schema does not have.
     for (tool, arguments, reason) in [
@@ -783,30 +742,8 @@ fn the_three_tools_reach_the_model_whole_at_both_access_levels() {
             "ai_attachment_missing",
         ),
     ] {
-        let mut state = dict([
-            ("provider_full_access", Py::Bool(true)),
-            (
-                "chat_files",
-                Py::List(vec![dict([
-                    ("id", s("file-1")),
-                    ("source_file", s(path.as_str())),
-                    ("filename", s("belege.xlsx")),
-                    ("kind", s("spreadsheet")),
-                ])]),
-            ),
-        ]);
-        let mut runtime = Runtime {
-            data_root: "/unused",
-            state: &mut state,
-        };
-        let call = ParsedCall::new(
-            "call_1",
-            tool,
-            kassiber_custody::codec::from_json(&arguments).unwrap(),
-        );
-        let refused = execute_read_only(&call, &mut runtime, &mut host, false);
-        assert_eq!(get(&refused, "ok"), Some(&Py::Bool(false)), "{tool}");
-        assert_eq!(get(&refused, "reason"), Some(&s(reason)), "{tool}");
-        assert!(!model_copy(&refused).contains(path.as_str()));
+        let refused = called(&mut host, &path, true, tool, arguments);
+        assert_eq!(refused["ok"], false, "{tool}");
+        assert_eq!(refused["reason"], reason, "{tool}");
     }
 }

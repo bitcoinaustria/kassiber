@@ -5,6 +5,7 @@
 //! `tests/black_box/ai/`; each session's records and the rows it changed
 //! are pinned. Replaces the kill-holding tests of `tests/test_rust_ai_tools.py`.
 
+use kassiber_test_support::xlsx::{journal_workbook, workbook};
 use serde_json::{json, Value};
 
 use crate::support::{number_hex, Live, Sandbox, Transcript};
@@ -970,18 +971,51 @@ fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
     assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
 }
 
-/// The paths of the values the secret floor blanked in a model's copy.
-fn blanked(value: &Value, path: &str, found: &mut Vec<String>) {
-    match value {
-        Value::Object(fields) => fields
-            .iter()
-            .for_each(|(key, item)| blanked(item, &format!("{path}.{key}"), found)),
-        Value::Array(items) => items
-            .iter()
-            .for_each(|item| blanked(item, &format!("{path}[]"), found)),
-        Value::String(text) if text == "<redacted>" => found.push(path.to_owned()),
-        _ => {}
+fn attachment(path: &std::path::Path, kind: &str) -> Value {
+    json!({"chat_files": [{"id": "file-1", "source_file": path,
+        "filename": path.file_name().unwrap().to_str().unwrap(), "kind": kind, "new": true, "token": "t"}]})
+}
+
+fn approved(mut request: Value, plan: &Value) -> Value {
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(plan["apply_with"].as_object().unwrap().clone());
+    request
+}
+
+/// Check the model-visible response, including denials, for accidental disclosure.
+fn chat_file_call(
+    sandbox: &Sandbox,
+    state: &Value,
+    name: &str,
+    arguments: Value,
+    id: &str,
+    consented: bool,
+) -> Value {
+    let mut request = tool(name, arguments, id, state.clone());
+    if !consented {
+        request["args"]["state"]["consented_call_ids"] = json!([]);
     }
+    request["request_id"] = json!(id);
+    let record = sandbox
+        .daemon(&[request])
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["request_id"] == id)
+        .unwrap_or_else(|| panic!("missing response for {name}"));
+    let copy = record["data"]["output"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: {record}"));
+    for withheld in [
+        "<redacted>",
+        "://",
+        "secretquery",
+        &*sandbox.base.to_string_lossy(),
+    ] {
+        assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
+    }
+    output(&record)
 }
 
 /// `ui_chat_files_inspect`, `_artifacts` and `_match`
@@ -1006,39 +1040,17 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
         ),
     )
     .unwrap();
-    let files = json!({"chat_files": [{"id": "file-1",
-        "source_file": notes.to_string_lossy(), "filename": "Belege Kunde Mustermann.csv",
-        "kind": "delimited", "new": true, "token": "t"}]});
+    let files = attachment(&notes, "delimited");
     let local = state(LOCAL, "desktop", files.clone());
-    let remote = state(REMOTE, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files);
     let before = sandbox.dump();
-    let send = |name: &str, arguments: Value, id: &str, state: Value| -> Value {
-        let mut request = tool(name, arguments, id, state);
-        request["request_id"] = json!(id);
-        let records: Vec<Value> = sandbox
-            .daemon(&[request])
-            .iter()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|record| record["request_id"] != "stop")
-            .collect();
-        let record = records.last().unwrap();
-        // The model's copy: nothing blanked, no link, no path, no file name.
-        let copy = record["data"]["output"].as_str().unwrap();
-        let mut found = Vec::new();
-        blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
-        assert!(found.is_empty(), "the model reads <redacted> at {found:?}");
-        for withheld in [
-            "://",
-            "secretquery",
-            "Mustermann",
-            &*sandbox.base.to_string_lossy(),
-        ] {
-            assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
-        }
-        output(record)
+    let send = |name, args, state: &Value| {
+        let reply = chat_file_call(&sandbox, state, name, args, "read", true);
+        assert!(!reply.to_string().contains("Mustermann"), "{reply}");
+        reply
     };
     // With full access: what the file is, what it names, what the book holds.
-    let manifest = send("ui_chat_files_inspect", json!({}), "look", local.clone());
+    let manifest = send("ui_chat_files_inspect", json!({}), &local);
     let data = &manifest["envelope"]["data"];
     assert_eq!(data["kind"], "workbook_manifest", "{manifest}");
     assert_eq!(data["file_id"], "file-1");
@@ -1047,8 +1059,7 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
     let window = send(
         "ui_chat_files_inspect",
         json!({"file": "file-1", "sheet": 1, "start_row": 2, "max_rows": 1}),
-        "rows",
-        local.clone(),
+        &local,
     );
     let data = &window["envelope"]["data"];
     assert_eq!(
@@ -1056,13 +1067,13 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
         "{data}"
     );
     assert_eq!(data["next_start_row"], 3);
-    let listed = send("ui_chat_files_artifacts", json!({}), "list", local.clone());
+    let listed = send("ui_chat_files_artifacts", json!({}), &local);
     let data = &listed["envelope"]["data"];
     assert_eq!(data["txids"][0]["txid"], known.as_str(), "{data}");
     assert_eq!(data["txids"][0]["sources"][0]["cell"], "D2");
     assert_eq!(data["links"][0]["class"], "explorer_tx");
     assert_eq!(data["links"][0]["host"], "mempool.space");
-    let matched = send("ui_chat_files_match", json!({}), "match", local.clone());
+    let matched = send("ui_chat_files_match", json!({}), &local);
     let data = &matched["envelope"]["data"];
     assert_eq!(data["kind"], "workbook_match", "{matched}");
     assert_eq!(data["verified_on_chain"], false);
@@ -1095,12 +1106,12 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
         json!({"in_book": 1, "named_by_file": 0, "by_reason": []})
     );
     // Restricted: the same counts and no identifier, transaction or value.
-    for (name, id) in [
-        ("ui_chat_files_inspect", "look_r"),
-        ("ui_chat_files_artifacts", "list_r"),
-        ("ui_chat_files_match", "match_r"),
+    for name in [
+        "ui_chat_files_inspect",
+        "ui_chat_files_artifacts",
+        "ui_chat_files_match",
     ] {
-        let shown = send(name, json!({}), id, remote.clone());
+        let shown = send(name, json!({}), &remote);
         assert_eq!(shown["envelope"]["data"]["access"], "restricted", "{shown}");
         let text = shown.to_string();
         for withheld in [
@@ -1120,189 +1131,35 @@ fn test_chat_file_tools_read_and_match_an_attached_workbook() {
     // Nothing was written, and the egress guard (strict) never tripped.
     assert_eq!(sandbox.dump(), before);
     // Another book's turn, a chat without the file, and a path are refused.
-    let mut elsewhere = files.clone();
-    elsewhere["provider_kind"] = json!("local");
-    elsewhere["provider_on_device"] = json!(true);
-    elsewhere["scope_workspace_id"] = json!("w");
+    let mut elsewhere = local.clone();
     elsewhere["scope_profile_id"] = json!("other");
-    let refused = send("ui_chat_files_match", json!({}), "elsewhere", elsewhere);
+    let refused = send("ui_chat_files_match", json!({}), &elsewhere);
     assert_eq!(refused["reason"], "stale_context", "{refused}");
     let refused = send(
         "ui_chat_files_match",
         json!({}),
-        "nofile",
-        state(LOCAL, "desktop", json!({})),
+        &state(LOCAL, "desktop", json!({})),
     );
     assert_eq!(refused["reason"], "ai_attachment_missing", "{refused}");
     let refused = send(
         "ui_chat_files_inspect",
         json!({"file": notes.to_string_lossy()}),
-        "path",
-        local,
+        &local,
     );
     assert_eq!(refused["ok"], false, "{refused}");
 }
 
-/// A stored (uncompressed) ZIP archive: enough of the format for the
-/// workbook readers, which check each member's CRC and local header.
-fn stored_zip(members: &[(&str, String)]) -> Vec<u8> {
-    let (mut out, mut directory) = (Vec::new(), Vec::new());
-    for (name, content) in members {
-        let mut crc = flate2::Crc::new();
-        crc.update(content.as_bytes());
-        let offset = out.len() as u32;
-        let entry = |signature: u32, central: bool, to: &mut Vec<u8>| {
-            to.extend(signature.to_le_bytes());
-            if central {
-                to.extend(20u16.to_le_bytes());
-            }
-            // Version, flags, method (stored), time, date.
-            for field in [20u16, 0, 0, 0, 0x21] {
-                to.extend(field.to_le_bytes());
-            }
-            to.extend(crc.sum().to_le_bytes());
-            to.extend((content.len() as u32).to_le_bytes());
-            to.extend((content.len() as u32).to_le_bytes());
-            to.extend((name.len() as u16).to_le_bytes());
-            to.extend(0u16.to_le_bytes());
-            if central {
-                // Comment, disk, internal and external attributes, offset.
-                to.extend([0u8; 10]);
-                to.extend(offset.to_le_bytes());
-            }
-            to.extend(name.as_bytes());
-        };
-        entry(0x0403_4b50, false, &mut out);
-        out.extend(content.as_bytes());
-        entry(0x0201_4b50, true, &mut directory);
-    }
-    let start = out.len() as u32;
-    out.extend(&directory);
-    out.extend(0x0605_4b50u32.to_le_bytes());
-    out.extend([0u8; 4]);
-    out.extend((members.len() as u16).to_le_bytes());
-    out.extend((members.len() as u16).to_le_bytes());
-    out.extend((directory.len() as u32).to_le_bytes());
-    out.extend(start.to_le_bytes());
-    out.extend(0u16.to_le_bytes());
-    out
-}
-
-/// A workbook of `sheets` (name, rows of cells; a cell that parses as a
-/// number is stored as one, an empty cell is left out).
-fn workbook(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
-    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-    const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let (mut overrides, mut list, mut targets) = (String::new(), String::new(), String::new());
-    let mut members = vec![];
-    for (at, (name, rows)) in sheets.iter().enumerate() {
-        let n = at + 1;
-        overrides.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#));
-        list.push_str(&format!(
-            r#"<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>"#
-        ));
-        targets.push_str(&format!(
-            r#"<Relationship Id="rId{n}" Type="{RELS}/worksheet" Target="worksheets/sheet{n}.xml"/>"#
-        ));
-        let mut data = String::new();
-        for (r, cells) in rows.iter().enumerate() {
-            data.push_str(&format!(r#"<row r="{}">"#, r + 1));
-            for (c, cell) in cells
-                .iter()
-                .enumerate()
-                .filter(|(_, cell)| !cell.is_empty())
-            {
-                let at = format!("{}{}", (b'A' + c as u8) as char, r + 1);
-                if cell.parse::<f64>().is_ok() {
-                    data.push_str(&format!(r#"<c r="{at}"><v>{cell}</v></c>"#));
-                } else {
-                    data.push_str(&format!(
-                        r#"<c r="{at}" t="inlineStr"><is><t>{cell}</t></is></c>"#
-                    ));
-                }
-            }
-            data.push_str("</row>");
-        }
-        members.push((
-            format!("xl/worksheets/sheet{n}.xml"),
-            format!(r#"<worksheet xmlns="{MAIN}"><sheetData>{data}</sheetData></worksheet>"#),
-        ));
-    }
-    members.push((
-        "[Content_Types].xml".to_owned(),
-        format!(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>{overrides}</Types>"#),
-    ));
-    members.push((
-        "xl/workbook.xml".to_owned(),
-        format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets>{list}</sheets></workbook>"#),
-    ));
-    members.push((
-        "xl/_rels/workbook.xml.rels".to_owned(),
-        format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{targets}</Relationships>"#),
-    ));
-    let members: Vec<(&str, String)> = members
-        .iter()
-        .map(|(name, content)| (name.as_str(), content.clone()))
-        .collect();
-    stored_zip(&members)
-}
-
-/// A ledger on the second sheet of a workbook, below a two-row title, with a
-/// subtotal and a total (docs/reference/imports.md#where-the-table-is):
-/// through the daemon the assistant is told where the table is, selects it
-/// with `sheet` and `columns_row`, decides the rows that are not entries,
-/// and imports exactly the entries. The approval is bound to the selection,
-/// the run records it, and the run's rollback removes the rows again.
+/// The importer tests cover table inference and row classification. Here the
+/// daemon must carry the selection through approval, storage and rollback.
 #[test]
 fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
     let sandbox = sandbox("reports");
-    let journal: &[&[&str]] = &[
-        &["Buchungsjournal 2025"],
-        &["Konto: Hauptwallet"],
-        &["Datum", "Typ", "Betrag", "Notiz"],
-        &["2025-01-02", "Kauf", "0.01", "Erster Kauf"],
-        &["2025-01-15", "Kauf", "0.02", "Zweiter Kauf"],
-        &["Zwischensumme", "", "0.03"],
-        &["2025-02-01", "Verkauf", "0.005", "Teilverkauf"],
-        &["Summe", "", "0.025"],
-    ];
-    let cover: &[&[&str]] = &[&["Kunde Mustermann GmbH"], &["Steuerjahr 2025"]];
     let file = sandbox.base.join("Buchhaltung Mustermann.xlsx");
-    std::fs::write(
-        &file,
-        workbook(&[
-            ("Deckblatt", cover),
-            ("Buchungen", journal),
-            ("Kopie", journal),
-        ]),
-    )
-    .unwrap();
-    let files = json!({"chat_files": [{"id": "file-1",
-        "source_file": file.to_string_lossy(), "filename": "Buchhaltung Mustermann.xlsx",
-        "kind": "spreadsheet", "new": true, "token": "t"}]});
+    std::fs::write(&file, journal_workbook()).unwrap();
+    let files = attachment(&file, "spreadsheet");
     let local = state(LOCAL, "reports", files.clone());
     let remote = state(REMOTE, "reports", files);
-    let send = |name: &str, arguments: Value, id: &str, state: &Value| -> Value {
-        let mut request = tool(name, arguments, id, state.clone());
-        request["request_id"] = json!(id);
-        let records: Vec<Value> = sandbox
-            .daemon(&[request])
-            .iter()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|record| record["request_id"] != "stop")
-            .collect();
-        let record = records.last().unwrap();
-        // The model's copy: no key blanked by the secret floor, no path.
-        let copy = record["data"]["output"].as_str().unwrap();
-        let mut found = Vec::new();
-        blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
-        assert!(
-            found.is_empty(),
-            "the model reads <redacted> at {found:?}: {copy}"
-        );
-        assert!(!copy.contains(&*sandbox.base.to_string_lossy()), "{copy}");
-        output(record)
-    };
+    let send = |name, args, id| chat_file_call(&sandbox, &local, name, args, id, true);
     let rows = || {
         sandbox.query_strings(
             "SELECT t.occurred_at || ' ' || t.direction || ' ' || t.amount FROM transactions t \
@@ -1312,123 +1169,52 @@ fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
     let count = || sandbox.query_strings("SELECT CAST(count(*) AS TEXT) FROM transactions");
     let before = count();
 
-    // Read as it is, the file opens on its cover sheet: the analysis names
-    // the sheets that hold tables and where to read instead.
-    let first = send("ui_wallets_analyze_file", json!({}), "first", &local);
-    let data = &first["envelope"]["data"];
-    assert_eq!(data["confident"], false, "{first}");
-    assert_eq!(data["tables_guess"][0]["sheet_name"], "Buchungen");
-    assert_eq!(data["tables_guess"][0]["range"], "A3:D8");
-    assert_eq!(data["next_step"]["action"], "select_table");
-    assert_eq!(data["next_step"]["sheet_guess"], 2);
-    assert_eq!(data["next_step"]["columns_row_guess"], 3);
-    // A restricted provider reads the same by number, without a sheet name.
-    let restricted = send("ui_wallets_analyze_file", json!({}), "first_r", &remote);
-    let shown = restricted.to_string();
-    for name in ["Buchungen", "Deckblatt", "Kopie", "Erster Kauf"] {
-        assert!(!shown.contains(name), "{name} in {shown}");
+    let analyze = "ui_wallets_analyze_file";
+    let plan = "ui_wallets_import_attachment_plan";
+    let apply = "ui_wallets_import_attachment_apply";
+    let first = send(analyze, json!({}), "first");
+    let next = &first["envelope"]["data"]["next_step"];
+    assert_eq!(next["action"], "select_table", "{first}");
+    let restricted = chat_file_call(&sandbox, &remote, analyze, json!({}), "restricted", true);
+    for name in [
+        "Buchhaltung Mustermann.xlsx",
+        "Buchungen",
+        "Deckblatt",
+        "Kopie",
+        "Erster Kauf",
+    ] {
+        assert!(
+            !restricted.to_string().contains(name),
+            "{name} in {restricted}"
+        );
     }
-    let data = &restricted["envelope"]["data"];
-    assert_eq!(data["tables_guess"][0]["sheet_name_withheld"], true);
-    assert_eq!(data["next_step"]["sheet_guess"], 2);
-
-    // The sheet alone starts with its title: pass the row of the labels.
-    let target = json!({"new_wallet": {"label": "Journal"}});
-    let with = |extra: Value| {
-        let mut request = target.clone();
-        for (key, value) in extra.as_object().unwrap() {
-            request[key] = value.clone();
-        }
-        request
-    };
-    let titled = send(
-        "ui_wallets_import_attachment_plan",
-        with(json!({"sheet": "Buchungen"})),
-        "titled",
-        &local,
-    );
-    let blocker = &titled["envelope"]["data"]["blockers"][0];
-    assert_eq!(blocker["code"], "header_is_preamble", "{titled}");
-    assert_eq!(blocker["remediation"]["action"], "pass_columns_row");
-    assert_eq!(blocker["remediation"]["columns_row_guess"], 3);
-    assert!(blocker["remediation"].get("desktop_only").is_none());
-
-    // The table where it is: three entries; the subtotal and the total are
-    // named and block until the model has decided them.
-    let selected = json!({"sheet": 2, "columns_row": 3});
-    let analyzed = send("ui_wallets_analyze_file", selected.clone(), "table", &local);
-    let data = &analyzed["envelope"]["data"];
-    assert_eq!(data["columns"], json!(["Datum", "Typ", "Betrag", "Notiz"]));
-    assert_eq!(data["rows_read"], 3, "{analyzed}");
-    assert_eq!(data["mapped"], 3);
-    assert_eq!(data["table"]["sheet_name"], "Buchungen");
     assert_eq!(
-        data["non_entry_rows_guess"]["classes"],
-        json!([{"class": "subtotal", "count": 1, "rows": [6]},
-               {"class": "total", "count": 1, "rows": [8]}])
-    );
-    assert_eq!(data["next_step"]["action"], "decide_non_entry_rows");
-    let undecided = send(
-        "ui_wallets_import_attachment_plan",
-        with(selected.clone()),
-        "undecided",
-        &local,
-    );
-    let data = &undecided["envelope"]["data"];
-    assert_eq!(data["ready"], false, "{undecided}");
-    assert_eq!(data["blockers"][0]["code"], "non_entry_rows_undecided");
-    assert_eq!(
-        data["blockers"][0]["remediation"]["field"],
-        "non_entry_rows"
+        restricted["envelope"]["data"]["tables_guess"][0]["sheet_name_withheld"],
+        true
     );
 
-    let request = with(json!({"sheet": 2, "columns_row": 3, "non_entry_rows": "skip"}));
-    let planned = send(
-        "ui_wallets_import_attachment_plan",
-        request.clone(),
-        "plan",
-        &local,
+    // Follow the model's actual suggestion and require a decision about totals.
+    let mut request = json!({"new_wallet": {"label": "Journal"},
+        "sheet": next["sheet_guess"], "columns_row": next["columns_row_guess"]});
+    let undecided = send(plan, request.clone(), "undecided");
+    assert_eq!(
+        undecided["envelope"]["data"]["blockers"][0]["code"],
+        "non_entry_rows_undecided"
     );
-    let plan = &planned["envelope"]["data"];
-    assert_eq!(plan["ready"], true, "{planned}");
-    assert_eq!(plan["rows"]["to_import"], 3);
-    assert_eq!(plan["table"]["selected"]["sheet"], 2);
-    assert_eq!(plan["non_entry_rows"]["decision"], "skip");
-    let approved = |request: &Value| {
-        let mut approved = request.clone();
-        for (key, value) in plan["apply_with"].as_object().unwrap() {
-            approved[key] = value.clone();
-        }
-        approved
-    };
-    // Planning wrote nothing, and the approval does not carry over to the
-    // same table on another sheet or to the rows left undecided.
+    request["non_entry_rows"] = json!("skip");
+    let planned = send(plan, request.clone(), "plan");
+    let preview = &planned["envelope"]["data"];
+    assert_eq!(preview["ready"], true, "{planned}");
+    assert_eq!(preview["rows"]["to_import"], 3);
+    let request = approved(request, preview);
     assert_eq!(count(), before);
+
     let mut elsewhere = request.clone();
     elsewhere["sheet"] = json!(3);
-    let stale = send(
-        "ui_wallets_import_attachment_apply",
-        approved(&elsewhere),
-        "elsewhere",
-        &local,
-    );
+    let stale = send(apply, elsewhere, "elsewhere");
     assert_eq!(stale["reason"], "import_plan_stale", "{stale}");
-    let blocked = send(
-        "ui_wallets_import_attachment_apply",
-        approved(&with(selected)),
-        "blocked",
-        &local,
-    );
-    assert_eq!(blocked["reason"], "import_plan_blocked", "{blocked}");
     assert_eq!(count(), before);
-
-    // Applied: exactly the entry rows are in the book.
-    let applied = send(
-        "ui_wallets_import_attachment_apply",
-        approved(&request),
-        "apply",
-        &local,
-    );
+    let applied = send(apply, request, "apply");
     assert_eq!(applied["envelope"]["data"]["applied"], true, "{applied}");
     assert_eq!(
         rows(),
@@ -1440,7 +1226,7 @@ fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
     );
     // The run records where its rows were read.
     let batch = applied["envelope"]["data"]["import_batch_id"].clone();
-    let runs = send("ui_imports_list", json!({}), "runs", &local);
+    let runs = send("ui_imports_list", json!({}), "runs");
     assert!(
         runs.to_string().contains(
             r#""source_table":{"columns_row":3,"last_row":null,"non_entry_rows":"skip","sheet":2}"#
@@ -1453,7 +1239,6 @@ fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
         "ui_imports_rollback_plan",
         json!({"batch": batch}),
         "rollback_plan",
-        &local,
     );
     let reviewed = &rollback["envelope"]["data"];
     let undone = send(
@@ -1461,7 +1246,6 @@ fn test_a_ledger_table_is_imported_from_the_sheet_and_rows_it_is_on() {
         json!({"batch": batch, "plan_digest": reviewed["plan_digest"],
             "expected_input_version": reviewed["input_version"]}),
         "rollback",
-        &local,
     );
     assert_eq!(undone["ok"], true, "{undone}");
     assert_eq!(rows(), Vec::<String>::new());
@@ -1501,41 +1285,6 @@ fn identify_workbook_is_local_and_never_prints_signing_material() {
     assert_eq!(sandbox.dump(), before);
 }
 
-/// One chat-file tool call through the daemon, as the chat loop runs it
-/// once the user approved (`consented`): the model's copy of the result,
-/// checked for what must never be in it.
-fn chat_file_call(
-    sandbox: &Sandbox,
-    name: &str,
-    arguments: Value,
-    id: &str,
-    state: Value,
-    consented: bool,
-) -> Value {
-    let mut request = tool(name, arguments, id, state);
-    if !consented {
-        request["args"]["state"]["consented_call_ids"] = json!([]);
-    }
-    request["request_id"] = json!(id);
-    let records: Vec<Value> = sandbox
-        .daemon(&[request])
-        .iter()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|record| record["request_id"] != "stop")
-        .collect();
-    let record = records.last().unwrap();
-    let copy = record["data"]["output"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{name}: {record}"));
-    let mut found = Vec::new();
-    blanked(&serde_json::from_str(copy).unwrap(), "", &mut found);
-    assert!(found.is_empty(), "the model reads <redacted> at {found:?}");
-    for withheld in ["://", "secretquery", &*sandbox.base.to_string_lossy()] {
-        assert!(!copy.contains(withheld), "{name}: {withheld} in {copy}");
-    }
-    output(record)
-}
-
 /// `ui_chat_files_keys`, `ui_chat_files_wallets_plan` and `_apply`
 /// (docs/reference/ai.md#keys-in-a-workbook) through the daemon and a real
 /// book: the keys of an attached file are read and compared with the book
@@ -1567,15 +1316,13 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         ),
     )
     .unwrap();
-    let files = json!({"chat_files": [{"id": "file-1",
-        "source_file": notes.to_string_lossy(), "filename": "Wallets Mustermann.csv",
-        "kind": "delimited", "new": true, "token": "t"}]});
+    let files = attachment(&notes, "delimited");
     let local = state(LOCAL, "desktop", files.clone());
-    let remote = state(REMOTE, "desktop", files.clone());
+    let remote = state(REMOTE, "desktop", files);
     let wallets =
         || sandbox.query_strings("SELECT label FROM wallets WHERE profile_id = 'p' ORDER BY label");
-    let call = |name: &str, arguments: Value, id: &str, state: Value, consented: bool| -> Value {
-        let out = chat_file_call(&sandbox, name, arguments, id, state, consented);
+    let call = |name, arguments, id, state: &Value, consented| {
+        let out = chat_file_call(&sandbox, state, name, arguments, id, consented);
         let text = out.to_string();
         for secret in [
             MASTER,
@@ -1603,7 +1350,7 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
                 json!({"file":"file-1","transaction":"a"}),
             ),
         ] {
-            let refused = call(tool, args, "blocked", state.clone(), true);
+            let refused = call(tool, args, "blocked", state, true);
             assert_eq!(
                 refused["reason"], "workbook_contains_wallet_material",
                 "{tool}: {refused}"
@@ -1615,7 +1362,7 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         "ui_chat_files_keys",
         json!({"file": "file-1"}),
         "keys",
-        local.clone(),
+        &local,
         true,
     );
     let data = &read["envelope"]["data"];
@@ -1634,13 +1381,7 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         MASTER_P2WPKH
     );
     // A restricted provider reads states and counts, no place or address.
-    let restricted = call(
-        "ui_chat_files_keys",
-        json!({}),
-        "keys_r",
-        remote.clone(),
-        true,
-    );
+    let restricted = call("ui_chat_files_keys", json!({}), "keys_r", &remote, true);
     let shown = restricted.to_string();
     for withheld in [MASTER_P2WPKH, "Cold storage", "Mustermann"] {
         assert!(!shown.contains(withheld), "{withheld} in {shown}");
@@ -1653,7 +1394,7 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         "ui_chat_files_wallets_plan",
         selection.clone(),
         "plan",
-        local.clone(),
+        &local,
         true,
     );
     let plan = &planned["envelope"]["data"];
@@ -1665,27 +1406,13 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         MASTER_P2WPKH
     );
     assert_eq!(sandbox.dump(), before);
-    let mut binding = selection.clone();
-    for (key, value) in plan["apply_with"].as_object().unwrap() {
-        binding[key] = value.clone();
-    }
+    let binding = approved(selection, plan);
+    let apply = |args, id, consent| call("ui_chat_files_wallets_apply", args, id, &local, consent);
     // Not without the consent bound to its call.
-    let unasked = call(
-        "ui_chat_files_wallets_apply",
-        binding.clone(),
-        "unasked",
-        local.clone(),
-        false,
-    );
+    let unasked = apply(binding.clone(), "unasked", false);
     assert_eq!(unasked["reason"], "consent_required", "{unasked}");
     assert_eq!(sandbox.dump(), before);
-    let applied = call(
-        "ui_chat_files_wallets_apply",
-        binding.clone(),
-        "apply",
-        local.clone(),
-        true,
-    );
+    let applied = apply(binding.clone(), "apply", true);
     let receipt = &applied["envelope"]["data"];
     assert_eq!(receipt["kind"], "chat_file_wallets_receipt", "{applied}");
     assert_eq!(receipt["applied"], true);
@@ -1700,14 +1427,14 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
         "ui_chat_files_match",
         json!({"types": ["addresses"]}),
         "match",
-        local.clone(),
+        &local,
         true,
     );
     let address = &matched["envelope"]["data"]["addresses"][0];
     assert_eq!(address["identify"]["status"], "owned", "{matched}");
     assert_eq!(address["identify"]["wallets"], json!(["Cold storage"]));
     // Applied again: nothing more.
-    let again = call("ui_chat_files_wallets_apply", binding, "again", local, true);
+    let again = apply(binding, "again", true);
     assert_eq!(
         again["envelope"]["data"]["already_applied"], true,
         "{again}"
@@ -1723,14 +1450,8 @@ fn workbook_reference_requires_a_matched_row_and_consent_and_never_fetches() {
         std::fs::write(&path, format!("tx,invoice\n{},{url}\n", "a".repeat(64))).unwrap()
     };
     write(url);
-    let local = state(
-        LOCAL,
-        "desktop",
-        json!({"chat_files":[{"id":"file-1","source_file":path.to_string_lossy(),"filename":"old.csv","kind":"delimited","new":true,"token":"t"}]}),
-    );
-    let call = |name: &str, args: Value, approved: bool| {
-        chat_file_call(&sandbox, name, args, "ref", local.clone(), approved)
-    };
+    let local = state(LOCAL, "desktop", attachment(&path, "delimited"));
+    let call = |name, args, consent| chat_file_call(&sandbox, &local, name, args, "ref", consent);
     let plan = "ui_chat_files_reference_plan";
     let apply = "ui_chat_files_reference_apply";
     let mut selection = json!({"file":"file-1","ref":"L1","sheet":1,"cell":"B2","transaction":"b"});
@@ -1740,9 +1461,7 @@ fn workbook_reference_requires_a_matched_row_and_consent_and_never_fetches() {
     let preview = call(plan, selection.clone(), true);
     let data = &preview["envelope"]["data"];
     assert_eq!(data["host"], "drive.example", "{preview}");
-    for (field, value) in data["apply_with"].as_object().unwrap() {
-        selection[field] = value.clone();
-    }
+    let selection = approved(selection, data);
     assert_eq!(call(apply, selection.clone(), false)["ok"], false);
     write("https://drive.example/replaced");
     assert_eq!(call(apply, selection.clone(), true)["ok"], false);

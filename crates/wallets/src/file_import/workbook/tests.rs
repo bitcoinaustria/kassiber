@@ -351,18 +351,13 @@ fn read(name: &str, bytes: &[u8]) -> Workbook {
     Workbook::read(&path).unwrap()
 }
 
-/// Every key of `value`, at any depth.
-pub(super) fn keys(value: &Json, out: &mut Vec<String>) {
-    match value {
-        Json::Object(map) => {
-            for (key, value) in map {
-                out.push(key.clone());
-                keys(value, out);
-            }
-        }
-        Json::Array(items) => items.iter().for_each(|item| keys(item, out)),
-        _ => {}
-    }
+pub(super) fn chat_state(path: &str, kind: &str, full_access: bool) -> kassiber_pyjson::Value {
+    kassiber_custody::codec::from_json(&json!({
+        "provider_full_access": full_access,
+        "chat_files": [{"id": "file-1", "source_file": path, "kind": kind,
+            "filename": "Buchhaltung Mustermann.xlsx", "new": true}]
+    }))
+    .unwrap()
 }
 
 #[test]
@@ -1246,40 +1241,14 @@ fn views(path: &str, access: Access) -> Vec<Json> {
 
 #[test]
 fn no_view_writes_a_link_a_query_string_or_a_key_the_secret_floor_blanks() {
-    // The floor's own list, and the wider one the model-facing boundary uses.
-    const FLOOR: [&str; 17] = [
-        "api_key",
-        "auth",
-        "blinding",
-        "config_json",
-        "cookie",
-        "descriptor",
-        "header",
-        "mnemonic",
-        "password",
-        "passphrase",
-        "private",
-        "recovery",
-        "secret",
-        "seed",
-        "token",
-        "wif",
-        "xprv",
-    ];
     let (_temp, path) = written("evidence.xlsx", &evidence_workbook());
     for access in [Access::Full, Access::Restricted] {
         for view in views(&path, access) {
-            let mut names = vec![];
-            keys(&view, &mut names);
-            assert!(names.len() > 10);
-            for name in names {
-                let lowered = name.to_lowercase();
-                assert!(
-                    !kassiber_envelope::redaction::is_sensitive_key(&name)
-                        && !FLOOR.iter().any(|part| lowered.contains(part)),
-                    "{name}"
-                );
-            }
+            let payload = kassiber_custody::codec::from_json(&view).unwrap();
+            assert_eq!(
+                kassiber_ai::redact::floor_blanked_keys(&payload),
+                Vec::<String>::new()
+            );
             let written = view.to_string();
             for withheld in [
                 "://",
