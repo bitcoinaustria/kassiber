@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use kassiber_backup::import as import_backup;
 use kassiber_net::test_support::{Reply, ScriptedProvider};
 use serde_json::{json, Value};
 
@@ -956,7 +957,7 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         .iter()
         .all(|body| !String::from_utf8_lossy(body).contains(id)));
     let restored =
-        kassiber_backup::import(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
+        import_backup(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
     let before = kassiber_store::encryption::open_backup_container(
         &restored.staging().join(kassiber_backup::DATABASE),
         pass,
