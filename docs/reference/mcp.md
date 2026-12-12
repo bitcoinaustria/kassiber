@@ -1,5 +1,10 @@
 # MCP server for external agents
 
+The `profiles_settings` read tool shares the assistant's active-book
+projection. Optional `pool` and `method` compare a [tax scenario](tax-variants.md)
+using processed local inputs. Results are planning totals. Neither book
+selection nor saving rules is available through this tool.
+
 `kassiber mcp serve` lets an external agent (Claude Code, Codex, Claude
 Desktop, Cursor, Maple Work, or any other MCP host) work in a Kassiber book through typed
 tools over stdio. It is the agent-facing counterpart of the in-product

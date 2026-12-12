@@ -207,3 +207,51 @@ fn test_key_exposure_reads_counts_at_the_read_grant() {
         assert!(!text.contains(identity), "{identity} reached MCP: {text}");
     }
 }
+
+#[test]
+fn tax_settings_read_is_bound_and_excludes_local_history() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
+    let mut case = cases
+        .into_iter()
+        .find(|c| c["grant"] == "read" && c["access"] == "restricted")
+        .unwrap();
+    let messages = case["messages"].as_array_mut().unwrap();
+    messages.retain(|m| {
+        matches!(
+            m["method"].as_str(),
+            Some("initialize" | "notifications/initialized")
+        )
+    });
+    for (id, args) in [
+        ("settings", serde_json::json!({})),
+        ("foreign", serde_json::json!({"profile_id":"x"})),
+        ("compare", serde_json::json!({"pool":"wallet"})),
+    ] {
+        messages.push(serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"profiles_settings","arguments":args}}));
+    }
+    let seed=format!("{DESKTOP}\nINSERT INTO settings(key,value) VALUES('tax.history.profile.p','[{{\"note\":\"PRIVATE_SENTINEL\"}}]');");
+    let (_, before, lines) = run_case_on(&case, &seed);
+    assert!(!before.is_empty());
+    let reply = |id: &str| {
+        lines
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|r| r["id"] == id)
+            .unwrap()
+    };
+    let settings = reply("settings").to_string();
+    assert!(settings.contains("cost_basis_pool_scopes"), "{settings}");
+    assert!(!settings.contains("PRIVATE_SENTINEL"));
+    let refused = reply("foreign");
+    assert!(
+        refused["result"]["isError"] == true || !refused["error"].is_null(),
+        "{refused}"
+    );
+    let compare = reply("compare").to_string();
+    assert!(
+        compare.contains("journals_stale")
+            || compare.contains("No finalized tax rows")
+            || compare.contains("planning_only"),
+        "{compare}"
+    );
+}

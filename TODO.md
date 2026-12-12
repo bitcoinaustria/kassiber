@@ -1996,14 +1996,14 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   2025 may use `global_then_wallet`); other countries keep the allocation.
 - [x] Offer generic books the per-wallet pool for every supported method,
   retaining the global default ([pool scopes](docs/reference/tax.md#pool-scopes)).
-- [ ] Desktop book settings: a settings dialog on `ui.profiles.settings` and
-  `ui.profiles.update` (dry run first, then apply) for any book, including
-  currency, holding days, coarse review, the rail default, the tax year
-  start and the zone ([book settings](docs/reference/tax.md#book-settings));
-  add `ui.profiles.settings` to the desktop's `ALLOWED_DAEMON_KINDS`; year
-  menus and export presets on the book's tax year and `YYYY-YY` labels; the Overview's realized label as tax-year to date.
-- [ ] Give the assistant and MCP the book settings: `ui.profiles.settings`
-  as a read tool and `ui.profiles.update` as a mutating, non-reversible
+- [x] Desktop [book settings](docs/reference/tax.md#book-settings) with
+  preview and apply, pool choice at creation, rate age and policy history.
+- [x] Compare and version [planning scenarios](docs/reference/tax-variants.md)
+  over one projection. Expose policy choices and comparison totals through
+  the read-only assistant and MCP tool.
+- [ ] Check year menus, export presets and Overview labels against each
+  book's tax year and `YYYY-YY` labels.
+- [ ] Give the assistant and MCP `ui.profiles.update` as a mutating, non-reversible
   policy tool (always asks) whose plan step is its own `dry_run` preview,
   appended as Rust-only tools (`RUST_ONLY_TOOLS` in
   `crates/ai/tests/python_vectors.rs`, `RUST_ONLY` in

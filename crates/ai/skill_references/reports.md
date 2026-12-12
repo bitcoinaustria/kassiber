@@ -174,6 +174,13 @@ Prefer these rows over summing `capital-gains` output manually.
 
 ## Capital gains
 
+Read the active policy with `ui.profiles.settings`. Pass `pool` (global
+or wallet) and optionally `method` to compare realized gains on processed
+inputs. Explain the year deltas as changes in gross realized gains.
+Tax due depends on separate rules. This read cannot save or activate a
+scenario. Austrian filing calculations still pool across wallets. Ask
+the user to verify their address or wallet boundaries before filing.
+
 Generic books offer global or per-wallet cost basis. For Austrian books,
 `ui.profiles.snapshot` exposes `disposalOrder` and `allowedDisposalOrders`.
 `taxable_first` (default) consumes Neu first in a mixed wallet.

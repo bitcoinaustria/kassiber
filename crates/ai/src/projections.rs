@@ -833,6 +833,23 @@ const ACTIVITY_FIELDS: [&str; 13] = [
     "include_stale",
 ];
 
+/// Engine errors may quote wallet labels and full entries. Preserve the
+/// refusal code and give the caller a safe explanation.
+fn tax_read_error(error: ToolError) -> ToolError {
+    let ToolError::App(error) = error else {
+        return error;
+    };
+    let message = match error.code.as_str() {
+        "journals_stale" => "Process current journal inputs before comparing tax variants.",
+        "comparison_blocked" => {
+            "Resolve open custody, balance or valuation issues before comparing."
+        }
+        "stale_context" | "stale_input" => "The book changed. Read the current settings again.",
+        _ => "Tax settings or comparison unavailable. Check the book and its policy locally.",
+    };
+    ToolError::App(AppError::new(error.code, message))
+}
+
 /// One read tool over its native service, with the AI path's own checks
 /// and projections, in Python's order.
 pub fn read_for_ai(
@@ -858,6 +875,90 @@ pub fn read_for_ai(
         };
     }
     match name {
+        "ui.profiles.settings" => {
+            refuse_unknown(arguments, &["pool", "method"], kind)?;
+            let (_, profile) = book.context()?;
+            if !matches!(&profile,Value::Str(id) if !id.is(""))
+                || get(state, "scope_profile_id").is_some_and(|id| id != &profile)
+            {
+                return Err(
+                    AppError::new("stale_context", "Select the original book again.").into(),
+                );
+            }
+            let mut args = dict([("profile_id", profile.clone())]);
+            let compare = get(arguments, "pool").is_some() || get(arguments, "method").is_some();
+            if compare {
+                let mut rules = only(arguments, &["pool", "method"]);
+                set(&mut rules, "name", s("comparison"));
+                set(&mut args, "compare", Value::List(vec![rules]));
+            }
+            let payload = book.read(kind, &args, "gui").map_err(tax_read_error)?;
+            if get(&payload, "profile_id") != Some(&profile) {
+                return Err(AppError::new("stale_context", "The active book changed.").into());
+            }
+            if !compare {
+                return Ok(only(
+                    &payload,
+                    &[
+                        "tax_country",
+                        "tax_country_preview",
+                        "fiat_currency",
+                        "journal_input_version",
+                        "tax_long_term_days",
+                        "gains_algorithm",
+                        "gains_algorithms",
+                        "cost_basis_pool_scope",
+                        "cost_basis_pool_scopes",
+                        "method_pool_scopes",
+                        "pool_notice",
+                        "default_method",
+                        "default_pool_scope",
+                        "tax_year_start",
+                        "timezone",
+                        "disposal_order",
+                        "disposal_orders",
+                        "require_coarse_review",
+                        "max_rate_age_minutes",
+                        "bitcoin_rail_carrying_value",
+                    ],
+                ));
+            }
+            let mut projected = only(
+                &payload,
+                &[
+                    "input_version",
+                    "as_of",
+                    "planning_only",
+                    "report_ready",
+                    "engine_version",
+                ],
+            );
+            let summary = |v: &Value| {
+                only(
+                    v,
+                    &[
+                        "realized_gain",
+                        "remaining_basis",
+                        "years",
+                        "delta",
+                        "year_deltas",
+                        "changed_count",
+                        "income",
+                    ],
+                )
+            };
+            if let Some(base) = get(&payload, "baseline") {
+                set(&mut projected, "baseline", summary(base));
+            }
+            if let Some(Value::List(rows)) = get(&payload, "variants") {
+                set(
+                    &mut projected,
+                    "variants",
+                    Value::List(rows.iter().map(summary).collect()),
+                );
+            }
+            Ok(projected)
+        }
         "ui.reports.capital_gains" => {
             capital_gains_for_ai(book.read(kind, arguments, "gui")?, arguments)
         }
@@ -1845,6 +1946,17 @@ mod tests {
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn tax_scenario_errors_do_not_quote_entries_or_wallets() {
+        let error = AppError::new("validation", "private wallet").with_details(s("private row"));
+        let ToolError::App(safe) = tax_read_error(error.into()) else {
+            panic!()
+        };
+        assert_eq!(safe.code, "validation");
+        assert!(!safe.message.contains("private"));
+        assert!(safe.details.is_none());
     }
 
     #[test]
