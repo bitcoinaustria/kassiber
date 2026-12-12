@@ -559,9 +559,11 @@ The preview addresses are only used in memory; the plan carries an opaque
 `kassiber btcpay setup --backend NAME --label LABEL --recommended` applies the
 suggested plan; `--route STORE[:METHOD]=ACTION[@WALLET]` overrides single
 payment methods and `--dry-run` shows the routes without writing. The desktop
-applies the same plan through `ui.connections.btcpay.create`. The core refuses
-plans that would import one store wallet twice or book one store's Lightning
-payments through two keys. For an on-chain store with a read-only key, create a
+applies the same plan through `ui.connections.btcpay.create`. Both check
+the current book for duplicate wallets and payment ledgers while holding
+the write lock. If two imports compete for the same wallet fingerprint,
+the second import sees the first one's changes and refuses the duplicate.
+For an on-chain store with a read-only key, create a
 wallet-history key to import the wallet from BTCPay, or map the store to a
 wallet you already track.
 

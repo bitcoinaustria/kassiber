@@ -818,17 +818,19 @@ For a new wallet or ledger, the optional `store_label` suggests the store
 portion of the generated wallet name. Setup can disambiguate a suggestion
 that collides with an existing name. An explicit route `label` must be free.
 
-The core validates the whole route set before any write and rejects plans that
-would import the same store wallet twice, either inside the request (same
-`wallet_fingerprint`) or next to an existing wallet source, including one
-created through another backend even when the store and method IDs match,
-and plans that would book
-one store rail's payments through two keys. Routes are written in one
-transaction; invoice and payout provenance is then fetched per store and a
-failure is reported per store in `provenance` instead of undoing the routes.
+The core validates the whole route set under the same writer lock that
+protects the route changes. A waiting import sees the previous writer's
+committed wallets and backends before it can create a source. The core
+rejects duplicate `wallet_fingerprint` values within a batch and conflicts
+with existing wallet sources, including sources on another backend with
+the same store and method IDs. It also rejects plans that would book one
+store rail's payments through two keys. Routes are written in one transaction.
+After releasing the lock, the core fetches invoice and payout provenance
+per store. It reports failures in `provenance` and keeps the saved routes.
 The legacy `wallet_sources` and `existing_wallets` modes remain for older
-callers. Inline credentials create a local `btcpay` backend row first; wallets
-only ever reference its name.
+callers. Inline credentials get a preliminary route check before the local
+`btcpay` backend is saved. The backend can remain if a concurrent import
+causes the final route check to fail. Wallets only reference its name.
 
 `ui.connections.btcpay.discover` accepts the same saved-backend or inline
 credential shape, inspects the server with read-only Greenfield requests, and

@@ -2,6 +2,11 @@ use super::*;
 
 fn book() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
+    init_book(&conn);
+    conn
+}
+
+fn init_book(conn: &Connection) {
     conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     let creation: Json =
         serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();
@@ -14,7 +19,24 @@ fn book() -> Connection {
          INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('other','ws','Other','2025-01-01');",
     )
     .unwrap();
-    conn
+}
+
+fn test_backends() -> kassiber_setup::backends::Config {
+    kassiber_setup::backends::Config::load_with_env(
+        std::path::Path::new("tests/fixtures/no-btcpay-credentials.env"),
+        &Default::default(),
+    )
+    .unwrap()
+}
+
+fn setup_scope(backends: &kassiber_setup::backends::Config) -> crate::btcpay::setup::Scope<'_> {
+    crate::btcpay::setup::Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        profile_label: "Book",
+        backends,
+        server_url: None,
+    }
 }
 
 fn wallet(conn: &Connection, profile: &str, id: &str, label: &str, kind: &str, config: &str) {
@@ -275,7 +297,6 @@ fn a_lightning_link_guards_the_whole_ledger_group_and_names_its_wallet() {
 fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
     use crate::btcpay::setup;
     use kassiber_chain::btcpay::discovery::Inspection;
-    use kassiber_setup::backends::Config;
     let conn = book();
     wallet(
         &conn,
@@ -285,11 +306,7 @@ fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
         "custom",
         r#"{"backend":"first","store_id":"same","sync_source":"btcpay","payment_method_id":"BTC-CHAIN","btcpay_wallet_fingerprint":"preview"}"#,
     );
-    let config = Config::load_with_env(
-        std::path::Path::new("tests/fixtures/no-btcpay-credentials.env"),
-        &Default::default(),
-    )
-    .unwrap();
+    let config = test_backends();
     let route = dict([
         ("store_id", s("same")),
         ("payment_method_id", s("BTC-CHAIN")),
@@ -369,6 +386,61 @@ fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
 }
 
 #[test]
+fn a_waiting_import_checks_fingerprints_after_the_other_writer_commits() {
+    use crate::btcpay::setup;
+    // SQLite calls the busy handler on the waiting thread. Have the other
+    // connection commit exactly when this import asks for the writer lock.
+    thread_local! {
+        static FIRST: std::cell::Cell<Option<Connection>> = const { std::cell::Cell::new(None) };
+    }
+    let dir = std::env::temp_dir().join(format!("kassiber-btcpay-{:x}", getrandom::u64().unwrap()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.sqlite3");
+    let first = Connection::open(&path).unwrap();
+    first.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    init_book(&first);
+    first
+        .execute_batch(
+            "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+         VALUES('a','ws','p','treasury','Treasury','asset','2025-01-01')",
+        )
+        .unwrap();
+    let second = Connection::open(&path).unwrap();
+    let backends = test_backends();
+    let scope = setup_scope(&backends);
+    let routes = [dict([
+        ("store_id", s("same")),
+        ("payment_method_id", s("BTC-CHAIN")),
+        ("action", s("wallet_source")),
+        ("wallet_fingerprint", s("shared")),
+    ])];
+    first.execute_batch("BEGIN IMMEDIATE").unwrap();
+    setup::apply_routes(&first, &scope, "west", &routes, "West").unwrap();
+    // The preview on the other connection cannot see the uncommitted source.
+    setup::validate_routes(&second, "p", &routes, "east", &backends, None).unwrap();
+    FIRST.set(Some(first));
+    second
+        .busy_handler(Some(|_| {
+            FIRST
+                .take()
+                .is_some_and(|db| db.execute_batch("COMMIT").is_ok())
+        }))
+        .unwrap();
+    let error = setup::apply_routes(&second, &scope, "east", &routes, "East").unwrap_err();
+    assert_eq!(error.code, "conflict");
+    assert!(error.message.contains("already imported"));
+    assert!(second.is_autocommit());
+    assert_eq!(
+        second
+            .query_row("SELECT count(*) FROM wallets", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(second);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn generated_names_avoid_reserved_and_previous_batches_but_explicit_names_conflict() {
     use crate::btcpay::setup;
     let conn = book();
@@ -377,11 +449,8 @@ fn generated_names_avoid_reserved_and_previous_batches_but_explicit_names_confli
         VALUES('a','ws','p','treasury','Treasury','asset','2025-01-01')",
     )
     .unwrap();
-    let scope = setup::Scope {
-        workspace_id: "ws",
-        profile_id: "p",
-        profile_label: "Book",
-    };
+    let backends = test_backends();
+    let scope = setup_scope(&backends);
     for (action, method, rail) in [
         ("wallet_source", "BTC-CHAIN", "BTC-CHAIN"),
         ("payment_ledger", "BTC-LN", "Lightning"),
@@ -475,11 +544,8 @@ fn a_partial_discovery_updates_the_whole_store_but_keeps_other_servers_separate(
          backend_kind,chain,network,observed_count,active_count,last_seen_at)
          VALUES('btc','ws','p','node','electrum','bitcoin','main',1,1,'fixed');",
     ).unwrap();
-    let scope = setup::Scope {
-        workspace_id: "ws",
-        profile_id: "p",
-        profile_label: "Book",
-    };
+    let backends = test_backends();
+    let scope = setup_scope(&backends);
     let route = dict([
         ("store_id", s("S")),
         ("store_name", s("New")),
@@ -542,11 +608,8 @@ fn preferred_store_label_stays_generated_even_after_normalization() {
         ("payment_method_id", s("BTC-LN")),
     ]);
     let normalized = setup::normalize_routes(&Value::List(vec![route]), true).unwrap();
-    let scope = setup::Scope {
-        workspace_id: "ws",
-        profile_id: "p",
-        profile_label: "Book",
-    };
+    let backends = test_backends();
+    let scope = setup_scope(&backends);
     setup::apply_routes(&conn, &scope, "west", &normalized, "Shop").unwrap();
     assert_eq!(groups(&conn, "p").unwrap()[0].wallets.len(), 1);
 }
@@ -563,11 +626,8 @@ fn mapped_store_names_and_sync_details_are_backend_scoped() {
         "custom",
         r#"{"btcpay_provenance":[{"backend":"first","store_id":"S1"}]}"#,
     );
-    let scope = setup::Scope {
-        workspace_id: "ws",
-        profile_id: "p",
-        profile_label: "Book",
-    };
+    let backends = test_backends();
+    let scope = setup_scope(&backends);
     for (backend, name) in [
         ("first", "Old"),
         ("second", "Tickets"),

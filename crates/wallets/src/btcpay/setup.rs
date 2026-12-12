@@ -1557,6 +1557,8 @@ pub struct Scope<'a> {
     pub workspace_id: &'a str,
     pub profile_id: &'a str,
     pub profile_label: &'a str,
+    pub backends: &'a Config,
+    pub server_url: Option<&'a str>,
 }
 
 /// `delete_btcpay_account_route` with its freshness source.
@@ -1703,23 +1705,33 @@ pub fn apply_routes(
     routes: &[Value],
     label: &str,
 ) -> Result<Value> {
-    kassiber_store::begin_write_savepoint(conn, "btcpay_setup").map_err(db)?;
-    let result = apply_inner(conn, scope, backend_name, routes, label);
-    if result.is_err() {
-        let _ = conn.execute_batch("ROLLBACK TO btcpay_setup");
-    }
-    conn.execute_batch("RELEASE btcpay_setup").map_err(db)?;
-    result
+    let lock =
+        kassiber_store::WriteLock::begin(conn, "btcpay_setup").map_err(crate::database_error)?;
+    let result = apply_inner(&lock, scope, backend_name, routes, label)?;
+    lock.commit().map_err(crate::database_error)?;
+    Ok(result)
 }
 
 fn apply_inner(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
     backend_name: &str,
     routes: &[Value],
     label: &str,
 ) -> Result<Value> {
     let profile = scope.profile_id;
+    // A competing import can add a backend or a wallet after discovery.
+    // Check the committed routes and fingerprints before changing any route.
+    let mut backends = scope.backends.clone();
+    backends.merge(conn)?;
+    validate_routes(
+        conn,
+        profile,
+        routes,
+        backend_name,
+        &backends,
+        scope.server_url,
+    )?;
     let backend_key = lower_strip(backend_name);
     let (mut sources, mut mappings, mut accounts, mut ledgers, mut skipped) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());

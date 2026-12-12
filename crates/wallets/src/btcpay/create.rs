@@ -530,20 +530,19 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
-    let candidate = resolve(book, args, false)?;
-    let server = candidate.backend["url"]
-        .as_str()
-        .map(kassiber_pytext::strip)
-        .filter(|u| !u.is_empty())
-        .map(str::to_owned);
-    setup::validate_routes(
-        book.conn,
-        &profile,
-        &routes,
-        &candidate.name,
-        book.backends,
-        server.as_deref(),
-    )?;
+    // Reject invalid routes before persisting inline credentials. Both
+    // inline and saved backends get the final check inside apply_routes.
+    if !saved {
+        let candidate = resolve(book, args, false)?;
+        setup::validate_routes(
+            book.conn,
+            &profile,
+            &routes,
+            &candidate.name,
+            book.backends,
+            candidate.backend["url"].as_str(),
+        )?;
+    }
     let instance = resolve(book, args, true)?;
     let applied = setup::apply_routes(
         book.conn,
@@ -551,6 +550,8 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
             workspace_id: &workspace,
             profile_id: &profile,
             profile_label: &profile_label,
+            backends: book.backends,
+            server_url: instance.backend["url"].as_str(),
         },
         &instance.name,
         &routes,
@@ -1091,17 +1092,9 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         .backends
         .resolve_configured(book.conn, Some(&reference))?;
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
-    let server = backend["url"].as_str().map(str::to_owned);
+    let server = backend["url"].as_str();
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
     let routes = setup::normalize_routes(&Value::List(routes), true)?;
-    setup::validate_routes(
-        book.conn,
-        &profile,
-        &routes,
-        &name,
-        book.backends,
-        server.as_deref(),
-    )?;
     let dry_run = get(args, "dry_run").is_some_and(truthy);
     let warnings = match field(&plan, "warnings") {
         v if truthy(v) => v.clone(),
@@ -1115,6 +1108,7 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         ("api_key", field(&plan, "api_key").clone()),
     ];
     if dry_run {
+        setup::validate_routes(book.conn, &profile, &routes, &name, book.backends, server)?;
         return Ok(dict(result));
     }
     let label = get(args, "label")
@@ -1126,6 +1120,8 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
             workspace_id: &workspace,
             profile_id: &profile,
             profile_label: &profile_label,
+            backends: book.backends,
+            server_url: server,
         },
         &name,
         &routes,

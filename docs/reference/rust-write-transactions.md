@@ -193,7 +193,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/analysis_ops.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/analysis_ops/sources.rs` | `run` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
 | `wallets/src/btcpay/provenance.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |
-| `wallets/src/btcpay/setup.rs` | `apply_routes` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |
+| `wallets/src/btcpay/setup.rs` | `apply_routes` | `WriteLock` covers duplicate checks and route writes | write |
 | `wallets/src/file_import/exchange_api.rs` | `execute` | `begin_write_savepoint` (was `SAVEPOINT`; merged with exchange sync) | write |
 | `wallets/src/file_import/attachment.rs` | `plan_or_apply` | `begin_write_savepoint` (was `SAVEPOINT`; merged with the native AI gaps) | write |
 | `wallets/src/file_import/document_chat.rs` | `plan_or_apply` | `begin_write_savepoint` for the plan and apply savepoints (was `SAVEPOINT`; merged with the native AI gaps) | write |
