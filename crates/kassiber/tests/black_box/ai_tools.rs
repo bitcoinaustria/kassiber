@@ -1435,10 +1435,11 @@ fn test_keys_in_an_attached_file_become_watch_only_wallets() {
     assert_eq!(address["identify"]["wallets"], json!(["Cold storage"]));
     // Applied again: nothing more.
     let again = apply(binding, "again", true);
-    assert_eq!(
-        again["envelope"]["data"]["already_applied"], true,
-        "{again}"
-    );
+    let covered = &again["envelope"]["data"];
+    assert_eq!(covered["kind"], "chat_file_wallets_coverage", "{again}");
+    assert_eq!(covered["already_covered"], true);
+    assert_eq!(covered["applied"], false);
+    assert!(covered.get("wallets").is_none());
 }
 
 #[test]

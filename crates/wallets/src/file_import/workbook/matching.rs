@@ -959,8 +959,11 @@ pub(crate) fn cli_report(
     let workbook = Workbook::read(path)?;
     let found = Artifacts::extract(&workbook);
     let args = json!({"offset": offset, "limit": 100, "scan_to_index": depth});
-    let matches = match_of(conn, profile_id, &workbook, &found, &args, Access::Full)?;
-    let mut keys = super::keys::keys_of(conn, profile_id, &workbook, &found, &args, Access::Full)?;
+    let (matches, mut keys) = kassiber_setup::networks::read_snapshot(conn, || {
+        let matches = match_snapshot(conn, profile_id, &workbook, &found, &args, Access::Full)?;
+        let keys = super::keys::keys_of(conn, profile_id, &workbook, &found, &args, Access::Full)?;
+        Ok((matches, keys))
+    })?;
     keys.as_object_mut().expect("key report").remove("next");
     let artifacts = view::artifacts_of(
         &workbook,

@@ -186,9 +186,8 @@ struct Computed {
     version: i64,
     ready: bool,
     work: Vec<Work>,
-    /// Per entry: the wallet of the book that already watches its key under
-    /// the planned label, for an apply that already happened.
-    applied: Vec<Option<(String, String)>>,
+    /// Matching settings establish current coverage, not which operation created it.
+    covered: bool,
 }
 
 fn blocker(code: &str, message: &str) -> Json {
@@ -237,7 +236,7 @@ fn compute(
     let mut labels: BTreeSet<String> = BTreeSet::new();
     let mut shown = vec![];
     let mut work = vec![];
-    let mut applied = vec![];
+    let mut covered = !entries.is_empty();
     let mut digest_entries = vec![];
     let mut ready = true;
     for entry in entries {
@@ -245,7 +244,7 @@ fn compute(
         let mut warnings: Vec<Json> = vec![];
         let Some(key) = found.key(&entry.key) else {
             ready = false;
-            applied.push(None);
+            covered = false;
             shown.push(json!({
                 "key": entry.key,
                 "status": "blocked",
@@ -398,7 +397,7 @@ fn compute(
         let replay = previous_version.is_some_and(|v| v < version)
             && blockers.len() == 1
             && blockers[0]["code"] == "already_in_book";
-        let mut verified = None;
+        let mut verified = false;
         if blockers.is_empty() || replay {
             match built {
                 Ok(mut built) => {
@@ -424,12 +423,11 @@ fn compute(
                                 .collect();
                             if let Some((id, _)) = already.as_ref().filter(|_| replay) {
                                 // Coverage alone also matches supersets and other accounts.
-                                let matches: bool = book.conn.query_row(
+                                verified = book.conn.query_row(
                                     "SELECT EXISTS(SELECT 1 FROM wallets WHERE profile_id=? AND id=? AND label=? AND kind=? AND account_id=? AND config_json=?)",
                                     kassiber_store::rusqlite::params![book.profile_id, id, label, WALLET_KIND, account_id, config::stored_json(&candidate)],
                                     |r| r.get(0),
                                 ).map_err(database_error)?;
-                                if matches { verified = already; }
                             }
                             config = built;
                         }
@@ -475,9 +473,9 @@ fn compute(
             "script_types": types,
             "network": network,
             "config_sha256": sha256(&config.to_string()),
-            "ready": entry_ready || verified.is_some(),
+            "ready": entry_ready || verified,
         }));
-        applied.push(verified);
+        covered &= verified;
         if entry_ready {
             work.push(Work {
                 label,
@@ -491,7 +489,7 @@ fn compute(
     let digest = canonical_digest(&to_py(&json!({
         "schema_version": PLAN_SCHEMA_VERSION, "workspace": book.workspace_id, "profile": book.profile_id,
         "content_sha256": workbook.sha256,
-        "input_version": if applied.iter().all(Option::is_some) { previous_version.unwrap_or(version) } else { version },
+        "input_version": if covered { previous_version.unwrap_or(version) } else { version },
         "book_network": bound,
         "wallets": digest_entries,
     }))?)?;
@@ -526,7 +524,7 @@ fn compute(
         version,
         ready,
         work,
-        applied,
+        covered,
     })
 }
 
@@ -591,7 +589,9 @@ pub fn plan(book: &Book<'_>, path: &str, args: &Json, access: Access) -> Result<
     let map = object(args, &[&PLAN_KEYS])?;
     let entries = wanted(map)?;
     let (workbook, found) = read(path)?;
-    let computed = compute(book, &workbook, &found, &entries, None)?;
+    let computed = kassiber_setup::networks::read_snapshot(book.conn, || {
+        compute(book, &workbook, &found, &entries, None)
+    })?;
     Ok(view(&computed, access))
 }
 
@@ -614,11 +614,10 @@ fn same_version(expected: &Json, version: i64) -> bool {
     expected.as_i64() == Some(version)
 }
 
-fn receipt(created: Vec<Json>, already: bool, access: Access) -> Json {
+fn receipt(created: Vec<Json>, access: Access) -> Json {
     let mut out = json!({
         "kind": "chat_file_wallets_receipt",
-        "applied": !already,
-        "already_applied": already,
+        "applied": true,
         "wallets": created,
         "contacted_network": false,
         "synced": false,
@@ -663,20 +662,10 @@ pub fn apply(book: &Book<'_>, path: &str, args: &Json, access: Access) -> Result
         }))?));
     }
     let lock = WriteLock::begin(book.conn, SAVEPOINT).map_err(database_error)?;
-    let outcome = (|| -> Result<Json> {
+    let outcome = (|| -> Result<Option<Vec<Json>>> {
         let computed = compute(book, &workbook, &found, &entries, expected_version.as_i64())?;
-        // A retry must reproduce both the approved plan and every stored effect.
-        if computed.digest == expected_digest && computed.applied.iter().all(Option::is_some) {
-            let wallets = computed
-                .applied
-                .iter()
-                .zip(&entries)
-                .map(|(applied, entry)| {
-                    let (id, label) = applied.clone().unwrap_or_default();
-                    json!({"key": entry.key, "wallet": label, "wallet_id": id})
-                })
-                .collect::<Vec<Json>>();
-            return Ok(json!({"already": wallets}));
+        if computed.digest == expected_digest && computed.covered {
+            return Ok(None);
         }
         if !same_version(expected_version, computed.version) {
             return Err(stale(
@@ -733,18 +722,23 @@ pub fn apply(book: &Book<'_>, path: &str, args: &Json, access: Access) -> Result
                 "first_receive_addresses": shown["first_receive_addresses"],
             }));
         }
-        Ok(json!({"created": created}))
+        Ok(Some(created))
     })();
     match outcome {
-        Ok(outcome) if outcome.get("created").is_some() => {
+        Ok(Some(created)) => {
             lock.commit().map_err(database_error)?;
-            let created = outcome["created"].as_array().cloned().unwrap_or_default();
-            Ok(receipt(created, false, access))
+            Ok(receipt(created, access))
         }
-        Ok(outcome) => {
+        Ok(None) => {
             lock.rollback().map_err(database_error)?;
-            let already = outcome["already"].as_array().cloned().unwrap_or_default();
-            Ok(receipt(already, true, access))
+            Ok(json!({
+                "kind": "chat_file_wallets_coverage",
+                "applied": false,
+                "already_covered": true,
+                "contacted_network": false,
+                "synced": false,
+                "next": "Equivalent wallets currently cover this plan. Their creation history is unverified. Check the current wallets before any follow-up.",
+            }))
         }
         Err(error) => {
             let _ = lock.rollback();

@@ -301,6 +301,20 @@ fn a_mistyped_key_or_descriptor_is_named_but_cannot_be_added() {
         What::Signing("wif_signing_key")
     ));
     assert_eq!(masked(&format!("{MASTER}/2/*")), "[redacted-extended-key]");
+    let valid = multisig();
+    let (body, checksum) = valid.split_once('#').unwrap();
+    assert!(!masked(&format!("{body}#{WORDS}")).contains("abandon"));
+    for suffix in ["#", "#qpz", "#IIIIIIII", &format!("#{checksum}x")] {
+        let hits = scan(&format!("{body}{suffix}"));
+        let What::Key(key) = &hits[0].what else {
+            panic!("expected a descriptor")
+        };
+        assert_eq!(key.checksum, Checksum::Invalid);
+        assert_eq!(key.problem, Some("checksum_invalid"));
+    }
+    assert!(
+        matches!(&scan(body)[0].what, What::Key(k) if k.usable() && k.checksum == Checksum::Absent)
+    );
     let mut cut = multisig();
     let last = cut.pop().unwrap();
     cut.push(if last == 'q' { 'p' } else { 'q' });
@@ -318,6 +332,26 @@ fn a_mistyped_key_or_descriptor_is_named_but_cannot_be_added() {
         problems,
         [Some("checksum_invalid"), Some("checksum_invalid")]
     );
+}
+
+#[test]
+fn preview_uses_the_books_regtest_network() {
+    let tpub = standard(&extended(MASTER).unwrap().1, false);
+    let (_temp, path) = written("keys.csv", format!("key\n{tpub}\n").as_bytes());
+    let f = Fixture {
+        conn: book(Some("regtest")),
+        _temp,
+        path,
+    };
+    let out = f.keys(json!({"scan_to_index": 1}), Access::Full);
+    let preview = key(&out, "K1")["first_receive_addresses"]
+        .as_array()
+        .unwrap();
+    let receive = preview
+        .iter()
+        .find(|p| p["script_type"] == "p2wpkh")
+        .unwrap();
+    assert!(receive["address"].as_str().unwrap().starts_with("bcrt1"));
 }
 
 #[test]
@@ -579,8 +613,18 @@ fn a_missing_wallet_is_planned_added_and_then_in_the_book() {
     changed["wallets"][0]["account"] = json!("treasury");
     assert!(f.apply(changed, &plan).is_err());
     assert!(f.apply(selection.clone(), &other).is_err());
-    let again = f.apply(selection, &plan).unwrap();
-    assert_eq!(again["already_applied"], true, "{again}");
+    let again = f.apply(selection.clone(), &plan).unwrap();
+    assert_eq!(again["already_covered"], true, "{again}");
+    assert_eq!(again["applied"], false);
+    assert!(again.get("wallets").is_none());
+    // A replacement with identical settings has no provenance from this plan.
+    f.conn
+        .execute(
+            "UPDATE wallets SET id='replacement' WHERE label='Wallet 2019 B3'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(f.apply(selection, &plan).unwrap(), again);
     assert_eq!(f.wallets().len(), 3);
     // Every key of the file is now in the book, and the addresses they
     // derive are the book's own.

@@ -494,8 +494,8 @@ fn new_key(form: Form, text: &str) -> Key {
     }
 }
 
-/// The descriptor `text[start..end]` (its checksum `sum` included).
-fn descriptor_hit(text: &str, start: usize, end: usize, sum: Option<&str>) -> What {
+/// The descriptor `text[start..end]`, including any verified checksum.
+fn descriptor_hit(text: &str, start: usize, end: usize, checksum: Checksum) -> What {
     let whole = &text[start..end];
     let body = whole.split('#').next().unwrap_or(whole);
     if let Err(error) = descriptors::assert_watch_only(body) {
@@ -509,13 +509,7 @@ fn descriptor_hit(text: &str, start: usize, end: usize, sum: Option<&str>) -> Wh
         key.network = keys_network(body);
         return What::Key(Box::new(key));
     };
-    key.checksum = match sum {
-        None => Checksum::Absent,
-        Some(sum) => match miniscript::descriptor::checksum::desc_checksum(body) {
-            Ok(expected) if expected == sum => Checksum::Valid,
-            _ => Checksum::Invalid,
-        },
-    };
+    key.checksum = checksum;
     key.network = shape.network;
     key.script_types = vec![shape.script];
     key.multisig = shape.multisig;
@@ -657,22 +651,27 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
             let Some(&end) = ends.get(&(found.end() - 1)) else {
                 continue;
             };
-            let sum = text[end..]
-                .strip_prefix('#')
-                .and_then(|rest| rest.get(..8))
-                .filter(|sum| {
-                    sum.bytes()
-                        .all(|b| b"qpzry9x8gf2tvdw0s3jn54khce6mua7l".contains(&b))
-                });
-            let end = end + sum.map_or(0, |sum| sum.len() + 1);
             // Too short to hold a key.
             if end - start < 40 {
                 continue;
             }
+            // Only consume a verified checksum. After a stray '#' the next
+            // word may be a key or mnemonic that still needs to be screened.
+            let (end, checksum) = match text[end..].strip_prefix('#') {
+                None => (end, Checksum::Absent),
+                Some(rest) => {
+                    match miniscript::descriptor::checksum::desc_checksum(&text[start..end]) {
+                        Ok(sum) if rest.starts_with(&sum) && bounded(rest, 0, sum.len()) => {
+                            (end + 1 + sum.len(), Checksum::Valid)
+                        }
+                        _ => (end + 1, Checksum::Invalid),
+                    }
+                }
+            };
             hits.push(Hit {
                 start,
                 end,
-                what: descriptor_hit(text, start, end, sum),
+                what: descriptor_hit(text, start, end, checksum),
             });
         }
     }
@@ -1275,19 +1274,16 @@ pub(super) fn target_network(conn: &Connection, profile: &str) -> Result<Option<
         .and_then(|(environment, _)| crate::network::standard_network(&environment, "bitcoin")))
 }
 
-/// Try all single-signature script types for a bare xpub or tpub.
-fn derivable(key: &Key, network: Option<&str>) -> Option<descriptors::Plan> {
-    if !key.usable() {
-        return None;
-    }
-    let mut config = key.config(&descriptors::SCRIPT_TYPES).ok()?;
+/// Derivation and preview must resolve the same network for test-family keys.
+fn network_config(key: &Key, kinds: &[&str], network: Option<&str>) -> Result<Json> {
+    let mut config = key.config(kinds)?;
     if let Some(network) = network.filter(|target| {
         key.network
             .is_none_or(|family| (*target == "main") == (family == "main"))
     }) {
         config["network"] = json!(network);
     }
-    descriptors::load(&config).ok().flatten()
+    Ok(config)
 }
 
 fn branch_script_type(key: &Key, label: &str) -> String {
@@ -1318,7 +1314,10 @@ pub(super) fn derive(found: &Artifacts, scan_to_index: u32, network: Option<&str
     };
     let mut budget = MAX_DERIVED;
     for (at, key) in found.keys.iter().enumerate() {
-        let Some(plan) = derivable(key, network) else {
+        let Ok(config) = network_config(key, &descriptors::SCRIPT_TYPES, network) else {
+            continue;
+        };
+        let Ok(Some(plan)) = descriptors::load(&config) else {
             continue;
         };
         let cost = plan.branches.len() * (scan_to_index as usize + 1);
@@ -1452,6 +1451,7 @@ pub(super) fn origins_json(key: &Key) -> Json {
 fn problem_reading(problem: &str) -> &'static str {
     match problem {
         "checksum_invalid" => "The checksum does not match: the key or descriptor was mistyped or cut. Ask the user for a correct copy; it cannot be added as written.",
+        "derivation_requires_descriptor" => "Ask for the complete watch-only descriptor before proposing a wallet for this path.",
         "not_a_valid_descriptor" => "Written like a descriptor but it does not parse (a cut or edited copy?).",
         "not_a_valid_key" => "The checksum holds but the bytes are not a valid extended public key.",
         "cosigner_key_only" => "One cosigner key of a multisig wallet (Ypub, Zpub, Upub, Vpub). The wallet's addresses need every cosigner key and the threshold: its descriptor.",
@@ -1507,19 +1507,21 @@ pub fn keys_of(
     let offset = view::whole(args, "offset")?.unwrap_or(0);
     let limit = numbers(args, "limit", DEFAULT_KEYS, MAX_KEYS)?;
     let wanted = wanted(args, found)?;
-    let book = BookKeys::load(conn, profile_id)?;
-    let derivation = derive(found, scan, target_network(conn, profile_id)?);
-
-    // The file's addresses by what explains them.
-    let report = identify::identify(
-        conn,
-        profile_id,
-        &identify::Inputs {
-            addresses: found.addresses.iter().map(|a| a.address.clone()).collect(),
-            scan_to_index: i64::from(scan),
-            ..Default::default()
-        },
-    )?;
+    let (book, network, report) = kassiber_setup::networks::read_snapshot(conn, || {
+        let book = BookKeys::load(conn, profile_id)?;
+        let network = target_network(conn, profile_id)?;
+        let report = identify::identify(
+            conn,
+            profile_id,
+            &identify::Inputs {
+                addresses: found.addresses.iter().map(|a| a.address.clone()).collect(),
+                scan_to_index: i64::from(scan),
+                ..Default::default()
+            },
+        )?;
+        Ok((book, network, report))
+    })?;
+    let derivation = derive(found, scan, network);
     let mut owned: BTreeSet<String> = BTreeSet::new();
     if let Some(Py::List(results)) = get(&report, "results") {
         for item in results {
@@ -1699,7 +1701,7 @@ pub fn keys_of(
                 } else {
                     vec![]
                 };
-                if let Ok(config) = key.config(&kinds) {
+                if let Ok(config) = network_config(key, &kinds, network) {
                     entry["first_receive_addresses"] = first_addresses(&config)
                         .into_iter()
                         .map(|(kind, address)| {

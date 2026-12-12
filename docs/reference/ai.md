@@ -2685,6 +2685,15 @@ Kassiber compares the receive and change branches it would watch. Two
 descriptors can share a key and script type while deriving different
 addresses. A disjoint path can be proposed separately. Overlap with a
 current or retired wallet or another selection blocks the plan.
+A written descriptor checksum must be complete and valid. Preview addresses
+use the same book network as offline derivation. The key report compares
+wallet policies and address ownership against one snapshot of the book.
+
+Only a successful creation returns a receipt with wallet IDs. If a repeat
+request finds equivalent wallets covering the whole approved plan, it returns
+`chat_file_wallets_coverage` with `already_covered: true` and `applied: false`.
+This leaves the book unchanged. Existing wallets may have been created
+independently, so check their current identity before any follow-up.
 
 `ui_chat_files_reference_plan` accepts a link reference, sheet number,
 cell and exact transaction id. The row must contain one transaction hash
