@@ -2098,4 +2098,34 @@ mod network_tests {
             normalize_routes(&Value::List(vec![route("wallet_source", network)]), false).unwrap();
         }
     }
+
+    /// The Bark plugin reports no network of its own: its wallet source takes
+    /// the server's on-chain one. Another wallet source without a network
+    /// stays without one.
+    #[test]
+    fn a_bark_wallet_source_takes_the_servers_network() {
+        let method = |id: &str| {
+            dict([
+                ("store_id", s("store")),
+                ("payment_method_id", s(id)),
+                (
+                    "recommendation",
+                    dict([("action", s("wallet_source")), ("wallet", Value::Null)]),
+                ),
+            ])
+        };
+        let plan = dict([
+            (
+                "payment_methods",
+                Value::List(vec![
+                    method(methods::BARK_PAYMENT_METHOD_ID),
+                    method("BTC-CHAIN"),
+                ]),
+            ),
+            ("detected_network", s("regtest")),
+        ]);
+        let routes = routes_from_plan(&plan, &[], true).unwrap();
+        assert_eq!(field(&routes[0], "network"), &s("regtest"));
+        assert_eq!(field(&routes[1], "network"), &Value::Null);
+    }
 }

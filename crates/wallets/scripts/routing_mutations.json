@@ -1323,7 +1323,7 @@
     "find": "        } else if action == \"payment_ledger\" || bark_source {",
     "replace": "        } else if action == \"payment_ledger\" {",
     "expect_failing": [
-      "test_bark_setup_and_inspection_like_python"
+      "kassiber-wallets:a_bark_wallet_source_takes_the_servers_network"
     ],
     "rule": "A Bark wallet source takes the server's on-chain network."
   }
