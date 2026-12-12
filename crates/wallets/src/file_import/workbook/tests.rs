@@ -463,17 +463,24 @@ fn links_come_from_the_sheet_list_and_from_hyperlink_formulas() {
         (links[3].target.as_deref(), links[3].location.as_deref()),
         (None, Some("Bilanz!A1"))
     );
-    let none = |_: usize, _: usize| None;
+    let resolve =
+        |formula: &str| hyperlink_formula(formula, &mut Budget::default(), |_, _| None).unwrap();
+    assert_eq!(resolve(r#""HYPERLINK(A1)""#), None);
+    let mut budget = Budget {
+        remaining: 10,
+        cells: 0,
+    };
+    assert!(hyperlink_formula("HYPERLINK(A1&A1)", &mut budget, |_, _| Some("12345")).is_err());
     assert_eq!(
-        hyperlink_formula(r#"IF(A1="","",hyperlink("a""b";"x"))"#, none),
+        resolve(r#"IF(A1="","",hyperlink("a""b";"x"))"#),
         Some((Some("a\"b".into()), Some("x".into())))
     );
     // Anything that would need evaluating leaves the target unresolved.
     assert_eq!(
-        hyperlink_formula(r#"HYPERLINK(CONCAT("https://a/",B2),"x")"#, none),
+        resolve(r#"HYPERLINK(CONCAT("https://a/",B2),"x")"#),
         Some((None, Some("x".into())))
     );
-    assert_eq!(hyperlink_formula(r#"HYPERLINK("unclosed""#, none), None);
+    assert_eq!(resolve(r#"HYPERLINK("unclosed""#), None);
 }
 
 #[test]
@@ -1271,6 +1278,23 @@ fn no_view_writes_a_link_a_query_string_or_a_key_the_secret_floor_blanks() {
 }
 
 #[test]
+fn a_sensitive_header_beyond_the_display_limit_withholds_the_whole_row() {
+    let labels = format!(
+        "{}DE12345678901234567890\n{}1\n",
+        "Private,".repeat(40),
+        "1,".repeat(40)
+    );
+    let (_temp, path) = written("wide.csv", labels.as_bytes());
+    let out = inspect(&path, &json!({}), Access::Restricted)
+        .unwrap()
+        .to_string();
+    assert!(
+        out.contains("withheld") && !out.contains("Private"),
+        "{out}"
+    );
+}
+
+#[test]
 fn the_restricted_views_show_structure_and_counts_and_no_value() {
     let e = evidence();
     let book = read("evidence.xlsx", &evidence_workbook());
@@ -1435,7 +1459,7 @@ fn a_delimited_file_is_one_sheet_read_through_the_same_views() {
         (1..=4)
             .map(|row| only.structure.class(row))
             .collect::<Vec<_>>(),
-        [Header, OpeningBalance, Data, Total]
+        [Header, Data, Data, Total]
     );
     assert_eq!(
         only.structure.tables[0].columns[2].observed,
@@ -1737,14 +1761,14 @@ fn links_merges_and_formulas_written_by_a_real_writer_are_found() {
 #[test]
 fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() {
     let rows = format!(
-        r#"<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>2</v></c></row><row r="2" hidden="1"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c><c r="C2" s="1"><v>99999999</v></c><c r="D2" s="2"/></row></sheetData></worksheet>"#
+        r#"<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>2</v></c></row><row r="2" hidden="1"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c><c r="C2" s="1"><v>99999999</v></c><c r="D2" s="2"/></row><row r="3"><c r="B3"><f>A1+2</f></c></row></sheetData></worksheet>"#
     );
     let (_temp, path) = written("shared.xlsx", &xlsx(&[("Tabelle1", "", rows)], &[]));
     let book = Workbook::read(&path).unwrap();
     let only = &book.sheets[0];
     assert_eq!(
         (only.hidden_rows, only.cell_count(), only.formula_count()),
-        (1, 5, 2)
+        (1, 6, 3)
     );
     assert_eq!(only.cell(1, 2).unwrap().formula.as_deref(), Some("A1*2"));
     let dependent = only.cell(2, 2).unwrap();
@@ -1765,6 +1789,7 @@ fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() 
     );
     assert!(only.cell(2, 4).is_none());
     let window = inspect(&path, &json!({"sheet": 1}), Access::Full).unwrap();
+    assert_eq!(window["rows"][2]["cells"]["B"]["formula"], "=A1+2");
     assert_eq!(
         window["rows"][1]["cells"]["B"],
         json!({"type": "number", "text": "4", "formula_shared_with": "B1"})
@@ -1787,8 +1812,28 @@ mod ledger_tables;
 #[test]
 fn opaque_share_tokens_never_become_transaction_hashes() {
     let opaque = "f1".repeat(32);
+    let relative = format!("private docs/note.pdf?txid={opaque}");
+    let xml = sheet(
+        &[(
+            1,
+            vec![formula(
+                "A1",
+                &format!("HYPERLINK(\"{relative}\")"),
+                &relative,
+            )],
+        )],
+        "",
+    );
+    let mut book = read("relative.xlsx", &xlsx(&[("Links", "", xml)], &[]));
+    let links = Artifacts::extract(&book);
+    assert_eq!(view::shown(&relative, &links, 80).0, "[link L1]");
+    assert!(links.txids.is_empty());
+    book.sheets[0].hyperlinks[0].target = Some("about".into());
+    let words = format!("{}about", "abandon ".repeat(11));
+    let links = Artifacts::extract(&book);
+    assert!(!view::shown(&words, &links, 120).0.contains("abandon"));
     let known = "b3".repeat(32);
-    let csv = format!("Link\nhttps://drive.example/file/{opaque}?sig={opaque}#{opaque}\nhttps://explorer.example/?txid={known}\n");
+    let csv = format!("Link\nhttps://drive.example/file/{opaque}?txid={opaque}#{opaque}\nhttps://mempool.space/?txid={known}\n");
     let (_temp, path) = written("links.csv", csv.as_bytes());
     let workbook = Workbook::read(&path).unwrap();
     let found = Artifacts::extract(&workbook);

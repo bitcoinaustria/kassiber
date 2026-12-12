@@ -6,6 +6,7 @@ use kassiber_ai::executor::{
 };
 use kassiber_ai::redact::floor_blanked_keys;
 use kassiber_ai::ToolError;
+use kassiber_envelope::s;
 
 const MASTER: &str = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
 /// `wpkh(MASTER/0/*)`: its first receive address and first two scripts.
@@ -315,6 +316,21 @@ fn a_txid_is_matched_to_the_books_rows_with_their_review_state() {
 }
 
 #[test]
+fn the_same_script_on_a_different_network_is_neither_owned_nor_key_evidence() {
+    let script = COLD_ADDRESS
+        .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+        .unwrap()
+        .assume_checked()
+        .script_pubkey();
+    let test = bitcoin::Address::from_script(&script, bitcoin::Network::Testnet).unwrap();
+    let csv = format!("Key,Address\n{MASTER},{test}\n");
+    let (_temp, path) = written("network.csv", csv.as_bytes());
+    let out = matched(&book(), &path, json!({"scan_to_index":1}), Access::Full);
+    assert_eq!(out["addresses"][0]["identify"]["status"], "external");
+    assert!(out["addresses"][0].get("derived_by_file_key").is_none());
+}
+
+#[test]
 fn an_address_is_owned_only_where_identify_finds_it() {
     let (conn, n) = (book(), named());
     let (_temp, path) = written("belege.xlsx", &workbook_bytes());
@@ -362,6 +378,21 @@ fn an_address_is_owned_only_where_identify_finds_it() {
         out["summary"]["invoices"],
         json!({"in_file": 1, "matched_against_book": 1, "in_book": 1, "not_in_book": 0})
     );
+}
+
+#[test]
+fn a_quarantine_beyond_the_display_limit_is_still_counted() {
+    let conn = book();
+    for n in 0..MAX_ROWS {
+        conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,amount_includes_fee,excluded,kind,raw_json,created_at)
+            VALUES(?1,'w','p','hot',?2,?1,'2024-01-01','inbound','BTC',1,0,0,0,'deposit','{}','2025')",
+            [format!("later-{n}"), named().sale]).unwrap();
+    }
+    let (_temp, path) = written("sale.csv", named().sale.as_bytes());
+    let out = matched(&conn, &path, json!({"scan_to_index":1}), Access::Full);
+    assert_eq!(out["txids"][0]["transactions_truncated"], true);
+    assert_eq!(out["review"]["quarantined"]["named_by_file"], 1);
+    assert_eq!(out["summary"]["transactions_named"], MAX_ROWS + 1);
 }
 
 #[test]
@@ -422,6 +453,17 @@ fn the_review_work_the_file_names_is_counted_against_the_books() {
 
 #[test]
 fn a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match() {
+    for invalid in [
+        "2023-03-03 or 2023-03-04",
+        "31.02.2023",
+        "3.3.2023 or later",
+    ] {
+        assert_eq!(day(&Cell::text(invalid)), None);
+    }
+    assert_eq!(
+        day(&Cell::text("2023-03-03 12:34:56")).as_deref(),
+        Some("2023-03-03")
+    );
     let conn = book();
     let (_temp, path) = written("belege.xlsx", &workbook_bytes());
     let out = matched(&conn, &path, json!({"types": "candidates"}), Access::Full);
@@ -527,6 +569,8 @@ fn a_figure_converts_only_when_it_reads_one_way_and_states_its_unit() {
     let mut dated = cell(CellKind::Date, "44927", None);
     dated.iso = Some("2023-01-01T00:00:00".into());
     assert_eq!(day(&dated).as_deref(), Some("2023-01-01"));
+    dated.iso = Some("2023-01-01T00:30:00+01:00".into());
+    assert_eq!(day(&dated).as_deref(), Some("2022-12-31"));
 }
 
 #[test]

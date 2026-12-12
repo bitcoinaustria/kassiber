@@ -10928,8 +10928,8 @@
   {
     "id": "W-workbook-match-candidate-names-nothing",
     "file": "crates/wallets/src/file_import/workbook/matching.rs",
-    "find": "    let mut wanted = named.clone();\n    wanted.extend(candidates.iter().map(|(_, id)| id.clone()));",
-    "replace": "    named.extend(candidates.iter().map(|(_, id)| id.clone()));\n    let wanted = named.clone();",
+    "find": "    wanted.extend(candidates.iter().map(|(_, id)| id.clone()));",
+    "replace": "    wanted.extend(candidates.iter().map(|(_, id)| id.clone()));\n    named.extend(candidates.iter().map(|(_, id)| id.clone()));",
     "expect_failing": [
       "a_dated_amount_without_an_identifier_is_a_candidate_and_never_a_match"
     ],

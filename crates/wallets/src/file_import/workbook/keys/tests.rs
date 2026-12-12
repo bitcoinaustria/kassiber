@@ -433,7 +433,7 @@ fn date_cells_cannot_bypass_masking_in_rows_or_artifact_context() {
 #[test]
 fn no_view_of_the_file_shows_a_key_or_signing_material() {
     let f = Fixture::new(None);
-    let (workbook, found) = f.read();
+    let (workbook, mut found) = f.read();
     let mut shown = vec![
         view::inspect_of(&workbook, &found, &json!({}), Access::Full).unwrap(),
         view::artifacts_of(&workbook, &found, &json!({}), Access::Full).unwrap(),
@@ -463,6 +463,11 @@ fn no_view_of_the_file_shows_a_key_or_signing_material() {
     let rows = shown[3]["rows"].to_string();
     assert!(rows.contains("[redacted-extended-key]"), "{rows}");
     assert!(rows.contains("[redacted-private-key]"), "{rows}");
+    found.signing.resize(2000, found.signing[0].clone());
+    let out = keys_of(&f.conn, "p", &workbook, &found, &json!({}), Access::Full).unwrap();
+    assert_eq!(out["summary"]["signing_material"]["found"], 2000);
+    assert_eq!(out["signing_material_truncated"], true);
+    assert!(out.to_string().len() <= view::MAX_OUTPUT_BYTES);
 }
 
 #[test]
@@ -559,6 +564,10 @@ fn a_missing_wallet_is_planned_added_and_then_in_the_book() {
     assert_eq!(config["xpub"], MASTER);
     assert_eq!(config["script_types"], json!(["p2wpkh"]));
     // Applied again: nothing more.
+    let mut changed = selection.clone();
+    changed["wallets"][0]["account"] = json!("treasury");
+    assert!(f.apply(changed, &plan).is_err());
+    assert!(f.apply(selection.clone(), &other).is_err());
     let again = f.apply(selection, &plan).unwrap();
     assert_eq!(again["already_applied"], true, "{again}");
     assert_eq!(f.wallets().len(), 3);
@@ -568,6 +577,26 @@ fn a_missing_wallet_is_planned_added_and_then_in_the_book() {
     assert_eq!(out["summary"]["keys"]["in_book"], 3, "{out}");
     assert_eq!(out["summary"]["addresses"]["owned_by_book_wallets"], 3);
     assert_eq!(out["summary"]["addresses"]["unexplained"], 1);
+}
+
+#[test]
+fn approval_binds_the_resolved_account_even_if_a_code_shadows_its_label() {
+    let f = Fixture::new(None);
+    let add = |code: &str, label: &str| {
+        f.conn.execute(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at) VALUES(?1,'w','p',?1,?2,'asset','2025')",
+        [code, label]).unwrap()
+    };
+    add("reserve", "Savings");
+    let selection =
+        json!({"wallets": [{"key":"K1","account":"Savings","script_types":["p2wpkh"]}]});
+    let plan = f.plan(selection.clone());
+    add("savings", "Other");
+    assert_eq!(
+        f.apply(selection, &plan).unwrap_err().code,
+        "chat_file_wallets_plan_stale"
+    );
+    assert_eq!(f.wallets(), ["Spending"]);
 }
 
 #[test]
@@ -785,6 +814,11 @@ fn adding_a_second_script_cannot_silently_duplicate_the_first() {
 
 #[test]
 fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
+    let watched = |key: &str| branches(&json!({"descriptor": format!("wpkh({key})")}));
+    let parent = watched(&format!("{MASTER}/0/*"));
+    let child_branch = watched(&format!("{}/*", child(0)));
+    assert!(!child_branch.is_empty() && child_branch.is_subset(&parent));
+    assert!(!intersect(&parent, &watched(&format!("{}/*", child(2)))));
     // Spending watches /0/* and synthesized /1/* under the zpub encoding.
     let xpub = standard_text(ZPUB);
     let rows = ["2/*", "3/*", "1/*", "<1;2>/*", "0/123"]
@@ -822,6 +856,17 @@ fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
         replay["wallets"][0]["blockers"][0]["code"],
         "already_in_book"
     );
+}
+
+#[test]
+fn delimited_screen_retains_cross_window_phrases_and_bounded_scans() {
+    let csv = format!("{}{}", "123\n".repeat(10), WORDS.replace(' ', "\n"));
+    let (_temp, path) = written("words.csv", csv.as_bytes());
+    assert!(sensitive_delimited(&path).unwrap());
+    let broken = format!("{}wpkh({MASTER}/0/*)", "wpkh(".repeat(20_000));
+    assert_eq!(scan(&broken).len(), 1);
+    let (_temp, path) = written("wide.csv", ",".repeat(super::super::MAX_COLUMN).as_bytes());
+    assert!(Workbook::read(&path).is_err());
 }
 
 #[test]

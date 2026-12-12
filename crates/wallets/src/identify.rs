@@ -1181,13 +1181,32 @@ pub fn harvest_csv(text: &str) -> Vec<String> {
     out
 }
 
-fn classify_address(token: &Token, index: &Index) -> Value {
-    let mut matches = index.lookup_address(&token.input).to_vec();
-    if matches.is_empty() {
-        matches = index
-            .lookup_script(address_script(&token.input).as_deref())
-            .to_vec();
+fn address_matches(index: &Index, input: &str) -> Vec<Match> {
+    let exact = index.lookup_address(input);
+    if !exact.is_empty() {
+        return exact.to_vec();
     }
+    // Script bytes alone do not identify a Bitcoin network.
+    let Ok(address) = input.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>() else {
+        return vec![];
+    };
+    index
+        .lookup_script(address_script(input).as_deref())
+        .iter()
+        .filter(|m| {
+            m.chain == "bitcoin"
+                && address.is_valid_for_network(match network_family(&m.network) {
+                    "main" => bitcoin::Network::Bitcoin,
+                    "regtest" => bitcoin::Network::Regtest,
+                    _ => bitcoin::Network::Testnet,
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+fn classify_address(token: &Token, index: &Index) -> Value {
+    let matches = address_matches(index, &token.input);
     let chain = if !token.chain.is_empty() {
         token.chain.clone()
     } else {
@@ -1425,15 +1444,8 @@ pub(crate) fn classify_payment_hash(
     profile_id: &str,
     payment_hash: &str,
     shown: &str,
+    wallet_ids: &BTreeSet<&str>,
 ) -> Result<Value> {
-    let wallets: Vec<String> = rows(
-        conn,
-        "SELECT id FROM wallets WHERE profile_id = ?",
-        &[profile_id],
-    )?
-    .iter()
-    .map(|row| py_str(&row[0]))
-    .collect();
     let token = Token {
         input: shown.to_owned(),
         normalized: payment_hash.to_owned(),
@@ -1441,12 +1453,7 @@ pub(crate) fn classify_payment_hash(
         chain: "lightning".into(),
         network: String::new(),
     };
-    classify_invoice(
-        conn,
-        profile_id,
-        &token,
-        &wallets.iter().map(String::as_str).collect(),
-    )
+    classify_invoice(conn, profile_id, &token, wallet_ids)
 }
 
 /// Input/output scripts for one transaction (`parse_identification_legs`
@@ -2294,14 +2301,7 @@ impl kassiber_transactions::metadata::Ownership for Bip329Ownership {
         self.warnings.clone()
     }
     fn address(&self, reference: &str) -> (Vec<kassiber_transactions::metadata::OwnedMatch>, bool) {
-        let mut matches = self.index.lookup_address(reference).to_vec();
-        if matches.is_empty() {
-            matches = self
-                .index
-                .lookup_script(address_script(reference).as_deref())
-                .to_vec();
-        }
-        let matches = sorted(&matches);
+        let matches = sorted(&address_matches(&self.index, reference));
         let ambiguous = !matches.is_empty() && ambiguous(&matches);
         (owned(&matches), ambiguous)
     }

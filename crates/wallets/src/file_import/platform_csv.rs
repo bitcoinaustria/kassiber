@@ -244,6 +244,28 @@ pub(crate) fn sniffed_rows(text: &str) -> (Vec<Vec<String>>, Option<AppError>) {
 /// carriage return must be followed by a line feed.
 fn parse(text: &str, d: Dialect, bare_cr: bool) -> (Vec<Vec<String>>, Option<AppError>) {
     let mut records = vec![];
+    let result = visit(text, d, bare_cr, usize::MAX, |row| {
+        records.push(row);
+        Ok(())
+    });
+    (records, result.err())
+}
+
+pub(super) fn visit_delimited(
+    text: &str,
+    max_columns: usize,
+    row: impl FnMut(Vec<String>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    visit(text, sniff(text), true, max_columns, row)
+}
+
+fn visit(
+    text: &str,
+    d: Dialect,
+    bare_cr: bool,
+    max_columns: usize,
+    mut emit: impl FnMut(Vec<String>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     let mut row = vec![];
     let mut field = String::new();
     let (mut quoted, mut start, mut touched, mut count) = (false, true, false, 0);
@@ -271,6 +293,9 @@ fn parse(text: &str, d: Dialect, bare_cr: bool) -> (Vec<Vec<String>>, Option<App
             }
             if ch == d.delimiter || ch == '\r' || ch == '\n' {
                 if ch == d.delimiter || touched || !row.is_empty() {
+                    if row.len() >= max_columns {
+                        return Err(super::workbook::too_large());
+                    }
                     row.push(std::mem::take(&mut field));
                 }
                 if ch != d.delimiter {
@@ -280,13 +305,13 @@ fn parse(text: &str, d: Dialect, bare_cr: bool) -> (Vec<Vec<String>>, Option<App
                             ahead.next();
                         }
                         if ahead.next().is_some_and(|c| c != '\n') {
-                            return (records, Some(AppError::new("internal_error","new-line character seen in unquoted field - do you need to open the file with newline=''?")));
+                            return Err(AppError::new("internal_error","new-line character seen in unquoted field - do you need to open the file with newline=''?"));
                         }
                     }
                     if ch == '\r' && chars.peek() == Some(&'\n') {
                         chars.next();
                     }
-                    records.push(std::mem::take(&mut row));
+                    emit(std::mem::take(&mut row))?;
                     touched = false;
                 } else {
                     touched = true;
@@ -301,20 +326,20 @@ fn parse(text: &str, d: Dialect, bare_cr: bool) -> (Vec<Vec<String>>, Option<App
         start = false;
         touched = true;
         if count > 131072 {
-            return (
-                records,
-                Some(AppError::new(
-                    "internal_error",
-                    "field larger than field limit (131072)",
-                )),
-            );
+            return Err(AppError::new(
+                "internal_error",
+                "field larger than field limit (131072)",
+            ));
         }
     }
     if touched || !row.is_empty() {
+        if row.len() >= max_columns {
+            return Err(super::workbook::too_large());
+        }
         row.push(field);
-        records.push(row);
+        emit(row)?;
     }
-    (records, None)
+    Ok(())
 }
 pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
     let records = raw_rows(file)?;

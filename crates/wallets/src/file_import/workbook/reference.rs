@@ -64,7 +64,8 @@ pub fn run(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
         || url.len() > 8192
-        || url.contains(['\\', ' '])
+        || url.contains('\\')
+        || url.chars().any(|c| kassiber_pytext::is_space(c as u32))
         || url.chars().any(char::is_control)
         || !keys::scan(url).is_empty()
     {
@@ -160,13 +161,15 @@ pub fn run(
                 transaction: transaction.to_owned(),
                 file: None,
                 url: Some(url.to_owned()),
-                label: Some(format!(
-                    "{} · {}!{} · {}",
-                    host,
-                    sheet,
-                    cell,
-                    &workbook.sha256[..12]
-                )),
+                label: Some({
+                    let suffix = format!(
+                        " · {sheet}!{} · {}",
+                        super::a1(row, col),
+                        &workbook.sha256[..12]
+                    );
+                    let prefix: String = host.chars().take(200 - suffix.chars().count()).collect();
+                    format!("{prefix}{suffix}")
+                }),
                 media_type: None,
             },
         )?;

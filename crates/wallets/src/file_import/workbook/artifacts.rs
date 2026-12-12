@@ -197,12 +197,38 @@ pub struct Artifacts {
     /// `(sheet, row, column)` of cells that form a word list.
     pub(super) masked_cells: std::collections::BTreeSet<(usize, usize, usize)>,
     by_target: BTreeMap<String, usize>,
+    relative_targets: Option<Result<regex::Regex, ()>>,
 }
 impl Artifacts {
     /// Everything `workbook` names, de-duplicated, in order of first
     /// appearance.
     pub fn extract(workbook: &Workbook) -> Self {
         let mut scan = Scan::default();
+        // A relative target can appear in another cell or in the display text.
+        // Match before token extraction and truncation. Fail closed if too large.
+        let relative: std::collections::BTreeSet<_> = workbook
+            .sheets
+            .iter()
+            .flat_map(|s| &s.hyperlinks)
+            .filter_map(|l| l.target.as_deref())
+            .map(kassiber_pytext::strip)
+            .filter(|s| !s.is_empty() && !s.contains("://"))
+            .collect();
+        if !relative.is_empty() {
+            scan.out.relative_targets = Some(
+                if relative.iter().map(|s| s.len()).sum::<usize>() > 256 * 1024 {
+                    Err(())
+                } else {
+                    let pattern = relative
+                        .iter()
+                        .rev()
+                        .map(|s| regex::escape(s))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    regex::Regex::new(&pattern).map_err(|_| ())
+                },
+            );
+        }
         for sheet in &workbook.sheets {
             let mut events: Vec<(usize, usize, u8, Event)> = vec![];
             for (row, cells) in &sheet.rows {
@@ -331,6 +357,24 @@ impl Artifacts {
     pub fn link_target(&self, reference: &str) -> Option<&str> {
         self.link(reference).map(Link::target)
     }
+    pub(super) fn has_relative(&self, text: &str) -> bool {
+        match &self.relative_targets {
+            None => false,
+            Some(Ok(re)) => re.is_match(text),
+            Some(Err(_)) => true,
+        }
+    }
+    pub(super) fn mask_relative(&self, text: &str) -> String {
+        match &self.relative_targets {
+            None => text.to_owned(),
+            Some(Ok(re)) => re
+                .replace_all(text, |m: &regex::Captures<'_>| {
+                    format!("[link {}]", self.link_reference(&m[0]).unwrap_or_default())
+                })
+                .into_owned(),
+            Some(Err(_)) => "[withheld]".into(),
+        }
+    }
     /// The reference of the link whose raw target is `target`.
     pub fn link_reference(&self, target: &str) -> Option<&str> {
         self.by_target
@@ -364,6 +408,14 @@ pub(super) fn url_spans(text: &str) -> Vec<(usize, usize)> {
             (found.start(), found.start() + trimmed.len())
         })
         .collect()
+}
+
+pub(super) fn without_urls(text: &str, spans: &[(usize, usize)]) -> String {
+    let mut rest = text.as_bytes().to_vec();
+    for &(start, end) in spans {
+        rest[start..end].fill(b' ');
+    }
+    String::from_utf8(rest).expect("only complete URL spans were replaced")
 }
 
 fn hex64(text: &str) -> bool {
@@ -645,22 +697,22 @@ impl Scan {
             return;
         }
         let spans = url_spans(text);
-        let mut rest = String::new();
-        let mut from = 0;
-        for (start, end) in &spans {
-            rest.push_str(&text[from..*start]);
-            rest.push(' ');
-            from = *end;
-            if links {
-                self.link(&text[*start..*end], source, None);
+        let mut rest = without_urls(text, &spans);
+        if links {
+            for &(start, end) in &spans {
+                self.link(&text[start..end], source, None);
             }
         }
-        rest.push_str(&text[from..]);
         let mut recognised = !spans.is_empty();
         // Keys and signing material first: their parts are not addresses.
         if let Some(blanked) = self.keys.text(&rest, source) {
             rest = blanked;
             recognised = true;
+        }
+        if self.out.relative_targets.is_some() {
+            let masked = self.out.mask_relative(&rest);
+            recognised |= masked != rest;
+            rest = masked;
         }
         for run in runs(&rest) {
             if let Some(found) = token(run, None) {
@@ -697,6 +749,19 @@ impl Scan {
         }
         for pair in parts
             .query
+            .filter(|_| {
+                parts.web
+                    && matches!(
+                        parts.host.as_deref(),
+                        Some(
+                            "mempool.space"
+                                | "blockstream.info"
+                                | "blockchair.com"
+                                | "blockchain.info"
+                                | "www.blockchain.com"
+                        )
+                    )
+            })
             .into_iter()
             .flat_map(|query| query.split('&'))
             .filter(|pair| !pair.is_empty())
@@ -779,7 +844,7 @@ impl Scan {
             link.display = display
                 .map(kassiber_pytext::strip)
                 .filter(|text| !text.is_empty() && url_spans(text).is_empty())
-                .map(|text| super::keys::masked(text).chars().take(80).collect());
+                .map(str::to_owned);
         }
         note(&mut link.sources, source);
         let inside = Source {

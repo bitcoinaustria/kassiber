@@ -113,10 +113,16 @@ pub(super) fn shown(text: &str, found: &Artifacts, limit: usize) -> (String, boo
         from = end;
     }
     masked.push_str(&text[from..]);
-    let masked = found.without_secrets(&masked);
-    let floored = super::keys::masked(&masked);
-    let cut: String = floored.chars().take(limit).collect();
-    let was_cut = cut.len() < floored.len();
+    // A short relative target could split a key before the scanner sees it.
+    // Withhold overlapping redactions rather than showing either fragment.
+    let floored = super::keys::masked(&found.without_secrets(&masked));
+    let safe = if floored != masked && found.has_relative(&masked) {
+        "[withheld]".to_owned()
+    } else {
+        found.mask_relative(&floored)
+    };
+    let cut: String = safe.chars().take(limit).collect();
+    let was_cut = cut.len() < safe.len();
     (cut, was_cut)
 }
 
@@ -177,8 +183,16 @@ fn labels(table: &Table, found: &Artifacts, access: Access) -> Vec<Json> {
             })
             .collect();
     }
-    let raw: Vec<kassiber_pyjson::Value> = columns
-        .clone()
+    if table.columns.iter().any(|column| {
+        column.label.as_deref().is_some_and(|label| {
+            found.has_relative(label) || !super::artifacts::url_spans(label).is_empty()
+        })
+    }) {
+        return columns.map(|_| json!("[withheld]")).collect();
+    }
+    let raw: Vec<kassiber_pyjson::Value> = table
+        .columns
+        .iter()
         .map(|column| {
             kassiber_envelope::s(super::keys::masked(
                 column.label.as_deref().unwrap_or_default(),
@@ -235,7 +249,7 @@ fn table(table: &Table, found: &Artifacts, access: Access) -> Json {
     out
 }
 
-fn sheet_summary(sheet: &Sheet, access: Access) -> Json {
+fn sheet_summary(sheet: &Sheet, found: &Artifacts, access: Access) -> Json {
     let mut out = json!({
         "index": sheet.index,
         "kind": sheet.kind.as_str(),
@@ -253,7 +267,7 @@ fn sheet_summary(sheet: &Sheet, access: Access) -> Json {
         },
     });
     if access.full() {
-        out["name"] = json!(super::keys::masked(&sheet.name));
+        out["name"] = json!(shown(&sheet.name, found, MAX_LABEL_TEXT).0);
     } else {
         out["name_withheld"] = json!(true);
     }
@@ -261,7 +275,7 @@ fn sheet_summary(sheet: &Sheet, access: Access) -> Json {
 }
 
 fn sheet_detail(sheet: &Sheet, found: &Artifacts, access: Access) -> Json {
-    let mut out = sheet_summary(sheet, access);
+    let mut out = sheet_summary(sheet, found, access);
     out["tables_guess"] = sheet
         .structure
         .tables
@@ -298,7 +312,7 @@ fn manifest(workbook: &Workbook, found: &Artifacts, access: Access) -> Json {
     for sheet in workbook.sheets.iter().take(MAX_SHEETS) {
         let entry = if size > MAX_OUTPUT_BYTES {
             brief += 1;
-            sheet_summary(sheet, access)
+            sheet_summary(sheet, found, access)
         } else {
             sheet_detail(sheet, found, access)
         };
@@ -439,7 +453,7 @@ fn window(
         "kind": "workbook_rows",
         "access": access.as_str(),
         "file": file(workbook, access),
-        "sheet": sheet_summary(sheet, access),
+        "sheet": sheet_summary(sheet, found, access),
         "start_row": start,
         "max_rows": limit,
         "returned": emitted,
@@ -669,7 +683,7 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
         .map(|source| {
             let sheet = workbook.sheet(source.sheet_index);
             let mut out = json!({
-                "sheet": sheet.map(|s| super::keys::masked(&s.name)),
+                "sheet": sheet.map(|s| shown(&s.name, found, MAX_LABEL_TEXT).0),
                 "sheet_index": source.sheet_index,
                 "cell": a1(source.row, source.column),
                 "via": source.via.as_str(),

@@ -3201,7 +3201,9 @@ reaches its size limit first. Deduplicate by identifier or key reference.
 The manifest describes sheets, hidden state, ranges, suggested tables and
 unread features. The chat inspector can also show bounded row windows with
 stored values, formulas, cached results, comments and link references.
-Formulas and macros never run. No links are opened. The matcher compares
+Formulas and macros never run. No links are opened. Known explorer hosts
+can supply transaction identifiers through named query parameters. Private
+document query values and relative hyperlink targets stay local. The matcher compares
 transaction identifiers, addresses and Lightning payment hashes to local
 records and includes related quarantine and custody information. A date
 and amount can suggest a candidate. A key deriving an address in the file
@@ -3212,5 +3214,7 @@ For a real ledger below a title or on a later sheet, chat can pass `sheet`,
 `columns_row` and `last_row` (one-based) to analysis and import. Inspect
 `non_entry_rows_guess` before choosing `non_entry_rows` (`skip` or `import`).
 Subtotals, opening balances, EA summaries and balance sheets require review.
-A plan binds the selection, file hash, book inputs and simulated effects.
+A date or transaction identifier keeps a row out of automatic balance and
+subtotal guesses. Check dated balances before importing. A plan binds the
+selection, file hash, book inputs and simulated effects.
 Use the normal import batch rollback for an applied ledger import.

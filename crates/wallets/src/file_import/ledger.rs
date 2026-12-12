@@ -959,7 +959,7 @@ impl Layout<'_> {
     }
 }
 struct Source {
-    rows: Vec<csv::Row>,
+    rows: Vec<(usize, csv::Row)>,
     detected: Json,
     native: bool,
     headers: Vec<String>,
@@ -1020,7 +1020,13 @@ fn source(
             rest: None,
             original: None,
         };
-        result.push(if native { row } else { remap(row, &plan)? });
+        // Legacy imports number data records. A selected table refers to file coordinates.
+        let number = if table.is_default() && skip.is_none() {
+            result.len() + 1
+        } else {
+            at
+        };
+        result.push((number, if native { row } else { remap(row, &plan)? }));
     }
     Ok(Source {
         rows: result,
@@ -1051,8 +1057,7 @@ pub(super) fn load_table(
     let rows = source(&sheet.rows, mapping, table, layout.as_ref())?.rows;
     let records = rows
         .into_iter()
-        .enumerate()
-        .map(|(i, row)| record(row, i + 1))
+        .map(|(at, row)| record(row, at))
         .collect::<Result<Vec<_>, _>>()?;
     if records.is_empty() {
         return Err(fail(
@@ -1226,11 +1231,11 @@ fn preview_fields(
     } = source?;
     let count = records.len();
     let (mut normalized, mut problems) = (vec![], vec![]);
-    for (i, row) in records.into_iter().enumerate() {
-        match record(row, i + 1) {
+    for (at, row) in records {
+        match record(row, at) {
             Ok(r) => normalized.push(r),
             Err(e) if e.code != "internal_error" => problems.push(dict([
-                ("row", Py::from((i + 1) as i64)),
+                ("row", Py::from(at as i64)),
                 ("message", s(e.message)),
             ])),
             Err(e) => return Err(e),

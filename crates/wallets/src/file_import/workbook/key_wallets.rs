@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value as Json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-pub const PLAN_SCHEMA_VERSION: u64 = 1;
+pub const PLAN_SCHEMA_VERSION: u64 = 2;
 /// The assistant tool a refusal sends the caller back to.
 pub const PLAN_TOOL: &str = "ui_chat_files_wallets_plan";
 /// Wallets one plan may add.
@@ -195,12 +195,12 @@ fn blocker(code: &str, message: &str) -> Json {
     json!({"code": code, "message": message})
 }
 
-fn sheet_name(workbook: &Workbook, key: &Key) -> Option<String> {
+fn sheet_name(workbook: &Workbook, found: &Artifacts, key: &Key) -> Option<String> {
     let source = key.sources.first()?;
     let sheet = workbook.sheet(source.sheet_index)?;
-    let name = keys::masked(&sheet.name);
+    let name = super::view::shown(&sheet.name, found, MAX_SHEET_NAME_CHARS).0;
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(name.chars().take(MAX_SHEET_NAME_CHARS).collect())
+    Some(name)
 }
 
 fn cell_of(key: &Key) -> Option<String> {
@@ -212,9 +212,7 @@ fn cell_of(key: &Key) -> Option<String> {
 /// The network a new wallet takes: the book's, where the book is bound to
 /// one, else the key's own family.
 fn book_network(book: &Book<'_>) -> Result<Option<String>> {
-    Ok(network::binding(book.conn, book.profile_id)?
-        .and_then(|(environment, _)| network::standard_network(&environment, "bitcoin"))
-        .map(str::to_owned))
+    Ok(keys::target_network(book.conn, book.profile_id)?.map(str::to_owned))
 }
 
 fn label_taken(book: &Book<'_>, label: &str) -> Result<Option<String>> {
@@ -231,6 +229,7 @@ fn compute(
     workbook: &Workbook,
     found: &Artifacts,
     entries: &[Wanted],
+    previous_version: Option<i64>,
 ) -> Result<Computed> {
     let version = input_version(book.conn, book.profile_id)?;
     let in_book = BookKeys::load(book.conn, book.profile_id)?;
@@ -299,7 +298,11 @@ fn compute(
                 }
                 _ => {
                     let derived = derivation.get_or_insert_with(|| {
-                        keys::derive(found, crate::identify::DEFAULT_SCAN_TO_INDEX as u32)
+                        keys::derive(
+                            found,
+                            crate::identify::DEFAULT_SCAN_TO_INDEX as u32,
+                            bound.as_deref(),
+                        )
                     });
                     let at = found
                         .keys
@@ -359,7 +362,7 @@ fn compute(
         planned.extend(branches);
         // The label.
         let label = entry.label.clone().unwrap_or_else(|| {
-            let place = match (sheet_name(workbook, key), cell_of(key)) {
+            let place = match (sheet_name(workbook, found, key), cell_of(key)) {
                 (Some(sheet), Some(cell)) => format!("{sheet} {cell}"),
                 (_, Some(cell)) => cell,
                 _ => key.reference.clone(),
@@ -380,15 +383,12 @@ fn compute(
                 }));
             }
         }
-        applied.push(
-            already
-                .clone()
-                .filter(|(_, wallet_label)| *wallet_label == label),
-        );
+
         // The account the wallet goes to: the one named, else the book's default, as the
         // wallet-add path resolves it.
         let account = entry.account.as_deref().unwrap_or("treasury");
-        if lifecycle::account(book.conn, book.profile_id, account).is_err() {
+        let account_id = lifecycle::account(book.conn, book.profile_id, account).ok();
+        if account_id.is_none() {
             blockers.push(blocker(
                 "unknown_account",
                 "This book has no such account (code or label); name an existing one with account.",
@@ -397,7 +397,11 @@ fn compute(
         // The configuration the wallet-add path builds, checked now as the
         // create will check it.
         let mut config = Json::Null;
-        if blockers.is_empty() {
+        let replay = previous_version.is_some_and(|v| v < version)
+            && blockers.len() == 1
+            && blockers[0]["code"] == "already_in_book";
+        let mut verified = None;
+        if blockers.is_empty() || replay {
             match built {
                 Ok(mut built) => {
                     built["network"] = json!(network);
@@ -420,6 +424,15 @@ fn compute(
                                     })
                                 })
                                 .collect();
+                            if let Some((id, _)) = already.as_ref().filter(|_| replay) {
+                                // Coverage alone also matches supersets and other accounts.
+                                let matches: bool = book.conn.query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM wallets WHERE profile_id=? AND id=? AND label=? AND kind=? AND account_id=? AND config_json=?)",
+                                    kassiber_store::rusqlite::params![book.profile_id, id, label, WALLET_KIND, account_id, config::stored_json(&candidate)],
+                                    |r| r.get(0),
+                                ).map_err(database_error)?;
+                                if matches { verified = already; }
+                            }
                             config = built;
                         }
                         Err(error) => blockers.push(json!({
@@ -443,7 +456,7 @@ fn compute(
         out["script_types_basis"] = json!(basis);
         out["origins"] = keys::origins_json(key);
         out["found_at"] = json!({
-            "sheet": sheet_name(workbook, key),
+            "sheet": sheet_name(workbook, found, key),
             "sheet_index": key.sources.first().map(|s| s.sheet_index),
             "cell": cell_of(key),
         });
@@ -458,15 +471,19 @@ fn compute(
             "material_sha256": sha256(key.material()),
             "label": label,
             "account": entry.account,
+            "account_id": account_id,
+            "requested_label": entry.label,
+            "requested_scripts": entry.script_types,
             "script_types": types,
             "network": network,
             "config_sha256": sha256(&config.to_string()),
-            "ready": entry_ready,
+            "ready": entry_ready || verified.is_some(),
         }));
+        applied.push(verified);
         if entry_ready {
             work.push(Work {
                 label,
-                account: entry.account.clone(),
+                account: account_id,
                 config,
             });
         }
@@ -476,7 +493,7 @@ fn compute(
     let digest = canonical_digest(&to_py(&json!({
         "schema_version": PLAN_SCHEMA_VERSION, "workspace": book.workspace_id, "profile": book.profile_id,
         "content_sha256": workbook.sha256,
-        "input_version": version,
+        "input_version": if applied.iter().all(Option::is_some) { previous_version.unwrap_or(version) } else { version },
         "book_network": bound,
         "wallets": digest_entries,
     }))?)?;
@@ -576,7 +593,7 @@ pub fn plan(book: &Book<'_>, path: &str, args: &Json, access: Access) -> Result<
     let map = object(args, &[&PLAN_KEYS])?;
     let entries = wanted(map)?;
     let (workbook, found) = read(path)?;
-    let computed = compute(book, &workbook, &found, &entries)?;
+    let computed = compute(book, &workbook, &found, &entries, None)?;
     Ok(view(&computed, access))
 }
 
@@ -649,9 +666,9 @@ pub fn apply(book: &Book<'_>, path: &str, args: &Json, access: Access) -> Result
     }
     let lock = WriteLock::begin(book.conn, SAVEPOINT).map_err(database_error)?;
     let outcome = (|| -> Result<Json> {
-        let computed = compute(book, &workbook, &found, &entries)?;
-        // Applied before: every wallet is in the book under its label.
-        if !computed.ready && computed.applied.iter().all(Option::is_some) {
+        let computed = compute(book, &workbook, &found, &entries, expected_version.as_i64())?;
+        // A retry must reproduce both the approved plan and every stored effect.
+        if computed.digest == expected_digest && computed.applied.iter().all(Option::is_some) {
             let wallets = computed
                 .applied
                 .iter()

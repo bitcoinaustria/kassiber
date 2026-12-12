@@ -423,6 +423,25 @@ fn a_restricted_provider_selects_the_table_by_number_and_reads_no_name() {
 /// A delimited export that opens with a title: `columns_row` reads it where
 /// the labels are, with the caller's column map.
 #[test]
+fn a_skipped_subtotal_keeps_the_dated_adjustment_and_source_line_numbers() {
+    let csv = "Report\nDate,Type,Amount,Note\n2025-01-02,Deposit,0.01,Opening balance adjustment\nSubtotal,,0.01,\n2025-01-03,Deposit,oops,\n";
+    let (_temp, path) = written("rows.csv", csv.as_bytes());
+    let table = Table {
+        columns_row: Some(2),
+        non_entry_rows: Some(ledger::NonEntryRows::Skip),
+        ..Table::default()
+    };
+    let preview = shown(&ledger::preview_table(&path, None, 10, &table).unwrap());
+    assert_eq!(preview["non_entry_rows_guess"]["count"], 1, "{preview}");
+    assert_eq!(preview["problems"][0]["row"], 5, "{preview}");
+    assert!(ledger::load_table(&path, None, &table)
+        .err()
+        .unwrap()
+        .message
+        .contains("row 5"));
+}
+
+#[test]
 fn a_csv_with_a_preamble_is_imported_through_columns_row() {
     let conn = fixture();
     let csv = "Kontoauszug Hauptwallet\nZeitraum 2025\nDatum,Art der Buchung,Stueck,Notiz\n\

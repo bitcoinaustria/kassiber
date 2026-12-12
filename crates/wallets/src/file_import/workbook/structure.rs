@@ -371,8 +371,11 @@ fn keyword(line: &Line, first: bool) -> Option<RowClass> {
         .cells
         .iter()
         .any(|(_, cell)| cell.kind == CellKind::Text && identifier(&cell.text));
+    if dated || identified {
+        return None;
+    }
     if names(&SUBTOTAL) {
-        return (!dated && !identified).then_some(RowClass::Subtotal);
+        return Some(RowClass::Subtotal);
     }
     if names(&OPENING) {
         return Some(RowClass::OpeningBalance);
@@ -381,7 +384,7 @@ fn keyword(line: &Line, first: bool) -> Option<RowClass> {
         return Some(RowClass::ClosingBalance);
     }
     if names(&TOTAL) {
-        return (!dated && !identified).then_some(RowClass::Total);
+        return Some(RowClass::Total);
     }
     names(&BALANCE).then_some(if first {
         RowClass::OpeningBalance
@@ -715,7 +718,7 @@ pub fn analyze(sheet: &Sheet) -> Structure {
             row: *row,
             cells: cells
                 .iter()
-                .filter(|(_, cell)| !cell.is_blank())
+                .filter(|(_, cell)| !cell.is_blank() || cell.has_formula())
                 .map(|(column, cell)| (*column, cell))
                 .collect(),
         })

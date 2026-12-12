@@ -4,8 +4,7 @@
 //!
 //! Local and read-only: no network, no on-chain verification, nothing
 //! written. Ownership is `identify`'s verdict and a transaction id resolves
-//! through `kassiber_transactions::lookup`; nothing here decides either. A
-//! match states what it was matched on and nothing more: an address written
+//! by its exact external id. A match states what it was matched on and nothing more: an address written
 //! in a file is not thereby owned, a note is text, an invoice is not proof of
 //! payment, and a row found by its date and amount is a candidate, never a
 //! match. Review state is the last journal run's.
@@ -14,7 +13,7 @@ use super::structure::RowClass;
 use super::view::{self, Access};
 use super::{a1, Cell, CellKind, Workbook};
 use crate::identify;
-use kassiber_envelope::{get, py_str, s, AppError};
+use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pyjson::Value as Py;
 use kassiber_store::rusqlite::Connection;
 use kassiber_transactions::lookup;
@@ -214,50 +213,39 @@ struct Rows {
     total: usize,
 }
 
-/// The stored rows whose external id is `txid`, as `lookup` resolves it: one
-/// row, or every row an ambiguous reference lists.
-fn by_external_id(conn: &Connection, profile_id: &str, txid: &str) -> Result<Rows> {
-    match lookup::find_transaction(conn, profile_id, &s(txid), None) {
-        Ok(None) => Ok(Rows {
-            ids: vec![],
-            total: 0,
-        }),
-        Ok(Some(row)) => Ok(Rows {
-            ids: vec![lookup::row_id(&row)],
-            total: 1,
-        }),
-        Err(error) if error.code == "ambiguous_reference" => {
-            let details = error.details.unwrap_or(Py::Null);
-            let ids: Vec<String> = match get(&details, "candidates") {
-                Some(Py::List(candidates)) => candidates
-                    .iter()
-                    .filter_map(|candidate| get(candidate, "transaction_id").and_then(text))
-                    .collect(),
-                _ => vec![],
-            };
-            let total = get(&details, "candidate_count")
-                .and_then(|count| py_str(count).parse().ok())
-                .unwrap_or(ids.len());
-            Ok(Rows { ids, total })
+/// Only the display list is capped. Every matching ID contributes to review.
+fn reference_rows(
+    conn: &Connection,
+    profile_id: &str,
+    value: &str,
+    payment: bool,
+    named: &mut BTreeSet<String>,
+) -> Result<Rows> {
+    let field = if payment {
+        "payment_hash"
+    } else {
+        "external_id"
+    };
+    let mut statement = conn
+        .prepare_cached(&format!(
+            "SELECT id FROM transactions WHERE profile_id = ? AND {field} = ?
+         ORDER BY occurred_at DESC, created_at DESC, id DESC"
+        ))
+        .map_err(crate::database_error)?;
+    let mut ids = vec![];
+    let mut total = 0;
+    for id in statement
+        .query_map([profile_id, value], |r| r.get::<_, String>(0))
+        .map_err(crate::database_error)?
+    {
+        let id = id.map_err(crate::database_error)?;
+        if ids.len() < MAX_ROWS {
+            ids.push(id.clone());
         }
-        Err(error) => Err(error),
+        named.insert(id);
+        total += 1;
     }
-}
-
-fn by_payment_hash(conn: &Connection, profile_id: &str, hash: &str) -> Result<Rows> {
-    let ids: Vec<String> = identify::rows(
-        conn,
-        "SELECT id FROM transactions WHERE profile_id = ? AND payment_hash = ? \
-         ORDER BY occurred_at DESC, created_at DESC, id DESC",
-        &[profile_id, hash],
-    )?
-    .iter()
-    .map(|row| py_str(&row[0]))
-    .collect();
-    Ok(Rows {
-        total: ids.len(),
-        ids: ids.into_iter().take(MAX_ROWS).collect(),
-    })
+    Ok(Rows { total, ids })
 }
 
 /// `identify`'s verdict as the assistant reads every such verdict
@@ -380,7 +368,7 @@ fn amount_msat(cell: &Cell, label: Option<&str>) -> Option<(i64, &'static str)> 
     (msat > 0).then_some((msat, unit))
 }
 
-/// The calendar day a cell names, where it reads one way only: a date cell,
+/// The UTC day a cell names, where it reads one way only: a date cell,
 /// `2023-02-15` or `15.02.2023`. Two-digit years and slashed dates are not
 /// read.
 fn day(cell: &Cell) -> Option<String> {
@@ -391,26 +379,23 @@ fn day(cell: &Cell) -> Option<String> {
         CellKind::Text => kassiber_pytext::strip(&cell.text),
         _ => return None,
     };
-    let (year, month, day) = if let Some(found) =
-        pattern(&ISO, r"^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])").captures(written)
-    {
-        (
-            found[1].to_owned(),
-            found[2].to_owned(),
-            found[3].to_owned(),
-        )
+    let iso = if pattern(&ISO, r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:$|[T ])").is_match(written) {
+        written.to_owned()
     } else {
-        let found =
-            pattern(&DOTS, r"^(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})(?:$|\D)").captures(written)?;
-        (
-            found[3].to_owned(),
-            format!("{:0>2}", &found[2]),
-            format!("{:0>2}", &found[1]),
+        let found = pattern(
+            &DOTS,
+            r"^([0-9]{1,2})\.\s?([0-9]{1,2})\.\s?([0-9]{4})([T ].*)?$",
+        )
+        .captures(written)?;
+        format!(
+            "{}-{:0>2}-{:0>2}{}",
+            &found[3],
+            &found[2],
+            &found[1],
+            found.get(4).map_or("", |m| m.as_str())
         )
     };
-    let valid = (1..=12).contains(&month.parse::<u32>().ok()?)
-        && (1..=31).contains(&day.parse::<u32>().ok()?);
-    valid.then(|| format!("{year}-{month}-{day}"))
+    Some(crate::time::timestamp(&iso).ok()?[..10].to_owned())
 }
 
 /// A row of the file with one date and one Bitcoin amount and no identifier.
@@ -539,6 +524,19 @@ pub fn match_of(
     args: &Json,
     access: Access,
 ) -> Result<Json> {
+    kassiber_setup::networks::read_snapshot(conn, || {
+        match_snapshot(conn, profile_id, workbook, found, args, access)
+    })
+}
+
+fn match_snapshot(
+    conn: &Connection,
+    profile_id: &str,
+    workbook: &Workbook,
+    found: &Artifacts,
+    args: &Json,
+    access: Access,
+) -> Result<Json> {
     let scan = view::whole(args, "scan_to_index")?
         .unwrap_or(identify::DEFAULT_SCAN_TO_INDEX as usize)
         .min(identify::MAX_SCAN_TO_INDEX as usize);
@@ -576,21 +574,33 @@ pub fn match_of(
     let mut named: BTreeSet<String> = BTreeSet::new();
     let mut txid_rows = vec![];
     for entry in txids {
-        let rows = by_external_id(conn, profile_id, &entry.txid)?;
-        named.extend(rows.ids.iter().cloned());
+        let rows = reference_rows(conn, profile_id, &entry.txid, false, &mut named)?;
         txid_rows.push(rows);
     }
     let mut invoice_rows = vec![];
     let mut invoice_verdicts = vec![];
+    let wallet_ids = if invoices.is_empty() {
+        vec![]
+    } else {
+        identify::rows(
+            conn,
+            "SELECT id FROM wallets WHERE profile_id = ?",
+            &[profile_id],
+        )?
+        .iter()
+        .map(|row| py_str(&row[0]))
+        .collect()
+    };
+    let wallet_ids = wallet_ids.iter().map(String::as_str).collect();
     for entry in invoices {
-        let rows = by_payment_hash(conn, profile_id, &entry.payment_hash)?;
-        named.extend(rows.ids.iter().cloned());
+        let rows = reference_rows(conn, profile_id, &entry.payment_hash, true, &mut named)?;
         invoice_rows.push(rows);
         invoice_verdicts.push(identify::classify_payment_hash(
             conn,
             profile_id,
             &entry.payment_hash,
             &entry.shown,
+            &wallet_ids,
         )?);
     }
 
@@ -622,9 +632,14 @@ pub fn match_of(
         }
     }
 
-    let mut wanted = named.clone();
+    let mut wanted: BTreeSet<_> = txid_rows
+        .iter()
+        .chain(&invoice_rows)
+        .flat_map(|rows| rows.ids.iter().cloned())
+        .collect();
     wanted.extend(candidates.iter().map(|(_, id)| id.clone()));
     let stored = transactions(conn, profile_id, &wanted, &review)?;
+    let network = super::keys::target_network(conn, profile_id)?;
 
     // Summary.
     let mut classes: BTreeMap<String, usize> = BTreeMap::new();
@@ -639,7 +654,7 @@ pub fn match_of(
     let mut ambiguous = 0;
     // Addresses the book does not own that a key in the file derives.
     let derivation = if found.keys.iter().any(|key| key.usable()) {
-        Some(super::keys::derive(found, scan as u32))
+        Some(super::keys::derive(found, scan as u32, network))
     } else {
         None
     };

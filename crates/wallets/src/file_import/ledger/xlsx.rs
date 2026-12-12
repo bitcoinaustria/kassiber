@@ -875,7 +875,7 @@ pub(in crate::file_import) struct Package {
     /// Per cell style: (date, duration).
     pub(in crate::file_import) styles: Vec<(bool, bool)>,
     /// Per cell style: its custom number format code, if it has one.
-    pub(in crate::file_import) formats: Vec<Option<String>>,
+    pub(in crate::file_import) formats: Vec<Option<std::sync::Arc<str>>>,
     pub(in crate::file_import) mac: bool,
 }
 pub(in crate::file_import) fn package(
@@ -941,7 +941,10 @@ pub(in crate::file_import) fn package(
         if let Some(formats) = node.child("numFmts") {
             for f in formats.children("numFmt") {
                 custom.insert(f.integer("numFmtId", 0)?, date_style(f.attr("formatCode")));
-                codes.insert(f.integer("numFmtId", 0)?, f.attr("formatCode").to_owned());
+                codes.insert(
+                    f.integer("numFmtId", 0)?,
+                    std::sync::Arc::from(f.attr("formatCode")),
+                );
             }
         }
         if let Some(xfs) = node.child("cellXfs") {

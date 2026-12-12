@@ -359,33 +359,35 @@ impl Workbook {
                 not_read,
             });
         }
-        let size = std::fs::metadata(file).map_err(unreadable)?.len();
-        if size > MAX_DELIMITED_BYTES {
-            return Err(too_large());
-        }
-        let bytes = std::fs::read(file).map_err(unreadable)?;
-        if bytes.len() as u64 > MAX_DELIMITED_BYTES {
-            return Err(too_large());
-        }
+        let bytes = delimited_bytes(path)?;
         let (text, encoding) = decoded(&bytes);
         let mut sheet = Sheet::new("data", 1);
-        let mut cells = 0usize;
-        for (row, record) in super::platform_csv::text_rows(&text)?.iter().enumerate() {
+        let mut budget = Budget::default();
+        let mut row = 0;
+        super::platform_csv::visit_delimited(&text, MAX_COLUMN, |record| {
+            row += 1;
+            if row > MAX_ROW {
+                return Err(too_large());
+            }
             for (column, value) in record.iter().enumerate() {
                 if value.is_empty() {
                     continue;
                 }
-                cells += 1;
-                if cells > xlsx::MAX_CELLS || column >= MAX_COLUMN || row >= MAX_ROW {
+                budget.cells += 1;
+                if budget.cells > xlsx::MAX_CELLS {
                     return Err(too_large());
                 }
+                budget
+                    .charge(128 + 2 * (std::mem::size_of::<Cell>() + value.len()))
+                    .map_err(|_| too_large())?;
                 sheet
                     .rows
-                    .entry(row + 1)
+                    .entry(row)
                     .or_default()
                     .insert(column + 1, Cell::text(value));
             }
-        }
+            Ok(())
+        })?;
         sheet.structure = structure::analyze(&sheet);
         Ok(Self {
             kind,
@@ -433,7 +435,7 @@ fn digest(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn too_large() -> AppError {
+pub(super) fn too_large() -> AppError {
     AppError::new(
         "validation",
         "Could not read workbook: File exceeds bounded reader limits",
@@ -457,6 +459,18 @@ fn reworded(mut error: AppError) -> AppError {
         error.hint = Some("Re-save the file as .xlsx or CSV and try again.".into());
     }
     error
+}
+
+fn delimited_bytes(path: &str) -> Result<Vec<u8>, AppError> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_DELIMITED_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > MAX_DELIMITED_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
 }
 
 /// UTF-8 (with or without a signature), UTF-16 with a byte order mark, and
@@ -786,16 +800,17 @@ fn worksheet(
             let Some(formula) = cell.formula.as_deref() else {
                 continue;
             };
-            let Some((target, display)) = hyperlink_formula(formula, |r, c| {
-                sheet.cell(r, c).map(|cell| cell.text.clone())
-            }) else {
+            let Some((target, display)) = hyperlink_formula(formula, budget, |r, c| {
+                sheet.cell(r, c).map(|cell| cell.text.as_str())
+            })?
+            else {
                 continue;
             };
             let Some(target) = target else {
                 continue;
             };
+            budget.charge(256 + 2 * display.as_ref().unwrap_or(&cell.text).len())?;
             let display = display.unwrap_or_else(|| cell.text.clone());
-            budget.charge(256 + 2 * (target.len() + display.len()))?;
             formula_links.push(Hyperlink {
                 range: Range::cell(*row, *column),
                 target: Some(target),
@@ -950,13 +965,13 @@ fn cell(c: &Node, package: &xlsx::Package, budget: &mut Budget) -> Result<Option
         kind
     };
     let number_format = matches!(kind, CellKind::Number | CellKind::Date)
-        .then(|| package.formats.get(style).cloned().flatten())
+        .then(|| package.formats.get(style).and_then(Option::as_deref))
         .flatten();
     budget.charge(
         128 + 2 * std::mem::size_of::<Cell>()
             + 2 * (text.len().max(64)
                 + formula.map_or(0, str::len)
-                + number_format.as_ref().map_or(0, String::len)),
+                + number_format.map_or(0, str::len)),
     )?;
     Ok(Some(Cell {
         kind,
@@ -964,7 +979,7 @@ fn cell(c: &Node, package: &xlsx::Package, budget: &mut Budget) -> Result<Option
         iso,
         formula: formula.map(str::to_owned),
         shared_formula: None,
-        number_format,
+        number_format: number_format.map(str::to_owned),
     }))
 }
 
@@ -1043,72 +1058,90 @@ fn comments(
 /// display text. A target is resolved only from string literals joined with
 /// `&` and references to cells of the same sheet, whose cached text stands in;
 /// anything else leaves it `None`. Nothing is evaluated.
-fn hyperlink_formula(
+type FormulaLink = (Option<String>, Option<String>);
+fn hyperlink_formula<'a>(
     formula: &str,
-    lookup: impl Fn(usize, usize) -> Option<String>,
-) -> Option<(Option<String>, Option<String>)> {
-    let start = formula.to_ascii_uppercase().find("HYPERLINK(")? + "HYPERLINK(".len();
-    let mut arguments = vec![String::new()];
-    let (mut quoted, mut depth) = (false, 0usize);
+    budget: &mut Budget,
+    lookup: impl Fn(usize, usize) -> Option<&'a str>,
+) -> Result<Option<FormulaLink>, AppError> {
+    const CALL: &str = "HYPERLINK(";
+    let mut quote = None;
+    let mut start = None;
+    let mut identifier = false;
+    for (i, c) in formula.char_indices() {
+        if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            if matches!(c, '"' | '\'') {
+                quote = Some(c);
+            } else if !identifier
+                && formula[i..]
+                    .get(..CALL.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(CALL))
+            {
+                start = Some(i + CALL.len());
+                break;
+            }
+        }
+        identifier = c.is_alphanumeric() || c == '_';
+    }
+    let Some(start) = start else {
+        return Ok(None);
+    };
+    let args = &formula[start..];
+    let (mut quoted, mut depth, mut from) = (false, 0usize, 0);
+    let mut arguments = vec![];
     let mut closed = false;
-    for c in formula[start..].chars() {
-        if quoted {
-            quoted = c != '"';
-        } else {
-            match c {
-                '"' => quoted = true,
-                '(' => depth += 1,
-                ')' if depth == 0 => {
+    for (i, c) in args.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => (),
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ',' | ';' | ')' if depth == 0 => {
+                arguments.push(&args[from..i]);
+                if c == ')' {
                     closed = true;
                     break;
                 }
-                ')' => depth -= 1,
-                ',' | ';' if depth == 0 => {
-                    arguments.push(String::new());
-                    continue;
+                if arguments.len() == 2 {
+                    return Ok(None);
                 }
-                _ => {}
+                from = i + 1;
             }
+            _ => (),
         }
-        arguments.last_mut()?.push(c);
     }
     if !closed {
-        return None;
+        return Ok(None);
     }
     let literal = |text: &str| {
-        let text = kassiber_pytext::strip(text);
-        let inner = text.strip_prefix('"')?.strip_suffix('"')?;
-        // A doubled quote is one quote; a lone one would end the literal.
+        let inner = kassiber_pytext::strip(text)
+            .strip_prefix('"')?
+            .strip_suffix('"')?;
         let unescaped = inner.replace("\"\"", "\u{0}");
         (!unescaped.contains('"')).then(|| unescaped.replace('\u{0}', "\""))
     };
-    let target = (|| {
-        let mut out = String::new();
-        let mut piece = String::new();
-        let mut quoted = false;
-        let mut pieces = vec![];
-        for c in arguments[0].chars() {
-            if c == '"' {
-                quoted = !quoted;
-            }
-            if c == '&' && !quoted {
-                pieces.push(std::mem::take(&mut piece));
-            } else {
-                piece.push(c);
-            }
+    let display = arguments.get(1).and_then(|s| literal(s));
+    let mut out = String::new();
+    let mut quoted = false;
+    for piece in arguments[0].split(|c| {
+        if c == '"' {
+            quoted = !quoted;
         }
-        pieces.push(piece);
-        for piece in pieces {
-            let piece = kassiber_pytext::strip(&piece);
-            if let Some(text) = literal(piece) {
-                out.push_str(&text);
-            } else if let Some((row, column)) = coordinate(piece) {
-                out.push_str(&lookup(row, column).unwrap_or_default());
-            } else {
-                return None;
-            }
-        }
-        (!out.is_empty()).then_some(out)
-    })();
-    Some((target, arguments.get(1).and_then(|text| literal(text))))
+        c == '&' && !quoted
+    }) {
+        let piece = kassiber_pytext::strip(piece);
+        let value = literal(piece);
+        let part = if let Some(text) = &value {
+            text.as_str()
+        } else if let Some((r, c)) = coordinate(piece) {
+            lookup(r, c).unwrap_or_default()
+        } else {
+            return Ok(Some((None, display)));
+        };
+        budget.charge(2 * part.len())?;
+        out.push_str(part);
+    }
+    Ok(Some(((!out.is_empty()).then_some(out), display)))
 }
