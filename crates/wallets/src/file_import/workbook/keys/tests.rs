@@ -326,6 +326,7 @@ fn a_mistyped_key_or_descriptor_is_named_but_cannot_be_added() {
         .map(|hit| match &hit.what {
             What::Key(key) => key.problem,
             What::Signing(kind) => Some(*kind),
+            What::LiquidDescriptor => panic!("unexpected Liquid descriptor"),
         })
         .collect();
     assert_eq!(
@@ -473,6 +474,45 @@ fn date_cells_cannot_bypass_masking_in_rows_or_artifact_context() {
     assert!(rows["rows"][0]["cells"]["B"].get("iso").is_none());
     assert!(context[0].get("iso").is_none());
     assert_eq!(context[1]["iso"], "2024-02-29T12:34:56");
+}
+
+#[test]
+fn liquid_blinding_material_never_becomes_a_workbook_txid_or_wallet() {
+    let blind = "ab".repeat(32);
+    let txid = "34".repeat(32);
+    let descriptor = format!("ct(slip77({blind}),elwpkh({MASTER}/<0;1>/*))");
+    let csv = format!("Note,Txid\n\"{descriptor}\",{txid}\n");
+    let (_temp, path) = written("liquid.csv", csv.as_bytes());
+    let workbook = Workbook::read(&path).unwrap();
+    let found = Artifacts::extract(&workbook);
+    assert_eq!(found.txids.len(), 1);
+    assert_eq!(found.txids[0].txid, txid);
+    assert!(found.keys.is_empty());
+    assert!(found.contains_wallet_material(&workbook) && sensitive_delimited(&path).unwrap());
+    for data in [
+        view::inspect_of(&workbook, &found, &json!({"sheet":1}), Access::Full).unwrap(),
+        view::artifacts_of(&workbook, &found, &json!({}), Access::Full).unwrap(),
+        matching::match_of(
+            &book(None),
+            "p",
+            &workbook,
+            &found,
+            &json!({}),
+            Access::Full,
+        )
+        .unwrap(),
+    ] {
+        let text = data.to_string();
+        assert!(!text.contains(&blind) && !text.contains(MASTER));
+    }
+    for text in [
+        descriptor,
+        format!("blinded(slip77({blind}),wpkh({MASTER}))"),
+        format!("SLIP77 ( {blind} )"),
+        format!("ct(slip77({blind}"),
+    ] {
+        assert_eq!(masked(&text), "[redacted-descriptor]");
+    }
 }
 
 #[test]

@@ -3208,6 +3208,9 @@ Links covering multiple cells retain their full range. To save one as a
 reference, select a single cell whose row identifies the book transaction.
 An extended public key with a derivation suffix requires a complete output
 descriptor before Kassiber can plan a wallet for that branch.
+The workbook reader withholds Liquid descriptors and SLIP77 blinding keys
+before looking for transaction IDs. It does not propose a wallet from a
+key nested inside a Liquid descriptor.
 Formulas and macros never run. No links are opened. Only recognized
 explorer hosts supply identifiers through named routes and query parameters.
 Private link targets and the cells used to assemble them stay local.

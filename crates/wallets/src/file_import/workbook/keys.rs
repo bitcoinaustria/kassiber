@@ -329,6 +329,9 @@ pub(super) struct Hit {
 pub(super) enum What {
     Key(Box<Key>),
     Signing(&'static str),
+    // A blinding key can reveal confidential outputs but cannot spend them.
+    // Never retain its descriptor or offer the nested spending key on its own.
+    LiquidDescriptor,
 }
 
 struct Shape {
@@ -620,7 +623,7 @@ pub fn masked(text: &str) -> String {
             What::Signing("bip39_word_list") => "[withheld: BIP39 word list]",
             What::Signing(_) => "[redacted-private-key]",
             What::Key(key) if matches!(key.form, Form::Extended(_)) => "[redacted-extended-key]",
-            What::Key(_) => "[redacted-descriptor]",
+            What::Key(_) | What::LiquidDescriptor => "[redacted-descriptor]",
         };
         out.replace_range(hit.start..hit.end, replacement);
     }
@@ -641,7 +644,13 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
     };
     if text.contains('(') {
         let ends = descriptor_ends(text);
-        for found in pattern(&DESCRIPTOR, r"(?i)(?:sh|wsh|wpkh|pkh|tr)\(").find_iter(text) {
+        let wrappers = pattern(
+            &DESCRIPTOR,
+            r"(?i)(?:(ct|blinded|slip77|el(?:sh|wsh|wpkh|pkh|tr))\s*|sh|wsh|wpkh|pkh|tr)\(",
+        );
+        for captures in wrappers.captures_iter(text) {
+            let found = captures.get(0).expect("descriptor wrapper");
+            let liquid = captures.get(1).is_some();
             let start = found.start();
             if taken(&hits, start, found.end())
                 || (start > 0 && is_word_char(text.as_bytes()[start - 1]))
@@ -649,6 +658,15 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
                 continue;
             }
             let Some(&end) = ends.get(&(found.end() - 1)) else {
+                // A pasted fragment can still contain the entire blinding key.
+                if liquid {
+                    hits.push(Hit {
+                        start,
+                        end: text.len(),
+                        what: What::LiquidDescriptor,
+                    });
+                    break;
+                }
                 continue;
             };
             // Too short to hold a key.
@@ -671,7 +689,11 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
             hits.push(Hit {
                 start,
                 end,
-                what: descriptor_hit(text, start, end, checksum),
+                what: if liquid {
+                    What::LiquidDescriptor
+                } else {
+                    descriptor_hit(text, start, end, checksum)
+                },
             });
         }
     }
@@ -892,6 +914,7 @@ impl Found {
             blanked[hit.start..hit.end].fill(b' ');
             let written = &text[hit.start..hit.end];
             match hit.what {
+                What::LiquidDescriptor => continue,
                 What::Key(key) => {
                     let at = match self.by_text.get(written) {
                         Some(at) => *at,
