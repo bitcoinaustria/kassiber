@@ -52,6 +52,47 @@ fn example_desk(example: &str) -> (Desk, Value) {
 }
 
 #[test]
+fn desktop_handoff_keeps_both_copies_until_the_pipe_closes() {
+    use std::process::Stdio;
+    let (desk, _) = example_desk("private");
+    let active = desk.root.parent().unwrap();
+    let base = active.parent().unwrap();
+    let args = [
+        "--machine",
+        "projects",
+        "demo",
+        "--example",
+        "private",
+        "--path",
+        base.to_str().unwrap(),
+    ];
+    let mut child = desk
+        .raw_command(&args)
+        .env("KASSIBER_DEMO_KEEP_ROOT", active)
+        .env("KASSIBER_DEMO_HANDOFF", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let response = serde_json::Deserializer::from_reader(std::io::BufReader::new(
+        child.stdout.take().unwrap(),
+    ))
+    .into_iter::<serde_json::Value>()
+    .next()
+    .unwrap()
+    .unwrap();
+    let pending = PathBuf::from(response["data"]["state_root"].as_str().unwrap());
+    let other = desk.raw_command(&args).output().unwrap();
+    let error: serde_json::Value = serde_json::from_slice(&other.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "demo_in_use");
+    assert!(active.is_dir() && pending.is_dir());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert!(desk.raw_command(&args).output().unwrap().status.success());
+    assert!(!active.exists() && !pending.exists());
+}
+
+#[test]
 fn personal_example_has_processed_savings_and_spending_without_stores() {
     let (desk, payload) = example_desk("private");
     assert_eq!(path(&payload, &["example"]).and_then(text), Some("private"));

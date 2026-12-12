@@ -963,6 +963,8 @@
     "reset": "Reset demo",
     "preparing": "Preparing the demo book…",
     "startFailed": "The demo book could not be started.",
+    "waitForReset": "Wait for the demo reset to finish, then try changing the provider again.",
+    "waitForProvider": "Wait for the provider request to finish, then reset the demo again.",
     "unknownExample": "The Kassiber CLI returned an unknown demo book.",
     "differentExample": "The Kassiber CLI returned a different demo book than the one you selected.",
     "leaveFailed": "Could not leave the demo.",

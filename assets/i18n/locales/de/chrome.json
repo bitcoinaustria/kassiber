@@ -963,6 +963,8 @@
     "reset": "Demo zurücksetzen",
     "preparing": "Demo-Buch wird vorbereitet…",
     "startFailed": "Das Demo-Buch konnte nicht gestartet werden.",
+    "waitForReset": "Warte, bis die Demo zurückgesetzt ist, und versuche die Provider-Änderung erneut.",
+    "waitForProvider": "Warte, bis die Provider-Anfrage abgeschlossen ist, und setze die Demo dann erneut zurück.",
     "unknownExample": "Die Kassiber-CLI hat ein unbekanntes Demo-Buch zurückgegeben.",
     "differentExample": "Die Kassiber-CLI hat ein anderes als das ausgewählte Demo-Buch zurückgegeben.",
     "leaveFailed": "Die Demo konnte nicht verlassen werden.",

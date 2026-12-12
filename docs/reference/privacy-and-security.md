@@ -569,8 +569,13 @@ until that process stops. `kassiber status` reports the effective root.
   recognized generation of the same example under the demo base.
   Until the desktop adopts a replacement, its empty reset marker gives
   the surviving copy priority when carrying provider settings forward.
-  The empty `.kassiber-demo-v2.lock` in the base serializes creation and
-  cleanup across examples. It stays there so older single-example CLIs
+  The desktop keeps provider edits out of the reset snapshot interval.
+  The empty `.kassiber-demo-v2.lock` in the base serializes creation,
+  cleanup and indexing across examples. The desktop sets
+  `KASSIBER_DEMO_HANDOFF=1` for the child CLI and holds its stdin pipe
+  open after receiving the result. Closing the pipe releases the lock
+  when the switch succeeds, fails or is abandoned. The lock file stays
+  there so older single-example CLIs
   refuse the directory before reading providers or pruning either copy.
   The keychain namespace
   is separate per example and demo directory. Business retains the legacy

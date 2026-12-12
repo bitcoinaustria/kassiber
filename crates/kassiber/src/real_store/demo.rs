@@ -371,7 +371,10 @@ fn lock_base(base: &Path) -> Result<fs::File, AppError> {
     Ok(file)
 }
 
-pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
+pub(super) fn create_locked(
+    context: &Context,
+    args: &Value,
+) -> Result<(Value, fs::File), AppError> {
     let example = match kassiber_envelope::get(args, "example") {
         None | Some(Value::Null) => "business",
         Some(Value::Str(v)) if v.as_str() == Some("private") => "private",
@@ -393,7 +396,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
     make_dir(&base)?;
     // Hold the same lock from discovery through publication and cleanup,
     // including across different examples sharing a directory.
-    let _writer = lock_base(&base)?;
+    let writer = lock_base(&base)?;
     let earlier = earlier_copies(&base, example)?;
     // Only a validated generation of this example can be retained or
     // supply providers. Never open a path taken directly from the environment.
@@ -491,7 +494,7 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             text(&lookup_file),
         ),
     ]);
-    Ok(dict([
+    let payload = dict([
         ("schema_version", Value::Int(1.into())),
         ("generation", s(name.as_str())),
         ("example", s(example)),
@@ -536,7 +539,8 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
             "ai_providers_carry_failed",
             Value::Bool(matches!(carried, Some(Err(_)))),
         ),
-    ]))
+    ]);
+    Ok((payload, writer))
 }
 
 // Run once in the workspace test pass rather than duplicating the 19 MB
@@ -544,6 +548,10 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
 #[cfg(all(test, not(feature = "test-harness")))]
 mod tests {
     use super::*;
+
+    fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
+        create_locked(context, args).map(|(payload, _writer)| payload)
+    }
 
     /// A context whose home and preferences live in `dir`: tests never read
     /// the user's state root.

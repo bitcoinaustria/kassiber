@@ -77,8 +77,10 @@ The first creation in a demo directory leaves an empty
 single-example CLIs refuse a directory containing this file before they
 can copy providers or remove either example. Use a separate empty
 `--path` to try an older CLI. Current versions hold an exclusive lock
-on the file while creating a copy and cleaning up. If another creation
-is in progress, retry after it finishes.
+on the file while creating, cleaning up and indexing a copy. For a desktop
+launch the CLI keeps that lock until the app adopts the new daemon or
+abandons the switch. A second creation in the same directory returns
+`demo_in_use`. Retry after the first launch finishes.
 
 The command normally carries providers from the newest earlier copy of
 that example and removes earlier generations and unfinished copies under
@@ -90,8 +92,10 @@ the replacement with `.kassiber-demo-reset-pending`. The desktop clears
 that marker once it adopts the new daemon. If the switch fails or is
 abandoned, reopening the demo prefers the surviving copy over the unused
 snapshot, including provider changes made after the failure.
-If you switch books during creation, the desktop waits for the child to
-finish before enabling another demo and discards the old result.
+If you switch books during creation, the desktop discards the old result
+and releases the lock. A reset cannot start while a desktop provider
+change or check is pending. While the CLI copies the demo, the desktop
+refuses new provider changes for that session. Retry after the reset.
 
 The command only removes directories
 with a marker and never follows a symlink. Older markers without an
