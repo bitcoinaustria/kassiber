@@ -314,7 +314,9 @@ fee is excluded from principal even when included in the outgoing amount.
 An outstanding pledge by itself is allowed. A return without a matching link,
 a return exceeding the earlier balance, invalid or excluded legs, or a nonzero
 balance after a return raises `loan_return_unresolved` for strict reports.
-Draft exports disclose the hold. Check the original marks and links and book
+Transaction list previews and CSV/XLSX exports remain available as drafts.
+They disclose the hold and withhold cost basis and gain or loss.
+Check the original marks and links and book
 any further returns. Kassiber cannot infer the reason for a shortfall.
 
 ## Transfers
