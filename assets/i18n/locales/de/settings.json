@@ -1035,7 +1035,7 @@
     "connectionsList_other": "{{count}} Verbindungen und ihre Netzwerke"
   },
   "backup": {
-    "pointStorage": "KI-Wiederherstellungspunkte · {{size}}",
+    "pointStorage": "AI-Wiederherstellungspunkte · {{size}}",
     "pointDescription": "Kassiber behält fünf verschlüsselte Kopien, jeweils vor der ersten freigegebenen Änderung pro Chat-Antwort oder MCP-Aufruf. Kopien können gelöschte Daten enthalten und lassen sich weiterhin mit dem damaligen Passwort öffnen.",
     "writeCalls_one": "{{count}} abgeschlossenen Schreibvorgang prüfen",
     "writeCalls_other": "{{count}} abgeschlossene Schreibvorgänge prüfen",

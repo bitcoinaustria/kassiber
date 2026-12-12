@@ -1208,6 +1208,7 @@
     "staleReports": "stale reports",
     "loading": "Loading edit history…",
     "emptyTimeline": "No edit history yet",
+    "editUnavailable": "The linked edit is unavailable.",
     "confirmRevertField": "Revert {{label}}? This creates a new edit history entry.",
     "confirmRevertAll": "all fields in this edit",
     "staleCount_one": "{{count}} edit after the last journal run",

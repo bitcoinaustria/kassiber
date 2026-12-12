@@ -613,6 +613,7 @@
     "staleReports": "veraltete Berichte",
     "loading": "Bearbeitungshistorie wird geladen…",
     "emptyTimeline": "Noch keine Bearbeitungshistorie",
+    "editUnavailable": "Die verlinkte Änderung ist nicht verfügbar.",
     "confirmRevertField": "{{label}} rückgängig machen? Dadurch wird ein neuer Eintrag in der Bearbeitungshistorie erstellt.",
     "confirmRevertAll": "alle Felder dieser Bearbeitung",
     "staleCount_one": "{{count}} Bearbeitung nach dem letzten Journallauf",

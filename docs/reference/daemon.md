@@ -458,6 +458,10 @@ append-only metadata edit events from the same local database as transactions.
 They include stale-report summary metadata by default; callers that only need a
 timeline page can pass `include_stale=false` and use `ui.activity.stale`
 separately so the first page is not coupled to profile-wide stale aggregation.
+On the first page of `ui.transactions.history`, the desktop can pass
+`include_event` with a saved edit ID. If the edit lies outside that page,
+`included_event` returns it under the same transaction, filters and redaction
+rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 `ui.activity.stale` summarizes edit events that happened after the last journal
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
@@ -1594,7 +1598,8 @@ size-limited plus redacted before they become `error.details.body`.
 
 The unlocked desktop can list `ui.backup.checkpoints` and remove one with
 `ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
-Removal invalidates any pending preview. These admin operations and restore
+Removal fails while a chat holds the point and invalidates any pending
+preview on success. These admin operations and restore
 are unavailable to the model and MCP. Inventory includes managed file,
 export and checkpoint sizes plus migration and recovery warnings.
 

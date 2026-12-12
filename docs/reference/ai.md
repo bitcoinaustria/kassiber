@@ -1622,7 +1622,8 @@ On encrypted projects, **Review restore point** opens the pre-write snapshot
 for this turn. A saved answer keeps the local point ID and an ordered list
 of successful mutating tool calls, including repeats. These count calls,
 not changed rows. Transaction edit references open that event in History
-for a field or event revert. They never replay stored arguments. Other
+for a field or event revert, even when it predates the latest 25 edits.
+If the edit is unavailable, History says so. Review links never replay stored arguments. Other
 changes use the live card or their normal review plan. If a conversation
 has several points, its latest such answer also links to the first recorded
 one. A deleted or expired point cannot be used. Interrupted work may leave

@@ -1223,6 +1223,7 @@ fn change_history(app: &App, tk: &Tk, key: &str, writes: &[Value]) -> El {
                         super::open_transaction(a, &tx);
                         if let Some(detail) = a.detail.open.as_mut().filter(|o| o.query == tx) {
                             detail.history_open = true;
+                            detail.history_focus = Some(event.clone());
                             detail.expanded = vec![event.clone()];
                         }
                     }),

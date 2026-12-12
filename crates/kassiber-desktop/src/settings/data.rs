@@ -251,7 +251,7 @@ fn point_time(id: &str) -> String {
         return t("settings:backup.unavailable");
     };
     let secs = ms / 1000;
-    let date = crate::format::Day::from_epoch_days(secs / 86400).iso();
+    let date = crate::format::Day::from_epoch_days(secs / 86400).numeric_ui();
     format!(
         "{date} {:02}:{:02}:{:02} UTC",
         secs / 3600 % 24,
@@ -976,6 +976,9 @@ mod tests {
         assert!(app.settings.backup.preview.is_none());
         assert!(app.pending.is_empty());
         assert_eq!(point_time(id), "2023-11-14 22:13:20 UTC");
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        assert_eq!(point_time(id), "14.11.2023 22:13:20 UTC");
+        crate::i18n::set_lang(crate::i18n::Lang::En);
         let mut reply = Reply {
             kind: "ui.backup.checkpoints".into(),
             data: json!({"checkpoints":[]}),

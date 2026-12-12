@@ -173,6 +173,7 @@ pub struct Open {
     pub explorer_error: Option<String>,
     pub reuse: Option<Reuse>,
     pub history_open: bool,
+    pub history_focus: Option<String>,
     pub expanded: Vec<String>,
     pub revert_confirm: Option<(String, Option<String>, String)>,
     pub busy: Busy,
@@ -239,6 +240,7 @@ impl Open {
             explorer_error: None,
             reuse: None,
             history_open: false,
+            history_focus: None,
             expanded: vec![],
             revert_confirm: None,
             busy: Busy::default(),
@@ -730,17 +732,17 @@ fn restore_split(app: &mut App) {
 /// The side reads of the panel and transaction `to` names.
 pub fn side_reads(app: &mut App, to: &Target) {
     let id = to.tx.clone();
+    let mut history = json!({ "transaction": id, "limit": 25 });
+    if let Some(event) = panel_mut(app, to).and_then(|o| o.history_focus.as_ref()) {
+        history["include_event"] = json!(event);
+    }
     let reads = [
         (
             "ui.attachments.list",
             json!({ "transaction": id }),
             "txd.attachments",
         ),
-        (
-            "ui.transactions.history",
-            json!({ "transaction": id, "limit": 25 }),
-            "txd.history",
-        ),
+        ("ui.transactions.history", history, "txd.history"),
         (
             "ui.journals.events.list",
             json!({ "transaction": id, "limit": 20 }),
@@ -852,7 +854,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 _ => o.commercial = Some(r.data.clone()),
             }
         }
-        "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial" => {}
+        "txd.history" => {
+            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
+                && o.history_focus.is_some()
+            {
+                o.history = Some(Value::Null);
+            }
+        }
+        "txd.attachments" | "txd.events" | "txd.commercial" => {}
         "txd.explain" => {
             let Some(to) = target else { return };
             // Only the dialog still explaining the reference that was asked.

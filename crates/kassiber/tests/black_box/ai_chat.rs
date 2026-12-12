@@ -979,11 +979,30 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
     );
     std::fs::rename(&blocked, sandbox.path("preserved")).unwrap();
     std::fs::write(&blocked, b"obstruction").unwrap();
+    let review = |action: &Value| {
+        step(json!({
+            "kind":"ui.transactions.history",
+            "args":{"transaction":"b","limit":1,"include_event":action["event"]}
+        }))
+    };
     let denied = session(
         &mut capture,
         &sandbox,
-        vec![unlock(), step(turn("full_access"))],
+        vec![
+            unlock(),
+            step(turn("full_access")),
+            review(&actions[0]),
+            review(&actions[1]),
+        ],
     );
+    for (rid, action) in ["r2", "r3"].into_iter().zip(actions) {
+        let history = &denied[rid][0]["data"];
+        assert_eq!(history["events"].as_array().unwrap().len(), 1);
+        assert!(
+            history["events"][0]["id"] == action["event"]
+                || history["included_event"]["id"] == action["event"]
+        );
+    }
     assert!(denied["r1"]
         .iter()
         .any(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["reason"] == "checkpoint_failed"));
