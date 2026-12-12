@@ -377,12 +377,12 @@ pub fn created(app: &mut App, data: &Value) -> Created {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let created: Vec<String> = ["wallet_sources", "payment_ledgers"]
-        .iter()
-        .flat_map(|k| data[*k].as_array().cloned().unwrap_or_default())
-        .filter_map(|w| w["label"].as_str().map(str::to_owned))
-        .collect();
-    let (sources, mapped) = model::wallets_to_refresh(routes, &created);
+    let sync = model::wallets_to_refresh(
+        data["wallets"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    );
     let records = data["provenance"]
         .as_array()
         .map(Vec::as_slice)
@@ -424,8 +424,6 @@ pub fn created(app: &mut App, data: &Value) -> Created {
             clock,
         );
     }
-    let mut sync = sources;
-    sync.extend(mapped);
     Created {
         sync,
         title: t("connections:add.btcpay.accountSavedTitle"),
@@ -506,10 +504,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 (None, Some(plan)) => install_plan(app, plan),
                 (None, None) if r.data.is_null() => reset_plan(app),
                 (e, _) => {
-                    let s = stm(app);
-                    s.plan = None;
-                    s.stores = Default::default();
-                    s.plan_error = Some(
+                    reset_plan(app);
+                    stm(app).plan_error = Some(
                         e.clone()
                             .filter(|m| !m.is_empty())
                             .unwrap_or_else(|| t("connections:add.btcpay.discoveryFailed")),
@@ -2186,6 +2182,45 @@ mod discovery_tests {
     }
 
     #[test]
+    fn failed_rediscovery_clears_only_the_automatic_label() {
+        for (initial, expected) in [("west", "east"), ("Custom", "Custom")] {
+            let mut app = crate::app::tests::quiet_app();
+            app.wallets.add.form.label = TextEdit::new(initial);
+            install_plan(
+                &mut app,
+                Plan {
+                    backend: "west".into(),
+                    ..Default::default()
+                },
+            );
+            let kind = "ui.connections.btcpay.discover";
+            let tag = "wallets.btcpay.discover";
+            let (id, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+            stm(&mut app).discovering = Some(ticket);
+            app.deliver_as(
+                tag,
+                &id,
+                Reply {
+                    kind: kind.into(),
+                    data: Value::Null,
+                    error: Some("offline".into()),
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+            assert!(st(&app).plan_error.is_some());
+            install_plan(
+                &mut app,
+                Plan {
+                    backend: "east".into(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(app.wallets.add.form.label.text, expected);
+        }
+    }
+
+    #[test]
     fn only_checked_stores_can_validate_create_or_remove_routes() {
         let mut app = crate::app::tests::quiet_app();
         with_plan(&mut app, true);
@@ -2244,9 +2279,10 @@ mod discovery_tests {
         let mut app = crate::app::tests::quiet_app();
         let reply = json!({
             "routes": [{"action": "existing_wallet", "wallet": "Shared"},
-                       {"action": "existing_wallet", "wallet": "Shared"},
+                       {"action": "existing_wallet", "wallet": "wallet-id"},
                        {"action": "skip", "wallet": "Removed"}],
-            "wallet_sources": [{"label": "Bark"}]
+            "wallets": [{"id":"bark-id","label":"Bark"}, {"id":"wallet-id","label":"Shared"},
+                         {"id":"wallet-id","label":"Shared"}]
         });
         assert_eq!(created(&mut app, &reply).sync, ["Bark", "Shared"]);
     }

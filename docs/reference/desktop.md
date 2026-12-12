@@ -1302,8 +1302,9 @@ letting today's coverage stand in for the period.
 
 The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-store-groups)
 reads local BTCPay links when the list mounts and after each book refresh.
-Where a wallet has links, its row names the stores. Hover for all linked
-stores, backend names and IDs. An invoice-only store without a wallet keeps
+Where a wallet has links, its row names the stores and shows any payment
+methods kept as records only. Hover for all linked stores, backend names
+and IDs. An invoice-only store without a wallet keeps
 its own section so its records remain accessible.
 
 - **Stores** appears only in books with BTCPay stores.

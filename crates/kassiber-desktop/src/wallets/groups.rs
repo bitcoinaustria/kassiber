@@ -451,6 +451,27 @@ fn ledger_warning(tk: &Tk) -> El {
         ))
 }
 
+fn paired_records(links: &[&Group]) -> Vec<String> {
+    links
+        .iter()
+        .filter(|g| !g.records_only.is_empty())
+        .map(|g| {
+            let methods = g
+                .records_only
+                .iter()
+                .map(method_label)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let records = tr("connections:groups.recordsOnly", &[("methods", &methods)]);
+            if links.len() > 1 {
+                format!("{} · {records}", g.name())
+            } else {
+                records
+            }
+        })
+        .collect()
+}
+
 /// One wallet can receive payments from many stores. Show the first two
 /// names inline and make every store and backend available on hover.
 pub fn paired_line(tk: &Tk, wallet_id: &str, links: &[&Group]) -> El {
@@ -476,6 +497,20 @@ pub fn paired_line(tk: &Tk, wallet_id: &str, links: &[&Group]) -> El {
             .truncate()
             .help(all),
     );
+    let records = paired_records(links);
+    if !records.is_empty() {
+        line = line.child(
+            text(records.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .truncate()
+                .help(format!(
+                    "{}\n{}",
+                    records.join("\n"),
+                    t("connections:groups.recordsOnlyHelp")
+                )),
+        );
+    }
     if links
         .iter()
         .any(|g| g.record_sync.as_ref().is_some_and(|s| s.failed))
@@ -560,6 +595,14 @@ mod tests {
             "records_only": [{"id": "BTC-ARK", "settlement": "bark"}]}]}));
         let ids: Vec<&str> = g[0].all_methods().iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["BTC-CHAIN", "BTC-LN", "BTC-ARK"]);
+        let records = paired_records(&[&g[0]]);
+        assert_eq!(
+            records,
+            [tr(
+                "connections:groups.recordsOnly",
+                &[("methods", &method_label(&g[0].records_only[0]))]
+            )]
+        );
         assert_eq!(g[0].wallets[1].store_count, 2);
         let lightning = t("connections:groups.method.lightning");
         let on_chain = t("connections:groups.method.btc_onchain");

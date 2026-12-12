@@ -591,7 +591,11 @@ wallet you already track.
   **Wallets & sources → Stores**, then **Manage** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
   route. If store names repeat in the list, new wallet labels include
-  the store ID.
+  the store ID. The core avoids names already taken in the book or reserved
+  by the same batch when generating a label. Explicit label conflicts still
+  stop setup.
+  Existing wallet links use the wallet ID when saved again, so renaming a
+  wallet cannot redirect its stores to another wallet with the old name.
 - Saving loads invoice records for the active routes. **Refresh wallets after
   setup** also syncs the affected wallets, including other stores already
   mapped to a shared wallet. If a checked store only keeps invoices for a
@@ -602,7 +606,9 @@ wallet you already track.
   With multiple backends, **Filters → BTCPay server** narrows the list.
   The filter contacts no server. When two servers return the same
   wallet fingerprint, the core refuses a second wallet source even if the
-  store IDs and payment methods match.
+  store IDs and payment methods match. If an older book already has both
+  sources, `--recommended` leaves the conflicting source untouched and
+  applies eligible routes for other stores.
 - A second key for the same server (for example one per store owner, or a
   wallet-history key scoped to one store) is saved as another backend. The plan
   lists `sibling_backends` and flags stores already imported through another

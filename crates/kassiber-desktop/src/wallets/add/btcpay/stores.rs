@@ -216,6 +216,7 @@ fn matching<'a>(s: &State, plan: &'a Plan, entries: &[Entry]) -> Vec<StoreRow<'a
             && !methods.iter().any(|&i| {
                 let m = entries[i].method;
                 matches(&m.label)
+                    || m.linked_wallets().any(matches)
                     || matches(&m.payment_method_id)
                     || matches(&method_name(m))
                     || (entries[i].choice.action == "existing_wallet"
@@ -765,6 +766,7 @@ mod tests {
         let route = model::ExistingRoute {
             action: "existing_wallet".into(),
             wallet: Some("Legacy".into()),
+            wallet_id: Some("wallet-id".into()),
             ..Default::default()
         };
         plan.payment_methods[0].existing_routes.push(route.clone());
@@ -772,11 +774,29 @@ mod tests {
         s.stores.checked.insert("store-popup".into());
         let links = selected(&s, &plan, &[]);
         assert_eq!(links[0].choice.wallet, "Legacy");
-        assert_eq!(model::validate(Some(&plan), &links, None, &[]), None);
+        let renamed = WalletOption::from_value(&json!({"id":"wallet-id","label":"Renamed"}));
+        let other =
+            WalletOption::from_value(&json!({"id":"other","label":"Legacy","kind":"descriptor"}));
+        assert_eq!(
+            model::validate(Some(&plan), &links, None, std::slice::from_ref(&other)),
+            Some("discover_first")
+        );
+        assert_eq!(
+            model::validate(Some(&plan), &links, None, &[renamed, other]),
+            None
+        );
+        let routes = model::build_create_routes(&plan, &links, None, "Shop");
+        assert_eq!(routes[0]["wallet"], "wallet-id");
+        plan.payment_methods[0].existing_routes[0].deprecated = true;
+        assert!(selected(&s, &plan, &[]).is_empty());
+        plan.payment_methods[0].existing_routes[0].deprecated = false;
         plan.payment_methods[0].existing_routes.push(route);
         assert!(selected(&s, &plan, &[]).is_empty());
         plan.payment_methods[0].existing_routes.truncate(1);
         plan.payment_methods[0].existing_routes[0].action = "lightning_wallet".into();
         assert!(selected(&s, &plan, &[]).is_empty());
+        s.stores.query = TextEdit::new("legacy");
+        let entries = model::plan_routes(&plan, &HashMap::new(), &[]);
+        assert_eq!(matching(&s, &plan, &entries).len(), 1);
     }
 }
