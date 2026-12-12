@@ -6,7 +6,6 @@ const TAG: &str = "reports.books.comparison";
 
 #[derive(Default)]
 pub(super) struct State {
-    expanded: bool,
     choice: String,
     name: TextEdit,
     custom: TextEdit,
@@ -92,12 +91,58 @@ impl State {
     }
 }
 
-pub(crate) fn toggle_comparison(a: &mut App) {
-    let state = &mut form(a).comparison;
-    state.expanded = !state.expanded;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    #[default]
+    Profile,
+    Scenarios,
+    History,
 }
 
-pub(super) fn preview(a: &mut App) {
+pub(crate) fn show_tab(a: &mut App, tab: Tab) {
+    if !a.reports.books.submitting && form(a).preview.is_none() {
+        a.reports.books.popup = None;
+        form(a).tab = tab;
+    }
+}
+
+pub(super) fn navigation(tk: &Tk, current: Tab) -> El {
+    use crate::ui::{segment, segmented, tag};
+    let items = [
+        (Tab::Profile, "profile"),
+        (Tab::Scenarios, "title"),
+        (Tab::History, "timeline"),
+    ]
+    .into_iter()
+    .map(|(tab, name)| {
+        segment(
+            tk,
+            &format!("books-tab-{name}"),
+            label(name),
+            tab == current,
+        )
+        .role("radio")
+        .focus_selected(tab == current)
+        .on_press(move |a: &mut App| show_tab(a, tab))
+    })
+    .collect();
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .flex_wrap()
+        .child(
+            segmented(tk, items)
+                .role("radiogroup")
+                .label(t("onboarding:books.renameProfile.title")),
+        )
+        .children(
+            (current == Tab::Scenarios)
+                .then(|| tag(tk, tk.muted_fg, Some(&I::FLASK_CONICAL), label("planning"))),
+        )
+}
+
+pub(crate) fn preview(a: &mut App) {
     request(a, false)
 }
 fn request(a: &mut App, save: bool) {
@@ -193,164 +238,83 @@ fn rows(v: &Value) -> impl Iterator<Item = &Value> {
 fn display(v: &Value) -> &str {
     v.as_str().unwrap_or("—")
 }
-fn change(v: &Value) -> String {
-    rows(v)
-        .map(|d| {
-            let lots = rows(&d["lots"])
-                .map(|l| format!("{} × {}", display(&l["lot"]), display(&l["quantity"])))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "{} · {} {} · {} {} · {}",
-                display(&d["asset"]),
-                label("gain"),
-                display(&d["gain"]),
-                label("basis"),
-                display(&d["basis"]),
-                lots
-            )
+mod summary;
+pub(super) use summary::history;
+use summary::results;
+
+/// A radio card keeps the explanation visible under each scope, including on narrow screens.
+fn pool_card(tk: &Tk, key: &'static str, selected: bool, enabled: bool) -> El {
+    let (icon, help) = match key {
+        "global" => (&I::BOOK_OPEN, "globalHelp"),
+        "wallet" => (&I::WALLET, "walletHelp"),
+        _ => (&I::WALLET_CARDS, "groupHint"),
+    };
+    let accent = tk.chart_btc;
+    let ink = if selected { kit::amber(tk) } else { tk.fg };
+    let marker = if selected {
+        ic(&I::CIRCLE_CHECK, tk.r(1.0), ink)
+    } else {
+        el().size(tk.r(1.0), tk.r(1.0))
+            .radius(tk.r(0.5))
+            .border(1.0, tk.input)
+    };
+    let mut card = col()
+        .key(format!("books-scope-{key}"))
+        .gap(tk.r(0.5))
+        .padding(tk.r(0.875))
+        .radius(tk.r(0.75))
+        .border(1.0, if selected { accent } else { tk.border })
+        .fill(if selected {
+            accent.alpha(0.07)
+        } else {
+            tk.muted.alpha(0.15)
         })
-        .collect::<Vec<_>>()
-        .join(" / ")
-}
-fn results(tk: &Tk, c: &State, base: &Settings, fields: &mut Vec<El>) {
-    let r = &c.result;
-    let fiat = &base.fiat_currency;
-    fields.push(fact(
-        tk,
-        "books-gain",
-        &label("gain"),
-        &format!(
-            "{} · {} · {} {fiat}",
-            model::method_label(&base.method),
-            model::pool_scope_label(&base.pool),
-            display(&r["baseline"]["realized_gain"])
-        ),
-    ));
-    fields.push(
-        button(
-            tk,
-            "books-variant-details",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &label(if c.details { "hide" } else { "details" }),
-            true,
-        )
-        .on_press(|a: &mut App| {
-            let state = &mut form(a).comparison;
-            state.details = !state.details;
-        }),
-    );
-    if c.details {
-        let references = rows(&r["row_references"])
-            .map(|v| {
-                format!(
-                    "{} · {} · {} · {} {} msat · {}",
-                    display(&v["at"]),
-                    display(&v["wallet_id"]),
-                    display(&v["kind"]),
-                    display(&v["asset"]),
-                    v["msat"],
-                    display(&v["row"])
+        .role("radio")
+        .label(title(key))
+        .description(label(help))
+        .checked(selected)
+        .focus_selected(selected)
+        .focusable(enabled)
+        .disabled(!enabled)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .a11y_hidden()
+                .child(ic(icon, tk.r(1.125), ink))
+                .child(
+                    text(title(key))
+                        .font(tk.tsm(600.0))
+                        .color(tk.fg)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
                 )
-            })
-            .collect::<Vec<_>>();
-        fields.push(fact(
-            tk,
-            "books-variant-references",
-            &format!(
-                "{} ({}/{})",
-                label("references"),
-                references.len(),
-                r["row_count"]
-            ),
-            &references.join("\n"),
-        ));
+                .child(marker),
+        )
+        .child(note(tk, &label(help)).a11y_hidden());
+    if enabled {
+        card = card
+            .hover(tk.muted.alpha(0.45))
+            .on_press(move |a: &mut App| choose(a, key));
     }
-    for (i, v) in rows(&r["variants"]).enumerate() {
-        let mut lines = vec![
-            format!(
-                "{} {fiat}   Δ {} {fiat}",
-                display(&v["realized_gain"]),
-                display(&v["delta"])
-            ),
-            format!(
-                "{}  {} → {} {fiat}",
-                label("remaining"),
-                display(&r["baseline"]["remaining_basis"]),
-                display(&v["remaining_basis"])
-            ),
-            format!(
-                "{}  {} → {} {fiat}",
-                label("income"),
-                display(&r["baseline"]["income"]),
-                display(&v["income"])
-            ),
-        ];
-        for (y, n) in v["year_deltas"].as_object().into_iter().flatten() {
-            lines.push(format!(
-                "{y}   {} → {} {fiat}   Δ {}",
-                r["baseline"]["years"][y].as_str().unwrap_or("0"),
-                v["years"][y].as_str().unwrap_or("0"),
-                display(n)
-            ));
-        }
-        lines.push(format!("{}  {}", label("rows"), v["changed_count"]));
-        if c.details {
-            if v["truncated"] == true {
-                lines.push(label("truncated"));
-            }
-            for d in rows(&v["changes"]) {
-                lines.push(format!(
-                    "{} · {} → {}",
-                    display(&d["row"]),
-                    change(&d["before"]),
-                    change(&d["after"])
-                ));
-            }
-        }
-        fields.push(fact(
-            tk,
-            &format!("books-v-{i}"),
-            display(&v["rules"]["name"]),
-            &lines.join("\n"),
-        ));
-    }
-    if let Some(rev) = r["revision"].as_u64() {
-        fields.push(note(tk, &format!("{} {rev}", label("done"))));
-    }
+    card
 }
 
-pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, base: &Settings) -> El {
-    let c = &app.reports.books.form.comparison;
-    let enabled = c.pending.is_none() && !app.reports.books.submitting;
-    let mut fields = vec![
-        button(
-            tk,
-            "books-compare-expand",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &label(if c.expanded { "collapse" } else { "expand" }),
-            true,
-        )
-        .on_press(toggle_comparison),
-    ];
-    if c.expanded {
-        let k = c.choice(base);
-        let mut options = vec![
-            "wallet",
-            "global",
-            "fifo",
-            "lifo",
-            "hifo",
-            "lofo",
-            "moving_average",
-        ];
-        if base.wallets.len() >= 2 {
-            options.insert(2, "group");
-        }
+fn choose(a: &mut App, key: &str) {
+    let c = &mut form(a).comparison;
+    c.choice = key.to_owned();
+    c.error = None;
+    a.reports.books.popup = None;
+}
+
+fn more(app: &App, tk: &Tk, layer: &mut Vec<El>, base: &Settings, k: &str, enabled: bool) -> El {
+    use crate::ui::{button::trigger, popup};
+    let open = sel_open(app, "scenario") && enabled;
+    let key = "books-set-scenario";
+    if open {
+        let mut options = vec!["fifo", "lifo", "hifo", "lofo", "moving_average"];
         if base.tax_country != "at" {
             options.extend(["annual", "same", "window", "days"]);
         }
@@ -361,305 +325,414 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, base: &Settings) -> 
         if !base.variants.is_empty() {
             options.push("saved");
         }
-        fields.push(select(
-            app,
+        select_menu(
             tk,
             layer,
-            "scenario",
-            &label("option"),
-            &title(k),
-            false,
+            key,
+            tk.r(18.0),
             options
                 .into_iter()
                 .map(|s| (s.to_owned(), title(s), false))
                 .collect(),
             k,
+            choose,
+        );
+    }
+    popup::trigger(
+        trigger(
+            tk,
+            key,
+            Some(&I::SLIDERS_HORIZONTAL),
+            &label("more"),
             enabled,
-            |a, s| {
-                form(a).comparison.choice = s.to_owned();
+        ),
+        popup::Kind::Listbox,
+        open,
+        |a: &mut App| toggle_sel(a, "scenario"),
+    )
+}
+
+fn columns(tk: &Tk, horizontal: bool, items: Vec<El>) -> El {
+    if horizontal {
+        row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .children(items.into_iter().map(|e| e.grow(1.0).w(0.0).min_w(0.0)))
+    } else {
+        col().w_full().gap(tk.r(0.625)).children(items)
+    }
+}
+
+fn wallet_group(tk: &Tk, base: &Settings, c: &State, horizontal: bool, enabled: bool) -> El {
+    let wallets = base
+        .wallets
+        .chunks(if horizontal { 2 } else { 1 })
+        .map(|pair| {
+            let mut items = Vec::new();
+            for (id, name) in pair {
+                let member = id.clone();
+                let entry = crate::wallets::detail::ui::checkbox_row(
+                    tk,
+                    &format!("books-set-scenario-group-opt-{id}"),
+                    c.group.contains(id),
+                    enabled,
+                    name,
+                    crate::ui::table::cell_text(name, tk.tsm(400.0), tk.fg)
+                        .shrink()
+                        .a11y_hidden(),
+                    move |a| {
+                        let state = &mut form(a).comparison;
+                        state.error = None;
+                        if let Some(pos) = state.group.iter().position(|v| v == &member) {
+                            state.group.remove(pos);
+                        } else {
+                            state.group.push(member.clone());
+                        }
+                    },
+                );
+                items.push(
+                    entry
+                        .py(tk.r(0.375))
+                        .px(tk.r(0.5))
+                        .radius(tk.r(0.375))
+                        .hover(tk.row_hover),
+                );
+            }
+            if horizontal && pair.len() == 1 {
+                items.push(el());
+            }
+            columns(tk, horizontal, items)
+        });
+    col()
+        .key("books-set-scenario-group")
+        .w_full()
+        .gap(tk.r(0.375))
+        .role("group")
+        .label(label("group"))
+        .child(note(tk, &label("groupHelp")))
+        .child(
+            col()
+                .w_full()
+                .max_h(tk.r(9.0))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(wallets),
+        )
+}
+
+pub(super) fn view(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    base: &Settings,
+    horizontal: bool,
+) -> El {
+    let c = &app.reports.books.form.comparison;
+    let enabled = c.pending.is_none() && !app.reports.books.submitting;
+    let k = c.choice(base);
+    let pool = matches!(k, "global" | "wallet" | "group");
+    let heading = if pool { label("scope") } else { title(k) };
+    let summary = format!(
+        "{} · {} · {}",
+        label("active"),
+        model::pool_scope_label(&base.pool),
+        model::method_label(&base.method)
+    );
+    let mut fields = vec![
+        row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .flex_wrap()
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(tk.r(13.0))
+                    .gap(tk.r(0.375))
+                    .child(
+                        text(heading)
+                            .font(tk.tbase(600.0))
+                            .color(tk.fg)
+                            .wrap()
+                            .w_full()
+                            .role("heading")
+                            .level(3),
+                    )
+                    .child(note(tk, &summary)),
+            )
+            .child(more(app, tk, layer, base, k, enabled)),
+    ];
+    if pool {
+        let cards = ["global", "wallet", "group"]
+            .into_iter()
+            .filter(|s| *s != "group" || base.wallets.len() >= 2)
+            .map(|s| pool_card(tk, s, s == k, enabled))
+            .collect();
+        fields.push(
+            columns(tk, horizontal, cards)
+                .key("books-variant-scopes")
+                .role("radiogroup")
+                .label(label("scope")),
+        );
+    } else {
+        fields.push(
+            row().child(
+                button(
+                    tk,
+                    "books-return-scope",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::CHEVRON_LEFT),
+                    &label("scope"),
+                    enabled,
+                )
+                .on_press(|a: &mut App| choose(a, "")),
+            ),
+        );
+    }
+    if k == "group" {
+        fields.push(wallet_group(tk, base, c, horizontal, enabled));
+    }
+    if pool {
+        let mut rules = Vec::new();
+        let methods = ["", "fifo", "lifo", "hifo", "lofo", "moving_average"];
+        let method_label =
+            |m: &str| model::method_label(if m.is_empty() { &base.method } else { m });
+        rules.push(select(
+            app,
+            tk,
+            layer,
+            "scenario-method",
+            &field_name("gains_algorithm"),
+            &method_label(&c.method),
+            false,
+            methods
+                .into_iter()
+                .filter(|m| m.is_empty() || !m.eq_ignore_ascii_case(&base.method))
+                .map(|m| (m.to_owned(), method_label(m), false))
+                .collect(),
+            &c.method,
+            enabled,
+            |a, m| {
+                form(a).comparison.method = m.to_owned();
                 a.reports.books.popup = None;
             },
         ));
-        if k == "group" {
-            let members = base
-                .wallets
-                .iter()
-                .filter(|(id, _)| c.group.contains(id))
-                .map(|(_, name)| name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            fields.push(note(tk, &label("groupHelp")));
-            fields.push(select(
+        if base.tax_country == "at" && !base.disposal_orders.is_empty() {
+            let order_label = |key: &str| {
+                if key.is_empty() {
+                    label("unchanged")
+                } else {
+                    value_text("disposal_order", &json!(key))
+                }
+            };
+            rules.push(select(
                 app,
                 tk,
                 layer,
-                "scenario-group",
-                &label("group"),
-                if members.is_empty() { "—" } else { &members },
+                "scenario-order",
+                &field_name("disposal_order"),
+                &order_label(&c.order),
                 false,
-                base.wallets
-                    .iter()
-                    .map(|(id, name)| {
-                        let display = if c.group.contains(id) {
-                            format!("✓ {name}")
-                        } else {
-                            name.clone()
-                        };
-                        (id.clone(), display, false)
-                    })
+                std::iter::once("")
+                    .chain(base.disposal_orders.iter().map(String::as_str))
+                    .map(|o| (o.to_owned(), order_label(o), false))
                     .collect(),
-                "",
+                &c.order,
                 enabled,
-                |a, id| {
-                    let members = &mut form(a).comparison.group;
-                    if let Some(pos) = members.iter().position(|v| v == id) {
-                        members.remove(pos);
-                    } else {
-                        members.push(id.to_owned());
-                    }
+                |a, o| {
+                    form(a).comparison.order = o.to_owned();
                     a.reports.books.popup = None;
                 },
             ));
         }
-        if matches!(k, "global" | "wallet" | "group") {
-            if base.tax_country == "at" && !base.disposal_orders.is_empty() {
-                let order_label = |key: &str| {
-                    if key.is_empty() {
-                        label("unchanged")
-                    } else {
-                        value_text("disposal_order", &json!(key))
-                    }
-                };
-                fields.push(select(
-                    app,
-                    tk,
-                    layer,
-                    "scenario-order",
-                    &field_name("disposal_order"),
-                    &order_label(&c.order),
-                    false,
-                    std::iter::once("")
-                        .chain(base.disposal_orders.iter().map(String::as_str))
-                        .map(|o| (o.to_owned(), order_label(o), false))
-                        .collect(),
-                    &c.order,
-                    enabled,
-                    |a, o| {
-                        form(a).comparison.order = o.to_owned();
-                        a.reports.books.popup = None;
-                    },
-                ));
-            }
-            let methods = ["", "fifo", "lifo", "hifo", "lofo", "moving_average"];
-            let method_label =
-                |m: &str| model::method_label(if m.is_empty() { &base.method } else { m });
-            fields.push(select(
+        if !matches!(base.tax_country.as_str(), "at" | "us") {
+            let fee = |f: &str| label(if f.is_empty() { "unchanged" } else { f });
+            rules.push(select(
                 app,
                 tk,
                 layer,
-                "scenario-method",
-                &field_name("gains_algorithm"),
-                &method_label(&c.method),
+                "scenario-fee",
+                &label("fee"),
+                &fee(&c.fee),
                 false,
-                methods
+                ["", "basis", "disposal", "disposal_before_sale"]
                     .into_iter()
-                    .filter(|m| m.is_empty() || !m.eq_ignore_ascii_case(&base.method))
-                    .map(|m| (m.to_owned(), method_label(m), false))
+                    .map(|m| (m.to_owned(), fee(m), false))
                     .collect(),
-                &c.method,
+                &c.fee,
                 enabled,
                 |a, m| {
-                    form(a).comparison.method = m.to_owned();
+                    form(a).comparison.fee = m.to_owned();
                     a.reports.books.popup = None;
                 },
             ));
-            if !matches!(base.tax_country.as_str(), "at" | "us") {
-                let fee = |f: &str| label(if f.is_empty() { "unchanged" } else { f });
-                fields.push(select(
-                    app,
-                    tk,
-                    layer,
-                    "scenario-fee",
-                    &label("fee"),
-                    &fee(&c.fee),
-                    false,
-                    ["", "basis", "disposal", "disposal_before_sale"]
-                        .into_iter()
-                        .map(|m| (m.to_owned(), fee(m), false))
-                        .collect(),
-                    &c.fee,
-                    enabled,
-                    |a, m| {
-                        form(a).comparison.fee = m.to_owned();
-                        a.reports.books.popup = None;
-                    },
-                ));
-            }
         }
-        if matches!(k, "deferral" | "days") {
-            let l = label("dayCount");
-            fields.push(labelled(
-                tk,
-                &l,
-                input(
-                    app,
-                    tk,
-                    "books-variant-days",
-                    &l,
-                    &c.days,
-                    Some("30"),
-                    false,
-                    None,
-                    |a| &mut form(a).comparison.days,
-                    "variant-days",
-                ),
-            ));
-        }
-        if k != "saved" {
-            let l = label("name");
-            fields.push(labelled(
-                tk,
-                &l,
-                input(
-                    app,
-                    tk,
-                    "books-variant-name",
-                    &l,
-                    &c.name,
-                    Some(&title(k)),
-                    false,
-                    None,
-                    |a| &mut form(a).comparison.name,
-                    "variant-name",
-                ),
-            ));
-        }
-        if k == "custom" {
-            fields.push(note(tk, &label("help")));
-            fields.push(input(
+
+        fields.push(columns(tk, horizontal, rules).key("books-variant-rules"));
+    }
+    if matches!(k, "deferral" | "days") {
+        let l = label("dayCount");
+        fields.push(labelled(
+            tk,
+            &l,
+            input(
                 app,
                 tk,
-                "books-variant-custom",
-                &label("custom"),
-                &c.custom,
-                Some(r#"{"pool":"wallet","method":"hifo"}"#),
+                "books-variant-days",
+                &l,
+                &c.days,
+                Some("30"),
                 false,
                 None,
-                |a| &mut form(a).comparison.custom,
-                "variant-custom",
-            ));
-        }
-        let current =
-            c.result["planning_only"] == true && c.rules(base).as_ref() == Some(&c.submitted);
-        let mut actions = row().gap(tk.r(0.5)).child(
-            button(
+                |a| &mut form(a).comparison.days,
+                "variant-days",
+            ),
+        ));
+    }
+    if k == "custom" {
+        fields.push(note(tk, &label("help")));
+        fields.push(input(
+            app,
+            tk,
+            "books-variant-custom",
+            &label("custom"),
+            &c.custom,
+            Some(r#"{"pool":"wallet","method":"hifo"}"#),
+            false,
+            None,
+            |a| &mut form(a).comparison.custom,
+            "variant-custom",
+        ));
+    }
+
+    let current = c.result["planning_only"] == true && c.rules(base).as_ref() == Some(&c.submitted);
+    let mut actions = row()
+        .key("books-variant-actions")
+        .w_full()
+        .gap(tk.r(0.75))
+        .items_end()
+        .justify_end();
+    if k != "saved" {
+        let l = label("name");
+        let name = labelled(
+            tk,
+            &l,
+            input(
+                app,
                 tk,
-                "books-compare",
-                Variant::Default,
-                Size::Sm,
+                "books-variant-name",
+                &l,
+                &c.name,
+                Some(&title(k)),
+                false,
                 None,
-                &label("run"),
-                enabled,
-            )
-            .on_press(preview),
+                |a| &mut form(a).comparison.name,
+                "variant-name",
+            ),
         );
-        if current && k != "saved" && c.result["revision"].is_null() {
-            actions = actions.child(
+        actions = actions.child(name.grow(1.0).w(0.0).min_w(0.0));
+    }
+    let save = current && k != "saved" && c.result["revision"].is_null();
+    let action = crate::ui::button::button_busy(
+        tk,
+        "books-compare",
+        if save {
+            Variant::Outline
+        } else {
+            Variant::Default
+        },
+        Size::Sm,
+        c.pending.is_some(),
+        Some(&I::GIT_COMPARE_ARROWS),
+        &label("run"),
+        enabled,
+    )
+    .on_press(preview);
+    fields.push(actions.child(action));
+    fields.push(note(tk, &label("lead")).key("books-variant-hint"));
+    if let Some(e) = &c.error {
+        fields.push(error_box(tk, e).key("books-variant-error"));
+    }
+    if current {
+        let hidden = app.prefs.hide_sensitive();
+        results(tk, c, base, hidden, &mut fields);
+        let mut footer = row().w_full().center_y().gap(tk.r(0.5)).flex_wrap();
+        if !hidden {
+            footer = footer.child(
+                button(
+                    tk,
+                    "books-variant-details",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(if c.details {
+                        &I::CHEVRON_UP
+                    } else {
+                        &I::CHEVRON_DOWN
+                    }),
+                    &label(if c.details { "hide" } else { "details" }),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    let state = &mut form(a).comparison;
+                    state.details = !state.details;
+                }),
+            );
+        }
+        if save {
+            footer = footer.child(el().grow(1.0)).child(
                 button(
                     tk,
                     "books-variant-save",
-                    Variant::Outline,
+                    Variant::Default,
                     Size::Sm,
-                    None,
+                    Some(&I::SAVE),
                     &label("save"),
                     enabled,
                 )
                 .on_press(|a: &mut App| request(a, true)),
             );
         }
-        fields.push(actions);
-        if let Some(e) = &c.error {
-            fields.push(error_box(tk, e));
-        }
-        if current {
-            results(tk, c, base, &mut fields);
-        }
-        if !base.variants.is_empty() {
-            let recent = base
-                .variants
-                .iter()
-                .rev()
-                .take(10)
-                .map(|v| {
-                    format!(
-                        "#{} · {} · {} {}",
-                        v["revision"],
-                        display(&v["rules"]["name"]),
-                        display(&v["summary"]["realized_gain"]),
-                        v["policy"]["fiat_currency"]
-                            .as_str()
-                            .unwrap_or(&base.fiat_currency)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            fields.push(fact(
-                tk,
-                "books-variant-revisions",
-                &label("recent"),
-                &recent,
-            ));
-        }
-        if !base.history.is_empty() {
-            let changes = base
-                .history
-                .iter()
-                .rev()
-                .take(10)
-                .map(|h| {
-                    let diffs = h["after"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .filter(|(k, v)| h["before"][*k] != **v)
-                        .map(|(k, v)| {
-                            format!(
-                                "{}  {} → {}",
-                                field_name(k),
-                                value_text(k, &h["before"][k]),
-                                value_text(k, v)
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    format!(
-                        "#{} · {} · {}",
-                        h["revision"],
-                        display(&h["recorded_at"]),
-                        diffs.join(", ")
-                    )
-                })
-                .collect::<Vec<_>>();
-            fields.push(fact(
-                tk,
-                "books-policy-history",
-                &label("history"),
-                &changes.join("\n"),
-            ));
+        if !hidden || save {
+            fields.push(footer.key("books-variant-footer"));
         }
     }
-    section(
-        tk,
-        "books-set-comparison",
-        &label("title"),
-        Some(&label("lead")),
-        false,
-        fields,
-    )
+    col()
+        .key("set-anchor-bookScenarios")
+        .w_full()
+        .gap(tk.r(1.0))
+        .children(fields)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_sections_keeps_both_drafts_and_closes_the_menu() {
+        let mut a = crate::app::tests::quiet_app();
+        let base = Settings {
+            pool: "global".into(),
+            ..Default::default()
+        };
+        seed(&mut a, base.clone());
+        form(&mut a).pool = "wallet".into();
+        show_tab(&mut a, Tab::Scenarios);
+        choose(&mut a, "global");
+        form(&mut a).comparison.name = te("Trial");
+        toggle_sel(&mut a, "scenario");
+        show_tab(&mut a, Tab::History);
+        assert!(a.reports.books.popup.is_none());
+        show_tab(&mut a, Tab::Profile);
+        assert_eq!(form(&mut a).pool, "wallet");
+        show_tab(&mut a, Tab::Scenarios);
+        assert_eq!(
+            form(&mut a).comparison.rules(&base),
+            Some(json!({"name":"Trial","pool":"global"}))
+        );
+        assert!(a.pending.is_empty());
+    }
+
     #[test]
     fn scenario_uses_saved_pool_and_rejects_non_object_rules() {
         let base = Settings {

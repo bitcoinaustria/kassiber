@@ -20,7 +20,8 @@
 //! with a region-switch confirmation; this one replaces that confirmation with the preview.
 
 mod comparison;
-pub(super) use comparison::toggle_comparison;
+pub(super) use comparison::preview as preview_comparison;
+pub(crate) use comparison::{Tab, show_tab};
 
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
@@ -46,6 +47,7 @@ const CUSTOM: &str = "__custom__";
 /// The dialog's form (`app.reports.books.form`).
 #[derive(Default)]
 pub struct Form {
+    tab: Tab,
     comparison: comparison::State,
     pub profile_id: String,
     pub ws: String,
@@ -1962,10 +1964,12 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         return (title, desc, body, width);
     }
     let title = t("onboarding:books.renameProfile.title");
-    let desc = t("onboarding:books.settings.description");
-    // Wide enough, the sections sit in two columns (the book, its country and tax year; the cost
-    // basis, holding period and review options), so the form fits a screen instead of a long
-    // scroll; a narrow window keeps one column.
+    let desc = format!(
+        "{} · {} · {}",
+        base.label,
+        model::region_label(&base.tax_country),
+        base.fiat_currency
+    );
     let win_w = if app.shell.window_w > 0.0 {
         app.shell.window_w
     } else {
@@ -1973,7 +1977,24 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
     };
     let wide = !page && win_w >= tk.r(66.0);
     let width = if wide { tk.r(62.0) } else { width };
-    let mut body = col().w_full().gap(tk.r(1.25)).child(header(&title, &desc));
+    let mut body = col().w_full().gap(tk.r(1.25));
+    if !page {
+        body = body.child(header(&title, &desc));
+    }
+    body = body.child(comparison::navigation(tk, f.tab));
+    match f.tab {
+        Tab::Scenarios => {
+            // The Settings page also has a navigation rail and an outer margin.
+            let horizontal = if page { win_w >= tk.r(68.0) } else { wide };
+            body = body.child(comparison::view(app, tk, inner, &base, horizontal));
+            return (title, desc, body, width);
+        }
+        Tab::History => {
+            body = body.child(comparison::history(tk, &base, app.prefs.hide_sensitive()));
+            return (title, desc, body, width);
+        }
+        Tab::Profile => {}
+    }
     let name_label = t("onboarding:books.renameProfile.nameLabel");
     // The name needs no section heading of its own ("Book" over "Book name").
     let name_field = col().key("books-set-sec-book").w_full().child(labelled(
@@ -2012,11 +2033,11 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
             tax_year_section(app, tk, inner, f, &c, switched),
         ));
     if wide {
+        let left = left.child(review_section(app, tk, f));
         let right = col()
             .gap(tk.r(1.25))
             .child(cost_basis_section(app, tk, inner, f, &c, true))
-            .child(holding_section(app, tk, f, &c, switched))
-            .child(review_section(app, tk, f));
+            .child(holding_section(app, tk, f, &c, switched));
         body = body.child(
             row()
                 .key("books-set-columns")
@@ -2044,9 +2065,6 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
     }
     if let Some(e) = &b.error {
         body = body.child(error_box(tk, e));
-    }
-    if !switched {
-        body = body.child(comparison::view(app, tk, inner, &base));
     }
     let loading_choices = switched
         && f.choices
@@ -2096,11 +2114,14 @@ pub fn page_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut inner: Vec<El> = Vec::new();
     let (_, desc, body, _) = build(app, tk, &mut inner, true);
     layer.extend(inner);
-    let mut page = col()
-        .key("books-settings-page")
-        .w_full()
-        .gap(tk.r(1.25))
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    let mut page = col().key("books-settings-page").w_full().gap(tk.r(1.25));
+    let f = &app.reports.books.form;
+    if f.preview.is_some() || f.base.is_none() {
+        page = page.child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    }
+    if f.tab != Tab::Profile {
+        return page.child(body);
+    }
     // Rows priced from a coarse daily rate while the review is off: worth knowing before
     // turning it on (the count Market data showed when the switch lived there).
     let coarse = app

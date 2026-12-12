@@ -378,8 +378,20 @@ pub const SCENES: &[super::Scene] = &[
         scene_settings_at(a, "books-set-sec-review")
     }),
     ("reports-books-settings-comparison", |a| {
-        scene_settings_at(a, "books-set-comparison");
-        settings::toggle_comparison(a);
+        scene_settings(a);
+        settings::show_tab(a, settings::Tab::Scenarios);
+    }),
+    ("reports-books-settings-result", |a| {
+        scene_settings(a);
+        settings::show_tab(a, settings::Tab::Scenarios);
+        // The default scenario name is localized. Scenes run before the first view sets it.
+        crate::i18n::set_lang(a.prefs.lang);
+        settings::preview_comparison(a);
+        super::pump_until(a, |a| a.pending.is_empty());
+    }),
+    ("reports-books-settings-history", |a| {
+        scene_settings(a);
+        settings::show_tab(a, settings::Tab::History);
     }),
     ("reports-books-settings-preview", scene_settings_preview),
     ("reports-books-settings-preview-de", |a| {

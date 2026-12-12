@@ -333,6 +333,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         } else if search::section_of(anchor) == Some(current(app))
             && search::anchor_ready(app, anchor)
         {
+            if current(app) == BOOK {
+                reveal_book_tab(app, anchor);
+            }
             if let Some(key) = search::reveal_key(app, anchor) {
                 app.settings.open.insert(key, true);
             }
@@ -479,27 +482,38 @@ fn load_section(app: &mut App, sec: usize) {
             send(app, "status", json!({"storage": true}), "settings.storage");
         }
         TERMINAL => desktop::load_terminal(app),
-        BOOK => open_book_page(app),
+        BOOK => {
+            let profiles = crate::reports::books::model::parse(
+                app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
+            );
+            if !open_book_page(app, &profiles) {
+                app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+            }
+        }
         _ => {}
     }
 }
 
 /// Settings › Book: the open book's settings, from the book list the shell already reads.
-fn open_book_page(app: &mut App) {
-    let p = crate::reports::books::model::parse(
-        app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
-    );
-    if let Some(pr) = p.profile(&p.active_workspace, &p.active_profile) {
-        let (ws, id, name) = (p.active_workspace.clone(), pr.id.clone(), pr.name.clone());
-        crate::reports::books::settings::open_page(app, &ws, &id, &name);
-    } else {
-        app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
-    }
+fn open_book_page(app: &mut App, p: &crate::reports::books::model::Profiles) -> bool {
+    let Some(pr) = p.profile(&p.active_workspace, &p.active_profile) else {
+        return false;
+    };
+    crate::reports::books::settings::open_page(app, &p.active_workspace, &pr.id, &pr.name);
+    true
 }
 
-/// Every daemon reply; acts only on `"settings.…"` tags.
+/// A reply can complete the initial profile lookup for Settings › Book.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     effects::on_reply(app, tag, r);
+    if tag == "app.profiles"
+        && r.error.is_none()
+        && app.shell.settings_open
+        && current(app) == BOOK
+        && !app.reports.books.form.page
+    {
+        open_book_page(app, &crate::reports::books::model::parse(&r.data));
+    }
     if !tag.starts_with("settings.") {
         return;
     }
@@ -648,6 +662,18 @@ pub fn open_section(app: &mut App, slug: &str) {
     }
 }
 
+fn reveal_book_tab(app: &mut App, anchor: &str) {
+    use crate::reports::books::settings::{Tab, show_tab};
+    show_tab(
+        app,
+        if anchor == "bookScenarios" {
+            Tab::Scenarios
+        } else {
+            Tab::Profile
+        },
+    );
+}
+
 /// Headless runs: load what the open section needs before the first frame.
 pub fn prime(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -672,6 +698,9 @@ pub fn prime(app: &mut App) {
     subpage::settle(app);
     // A requested anchor is revealed without the scroll (the snapshot shows the wash).
     if let Some((a, _)) = app.settings.pending_anchor.take() {
+        if current(app) == BOOK {
+            reveal_book_tab(app, a);
+        }
         if let Some(key) = search::reveal_key(app, a) {
             app.settings.open.insert(key, true);
         }
@@ -733,6 +762,29 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     );
     let mut overlays: Vec<El> = Vec::new();
     let body = section_body(app, tk, sec, &mut overlays);
+    let book = app
+        .reports
+        .books
+        .form
+        .base
+        .as_ref()
+        .filter(|_| sec == BOOK && app.reports.books.form.page);
+    let (heading, description) = if let Some(book) = book {
+        (
+            book.label.clone(),
+            format!(
+                "{} · {}",
+                crate::reports::books::model::region_label(&book.tax_country),
+                book.fiat_currency
+            ),
+        )
+    } else {
+        let key = SECTIONS[sec].key;
+        (
+            t(&format!("settings:nav.section.{key}.label")),
+            t(&format!("settings:nav.section.{key}.description")),
+        )
+    };
     let content = col().w_full().padding(tk.r(1.25)).child(
         col()
             .w_full()
@@ -747,24 +799,20 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                     .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                     .border_layout()
                     .child(
-                        text(t(&format!(
-                            "settings:nav.section.{}.label",
-                            SECTIONS[sec].key
-                        )))
-                        .font(tk.tlg(600.0).lh(tk.r(1.125) * 1.25))
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(2),
+                        text(heading)
+                            .wrap()
+                            .w_full()
+                            .font(tk.tlg(600.0).lh(tk.r(1.125) * 1.25))
+                            .color(tk.fg)
+                            .role("heading")
+                            .level(2),
                     )
                     .child(
-                        text(t(&format!(
-                            "settings:nav.section.{}.description",
-                            SECTIONS[sec].key
-                        )))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .max_w(tk.r(48.0)),
+                        text(description)
+                            .font(tk.tsm(400.0))
+                            .color(tk.muted_fg)
+                            .wrap()
+                            .max_w(tk.r(48.0)),
                     ),
             )
             .child(body),
@@ -1155,6 +1203,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-book", |a| {
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
+    }),
+    ("settings-book-scenarios", |a| {
+        open_scene(a, BOOK);
+        crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
+        reveal_book_tab(a, "bookScenarios");
     }),
     ("settings-bitcoin", |a| open_scene(a, BITCOIN)),
     ("settings-lightning", |a| {
@@ -1789,6 +1842,31 @@ pub const SCENES: &[crate::app::Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_book_snapshot_only_opens_the_requested_page_once() {
+        let mut a = crate::app::tests::quiet_app();
+        let reply = crate::scene_reply(
+            json!({
+                "activeWorkspaceId":"w", "activeProfileId":"p",
+                "workspaces":[{"id":"w","profiles":[{"id":"p","name":"Example"}]}]
+            }),
+            None,
+        );
+        on_reply(&mut a, "app.profiles", &reply);
+        assert!(!a.reports.books.form.page);
+        open_section(&mut a, "book#bookScenarios");
+        assert_eq!(
+            a.settings.pending_anchor.map(|(k, _)| k),
+            Some("bookScenarios")
+        );
+        on_reply(&mut a, "app.profiles", &reply);
+        assert!(a.reports.books.form.page);
+        assert_eq!(a.reports.books.form.profile_id, "p");
+        let count = a.pending.len();
+        on_reply(&mut a, "app.profiles", &reply);
+        assert_eq!(a.pending.len(), count);
+    }
 
     #[test]
     fn slugs_and_aliases_resolve() {

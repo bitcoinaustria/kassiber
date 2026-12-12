@@ -12,6 +12,7 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::BOOK, "bookTaxYear", "bookPage.taxYear"),
     (super::BOOK, "bookCostBasis", "bookPage.costBasis"),
     (super::BOOK, "bookHolding", "bookPage.holding"),
+    (super::BOOK, "bookScenarios", "bookPage.scenarios"),
     (
         super::BOOK,
         "coarsePricingReview",
@@ -150,6 +151,7 @@ pub fn anchor_ready(app: &App, anchor: &str) -> bool {
         "bookCountry"
         | "bookTaxYear"
         | "bookCostBasis"
+        | "bookScenarios"
         | "bookHolding"
         | "coarsePricingReview"
         | "bitcoinRails" => app.reports.books.form.page && app.reports.books.form.base.is_some(),

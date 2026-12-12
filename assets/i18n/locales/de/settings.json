@@ -111,6 +111,7 @@
     }
   },
   "bookPage": {
+    "scenarios": "Steuervarianten",
     "country": "Land und Währung",
     "taxYear": "Steuerjahr",
     "costBasis": "Bewertungsmethode",

@@ -111,6 +111,7 @@
     }
   },
   "bookPage": {
+    "scenarios": "Tax scenarios",
     "country": "Country and currency",
     "taxYear": "Tax year",
     "costBasis": "Cost basis method",

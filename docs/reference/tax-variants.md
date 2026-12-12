@@ -1,6 +1,7 @@
 # Comparing tax policies
 
-Open **Settings → Book → Tax scenarios** after processing the journals.
+Open **Settings → Book → Book settings → Tax scenarios** after processing
+the journals. You can also search Settings for **Tax scenarios**.
 Try **Per wallet** and **Whole book** with the same method. To combine
 some of the wallets, choose **Wallet group** and select two or more
 wallets by name. Select a member again to remove it. Use custom rules for
@@ -9,8 +10,13 @@ new holdings in the comparison without editing the saved election.
 
 The default method comes from the saved book. The comparison ignores
 unsaved edits in the rest of the form. You can also choose another method,
-try different fee treatment, or compare the saved scenarios together.
+try different fee treatment, or use **More scenarios** to compare saved
+scenarios together or enter custom rules. The results show the active
+profile and the scenario side by side. **Show entries** reveals the
+affected lots and whether a loss is deductible.
 **Save scenario** records a revision only after the comparison succeeds.
+**History** lists saved scenarios and recent profile changes. Switching
+between tabs keeps your drafts until you close book settings.
 Use the separate [book settings preview](tax.md#book-settings) to change
 a filing choice the registry supports.
 
