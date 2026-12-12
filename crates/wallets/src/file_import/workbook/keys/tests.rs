@@ -290,6 +290,17 @@ fn the_reader_finds_keys_and_descriptors_and_counts_signing_material() {
 
 #[test]
 fn a_mistyped_key_or_descriptor_is_named_but_cannot_be_added() {
+    let wif = bitcoin::PrivateKey::new_uncompressed(
+        bitcoin::secp256k1::SecretKey::from_slice(&[1; 32]).unwrap(),
+        bitcoin::Network::Bitcoin,
+    )
+    .to_wif();
+    let adjacent = format!("{MASTER}/{wif}");
+    assert!(matches!(
+        scan(&adjacent)[1].what,
+        What::Signing("wif_signing_key")
+    ));
+    assert_eq!(masked(&format!("{MASTER}/2/*")), "[redacted-extended-key]");
     let mut cut = multisig();
     let last = cut.pop().unwrap();
     cut.push(if last == 'q' { 'p' } else { 'q' });
@@ -821,11 +832,12 @@ fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
     assert!(!intersect(&parent, &watched(&format!("{}/*", child(2)))));
     // Spending watches /0/* and synthesized /1/* under the zpub encoding.
     let xpub = standard_text(ZPUB);
-    let rows = ["2/*", "3/*", "1/*", "<1;2>/*", "0/123"]
+    let mut rows = ["2/*", "3/*", "1/*", "<1;2>/*", "0/123"]
         .iter()
         .enumerate()
         .map(|(i, path)| row(i + 1, &[("A", &format!("wpkh([aabbccdd]{xpub}/{path})"))]))
         .collect::<Vec<_>>();
+    rows.push(row(6, &[("A", &format!("{MASTER}/2/*")), ("B", MASTER)]));
     let sheet = sheet(&rows, "");
     let (_temp, path) = written("paths.xlsx", &xlsx(&[("Paths", "", sheet)], &[]));
     let f = Fixture {
@@ -836,6 +848,14 @@ fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
     let out = f.keys(json!({"scan_to_index": 1}), Access::Full);
     assert_eq!(key(&out, "K1")["book"]["status"], "partial");
     assert_eq!(key(&out, "K3")["book"]["status"], "in_book");
+    assert_eq!(key(&out, "K6")["usable"], false);
+    assert_eq!(key(&out, "K7")["usable"], true);
+    let suffix = f.plan(json!({"wallets": [{"key":"K6","script_types":["p2wpkh"]}]}));
+    assert_eq!(suffix["ready"], false);
+    assert_eq!(
+        suffix["wallets"][0]["blockers"][0]["code"],
+        "derivation_requires_descriptor"
+    );
     let blocked = f.plan(json!({"wallets": [{"key":"K3"}, {"key":"K4"}, {"key":"K5"}]}));
     assert_eq!(
         blocked["wallets"][0]["blockers"][0]["code"],

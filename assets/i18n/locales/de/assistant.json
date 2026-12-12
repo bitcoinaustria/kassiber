@@ -664,6 +664,7 @@
         "checksum_invalid": "Die Prüfsumme ist ungültig. Prüfe die Originaldatei.",
         "not_a_valid_descriptor": "Der Wallet-Deskriptor ist ungültig.",
         "not_a_valid_key": "Der erweiterte öffentliche Schlüssel ist ungültig.",
+        "derivation_requires_descriptor": "Verwende einen vollständigen Wallet-Deskriptor, um diesen Ableitungspfad zu beobachten.",
         "cosigner_key_only": "Ein einzelner Schlüssel reicht nicht aus. Verwende den vollständigen Multisig-Deskriptor.",
         "not_supported_as_a_wallet": "Kassiber kann diese Wallet mit den vorliegenden Angaben nicht beobachten."
       },

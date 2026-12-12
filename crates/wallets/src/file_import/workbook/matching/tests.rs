@@ -237,6 +237,41 @@ fn ids(rows: &Json) -> Vec<&str> {
 }
 
 #[test]
+fn ranged_link_is_visible_and_requires_a_match_on_the_selected_row() {
+    let notes = sheet(
+        &[(3, vec![text("A3", &named().sale)])],
+        r#"<hyperlinks><hyperlink ref="B2:B10" r:id="rId1"/></hyperlinks>"#,
+    );
+    let bytes = xlsx(
+        &[("Notes", "", notes)],
+        &[(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            relationships(&[("rId1", "hyperlink", "https://example.org/invoice.pdf", true)]),
+        )],
+    );
+    let (_temp, path) = written("links.xlsx", &bytes);
+    let window = view::inspect(&path, &json!({"sheet":1,"start_row":3}), Access::Full).unwrap();
+    assert_eq!(window["links"][0]["cell"], "B2:B10");
+    let target = super::super::Book {
+        conn: &book(),
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let plan = |cell: &str| {
+        super::super::reference::run(
+            &target,
+            &path,
+            &json!({"ref":"L1","sheet":1,"cell":cell,"transaction":"t-sale"}),
+            Access::Full,
+            None,
+        )
+    };
+    assert!(plan("B3").is_ok());
+    assert!(plan("B4").is_err());
+    assert!(plan("C3").is_err());
+}
+
+#[test]
 fn a_txid_is_matched_to_the_books_rows_with_their_review_state() {
     let (conn, n) = (book(), named());
     let (_temp, path) = written("belege.xlsx", &workbook_bytes());

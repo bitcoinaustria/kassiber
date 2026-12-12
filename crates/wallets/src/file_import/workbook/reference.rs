@@ -42,9 +42,11 @@ pub fn run(
     let link = found
         .link(reference)
         .filter(|link| {
-            link.sources
-                .iter()
-                .any(|at| (at.sheet_index, at.row, at.column) == (sheet, row, col))
+            link.sources.iter().any(|at| {
+                at.sheet_index == sheet
+                    && at.range.touches_rows(row, row)
+                    && (at.range.first_column..=at.range.last_column).contains(&col)
+            })
         })
         .ok_or_else(|| invalid("No such link at this cell."))?;
     let url = link.target();
@@ -76,7 +78,7 @@ pub fn run(
     let mut ids = found.txids.iter().filter(|tx| {
         tx.sources
             .iter()
-            .any(|at| at.sheet_index == sheet && at.row == row)
+            .any(|at| at.sheet_index == sheet && at.range.touches_rows(row, row))
     });
     let Some(tx) = ids.next().filter(|_| ids.next().is_none()) else {
         return Err(invalid(

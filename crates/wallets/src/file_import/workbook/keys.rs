@@ -12,7 +12,7 @@
 //! and nothing can act on it.
 use super::artifacts::{Artifacts, Source, Via};
 use super::view::{self, Access};
-use super::{a1, Workbook};
+use super::{Range, Workbook};
 use crate::{descriptors, identify, material};
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pyjson::Value as Py;
@@ -296,6 +296,12 @@ impl Key {
     /// this material (`material::normalize`), with `script_types` for a bare
     /// xpub or tpub.
     pub(super) fn config(&self, script_types: &[&str]) -> Result<Json> {
+        if !self.usable() {
+            return Err(AppError::new(
+                "validation",
+                "This key cannot be watched as written.",
+            ));
+        }
         let options = if self.script_type_open() {
             json!({"script_types": script_types})
         } else {
@@ -674,7 +680,7 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
     let prior = hits.len();
     for found in pattern(
         &EXTENDED,
-        r"(?:\[([0-9a-fA-F]{8})((?:/[0-9]+['hH]?)*)\])?((?:[xyztuv]|[YZUV])(?:pub|prv)[1-9A-HJ-NP-Za-km-z]{90,120})",
+        r"(?:\[([0-9a-fA-F]{8})((?:/[0-9]+['hH]?)*)\])?((?:[xyztuv]|[YZUV])(?:pub|prv)[1-9A-HJ-NP-Za-km-z]{90,120})(?:/[0-9hH'*/<>;]*)?",
     )
     .captures_iter(text)
     {
@@ -688,10 +694,25 @@ pub(super) fn scan(text: &str) -> Vec<Hit> {
             path: format!("m{}", found.get(2).map_or("", |path| path.as_str()))
                 .replace(['\'', 'H'], "h"),
         });
-        if let Some(what) = extended_hit(text, key.start(), key.end(), origin) {
+        if let Some(mut what) = extended_hit(text, key.start(), key.end(), origin) {
+            // A slash can also separate a second secret. Never consume a
+            // partial word (e.g. the leading digit of a WIF) as a path.
+            let end = if bounded(text, key.start(), whole.end()) {
+                whole.end()
+            } else {
+                key.end() + 1
+            };
+            // Only a descriptor specifies how to watch an explicit branch.
+            // Keep the entire expression distinct from a bare account key.
+            if let What::Key(public) = &mut what {
+                if end > key.end() {
+                    public.text.push_str(&text[key.end()..end]);
+                    public.problem.get_or_insert("derivation_requires_descriptor");
+                }
+            }
             hits.push(Hit {
                 start: whole.start(),
-                end: key.end(),
+                end,
                 what,
             });
         }
@@ -923,8 +944,7 @@ impl Found {
                 kind: "bip39_word_list",
                 sources: vec![Source {
                     sheet_index: sheet.index,
-                    row,
-                    column,
+                    range: Range::cell(row, column),
                     via: Via::CellText,
                     link: None,
                     host: None,
@@ -1261,9 +1281,9 @@ fn derivable(key: &Key, network: Option<&str>) -> Option<descriptors::Plan> {
         return None;
     }
     let mut config = key.config(&descriptors::SCRIPT_TYPES).ok()?;
-    if let Some(network) = network.filter(|net| {
+    if let Some(network) = network.filter(|target| {
         key.network
-            .is_none_or(|family| (*net == "main") == (family == "main"))
+            .is_none_or(|family| (*target == "main") == (family == "main"))
     }) {
         config["network"] = json!(network);
     }
@@ -1380,7 +1400,7 @@ fn place(workbook: &Workbook, found: &Artifacts, source: &Source) -> Json {
             .sheet(source.sheet_index)
             .map(|sheet| view::shown(&sheet.name, found, view::MAX_LABEL_TEXT).0),
         "sheet_index": source.sheet_index,
-        "cell": a1(source.row, source.column),
+        "cell": source.range.a1(),
         "via": source.via.as_str(),
     })
 }

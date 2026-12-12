@@ -491,13 +491,14 @@ fn window(
     let mut links = vec![];
     let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
     for link in &found.links {
-        for source in link
-            .sources
-            .iter()
-            .filter(|source| source.sheet_index == sheet.index && inside(source.row))
-        {
+        for source in link.sources.iter().filter(|source| {
+            source.sheet_index == sheet.index && source.range.touches_rows(start, through)
+        }) {
             *classes.entry(link.class.as_str()).or_default() += 1;
-            links.push(((source.row, source.column), Carried::Web(link, source)));
+            links.push((
+                (source.range.first_row, source.range.first_column),
+                Carried::Web(link, source),
+            ));
         }
     }
     for link in sheet
@@ -515,7 +516,7 @@ fn window(
     let carried = |entry: &Carried| match entry {
         Carried::Web(link, source) => {
             let mut out = json!({
-                "cell": a1(source.row, source.column),
+                "cell": source.range.a1(),
                 "ref": link.reference,
                 "class": link.class.as_str(),
                 "host": link.host,
@@ -685,22 +686,22 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
             let mut out = json!({
                 "sheet": sheet.map(|s| shown(&s.name, found, MAX_LABEL_TEXT).0),
                 "sheet_index": source.sheet_index,
-                "cell": a1(source.row, source.column),
+                "cell": source.range.a1(),
                 "via": source.via.as_str(),
             });
             if let Some(link) = &source.link {
                 out["link"] = json!(link);
                 out["host"] = json!(source.host);
             }
-            if let Some(label) = sheet.filter(|_| found.signing.is_empty()).and_then(|s| s.structure.label(source.row, source.column)) {
+            if let Some(label) = sheet.filter(|_| found.signing.is_empty()).and_then(|s| s.structure.label(source.range.first_row, source.range.first_column)) {
                 out["label"] = json!(shown(label, found, MAX_LABEL_TEXT).0);
             }
             // The rest of the row, once per row of an artefact.
-            if rows.insert((source.sheet_index, source.row)) {
-                let context = workbook.row_context(source.sheet_index, source.row);
+            if rows.insert((source.sheet_index, source.range.first_row)) {
+                let context = workbook.row_context(source.sheet_index, source.range.first_row);
                 let others: Vec<_> = context
                     .iter()
-                    .filter(|other| other.column != source.column || source.via == Via::Comment)
+                    .filter(|other| other.column != source.range.first_column || source.via == Via::Comment)
                     .collect();
                 out["context"] = others
                     .iter()

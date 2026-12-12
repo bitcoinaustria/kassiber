@@ -3201,6 +3201,10 @@ reaches its size limit first. Deduplicate by identifier or key reference.
 The manifest describes sheets, hidden state, ranges, suggested tables and
 unread features. The chat inspector can also show bounded row windows with
 stored values, formulas, cached results, comments and link references.
+Links covering multiple cells retain their full range. To save one as a
+reference, select a single cell whose row identifies the book transaction.
+An extended public key with a derivation suffix requires a complete output
+descriptor before Kassiber can plan a wallet for that branch.
 Formulas and macros never run. No links are opened. Known explorer hosts
 can supply transaction identifiers through named query parameters. Private
 document query values and relative hyperlink targets stay local. The matcher compares

@@ -664,6 +664,7 @@
         "checksum_invalid": "The checksum is invalid. Check the original file.",
         "not_a_valid_descriptor": "The wallet descriptor is invalid.",
         "not_a_valid_key": "The extended public key is invalid.",
+        "derivation_requires_descriptor": "Use a complete wallet descriptor to watch this derivation path.",
         "cosigner_key_only": "A single cosigner key is insufficient. Use the complete multisig descriptor.",
         "not_supported_as_a_wallet": "Kassiber cannot watch this wallet as specified."
       },

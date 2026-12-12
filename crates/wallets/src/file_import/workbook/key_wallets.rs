@@ -15,7 +15,7 @@
 //! caller nor the file's addresses state.
 use super::artifacts::Artifacts;
 use super::keys::{self, BookKeys, Key};
-use super::{a1, Access, Book, Workbook};
+use super::{Access, Book, Workbook};
 use crate::file_import::attachment::{digest as canonical_digest, input_version};
 use crate::{config, database_error, descriptors, lifecycle, network};
 use kassiber_envelope::{get, py_str, AppError};
@@ -204,9 +204,7 @@ fn sheet_name(workbook: &Workbook, found: &Artifacts, key: &Key) -> Option<Strin
 }
 
 fn cell_of(key: &Key) -> Option<String> {
-    key.sources
-        .first()
-        .map(|source| a1(source.row, source.column))
+    key.sources.first().map(|source| source.range.a1())
 }
 
 /// The network a new wallet takes: the book's, where the book is bound to

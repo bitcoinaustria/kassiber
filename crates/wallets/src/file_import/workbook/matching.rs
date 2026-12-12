@@ -11,7 +11,7 @@
 use super::artifacts::{Artifacts, Source, Via};
 use super::structure::RowClass;
 use super::view::{self, Access};
-use super::{a1, Cell, CellKind, Workbook};
+use super::{a1, Cell, CellKind, Range, Workbook};
 use crate::identify;
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pyjson::Value as Py;
@@ -411,7 +411,7 @@ struct Dated {
 /// name no transaction, address or invoice; and whether the scan stopped at
 /// its bound.
 fn dated_rows(workbook: &Workbook, found: &Artifacts) -> (Vec<Dated>, bool) {
-    let mut identified: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut identified: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
     let sources = found
         .txids
         .iter()
@@ -419,15 +419,24 @@ fn dated_rows(workbook: &Workbook, found: &Artifacts) -> (Vec<Dated>, bool) {
         .chain(found.addresses.iter().flat_map(|entry| &entry.sources))
         .chain(found.invoices.iter().flat_map(|entry| &entry.sources));
     for source in sources {
-        identified.insert((source.sheet_index, source.row));
+        identified
+            .entry(source.sheet_index)
+            .or_default()
+            .push((source.range.first_row, source.range.last_row));
     }
     let mut out = vec![];
     let mut read = 0;
     for sheet in &workbook.sheets {
+        // Sweep the populated rows without expanding large hyperlink rectangles.
+        let mut spans = identified.remove(&sheet.index).unwrap_or_default();
+        spans.sort_unstable();
+        let mut spans = spans.into_iter().peekable();
+        let mut through = 0;
         for (row, cells) in &sheet.rows {
-            if sheet.structure.class(*row) != RowClass::Data
-                || identified.contains(&(sheet.index, *row))
-            {
+            while let Some((_, end)) = spans.next_if(|(start, _)| start <= row) {
+                through = through.max(end);
+            }
+            if sheet.structure.class(*row) != RowClass::Data || *row <= through {
                 continue;
             }
             if read == MAX_CANDIDATE_ROWS {
@@ -455,8 +464,7 @@ fn dated_rows(workbook: &Workbook, found: &Artifacts) -> (Vec<Dated>, bool) {
             out.push(Dated {
                 source: Source {
                     sheet_index: sheet.index,
-                    row: *row,
-                    column: *column,
+                    range: Range::cell(*row, *column),
                     via: Via::CellText,
                     link: None,
                     host: None,
@@ -889,7 +897,7 @@ fn match_snapshot(
                     "is_match": false,
                     "basis": "same_utc_day_and_exact_amount_one_transaction",
                     "date": row.day,
-                    "date_cell": a1(row.source.row, row.date_column),
+                    "date_cell": a1(row.source.range.first_row, row.date_column),
                     "amount_msat": row.msat,
                     "amount_unit": row.unit,
                     "transaction": stored.get(id),

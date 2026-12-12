@@ -5,7 +5,7 @@
 //! model-facing views name a link by its reference, its class and its host,
 //! never by its text, because a path or a query string can be a credential.
 //! Nothing is fetched.
-use super::{structure, Cell, CellKind, Hyperlink, Workbook};
+use super::{structure, Cell, CellKind, Hyperlink, Range, Workbook};
 use crate::identify;
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -72,8 +72,7 @@ impl Via {
 pub struct Source {
     /// 1-based, as `Sheet::index`.
     pub sheet_index: usize,
-    pub row: usize,
-    pub column: usize,
+    pub range: Range,
     pub via: Via,
     /// The reference of the link it was read out of, if it came from one.
     pub link: Option<String>,
@@ -251,8 +250,7 @@ impl Artifacts {
             for (row, column, _, event) in events {
                 let at = |via| Source {
                     sheet_index: sheet.index,
-                    row,
-                    column,
+                    range: Range::cell(row, column),
                     via,
                     link: None,
                     host: None,
@@ -281,7 +279,11 @@ impl Artifacts {
                             } else {
                                 Via::LinkTarget
                             };
-                            scan.link(target, &at(via), Some(&link.display));
+                            let source = Source {
+                                range: link.range,
+                                ..at(via)
+                            };
+                            scan.link(target, &source, Some(&link.display));
                         }
                     }
                     Event::Text(text) => scan.text(text, &at(Via::Comment), false, true),

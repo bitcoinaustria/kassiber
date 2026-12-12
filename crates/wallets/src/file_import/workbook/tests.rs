@@ -714,7 +714,7 @@ fn artifacts_carry_every_source_and_are_listed_once() {
     let at = |s: &artifacts::Source| {
         (
             s.sheet_index,
-            a1(s.row, s.column),
+            s.range.a1(),
             s.via,
             s.link.clone().unwrap_or_default(),
             s.host.clone().unwrap_or_default(),
@@ -1748,11 +1748,7 @@ fn links_merges_and_formulas_written_by_a_real_writer_are_found() {
     assert_eq!(found.txids[0].txid, tx);
     let source = &found.txids[0].sources[0];
     assert_eq!(
-        (
-            a1(source.row, source.column),
-            source.via,
-            source.host.as_deref()
-        ),
+        (source.range.a1(), source.via, source.host.as_deref()),
         ("C3".to_owned(), Via::LinkTarget, Some("mempool.space"))
     );
     assert_eq!(found.links[0].display.as_deref(), Some("link"));
