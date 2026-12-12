@@ -79,6 +79,8 @@ to the child process in `KASSIBER_DEMO_KEEP_ROOT`. Only a recognized copy
 of the same example under that base can be retained. That copy supplies
 the providers and stays open until the new daemon is ready. If switching
 fails, the old copy remains usable and a retry prunes the unused replacement.
+If you switch books during creation, a late result cannot replace your
+new selection.
 
 The command only removes directories
 with a marker and never follows a symlink. Older markers without an

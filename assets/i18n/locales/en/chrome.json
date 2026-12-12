@@ -963,6 +963,8 @@
     "reset": "Reset demo",
     "preparing": "Preparing the demo book…",
     "startFailed": "The demo book could not be started.",
+    "unknownExample": "The Kassiber CLI returned an unknown demo book.",
+    "differentExample": "The Kassiber CLI returned a different demo book than the one you selected.",
     "leaveFailed": "Could not leave the demo.",
     "resetDone": "The demo book was reset.",
     "providersLost": "The assistant providers set up in the earlier demo could not be carried over. Set them up again in Settings → Assistant.",

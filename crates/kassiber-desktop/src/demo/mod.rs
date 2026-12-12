@@ -105,7 +105,7 @@ pub struct Demo {
     pub(crate) chooser: Option<&'static str>,
     pub active: Option<Session>,
     /// A `projects demo` run in flight.
-    job: Option<Receiver<Result<Session, String>>>,
+    job: Option<DemoJob>,
     pub error: Option<String>,
     saved: Option<Saved>,
     /// The daemon is switching to or from the demo (the tag's and switcher's spinner).
@@ -118,6 +118,11 @@ pub struct Demo {
     /// connections, on the open book without opening a demo. Nothing else treats the book as
     /// the demo: no tag, no Leave or Reset, and Settings writes as usual.
     pub preview: bool,
+}
+
+struct DemoJob {
+    session: u64,
+    result: Receiver<Result<Session, String>>,
 }
 
 impl Demo {
@@ -199,7 +204,7 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
         example: match d["example"].as_str() {
             Some("private") => Example::Private,
             Some("business") | None => Example::Business,
-            _ => return Err("The Kassiber CLI returned an unknown demo book.".into()),
+            _ => return Err(t("chrome:demo.unknownExample")),
         },
         data_root: PathBuf::from(data_root),
         state_root: PathBuf::from(state_root),
@@ -257,7 +262,7 @@ fn run_create(example: Example, keep: Option<&Path>) -> Result<Session, String> 
     let _ = child.wait();
     let session = parse(&body)?;
     if session.example != example {
-        return Err("The Kassiber CLI returned a different demo book.".into());
+        return Err(t("chrome:demo.differentExample"));
     }
     Ok(session)
 }
@@ -271,19 +276,32 @@ fn start(app: &mut App, example: Example) {
     app.demo.error = None;
     let (send, recv) = channel();
     let keep = active_copy(app, example);
+    let lang = app.prefs.lang;
     std::thread::spawn(move || {
+        crate::i18n::set_lang(lang);
         let _ = send.send(run_create(example, keep.as_deref()));
     });
-    app.demo.job = Some(recv);
+    app.demo.job = Some(DemoJob {
+        session: app.session,
+        result: recv,
+    });
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(rx) = &app.demo.job else {
+    poll_job(app, || tx.wake_after(Duration::from_millis(100)))
+}
+
+fn poll_job(app: &mut App, wake: impl FnOnce()) -> bool {
+    let Some(job) = &app.demo.job else {
         return false;
     };
-    match rx.try_recv() {
+    if job.session != app.session {
+        app.demo.job = None;
+        return true;
+    }
+    match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
-            tx.wake_after(Duration::from_millis(100));
+            wake();
             false
         }
         Err(TryRecvError::Disconnected) => {
@@ -844,6 +862,25 @@ mod tests {
         let err = parse(br#"{"kind":"error","error":{"message":"The demo path holds files that are not Kassiber demo copies"}}"#).unwrap_err();
         assert!(err.contains("not Kassiber demo copies"));
         assert!(parse(b"garbage").is_err());
+    }
+
+    #[test]
+    fn a_late_demo_result_does_not_replace_a_newer_book_selection() {
+        let mut app = crate::app::tests::quiet_app();
+        for stale in [true, false] {
+            let (send, result) = channel();
+            app.demo.job = Some(DemoJob {
+                session: app.session,
+                result,
+            });
+            if stale {
+                app.session += 1;
+            }
+            send.send(Err("result".into())).unwrap();
+            assert!(poll_job(&mut app, || panic!("already complete")));
+            assert!(!app.demo.busy());
+            assert_eq!(app.demo.error.as_deref(), (!stale).then_some("result"));
+        }
     }
 
     #[test]

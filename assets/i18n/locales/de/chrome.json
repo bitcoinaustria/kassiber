@@ -963,6 +963,8 @@
     "reset": "Demo zurücksetzen",
     "preparing": "Demo-Buch wird vorbereitet…",
     "startFailed": "Das Demo-Buch konnte nicht gestartet werden.",
+    "unknownExample": "Die Kassiber-CLI hat ein unbekanntes Demo-Buch zurückgegeben.",
+    "differentExample": "Die Kassiber-CLI hat ein anderes als das ausgewählte Demo-Buch zurückgegeben.",
     "leaveFailed": "Die Demo konnte nicht verlassen werden.",
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
     "providersLost": "Die in der vorherigen Demo eingerichteten Assistenten-Provider konnten nicht übernommen werden. Richte sie unter Einstellungen → Assistent erneut ein.",
