@@ -215,6 +215,7 @@ fn test_onboarding_adds_a_books_set_to_an_existing_installation() {
         r[5]["error"]["message"],
         "A books set named 'Main' already exists."
     );
+    assert_eq!(r[5]["error"]["details"]["field"], "workspace_label");
     let mut after = names(&r[6]);
     after.retain(|n| n != "node");
     assert_eq!(after, presets, "the built-in servers stay");

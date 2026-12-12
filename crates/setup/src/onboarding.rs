@@ -222,6 +222,8 @@ impl Config {
                             format!("A books set named '{workspace_label}' already exists."),
                         )
                         .with_hint("Enter a different books set name.")
+                        // Which field is taken: backend conflicts share the code.
+                        .with_details(dict([("field", s("workspace_label"))]))
                     } else {
                         e
                     }
