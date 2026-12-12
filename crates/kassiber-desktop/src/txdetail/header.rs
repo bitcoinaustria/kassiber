@@ -1,6 +1,4 @@
-//! The detail header (TransactionDetailHeader.tsx): back, chips, amount then/now, description,
-//! actions, the process timeline and review checklist; plus the review/quarantine banner and
-//! quarantine classification (TransactionDetailSheet.tsx:526-864, SheetParts.tsx).
+//! Transaction summary, review banners and quarantine classification.
 
 use rune::{Color, El, col, row, text};
 use serde_json::Value;
@@ -11,7 +9,7 @@ use crate::app::{App, Currency};
 use crate::format;
 use crate::i18n::{t, tr};
 use crate::icons as I;
-use crate::theme::{Tk, Tone};
+use crate::theme::Tk;
 use crate::ui::ic;
 
 // ---- Quarantine classification (§2.4) --------------------------------------------------------
@@ -182,40 +180,20 @@ fn review_context(app: &App, o: &Open, r: &Value) -> Option<super::QContext> {
         .filter(|_| o.review.is_some())
 }
 
-/// `transactionFlowStyles`: (text, fill, border) — e.g. incoming `border-emerald-600/20
-/// bg-emerald-50 text-emerald-700 dark:bg-emerald-900/25 dark:text-emerald-300`.
-fn flow_tone(tk: &Tk, fl: Flow) -> (Color, Color, Color) {
-    let h = |x: &str| rune::color::hex(x).unwrap();
-    // (light text, light fill, dark text, dark fill + alpha, border 600)
-    let (lt, lf, dt, df, da, b) = match fl {
-        Flow::Incoming => ("#047857", "#ecfdf5", "#6ee7b7", "#064e3b", 0.25, "#059669"),
-        Flow::Outgoing => ("#b91c1c", "#fef2f2", "#fca5a5", "#7f1d1d", 0.25, "#dc2626"),
-        Flow::Transfer => ("#3f3f46", "#fafafa", "#d4d4d8", "#27272a", 0.70, "#71717a"),
-        Flow::Swap => ("#0369a1", "#f0f9ff", "#7dd3fc", "#0c4a6e", 0.25, "#0284c7"),
-    };
-    if tk.dark {
-        (h(dt), h(df).alpha(da), h(b).alpha(0.2))
-    } else {
-        (h(lt), h(lf), h(b).alpha(0.2))
-    }
-}
-
-/// `HeaderChip` (`Badge variant="outline" className="gap-1 rounded-md"`): `px-2 py-0.5 text-xs
-/// font-medium`, 1 px border.
-fn chip(
-    tk: &Tk,
-    glyph: Option<(&'static rune::Icon, Color)>,
-    label: &str,
-    fg: Color,
-    bg: Color,
-    border: Color,
-) -> El {
-    let _ = (bg, border);
-    let mut c = row().gap(tk.r(0.25)).center_y();
-    if let Some((g, ink)) = glyph {
-        c = c.child(ic(g, tk.r(0.75), ink));
-    }
-    c.child(text(label.to_owned()).font(tk.txs(500.0)).color(fg))
+/// Navigating back belongs with the panel controls, even in a narrow sheet.
+pub(super) fn back_button(tk: &Tk, o: &Open) -> Option<El> {
+    (!o.trail.is_empty()).then(|| {
+        super::widgets::icon_button(
+            tk,
+            "txd-back",
+            super::widgets::Variant::Ghost,
+            tk.r(2.0),
+            &I::ARROW_LEFT,
+            tk.r(1.0),
+            t("transactions:detailHeader.back"),
+        )
+        .on_press(super::back)
+    })
 }
 
 /// `networkLabel(paymentMethod)`.
@@ -337,82 +315,38 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         _ => None,
     };
 
-    // Top row: back, chips.
-    let mut top = row().w_full().gap(tk.r(0.375)).center_y().flex_wrap();
-    if let Some(prev) = o.trail.last() {
-        let label = draft::short_txid(prev);
-        // A Ghost `Xs` button with the previous transaction's short id after its label.
-        top = top.child(
-            super::widgets::button(
-                tk,
-                "txd-back",
-                super::widgets::Variant::Ghost,
-                super::widgets::Size::Xs,
-                Some(&I::ARROW_LEFT),
-                &t("transactions:detailHeader.back"),
-                true,
-            )
-            .label(format!("{} {label}", t("transactions:detailHeader.back")))
-            .on_press(super::back)
-            .child(super::widgets::sens(
-                tk,
-                label,
-                tk.txs(500.0).mono(),
-                tk.muted_fg,
-                hide,
-            )),
-        );
-    }
-    let (ffg, fbg, fbd) = flow_tone(tk, fl);
-    top = top.child(chip(tk, None, &fl.label(), ffg, fbg, fbd));
-    top = top.child(chip(
-        tk,
-        Some((&I::NETWORK, tk.muted_fg)),
-        &network_label(r),
-        tk.fg,
-        Color::TRANSPARENT,
-        tk.border,
-    ));
+    let network = network_label(r);
+    let summary = if network.trim().is_empty() {
+        fl.label()
+    } else {
+        format!("{} · {}", fl.label(), network.trim())
+    };
+    let mut top = row().w_full().gap(tk.r(0.75)).center_y().flex_wrap().child(
+        text(summary)
+            .font(tk.txs(500.0))
+            .color(tk.muted_fg)
+            .min_w(0.0)
+            .wrap(),
+    );
+    // Review has a separate banner. Keep chain warnings distinct from the summary.
     let status = displayed_status(o, r);
     let conf = f(r, "conf").unwrap_or(0.0);
-    // "Needs review" is the Review page's work state: the banner says what needs doing, so the
-    // chip only names what the chain says (failed, or pending with confirmations).
     if !(status == "completed" || status == "review" || (status == "pending" && conf <= 0.0)) {
-        let (glyph, tone): (&'static rune::Icon, Tone) = match status.as_str() {
-            "failed" => (&I::CIRCLE_X, tk.alert),
-            "review" => (&I::ROTATE_CCW, tk.info),
-            "completed" => (&I::CIRCLE_CHECK, tk.good),
-            _ => (&I::CLOCK, tk.warn),
+        let (glyph, tone) = if status == "failed" {
+            (&I::CIRCLE_X, tk.alert)
+        } else {
+            (&I::CLOCK, tk.warn)
         };
-        top = top.child(chip(
-            tk,
-            Some((glyph, tone.text)),
-            &t(draft::status_key(&status)),
-            tone.text,
-            tone.bg,
-            tone.border,
-        ));
-    }
-
-    // Actions (right, `gap-2`): "Ask about this" (AI on) and the explorer button. Docked, they
-    // sit in the panel's tab bar (`record_actions`); only the sheet, which has no bar, keeps
-    // them here with its close button.
-    let mut actions = row().gap(tk.r(0.5)).center_y();
-    if sheet {
-        actions = actions.children(record_actions(app, tk, r, false));
-    }
-    if sheet {
-        actions = actions.child(
-            super::widgets::icon_button(
-                tk,
-                "txd-close",
-                super::widgets::Variant::Ghost,
-                tk.r(2.0),
-                &I::X,
-                tk.r(1.0),
-                t("transactions:detailHeader.close"),
-            )
-            .on_press(super::close),
+        top = top.child(
+            row()
+                .gap(tk.r(0.25))
+                .center_y()
+                .child(ic(glyph, tk.r(0.75), tone.text))
+                .child(
+                    text(t(draft::status_key(&status)))
+                        .font(tk.txs(500.0))
+                        .color(tone.text),
+                ),
         );
     }
 
@@ -621,31 +555,38 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             ),
     );
 
-    // `SheetHeader border-b`: `px-4 pt-5 pb-4 sm:px-6 sm:pt-6`, `justify-between gap-4`; chips
-    // `mb-2`, description `mt-1`.
-    let _ = sheet;
     col()
         .key("txd-header")
         .w_full()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(
+        .px(tk.r(1.5))
+        .pt(tk.r(if sheet { 0.75 } else { 1.5 }))
+        .pb(tk.r(1.0))
+        .children(sheet.then(|| {
             row()
                 .w_full()
-                .px(tk.r(1.5))
-                .pt(tk.r(1.5))
-                .pb(tk.r(1.0))
-                .gap(tk.r(1.0))
-                .items_start()
+                .center_y()
+                .gap(tk.r(0.5))
+                .mb(tk.r(0.75))
+                .children(back_button(tk, o))
+                .child(row().grow(1.0))
+                .children(record_actions(app, tk, r, false))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(top.mb(tk.r(0.5)))
-                        .child(title)
-                        .child(desc.mt(tk.r(0.25))),
+                    super::widgets::icon_button(
+                        tk,
+                        "txd-close",
+                        super::widgets::Variant::Ghost,
+                        tk.r(2.0),
+                        &I::X,
+                        tk.r(1.0),
+                        t("transactions:detailHeader.close"),
+                    )
+                    .on_press(super::close),
                 )
-                .children(sheet.then_some(actions)),
-        )
+        }))
+        .child(top.mb(tk.r(0.5)))
+        .child(title)
+        .child(desc.mt(tk.r(0.25)))
 }
 
 impl Tk {

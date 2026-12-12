@@ -1,4 +1,28 @@
 {
+  "collateral": {
+    "post": "Kreditsicherheit",
+    "retry": "Kreditsicherheit erneut prüfen",
+    "return": "Rückgabe der Sicherheit",
+    "possible": "Mögliche Rückgabe",
+    "posted": "Sicherheit gestellt",
+    "received": "Sicherheit zurückerhalten",
+    "balance": "Noch offen · {{amount}}",
+    "destination": "Ziel der Sendung",
+    "via": "Mögliche Escrow-Adresse",
+    "held": "Prüfe die Verknüpfungen und die offene Differenz. Abschließende Berichte bleiben gesperrt.",
+    "check": "{{amount}} vom {{date}} prüfen",
+    "none": "Keine passende Buchung gefunden. Prüfe die Sendung und die bisherigen Verknüpfungen.",
+    "postEffect": "Du bestätigst, dass die {{amount}} weiterhin dir gehören. Anschaffungskosten und Datum bleiben erhalten.",
+    "returnEffect": "Die {{amount}} kommen aus deiner Sicherheit zurück. Anschaffungskosten und Datum bleiben erhalten.",
+    "short": "{{amount}} bleiben offen. Abschließende Berichte bleiben gesperrt, bis du die Differenz geklärt hast.",
+    "cancel": "Zurück",
+    "confirm": "Buchung bestätigen",
+    "path": "Der lokale Transaktionsverlauf führt zu dieser Sicherheit.",
+    "exact": "Der Betrag entspricht genau einer offenen Sicherheit. Prüfe die Zuordnung.",
+    "new": "Neue Sicherheit",
+    "topup": "Aufstocken",
+    "review": "Prüfen"
+  },
   "route": {
     "unavailable": {
       "title": "Transaktionen nicht verfügbar",
@@ -23,7 +47,7 @@
     "layerTransition": "Bitcoin-Swap"
   },
   "detailHeader": {
-    "back": "Zurück zu",
+    "back": "Zurück zur vorherigen Transaktion",
     "valueThen": "Marktwert damals",
     "valueNow": "Marktwert jetzt",
     "unassignedWallet": "Nicht zugeordnete Wallet",
@@ -1149,7 +1173,7 @@
     "note": "Notiz",
     "notePlaceholder": "Beleg, Rechnung, Gegenpartei oder Prüfkontext",
     "loanRole": "Darlehensrolle",
-    "loanRoleHint": "Markiere das als Teil eines BTC-Darlehens: Kapital oder Sicherheit. Gilt sofort; die passenden Teile verknüpfst du im Tab „Verknüpft“."
+    "loanRoleHint": "Änderungen hier gelten sofort. Zusammengehörige Buchungen findest du unter „Verknüpft“."
   },
   "linked": {
     "pairedMovement": "Verknüpfte Bewegung",
@@ -1299,7 +1323,7 @@
     "count": "{{count}} Best."
   },
   "networkLabel": {
-    "onChain": "Bitcoin · on-chain"
+    "onChain": "Bitcoin on-chain"
   },
   "dirty": {
     "unsavedChange": "Nicht gespeicherte Änderung"

@@ -15,6 +15,7 @@ use crate::i18n::{t, tc};
 use crate::theme::Tk;
 
 pub mod actions;
+pub mod collateral;
 pub mod dialogs;
 pub mod draft;
 pub mod graph;
@@ -138,6 +139,8 @@ pub struct Reuse {
 }
 
 pub struct Open {
+    pub collateral: collateral::Review,
+    pub collateral_first: bool,
     /// `App::book_generation` this panel's record was read for (None before its first read): a
     /// book refresh since (an exclusion in the table, reprocessed journals) re-reads it. The
     /// first generation is 0 too, so 0 cannot also mean unread.
@@ -212,6 +215,8 @@ impl Open {
     pub(crate) fn new(query: &str, tab: Tab, trail: Vec<String>) -> Open {
         let empty = draft::baseline(&Value::Null);
         Open {
+            collateral: Default::default(),
+            collateral_first: false,
             generation: None,
             serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             query: query.to_owned(),
@@ -467,6 +472,7 @@ fn park_active(app: &mut App) {
         .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
+        o.collateral = Default::default();
         let d = &app.detail;
         o.split_text = [
             d.split_out.text.clone(),
@@ -818,6 +824,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             app.detail.loans_generation = app.book_generation;
         }
         return;
+    }
+    if tag == "txd.collateral" {
+        return collateral::on_reply(app, r);
     }
     // Every save reply drains its queued entry, even after the last tab closed.
     if tag == "txd.save" {

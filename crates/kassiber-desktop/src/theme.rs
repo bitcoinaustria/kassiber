@@ -74,7 +74,6 @@ pub struct Tk {
     pub good: Tone,
     pub warn: Tone,
     pub alert: Tone,
-    pub info: Tone,
     pub sky: Tone,
     // Chart.
     pub chart_btc: Color,
@@ -134,12 +133,6 @@ impl Tk {
                     border: h("#ef4444").alpha(0.25),
                     text: h("#fca5a5"),
                     solid: h("#f87171"),
-                },
-                info: Tone {
-                    bg: h("#3b82f6").alpha(0.12),
-                    border: h("#3b82f6").alpha(0.25),
-                    text: h("#93c5fd"),
-                    solid: h("#60a5fa"),
                 },
                 sky: Tone {
                     bg: h("#0ea5e9").alpha(0.12),
@@ -201,12 +194,6 @@ impl Tk {
                     border: h("#ef4444").alpha(0.25),
                     text: h("#b91c1c"),
                     solid: h("#dc2626"),
-                },
-                info: Tone {
-                    bg: h("#3b82f6").alpha(0.12),
-                    border: h("#3b82f6").alpha(0.25),
-                    text: h("#1d4ed8"),
-                    solid: h("#2563eb"),
                 },
                 sky: Tone {
                     bg: h("#0ea5e9").alpha(0.12),

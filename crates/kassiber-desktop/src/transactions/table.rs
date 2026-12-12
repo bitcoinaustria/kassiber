@@ -811,6 +811,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     }
     for (key, label, target) in loans {
         let id = c.clone();
+        let review = r.asset == "BTC" && matches!(target, "collateral" | "returned");
         add(
             &mut p,
             key,
@@ -820,6 +821,11 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
             Box::new(move |e| {
                 let id = id.clone();
                 e.on_press(move |s: &mut App| {
+                    if review {
+                        open_detail(s, &id, "classify");
+                        crate::txdetail::collateral::start(s);
+                        return;
+                    }
                     s.txs.popup = None;
                     s.send(
                         "ui.loans.mark",
