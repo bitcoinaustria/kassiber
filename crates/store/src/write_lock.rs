@@ -66,15 +66,18 @@ pub struct WriteLock<'c> {
     conn: &'c Connection,
     name: &'static str,
     open: bool,
+    outermost: bool,
 }
 
 impl<'c> WriteLock<'c> {
     pub fn begin(conn: &'c Connection, name: &'static str) -> rusqlite::Result<Self> {
+        let outermost = conn.is_autocommit();
         begin_write_savepoint(conn, name)?;
         Ok(Self {
             conn,
             name,
             open: true,
+            outermost,
         })
     }
 
@@ -84,13 +87,25 @@ impl<'c> WriteLock<'c> {
 
     /// Releases the savepoint: commits when it is the outermost transaction.
     pub fn commit(mut self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(&format!("RELEASE {}", self.name))?;
         self.open = false;
-        self.conn.execute_batch(&format!("RELEASE {}", self.name))
+        Ok(())
     }
 
     pub fn rollback(mut self) -> rusqlite::Result<()> {
+        self.undo()?;
         self.open = false;
-        self.conn.execute_batch(&rollback(self.name))
+        Ok(())
+    }
+
+    fn undo(&self) -> rusqlite::Result<()> {
+        // RELEASE can still need an exclusive lock after ROLLBACK TO.
+        // Only end the transaction if we opened it.
+        if self.outermost {
+            self.conn.execute_batch("ROLLBACK")
+        } else {
+            self.conn.execute_batch(&rollback(self.name))
+        }
     }
 }
 
@@ -105,7 +120,7 @@ impl std::ops::Deref for WriteLock<'_> {
 impl Drop for WriteLock<'_> {
     fn drop(&mut self) {
         if self.open {
-            let _ = self.conn.execute_batch(&rollback(self.name));
+            let _ = self.undo();
         }
     }
 }
@@ -290,6 +305,28 @@ mod tests {
                 Some("rusqlite")
             );
         }
+    }
+
+    #[test]
+    fn busy_commit_discards_pending_writes_before_retry() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("busy.db");
+        let writer = Connection::open(&path).unwrap();
+        writer.busy_timeout(Duration::ZERO).unwrap();
+        writer
+            .execute_batch("PRAGMA journal_mode=DELETE; CREATE TABLE settings(key,value)")
+            .unwrap();
+        let reader = Connection::open(path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT * FROM settings")
+            .unwrap();
+        let batch = WriteLock::begin(&writer, "batch").unwrap();
+        batch
+            .execute_batch("INSERT INTO settings VALUES ('probe','pending')")
+            .unwrap();
+        assert!(busy(&batch.commit().unwrap_err()));
+        assert!(writer.is_autocommit());
+        assert_eq!(probe(&writer), None);
     }
 
     #[test]
