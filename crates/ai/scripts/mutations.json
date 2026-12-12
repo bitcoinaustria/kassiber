@@ -258,8 +258,8 @@
   {
     "id": "B-mutate-stale-context",
     "file": "crates/ai/src/mutate.rs",
-    "find": "        assert_scope(book, &data_root, state)?;\n        write(book, state)",
-    "replace": "        write(book, state)",
+    "find": "        assert_scope(book, &data_root, state)?;\n        // Only a successful capture",
+    "replace": "        // Only a successful capture",
     "expect_failing": [
       "mutating_tools_check_the_frozen_project_and_book"
     ],

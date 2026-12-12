@@ -573,7 +573,9 @@ until that process stops. `kassiber status` reports the effective root.
 - `<state-root>/projects/<project>/data/kassiber.sqlite3` — project SQLite DB.
   Contains the books/profiles in that project: descriptors, xpubs, addresses,
   transactions, metadata, rates cache, backend definitions/defaults, and any
-  stored backend credentials. Versioned BDK/LWK observer state and opaque LWK
+  stored backend credentials. The same database holds edit history, custody
+  reviews, journal entries and quarantines, filing records, evidence links
+  and attachment metadata. Versioned BDK/LWK observer state and opaque LWK
   values live only in this database; the bindings receive no path and may not
   create a side database, wallet file, cache, or state directory. These derived
   rows are excluded from diagnostics, audit packages, and AI/desktop payloads.
@@ -641,13 +643,20 @@ until that process stops. `kassiber status` reports the effective root.
   manifest for the project path layout. Not secret by itself, but it reveals
   where the rest of that project lives.
 - `<state-root>/projects/<project>/attachments/` — managed attachment store for
-  copied local files. URL attachments are stored as literal references in the
-  database and are not fetched. Attachment files are plaintext unless the user
-  protects the project directory with OS or volume encryption.
+  copied local files. Transaction files use
+  `<profile-id>/<attachment-id>-<sanitized-name>`. The name can reveal
+  information. The database holds the relative path, size, SHA-256 digest
+  and links. Reusing an attachment makes an independent copy so removal
+  cannot break another transaction. URL attachments remain literal references
+  in the database and are never fetched. Managed file contents are plaintext
+  unless the user protects the project directory with OS or volume encryption.
 - `<state-root>/projects/<project>/exports/` — generated reports and handoff
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
+- `<state-root>/projects/<project>/data/ai-checkpoints/` holds up to five
+  [encrypted restore points](#automatic-ai-restore-points). File names reveal
+  the creation time. File sizes and count are visible without unlocking.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -695,6 +704,40 @@ personal financial data:
 - The assistant sees masked IBANs, a counterparty only as a curated exchange
   name, and no remittance text or bank reference, in every tool result that
   can carry bank evidence. Accepting or rejecting a match is consent-gated.
+
+### Automatic AI restore points
+
+On an encrypted project the first approved mutating tool in a chat turn, or
+each approved MCP write, takes a local project snapshot before the action.
+This includes automatic approvals. A failed capture stops the write. A
+failed or no-op tool can still leave a point. Reads, rejected proposals,
+ordinary CLI commands and manual desktop edits do not trigger this mechanism.
+Unencrypted projects get no automatic copy.
+
+The writer reserves the database, makes a SQLCipher hot copy and streams
+it with managed attachments, `config/backends.env` and `config/settings.json`
+through in-process age encryption. Both layers use the database passphrase
+from capture time. No plaintext tar is created during capture. The archive
+excludes exports, earlier points, external originals, OS keychain values
+and files a chat has only staged. Automatic capture does no network I/O.
+An unsupported file, a member over 4 GiB or insufficient space can block
+the write. Budget space for five full copies plus a new archive and a
+temporary database while saving. The oldest copies are pruned after publication.
+
+**Settings → Data & storage** lists sizes and lets you preview or delete a
+point. It also checks for conventional plaintext migration copies and
+retained restore folders by name. This is a local warning, not an exhaustive
+scan. Password rotation and chat deletion leave earlier copies intact.
+Incognito skips saving the conversation but a book change still creates a
+point. To retire an old password, account for copies on other disks and in
+OS backups too. Keep a separate encrypted backup before a long investigation.
+
+The [desktop restore](daemon.md#desktop-backup-and-restore) replaces every
+book in the project. Its private staging area can contain plaintext evidence.
+Current files, including exports, move to a retained `pre-restore-*` directory.
+That directory is outside the five-point limit. A restore cannot retract
+information already sent to a provider, undo network requests or recall
+files exported elsewhere.
 
 ### At-rest encryption — passphrase-gated SQLCipher (V4.1)
 
@@ -958,8 +1001,9 @@ OpenTelemetry collector only when `RUNE_PERF=1` or
   text reaches the system's notification store, the lock screen or mirrored
   devices, whatever **Hide amounts** is set to. A test scans every body and
   fails if any other module talks to the notification service.
-- **OS backups.** An encrypted book is ciphertext on disk, and Time Machine may
-  back it up. With **Keep unencrypted books out of Time Machine** (Settings →
+- **OS backups.** Time Machine may back up the encrypted database along with
+  readable attachments, configuration, exports and recovery copies. With
+  **Keep unencrypted books out of Time Machine** (Settings →
   Data, on by default) Kassiber sets the per-item exclusion attribute
   `com.apple.metadata:com_apple_backup_excludeItem` (what `tmutil
   addexclusion` writes; no administrator rights, no change to Time Machine

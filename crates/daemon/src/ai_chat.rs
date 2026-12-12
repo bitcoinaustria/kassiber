@@ -121,6 +121,7 @@ fn validation(message: impl Into<String>) -> AppError {
 type BookCall = Box<dyn FnOnce(&mut HostBook<'_>) -> BookReply + Send>;
 
 enum BookReply {
+    Checkpoint(Result<Option<String>, ToolError>),
     Unit(Result<(), ToolError>),
     Bool(Result<bool, ToolError>),
     Pair(Result<(Value, Value), ToolError>),
@@ -177,6 +178,10 @@ macro_rules! answer {
 }
 
 impl AiBook for ProxyBook {
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        answer!(self, Checkpoint, |book: &mut HostBook<'_>| book
+            .before_write())
+    }
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError> {
         let data_root = data_root.to_owned();
         answer!(self, Bool, |book: &mut HostBook<'_>| book

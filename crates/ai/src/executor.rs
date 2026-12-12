@@ -342,6 +342,10 @@ pub struct Maintenance {
 /// What a read needs from the open book. Implemented by the daemon; every
 /// method runs on its request loop.
 pub trait Book {
+    /// Opaque local restore point, if this book is encrypted.
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        Ok(None)
+    }
     /// `_assert_ai_runtime_database_scope`: whether the open database is the
     /// one `data_root` names.
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError>;

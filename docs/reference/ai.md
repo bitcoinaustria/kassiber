@@ -1618,6 +1618,20 @@ book than the conversation's. A hint that names a plan tool (component, custody 
 import rollback inverses), carries its own `expected_scope`, or names a kind
 outside the allowlist gets no button; the assistant can still take it back.
 
+On encrypted projects, **Review restore point** opens the pre-write snapshot
+for this turn. A saved answer keeps the local point ID and an ordered list
+of successful mutating tool calls, including repeats. These count calls,
+not changed rows. Transaction edit references open that event in History
+for a field or event revert. They never replay stored arguments. Other
+changes use the live card or their normal review plan. If a conversation
+has several points, its latest such answer also links to the first recorded
+one. A deleted or expired point cannot be used. Interrupted work may leave
+a point only in **Settings → Data & storage**.
+
+**Restore replaces the whole project**, including manual changes and other
+books since capture. The five-point limit is shared across chats and MCP
+calls. See [retention, passwords and recovery](privacy-and-security.md#automatic-ai-restore-points).
+
 Two review decisions get the same treatment. Resolving a held transaction
 (`ui.journals.quarantine.resolve`) names the transaction (the group's root when
 the call names a `root:` group), why it is held when the review page knows the

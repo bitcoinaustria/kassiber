@@ -1751,6 +1751,25 @@ impl Book for RealBook {
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         kassiber_backup::desktop::fingerprint(self.conn()?, Path::new(&self.data_root), project)
     }
+    fn ai_checkpoint(&self) -> Result<Option<String>, AppError> {
+        if !self.book.as_ref().is_some_and(StoredBook::encrypted) {
+            return Ok(None);
+        }
+        let failed = || {
+            AppError::new(
+                "checkpoint_failed",
+                "The change was stopped because an encrypted restore point could not be saved.",
+            )
+            .with_hint("Check available disk space and permissions in Data & storage.")
+        };
+        let pass = self.db_passphrase.as_ref().ok_or_else(failed)?;
+        kassiber_backup::checkpoint::create(self.conn()?, Path::new(&self.data_root), pass.expose())
+            .map(Some)
+            .map_err(|_| failed())
+    }
+    fn checkpoint_counts(&self) -> Result<Value, AppError> {
+        kassiber_backup::checkpoint::counts(self.conn()?)
+    }
     fn backup_summary(&self) -> Result<Value, AppError> {
         kassiber_backup::desktop::summary(self.conn()?)
     }

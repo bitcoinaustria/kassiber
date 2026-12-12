@@ -323,16 +323,21 @@ pub fn stored_messages(v: &Value) -> Vec<Msg> {
         };
         let content = m["content"].as_str().unwrap_or_default();
         let finish = m["finish_reason"].as_str();
-        if content.is_empty()
-            && !(role == Role::Assistant && finish == Some("tool_loop_max_iterations"))
-        {
+        let prov = &m["provenance"];
+        let has_action = role == Role::Assistant
+            && (finish == Some("tool_loop_max_iterations") || prov["restore_point"].is_string());
+        if content.is_empty() && !has_action {
             continue;
         }
         let mut msg = Msg::new(format!("stored-{i}"), role, content);
-        let prov = &m["provenance"];
         if role == Role::Assistant {
             msg.finish_reason = finish.map(str::to_owned);
             msg.status = super::stream::terminal_status(finish, false);
+            if let Some(id) = prov["restore_point"].as_str() {
+                msg.provenance = Some(
+                    serde_json::json!({"restore_point":id,"write_actions":prov["write_actions"]}),
+                );
+            }
             msg.notices = prov["notices"]
                 .as_array()
                 .into_iter()

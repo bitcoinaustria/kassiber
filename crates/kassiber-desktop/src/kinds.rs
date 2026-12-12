@@ -201,6 +201,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.projects.list",
     "ui.projects.create",
     "ui.projects.select",
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.backup.export",
     "ui.backup.preview",
     "ui.backup.apply",

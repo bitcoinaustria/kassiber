@@ -638,6 +638,14 @@ starts from `0d4fbc28`; the complete service slice remains open.
   [native continuation](docs/reference/rust-shell.md#desktop-backup-continuation-r5),
   including scoped previews, cancellation and locked safe restore. Compressed
   archives, hardlink export and remaining archive/platform parity remain open.
+- [x] Add [encrypted AI restore points](docs/reference/privacy-and-security.md#automatic-ai-restore-points)
+  for chat and MCP writes, desktop preview and removal, and per-turn history
+  with navigation to transaction edits.
+- [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
+  references in SQLCipher, stream authenticated files through a shared store,
+  and verify migration, crash recovery, backup, rotation and deletion. Preserve
+  independent attachment identities. Measure duplicate bytes before sharing
+  immutable encrypted files across restore points. Keep explicit exports portable.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.
@@ -3238,9 +3246,10 @@ on the CLI, daemon and desktop.
   return `resume_required` or `missing_database` instead of creating a new
   plaintext DB when the file is missing (interrupted `secrets init`, unmounted
   volume). An agent's `status` currently answers "run `kassiber init`".
-- [ ] Surface and clean up plaintext leftovers: `kassiber.pre-encryption.sqlite3.bak`
+- [ ] Extend the desktop's migration-copy warning to cover legacy locations.
+  Surface and clean up plaintext leftovers: `kassiber.pre-encryption.sqlite3.bak`
   and `backends.env.pre-credentials-migration-*.bak` in `secrets status`,
-  startup warnings, and the desktop, with a cleanup command after
+  and startup warnings, with a cleanup command after
   `secrets verify`. Stage backup/restore/export temp trees inside the project,
   and create project dirs 0700 and DB/attachment/export/transcript files 0600
   regardless of umask.

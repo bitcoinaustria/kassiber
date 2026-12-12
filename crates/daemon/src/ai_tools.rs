@@ -93,6 +93,13 @@ fn resolved(path: &Path) -> std::path::PathBuf {
 }
 
 impl AiBook for HostBook<'_> {
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        self.daemon
+            .book_mut()
+            .map_err(tool_error)?
+            .ai_checkpoint()
+            .map_err(tool_error)
+    }
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError> {
         let facts = self
             .daemon

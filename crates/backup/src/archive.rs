@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-const MAX_MEMBER: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_MEMBER: u64 = 4 * 1024 * 1024 * 1024;
 
 pub(crate) fn finish(mut tar: tar::Builder<File>) -> Result<()> {
     tar.finish().map_err(io_error)?;
@@ -193,7 +193,7 @@ pub fn regular_count(root: &Path) -> Result<usize> {
 }
 
 pub(crate) fn append_tree(
-    tar: &mut tar::Builder<File>,
+    tar: &mut tar::Builder<impl std::io::Write>,
     root: &Path,
     prefix: &str,
 ) -> Result<usize> {
@@ -222,7 +222,7 @@ pub(crate) fn append_tree(
 }
 
 pub(crate) fn append_file(
-    tar: &mut tar::Builder<File>,
+    tar: &mut tar::Builder<impl std::io::Write>,
     source: &Path,
     name: impl AsRef<Path>,
 ) -> Result<()> {
@@ -241,7 +241,7 @@ pub(crate) fn append_file(
 }
 
 fn append_metadata(
-    tar: &mut tar::Builder<File>,
+    tar: &mut tar::Builder<impl std::io::Write>,
     header: &mut tar::Header,
     metadata: &fs::Metadata,
     name: &Path,
@@ -253,7 +253,7 @@ fn append_metadata(
         name.as_os_str().as_bytes().to_vec()
     };
     #[cfg(not(unix))]
-    let mut name = name.to_string_lossy().as_bytes().to_vec();
+    let mut name = name.to_string_lossy().replace('\\', "/").into_bytes();
     if header.entry_type().is_dir() && !name.ends_with(b"/") {
         name.push(b'/');
     }
@@ -295,7 +295,11 @@ fn append_metadata(
     header.set_cksum();
     tar.append(header, contents).map_err(io_error)
 }
-pub(crate) fn append_bytes(tar: &mut tar::Builder<File>, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn append_bytes(
+    tar: &mut tar::Builder<impl std::io::Write>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<()> {
     let mut header = tar::Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o600);

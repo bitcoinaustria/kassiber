@@ -18,7 +18,9 @@ use crate::ui::error_line;
 
 #[derive(Default)]
 pub struct Backup {
-    /// "export" | "restore" while the passphrase step shows.
+    inventory: Option<Value>,
+    point: Option<String>,
+    /// "export", "restore" or "checkpoint" while the passphrase step shows.
     pub mode: Option<&'static str>,
     pub pass: TextEdit,
     pub second: TextEdit,
@@ -34,6 +36,7 @@ pub struct Backup {
 
 fn error_key(code: &str) -> Option<&'static str> {
     Some(match code {
+        "checkpoint_unavailable" => "settings:backup.unavailable",
         "invalid_backup" | "missing_backup" => "settings:backup.errors.invalid",
         "backup_passphrase_required" => "settings:backup.errors.passphrase",
         "invalid_backup_destination" | "backup_export_failed" | "unsafe_restore_target" => {
@@ -69,6 +72,7 @@ fn reset(app: &mut App) {
     }
     let b = &mut app.settings.backup;
     b.preview = None;
+    b.point = None;
     b.pass = TextEdit::new("");
     b.second = TextEdit::new("");
     b.confirm = TextEdit::new("");
@@ -104,6 +108,30 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
     };
     match tag {
+        "settings.points" => {
+            if r.error.is_some() {
+                app.settings.backup.inventory = None;
+                app.settings.backup.error = Some(t("settings:backup.unavailable"));
+            } else {
+                if app.settings.backup.point.as_ref().is_some_and(|id| {
+                    !r.data["checkpoints"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|p| p["id"].as_str() == Some(id.as_str()))
+                }) {
+                    reset(app);
+                    app.settings.backup.error = Some(t("settings:backup.unavailable"));
+                }
+                app.settings.backup.inventory = Some(r.data.clone());
+            }
+        }
+        "settings.point_remove" => {
+            if r.error.is_some() {
+                failure(app);
+            }
+            load_points(app);
+        }
         "settings.backup_export" => {
             app.settings.backup.pass = TextEdit::new("");
             app.settings.backup.second = TextEdit::new("");
@@ -128,6 +156,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "settings.backup_apply" => {
             if r.error.is_some() {
+                if code == "stale_backup_preview" {
+                    app.settings.backup.preview = None;
+                    app.settings.backup.confirm = TextEdit::new("");
+                }
                 failure(app);
             } else {
                 app.settings.backup.preview = None;
@@ -188,12 +220,53 @@ fn preview(app: &mut App, tx: &mut Tx) {
     });
 }
 
+pub fn load_points(app: &mut App) {
+    send(app, "ui.backup.checkpoints", Value::Null, "settings.points");
+}
+
+/// Opening a point never applies it or submits credentials.
+pub fn review_point(app: &mut App, id: &str) {
+    if app.settings.is_busy("settings.backup_apply")
+        || app.settings.is_busy("settings.backup_preview")
+    {
+        return;
+    }
+    super::open_section(app, "data#backup");
+    if !app.shell.settings_open || super::current(app) != super::DATA {
+        return;
+    }
+    reset(app);
+    let b = &mut app.settings.backup;
+    b.mode = Some("checkpoint");
+    b.point = Some(id.to_owned());
+    b.message = None;
+}
+
+fn point_time(id: &str) -> String {
+    let Some(ms) = id
+        .split_once('-')
+        .and_then(|(stamp, _)| stamp.parse::<i64>().ok())
+        .filter(|n| (0..10_000_000_000_000).contains(n))
+    else {
+        return t("settings:backup.unavailable");
+    };
+    let secs = ms / 1000;
+    let date = crate::format::Day::from_epoch_days(secs / 86400).iso();
+    format!(
+        "{date} {:02}:{:02}:{:02} UTC",
+        secs / 3600 % 24,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
 fn backup(app: &App, tk: &Tk) -> El {
     let b = &app.settings.backup;
     let busy = [
         "settings.backup_export",
         "settings.backup_preview",
         "settings.backup_apply",
+        "settings.point_remove",
     ]
     .iter()
     .any(|t| app.settings.is_busy(t));
@@ -203,6 +276,86 @@ fn backup(app: &App, tk: &Tk) -> El {
         .footer(t("settings:backup.scope"));
     match (b.mode, &b.preview) {
         (None, _) => {
+            if let Some(data) = &b.inventory {
+                let size = |name: &str| format_bytes(data[name].as_f64().unwrap_or_default());
+                for (field, key) in [
+                    ("migration_copies", "settings:backup.migrationCopies"),
+                    ("recovery_copies", "settings:backup.recoveryCopies"),
+                ] {
+                    if data[field] == true {
+                        g = g.row(para(tk, t(key), super::controls::amber_soft(tk)));
+                    }
+                }
+                let encrypted = app
+                    .read("status")
+                    .is_some_and(|s| s["database_encrypted"] == true);
+                g = g.row(srow(
+                    app,
+                    tk,
+                    tr(
+                        "settings:backup.pointStorage",
+                        &[("size", &size("checkpoint_bytes"))],
+                    ),
+                    desc(
+                        tk,
+                        t(if encrypted {
+                            "settings:backup.pointDescription"
+                        } else {
+                            "settings:backup.pointsOff"
+                        }),
+                    ),
+                    vec![],
+                ));
+                for (i, point) in data["checkpoints"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let Some(id) = point["id"].as_str() else {
+                        continue;
+                    };
+                    let review = id.to_owned();
+                    let remove = id.to_owned();
+                    g = g.row(srow(
+                        app,
+                        tk,
+                        point_time(id),
+                        desc(
+                            tk,
+                            format_bytes(point["size_bytes"].as_f64().unwrap_or_default()),
+                        ),
+                        vec![
+                            button(
+                                tk,
+                                format!("set-point-review-{i}"),
+                                Variant::Outline,
+                                Size::Sm,
+                                None,
+                                &t("settings:backup.reviewPoint"),
+                                !busy,
+                            )
+                            .press_if(!busy, move |a| review_point(a, &review)),
+                            button(
+                                tk,
+                                format!("set-point-remove-{i}"),
+                                Variant::Outline,
+                                Size::Sm,
+                                None,
+                                &t("settings:backup.deletePoint"),
+                                !busy,
+                            )
+                            .press_if(!busy, move |a| {
+                                super::dialogs::confirm(
+                                    a,
+                                    super::controls::Ask::t("settings:backup.deleteQuestion"),
+                                    super::dialogs::Confirmed::DeletePoint(remove.clone()),
+                                )
+                            }),
+                        ],
+                    ));
+                }
+            }
             g = g
                 .row(srow(
                     app,
@@ -253,8 +406,16 @@ fn backup(app: &App, tk: &Tk) -> El {
             } else {
                 "settings:backup.databasePassphrase"
             });
-            g = g
-                .row(srow(
+            if let Some(id) = &b.point {
+                g = g.row(srow(
+                    app,
+                    tk,
+                    point_time(id),
+                    desc(tk, t("settings:backup.pointWarning")),
+                    vec![],
+                ));
+            } else {
+                g = g.row(srow(
                     app,
                     tk,
                     t("settings:backup.passphrase"),
@@ -274,36 +435,39 @@ fn backup(app: &App, tk: &Tk) -> El {
                         )
                         .w(tk.r(12.0)),
                     ],
-                ))
-                .row(srow(
-                    app,
-                    tk,
-                    second_label.clone(),
-                    None,
-                    vec![
-                        input(
-                            tk,
-                            &b.second,
-                            "set-backup-second",
-                            &second_label,
-                            "",
-                            true,
-                            !busy,
-                            tk.r(2.0),
-                            false,
-                            |a: &mut App| &mut a.settings.backup.second,
-                        )
-                        .w(tk.r(12.0)),
-                    ],
                 ));
+            }
+            g = g.row(srow(
+                app,
+                tk,
+                second_label.clone(),
+                None,
+                vec![
+                    input(
+                        tk,
+                        &b.second,
+                        "set-backup-second",
+                        &second_label,
+                        "",
+                        true,
+                        !busy,
+                        tk.r(2.0),
+                        false,
+                        |a: &mut App| &mut a.settings.backup.second,
+                    )
+                    .w(tk.r(12.0)),
+                ],
+            ));
             let ok = !busy
-                && !b.pass.text.is_empty()
+                && (mode == "checkpoint" || !b.pass.text.is_empty())
                 && !b.second.text.is_empty()
                 && (mode != "export" || b.pass.text == b.second.text);
             let go_label = t(if busy {
                 "settings:backup.working"
             } else if mode == "export" {
                 "settings:backup.export"
+            } else if mode == "checkpoint" {
+                "settings:backup.reviewPoint"
             } else {
                 "settings:backup.preview"
             });
@@ -320,6 +484,13 @@ fn backup(app: &App, tk: &Tk) -> El {
                 go.on_press(move |a: &mut App, tx: &mut Tx| {
                     if mode == "export" {
                         export(a, tx)
+                    } else if mode == "checkpoint" {
+                        let b = &a.settings.backup;
+                        let args = json!({
+                            "checkpoint_id": b.point,
+                            "database_passphrase_secret": b.second.text
+                        });
+                        send(a, "ui.backup.preview", args, "settings.backup_preview");
                     } else {
                         preview(a, tx)
                     }
@@ -419,6 +590,42 @@ fn backup(app: &App, tk: &Tk) -> El {
                         .color(tk.muted_fg)
                         .wrap(),
                 );
+            if let Some(id) = &b.point {
+                g = g.row(srow(
+                    app,
+                    tk,
+                    point_time(id),
+                    desc(tk, t("settings:backup.pointWarning")),
+                    vec![],
+                ));
+                for (field, key) in [
+                    ("wallets", "settings:backup.walletCount"),
+                    ("transactions", "settings:backup.rowCount"),
+                    ("attachments", "settings:backup.attachmentCount"),
+                    ("quarantines", "settings:backup.holdCount"),
+                ] {
+                    let count = |side: &str| {
+                        p[side]["counts"][field]
+                            .as_u64()
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "–".into())
+                    };
+                    g = g.row(srow(
+                        app,
+                        tk,
+                        t(key),
+                        None,
+                        vec![
+                            text(tr(
+                                "settings:backup.change",
+                                &[("now", &count("target")), ("then", &count("incoming"))],
+                            ))
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg),
+                        ],
+                    ));
+                }
+            }
             g = g.row(info);
             if p["unavailable_secrets"].as_bool() == Some(true) {
                 g = g.row(para(
@@ -583,7 +790,7 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
             )
         });
     let copy = |label: &str| tr("settings:page.copy", &[("label", label)]);
-    let local = group()
+    let mut local = group()
         .title(t("settings:data.localDatabaseHeading"))
         .row(copy_row(
             app,
@@ -620,8 +827,39 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
                     .color(tk.muted_fg),
             ],
             Some("databaseSize"),
-        ))
-        .build(app, tk);
+        ));
+    if let Some(data) = &app.settings.backup.inventory {
+        for (field, label, detail) in [
+            (
+                "attachments_bytes",
+                "settings:backup.attachmentFiles",
+                "settings:backup.attachmentSecurity",
+            ),
+            (
+                "exports_bytes",
+                "settings:backup.exportFiles",
+                "settings:backup.exportSecurity",
+            ),
+        ] {
+            local = local.row(srow(
+                app,
+                tk,
+                t(label),
+                desc(tk, t(detail)),
+                vec![
+                    text(
+                        data[field]
+                            .as_f64()
+                            .map(format_bytes)
+                            .unwrap_or_else(|| t("settings:data.databaseSizeUnknown")),
+                    )
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg),
+                ],
+            ));
+        }
+    }
+    let local = local.build(app, tk);
     let book = super::dialogs::book_label(app);
     let reset_enabled = !app.settings.is_busy("settings.reset_book") && book.is_some();
     let delete_enabled = !app.settings.is_busy("settings.delete_books");
@@ -708,3 +946,54 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
 
 /// The Advanced fold's open-state key (`search::reveal_key`).
 pub const ADVANCED: &str = "set-adv-data";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::quiet_app;
+
+    #[test]
+    fn saved_chat_only_opens_a_review_and_expired_points_clear_the_form() {
+        let id = "1700000000000-00000000000000000000000000000000";
+        let action =
+            json!({"tool":"ui.transactions.metadata.update","transaction":"tx","event":"event"});
+        let messages = crate::assistant::model::stored_messages(&json!({"messages":[
+            {"role":"assistant","content":"","provenance":{"restore_point":id,"write_actions":[action],"other":"discarded"}},
+            {"role":"user","content":"Hello","provenance":{"restore_point":id}}
+        ]}));
+        assert_eq!(messages.len(), 2);
+        assert!(messages[1].provenance.is_none());
+        let p = messages[0].provenance.as_ref().unwrap();
+        assert_eq!(p, &json!({"restore_point":id,"write_actions":[action]}));
+        assert!(messages[0].tool_calls.is_empty());
+        let mut app = quiet_app();
+        app.locked = true;
+        review_point(&mut app, id);
+        assert!(app.settings.backup.point.is_none());
+        app.locked = false;
+        review_point(&mut app, id);
+        assert_eq!(app.settings.backup.point.as_deref(), Some(id));
+        assert!(app.settings.backup.preview.is_none());
+        assert!(app.pending.is_empty());
+        assert_eq!(point_time(id), "2023-11-14 22:13:20 UTC");
+        let mut reply = Reply {
+            kind: "ui.backup.checkpoints".into(),
+            data: json!({"checkpoints":[]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        on_reply(&mut app, "settings.points", &reply);
+        assert!(app.settings.backup.point.is_none());
+        assert!(app.settings.backup.error.is_some());
+
+        review_point(&mut app, id);
+        app.settings.backup.confirm = TextEdit::new("RESTORE");
+        app.settings.backup.preview = Some(json!({"token":"old"}));
+        reply.error = Some("expired".into());
+        reply.error_detail = json!({"code":"stale_backup_preview"});
+        on_reply(&mut app, "settings.backup_apply", &reply);
+        assert!(app.settings.backup.preview.is_none());
+        assert!(app.settings.backup.confirm.text.is_empty());
+    }
+}

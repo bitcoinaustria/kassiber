@@ -14,6 +14,66 @@ use crate::support::{number_hex, Sandbox, Transcript};
 
 const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 
+#[test]
+fn encrypted_mcp_protects_each_write_without_granting_restore_or_file_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::encrypted_book(
+        "temporary mcp test",
+        &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
+    );
+    let access = sandbox.path("agents.json");
+    std::fs::write(&access, r#"{"agent_access":"full","grant":"accounting_decisions","mcp_enabled":true,"schema_version":1}"#).unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let call = |tool: &str, args: &str| {
+        sandbox.machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "w",
+            "--profile",
+            "p",
+            "--tool",
+            tool,
+            "--arguments",
+            args,
+        ])
+    };
+    let root = sandbox.root.join("ai-checkpoints");
+    for tool in [
+        "chat_files_inspect",
+        "backup_checkpoints",
+        "backup_apply",
+        "imports_rollback",
+    ] {
+        let out = call(tool, "{}");
+        assert_eq!(
+            out.json()["error"]["code"],
+            "unknown_tool",
+            "{}",
+            out.text()
+        );
+    }
+    assert!(!root.exists());
+    for (i, note) in ["First", "Second"].iter().enumerate() {
+        let out = call(
+            "transactions_metadata_update",
+            &serde_json::json!({"transaction":"b","note":note}).to_string(),
+        );
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert!(!out.text().contains("restore_point"));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), i + 1);
+        assert_eq!(
+            sandbox.with_book(false, |conn| conn
+                .query_row("SELECT note FROM transactions WHERE id='b'", [], |r| r
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap()),
+            *note
+        );
+    }
+}
+
 /// One session; input ends only once every request was answered. Requests
 /// go in windows of 16 answered before the next is sent (the server
 /// refuses calls beyond 32 in flight).

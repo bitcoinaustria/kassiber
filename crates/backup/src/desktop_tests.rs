@@ -85,6 +85,9 @@ impl Host for Target {
     fn fingerprint(&self) -> Result<Fingerprint> {
         fingerprint(self.conn.as_ref().unwrap(), &self.data, Some("target"))
     }
+    fn checkpoint_counts(&self) -> Result<Value> {
+        checkpoint::counts(self.conn.as_ref().unwrap())
+    }
     fn summary(&self) -> Result<Value> {
         summary(self.conn.as_ref().unwrap())
     }
@@ -637,7 +640,9 @@ fn preview_validates_encryption_integrity_summaries_counts_and_redaction() {
         get(&data, "replaces"),
         Some(&Value::List(vec![s(DATABASE)]))
     );
-    assert_eq!(get(&data, "target_data_root"), Some(&text(&host.data)));
+    // macOS may spell the temporary directory /var or /private/var.
+    let resolved = kassiber_paths::canonicalize_allow_missing(&host.data).unwrap();
+    assert_eq!(get(&data, "target_data_root"), Some(&text(&resolved)));
     assert!(sessions.remaining().unwrap() > Duration::from_secs(599));
     assert_ne!(super::token().unwrap(), super::token().unwrap());
     let token = py_str(get(&data, "token").unwrap());
@@ -790,4 +795,173 @@ fn incoming_authentication_is_quiet_and_ignores_active_operator_binding() {
         "{}",
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+#[test]
+fn encrypted_checkpoint_restores_exact_pre_write_database_and_evidence() {
+    let mut target = Target::new();
+    target.conn.take().unwrap().close().unwrap();
+    let db = target.data.join(DATABASE);
+    fs::remove_file(&db).unwrap();
+    let pass = "disposable sqlcipher fixture";
+    kassiber_store::encryption::create_empty_database(&db, pass).unwrap();
+    let conn = kassiber_store::encryption::open_container(&db, Some(pass)).unwrap();
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL;
+        CREATE TABLE settings(key TEXT, value TEXT);
+        CREATE TABLE workspaces(label TEXT);
+        CREATE TABLE profiles(label TEXT);
+        CREATE TABLE wallets(id TEXT);
+        CREATE TABLE transactions(id TEXT);
+        CREATE TABLE attachments(id TEXT);
+        CREATE TABLE journal_quarantines(id TEXT);
+        INSERT INTO profiles VALUES('Original');
+        INSERT INTO transactions VALUES('before');",
+    )
+    .unwrap();
+    let state = target.data.parent().unwrap();
+    let attachments = state.join("attachments");
+    fs::create_dir(&attachments).unwrap();
+    fs::create_dir(state.join("config")).unwrap();
+    fs::create_dir(state.join("exports")).unwrap();
+    fs::write(attachments.join("invoice"), b"original invoice content").unwrap();
+    fs::write(state.join("config/backends.env"), b"local fixture token").unwrap();
+    fs::write(state.join("exports/report"), b"report").unwrap();
+    assert!(checkpoint::resolve(&target.data, "../not-allowed").is_err());
+    let folder = target.data.join("ai-checkpoints");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("user.kassiber"), b"untouched").unwrap();
+    for n in 0..5 {
+        fs::write(
+            folder.join(format!("100000000000{n}-{:032x}.kassiber", n)),
+            b"older",
+        )
+        .unwrap();
+    }
+    let id = checkpoint::create(&conn, &target.data, pass).unwrap();
+    let path = checkpoint::resolve(&target.data, &id).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"age-encryption.org/v1"));
+    for secret in [
+        "original invoice content",
+        "local fixture token",
+        "Original",
+    ] {
+        assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+    }
+    assert!(folder.join("user.kassiber").exists());
+    let inventory = checkpoint::inventory(&target.data).unwrap();
+    assert_eq!(get(&inventory, "exports_bytes"), Some(&Value::from(6)));
+    assert_eq!(
+        get(&inventory, "migration_copies"),
+        Some(&Value::Bool(false))
+    );
+    let leftover = state.join("config/backends.env.pre-credentials-migration-123.bak");
+    fs::write(&leftover, b"old token").unwrap();
+    assert_eq!(
+        get(
+            &checkpoint::inventory(&target.data).unwrap(),
+            "migration_copies"
+        ),
+        Some(&Value::Bool(true))
+    );
+    fs::remove_file(leftover).unwrap();
+    assert!(matches!(get(&inventory,"checkpoints"),Some(Value::List(rows)) if rows.len()==5));
+    fs::rename(&attachments, state.join("aside")).unwrap();
+    fs::write(&attachments, b"wrong type").unwrap();
+    assert!(checkpoint::create(&conn, &target.data, pass).is_err());
+    fs::remove_file(&attachments).unwrap();
+    fs::rename(state.join("aside"), &attachments).unwrap();
+    #[cfg(unix)]
+    {
+        let link = attachments.join("link");
+        std::os::unix::fs::symlink(&db, &link).unwrap();
+        assert!(checkpoint::create(&conn, &target.data, pass).is_err());
+        assert_eq!(checkpoint::inventory(&target.data).unwrap(), inventory);
+        fs::remove_file(link).unwrap();
+        let invalid = attachments.join("bad\\name");
+        fs::create_dir(&invalid).unwrap();
+        assert!(checkpoint::create(&conn, &target.data, pass).is_err());
+        fs::remove_dir(invalid).unwrap();
+    }
+    conn.execute_batch("INSERT INTO transactions VALUES('after');")
+        .unwrap();
+    fs::write(attachments.join("invoice"), b"new contents").unwrap();
+    target.conn = Some(Box::new(conn));
+    let preview = |sessions: &mut Sessions, target: &mut Target, id: &str, pass: &str| {
+        sessions.handle(
+            target,
+            "ui.backup.preview",
+            &dict([
+                ("checkpoint_id", s(id)),
+                ("database_passphrase_secret", s(pass)),
+            ]),
+        )
+    };
+    let mut sessions = Sessions::default();
+    code(
+        preview(&mut sessions, &mut target, &id, "incorrect"),
+        "invalid_backup",
+    );
+    let other = format!("1000000000009-{:032x}", 9);
+    fs::copy(&path, folder.join(format!("{other}.kassiber"))).unwrap();
+    code(
+        preview(&mut sessions, &mut target, &other, pass),
+        "invalid_backup",
+    );
+    let plan = preview(&mut sessions, &mut target, &id, pass).unwrap();
+    let rows = |k| {
+        get(
+            get(get(&plan, k).unwrap(), "counts").unwrap(),
+            "transactions",
+        )
+        .unwrap()
+        .clone()
+    };
+    assert_eq!(rows("target"), Value::from(2));
+    assert_eq!(rows("incoming"), Value::from(1));
+    let args = dict([
+        ("token", get(&plan, "token").unwrap().clone()),
+        ("confirm", s("RESTORE")),
+    ]);
+    fs::write(attachments.join("other"), b"newer work").unwrap();
+    code(
+        sessions.handle(&mut target, "ui.backup.apply", &args),
+        "stale_backup_preview",
+    );
+    let plan = preview(&mut sessions, &mut target, &id, pass).unwrap();
+    let args = dict([
+        ("token", get(&plan, "token").unwrap().clone()),
+        ("confirm", s("RESTORE")),
+    ]);
+    let result = sessions
+        .handle(&mut target, "ui.backup.apply", &args)
+        .unwrap();
+    assert_eq!(get(&result, "restored"), Some(&Value::Bool(true)));
+    assert_eq!(
+        fs::read(attachments.join("invoice")).unwrap(),
+        b"original invoice content"
+    );
+    assert!(!attachments.join("other").exists());
+    let copy = PathBuf::from(py_str(get(&result, "pre_restore_backup").unwrap()));
+    assert_eq!(fs::read(copy.join("exports/report")).unwrap(), b"report");
+    assert_eq!(
+        fs::read(copy.join("attachments/other")).unwrap(),
+        b"newer work"
+    );
+    let restored = kassiber_store::encryption::open_container(&db, Some(pass)).unwrap();
+    assert_eq!(
+        get(&checkpoint::counts(&restored).unwrap(), "transactions"),
+        Some(&Value::from(1))
+    );
+    assert!(path.exists());
+    assert_eq!(
+        get(
+            &checkpoint::inventory(&target.data).unwrap(),
+            "recovery_copies"
+        ),
+        Some(&Value::Bool(true))
+    );
+    checkpoint::remove(&target.data, &id).unwrap();
+    assert!(!path.exists());
 }

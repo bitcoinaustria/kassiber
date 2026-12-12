@@ -572,8 +572,8 @@
   {
     "id": "D-preview-outer",
     "file": "crates/backup/src/desktop.rs",
-    "find": "Some(secret(args, \"backup_passphrase_secret\")?)",
-    "replace": "Some(string(args, \"backup_passphrase_secret\").unwrap_or(\"\"))",
+    "find": "secret(args, \"backup_passphrase_secret\")?\n                    };",
+    "replace": "string(args, \"backup_passphrase_secret\").unwrap_or(\"\")\n                    };",
     "expect_failing": [
       "preview_secret_path_and_validation_error_contracts_match_reference"
     ],
@@ -642,7 +642,7 @@
   {
     "id": "D-preview-redacted-target",
     "file": "crates/backup/src/desktop.rs",
-    "find": "(\"target\", host.summary().map_err(|_| invalid_backup())?),",
+    "find": "(\"target\", target),",
     "replace": "(\"target\", preview.incoming.clone()),",
     "expect_failing": [
       "preview_validates_encryption_integrity_summaries_counts_and_redaction"

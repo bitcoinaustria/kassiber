@@ -1,6 +1,7 @@
 //! The Python backup format: a SQLCipher hot copy and count-checked sidecars
 //! in a tar archive inside an age envelope. No provider or Python dispatch.
 pub mod archive;
+pub mod checkpoint;
 pub mod desktop;
 mod encryption;
 #[cfg(feature = "test-hooks")]

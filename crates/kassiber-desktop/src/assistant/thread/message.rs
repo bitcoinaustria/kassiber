@@ -1024,6 +1024,59 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         }
         c = c.child(line);
     }
+    if let Some(point) = m
+        .provenance
+        .as_ref()
+        .and_then(|p| p["restore_point"].as_str())
+    {
+        if let Some(writes) = m
+            .provenance
+            .as_ref()
+            .and_then(|p| p["write_actions"].as_array())
+            .filter(|v| !v.is_empty())
+        {
+            c = c.child(change_history(app, tk, &key, writes));
+        }
+        let shortcut = |id: &str, label: &str, suffix: &str| {
+            let id = id.to_owned();
+            button::button(
+                tk,
+                format!("{key}-restore-{suffix}"),
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t(label),
+                true,
+            )
+            .on_press(move |a: &mut App| crate::settings::data::review_point(a, &id))
+        };
+        let mut actions = row().flex_wrap().gap(tk.r(0.5)).child(shortcut(
+            point,
+            "settings:backup.beforeTurn",
+            "turn",
+        ));
+        if app
+            .assistant
+            .messages
+            .iter()
+            .rev()
+            .find(|msg| {
+                msg.provenance
+                    .as_ref()
+                    .is_some_and(|p| p["restore_point"].is_string())
+            })
+            .is_some_and(|last| last.id == m.id)
+            && let Some(first) = app
+                .assistant
+                .messages
+                .iter()
+                .find_map(|msg| msg.provenance.as_ref()?["restore_point"].as_str())
+            && first != point
+        {
+            actions = actions.child(shortcut(first, "settings:backup.beforeChat", "chat"));
+        }
+        c = c.child(actions);
+    }
     if m.status == MsgStatus::Cancelled {
         c = c.child(
             text(t("assistant:message.stoppedByUser"))
@@ -1104,6 +1157,81 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         c = c.child(actions);
     }
     c
+}
+
+/// Saved chat history can navigate to a particular edit. Only the transaction
+/// panel reads its current state and offers a confirmed field or event revert.
+fn change_history(app: &App, tk: &Tk, key: &str, writes: &[Value]) -> El {
+    let toggle = format!("{key}-edits");
+    let open = super::is_open(app, &toggle, false);
+    let mut list = col().w_full().gap(tk.r(0.375)).child(
+        button::button(
+            tk,
+            toggle.clone(),
+            Variant::Ghost,
+            Size::Xs,
+            Some(if open {
+                &I::CHEVRON_DOWN
+            } else {
+                &I::CHEVRON_RIGHT
+            }),
+            &tc("settings:backup.writeCalls", writes.len(), &[]),
+            true,
+        )
+        .on_press(move |a: &mut App| super::toggle(a, &toggle, false)),
+    );
+    if open {
+        for (i, write) in writes.iter().enumerate() {
+            let Some(name) = write["tool"].as_str() else {
+                continue;
+            };
+            let area = match name {
+                "ui.chat_files.wallets.apply" => "wallets",
+                "ui.chat_files.reference.apply" => "attachments",
+                _ => name
+                    .strip_prefix("ui.")
+                    .and_then(|rest| rest.split('.').next())
+                    .unwrap_or(""),
+            };
+            let area_key = format!("assistant:work.area.{area}");
+            let label = if crate::i18n::has(&area_key) {
+                t(&area_key)
+            } else {
+                name.to_owned()
+            };
+            let mut line = row().w_full().center_y().gap(tk.r(0.375)).child(
+                text(format!("{}. {label}", i + 1))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg)
+                    .help(name.to_owned()),
+            );
+            if let (Some(tx), Some(event)) =
+                (write["transaction"].as_str(), write["event"].as_str())
+            {
+                let (tx, event) = (tx.to_owned(), event.to_owned());
+                line = line.child(
+                    button::button(
+                        tk,
+                        format!("{key}-history-{i}"),
+                        Variant::Outline,
+                        Size::Xs,
+                        Some(&I::HISTORY),
+                        &t("settings:backup.reviewEdit"),
+                        true,
+                    )
+                    .on_press(move |a: &mut App| {
+                        super::open_transaction(a, &tx);
+                        if let Some(detail) = a.detail.open.as_mut().filter(|o| o.query == tx) {
+                            detail.history_open = true;
+                            detail.expanded = vec![event.clone()];
+                        }
+                    }),
+                );
+            }
+            list = list.child(line);
+        }
+    }
+    list
 }
 
 #[cfg(test)]

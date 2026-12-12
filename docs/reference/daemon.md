@@ -1592,6 +1592,21 @@ size-limited plus redacted before they become `error.details.body`.
 
 ### Desktop backup and restore
 
+The unlocked desktop can list `ui.backup.checkpoints` and remove one with
+`ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
+Removal invalidates any pending preview. These admin operations and restore
+are unavailable to the model and MCP. Inventory includes managed file,
+export and checkpoint sizes plus migration and recovery warnings.
+
+To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
+from capture time. The daemon resolves the identifier in the local project
+and verifies the encrypted manifest against the directory and identifier.
+The preview includes current and incoming counts of wallets, transactions,
+attachment records and journal quarantines across all books. Counts alone
+cannot show edited fields, ownership changes or tax effects. The normal
+restore confirmation and freshness checks apply. Finish active chats first.
+
 `ui.backup.export` accepts a native-selected absolute `.kassiber` `path` outside
 the active container and `backup_passphrase_secret`; it uses the unlocked
 SQLCipher session and atomically writes the age archive.

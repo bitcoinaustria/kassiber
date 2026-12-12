@@ -66,6 +66,12 @@ executors, and result redaction, within the access the user grants.
   `query_only` is turned off only for the duration of an allowed write or of
   the local refresh before an `operator` read; the read itself stays
   `query_only`.
+- **Encrypted projects get a restore point per mutating call.** The shared
+  executor takes it before the authorized action and refuses the write if
+  capture fails. Many calls can exhaust the five-point history quickly.
+  The host cannot list, delete or restore these copies. Use the desktop for
+  [project recovery](privacy-and-security.md#automatic-ai-restore-points).
+  Direct CLI writes and maintenance accompanying reads are outside this flow.
 - **Attributable.** Where the core records an author (transaction metadata
   history, review receipts, transfer and custody decisions), writes are
   authored as AI-tool writes, as in chat. A custody review is also recorded

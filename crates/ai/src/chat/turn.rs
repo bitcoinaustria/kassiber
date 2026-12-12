@@ -1445,13 +1445,21 @@ impl Worker {
             ("records", Value::List(self.receipt.records())),
             ("gap", Value::Bool(false)),
         ]);
-        let provenance = answer_provenance(
+        let mut provenance = answer_provenance(
             &self.turn.provider.provenance_view(),
             &self.turn.validated.provenance_view(),
             &self.turn.state,
             &egress,
             &host.now(),
         );
+        // Local UI/history only. Never include a path or capability in a
+        // provider message or tool result.
+        if let Some(point @ Value::Str(_)) = get(&self.turn.state, "restore_point") {
+            set(&mut provenance, "restore_point", point.clone());
+            if let Some(actions) = get(&self.turn.state, "write_actions") {
+                set(&mut provenance, "write_actions", actions.clone());
+            }
+        }
         let session_id = self.persist(host, finish_reason.as_deref(), content, &provenance);
         // Persistence assigns a new chat its first session id. Until then we
         // cannot tell which namespace its next turn will use.
@@ -1527,6 +1535,7 @@ impl Worker {
             last_user_content(validated).filter(|c| c.code_points().next().is_some())?;
         if content.is_empty()
             && validated.session_id.is_none()
+            && get(&self.turn.state, "write_actions").is_none()
             && finish_reason != Some("tool_loop_max_iterations")
         {
             // Nothing answered (cancelled before output): no empty session.

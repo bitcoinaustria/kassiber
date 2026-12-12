@@ -344,6 +344,15 @@ pub trait Book: Send {
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         Err(not_implemented("backup", "restore fingerprint"))
     }
+    fn ai_checkpoint(&self) -> Result<Option<String>, AppError> {
+        if self.status_facts()?.database_encrypted {
+            return Err(not_implemented("backup", "encrypted restore point"));
+        }
+        Ok(None)
+    }
+    fn checkpoint_counts(&self) -> Result<Value, AppError> {
+        Err(not_implemented("backup", "checkpoint counts"))
+    }
     fn backup_summary(&self) -> Result<Value, AppError> {
         Err(not_implemented("backup", "book summary"))
     }
