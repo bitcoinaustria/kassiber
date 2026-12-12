@@ -9064,6 +9064,11 @@
       "minimum": 1,
       "description": "First row of the window (1-based); default 1. Use `next_start_row` from the previous page."
      },
+     "evidence_offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "When a row has more links or comments than fit on one page, pass `next_evidence_offset` together with `next_start_row`. Omit this on other pages."
+     },
      "max_rows": {
       "type": "integer",
       "minimum": 1,

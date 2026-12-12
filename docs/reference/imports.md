@@ -3201,6 +3201,9 @@ reaches its size limit first. Deduplicate by identifier or key reference.
 The manifest describes sheets, hidden state, ranges, suggested tables and
 unread features. The chat inspector can also show bounded row windows with
 stored values, formulas, cached results, comments and link references.
+Continue with `next_start_row` when a window is truncated. If a single
+row spans pages, also pass `next_evidence_offset` as `evidence_offset`
+to continue that row's links and comments.
 Links covering multiple cells retain their full range. To save one as a
 reference, select a single cell whose row identifies the book transaction.
 An extended public key with a derivation suffix requires a complete output
@@ -3227,7 +3230,9 @@ For a real ledger below a title or on a later sheet, chat can pass `sheet`,
 `non_entry_rows_guess` before choosing `non_entry_rows` (`skip` or `import`).
 Subtotals, opening balances, EA summaries and balance sheets require review.
 Recognized dates and transaction identifiers suppress balance and subtotal
-guesses. This heuristic can miss unfamiliar formats. Check the proposed
+guesses. When a date column is mapped or inferred, only that column is
+checked for compact dates such as `20250102`. This heuristic can miss
+unfamiliar formats. Check the proposed
 skips against the source rows and review dated balances before importing.
 A plan binds the selection, file hash, book inputs and simulated effects.
 Use the normal import batch rollback for an applied ledger import.

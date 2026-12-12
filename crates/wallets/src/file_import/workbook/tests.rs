@@ -1026,6 +1026,52 @@ fn windows_include_evidence_only_rows_and_bound_wide_cells() {
     assert!(out.to_string().len() <= view::MAX_OUTPUT_BYTES);
     assert_eq!(out["rows"][1]["cells_truncated"], true);
     assert!(out["next_start_row"] == 3 || out["returned"].as_u64().unwrap() > 1);
+
+    let note = |row, column| Comment {
+        row,
+        column,
+        by: None,
+        text: format!("{row}/{column}"),
+        threaded: false,
+    };
+    book.sheets[0].comments = (10..=60).map(|row| note(row, 1)).collect();
+    let args = json!({"sheet":1,"start_row":10,"max_rows":51});
+    let page = inspect_of(&book, &found, &args, Access::Full).unwrap();
+    assert_eq!(page["returned"], 50);
+    assert_eq!(page["next_start_row"], 60);
+    assert_eq!(page["comments"][49]["text"], "59/1");
+    book.sheets[0].comments = (1..=51).map(|column| note(10, column)).collect();
+    let page = inspect_of(&book, &found, &args, Access::Full).unwrap();
+    assert_eq!(page["next_start_row"], 10);
+    assert_eq!(page["next_evidence_offset"], 50);
+    let rest = inspect_of(
+        &book,
+        &found,
+        &json!({"sheet":1,"start_row":10,"evidence_offset":50}),
+        Access::Full,
+    )
+    .unwrap();
+    assert_eq!(rest["comments"][0]["text"], "10/51");
+    assert_eq!(rest["truncated"], false);
+    book.sheets[0].comments.clear();
+    book.sheets[0].hyperlinks = (10..=110)
+        .map(|row| Hyperlink {
+            range: Range::cell(row.max(11), row),
+            target: None,
+            location: Some("Links!A2".into()),
+            display: "go".into(),
+            formula: false,
+        })
+        .collect();
+    let page = inspect_of(
+        &book,
+        &found,
+        &json!({"sheet":1,"start_row":11,"max_rows":100}),
+        Access::Full,
+    )
+    .unwrap();
+    assert_eq!(page["links"].as_array().unwrap().len(), 100);
+    assert_eq!(page["next_start_row"], 110);
 }
 
 #[test]

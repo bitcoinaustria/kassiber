@@ -422,6 +422,129 @@ pub(super) fn fit_details(out: &mut Json, lists: &[(&str, &str)], limit: usize) 
     }
 }
 
+fn window_rows(sheet: &Sheet, start: usize, limit: usize) -> Vec<usize> {
+    // Each input is ordered. Stop after the first row beyond the page,
+    // even on sheets containing thousands of comment-only rows.
+    let mut anchors = sheet
+        .structure
+        .classes
+        .range(start..)
+        .map(|(r, _)| *r)
+        .peekable();
+    let comments = &sheet.comments[sheet.comments.partition_point(|c| c.row < start)..];
+    let mut notes = comments.iter().map(|c| c.row).peekable();
+    let links = &sheet.hyperlinks[sheet
+        .hyperlinks
+        .partition_point(|l| l.range.first_row < start)..];
+    let mut places = links.iter().map(|l| l.range.first_row).peekable();
+    std::iter::from_fn(|| {
+        let row = [anchors.peek(), notes.peek(), places.peek()]
+            .into_iter()
+            .flatten()
+            .copied()
+            .min()?;
+        while anchors.next_if_eq(&row).is_some() {}
+        while notes.next_if_eq(&row).is_some() {}
+        while places.next_if_eq(&row).is_some() {}
+        Some(row)
+    })
+    .take(limit + 1)
+    .collect()
+}
+
+enum Carried<'a> {
+    Web(&'a Link, &'a Source),
+    Place(&'a super::Hyperlink),
+    Note(&'a super::Comment),
+}
+
+fn evidence_by_row<'a>(
+    sheet: &'a Sheet,
+    found: &'a Artifacts,
+    start: usize,
+    through: usize,
+    first: usize,
+) -> BTreeMap<usize, Vec<(usize, Carried<'a>)>> {
+    let mut evidence = BTreeMap::<usize, Vec<_>>::new();
+    for link in &found.links {
+        for source in link.sources.iter().filter(|source| {
+            source.sheet_index == sheet.index && source.range.touches_rows(start, through)
+        }) {
+            evidence
+                .entry(source.range.first_row.max(first))
+                .or_default()
+                .push((source.range.first_column, Carried::Web(link, source)));
+        }
+    }
+    for link in sheet
+        .hyperlinks
+        .iter()
+        .take_while(|l| l.range.first_row <= through)
+        .filter(|l| l.target.is_none() && l.range.touches_rows(start, through))
+    {
+        evidence
+            .entry(link.range.first_row.max(first))
+            .or_default()
+            .push((link.range.first_column, Carried::Place(link)));
+    }
+    let comments = &sheet.comments[sheet.comments.partition_point(|c| c.row < start)..];
+    for note in comments.iter().take_while(|c| c.row <= through) {
+        evidence
+            .entry(note.row)
+            .or_default()
+            .push((note.column, Carried::Note(note)));
+    }
+
+    evidence
+}
+
+fn evidence_detail(entry: &Carried<'_>, found: &Artifacts) -> Json {
+    match entry {
+        Carried::Web(link, source) => {
+            let mut out = json!({
+                "cell": source.range.a1(),
+                "ref": link.reference,
+                "class": link.class.as_str(),
+                "host": link.host,
+                "via": source.via.as_str(),
+            });
+            if let Some(display) = link
+                .display
+                .as_ref()
+                .filter(|_| found.masked_cells.is_empty())
+            {
+                out["display"] = json!(shown(display, found, MAX_LABEL_TEXT).0);
+            }
+            out
+        }
+        Carried::Place(link) => {
+            let location = link.location.as_deref().unwrap_or_default();
+            json!({
+                "cell": link.range.a1(),
+                "class": "internal",
+                "location": shown(location, found, MAX_LABEL_TEXT).0,
+                "display": found.masked_cells.is_empty().then(|| shown(&link.display, found, MAX_LABEL_TEXT).0),
+            })
+        }
+
+        Carried::Note(comment) => {
+            let (text, cut) = shown(&comment.text, found, MAX_CELL_TEXT);
+            let mut entry = json!({
+                "cell": a1(comment.row, comment.column),
+                "text": text,
+                "threaded": comment.threaded,
+            });
+            if cut {
+                entry["text_cut"] = json!(true);
+            }
+            if let Some(by) = &comment.by {
+                entry["by"] = json!(shown(by, found, MAX_LABEL_TEXT).0);
+            }
+            entry
+        }
+    }
+}
+
 fn window(
     workbook: &Workbook,
     found: &Artifacts,
@@ -438,28 +561,25 @@ fn window(
     let mut emitted = 0;
     let mut next = None;
     let mut last = start.saturating_sub(1);
-    // Include notes and hyperlink anchors even if no value was stored in the row.
-    let filled: BTreeSet<_> = sheet
-        .structure
-        .classes
-        .range(start..)
-        .map(|(row, _)| *row)
-        .take(limit + 1)
-        .chain(
-            sheet
-                .comments
-                .iter()
-                .map(|c| c.row)
-                .filter(|row| *row >= start),
-        )
-        .chain(
-            sheet
-                .hyperlinks
-                .iter()
-                .map(|l| l.range.first_row)
-                .filter(|row| *row >= start),
-        )
-        .collect();
+    let offset = whole(args, "evidence_offset")?.unwrap_or(0);
+    let mut filled = window_rows(sheet, start, limit);
+    let through = filled
+        .iter()
+        .take(limit)
+        .next_back()
+        .copied()
+        .unwrap_or(start);
+    let first = filled.first().copied().unwrap_or(start);
+    let mut evidence = evidence_by_row(sheet, found, start, through, first);
+    let mut shown_links = vec![];
+    let mut shown_notes = vec![];
+    let mut classes = BTreeMap::<_, usize>::new();
+    let mut note_count = 0;
+    let mut next_offset = None;
+    let mut evidence_bytes = 0;
+    if evidence.contains_key(&first) && filled.is_empty() {
+        filled.push(first);
+    }
     let empty = BTreeMap::new();
     // Reserve room for evidence and the bounded sheet summary.
     let row_budget = MAX_OUTPUT_BYTES * 3 / 4;
@@ -520,11 +640,61 @@ fn window(
                 }
             }
         }
+        // Keep a row and its evidence together. Only split a row when
+        // it cannot fit on an otherwise empty page, in stable column order.
+        if let Some(items) = evidence.get_mut(row) {
+            items.sort_by_key(|(column, _)| *column);
+            let before = (shown_links.len(), shown_notes.len());
+            let skip = if emitted == 0 && access.full() {
+                offset
+            } else {
+                0
+            };
+            for (at, (_, item)) in items.iter().enumerate().skip(skip) {
+                if !access.full() {
+                    match item {
+                        Carried::Web(link, _) => {
+                            *classes.entry(link.class.as_str()).or_default() += 1
+                        }
+                        Carried::Place(_) => *classes.entry("internal").or_default() += 1,
+                        Carried::Note(_) => note_count += 1,
+                    }
+                    continue;
+                }
+                let (list, cap) = if matches!(item, Carried::Note(_)) {
+                    (&mut shown_notes, MAX_WINDOW_COMMENTS)
+                } else {
+                    (&mut shown_links, MAX_WINDOW_LINKS)
+                };
+                let detail = evidence_detail(item, found);
+                let cost = detail.to_string().len() + 1;
+                if list.len() == cap || evidence_bytes + cost > MAX_OUTPUT_BYTES - row_budget - 8192
+                {
+                    if emitted == 0 {
+                        next_offset = Some(at);
+                        next = Some(start);
+                    } else {
+                        shown_links.truncate(before.0);
+                        shown_notes.truncate(before.1);
+                        next = Some(*row);
+                    }
+                    break;
+                }
+                evidence_bytes += cost;
+                list.push(detail);
+            }
+            if next.is_some() && emitted > 0 {
+                break;
+            }
+        }
         size += bytes;
         rows.extend(gap);
         rows.push(entry);
         emitted += 1;
         last = *row;
+        if next_offset.is_some() {
+            break;
+        }
     }
     let through = last.max(start);
     let mut out = json!({
@@ -569,114 +739,19 @@ fn window(
     if sheet.merged.iter().filter(merged).count() > MAX_WINDOW_RANGES {
         out["merged_ranges_truncated"] = json!(true);
     }
-    let inside = |row: usize| (start..=through).contains(&row);
-    // Links the window's cells carry: web links by reference, and places in
-    // this workbook by their location.
-    enum Carried<'a> {
-        Web(&'a Link, &'a Source),
-        Place(&'a super::Hyperlink),
-    }
-    let mut links = vec![];
-    let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
-    for link in &found.links {
-        for source in link.sources.iter().filter(|source| {
-            source.sheet_index == sheet.index && source.range.touches_rows(start, through)
-        }) {
-            *classes.entry(link.class.as_str()).or_default() += 1;
-            links.push((
-                (source.range.first_row, source.range.first_column),
-                Carried::Web(link, source),
-            ));
-        }
-    }
-    for link in sheet
-        .hyperlinks
-        .iter()
-        .filter(|link| link.target.is_none() && link.range.touches_rows(start, through))
-    {
-        *classes.entry("internal").or_default() += 1;
-        links.push((
-            (link.range.first_row, link.range.first_column),
-            Carried::Place(link),
-        ));
-    }
-    links.sort_by_key(|(at, _)| *at);
-    let carried = |entry: &Carried| match entry {
-        Carried::Web(link, source) => {
-            let mut out = json!({
-                "cell": source.range.a1(),
-                "ref": link.reference,
-                "class": link.class.as_str(),
-                "host": link.host,
-                "via": source.via.as_str(),
-            });
-            if let Some(display) = link
-                .display
-                .as_ref()
-                .filter(|_| found.masked_cells.is_empty())
-            {
-                out["display"] = json!(shown(display, found, MAX_LABEL_TEXT).0);
-            }
-            out
-        }
-        Carried::Place(link) => {
-            let location = link.location.as_deref().unwrap_or_default();
-            json!({
-                "cell": link.range.a1(),
-                "class": "internal",
-                "location": shown(location, found, MAX_LABEL_TEXT).0,
-                "display": found.masked_cells.is_empty().then(|| shown(&link.display, found, MAX_LABEL_TEXT).0),
-            })
-        }
-    };
-    let comments: Vec<_> = sheet
-        .comments
-        .iter()
-        .filter(|comment| inside(comment.row))
-        .collect();
     if access.full() {
-        if links.len() > MAX_WINDOW_LINKS {
-            out["links_truncated"] = json!(true);
+        out["links"] = Json::Array(shown_links);
+        out["comments"] = Json::Array(shown_notes);
+        if let Some(offset) = next_offset {
+            out["next_evidence_offset"] = json!(offset);
         }
-        out["links"] = links
-            .iter()
-            .take(MAX_WINDOW_LINKS)
-            .map(|(_, entry)| carried(entry))
-            .collect();
-        if comments.len() > MAX_WINDOW_COMMENTS {
-            out["comments_truncated"] = json!(true);
-        }
-        out["comments"] = comments
-            .iter()
-            .take(MAX_WINDOW_COMMENTS)
-            .map(|comment| {
-                let (text, cut) = shown(&comment.text, found, MAX_CELL_TEXT);
-                let mut entry = json!({
-                    "cell": a1(comment.row, comment.column),
-                    "text": text,
-                    "threaded": comment.threaded,
-                });
-                if cut {
-                    entry["text_cut"] = json!(true);
-                }
-                if let Some(by) = &comment.by {
-                    entry["by"] = json!(shown(by, found, MAX_LABEL_TEXT).0);
-                }
-                entry
-            })
-            .collect();
     } else {
         out["link_counts"] = json!(classes);
-        out["comment_count"] = json!(comments.len());
+        out["comment_count"] = json!(note_count);
     }
     fit_details(
         &mut out,
-        &[
-            ("", "tables_guess"),
-            ("", "merged_ranges"),
-            ("", "links"),
-            ("", "comments"),
-        ],
+        &[("", "tables_guess"), ("", "merged_ranges")],
         MAX_OUTPUT_BYTES,
     );
     Ok(out)
