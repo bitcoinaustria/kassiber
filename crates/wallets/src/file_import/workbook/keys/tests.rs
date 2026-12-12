@@ -412,6 +412,25 @@ fn keys_are_compared_with_the_books_wallets_and_explain_the_files_addresses() {
 }
 
 #[test]
+fn date_cells_cannot_bypass_masking_in_rows_or_artifact_context() {
+    let cells = vec![
+        text("A1", MASTER_P2WPKH),
+        format!(r#"<c r="B1" t="d"><v>{WORDS}</v></c>"#),
+        r#"<c r="C1" t="d"><v>2024-02-29T12:34:56Z</v></c>"#.into(),
+    ];
+    let bytes = xlsx(&[("Dates", "", sheet(&[(1, cells)], ""))], &[]);
+    let (_temp, path) = written("dates.xlsx", &bytes);
+    let rows = view::inspect(&path, &json!({"sheet": 1}), Access::Full).unwrap();
+    let artifacts = view::artifacts(&path, &json!({}), Access::Full).unwrap();
+    let context = &artifacts["addresses"][0]["sources"][0]["context"];
+    assert_clean("rows", &rows);
+    assert_clean("context", &artifacts);
+    assert!(rows["rows"][0]["cells"]["B"].get("iso").is_none());
+    assert!(context[0].get("iso").is_none());
+    assert_eq!(context[1]["iso"], "2024-02-29T12:34:56");
+}
+
+#[test]
 fn no_view_of_the_file_shows_a_key_or_signing_material() {
     let f = Fixture::new(None);
     let (workbook, found) = f.read();

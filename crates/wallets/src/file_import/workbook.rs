@@ -69,7 +69,7 @@ impl CellKind {
 pub struct Cell {
     pub kind: CellKind,
     pub text: String,
-    /// A date-styled number, also as ISO 8601 (the ledger reader's reading).
+    /// Validated ISO date/time or the ledger reader's reading of a date-styled number.
     pub iso: Option<String>,
     /// The formula as stored, without the leading `=`. The cached value stays
     /// in `text`; nothing is recalculated.
@@ -856,6 +856,26 @@ fn worksheet(
     Ok(())
 }
 
+/// A date tag alone says nothing about the contents of `<v>`. Keep arbitrary
+/// text solely in the masked text path, including in an artefact's context.
+fn typed_date(raw: &str) -> Option<String> {
+    let value = raw.strip_suffix('Z').unwrap_or(raw);
+    if value.len() > 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"-+:T.,".contains(&b))
+    {
+        return None;
+    }
+    // Validate a time-only cell against a fixed day without adding it to the result.
+    if value.as_bytes().get(2) == Some(&b':') {
+        crate::time::instant(&format!("2000-01-01T{value}")).ok()??;
+    } else {
+        crate::time::instant(value).ok()??;
+    }
+    Some(value.to_owned())
+}
+
 /// One `<c>`: `None` for a cell with neither a value nor a formula.
 fn cell(c: &Node, package: &xlsx::Package, budget: &mut Budget) -> Result<Option<Cell>, AppError> {
     let raw = c
@@ -906,7 +926,7 @@ fn cell(c: &Node, package: &xlsx::Package, budget: &mut Budget) -> Result<Option
             None,
         ),
         ("e", Some(raw)) => (CellKind::Error, raw.to_owned(), None),
-        ("d", Some(raw)) => (CellKind::Date, raw.to_owned(), Some(raw.replace('Z', ""))),
+        ("d", Some(raw)) => (CellKind::Date, raw.to_owned(), typed_date(raw)),
         ("" | "n", Some(raw)) => match raw.parse::<f64>() {
             Ok(number) => match package.styles.get(style).copied().unwrap_or_default() {
                 (true, duration) => (

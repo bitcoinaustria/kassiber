@@ -361,7 +361,7 @@ fn cell(cell: &Cell, found: &Artifacts, access: Access, masked: bool) -> Json {
         out["text_cut"] = json!(true);
     }
     if let Some(iso) = &cell.iso {
-        out["iso"] = json!(iso);
+        out["iso"] = json!(shown(iso, found, MAX_CELL_TEXT).0);
     }
     if let Some(formula) = &cell.formula {
         let (text, cut) = shown(&format!("={formula}"), found, MAX_FORMULA_TEXT);
@@ -692,8 +692,9 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
                     .iter()
                     .take(MAX_CONTEXT_CELLS)
                     .map(|other| {
+                        let masked = found.masked_cell(source.sheet_index, other.row, other.column);
                         let (text, cut) =
-                            if found.masked_cell(source.sheet_index, other.row, other.column) {
+                            if masked {
                                 (super::keys::WORD_WITHHELD.to_owned(), false)
                             } else {
                                 shown(&other.cell.text, found, MAX_CONTEXT_TEXT)
@@ -707,8 +708,8 @@ pub(super) fn sources(workbook: &Workbook, found: &Artifacts, sources: &[Source]
                         if cut {
                             entry["text_cut"] = json!(true);
                         }
-                        if let Some(iso) = &other.cell.iso {
-                            entry["iso"] = json!(iso);
+                        if let Some(iso) = other.cell.iso.as_ref().filter(|_| !masked) {
+                            entry["iso"] = json!(shown(iso, found, MAX_CONTEXT_TEXT).0);
                         }
                         entry
                     })
