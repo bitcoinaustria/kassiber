@@ -567,6 +567,8 @@ until that process stops. `kassiber status` reports the effective root.
   the active copy remains until the replacement daemon is ready. The child
   CLI receives its path in `KASSIBER_DEMO_KEEP_ROOT` and only accepts a
   recognized generation of the same example under the demo base.
+  Until the desktop adopts a replacement, its empty reset marker gives
+  the surviving copy priority when carrying provider settings forward.
   The empty `.kassiber-demo-v2.lock` in the base serializes creation and
   cleanup across examples. It stays there so older single-example CLIs
   refuse the directory before reading providers or pruning either copy.

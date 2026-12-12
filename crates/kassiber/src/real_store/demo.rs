@@ -27,6 +27,8 @@ static PAYLOAD: &[u8] = include_bytes!("../../assets/demo-book.sql.gz");
 const MARKER: &str = kassiber_paths::DEMO_MARKER;
 /// Marks a copy still being written (`<tmp>/.kassiber-demo-partial`).
 const PARTIAL: &str = ".kassiber-demo-partial";
+/// A finished reset copy whose daemon the desktop has yet to adopt.
+const PENDING_RESET: &str = ".kassiber-demo-reset-pending";
 /// Keep this file between runs. Single-example writers refuse a base
 /// containing a non-copy entry before carrying providers or pruning.
 const WRITER_LOCK: &str = ".kassiber-demo-v2.lock";
@@ -194,12 +196,13 @@ const CARRIED_SETTINGS: &[&str] = &[
     "ai_acp_broker_providers_seeded",
 ];
 
-/// The newest finished copy among `earlier` (generation names sort by time).
+/// A failed or abandoned reset leaves a snapshot alongside the live copy.
+/// Prefer the live copy, which may have received further provider edits.
 fn newest_finished(earlier: &[PathBuf]) -> Option<&PathBuf> {
     earlier
         .iter()
         .filter(|dir| !dir.join(PARTIAL).exists() && dir.join("config").join(MARKER).is_file())
-        .max_by(|a, b| a.file_name().cmp(&b.file_name()))
+        .max_by_key(|dir| (!dir.join(PENDING_RESET).exists(), dir.file_name()))
 }
 
 /// The earlier copy's database, only as a regular file inside that copy: never through a
@@ -450,6 +453,9 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         )
         .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         write_private(&partial.join("config").join(MARKER), marker.as_bytes())?;
+        if active.is_some() {
+            write_private(&partial.join(PENDING_RESET), b"")?;
+        }
         fs::remove_file(partial.join(PARTIAL))
             .map_err(io_error("could not finish the demo copy"))?;
         Ok::<_, AppError>((offline, agents, lookup, carried))
@@ -632,6 +638,28 @@ mod tests {
         let retry = create_root(&context);
         assert!(active.is_dir() && retry.is_dir());
         assert!(!replacement.exists());
+        assert!(retry.join(PENDING_RESET).is_file());
+
+        // The retry also failed. Edit the surviving demo, leave it and open
+        // it again without KEEP_ROOT. Force the stale snapshot to sort last.
+        fs::rename(&retry, base.join("zzz-unused-reset")).unwrap();
+        let db = |root: &Path| Connection::open(earlier_database(root).unwrap()).unwrap();
+        db(&active).execute_batch(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES('default_ai_provider', 'changed-after-reset')",
+        ).unwrap();
+        context
+            .environ
+            .remove(std::ffi::OsStr::new("KASSIBER_DEMO_KEEP_ROOT"));
+        let reopened = create_root(&context);
+        assert!(!reopened.join(PENDING_RESET).exists());
+        let provider: String = db(&reopened)
+            .query_row(
+                "SELECT value FROM settings WHERE key='default_ai_provider'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(provider, "changed-after-reset");
     }
 
     #[test]

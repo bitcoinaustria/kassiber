@@ -41,6 +41,9 @@ use crate::onboarding::model::Identity;
 use crate::theme::Tk;
 use crate::ui::ic;
 
+/// Created by `projects demo` when it retains the active copy during reset.
+const PENDING_RESET: &str = ".kassiber-demo-reset-pending";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Example {
     Private,
@@ -385,6 +388,9 @@ fn open(app: &mut App, session: Session) {
                 return;
             }
             if let Some(root) = replaced {
+                // A failed or superseded switch must leave its snapshot
+                // behind the current copy when the CLI next carries providers.
+                let _ = std::fs::remove_file(session.state_root.join(PENDING_RESET));
                 remove_copy(&root);
             }
             app.demo.saved = saved;
@@ -1119,9 +1125,13 @@ mod tests {
         open(&mut app, first.clone());
         app.settle(Duration::from_secs(20));
         let second = copy("reset-b");
+        let pending = second.state_root.join(PENDING_RESET);
+        std::fs::write(&pending, []).unwrap();
         open(&mut app, second.clone());
+        assert!(pending.is_file());
         app.settle(Duration::from_secs(20));
         assert_eq!(app.demo.active.as_ref(), Some(&second));
+        assert!(!pending.exists());
         assert!(!first.state_root.exists());
         assert_eq!(
             persisted_identity(&app).map(|i| i.name),

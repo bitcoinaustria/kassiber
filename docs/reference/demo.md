@@ -85,8 +85,11 @@ that example and removes earlier generations and unfinished copies under
 `<base>`. During a desktop reset, the desktop passes the active generation
 to the child process in `KASSIBER_DEMO_KEEP_ROOT`. Only a recognized copy
 of the same example under that base can be retained. That copy supplies
-the providers and stays open until the new daemon is ready. If switching
-fails, the old copy remains usable and a retry prunes the unused replacement.
+the providers and stays open until the new daemon is ready. The CLI marks
+the replacement with `.kassiber-demo-reset-pending`. The desktop clears
+that marker once it adopts the new daemon. If the switch fails or is
+abandoned, reopening the demo prefers the surviving copy over the unused
+snapshot, including provider changes made after the failure.
 If you switch books during creation, the desktop waits for the child to
 finish before enabling another demo and discards the old result.
 
