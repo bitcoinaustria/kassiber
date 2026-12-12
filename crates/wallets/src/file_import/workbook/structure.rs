@@ -339,7 +339,7 @@ const BALANCE: [&str; 6] = [
 /// The class a row's label names. A total carries no date and no identifier;
 /// a row with more than two text cells is an entry that happens to use the
 /// word.
-fn keyword(line: &Line, first: bool) -> Option<RowClass> {
+fn keyword(line: &Line, first: bool, date: Option<usize>) -> Option<RowClass> {
     let labels: Vec<&Cell> = line
         .cells
         .iter()
@@ -362,10 +362,11 @@ fn keyword(line: &Line, first: bool) -> Option<RowClass> {
             })
         })
     };
-    let dated = line.cells.iter().any(|(_, cell)| {
+    let dated = line.cells.iter().any(|(column, cell)| {
         let text = kassiber_pytext::strip(&cell.text);
         cell.kind == CellKind::Date
-            || (text.len() == 8
+            || (date.is_none_or(|date| date == *column)
+                && text.len() == 8
                 && text.bytes().all(|c| c.is_ascii_digit())
                 && crate::time::timestamp(&format!(
                     "{}-{}-{}",
@@ -428,7 +429,13 @@ fn columns_row(lines: &[Line]) -> Option<usize> {
     })
 }
 
-fn classify(line: &Line, first: bool, labels: Option<&Line>, wide: bool) -> RowClass {
+fn classify(
+    line: &Line,
+    first: bool,
+    labels: Option<&Line>,
+    wide: bool,
+    date: Option<usize>,
+) -> RowClass {
     if labels.is_some_and(|labels| {
         labels.cells.len() == line.cells.len()
             && labels
@@ -439,7 +446,7 @@ fn classify(line: &Line, first: bool, labels: Option<&Line>, wide: bool) -> RowC
     }) {
         return RowClass::Header;
     }
-    if let Some(class) = keyword(line, first) {
+    if let Some(class) = keyword(line, first, date) {
         return class;
     }
     if wide && line.cells.len() == 1 && line.wordy() == 1 {
@@ -490,7 +497,7 @@ fn columns(labels: Option<&Line>, rows: &[Line]) -> Vec<Column> {
 /// A heading block seen since the last table: its last row and its text.
 type Heading = Option<(usize, String)>;
 
-fn block(lines: &[Line], out: &mut Structure, heading: &mut Heading) {
+fn block(lines: &[Line], out: &mut Structure, heading: &mut Heading, date: Option<usize>) {
     let (first_row, last_row) = (lines[0].row, lines[lines.len() - 1].row);
     let (first_column, last_column) = span(lines);
     let wide = lines.iter().any(|line| line.cells.len() >= 2);
@@ -505,7 +512,7 @@ fn block(lines: &[Line], out: &mut Structure, heading: &mut Heading) {
             None
         } else {
             for (at, line) in lines.iter().enumerate() {
-                let class = keyword(line, at == 0).unwrap_or(if lines.len() <= 3 {
+                let class = keyword(line, at == 0, date).unwrap_or(if lines.len() <= 3 {
                     RowClass::SectionHeading
                 } else {
                     RowClass::Data
@@ -525,9 +532,14 @@ fn block(lines: &[Line], out: &mut Structure, heading: &mut Heading) {
         }
         out.classes.insert(lines[at].row, RowClass::Header);
         let rows = &lines[at + 1..];
+        let date = date.or_else(|| {
+            lines[at].cells.iter().find_map(|(column, cell)| {
+                crate::file_import::ledger::date_header(&cell.text).then_some(*column)
+            })
+        });
         let mut data_rows = 0;
         for (position, line) in rows.iter().enumerate() {
-            let class = classify(line, position == 0, Some(&lines[at]), wide);
+            let class = classify(line, position == 0, Some(&lines[at]), wide, date);
             data_rows += usize::from(class == RowClass::Data);
             out.classes.insert(line.row, class);
         }
@@ -560,9 +572,19 @@ fn block(lines: &[Line], out: &mut Structure, heading: &mut Heading) {
                 && table.range.first_column <= first_column
                 && last_column <= table.range.last_column
         });
+    let date = date.or_else(|| {
+        out.tables
+            .last()
+            .filter(|_| continued)?
+            .columns
+            .iter()
+            .find_map(|c| {
+                crate::file_import::ledger::date_header(c.label.as_deref()?).then_some(c.column)
+            })
+    });
     let mut data_rows = 0;
     for (position, line) in lines.iter().enumerate() {
-        let class = classify(line, position == 0 && !continued, None, wide);
+        let class = classify(line, position == 0 && !continued, None, wide, date);
         data_rows += usize::from(class == RowClass::Data);
         out.classes.insert(line.row, class);
     }
@@ -721,6 +743,10 @@ fn hints(sheet: &Sheet, structure: &Structure) -> Vec<Hint> {
 }
 
 pub fn analyze(sheet: &Sheet) -> Structure {
+    analyze_with_date(sheet, None)
+}
+
+pub(in crate::file_import) fn analyze_with_date(sheet: &Sheet, date: Option<usize>) -> Structure {
     let lines: Vec<Line> = sheet
         .rows
         .iter()
@@ -742,7 +768,7 @@ pub fn analyze(sheet: &Sheet) -> Structure {
         while end < lines.len() && lines[end].row == lines[end - 1].row + 1 {
             end += 1;
         }
-        block(&lines[start..end], &mut out, &mut heading);
+        block(&lines[start..end], &mut out, &mut heading, date);
         start = end;
     }
     out.hints = hints(sheet, &out);

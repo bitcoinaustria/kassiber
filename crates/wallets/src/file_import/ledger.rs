@@ -633,6 +633,14 @@ fn infer(header: &[String]) -> (Json, Json) {
     }
     (plan, json!(detected))
 }
+pub(super) fn date_header(label: &str) -> bool {
+    let name = key(label);
+    tables()["aliases"]["date"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a == &name)
+}
 fn type_value(value: Option<String>, direction: Option<&str>, cash: bool, plan: &Json) -> String {
     if let Some(value) = value {
         let k = key(&value);
@@ -948,6 +956,30 @@ fn body(
         .map(|(at, row)| (at + 1, row))
 }
 /// The workbook reader's layout of the sheet a table's rows are from.
+fn read_layout(
+    file: &str,
+    sheet: &Sheet,
+    table: &Table,
+    mapping: Option<&ColumnMap>,
+) -> Result<Workbook, AppError> {
+    let mut workbook = Workbook::read(file)?;
+    // Explicit mappings override inferred labels, also for compact dates.
+    if let Some(name) = mapping.and_then(|m| cell(&m.raw["date"])) {
+        let (header, _) = frame(&sheet.rows, table)?;
+        if let Some(column) = header.and_then(|i| {
+            sheet.rows[i]
+                .iter()
+                .position(|v| cell(v).as_ref() == Some(&name))
+        }) {
+            if let Some(selected) = workbook.sheets.get_mut(sheet.index - 1) {
+                selected.structure =
+                    super::workbook::structure::analyze_with_date(selected, Some(column + 1));
+            }
+        }
+    }
+    Ok(workbook)
+}
+
 struct Layout<'a> {
     workbook: &'a Workbook,
     sheet: usize,
@@ -1048,7 +1080,7 @@ pub(super) fn load_table(
 ) -> Result<Vec<csv::Row>, AppError> {
     let sheet = read(file, table.sheet.as_ref())?;
     let workbook = (table.non_entry_rows == Some(NonEntryRows::Skip))
-        .then(|| Workbook::read(file))
+        .then(|| read_layout(file, &sheet, table, mapping))
         .transpose()?;
     let layout = workbook.as_ref().map(|workbook| Layout {
         workbook,
@@ -1111,7 +1143,7 @@ fn preview_with(
     let sheet = read(file, table.sheet.as_ref())?;
     // The layout is read for a caller that asked for it. A file only the
     // ledger reader can read keeps today's reading while nothing is selected.
-    let workbook = match selected.map(|_| Workbook::read(file)) {
+    let workbook = match selected.map(|_| read_layout(file, &sheet, table, mapping)) {
         Some(Ok(workbook)) => Some(workbook),
         Some(Err(error)) if !table.is_default() => return Err(error),
         _ => None,

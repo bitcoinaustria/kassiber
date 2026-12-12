@@ -424,7 +424,7 @@ fn a_restricted_provider_selects_the_table_by_number_and_reads_no_name() {
 /// the labels are, with the caller's column map.
 #[test]
 fn a_skipped_subtotal_keeps_the_dated_adjustment_and_source_line_numbers() {
-    let csv = "Report\nDate,Type,Amount,Note\n20250102,Deposit,0.01,Opening balance adjustment\nSubtotal,,0.01,\n2025-01-03,Deposit,oops,\n";
+    let csv = "Report\nDate,Type,Amount,Note\n20250102,Deposit,0.01,Opening balance adjustment\nSubtotal,,20250102,\n2025-01-03,Deposit,oops,\n";
     let (_temp, path) = written("rows.csv", csv.as_bytes());
     let table = Table {
         columns_row: Some(2),
@@ -434,6 +434,15 @@ fn a_skipped_subtotal_keeps_the_dated_adjustment_and_source_line_numbers() {
     let preview = shown(&ledger::preview_table(&path, None, 10, &table).unwrap());
     assert_eq!(preview["non_entry_rows_guess"]["count"], 1, "{preview}");
     assert_eq!(preview["problems"][0]["row"], 5, "{preview}");
+    let (_temp, custom) = written("mapped.csv", csv.replace("Date,", "When paid,").as_bytes());
+    let map = ColumnMap::from_json(
+        &json!({"date":"When paid","type":"Type","amount":"Amount","note":"Note"}),
+    );
+    let mapped = shown(&ledger::preview_table(&custom, Some(&map), 10, &table).unwrap());
+    assert_eq!(
+        mapped["non_entry_rows_guess"],
+        preview["non_entry_rows_guess"]
+    );
     assert!(ledger::load_table(&path, None, &table)
         .err()
         .unwrap()
