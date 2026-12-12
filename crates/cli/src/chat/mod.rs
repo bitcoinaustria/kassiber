@@ -34,7 +34,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
     ("cancelled", "Cancelled."),
     (
         "tool_loop_max_iterations",
-        "Paused after the round limit. Reply \"Keep going: finish the task.\" and it picks up where it stopped; check the review receipt before retrying an uncertain apply. Use --tool-loop-max-iterations for a larger bounded turn.",
+        "Paused at the round limit. Reply \"Keep going\" to continue. Check the review receipt before retrying an uncertain change. Use --tool-loop-max-iterations for a larger bounded turn.",
     ),
     (
         "length",

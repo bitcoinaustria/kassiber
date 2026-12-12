@@ -9023,7 +9023,7 @@
   },
   "cli_finish_notices": {
    "cancelled": "Cancelled.",
-   "tool_loop_max_iterations": "Stopped at the tool-loop iteration limit. Continue with the remaining cases; check the review receipt before retrying an uncertain apply. Use --tool-loop-max-iterations for a larger bounded turn.",
+   "tool_loop_max_iterations": "Paused at the round limit. Reply \"Keep going\" to continue. Check the review receipt before retrying an uncertain change. Use --tool-loop-max-iterations for a larger bounded turn.",
    "length": "Stopped at the provider token limit; raise --max-tokens for longer answers.",
    "content_filter": "Stopped by the provider's content filter."
   },
