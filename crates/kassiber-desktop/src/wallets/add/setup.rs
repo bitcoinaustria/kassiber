@@ -35,6 +35,9 @@ fn err(app: &App, key: &str) -> Option<String> {
 fn clear(key: &'static str) -> impl Fn(&mut App) + 'static {
     move |a: &mut App| {
         let s = stm(a);
+        if key == "label" {
+            s.btcpay.label_edited = true;
+        }
         s.errors.remove(key);
         s.required_hint = None;
     }

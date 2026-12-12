@@ -1270,7 +1270,9 @@ wallets with any transaction as "Up to date" now counts current sources.
 Search matches wallet names and types, linked store names, store IDs and server
 names. Search includes folded wallets. The archive at the bottom starts closed
 and contains empty archived wallets without outstanding sync issues. Archived
-wallets with funds remain visible. **Filters → Archived wallets only** shows
+wallets with funds or an unresolved gap in an attestation remain visible.
+Ordinary staleness after the final sync or file import can stay folded.
+**Filters → Archived wallets only** shows
 all archived wallets. Their history and links remain in the book. Restore one
 before choosing it for a new BTCPay link.
 
@@ -1284,9 +1286,11 @@ moved to the archive, use **Filters → Archived wallets only** in **Stores**.
 The BTCPay importer keeps its own store selection checkboxes. Archive and
 restore use the same authentication as the wallet page. If two wallets track
 the same coins, the active wallet takes precedence. Each request targets
-one wallet in the selected book. **Stop after this wallet** lets the current
-request finish. Stopping or encountering an error keeps earlier changes and
-leaves the remaining wallets unchanged.
+one wallet in the selected book. The core checks that the wallet still
+belongs exclusively to this store before each change. **Stop after this
+wallet** or leaving the list lets the current request finish and refreshes
+the book. Stopping or encountering an error keeps earlier changes, reports
+the completed count and leaves the remaining wallets unchanged.
 
 The header shows removable filters beside the wallet count. **Clear all**
 appears when several filters are active. **Needs action** is a single toggle.
@@ -1304,8 +1308,9 @@ The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-
 reads local BTCPay links when the list mounts and after each book refresh.
 Where a wallet has links, its row names the stores and shows any payment
 methods kept as records only. Hover for all linked stores, backend names
-and IDs. An invoice-only store without a wallet keeps
-its own section so its records remain accessible.
+and IDs. An invoice-only store without a wallet keeps its own section so
+its records remain accessible. In the Stores view, a store with records
+whose wallets are all hidden indicates that its wallet links still exist.
 
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
@@ -1329,7 +1334,10 @@ apply within groups. The list stays flat until the first groups read succeeds.
 Use **…** or right-click a wallet or Lightning node to open it, show its
 transactions, sync a live source, rename, edit, archive, restore or delete it.
 Rename changes only the label. Edit and Delete use the wallet page's dialogs
-over the list. Compatible active wallets also offer **Add to store**.
+over the list. Deleting here keeps the selected coverage period. **Show
+transactions** uses the full wallet label, including arrows in names, and
+matches either leg of a transfer. Compatible active wallets also offer
+**Add to store**.
 The store header also offers **Payment methods**, **Add wallet to store**
 and **Unlink store**. Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from

@@ -62,6 +62,7 @@ pub struct State {
     pub authorize_error: Option<String>,
     pub choices: HashMap<String, Choice>,
     stores: stores::Selection,
+    pub(super) label_edited: bool,
     pub manual_store: TextEdit,
     pub manual_method: TextEdit,
     pub manual_action: String,
@@ -95,6 +96,7 @@ impl Default for State {
             authorize_error: None,
             choices: HashMap::new(),
             stores: Default::default(),
+            label_edited: false,
             manual_store: TextEdit::new(""),
             manual_method: TextEdit::new(DEFAULT_PAYMENT_METHOD_ID),
             manual_action: "provenance_only".into(),
@@ -284,9 +286,11 @@ pub fn reset(app: &mut App) {
 }
 
 fn reset_plan(a: &mut App) {
-    if a.wallets.add.btcpay.plan.as_ref().is_some_and(|plan| {
-        !plan.backend.is_empty() && a.wallets.add.form.label.text == plan.backend
-    }) {
+    if !st(a).label_edited
+        && a.wallets.add.btcpay.plan.as_ref().is_some_and(|plan| {
+            !plan.backend.is_empty() && a.wallets.add.form.label.text == plan.backend
+        })
+    {
         a.wallets.add.form.label = TextEdit::new(super::selected(a).title());
     }
     let s = stm(a);
@@ -304,7 +308,10 @@ fn install_plan(app: &mut App, plan: Plan) {
     let wallets = wallet_options(app);
     // Keep an explicit label. The generic provider name would otherwise collide
     // for organisations importing the same store names from several servers.
-    if !plan.backend.is_empty() && app.wallets.add.form.label.text == super::selected(app).title() {
+    if !st(app).label_edited
+        && !plan.backend.is_empty()
+        && app.wallets.add.form.label.text == super::selected(app).title()
+    {
         app.wallets.add.form.label = TextEdit::new(&plan.backend);
     }
     let s = stm(app);
@@ -391,6 +398,10 @@ pub fn created(app: &mut App, data: &Value) -> Created {
     let failure = failures.first();
     let total_seen = |k: &str| records.iter().filter_map(|r| r[k].as_u64()).sum::<u64>();
     let active = routes.iter().filter(|r| r["action"] != "skip").count();
+    let unavailable = records
+        .iter()
+        .filter(|r| r["payouts_available"] == false)
+        .count();
     let (body, tone) = match &failure {
         Some(f) => (
             tr(
@@ -398,6 +409,29 @@ pub fn created(app: &mut App, data: &Value) -> Created {
                 &[
                     ("count", &failures.len().to_string()),
                     ("message", f["message"].as_str().unwrap_or("")),
+                ],
+            ),
+            ToastTone::Warning,
+        ),
+        None if unavailable > 0 => (
+            tr(
+                if unavailable == records.len() {
+                    "connections:add.btcpay.savedWithoutPayouts"
+                } else {
+                    "connections:add.btcpay.savedPartialPayouts"
+                },
+                &[
+                    ("count", &active.to_string()),
+                    ("invoices", &total_seen("invoices_seen").to_string()),
+                    (
+                        "payouts",
+                        &records
+                            .iter()
+                            .filter(|r| r["payouts_available"] == true)
+                            .filter_map(|r| r["payouts_seen"].as_u64())
+                            .sum::<u64>()
+                            .to_string(),
+                    ),
                 ],
             ),
             ToastTone::Warning,
@@ -903,8 +937,10 @@ fn render_method(
             };
             (
                 a.to_string(),
-                if *a == "skip"
-                    && !m.existing_routes.is_empty()
+                if *a == "skip" && m.has_balance_source() {
+                    t("connections:add.btcpay.leaveUnchanged")
+                } else if *a == "skip"
+                    && m.removable()
                     && available
                     && (choice.action != "skip" || st(app).choices.contains_key(&key))
                 {
@@ -947,6 +983,13 @@ fn render_method(
             stores::recheck(s, &store_id);
         },
     ));
+    if m.has_balance_source() {
+        right = right.child(xs(
+            tk,
+            t("connections:add.btcpay.manageSource"),
+            tk.muted_fg,
+        ));
+    }
     // Lightning and LNURL of one store (or one plugin rail) share a ledger: explain it once.
     if choice.action == "payment_ledger" {
         let group = |e: &model::Entry| {
@@ -2179,6 +2222,54 @@ mod discovery_tests {
         let options = wallet_options(&app);
         assert_eq!(options.len(), 1);
         assert_eq!(options[0].label, "Active");
+    }
+
+    #[test]
+    fn an_explicit_label_equal_to_the_server_name_survives_rediscovery() {
+        let mut app = crate::app::tests::quiet_app();
+        app.wallets.add.form.label = TextEdit::new("west");
+        install_plan(
+            &mut app,
+            Plan {
+                backend: "west".into(),
+                ..Default::default()
+            },
+        );
+        stm(&mut app).label_edited = true;
+        reset_plan(&mut app);
+        install_plan(
+            &mut app,
+            Plan {
+                backend: "east".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.wallets.add.form.label.text, "west");
+    }
+
+    #[test]
+    fn payout_feedback_distinguishes_empty_missing_and_partial_results() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = crate::app::tests::quiet_app();
+        let reply = |values: Value| json!({"provenance":values});
+        let empty = created(
+            &mut app,
+            &reply(json!([{"payouts_available":true,"payouts_seen":0}])),
+        );
+        let missing = created(
+            &mut app,
+            &reply(json!([{"payouts_available":false,"payouts_seen":0}])),
+        );
+        let mixed = created(
+            &mut app,
+            &reply(
+                json!([{"payouts_available":false},{"payouts_available":true,"payouts_seen":3}]),
+            ),
+        );
+        assert!(empty.body.contains("0 payouts"));
+        assert!(!missing.body.contains("0 payouts"));
+        assert!(mixed.body.contains("3 payouts"));
+        assert!(matches!(mixed.tone, ToastTone::Warning));
     }
 
     #[test]

@@ -449,7 +449,13 @@ fn in_archive(c: &Conn) -> bool {
         // A retired wallet is expected to fall behind after its last sync.
         // Needs action and period filters still surface the original coverage.
         && (!coverage::needs_action(c.coverage.as_ref())
-            || c.coverage.as_ref().is_some_and(|v| coverage::state(v) == "behind"))
+            || c.coverage.as_ref().is_some_and(|v| {
+                coverage::state(v) == "behind"
+                    && matches!(
+                        v["reason"].as_str(),
+                        Some("file_ends_before_period_end" | "synced_before_period_end")
+                    )
+            }))
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -1845,7 +1851,12 @@ fn table(
             collapsed,
             table_w,
             bal_w,
-            if g.wallets.iter().any(|m| m.store_count > 1) {
+            if members.is_empty() && !g.wallets.is_empty() {
+                text(t("connections:groups.walletsHidden"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+            } else if g.wallets.iter().any(|m| m.store_count > 1) {
                 text(t("connections:groups.sharedBalance"))
                     .font(tk.txs(500.0))
                     .color(tk.muted_fg)
@@ -2944,6 +2955,19 @@ mod tests {
         assert!(!in_archive(&failed));
         assert!(in_archive(&empty));
         assert!(!in_archive(&funded));
+        for (reason, hidden) in [
+            ("attestation_leaves_gap", false),
+            ("synced_before_period_end", true),
+            ("file_ends_before_period_end", true),
+        ] {
+            let c = Conn {
+                coverage: Some(
+                    serde_json::json!({"needs_action":true,"freshness_state":"behind","reason":reason}),
+                ),
+                ..empty.clone()
+            };
+            assert_eq!(in_archive(&c), hidden);
+        }
         let rows = [empty, funded, conn("Daily", "address", "bitcoin")];
         a.wallets.list.archived_only = true;
         assert_eq!(matching(&a, &rows).0.len(), 2);

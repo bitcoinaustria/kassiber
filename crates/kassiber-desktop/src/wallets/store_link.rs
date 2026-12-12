@@ -89,7 +89,7 @@ pub struct Form {
 
 /// The payment methods a wallet can take from a store, by what it tracks: a Lightning wallet the
 /// store's Lightning and LNURL, an on-chain wallet the matching chain. Wallets setup created from
-/// BTCPay, exchanges, files and backends take none.
+/// BTCPay, exchanges and backends take none.
 pub fn methods_for(c: &Conn) -> Vec<&'static str> {
     if c.deprecated || c.is_backend() || c.sync_source.as_deref() == Some("btcpay") {
         return vec![];
@@ -105,7 +105,7 @@ pub fn methods_for(c: &Conn) -> Vec<&'static str> {
             .is_some_and(|a| a.eq_ignore_ascii_case("lbtc"));
     match c.kind.as_str() {
         "lnd" | "core-ln" | "coreln" | "nwc" | "phoenix" => vec!["BTC-LN", "BTC-LNURL"],
-        "descriptor" | "xpub" | "address" => {
+        kind if onchain_settlement(kind) => {
             if liquid {
                 vec!["LBTC-CHAIN"]
             } else {
@@ -114,6 +114,14 @@ pub fn methods_for(c: &Conn) -> Vec<&'static str> {
         }
         _ => vec![],
     }
+}
+
+/// The same on-chain source types are eligible in setup and Manage.
+pub(crate) fn onchain_settlement(kind: &str) -> bool {
+    matches!(
+        kind,
+        "descriptor" | "xpub" | "address" | "wasabi" | "samourai" | "ledgerlive"
+    )
 }
 
 fn settlement(method: &str) -> &'static str {
@@ -928,7 +936,11 @@ mod tests {
             methods_for(&conn("descriptor", None, Some("liquid"))),
             ["LBTC-CHAIN"]
         );
-        // A store wallet setup created, an exchange, a file wallet: nothing to link.
+        assert_eq!(
+            methods_for(&conn("wasabi", None, Some("bitcoin"))),
+            ["BTC-CHAIN"]
+        );
+        // A BTCPay source, an exchange and a generic file have no settlement method.
         assert!(methods_for(&conn("custom", Some("btcpay"), None)).is_empty());
         assert!(methods_for(&conn("kraken", None, None)).is_empty());
         assert!(methods_for(&conn("custom", None, None)).is_empty());

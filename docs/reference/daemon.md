@@ -799,9 +799,10 @@ names `store_id`, `payment_method_id`, and an `action`:
   detected network, and the store wallet's `wallet_fingerprint`.
 - `existing_wallet` adds a `btcpay_provenance` route to the wallet named in
   `wallet`. The wallet keeps its own descriptor/file sync. An optional
-  `store_name` is display metadata. Setup refreshes it on the existing link
-  identified by backend, store ID and payment method. BTCPay wallet sources
-  cannot be mapping targets.
+  `store_name` is display metadata. Setup refreshes the name across the
+  store's existing mappings for that backend and store ID, even when the
+  key exposes only some payment methods. BTCPay wallet sources cannot be
+  mapping targets.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -809,7 +810,13 @@ names `store_id`, `payment_method_id`, and an `action`:
 - `provenance_only` stores a walletless account route for invoices, payouts,
   and payment requests (Lightning booked by a connected node, shared wallets,
   on-chain stores a read-only key cannot import).
-- `skip` removes an existing route for that store payment method.
+- `skip` removes invoice-only records routing for that store payment
+  method. A named mapping can be detached by including its wallet.
+  To leave a balance source unchanged, the desktop omits the route.
+
+For a new wallet or ledger, the optional `store_label` suggests the store
+portion of the generated wallet name. Setup can disambiguate a suggestion
+that collides with an existing name. An explicit route `label` must be free.
 
 The core validates the whole route set before any write and rejects plans that
 would import the same store wallet twice, either inside the request (same
@@ -959,6 +966,13 @@ The desktop's Archive dialog is the plaintext acknowledgement on a plaintext boo
 and asks for the passphrase on an encrypted one. Asking for the state the wallet
 is already in writes nothing (journal inputs stay as they are), so a repeated or
 retried request has no effect.
+
+For a store-wide archive or restore the desktop sends each wallet ID with
+`expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition
+is valid only for a change to `deprecated` alone. Under the wallet write
+lock the core rechecks that this wallet belongs only to that backend and
+store. A moved, shared or detached wallet causes a conflict. An individual
+wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 

@@ -1297,7 +1297,7 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
             continue;
         }
         seen.push(key);
-        routes.push(dict([
+        let mut normalized = dict([
             ("store_id", s(store)),
             ("store_name", opt(route_text(item, &["store_name"]))),
             ("payment_method_id", s(method)),
@@ -1309,7 +1309,11 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
                 opt(route_text(item, &["wallet_fingerprint"])),
             ),
             ("network", opt(network)),
-        ]));
+        ]);
+        if let Some(part) = route_text(item, &["store_label"]) {
+            set(&mut normalized, "store_label", s(part));
+        }
+        routes.push(normalized);
     }
     if !allow_only_skips && routes.iter().all(|r| field(r, "action") == &s("skip")) {
         return Err(validation("BTCPay account setup has no selected routes")
@@ -1610,7 +1614,7 @@ fn generated_label(
     route: &Value,
     rail: &str,
 ) -> Result<String> {
-    let store = store_part(route);
+    let store = opt_str(field(route, "store_label")).unwrap_or_else(|| store_part(route));
     let id = text(field(route, "store_id"));
     let mut name = store.clone();
     for index in 1.. {
@@ -1946,6 +1950,7 @@ fn apply_inner(
         }
         ledgers.push(wallet_create(conn, scope, &ledger_label, config)?);
     }
+    refresh_store_names(conn, profile, &backend_key, routes)?;
     stores.sort();
     let mut wallets: Vec<Value> = sources.iter().chain(ledgers.iter()).cloned().collect();
     wallets.extend(mappings.iter().map(|m| field(m, "wallet").clone()));
@@ -1963,6 +1968,53 @@ fn apply_inner(
             Value::List(stores.into_iter().map(s).collect()),
         ),
     ]))
+}
+
+/// A partial discovery can omit a method whose older mapping sorts first.
+/// Reconcile the display metadata without adding or removing any routes.
+fn refresh_store_names(
+    conn: &Connection,
+    profile: &str,
+    backend: &str,
+    routes: &[Value],
+) -> Result<()> {
+    let names: std::collections::BTreeMap<_, _> = routes
+        .iter()
+        .filter(|r| field(r, "action") != &s("skip"))
+        .filter_map(|r| Some((text(field(r, "store_id")), opt_str(field(r, "store_name"))?)))
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mapped = rows(
+        conn,
+        "SELECT id, config_json FROM wallets WHERE profile_id = ? AND config_json LIKE '%btcpay_provenance%'",
+        &[&profile],
+    )?;
+    for row in mapped {
+        let config = wallet_config(&row);
+        let Value::List(links) = field(&config, "btcpay_provenance") else {
+            continue;
+        };
+        let mut links = links.clone();
+        let mut changed = false;
+        for link in &mut links {
+            if lower_strip(&or_empty(field(link, "backend"))) != backend {
+                continue;
+            }
+            let Some(name) = names.get(&text(field(link, "store_id"))) else {
+                continue;
+            };
+            if field(link, "store_name") != &s(name.as_str()) {
+                set(link, "store_name", s(name.as_str()));
+                changed = true;
+            }
+        }
+        if changed {
+            set_wallet_routes(conn, profile, &text(field(&row, "id")), links)?;
+        }
+    }
+    Ok(())
 }
 
 /// The displayed store name is metadata. Refreshing it must not create another link.

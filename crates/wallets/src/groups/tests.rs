@@ -453,6 +453,78 @@ fn unavailable_payouts_clear_the_count_and_failures_preserve_the_last_observatio
 }
 
 #[test]
+fn a_partial_discovery_updates_the_whole_store_but_keeps_other_servers_separate() {
+    use crate::btcpay::setup;
+    let conn = book();
+    wallet(
+        &conn,
+        "p",
+        "btc",
+        "A",
+        "custom",
+        r#"{"btcpay_provenance":[
+        {"backend":"west","store_id":"S","store_name":"Old"},
+        {"backend":"east","store_id":"S","store_name":"Other"}]}"#,
+    );
+    wallet(&conn, "p", "liquid", "Z", "custom", "{}");
+    let scope = setup::Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        profile_label: "Book",
+    };
+    let route = dict([
+        ("store_id", s("S")),
+        ("store_name", s("New")),
+        ("action", s("existing_wallet")),
+        ("wallet", s("liquid")),
+        ("payment_method_id", s("LBTC-CHAIN")),
+    ]);
+    setup::apply_routes(&conn, &scope, "west", &[route], "Shop").unwrap();
+    let groups = groups(&conn, "p").unwrap();
+    assert_eq!(groups.len(), 2);
+    for g in groups {
+        assert_eq!(
+            g.label.as_deref(),
+            Some(if g.backend == "west" { "New" } else { "Other" })
+        );
+    }
+}
+
+#[test]
+fn preferred_store_label_stays_generated_even_after_normalization() {
+    use crate::btcpay::setup;
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+        VALUES('a','ws','p','treasury','Treasury','asset','2025-01-01')",
+    )
+    .unwrap();
+    wallet(
+        &conn,
+        "p",
+        "old",
+        "Shop - Donations (A) - Lightning",
+        "custom",
+        "{}",
+    );
+    let route = dict([
+        ("store_id", s("A")),
+        ("store_name", s("Donations")),
+        ("store_label", s("Donations (A)")),
+        ("action", s("payment_ledger")),
+        ("payment_method_id", s("BTC-LN")),
+    ]);
+    let normalized = setup::normalize_routes(&Value::List(vec![route]), true).unwrap();
+    let scope = setup::Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        profile_label: "Book",
+    };
+    setup::apply_routes(&conn, &scope, "west", &normalized, "Shop").unwrap();
+    assert_eq!(groups(&conn, "p").unwrap()[0].wallets.len(), 1);
+}
+
+#[test]
 fn mapped_store_names_and_sync_details_are_backend_scoped() {
     use crate::btcpay::setup;
     let conn = book();

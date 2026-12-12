@@ -162,6 +162,7 @@
     "foldAll": "Collapse all",
     "manage": "Manage",
     "paired": "Linked wallet",
+    "walletsHidden": "Linked wallets hidden",
     "sharedBalance": "Shared wallet",
     "sharedHelp": "A wallet receives payments from several stores. Its balance belongs to the wallet. Remove the grouping to see it once.",
     "failed": "Record sync failed",
@@ -1542,6 +1543,10 @@
       "storeColumn": "Store",
       "methodsColumn": "Payment methods",
       "importColumn": "Import",
+      "leaveUnchanged": "Leave unchanged",
+      "manageSource": "To archive or delete the linked wallet, open Wallets & sources.",
+      "savedWithoutPayouts": "{{count}} payment methods saved. BTCPay returned {{invoices}} invoices. Payouts were unavailable.",
+      "savedPartialPayouts": "{{count}} payment methods saved. BTCPay returned {{invoices}} invoices and {{payouts}} payouts. Payouts were unavailable for some stores.",
       "manageLinks": "In Wallets & sources, choose Stores, then Manage on the store."
     },
     "bip329": {

@@ -20,9 +20,7 @@ pub(super) struct Selection {
 
 fn applies(s: &State, e: &Entry) -> bool {
     e.choice.action != "skip"
-        || (!e.method.has_links()
-            && !e.method.existing_routes.is_empty()
-            && s.choices.get(&e.key).is_some_and(|c| c.action == "skip"))
+        || (e.method.removable() && s.choices.get(&e.key).is_some_and(|c| c.action == "skip"))
 }
 
 pub(super) fn selected<'a>(s: &State, plan: &'a Plan, wallets: &[WalletOption]) -> Vec<Entry<'a>> {
@@ -39,7 +37,7 @@ pub(super) fn recheck(s: &mut State, id: &str) {
             m.store_id == id
                 && s.choices
                     .get(&model::route_key(id, &m.payment_method_id))
-                    .is_some_and(|c| c.action != "skip" || !m.existing_routes.is_empty())
+                    .is_some_and(|c| c.action != "skip" || m.removable())
         })
     {
         s.stores.checked.remove(id);
@@ -195,6 +193,15 @@ struct StoreRow<'a> {
     store: &'a Store,
     methods: Vec<usize>,
     selectable: bool,
+}
+
+fn unchanged(e: &Entry) -> bool {
+    e.method
+        .existing_routes
+        .iter()
+        .any(|r| r.action == e.choice.action)
+        || (e.choice.action == "skip"
+            && (e.method.has_links() || !e.method.configured_via.is_empty()))
 }
 
 fn matching<'a>(s: &State, plan: &'a Plan, entries: &[Entry]) -> Vec<StoreRow<'a>> {
@@ -498,9 +505,8 @@ fn header(tk: &Tk, s: &State, r: &StoreRow, entries: &[Entry]) -> El {
                 warn = true;
                 t("connections:add.btcpay.remove")
             }
-            _ if !e.method.existing_routes.is_empty() || !e.method.configured_via.is_empty() => {
-                t("connections:add.btcpay.notice.alreadyConfigured")
-            }
+            "skip" if e.method.has_balance_source() => t("connections:add.btcpay.leaveUnchanged"),
+            _ if unchanged(e) => t("connections:add.btcpay.notice.alreadyConfigured"),
             "provenance_only" if !e.method.same_wallet_imported_by.is_empty() => {
                 t("connections:add.btcpay.sharedRecords")
             }
@@ -736,6 +742,27 @@ pub(super) fn manual_store(tk: &Tk, store: &Store) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_distinguishes_new_sources_removals_and_unchanged_ledgers() {
+        let mut plan = synthetic_plan(true);
+        let mut s = State::default();
+        let key = model::route_key("store-cafe", "BTC-CHAIN");
+        let m = plan.payment_methods.last_mut().unwrap();
+        m.actions = None;
+        let mut entries = model::plan_routes(&plan, &s.choices, &[]);
+        let e = entries.last_mut().unwrap();
+        assert!(unchanged(e));
+        e.choice.action = "wallet_source".into();
+        assert!(!unchanged(e));
+        e.choice.action = "skip".into();
+        s.choices.insert(key, e.choice.clone());
+        assert!(applies(&s, e));
+        plan.payment_methods.last_mut().unwrap().existing_routes[0].action =
+            "payment_ledger".into();
+        let entries = model::plan_routes(&plan, &s.choices, &[]);
+        assert!(!applies(&s, entries.last().unwrap()));
+    }
+
     #[test]
     fn batch_edits_respect_chain_selection_matches_and_existing_links() {
         let mut plan = synthetic_plan(true);

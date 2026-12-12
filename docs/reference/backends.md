@@ -590,13 +590,20 @@ wallet you already track.
   Unchecked stores keep their current setup. Choose
   **Wallets & sources → Stores**, then **Manage** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
-  route. If store names repeat in the list, new wallet labels include
+  route. **Leave unchanged** omits an existing wallet source or payment
+  ledger from the batch. Archive or delete those wallets in **Wallets &
+  sources**. If store names repeat in the list, new wallet labels include
   the store ID. The core avoids names already taken in the book or reserved
   by the same batch when generating a label. Explicit label conflicts still
   stop setup.
   Existing wallet links use the wallet ID when saved again, so renaming a
   wallet cannot redirect its stores to another wallet with the old name.
-- Saving loads invoice records for the active routes. **Refresh wallets after
+  Eligible on-chain wallets include Wasabi, Samourai and Ledger Live file
+  wallets on the matching chain. A saved store name updates the other
+  mappings of that same store and backend.
+- Saving loads invoice records for the active routes. If some stores cannot
+  supply payouts, the result flags the payout count as incomplete.
+  **Refresh wallets after
   setup** also syncs the affected wallets, including other stores already
   mapped to a shared wallet. If a checked store only keeps invoices for a
   shared wallet, check which store imports its history or maps it to a
