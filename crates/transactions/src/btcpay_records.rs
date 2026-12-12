@@ -410,7 +410,7 @@ pub fn record_store_sync(
         .filter(|(_, m)| !m.is_empty())
         .map(|(_, m)| m.chars().take(500).collect::<String>());
     conn.execute(
-        "INSERT INTO btcpay_store_sync_states(profile_id, backend_name, store_id, last_attempt_at, last_success_at, last_error_code, last_error_message, invoices_seen, payouts_seen, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, backend_name, store_id) DO UPDATE SET last_attempt_at = excluded.last_attempt_at, last_success_at = COALESCE(excluded.last_success_at, last_success_at), last_error_code = excluded.last_error_code, last_error_message = excluded.last_error_message, invoices_seen = COALESCE(excluded.invoices_seen, invoices_seen), payouts_seen = COALESCE(excluded.payouts_seen, payouts_seen), updated_at = excluded.updated_at",
+        "INSERT INTO btcpay_store_sync_states(profile_id, backend_name, store_id, last_attempt_at, last_success_at, last_error_code, last_error_message, invoices_seen, payouts_seen, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, backend_name, store_id) DO UPDATE SET last_attempt_at = excluded.last_attempt_at, last_success_at = COALESCE(excluded.last_success_at, last_success_at), last_error_code = excluded.last_error_code, last_error_message = excluded.last_error_message, invoices_seen = COALESCE(excluded.invoices_seen, invoices_seen), payouts_seen = CASE WHEN excluded.last_success_at IS NULL THEN payouts_seen ELSE excluded.payouts_seen END, updated_at = excluded.updated_at",
         params![
             profile_id,
             kassiber_pytext::lower(kassiber_pytext::strip(backend)),

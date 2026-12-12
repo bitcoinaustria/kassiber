@@ -332,6 +332,124 @@ fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
             assert_eq!(applied.unwrap_err().code, "conflict")
         }
     }
+
+    // Older books could have both copies. Recommended setup must still
+    // work for a new store, without deleting or resubmitting either copy.
+    wallet(
+        &conn,
+        "p",
+        "two",
+        "Legacy",
+        "custom",
+        r#"{"backend":"second","store_id":"same","sync_source":"btcpay","payment_method_id":"BTC-CHAIN","btcpay_wallet_fingerprint":"preview"}"#,
+    );
+    let mut inspection = inspection;
+    let mut new = route.clone();
+    kassiber_envelope::set(&mut new, "store_id", s("new"));
+    kassiber_envelope::set(&mut new, "wallet_fingerprint", s("different"));
+    kassiber_envelope::set(
+        &mut inspection.public,
+        "payment_methods",
+        Value::List(vec![route, new]),
+    );
+    kassiber_envelope::set(
+        &mut inspection.public,
+        "stores",
+        Value::List(vec![dict([("id", s("same"))]), dict([("id", s("new"))])]),
+    );
+    let plan = setup::plan(&conn, "p", &inspection, "second", &config, None).unwrap();
+    let recommended = setup::routes_from_plan(&plan, &[], true).unwrap();
+    assert_eq!(recommended.len(), 1);
+    assert_eq!(setup::field(&recommended[0], "store_id"), &s("new"));
+    let forced = (
+        ("same".into(), "BTC-CHAIN".into()),
+        ("wallet_source".into(), None),
+    );
+    assert!(setup::routes_from_plan(&plan, &[forced], true).is_err());
+}
+
+#[test]
+fn generated_names_avoid_reserved_and_previous_batches_but_explicit_names_conflict() {
+    use crate::btcpay::setup;
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+        VALUES('a','ws','p','treasury','Treasury','asset','2025-01-01')",
+    )
+    .unwrap();
+    let scope = setup::Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        profile_label: "Book",
+    };
+    for (action, method, rail) in [
+        ("wallet_source", "BTC-CHAIN", "BTC-CHAIN"),
+        ("payment_ledger", "BTC-LN", "Lightning"),
+    ] {
+        let route = |store: &str| {
+            dict([
+                ("store_id", s(store)),
+                ("store_name", s("Donations (A)")),
+                ("action", s(action)),
+                ("payment_method_id", s(method)),
+            ])
+        };
+        let label = format!("Shop - Donations (A) - {rail}");
+        let mut explicit = route("A");
+        kassiber_envelope::set(&mut explicit, "label", s(label));
+        setup::apply_routes(
+            &conn,
+            &scope,
+            "shop",
+            &[route("0"), explicit.clone()],
+            "Shop",
+        )
+        .unwrap();
+        setup::apply_routes(&conn, &scope, "shop", &[route("C")], "Shop").unwrap();
+        kassiber_envelope::set(&mut explicit, "store_id", s("D"));
+        assert_eq!(
+            setup::apply_routes(&conn, &scope, "shop", &[explicit], "Shop")
+                .unwrap_err()
+                .code,
+            "conflict"
+        );
+    }
+    assert_eq!(
+        conn.query_row("SELECT COUNT(DISTINCT label) FROM wallets", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        6
+    );
+}
+
+#[test]
+fn unavailable_payouts_clear_the_count_and_failures_preserve_the_last_observation() {
+    use kassiber_transactions::btcpay_records::record_store_sync;
+    let conn = book();
+    records_only(&conn, "store", "BTC-LN", Some("Online"));
+    let count = || {
+        let raw =
+            kassiber_pyjson::dumps(&report(&conn, "p").unwrap(), &Default::default()).unwrap();
+        serde_json::from_str::<Json>(&raw).unwrap()["groups"][0]["record_sync"]["payouts_seen"]
+            .clone()
+    };
+    let success =
+        |n| record_store_sync(&conn, "p", "shop-btcpay", "store", None, (Some(2), n)).unwrap();
+    success(Some(4));
+    record_store_sync(
+        &conn,
+        "p",
+        "shop-btcpay",
+        "store",
+        Some(("offline", "")),
+        (None, None),
+    )
+    .unwrap();
+    assert_eq!(count(), 4);
+    success(None);
+    assert!(count().is_null());
+    success(Some(0));
+    assert_eq!(count(), 0);
 }
 
 #[test]

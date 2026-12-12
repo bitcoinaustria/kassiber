@@ -1066,6 +1066,16 @@ pub fn plan(
         } else {
             (action, why) = ("wallet_source", "import_btcpay_wallet_history");
         }
+        // Legacy books may already track the same wallet on two servers.
+        // Leave those sources untouched when applying the rest of the plan.
+        if action == "wallet_source" && !imported_here.is_empty() {
+            wallet = Value::Null;
+            (action, why) = if own.is_empty() {
+                ("provenance_only", "shared_wallet_already_imported")
+            } else {
+                ("skip", "shared_wallet_already_imported")
+            };
+        }
         if action == "payment_ledger" && field(&caps, "payouts") == &Value::Bool(false) {
             (action, why) = ("provenance_only", "payouts_permission_missing");
         }
@@ -1475,7 +1485,7 @@ pub fn validate_routes(
                     "This store's wallet is already imported as '{}'",
                     text(field(existing, "wallet"))
                 ),
-                "Keep this store as invoice provenance, or map it to that wallet.",
+                "Keep this store as invoice provenance. Only map it if you track the settlement wallet independently.",
                 vec![
                     ("existing_wallet", field(existing, "wallet").clone()),
                     ("wallet_fingerprint", s(fingerprint.as_str())),
@@ -1590,6 +1600,33 @@ fn label_taken(conn: &Connection, profile_id: &str, label: &str) -> Result<bool>
     })
 }
 
+// Allocate inside the savepoint, after checking for an idempotent reuse.
+// Reserve explicit labels even when their routes will be applied later.
+fn generated_label(
+    conn: &Connection,
+    profile: &str,
+    reserved: &std::collections::HashSet<String>,
+    connection: &str,
+    route: &Value,
+    rail: &str,
+) -> Result<String> {
+    let store = store_part(route);
+    let id = text(field(route, "store_id"));
+    let mut name = store.clone();
+    for index in 1.. {
+        let candidate = format!("{connection} - {name} - {rail}");
+        if !reserved.contains(&candidate) && !label_taken(conn, profile, &candidate)? {
+            return Ok(candidate);
+        }
+        name = if index == 1 {
+            format!("{store} ({id})")
+        } else {
+            format!("{store} ({id}, {index})")
+        };
+    }
+    unreachable!()
+}
+
 fn label_conflict(label: &str, profile_label: &str) -> AppError {
     AppError::new(
         "conflict",
@@ -1682,6 +1719,17 @@ fn apply_inner(
     let backend_key = lower_strip(backend_name);
     let (mut sources, mut mappings, mut accounts, mut ledgers, mut skipped) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let reserved = routes
+        .iter()
+        .filter(|r| {
+            matches!(
+                text(field(r, "action")).as_str(),
+                "wallet_source" | "payment_ledger"
+            )
+        })
+        .filter_map(|r| opt_str(field(r, "label")))
+        .map(|l| kassiber_pytext::strip(&l).to_owned())
+        .collect();
     let mut ledger_routes: Vec<((String, String), Vec<&Value>)> = Vec::new();
     let mut reused = 0;
     let mut stores: Vec<String> = Vec::new();
@@ -1728,10 +1776,6 @@ fn apply_inner(
                 }
             }
             "wallet_source" => {
-                let source_label = match opt_str(field(route, "label")) {
-                    Some(l) => kassiber_pytext::strip(&l).to_owned(),
-                    None => format!("{label} - {} - {method}", store_part(route)),
-                };
                 let mut found = None;
                 for row in wallets_custom(conn, profile)? {
                     let config = wallet_config(&row);
@@ -1757,6 +1801,10 @@ fn apply_inner(
                     sources.push(wallet_get(conn, profile, &text(field(&row, "id")))?);
                     reused += 1;
                 } else {
+                    let source_label = match opt_str(field(route, "label")) {
+                        Some(l) => kassiber_pytext::strip(&l).to_owned(),
+                        None => generated_label(conn, profile, &reserved, label, route, &method)?,
+                    };
                     if label_taken(conn, profile, &source_label)? {
                         return Err(label_conflict(&source_label, scope.profile_label));
                     }
@@ -1833,7 +1881,7 @@ fn apply_inner(
                 } else {
                     methods::classify(&text(field(first, "payment_method_id"))).label
                 };
-                format!("{label} - {} - {rail}", store_part(first))
+                generated_label(conn, profile, &reserved, label, first, &rail)?
             }
         };
         let route_methods: Vec<String> = grouped

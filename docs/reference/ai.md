@@ -2135,6 +2135,8 @@ These counts can cover only one incremental fetch. Count each wallet ID once
 across groups. A payment ledger can miss withdrawals outside BTCPay.
 Store membership alone establishes no ownership
 (see [BTCPay store groups](daemon.md#btcpay-store-groups)).
+The bundled wallet reference will describe these counts after a reviewed
+re-record of the sessions that read its text verbatim.
 
 Source-funds evidence writes are also consent-gated:
 `ui_source_funds_sources_create`,

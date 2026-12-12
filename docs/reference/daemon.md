@@ -1427,14 +1427,15 @@ methods carry `id`, `rail`, `settlement` and an English `label`, in rail order
 
 A group with stored sync information includes `record_sync` with
 `last_success_at`, `failed`, `invoices_seen` and `payouts_seen`. The counts
-are the latest available observations for that backend and store. They can
-come from incremental fetches and do not represent lifetime totals. A failed
-attempt preserves the last successful timestamp. The read never includes
-server error messages or invoice contents.
+describe the last successful fetch for that backend and store, which can
+be incremental. A `null` payout count means payouts were unavailable or
+omitted on that fetch. Zero means the payout read succeeded and returned
+no rows. A failed attempt preserves the last successful timestamp and counts.
+The read never includes server error messages or invoice contents.
 
 The group takes its `label` from the mapped route's optional `store_name`
 or the invoice-only route's label (`label_source: "route"`). The fallback is
-the generated wallet name, `<connection> - <store> - <method>`
+the store portion of a generated wallet name, `<connection> - <store> - <method>`
 (`"wallet_label"`). Without either source the label is `null`. A group
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
