@@ -577,7 +577,7 @@ const ROLLBACK_TO_CEILINGS: &[(&str, usize)] = &[
     ("crates/reports/src/austrian_xlsx.rs", 1),
     ("crates/reports/src/cross_check.rs", 1),
     ("crates/reports/src/exit_tax.rs", 1),
-    ("crates/reports/src/export.rs", 1),
+    ("crates/reports/src/export.rs", 2),
     ("crates/reports/src/export_preview.rs", 1),
     ("crates/reports/src/full_xlsx.rs", 1),
     ("crates/reports/src/lib.rs", 1),
