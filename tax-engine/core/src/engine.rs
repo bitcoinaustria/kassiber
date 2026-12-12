@@ -38,6 +38,8 @@ pub enum Country {
         /// timestamp's offset: its zone and first day. It changes only which
         /// tax year an event belongs to, never the holding period.
         year: Option<BookYear>,
+        fee_units: FeeUnits,
+        swap_values: SwapValues,
     },
     /// Austria. Holding-period and Alt/Neu semantics live in its
     /// classification hooks, not in the lot engine.
@@ -167,6 +169,8 @@ impl Country {
                 tax_year_start: start,
                 timezone,
             } => Country::Generic {
+                fee_units: FeeUnits::Basis,
+                swap_values: SwapValues::Own,
                 long_term_days: i64::try_from(*long_term_days).unwrap_or(i64::MAX),
                 year: match (start.as_deref(), timezone.as_deref()) {
                     (None, None) => None,
@@ -246,6 +250,7 @@ impl Country {
     /// rules country that changes it.
     pub fn fee_units(self) -> FeeUnits {
         match self {
+            Country::Generic { fee_units, .. } => fee_units,
             Country::Rules(rules) => rules.fee_units,
             _ => FeeUnits::Basis,
         }
@@ -255,6 +260,7 @@ impl Country {
     /// a rules country that changes it.
     pub fn swap_values(self) -> SwapValues {
         match self {
+            Country::Generic { swap_values, .. } => swap_values,
             Country::Rules(rules) => rules.swap_values,
             _ => SwapValues::Own,
         }

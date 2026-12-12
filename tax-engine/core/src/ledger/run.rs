@@ -89,6 +89,7 @@ pub(crate) struct AssetRows<'a> {
 /// A request with its references resolved.
 pub(crate) struct Book<'a> {
     pub request: &'a LedgerRequest,
+    pub scenario: Option<&'a crate::scenarios::Variant>,
     pub rows: &'a [Row],
     row_by_id: HashMap<&'a str, usize>,
     wallets: HashMap<&'a str, &'a Wallet>,
@@ -148,6 +149,13 @@ impl KindRules {
 
 impl<'a> Book<'a> {
     pub fn new(request: &'a LedgerRequest) -> EngineResult<Self> {
+        Self::with_scenario(request, None)
+    }
+
+    fn with_scenario(
+        request: &'a LedgerRequest,
+        scenario: Option<&'a crate::scenarios::Variant>,
+    ) -> EngineResult<Self> {
         let mut wallets = HashMap::new();
         for wallet in &request.wallets {
             if wallets.insert(wallet.id.as_str(), wallet).is_some() {
@@ -216,8 +224,16 @@ impl<'a> Book<'a> {
                     group_id: pair.group_id.as_deref(),
                 });
         }
-        let country = engine_country(&request.policy.country)?;
-        let kinds = KindRules::from_country(&request.policy.country)?;
+        let mut country = engine_country(&request.policy.country)?;
+        if let Some(variant) = scenario {
+            variant.customize(&mut country)?;
+        }
+        let mut kinds = KindRules::from_country(&request.policy.country)?;
+        if let Some(variant) = scenario {
+            kinds
+                .zero_cost
+                .extend(variant.zero_cost_receipts.iter().cloned());
+        }
         let mut swap_partners = HashMap::new();
         if !country.swap_values().is_own() {
             // A pair that is not a carrying-value one books its legs as a
@@ -250,6 +266,7 @@ impl<'a> Book<'a> {
         }
         Ok(Book {
             request,
+            scenario,
             rows,
             row_by_id,
             wallets,
@@ -549,9 +566,16 @@ pub(crate) fn prepare(request: &LedgerRequest) -> Result<PrepareResponse, Box<Pr
 /// composed ledger. A failure names the stage it happened at (design
 /// §3.9).
 pub(crate) fn ledger(request: &LedgerRequest) -> Result<LedgerResponse, StagedError> {
+    ledger_with(request, None)
+}
+
+pub(crate) fn ledger_with(
+    request: &LedgerRequest,
+    scenario: Option<&crate::scenarios::Variant>,
+) -> Result<LedgerResponse, StagedError> {
     let span = crate::timing::span("book");
     let config = request.config.spec();
-    let book = Book::new(request).map_err(StagedError::contract)?;
+    let book = Book::with_scenario(request, scenario).map_err(StagedError::contract)?;
     drop(span);
     let span = crate::timing::span("carry");
     let mut carry = carry(&book, &config).map_err(|failure| failure.error)?;
@@ -564,7 +588,7 @@ pub(crate) fn ledger(request: &LedgerRequest) -> Result<LedgerResponse, StagedEr
     let book = match &carried {
         Cow::Borrowed(_) => &book,
         Cow::Owned(carried) => {
-            carried_book = Book::new(carried).map_err(StagedError::contract)?;
+            carried_book = Book::with_scenario(carried, scenario).map_err(StagedError::contract)?;
             &carried_book
         }
     };
@@ -663,7 +687,7 @@ pub(crate) fn ledger(request: &LedgerRequest) -> Result<LedgerResponse, StagedEr
 
 /// The lot engine's country; rules naming a zone without a calendar are a
 /// request error.
-fn engine_country(country: &Country) -> EngineResult<engine::Country> {
+pub(crate) fn engine_country(country: &Country) -> EngineResult<engine::Country> {
     engine::Country::from_spec(&match country {
         Country::Generic {
             long_term_days,
@@ -772,6 +796,11 @@ pub(crate) fn compute(
             asset: parsed.asset.clone(),
             entries: Cow::Borrowed(&parsed.entries),
         };
+        if let Some(variant) = book.scenario {
+            if let Some(out) = variant.compute(parsed, country, method, policy.pool_scope)? {
+                return Ok(out);
+            }
+        }
         compute_parsed(borrowed, country, method, policy.pool_scope, &wallet_order)
     })
     .into_iter()

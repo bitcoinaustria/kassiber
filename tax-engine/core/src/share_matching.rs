@@ -36,9 +36,9 @@ use crate::num::{add, cmp13, div, gt13, mul, sub, zero};
 use crate::time::CivilDate;
 
 /// The 30-day rule's window: the 30 calendar days after the disposal day.
-const WINDOW_DAYS: i64 = 30;
+pub(crate) const WINDOW_DAYS: i64 = 30;
 
-pub(crate) struct UkShareMatching;
+pub(crate) struct UkShareMatching(pub i64);
 
 /// One day's acquisitions: its lots in lot order with what each has left
 /// for matching, and the day's remaining quantity and cost.
@@ -112,7 +112,7 @@ impl Matching for UkShareMatching {
         country: Country,
         scope: PoolScope,
     ) -> EngineResult<Matched> {
-        let Country::Rules(rules) = country else {
+        let Country::Rules(_) = country else {
             return Err(EngineError::value(
                 "Accounting method 'uk_share_matching' needs a country calendar: it matches by local day",
             ));
@@ -122,9 +122,29 @@ impl Matching for UkShareMatching {
                 "Accounting method 'uk_share_matching' matches one pool per token: choose the global pool scope",
             ));
         }
+        self.calculate(asset, country)
+    }
+}
+
+impl UkShareMatching {
+    pub(crate) fn calculate(
+        &self,
+        asset: &PreparedAsset,
+        country: Country,
+    ) -> EngineResult<Matched> {
         let entries = &asset.entries;
         let day_of = |us_entry: usize| -> EngineResult<CivilDate> {
-            rules.local_date(&entries[us_entry].ts)
+            let ts = &entries[us_entry].ts;
+            match country {
+                Country::Rules(rules) => rules.local_date(ts),
+                Country::Generic {
+                    year: Some(year), ..
+                } => year
+                    .zone
+                    .local_date(ts.us)
+                    .map_err(|e| EngineError::value(e.to_string())),
+                _ => Ok(crate::time::utc_date(ts.us)),
+            }
         };
 
         let mut acquired: BTreeMap<CivilDate, Acquired> = BTreeMap::new();
@@ -168,7 +188,10 @@ impl Matching for UkShareMatching {
         // 2. The 30 days after, earlier disposals first.
         for (day, disposal) in disposed.iter_mut() {
             let first = CivilDate::from_days(day.to_days() + 1);
-            let last = CivilDate::from_days(day.to_days() + WINDOW_DAYS);
+            let last = CivilDate::from_days(day.to_days() + self.0);
+            if self.0 == 0 {
+                break;
+            }
             for (_, acquisition) in acquired.range_mut(first..=last) {
                 if !disposal.remaining.is_positive() {
                     break;
