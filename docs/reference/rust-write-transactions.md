@@ -126,6 +126,8 @@ connection can reach). Each row lists the opener as it now stands.
 | --- | --- | --- | --- |
 | `ai/src/providers/mod.rs` | `atomically` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
 | `imports/src/lib.rs` | `rollback` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
+| `journals/src/comparison.rs` | `read_comparison` | `unchecked_transaction`, rolled back | read |
+| `journals/src/comparison.rs` | `dispatch` when saving a revision | `write_transaction` | write |
 | `journals/src/prebuild.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; nested in the caller's writer) | write |
 | `journals/src/persistence.rs` | `store_ledger_state_with_clock` | `begin_write_savepoint` (was `SAVEPOINT`; nested) | write |
 | `journals/src/process.rs` | `build_in_transaction` | `BEGIN IMMEDIATE` + `SAVEPOINT journals_process` | write (already) |

@@ -412,9 +412,55 @@ fn msat(amount: &Sql) -> Result<Decimal, Refusal> {
     })
 }
 
-pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, Refusal> {
+/// Derived prices can already be present when upgrading or tightening the
+/// book's time window. Recheck the sample instant, never its download date.
+/// A swap counter leg is regenerated from its source later in this pass.
+fn expire(conn: &Connection, profile: &str, window: i64, rebuild: bool) -> Result<(), Refusal> {
+    let mut query = conn.prepare_cached(
+        "SELECT id,coalesce(nullif(confirmed_at,''), occurred_at),pricing_timestamp
+         FROM transactions WHERE profile_id=? AND excluded=0 AND fiat_price_source='rates_cache'
+           AND coalesce(pricing_method,'')!='swap_counter_leg'
+           AND (? OR pricing_timestamp IS NOT NULL)",
+    )?;
+    let mut expired = Vec::new();
+    let mut rows = query.query((profile, rebuild))?;
+    while let Some(row) = rows.next()? {
+        let at = row.get::<_, String>(1)?;
+        let sample = row.get::<_, Option<String>>(2)?;
+        let age = kassiber_rates::time::parse(&at)
+            .zip(sample.as_deref().and_then(kassiber_rates::time::parse))
+            .map(|(event, rate)| event - rate);
+        if !age.is_some_and(|us| (0..=window).contains(&us)) {
+            expired.push(row.get::<_, String>(0)?);
+        }
+    }
+    drop(rows);
+    for id in expired {
+        discard_cached(conn, &id)?;
+    }
+    Ok(())
+}
+
+fn discard_cached(conn: &Connection, id: &str) -> Result<(), Refusal> {
+    conn.execute(
+        "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,
+         fiat_price_source=NULL,pricing_provider=NULL,pricing_source_kind=NULL,pricing_pair=NULL,
+         pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_external_ref=NULL,
+         pricing_review_accepted_price=NULL,pricing_method='stale_rate',pricing_quality='missing'
+         WHERE id=? AND fiat_price_source='rates_cache'", [id])?;
+    Ok(())
+}
+
+pub(super) fn run(
+    conn: &Connection,
+    scope: &PricingScope<'_>,
+    rebuild: bool,
+) -> Result<usize, Refusal> {
+    let window =
+        kassiber_setup::book_settings::rate_age_minutes(conn, scope.profile_id)? * 60_000_000;
+    expire(conn, scope.profile_id, window, rebuild)?;
     let mut statement = conn.prepare_cached(
-        "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact
+        "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,pricing_method IS 'stale_rate'
          FROM transactions WHERE profile_id=? AND excluded=0 AND (
             ((fiat_rate IS NULL OR fiat_rate<=0)
              AND (fiat_rate_exact IS NULL OR CAST(fiat_rate_exact AS REAL)<=0)
@@ -425,12 +471,26 @@ pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, 
     )?;
     let transactions = statement
         .query_map([scope.profile_id], |r| {
+            let mut amount = r.get(4)?;
+            // Old books may have kept a serialized integer (e.g. "1_000")
+            // with their cached valuation. Reprice the exact integer, never
+            // SQLite's numeric prefix. Leave the observed amount untouched.
+            if r.get::<_, bool>(10)? {
+                if let Sql::Text(raw) = &amount {
+                    if let Some(n) = kassiber_pytext::parse_int(raw)
+                        .ok()
+                        .and_then(|v| i64::try_from(v).ok())
+                    {
+                        amount = Sql::Integer(n);
+                    }
+                }
+            }
             Ok(Transaction {
                 id: r.get(0)?,
                 occurred_at: r.get(1)?,
                 confirmed_at: r.get(2)?,
                 asset: r.get(3)?,
-                amount: r.get(4)?,
+                amount,
                 currency: r.get(5)?,
                 rate: r.get(6)?,
                 value: r.get(7)?,
@@ -456,7 +516,8 @@ pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, 
             pairs.insert(pair);
         }
     }
-    // Rank rates in SQLite's existing order, then index by parsed timestamp.
+    // Equal instants can have different textual offsets. Rank ties by
+    // source, then index by absolute sample time.
     // Keep only row IDs so large minute caches do not duplicate rate data.
     // Decode a rate's fields only if the lookup selects it.
     let mut rates_by_pair: std::collections::HashMap<String, Vec<(i64, i64)>> =
@@ -464,7 +525,7 @@ pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, 
     {
         let mut load_pair = conn.prepare_cached(
             "SELECT rowid,timestamp FROM rates_cache WHERE pair=?
-             ORDER BY timestamp DESC,CASE WHEN source='manual' THEN 0 ELSE 1 END ASC,fetched_at DESC",
+             ORDER BY CASE WHEN source='manual' THEN 0 ELSE 1 END ASC,fetched_at DESC,rowid DESC",
         )?;
         for pair in pairs {
             let mut cursor = load_pair.query([pair.as_str()])?;
@@ -481,14 +542,11 @@ pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, 
                 }
             }
             ranked.sort_unstable_by_key(|&(timestamp, rank, _)| (timestamp, rank));
-            let mut best_rank = usize::MAX;
-            let mut indexes = Vec::with_capacity(ranked.len());
-            for (timestamp, rank, id) in ranked {
-                if rank < best_rank {
-                    best_rank = rank;
-                    indexes.push((timestamp, id));
-                }
-            }
+            ranked.dedup_by_key(|r| r.0);
+            let indexes = ranked
+                .into_iter()
+                .map(|(timestamp, _, id)| (timestamp, id))
+                .collect();
             rates_by_pair.insert(pair, indexes);
         }
     }
@@ -525,14 +583,19 @@ pub(super) fn run(conn: &Connection, scope: &PricingScope<'_>) -> Result<usize, 
         let Some(target_us) = kassiber_rates::time::parse(&pricing_at) else {
             continue;
         };
-        let Some(indexes) = rates_by_pair.get(&pair) else {
+        let selected = rates_by_pair.get(&pair).and_then(|indexes| {
+            let idx = indexes.partition_point(|&(ts, _)| ts <= target_us);
+            idx.checked_sub(1).map(|i| indexes[i])
+        });
+        let Some((_, id)) = selected.filter(|(ts, _)| target_us - ts <= window) else {
+            // A legacy rates_cache price without provenance must not survive
+            // when no admissible sample can back it.
+            if !missing && selected.is_some() {
+                discard_cached(conn, &row.id)?;
+            }
             continue;
         };
-        let idx = indexes.partition_point(|&(ts, _)| ts <= target_us);
-        if idx == 0 {
-            continue;
-        }
-        let cached = lookup.query_row([indexes[idx - 1].1], |r| {
+        let cached = lookup.query_row([id], |r| {
             Ok(CachedRate {
                 pair: r.get(0)?,
                 timestamp: r.get(1)?,

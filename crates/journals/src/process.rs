@@ -57,7 +57,7 @@ where
     }
 
     fn price(&mut self, conn: &Connection, profile: &Value) -> Result<usize, Refusal> {
-        prebuild::auto_price_transactions_from_rates_cache(
+        prebuild::refresh_cached_prices(
             conn,
             &prebuild::PricingScope {
                 profile_id: profile["id"]
@@ -335,6 +335,19 @@ pub(crate) fn render_loaded<R>(
     snapshot: &Snapshot,
     then: impl FnOnce(&crate::JournalState<'_>) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
+    with_ledger(profile, snapshot, |state, _, _| then(state))
+}
+
+/// Comparisons borrow the exact finalized request used to render the baseline.
+pub(crate) fn with_ledger<R>(
+    profile: &Value,
+    snapshot: &Snapshot,
+    then: impl FnOnce(
+        &crate::JournalState<'_>,
+        Option<&Value>,
+        &kassiber_tax_core::ledger::response::LedgerResponse,
+    ) -> Result<R, Refusal>,
+) -> Result<R, Refusal> {
     let span = crate::timing::span("custody");
     let stages = kassiber_custody::run_loaded(snapshot, true).map_err(custody_error)?;
     drop(span);
@@ -359,9 +372,11 @@ pub(crate) fn render_loaded<R>(
     .map_err(fusion_error)?;
     drop(request_span);
     let engine_span = crate::timing::span("engine_boundary");
-    let response = match outcome {
-        ledger_request::Outcome::Empty => boundary::empty_response(),
-        ledger_request::Outcome::Request(request) => crate::engine::ledger(&request)?,
+    let (request, response) = match &outcome {
+        ledger_request::Outcome::Empty => (None, boundary::empty_response()),
+        ledger_request::Outcome::Request(request) => {
+            (Some(request), crate::engine::ledger(request)?)
+        }
     };
     drop(engine_span);
     drop(span);
@@ -369,7 +384,7 @@ pub(crate) fn render_loaded<R>(
     let operands = custody.operands(snapshot, &stages);
     let state = boundary::build_operands(profile, &operands, &wallets, &response, String::new)?;
     drop(render_span);
-    let result = then(&state);
+    let result = then(&state, request, &response);
     let span = kassiber_custody::timing::span("drops");
     drop(state);
     drop(response);

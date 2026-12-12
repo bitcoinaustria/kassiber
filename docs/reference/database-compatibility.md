@@ -1,5 +1,15 @@
 # Database compatibility fixture matrix
 
+The one-time `cached-rate-age-v1` check marks processed books with
+potentially expired, future or undated active cache prices stale.
+SQLite checks the timestamp boundaries conservatively. Journal processing
+checks the precise instants. The settings keys `tax.rate_age.profile.<id>`,
+`tax.history.profile.<id>` and `tax.variants.profile.<id>` require no new
+columns. The age limit follows a same-country copy and network partition.
+Policy history and saved comparison revisions stay with the original book.
+A reset that keeps decisions preserves them. A full data wipe deletes
+them, while the active settings survive.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.

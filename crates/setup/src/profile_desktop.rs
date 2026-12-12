@@ -108,6 +108,9 @@ pub fn execute(
                 }
             }
         }
+        if let Some(age) = optional(args, "max_rate_age_minutes") {
+            replace(&mut updates, "max_rate_age_minutes", age.clone());
+        }
         if let Some(days) = optional(args, "tax_long_term_days") {
             if !matches!(days, Value::Int(_)) {
                 return Err(AppError::new(
@@ -188,6 +191,14 @@ pub fn execute(
             ]))
         }
         "update" => {
+            if optional(args, "expected_input_version")
+                .is_some_and(|version| Some(version) != get(&p, "journal_input_version"))
+            {
+                return Err(AppError::new(
+                    "stale_input",
+                    "Book inputs changed. Review the current settings again.",
+                ));
+            }
             replace(&mut updates, "workspace", s(wid));
             replace(&mut updates, "profile", s(id));
             // Any setting of any book, with a dry run; the policy columns

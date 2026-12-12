@@ -120,6 +120,16 @@ pub fn execute(
     let tx = kassiber_store::write_transaction(conn).map_err(sql_error)?;
     let mut rebind = Vec::new();
     if wipe {
+        // Saved plans include lot references and financial results. Only the
+        // active settings survive a wipe, as with the book's tax calendar.
+        tx.execute(
+            "DELETE FROM settings WHERE key IN (?,?)",
+            [
+                format!("tax.variants.profile.{pid}"),
+                format!("tax.history.profile.{pid}"),
+            ],
+        )
+        .map_err(sql_error)?;
         for (table, n) in crate::book_reset::discard_profile(&tx, &pid)? {
             replace(&mut removed, &table, Value::Int(n.into()));
         }

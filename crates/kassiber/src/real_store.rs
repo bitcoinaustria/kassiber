@@ -1827,6 +1827,21 @@ impl Book for RealBook {
         Some(self.backends.default_backend.clone())
     }
     fn service(&mut self, operation: &str, args: &Value) -> Result<Value, AppError> {
+        let variant = match operation {
+            "profiles.settings" | "ui.profiles.settings" => Some("compare"),
+            "profiles.configure" | "ui.profiles.update" => Some("save_variant"),
+            _ => None,
+        };
+        if variant.is_some_and(|key| {
+            kassiber_envelope::get(args, key).is_some_and(|v| !matches!(v, Value::Null))
+        }) {
+            return kassiber_journals::comparison::dispatch(
+                self.conn()?,
+                operation,
+                args,
+                &SetupSources,
+            );
+        }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }
