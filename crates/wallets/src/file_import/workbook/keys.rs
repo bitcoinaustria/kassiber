@@ -961,7 +961,6 @@ impl Found {
 /// determines its addresses. These strings contain public keys and stay local.
 pub(super) fn branches(config: &Json) -> BTreeSet<String> {
     static ORIGIN: OnceLock<regex::Regex> = OnceLock::new();
-    static SORTED: OnceLock<regex::Regex> = OnceLock::new();
     static PATH: OnceLock<regex::Regex> = OnceLock::new();
     let Some(plan) = descriptors::load(config).ok().flatten() else {
         return BTreeSet::new();
@@ -1000,16 +999,57 @@ pub(super) fn branches(config: &Json) -> BTreeSet<String> {
                     key.network, key.public_key, key.chain_code
                 )
             });
-            // Only sortedmulti makes the order of its key expressions immaterial.
-            pattern(&SORTED, r"(sortedmulti(?:_a)?\(\d+,)([^()]+)\)")
-                .replace_all(&body, |m: &regex::Captures<'_>| {
-                    let mut keys: Vec<_> = m[2].split(',').collect();
-                    keys.sort_unstable();
-                    format!("{}{})", &m[1], keys.join(","))
-                })
-                .into_owned()
+            sort_multisig(&body)
         })
         .collect()
+}
+
+fn sort_multisig(body: &str) -> String {
+    static SORTED: OnceLock<regex::Regex> = OnceLock::new();
+    pattern(&SORTED, r"(sortedmulti(?:_a)?\(\d+,)([^()]+)\)")
+        .replace_all(body, |m: &regex::Captures<'_>| {
+            let mut keys: Vec<_> = m[2].split(',').collect();
+            keys.sort_unstable();
+            format!("{}{})", &m[1], keys.join(","))
+        })
+        .into_owned()
+}
+
+// Sorting before substitution can pair two wildcards that actually need
+// different indices. Each side can supply only one missing fixed suffix.
+// Count the differences once, then verify the complete substituted policies.
+fn reordered_overlap(a: &str, b: &str) -> bool {
+    if !a.contains("sortedmulti")
+        || !b.contains("sortedmulti")
+        || !(a.contains("/*") || b.contains("/*"))
+    {
+        return false;
+    }
+    let mut counts = BTreeMap::new();
+    for (body, sign) in [(a, 1), (b, -1)] {
+        for tail in body.split('/').skip(1) {
+            let suffix = tail.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+            if !suffix.is_empty() {
+                *counts.entry(suffix).or_insert(0) += sign;
+            }
+        }
+    }
+    let mut left = None;
+    let mut right = None;
+    for (suffix, count) in counts {
+        if count == 0 {
+            continue;
+        }
+        let binding = if count < 0 { &mut left } else { &mut right };
+        if binding.replace(suffix).is_some() {
+            return false;
+        }
+    }
+    let Some(index) = left.or(right) else {
+        return false;
+    };
+    sort_multisig(&a.replace("/*", &format!("/{}", left.unwrap_or(index))))
+        == sort_multisig(&b.replace("/*", &format!("/{}", right.unwrap_or(index))))
 }
 
 /// A fixed index inside a wildcard branch also risks double counting.
@@ -1054,8 +1094,10 @@ pub(super) fn intersect(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
         }
         a == b
     }
-    a.iter()
-        .any(|left| b.iter().any(|right| compatible(left, right)))
+    a.iter().any(|left| {
+        b.iter()
+            .any(|right| compatible(left, right) || reordered_overlap(left, right))
+    })
 }
 
 /// The keys one wallet policy of the book watches.
@@ -1079,7 +1121,7 @@ fn text_of(value: &Json, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Option<Policy> {
+fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Result<Option<Policy>> {
     let mut out = Policy {
         wallet_id: wallet_id.to_owned(),
         label: label.to_owned(),
@@ -1090,6 +1132,15 @@ fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Option<
         script_types: BTreeSet::new(),
         threshold: None,
     };
+    if let Some(addresses) = config.get("addresses") {
+        let raw = kassiber_pytext::loads(&addresses.to_string())
+            .map_err(|_| AppError::new("validation", "Invalid wallet address list."))?;
+        out.fixed_addresses.extend(
+            identify::normalize_addresses(&raw)?
+                .iter()
+                .map(|a| identify::address_key(a)),
+        );
+    }
     let xpub = text_of(config, "xpub");
     if !xpub.is_empty() {
         let key = xpub.rsplit(']').next().unwrap_or(&xpub);
@@ -1134,7 +1185,7 @@ fn policy(wallet_id: &str, label: &str, retired: bool, config: &Json) -> Option<
             }
         }
     }
-    (!out.ids.is_empty()).then_some(out)
+    Ok((!out.ids.is_empty() || !out.fixed_addresses.is_empty()).then_some(out))
 }
 
 fn policies(conn: &Connection, profile_id: &str) -> Result<Vec<Policy>> {
@@ -1151,7 +1202,7 @@ fn policies(conn: &Connection, profile_id: &str) -> Result<Vec<Policy>> {
             Py::Str(_) => serde_json::from_str(&py_str(&row[2])).unwrap_or(Json::Null),
             _ => Json::Null,
         };
-        out.extend(policy(&id, &label, false, &config));
+        out.extend(policy(&id, &label, false, &config)?);
     }
     for row in identify::rows(
         conn,
@@ -1165,7 +1216,7 @@ fn policies(conn: &Connection, profile_id: &str) -> Result<Vec<Policy>> {
             _ => Json::Null,
         };
         let label = labels.get(&id).cloned().unwrap_or_else(|| id.clone());
-        out.extend(policy(&id, &label, true, &config));
+        out.extend(policy(&id, &label, true, &config)?);
     }
     Ok(out)
 }
@@ -1373,7 +1424,17 @@ pub(super) fn derive_selected(
         let Ok(Some(plan)) = descriptors::load(&config) else {
             continue;
         };
-        let cost = plan.branches.len() * (scan_to_index as usize + 1);
+        let cost: usize = plan
+            .branches
+            .iter()
+            .map(|branch| {
+                if branch.ranged() {
+                    scan_to_index as usize + 1
+                } else {
+                    1
+                }
+            })
+            .sum();
         if cost > budget {
             out.skipped.insert(at);
             continue;

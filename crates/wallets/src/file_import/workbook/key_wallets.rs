@@ -249,24 +249,7 @@ fn compute(
         .filter_map(|entry| found.key(&entry.key))
         .any(|key| key.usable() && !key.ranged);
     let mut planned_addresses = BTreeSet::<String>::new();
-    // Use the ordinary offline ownership index once, including retired policies,
-    // address lists, inventory and the book's configured scan depth.
-    let index = if includes_fixed {
-        Some(
-            crate::identify::prepare(
-                book.conn,
-                book.profile_id,
-                &crate::identify::Inputs {
-                    scan_to_index: crate::identify::DEFAULT_SCAN_TO_INDEX,
-                    ..Default::default()
-                },
-                false,
-            )?
-            .index,
-        )
-    } else {
-        None
-    };
+    let mut index = None;
     let mut labels: BTreeSet<String> = BTreeSet::new();
     let mut shown = vec![];
     let mut work = vec![];
@@ -409,7 +392,24 @@ fn compute(
                     let targets = plan
                         .derive(None, 0, crate::identify::DEFAULT_SCAN_TO_INDEX as u32 + 1)
                         .map_err(descriptors::Error::into_app)?;
+                    // A fixed key may be inside any watched range. Defer the
+                    // book-wide scan until symbolic checks leave such a key.
+                    if !key.ranged && index.is_none() {
+                        index = Some(
+                            crate::identify::prepare(
+                                book.conn,
+                                book.profile_id,
+                                &crate::identify::Inputs {
+                                    scan_to_index: crate::identify::DEFAULT_SCAN_TO_INDEX,
+                                    ..Default::default()
+                                },
+                                false,
+                            )?
+                            .index,
+                        );
+                    }
                     let mut overlap = false;
+                    let mut own = BTreeSet::new();
                     for target in &targets {
                         let Some(address) = target["address"].as_str() else {
                             continue;
@@ -417,8 +417,12 @@ fn compute(
                         overlap |= fixed.contains(address)
                             || (!key.ranged
                                 && index.as_ref().is_some_and(|i| i.watches_address(address)));
-                        duplicate |= !planned_addresses.insert(address.to_owned());
+                        if includes_fixed {
+                            duplicate |= planned_addresses.contains(address);
+                            own.insert(address.to_owned());
+                        }
                     }
+                    planned_addresses.extend(own);
                     if overlap {
                         blockers.push(blocker("overlapping_wallet", "A current or retired wallet already watches an address from this selection."));
                     }

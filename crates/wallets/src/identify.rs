@@ -420,7 +420,7 @@ fn field<'a>(config: &'a Value, key: &str) -> &'a Value {
 }
 
 /// `wallets.normalize_addresses`.
-fn normalize_addresses(value: &Value) -> Result<Vec<String>> {
+pub(crate) fn normalize_addresses(value: &Value) -> Result<Vec<String>> {
     let values: Vec<Value> = match value {
         Value::Null => return Ok(vec![]),
         Value::Str(_) => py_str(value).split(',').map(s).collect(),

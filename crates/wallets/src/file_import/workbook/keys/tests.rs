@@ -911,6 +911,12 @@ fn wallet_plans_compare_derivation_branches_with_the_book_and_each_other() {
     assert!(intersect(&ranged, &multi("5", "5")));
     assert!(!intersect(&ranged, &multi("5", "7")));
     assert!(!intersect(&multi("5", "7"), &ranged));
+    let offset = |index| {
+        branches(&json!({"descriptor":
+        format!("wsh(sortedmulti(2,{MASTER}/2/*,{MASTER}/2/{index}))")}))
+    };
+    assert!(intersect(&offset(7), &offset(9)));
+    assert!(!intersect(&offset(7), &multi("*", "9")));
     let parent = watched(&format!("{MASTER}/0/*"));
     let child_branch = watched(&format!("{}/*", child(0)));
     assert!(!child_branch.is_empty() && child_branch.is_subset(&parent));
@@ -977,7 +983,7 @@ fn fixed_keys_cannot_duplicate_a_watched_script_or_another_selection() {
     let watched = derived(&standard_text(ZPUB), "m/0/7").public_key;
     let child = derived(MASTER, "m/0/123");
     let csv = format!(
-        "wpkh({watched})\nwpkh({MASTER}/0/123)\nwpkh({child})\nwpkh({MASTER}/0/*)\nwpkh({})\n",
+        "wpkh({watched})\nwpkh({MASTER}/0/123)\nwpkh({child})\nwpkh({MASTER}/0/*)\nwpkh({})\nwpkh({MASTER}/<3;3>/1)\n",
         child.public_key
     );
     let (_temp, path) = written("keys.csv", csv.as_bytes());
@@ -992,6 +998,8 @@ fn fixed_keys_cannot_duplicate_a_watched_script_or_another_selection() {
         "{plan}"
     );
     assert_eq!(plan["wallets"][1]["status"], "ready");
+    let single = f.plan(json!({"wallets":[{"key":"K6"}]}));
+    assert_eq!(single["ready"], true, "{single}");
     assert_eq!(
         plan["wallets"][2]["blockers"][0]["code"],
         "same_wallet_twice"
@@ -1009,6 +1017,13 @@ fn fixed_keys_cannot_duplicate_a_watched_script_or_another_selection() {
 
 #[test]
 fn wallet_inference_spends_its_budget_on_selected_keys() {
+    let fixed = (0..20)
+        .map(|i| format!("wpkh({MASTER}/0/{i})\n"))
+        .collect::<String>();
+    let (_temp, path) = written("fixed.csv", fixed.as_bytes());
+    let found = Artifacts::extract(&Workbook::read(&path).unwrap());
+    assert_eq!(found.keys.len(), 20);
+    assert!(derive(&found, 20_000, None).skipped.is_empty());
     let mut keys = (1..100).map(child).collect::<Vec<_>>();
     keys.extend([MASTER.to_owned(), MASTER_P2WPKH.to_owned()]);
     let (_temp, path) = written("many.csv", keys.join("\n").as_bytes());
@@ -1020,6 +1035,17 @@ fn wallet_inference_spends_its_budget_on_selected_keys() {
     let plan = f.plan(json!({"wallets":[{"key":"K100"}]}));
     assert_eq!(plan["wallets"][0]["script_types"], json!(["p2wpkh"]));
     assert_eq!(plan["ready"], true);
+    f.conn
+        .execute(
+            "UPDATE wallets SET kind='addresses', config_json=?",
+            [json!({"addresses":[MASTER_P2WPKH.to_uppercase()]}).to_string()],
+        )
+        .unwrap();
+    let plan = f.plan(json!({"wallets":[{"key":"K100"}]}));
+    assert_eq!(
+        plan["wallets"][0]["blockers"][0]["code"], "overlapping_wallet",
+        "{plan}"
+    );
 }
 
 #[test]
