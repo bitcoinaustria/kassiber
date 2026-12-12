@@ -72,6 +72,14 @@ book even after switching between examples.
 The desktop passes `KASSIBER_DEMO_ROOT` as `--path` when it is set, so tests
 and development runs stay out of the real state root.
 
+The first creation in a demo directory leaves an empty
+`.kassiber-demo-v2.lock` file there. Keep it alongside the copies. Older
+single-example CLIs refuse a directory containing this file before they
+can copy providers or remove either example. Use a separate empty
+`--path` to try an older CLI. Current versions hold an exclusive lock
+on the file while creating a copy and cleaning up. If another creation
+is in progress, retry after it finishes.
+
 The command normally carries providers from the newest earlier copy of
 that example and removes earlier generations and unfinished copies under
 `<base>`. During a desktop reset, the desktop passes the active generation
@@ -79,8 +87,8 @@ to the child process in `KASSIBER_DEMO_KEEP_ROOT`. Only a recognized copy
 of the same example under that base can be retained. That copy supplies
 the providers and stays open until the new daemon is ready. If switching
 fails, the old copy remains usable and a retry prunes the unused replacement.
-If you switch books during creation, a late result cannot replace your
-new selection.
+If you switch books during creation, the desktop waits for the child to
+finish before enabling another demo and discards the old result.
 
 The command only removes directories
 with a marker and never follows a symlink. Older markers without an

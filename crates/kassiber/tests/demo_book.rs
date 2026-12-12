@@ -359,7 +359,8 @@ fn a_new_demo_replaces_the_old_and_leaves_preferences_alone() {
     );
     assert!(!desk.root.exists(), "the earlier copy is gone");
     assert!(personal_root.exists());
-    assert_eq!(fs::read_dir(&base).unwrap().count(), 2);
+    assert!(base.join(".kassiber-demo-v2.lock").is_file());
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 3);
 
     // --data-root selects an existing book; projects demo refuses it.
     let output = desk

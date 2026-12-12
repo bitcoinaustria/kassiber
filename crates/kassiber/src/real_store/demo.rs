@@ -27,6 +27,9 @@ static PAYLOAD: &[u8] = include_bytes!("../../assets/demo-book.sql.gz");
 const MARKER: &str = kassiber_paths::DEMO_MARKER;
 /// Marks a copy still being written (`<tmp>/.kassiber-demo-partial`).
 const PARTIAL: &str = ".kassiber-demo-partial";
+/// Keep this file between runs. Single-example writers refuse a base
+/// containing a non-copy entry before carrying providers or pruning.
+const WRITER_LOCK: &str = ".kassiber-demo-v2.lock";
 const STAGING: &str = "demo_payload_files";
 
 fn io_error(context: &str) -> impl Fn(std::io::Error) -> AppError + '_ {
@@ -311,6 +314,60 @@ fn generation_name() -> Result<String, AppError> {
 /// reaches the user's books.
 const LOOKUP_FILE: &str = "wallet-backend-lookup.json";
 
+fn earlier_copies(base: &Path, example: &str) -> Result<Vec<PathBuf>, AppError> {
+    let mut earlier = Vec::new();
+    for entry in fs::read_dir(base).map_err(io_error("could not list the demo path"))? {
+        let entry = entry.map_err(io_error("could not list the demo path"))?;
+        if entry.file_name() == WRITER_LOCK && entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if let Some(previous) = copy_example(&path) {
+            if previous == example || previous == "partial" {
+                earlier.push(path);
+            }
+        } else if entry.file_name() != ".DS_Store" {
+            return Err(AppError::new(
+                "demo_path_not_empty",
+                "The demo path holds files that are not Kassiber demo copies",
+            )
+            .with_hint("Choose an empty directory for `--path`; Kassiber only replaces its own demo copies."));
+        }
+    }
+    Ok(earlier)
+}
+
+fn lock_base(base: &Path) -> Result<fs::File, AppError> {
+    let path = base.join(WRITER_LOCK);
+    if !path
+        .try_exists()
+        .map_err(io_error("could not check the demo lock"))?
+    {
+        // Never install a lock in an unrelated directory supplied via --path.
+        earlier_copies(base, "")?;
+        write_private(&path, b"")?;
+    }
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0)
+        || kassiber_ownership::validate_database_file(&path).is_err()
+    {
+        return Err(AppError::new("demo_path_invalid", "Invalid demo lock file"));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(io_error("could not open the demo lock"))?;
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => AppError::new(
+            "demo_in_use",
+            "Another demo is being created in this directory",
+        )
+        .with_hint("Wait until it finishes and try again."),
+        std::fs::TryLockError::Error(e) => io_error("could not lock the demo directory")(e),
+    })?;
+    Ok(file)
+}
+
 pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
     let example = match kassiber_envelope::get(args, "example") {
         None | Some(Value::Null) => "business",
@@ -331,27 +388,10 @@ pub(super) fn create(context: &Context, args: &Value) -> Result<Value, AppError>
         }
     }
     make_dir(&base)?;
-    // Refuse a directory that holds anything but demo copies: removal below
-    // must never reach the user's own files.
-    let mut earlier = Vec::new();
-    for entry in fs::read_dir(&base).map_err(io_error("could not list the demo path"))? {
-        let path = entry
-            .map_err(io_error("could not list the demo path"))?
-            .path();
-        if let Some(previous) = copy_example(&path) {
-            if previous == example || previous == "partial" {
-                earlier.push(path);
-            }
-        } else if path.file_name().is_some_and(|n| n == ".DS_Store") {
-            continue;
-        } else {
-            return Err(AppError::new(
-                "demo_path_not_empty",
-                "The demo path holds files that are not Kassiber demo copies",
-            )
-            .with_hint("Choose an empty directory for `--path`; Kassiber only replaces its own demo copies."));
-        }
-    }
+    // Hold the same lock from discovery through publication and cleanup,
+    // including across different examples sharing a directory.
+    let _writer = lock_base(&base)?;
+    let earlier = earlier_copies(&base, example)?;
     // Only a validated generation of this example can be retained or
     // supply providers. Never open a path taken directly from the environment.
     let active = context
@@ -519,6 +559,50 @@ mod tests {
             platform: kassiber_paths::Platform::current(),
             home: dir.join("home"),
             environ,
+        }
+    }
+
+    #[test]
+    fn the_demo_base_blocks_legacy_pruning_and_concurrent_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = context(dir.path());
+        for args in [
+            dict::<&str>([]),
+            dict([("path", s(dir.path().join("explicit").to_str().unwrap()))]),
+        ] {
+            let base = base(&ctx, &args).unwrap();
+            make_dir(&base).unwrap();
+            let writer = lock_base(&base).unwrap();
+            let staging = base.join(".tmp-other");
+            make_dir(&staging).unwrap();
+            write_private(&staging.join(PARTIAL), b"").unwrap();
+            assert_eq!(create(&ctx, &args).unwrap_err().code, "demo_in_use");
+            assert!(staging.join(PARTIAL).exists());
+            drop(writer);
+            // Legacy writers reject any entry other than a copy or .DS_Store.
+            let guard = base.join(WRITER_LOCK);
+            assert!(guard.is_file());
+            assert_eq!(copy_example(&guard), None);
+            assert_ne!(guard.file_name().unwrap(), ".DS_Store");
+            assert!(lock_base(&base).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_writer_refuses_an_unrelated_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join(WRITER_LOCK);
+        fs::write(&guard, "keep").unwrap();
+        assert_eq!(lock_base(dir.path()).unwrap_err().code, "demo_path_invalid");
+        assert_eq!(fs::read(&guard).unwrap(), b"keep");
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("other");
+            make_dir(&link).unwrap();
+            let target = dir.path().join("empty");
+            write_private(&target, b"").unwrap();
+            std::os::unix::fs::symlink(target, link.join(WRITER_LOCK)).unwrap();
+            assert_eq!(lock_base(&link).unwrap_err().code, "demo_path_invalid");
         }
     }
 
@@ -781,8 +865,8 @@ mod tests {
             Some(&Value::Bool(false))
         );
         assert!(!first_root.exists());
-        let entries: Vec<_> = fs::read_dir(&base).unwrap().collect();
-        assert_eq!(entries.len(), 1);
+        assert!(base.join(WRITER_LOCK).is_file());
+        assert_eq!(earlier_copies(&base, "business").unwrap().len(), 1);
         // The provider, its key reference, its check and the demo's default carried over;
         // nothing else of the earlier copy did.
         let second_root = PathBuf::from(kassiber_envelope::py_str(
@@ -829,6 +913,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, "demo_path_not_empty");
+        assert!(!base.join(WRITER_LOCK).exists());
         assert!(base.join("notes.txt").is_file());
         assert!(base.join("photos").is_dir());
         // A directory that only claims a marker it lacks is foreign too.

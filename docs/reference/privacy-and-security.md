@@ -567,6 +567,9 @@ until that process stops. `kassiber status` reports the effective root.
   the active copy remains until the replacement daemon is ready. The child
   CLI receives its path in `KASSIBER_DEMO_KEEP_ROOT` and only accepts a
   recognized generation of the same example under the demo base.
+  The empty `.kassiber-demo-v2.lock` in the base serializes creation and
+  cleanup across examples. It stays there so older single-example CLIs
+  refuse the directory before reading providers or pruning either copy.
   The keychain namespace
   is separate per example and demo directory. Business retains the legacy
   namespace. Keys stored inline carry with their provider rows.

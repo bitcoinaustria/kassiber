@@ -295,29 +295,26 @@ fn poll_job(app: &mut App, wake: impl FnOnce()) -> bool {
     let Some(job) = &app.demo.job else {
         return false;
     };
-    if job.session != app.session {
-        app.demo.job = None;
-        return true;
-    }
-    match job.result.try_recv() {
+    // Keep creation busy even across a book switch. The child can still
+    // be publishing its copy until the worker reports completion.
+    let result = match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
             wake();
-            false
+            return false;
         }
-        Err(TryRecvError::Disconnected) => {
+        _ if job.session != app.session => {
             app.demo.job = None;
-            fail(app, "The demo book could not be written.".into());
-            true
+            return true;
         }
-        Ok(result) => {
-            app.demo.job = None;
-            match result {
-                Ok(session) => open(app, session),
-                Err(e) => fail(app, e),
-            }
-            true
-        }
+        Err(TryRecvError::Disconnected) => Err("The demo book could not be written.".into()),
+        Ok(result) => result,
+    };
+    app.demo.job = None;
+    match result {
+        Ok(session) => open(app, session),
+        Err(e) => fail(app, e),
     }
+    true
 }
 
 fn fail(app: &mut App, message: String) {
@@ -876,6 +873,9 @@ mod tests {
             if stale {
                 app.session += 1;
             }
+            let mut scheduled = false;
+            assert!(!poll_job(&mut app, || scheduled = true));
+            assert!(scheduled && app.demo.busy());
             send.send(Err("result".into())).unwrap();
             assert!(poll_job(&mut app, || panic!("already complete")));
             assert!(!app.demo.busy());
