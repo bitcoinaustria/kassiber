@@ -192,8 +192,8 @@
   {
     "id": "W-epoch-atomic",
     "file": "crates/wallets/src/lifecycle.rs",
-    "find": "if result.is_err() {",
-    "replace": "if false && result.is_err() {",
+    "find": "let result = write(&lock, operation, identity)?;\n            lock.commit().map_err(database_error)?;\n            Ok(result)",
+    "replace": "let result = write(&lock, operation, identity);\n            lock.commit().map_err(database_error)?;\n            result",
     "expect_failing": [
       "policy_rotation_retains_material_and_is_atomic"
     ],
