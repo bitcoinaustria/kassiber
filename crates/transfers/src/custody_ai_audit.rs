@@ -314,4 +314,24 @@ mod tests {
         );
         assert_eq!(canonical(&bounded_result(Some(&s("x")))).unwrap(), "{}");
     }
+
+    #[test]
+    fn the_audit_admits_pythons_consent_decisions() {
+        // kassiber/core/custody_ai_audit.py `_CONSENT_DECISIONS`.
+        let python = [
+            "allow_once",
+            "allow_session",
+            "mode_auto",
+            "mode_full_access",
+            "mcp_host",
+            "deny",
+            "consent_timeout",
+            "cancelled",
+        ];
+        let mut have = CONSENT_DECISIONS.to_vec();
+        let mut want = python.to_vec();
+        have.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(have, want);
+    }
 }

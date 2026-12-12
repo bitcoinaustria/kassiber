@@ -95,6 +95,17 @@
     "rule": "Esplora's online targets are re-filtered for ownership."
   },
   {
+    "id": "routing-overlap-dependency-discovery",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "            if overlapping {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "test_dependency_discovery_overlap_matches_python",
+      "test_liquid_dependency_discovery_overlap_matches_python"
+    ],
+    "rule": "An owned script discovered past the horizon that a better wallet owns discards the dependency updates for the compatibility route."
+  },
+  {
     "id": "routing-repair-trigger",
     "file": "crates/wallets/src/fetch.rs",
     "find": "    if events.is_empty() {\n        return Ok(fetch);",
@@ -163,6 +174,26 @@
       "test_address_list_wallet_esplora"
     ],
     "rule": "Address lists publish natively."
+  },
+  {
+    "id": "routing-report-read-unconfigured-journals",
+    "file": "crates/kassiber/src/real_store.rs",
+    "find": "            journals: (!unconfigured || !force).then_some(false),",
+    "replace": "            journals: (!unconfigured).then_some(false),",
+    "expect_failing": [
+      "test_report_read_runs_the_wallet_sources_like_python"
+    ],
+    "rule": "An automatic report read adds no journal step."
+  },
+  {
+    "id": "routing-report-read-policy-filter",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "                filtered = sources::filter_by_policy(specs.clone(), policy, false);",
+    "replace": "                filtered = specs.clone();",
+    "expect_failing": [
+      "test_disabled_source_class_queues_nothing_like_python"
+    ],
+    "rule": "An automatic run enqueues only the source classes the policy enables."
   },
   {
     "id": "routing-rescan-after-apply",
@@ -235,6 +266,16 @@
     "rule": "`lwk_compatibility_reason` selects Python's Liquid compatibility observer."
   },
   {
+    "id": "routing-liquid-discovery-overlap",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "                if self.compatibility.is_none() {",
+    "replace": "                if true {",
+    "expect_failing": [
+      "test_liquid_dependency_discovery_overlap_matches_python"
+    ],
+    "rule": "An overlap LWK discovers moves the wallet to the compatibility observer."
+  },
+  {
     "id": "routing-liquid-discovery",
     "file": "crates/wallets/src/scan.rs",
     "find": "        if !matches!(plan.chain.as_str(), \"bitcoin\" | \"liquid\") {",
@@ -293,6 +334,26 @@
       "test_liquid_compatibility_books_match_python_electrum_extra0_custom_timeout_fresh"
     ],
     "rule": "Each Liquid Electrum output's transaction is fetched on the output connection."
+  },
+  {
+    "id": "routing-liquid-esplora-raw",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "        if liquid {\n            let mut ordered: Vec<(i64, &String)> = transactions",
+    "replace": "        if false {\n            let mut ordered: Vec<(i64, &String)> = transactions",
+    "expect_failing": [
+      "test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_fresh"
+    ],
+    "rule": "Liquid Esplora records decode `tx/<txid>/hex`."
+  },
+  {
+    "id": "routing-liquid-esplora-outputs",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "                    if liquid {\n                        // Each Liquid output decodes its transaction.",
+    "replace": "                    if false {\n                        // Each Liquid output decodes its transaction.",
+    "expect_failing": [
+      "test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_extend"
+    ],
+    "rule": "An unchanged script's Liquid output still decodes its transaction."
   },
   {
     "id": "routing-liquid-unblind",
@@ -403,6 +464,16 @@
       "test_descriptor_wallet_rounds_match_python"
     ],
     "rule": "An already loaded node wallet is not loaded again."
+  },
+  {
+    "id": "routing-core-created-checkpoint",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "    let checkpoint = if created {",
+    "replace": "    let checkpoint = if false {",
+    "expect_failing": [
+      "test_recreated_node_wallet_replays_like_python"
+    ],
+    "rule": "A recreated node wallet ignores the stored checkpoint."
   },
   {
     "id": "routing-core-attestation",
@@ -525,6 +596,37 @@
     "rule": "Used scripts raise the highest used index the next range derives from."
   },
   {
+    "id": "routing-kind-alias-mempool",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "        \"liquid-esplora\" | \"mempool\" => \"esplora\",",
+    "replace": "        \"liquid-esplora\" => \"esplora\",",
+    "expect_failing": [
+      "test_mempool_kind_descriptor_matches_python_receive_change",
+      "test_mempool_kind_address_list_matches_python"
+    ],
+    "rule": "A `mempool` backend routes as Esplora (`normalize_backend_kind`)."
+  },
+  {
+    "id": "routing-kind-alias-liquid",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "        \"liquid-esplora\" | \"mempool\" => \"esplora\",",
+    "replace": "        \"mempool\" => \"esplora\",",
+    "expect_failing": [
+      "test_liquid_esplora_kind_matches_python"
+    ],
+    "rule": "A `liquid-esplora` backend routes as Esplora."
+  },
+  {
+    "id": "routing-kind-reported-backend",
+    "file": "crates/wallets/src/fetch.rs",
+    "find": "json!({\"backend\":self.given,\"kind\":self.backend[\"kind\"],\"force_full\":self.force_full,\"authoritative_chain_observer\":true,",
+    "replace": "json!({\"backend\":self.backend,\"kind\":self.backend[\"kind\"],\"force_full\":self.force_full,\"authoritative_chain_observer\":true,",
+    "expect_failing": [
+      "test_mempool_kind_descriptor_matches_python_receive_change"
+    ],
+    "rule": "The fetch reports the backend as resolved; inventory rows keep its kind."
+  },
+  {
     "id": "routing-liquid-view-secret",
     "file": "crates/wallets/src/descriptors/view.rs",
     "find": "        let (secret, _) = self.derived(index)?;",
@@ -555,6 +657,26 @@
     "rule": "wallets sync gives a descriptor wallet's publication its Greenfield access."
   },
   {
+    "id": "routing-freshness-btcpay-wallet-job",
+    "file": "crates/wallets/src/freshness/native.rs",
+    "find": "                | \"btcpay_wallet_source\"\n",
+    "replace": "",
+    "expect_failing": [
+      "test_btcpay_freshness_jobs_match_python_source_and_wallet_route_sqlite"
+    ],
+    "rule": "The native freshness handler runs BTCPay wallet source jobs."
+  },
+  {
+    "id": "routing-freshness-account-route",
+    "file": "crates/wallets/src/freshness/native/jobs.rs",
+    "find": "        if !route_id.is_empty() {",
+    "replace": "        if route_id.is_empty() && route_id != \"\" {",
+    "expect_failing": [
+      "test_btcpay_freshness_jobs_match_python_ledger_and_account_route_sqlite"
+    ],
+    "rule": "A provenance job with an account route refreshes the store, not a wallet."
+  },
+  {
     "id": "routing-freshness-market-seed",
     "file": "crates/wallets/src/freshness/native/jobs.rs",
     "find": "kassiber_rates::ensure_bundled_seed(conn, None, true);",
@@ -563,6 +685,16 @@
       "test_market_rate_coverage_seeds_then_refuses_live_lookups_without_egress_coingecko"
     ],
     "rule": "The market-rate job fills the bundled hourly seed before any live lookup."
+  },
+  {
+    "id": "routing-freshness-skip-sourceless-kinds",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": "            let action = action?;\n",
+    "replace": "            let action = action?;\n            if let Some(error) = action.refusal(None) {\n                return Err(error.clone());\n            }\n",
+    "expect_failing": [
+      "freshness_run_beside_a_sourceless_wallet_refusing_natively_completes"
+    ],
+    "rule": "A wallet without a freshness source refuses only the direct sync it would need."
   },
   {
     "id": "routing-bip329-ownership-registered",
@@ -604,6 +736,16 @@
       "test_lnd_wallet_sync_matches_python_wallet"
     ],
     "rule": "A Core Lightning or LND wallet with a backend syncs its node natively."
+  },
+  {
+    "id": "routing-cln-partial-unstamped",
+    "file": "crates/wallets/src/sync.rs",
+    "find": "if node_route && kassiber_envelope::get(&result, \"status\") != Some(&s(\"synced\")) {",
+    "replace": "if node_route && kassiber_envelope::get(&result, \"status\") == Some(&s(\"never\")) {",
+    "expect_failing": [
+      "test_core_lightning_method_failures_match_python_listinvoices"
+    ],
+    "rule": "Only a synced node outcome stamps the wallet; a partial one does not."
   },
   {
     "id": "routing-node-import-provenance",
@@ -726,6 +868,16 @@
     "rule": "Only the Esplora/Electrum compatibility route or Core RPC may make a scan authoritative; a custom backend never."
   },
   {
+    "id": "routing-sp-file-mode",
+    "file": "crates/wallets/src/fetch/silent.rs",
+    "find": "        if info.mode() & 0o077 != 0 {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "test_scanner_failures_match_python_mode"
+    ],
+    "rule": "A scanner file other users can read or write is refused."
+  },
+  {
     "id": "routing-sp-file-nofollow",
     "file": "crates/wallets/src/fetch/silent.rs",
     "find": "kassiber_paths::open_read_nofollow(&path)",
@@ -836,6 +988,26 @@
     "rule": "A shipped default backend the user never chose is not asked."
   },
   {
+    "id": "graph-public-electrum-verify",
+    "file": "crates/wallets/src/freshness/graph/public.rs",
+    "find": "    if !tx.compute_txid().to_string().eq_ignore_ascii_case(id) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "test_electrum_missing_parent_and_wrong_bytes_warn_like_python"
+    ],
+    "rule": "Electrum bytes must hash to the requested txid."
+  },
+  {
+    "id": "graph-public-liquid-fee",
+    "file": "crates/wallets/src/freshness/graph/public.rs",
+    "find": "                (confidential::Value::Explicit(value), confidential::Nonce::Null) => {",
+    "replace": "                (confidential::Value::Explicit(value), confidential::Nonce::Null) if false => {",
+    "expect_failing": [
+      "test_liquid_electrum_lookup_matches_python"
+    ],
+    "rule": "A Liquid explicit unblinded output without a script is the fee."
+  },
+  {
     "id": "graph-public-txid-mismatch",
     "file": "crates/journals/src/transaction_graph/public.rs",
     "find": "    if string_or_none(g(&clean, \"txid\")).is_some_and(|id| lower(&id) != lower(txid)) {",
@@ -844,6 +1016,16 @@
       "test_explorer_failures_warn_like_python"
     ],
     "rule": "An explorer answer for another txid is a warning, not a graph."
+  },
+  {
+    "id": "routing-node-kind-chain-route",
+    "file": "crates/wallets/src/publication/wallet.rs",
+    "find": "    let node =\n        matches!(kind.as_str(), \"coreln\" | \"lnd\") && get(&config, \"backend\").is_some_and(truthy);",
+    "replace": "    let node =\n        matches!(kind.as_str(), \"coreln\" | \"lnd\");",
+    "expect_failing": [
+      "test_node_kind_without_a_backend_syncs_its_chain_material_lnd"
+    ],
+    "rule": "A node-kind wallet without a node backend syncs its chain material."
   },
   {
     "id": "routing-sp-core-incomplete",
@@ -1086,6 +1268,16 @@
     "rule": "A plugin serving wallet history makes the Bark store a wallet source."
   },
   {
+    "id": "routing-bark-stored-config",
+    "file": "crates/wallets/src/freshness/native/jobs.rs",
+    "find": "        Some(config) => config.unwrap_or_default(),",
+    "replace": "        Some(_) => or_text(field(wallet, \"config_json\")),",
+    "expect_failing": [
+      "test_a_ledger_switches_in_its_freshness_job_like_python_sqlite"
+    ],
+    "rule": "A freshness job stamps the stored config, keeping a ledger's switch."
+  },
+  {
     "id": "routing-bark-amount-tiebreak",
     "file": "crates/wallets/src/btcpay/bark.rs",
     "find": "        if same.len() == 1 {",
@@ -1124,5 +1316,15 @@
       "test_a_recorded_store_meets_the_books_network_like_python_main"
     ],
     "rule": "Every Bark sync checks the book's network first."
+  },
+  {
+    "id": "routing-bark-source-network",
+    "file": "crates/wallets/src/btcpay/setup.rs",
+    "find": "        } else if action == \"payment_ledger\" || bark_source {",
+    "replace": "        } else if action == \"payment_ledger\" {",
+    "expect_failing": [
+      "test_bark_setup_and_inspection_like_python"
+    ],
+    "rule": "A Bark wallet source takes the server's on-chain network."
   }
 ]

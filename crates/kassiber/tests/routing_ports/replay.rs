@@ -1715,6 +1715,15 @@ thread_local! {
     static SERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// As `replay`, but each tape is served by a loopback Electrum JSON-RPC
+/// server answering every request with its recorded reply (for clients whose
+/// request order varies between runs, which a byte tape cannot follow).
+pub fn replay_served(name: &str) {
+    SERVED.with(|s| s.set(true));
+    replay(name);
+    SERVED.with(|s| s.set(false));
+}
+
 /// As `replay`, with `normalize(index, &mut outcome-json)` applied to both
 /// the recorded and the replayed outcome of each session before comparing.
 pub fn replay_with(name: &str, normalize: impl Fn(usize, &mut Value)) {

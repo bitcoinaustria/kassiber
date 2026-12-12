@@ -48,6 +48,70 @@
     "rule": "Instance-qualified observations require occurrence-aware admission."
   },
   {
+    "id": "psbt-inventory-mixed-networks",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "if networks.len() <= 1 {",
+    "replace": "if !networks.is_empty() {",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Mixed Bitcoin networks never become a guessed owned-input match."
+  },
+  {
+    "id": "psbt-inventory-duplicate-observation",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "o.observations == 1",
+    "replace": "o.observations >= 1",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "A repeated normalized outpoint is ambiguous even with one wallet identifier."
+  },
+  {
+    "id": "psbt-inventory-script-reuse",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "for other in owned.iter().skip(1) {",
+    "replace": "for other in owned.iter().skip(owned.len()) {",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Existing same-script control hypotheses precede proposal deltas."
+  },
+  {
+    "id": "psbt-inventory-op-return",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "!s.is_empty() && !s.starts_with(\"6a\")",
+    "replace": "!s.is_empty()",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Repeated OP_RETURN scripts do not establish a control hypothesis."
+  },
+  {
+    "id": "psbt-inventory-branch-precedence",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "[\"change\", \"internal\"]",
+    "replace": "[\"missing\", \"missing\"]",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Explicit internal/change role takes precedence over receive tokens and numeric hints."
+  },
+  {
+    "id": "psbt-inventory-imported-evidence",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "if imported { \"imported\" } else { \"ground_truth\" }",
+    "replace": "if imported { \"ground_truth\" } else { \"ground_truth\" }",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Imported branch evidence must retain its provenance category."
+  },
+  {
+    "id": "psbt-inventory-unknown-amount",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "&& o.amount.is_some()",
+    "replace": "&& true",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Unavailable inventory amounts cannot be converted to a zero-valued owned input."
+  },
+  {
+    "id": "psbt-inventory-canonical-script-refusal",
+    "file": "crates/wallets/src/psbt_privacy/inventory.rs",
+    "find": "s.len() <= 20_000 && !s.bytes().all(|b| b.is_ascii_hexdigit())",
+    "replace": "false && s.len() <= 20_000 && !s.bytes().all(|b| b.is_ascii_hexdigit())",
+    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
+    "rule": "Preserve the unchanged graph's indexed attribution-subject refusal."
+  },
+  {
     "id": "psbt-inventory-snapshot",
     "file": "crates/reports/src/psbt_privacy.rs",
     "find": "let baseline = build_baseline(conn, &text(&profile, \"id\"))?;",

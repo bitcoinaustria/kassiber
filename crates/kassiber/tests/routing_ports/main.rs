@@ -8,7 +8,7 @@
 
 mod replay;
 
-use replay::{clock_numbers, replay, replay_pinned, replay_with};
+use replay::{clock_numbers, replay, replay_pinned, replay_served, replay_with};
 
 /// A Core Lightning sync stamps its bookkeeper balance snapshots with its
 /// day, which keys the rows and their hashes. The goldens were recorded on
@@ -17,6 +17,24 @@ const CLN_SNAPSHOT_DAY: &[(&str, &str)] = &[(
     "KASSIBER_RUST_TEST_CLN_SNAPSHOT_TIME",
     "2026-11-10T00:00:00Z",
 )];
+
+/// `tests/test_rust_backend_kind_aliases.py::test_liquid_esplora_kind_matches_python`
+#[test]
+fn test_liquid_esplora_kind_matches_python() {
+    replay("backend_kind_aliases/test_liquid_esplora_kind_matches_python");
+}
+
+/// `tests/test_rust_backend_kind_aliases.py::test_mempool_kind_address_list_matches_python`
+#[test]
+fn test_mempool_kind_address_list_matches_python() {
+    replay("backend_kind_aliases/test_mempool_kind_address_list_matches_python");
+}
+
+/// `tests/test_rust_backend_kind_aliases.py::test_mempool_kind_descriptor_matches_python[receive-change]`
+#[test]
+fn test_mempool_kind_descriptor_matches_python_receive_change() {
+    replay("backend_kind_aliases/test_mempool_kind_descriptor_matches_python_receive_change");
+}
 
 /// `tests/test_rust_bip329_services.py::RustBip329ServicesTest::test_descriptor_wallets_match_through_the_derived_ownership_index`
 #[test]
@@ -78,10 +96,38 @@ fn test_pruned_node_without_a_birthday_refuses_like_python() {
     replay("core_rpc_sync/test_pruned_node_without_a_birthday_refuses_like_python");
 }
 
+/// `tests/test_rust_core_rpc_sync.py::test_recreated_node_wallet_replays_like_python`
+#[test]
+fn test_recreated_node_wallet_replays_like_python() {
+    replay("core_rpc_sync/test_recreated_node_wallet_replays_like_python");
+}
+
 /// `tests/test_rust_core_rpc_sync.py::test_spent_receive_raises_the_highest_used_index_like_python`
 #[test]
 fn test_spent_receive_raises_the_highest_used_index_like_python() {
     replay("core_rpc_sync/test_spent_receive_raises_the_highest_used_index_like_python");
+}
+
+/// `tests/test_rust_electrum_compatibility.py::test_dependency_discovery_overlap_matches_python`
+#[test]
+fn test_dependency_discovery_overlap_matches_python() {
+    replay("electrum_compatibility/test_dependency_discovery_overlap_matches_python");
+}
+
+/// `tests/test_rust_freshness_sources.py::test_btcpay_freshness_jobs_match_python[ledger-and-account-route-sqlite]`
+#[test]
+fn test_btcpay_freshness_jobs_match_python_ledger_and_account_route_sqlite() {
+    replay(
+        "freshness_sources/test_btcpay_freshness_jobs_match_python_ledger_and_account_route_sqlite",
+    );
+}
+
+/// `tests/test_rust_freshness_sources.py::test_btcpay_freshness_jobs_match_python[source-and-wallet-route-sqlite]`
+#[test]
+fn test_btcpay_freshness_jobs_match_python_source_and_wallet_route_sqlite() {
+    replay(
+        "freshness_sources/test_btcpay_freshness_jobs_match_python_source_and_wallet_route_sqlite",
+    );
 }
 
 /// `tests/test_rust_freshness_sources.py::test_market_rate_coverage_seeds_then_refuses_live_lookups_without_egress[coingecko]`
@@ -96,10 +142,43 @@ fn test_liquid_compatibility_books_match_python_electrum_extra0_custom_timeout_f
     replay("liquid_compatibility/test_liquid_compatibility_books_match_python_electrum_extra0_custom_timeout_fresh");
 }
 
+/// `tests/test_rust_liquid_compatibility.py::test_liquid_compatibility_books_match_python[esplora-extra1-http_route_policy-extend]`
+#[test]
+fn test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_extend() {
+    replay("liquid_compatibility/test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_extend");
+}
+
+/// `tests/test_rust_liquid_compatibility.py::test_liquid_compatibility_books_match_python[esplora-extra1-http_route_policy-fresh]`
+#[test]
+fn test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_fresh() {
+    replay("liquid_compatibility/test_liquid_compatibility_books_match_python_esplora_extra1_http_route_policy_fresh");
+}
+
+/// `tests/test_rust_liquid_compatibility.py::test_liquid_dependency_discovery_overlap_matches_python`
+#[test]
+fn test_liquid_dependency_discovery_overlap_matches_python() {
+    replay_served("liquid_compatibility/test_liquid_dependency_discovery_overlap_matches_python");
+}
+
 /// `tests/test_rust_liquid_view_keys.py::test_view_key_books_match_python[electrum-fresh]`
 #[test]
 fn test_view_key_books_match_python_electrum_fresh() {
     replay("liquid_view_keys/test_view_key_books_match_python_electrum_fresh");
+}
+
+/// `tests/test_rust_report_read_unconfigured.py::RustReportReadWithoutBackendsTest::test_disabled_source_class_queues_nothing_like_python`
+#[test]
+fn test_disabled_source_class_queues_nothing_like_python() {
+    replay("report_read_unconfigured/test_disabled_source_class_queues_nothing_like_python");
+}
+
+/// `tests/test_rust_report_read_unconfigured.py::RustReportReadWithoutBackendsTest::test_report_read_runs_the_wallet_sources_like_python`
+#[test]
+fn test_report_read_runs_the_wallet_sources_like_python() {
+    replay_with(
+        "report_read_unconfigured/test_report_read_runs_the_wallet_sources_like_python",
+        clock_numbers(&["retry_after_seconds"]),
+    );
 }
 
 /// `tests/test_rust_transaction_graph_public.py::RustTransactionGraphPublicLookupTest::test_backend_choice_matches_python`
@@ -126,16 +205,36 @@ fn test_core_parent_failures_continue_or_stop_like_python() {
     replay("transaction_graph_public/test_core_parent_failures_continue_or_stop_like_python");
 }
 
+/// `tests/test_rust_transaction_graph_public.py::RustTransactionGraphPublicLookupTest::test_electrum_missing_parent_and_wrong_bytes_warn_like_python`
+#[test]
+fn test_electrum_missing_parent_and_wrong_bytes_warn_like_python() {
+    replay(
+        "transaction_graph_public/test_electrum_missing_parent_and_wrong_bytes_warn_like_python",
+    );
+}
+
 /// `tests/test_rust_transaction_graph_public.py::RustTransactionGraphPublicLookupTest::test_explorer_failures_warn_like_python`
 #[test]
 fn test_explorer_failures_warn_like_python() {
     replay("transaction_graph_public/test_explorer_failures_warn_like_python");
 }
 
+/// `tests/test_rust_transaction_graph_public.py::RustTransactionGraphPublicLookupTest::test_liquid_electrum_lookup_matches_python`
+#[test]
+fn test_liquid_electrum_lookup_matches_python() {
+    replay("transaction_graph_public/test_liquid_electrum_lookup_matches_python");
+}
+
 /// `tests/test_rust_wallet_sync_bark.py::test_a_bark_wallet_whose_plugin_stops_serving_fails_like_python`
 #[test]
 fn test_a_bark_wallet_whose_plugin_stops_serving_fails_like_python() {
     replay("wallet_sync_bark/test_a_bark_wallet_whose_plugin_stops_serving_fails_like_python");
+}
+
+/// `tests/test_rust_wallet_sync_bark.py::test_a_ledger_switches_in_its_freshness_job_like_python[sqlite]`
+#[test]
+fn test_a_ledger_switches_in_its_freshness_job_like_python_sqlite() {
+    replay("wallet_sync_bark/test_a_ledger_switches_in_its_freshness_job_like_python_sqlite");
 }
 
 /// `tests/test_rust_wallet_sync_bark.py::test_a_ledger_switches_to_the_bark_wallet_like_python`
@@ -308,6 +407,12 @@ fn test_negative_balance_repair_matches_python_electrum() {
     replay("wallet_sync_gaps/test_negative_balance_repair_matches_python_electrum");
 }
 
+/// `tests/test_rust_wallet_sync_gaps.py::test_node_kind_without_a_backend_syncs_its_chain_material[lnd]`
+#[test]
+fn test_node_kind_without_a_backend_syncs_its_chain_material_lnd() {
+    replay("wallet_sync_gaps/test_node_kind_without_a_backend_syncs_its_chain_material_lnd");
+}
+
 /// `tests/test_rust_wallet_sync_gaps.py::test_rescan_starts_from_the_published_checkpoint`
 #[test]
 fn test_rescan_starts_from_the_published_checkpoint() {
@@ -324,6 +429,16 @@ fn test_samourai_child_matches_python_wpkh_pair_electrum() {
 #[test]
 fn test_two_descriptor_wallets_match_python_all_electrum() {
     replay("wallet_sync_gaps/test_two_descriptor_wallets_match_python_all_electrum");
+}
+
+/// `tests/test_rust_wallet_sync_lightning.py::test_core_lightning_method_failures_match_python[listinvoices]`
+#[test]
+fn test_core_lightning_method_failures_match_python_listinvoices() {
+    replay_pinned(
+        "wallet_sync_lightning/test_core_lightning_method_failures_match_python_listinvoices",
+        CLN_SNAPSHOT_DAY,
+        |_, _| {},
+    );
 }
 
 /// `tests/test_rust_wallet_sync_lightning.py::test_core_lightning_wallet_sync_matches_python[wallet]`
@@ -388,6 +503,12 @@ fn test_scan_payload_shapes_match_python_spend_only() {
 #[test]
 fn test_scanner_failures_match_python_mismatch() {
     replay("wallet_sync_silent_payments/test_scanner_failures_match_python_mismatch");
+}
+
+/// `tests/test_rust_wallet_sync_silent_payments.py::test_scanner_failures_match_python[mode]`
+#[test]
+fn test_scanner_failures_match_python_mode() {
+    replay("wallet_sync_silent_payments/test_scanner_failures_match_python_mode");
 }
 
 /// `tests/test_rust_wallet_sync_silent_payments.py::test_scanner_failures_match_python[symlink]`

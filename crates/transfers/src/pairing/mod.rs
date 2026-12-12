@@ -226,3 +226,30 @@ fn identity_payload(v: &Value) -> serde_json::Value {
         v => kassiber_custody::codec::to_json(v),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_field_lookup_preserves_exact_keys_and_last_duplicate() {
+        use kassiber_pyjson::{Key, PyStr};
+        let row = Value::Dict(vec![
+            (Key::Str("amount".into()), 1.into()),
+            (Key::Str("é 钱包".into()), 2.into()),
+            (Key::Int(1.into()), 3.into()),
+            (Key::Str("amount".into()), 4.into()),
+            (Key::Str("amount_extra".into()), 5.into()),
+            (
+                Key::Str(PyStr::from_code_points([0xd800]).unwrap()),
+                6.into(),
+            ),
+        ]);
+        for key in ["amount", "amount_extra", "é 钱包", "1", "missing", "", "�"] {
+            assert_eq!(get(&row, key), kassiber_envelope::get(&row, key));
+            assert_eq!(value(&row, key), super::super::value(&row, key));
+        }
+        assert_eq!(get(&row, "amount"), Some(&4.into()));
+        assert_eq!(get(&Value::Null, "amount"), None);
+    }
+}

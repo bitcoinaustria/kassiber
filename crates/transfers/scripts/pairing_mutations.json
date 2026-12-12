@@ -1,5 +1,15 @@
 [
   {
+    "id": "pairing-field-lookup-exact-key",
+    "file": "crates/transfers/src/pairing/mod.rs",
+    "find": "kassiber_pyjson::Key::Str(name) if name.is(key) => Some(value),",
+    "replace": "kassiber_pyjson::Key::Str(name) if name.as_str().is_some_and(|name| name.starts_with(key)) => Some(value),",
+    "expect_failing": [
+      "pairing_field_lookup_preserves_exact_keys_and_last_duplicate"
+    ],
+    "rule": "Only an exact string key selects an observation or evidence field."
+  },
+  {
     "id": "pairing-excluded",
     "file": "crates/transfers/src/pairing/matcher.rs",
     "find": "truthy(&value(&data, \"excluded\"))",

@@ -662,6 +662,43 @@ mod tests {
         assert_eq!(error.details, Some(dict([("type", s("bool"))])));
     }
     #[test]
+    fn privacy_mirror_daemon_accepts_only_an_empty_object() {
+        for raw in [None, Some(Value::Null), Some(dict::<&str>([]))] {
+            assert_eq!(
+                privacy_args("ui.reports.privacy_mirror", raw.as_ref()).unwrap(),
+                dict::<&str>([])
+            );
+        }
+        for raw in [s(""), Value::Bool(false), Value::List(vec![])] {
+            assert_eq!(
+                privacy_args("ui.reports.privacy_mirror", Some(&raw))
+                    .unwrap_err()
+                    .message,
+                "daemon args must be an object"
+            );
+        }
+        let error = privacy_args(
+            "ui.reports.privacy_mirror",
+            Some(&dict([
+                ("wallet", s("cold")),
+                ("redacted", Value::Bool(true)),
+            ])),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert_eq!(
+            error.message,
+            "ui.reports.privacy_mirror received unsupported arguments"
+        );
+        assert_eq!(
+            error.details,
+            Some(dict([(
+                "unknown",
+                Value::List(vec![s("redacted"), s("wallet")])
+            )]))
+        );
+    }
+    #[test]
     fn lightning_daemon_preserves_alias_scope_window_and_registration() {
         assert!(KINDS.contains(&"ui.reports.lightning_profitability"));
         let args = dict([

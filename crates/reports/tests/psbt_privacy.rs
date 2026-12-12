@@ -159,6 +159,11 @@ fn run_cases(group: &str, corpus: &str) {
 }
 
 #[test]
+fn psbt_native_inventory_capture_matches_python_all_112_tables() {
+    run_cases("native_inventory", include_str!("data/psbt_inventory.json"));
+}
+
+#[test]
 fn psbt_native_inventory_refuses_unported_sources_and_bounds() {
     run_cases(
         "admission_refusal",

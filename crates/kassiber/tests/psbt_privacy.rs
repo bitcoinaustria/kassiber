@@ -2,6 +2,7 @@
 
 #[path = "../examples/psbt_transport_fixture/book.rs"]
 mod book;
+mod privacy_transport;
 use book::ReportBook;
 use kassiber_envelope::{dict, s};
 use kassiber_pyjson::{Options, PyStr, Value};
@@ -172,4 +173,12 @@ fn psbt_cli_file_and_daemon_adapters_match_python_bytes_and_all_112_tables() {
     assert_eq!(error.message, "Could not decode the PSBT");
     assert_eq!(book.0.total_changes(), changes);
     assert!(gate.attempts().records.is_empty());
+}
+
+// The whole-process tests below replay the frozen Python reference
+// (`privacy_transport`); they used to run tests/test_rust_psbt_product.py.
+
+#[test]
+fn psbt_product_registration_and_wire_order_match_python() {
+    assert_eq!(privacy_transport::replay("psbt", "psbt-routes"), 2);
 }

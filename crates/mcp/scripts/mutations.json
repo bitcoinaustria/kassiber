@@ -1,5 +1,15 @@
 [
   {
+    "id": "mcp-era-modern-needs-version-key",
+    "file": "crates/mcp/src/protocol.rs",
+    "find": "if contains_key(meta, META_PROTOCOL_VERSION) {",
+    "replace": "if contains_key(meta, META_CLIENT_CAPABILITIES) {",
+    "expect_failing": [
+      "modern_request_requires_client_capabilities"
+    ],
+    "rule": "A request is modern only when its _meta names a protocol version."
+  },
+  {
     "id": "mcp-era-legacy-structured",
     "file": "crates/mcp/src/protocol.rs",
     "find": "        self.modern\n            || self\n                .version",
@@ -412,6 +422,16 @@
       "a_write_pin_answers_the_context_and_keeps_every_other_write"
     ],
     "rule": "A write under the pin reaches the stored settings once the pin lifts."
+  },
+  {
+    "id": "mcp-custody-audit-admits-mcp-host",
+    "file": "crates/transfers/src/custody_ai_audit.rs",
+    "find": "\"mode_full_access\",\n    \"mcp_host\",\n    \"deny\",",
+    "replace": "\"mode_full_access\",\n    \"mcp_hosted\",\n    \"deny\",",
+    "expect_failing": [
+      "the_audit_admits_pythons_consent_decisions"
+    ],
+    "rule": "The custody AI audit records an MCP host's approval (`mcp_host`)."
   },
   {
     "id": "chat-upload-file-goes-with-last-grant",

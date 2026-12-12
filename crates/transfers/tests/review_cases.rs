@@ -219,6 +219,53 @@ fn native_review_cases_build_on_the_live_connection_and_preserve_pending_caller_
 }
 
 #[test]
+fn native_review_cases_refuse_cursors_before_loading_and_preserve_build_refusals() {
+    let fixture = fixture();
+    let scenario = &list(field(&fixture, "scenarios"))[0];
+    for encrypted in [false, true] {
+        let conn = seed(&fixture, scenario, encrypted);
+        conn.execute_batch(
+            "BEGIN IMMEDIATE; UPDATE transactions SET amount='invalid' WHERE id='a'",
+        )
+        .unwrap();
+        let before = dump(&conn);
+        let changes = conn.total_changes();
+        let scope = Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        };
+        let as_of = py_str(field(field(scenario, "build"), "as_of"));
+        let error = review_workflow::cases(&conn, &scope, &dict([("cursor", s("bad"))]), &as_of)
+            .unwrap_err();
+        let review_workflow::Error::Service(error) = error else {
+            panic!("cursor validation must precede corrupt amount loading")
+        };
+        assert_eq!(error.code, "validation");
+        assert_eq!(error.message, "Review cursor is malformed");
+        let error = review_workflow::cases(&conn, &scope, &dict::<&str>([]), &as_of).unwrap_err();
+        let review_workflow::Error::Build(error) = error else {
+            panic!("retain full assembler refusal")
+        };
+        let expected = kassiber_journals::pipeline::load_review_state(
+            &conn,
+            field(field(scenario, "build"), "profile").clone(),
+            &as_of,
+            |_| (),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!conn.is_autocommit());
+        assert_eq!(conn.total_changes(), changes);
+        assert_eq!(dump(&conn), before);
+        conn.execute_batch("ROLLBACK").unwrap();
+    }
+}
+
+#[test]
 fn review_waiting_roots_match_python_chains_cycles_groups_and_ambiguous_timestamps() {
     let fixture = fixture();
     let rows = |value: &Value| -> BTreeMap<String, Value> {

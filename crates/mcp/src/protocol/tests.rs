@@ -232,6 +232,31 @@ fn unsupported_modern_version_lists_supported_versions() {
 }
 
 #[test]
+fn modern_request_requires_client_capabilities() {
+    let server = server(Fake::open());
+    for meta in [
+        r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}"#,
+        r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":[]}"#,
+        r#""_meta":{"io.modelcontextprotocol/protocolVersion":20260728,"io.modelcontextprotocol/clientCapabilities":{}}"#,
+    ] {
+        let response = handle(&server, &request("1", "tools/list", meta)).unwrap();
+        assert_eq!(error_code(&response), INVALID_PARAMS, "{meta}");
+        assert!(response.contains("Request _meta requires protocolVersion and clientCapabilities"));
+    }
+    // `_meta` without the version key is a legacy request, not a modern one.
+    let legacy = handle(
+        &server,
+        &request(
+            "1",
+            "ping",
+            r#""_meta":{"io.modelcontextprotocol/clientCapabilities":{}}"#,
+        ),
+    )
+    .unwrap();
+    assert_eq!(legacy, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n");
+}
+
+#[test]
 fn legacy_initialize_echoes_supported_and_offers_newest_otherwise() {
     for (requested, expected) in [
         ("\"2025-06-18\"", "2025-06-18"),

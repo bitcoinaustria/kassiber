@@ -110,6 +110,36 @@
     "rule": "Known-counterparty exposure cannot disappear from the proposal model."
   },
   {
+    "id": "psbt-transport-cli-registration",
+    "file": "crates/cli/src/reports.rs",
+    "find": "    \"reports.psbt-privacy\",\n",
+    "replace": "",
+    "expect_failing": [
+      "psbt_product_registration_and_wire_order_match_python"
+    ],
+    "rule": "Registered PSBT CLI requests execute in Rust without Python fallback."
+  },
+  {
+    "id": "psbt-transport-probe-registration",
+    "file": "crates/cli/src/describe.rs",
+    "find": "    \"reports.psbt-privacy\",\n",
+    "replace": "",
+    "expect_failing": [
+      "psbt_product_registration_and_wire_order_match_python"
+    ],
+    "rule": "The hybrid implementation probe advertises the accepted PSBT leaf."
+  },
+  {
+    "id": "psbt-transport-daemon-registration",
+    "file": "crates/daemon/src/reports.rs",
+    "find": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.key_exposure\",\n    \"ui.reports.psbt_privacy\",\n    \"ui.reports.exit_tax_preview\",\n",
+    "replace": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.key_exposure\",\n    \"ui.reports.exit_tax_preview\",\n",
+    "expect_failing": [
+      "psbt_product_registration_and_wire_order_match_python"
+    ],
+    "rule": "Ready capabilities and execution include the accepted PSBT daemon kind."
+  },
+  {
     "id": "psbt-transport-file-newlines",
     "file": "crates/cli/src/reports.rs",
     "find": "    let text = text.replace(\"\\r\\n\", \"\\n\").replace('\\r', \"\\n\");\n",
