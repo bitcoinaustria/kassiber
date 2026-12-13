@@ -249,6 +249,11 @@
         "why": "Mehr als 1 % (mindestens 2.500 Sats) dieser Übertragung sind weder durch den Eingang noch durch die Gebühr erklärt.",
         "provide": "Ging ein Teil an eine andere Wallet von dir, verbinde sie; sonst verknüpfe den richtigen Eingang oder erfasse die Differenz."
       },
+      "sharedDifference": {
+        "title": "Gemeinsame Transaktion braucht eine Antwort",
+        "why": "Aus deinen Wallets ging mehr ab als zurückkam. Die Aufzeichnungen allein zeigen nicht, wie viel auf Gebühren oder eine Zahlung entfiel.",
+        "provide": "Prüfe die Differenz unter Mittelherkunft. Lass die Frage offen, wenn du unsicher bist."
+      },
       "privacyHopReceipt": {
         "title": "Gemeinsamer Eingang braucht eine Einordnung",
         "why": "Diese Wallet hat aus der gemeinsamen Transaktion (etwa einem Payjoin) mehr erhalten, als sie eingebracht hat. Wofür die andere Partei bezahlt hat, zeigt die Blockchain nicht.",
@@ -562,6 +567,7 @@
       "importHistory": "Historie importieren",
       "setPrice": "Preis eingeben",
       "classify": "Klassifizieren",
+      "classifySharedDifference": "Differenz prüfen",
       "pairTransfer": "Abgleich-Werkzeuge öffnen",
       "reviewCustodyGap": "Verwahrungslücke prüfen",
       "attachEvidence": "Beleg anhängen",

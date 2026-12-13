@@ -592,6 +592,8 @@
       "transactions_other": "{{count}} Transaktionen",
       "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
       "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
+      "shared_residual_classification": "Differenz einer gemeinsamen Transaktion zuordnen",
+      "undo_shared_residual": "Gemeinsame Transaktion erneut prüfen",
       "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr",
       "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
       "closeFee": "Von dir angegebene Schließungsgebühr"

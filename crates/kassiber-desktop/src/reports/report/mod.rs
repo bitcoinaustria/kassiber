@@ -212,9 +212,8 @@ pub struct Ui {
     pub popup: Option<Popup>,
     pub fold: Option<Fold>,
     pub no_cover: bool,
-    /// Minimal-disclosure export mode: replaces wallet names with "Self-custody" /
-    /// "Eigenverwahrung" and omits transaction IDs across report exports.
-    pub privacy_mode: bool,
+    /// Opt in per visit to sharing book and wallet labels and transaction IDs.
+    pub include_identifiers: bool,
     pub summary_wallets: Vec<String>,
     pub wealth: WealthOpts,
     pub audit: Audit,
@@ -266,7 +265,7 @@ impl Ui {
         self.status = None;
         self.done = None;
         self.no_cover = false;
-        self.privacy_mode = false;
+        self.include_identifiers = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
         self.summary_wallets = self
@@ -825,7 +824,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
     if draft && fmt != Fmt::AuditPackage {
         args["draft"] = json!(true);
     }
-    if ui.privacy_mode && fmt != Fmt::AuditPackage {
+    if !ui.include_identifiers && fmt != Fmt::AuditPackage {
         args["privacy_mode"] = json!(true);
     }
     (kind, args)
@@ -1396,7 +1395,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-at-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
     }),
@@ -1404,7 +1403,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-cal-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
@@ -1424,7 +1423,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-cal-years-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
@@ -1699,6 +1698,11 @@ mod transient_tests {
     #[test]
     fn the_summary_export_sends_the_pages_tax_year_not_utc_bounds() {
         let mut ui = Ui::default();
+        assert_eq!(
+            request(&ui, Fmt::SummaryPdf, 2024, false, false).1["privacy_mode"],
+            true
+        );
+        ui.include_identifiers = true;
         let (kind, args) = request(&ui, Fmt::SummaryPdf, 2024, false, false);
         assert_eq!(kind, "ui.reports.export_summary_pdf");
         assert_eq!(args, json!({"year": 2024, "include_snapshot": true}));
@@ -1742,7 +1746,7 @@ mod transient_tests {
             })
         );
         // Minimal-disclosure toggle forwards `privacy_mode: true` to report exports (not audit package).
-        ui.privacy_mode = true;
+        ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
         assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));

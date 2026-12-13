@@ -241,7 +241,11 @@ pub fn tx_signed_amount(r: &Value) -> String {
         "outgoing" => "-",
         _ => "",
     };
-    let v = f(r, "amount")
+    // The collapsed row amount is only the fee. Match Transactions and
+    // show what moved when selecting a transfer as a report target.
+    let v = crate::transactions::model::Paired::parse(r.get("pair"), None)
+        .map(|pair| pair.moved_btc)
+        .or_else(|| f(r, "amount"))
         .or_else(|| f(r, "amountSat").map(|x| x / 1e8))
         .or_else(|| f(r, "amount_msat").map(|x| x / 1e11));
     match v {
@@ -562,15 +566,21 @@ pub fn auto_assemble_key(profile: &str, target: &str, input_version: Option<i64>
     )
 }
 
-/// `shouldAutoAssemble`: once per attempt, only with no reviewed history, never while busy.
+/// Resume incomplete routes once per book revision. Never replace a reviewed declaration.
 pub fn should_auto_assemble(
     target: &str,
-    reviewed_edges: usize,
+    report: &Value,
     busy: bool,
     key: &str,
     done: &HashSet<String>,
 ) -> bool {
-    !target.is_empty() && !busy && !done.contains(key) && reviewed_edges == 0
+    !target.is_empty()
+        && !busy
+        && !done.contains(key)
+        && (arr(&report["graph"], "edges").is_empty()
+            || arr(&report["explain_gates"], "blockers")
+                .iter()
+                .any(|b| matches!(s(b, "code"), "missing_history" | "privacy_hop_unresolved")))
 }
 
 // ---- Findings (findingCopy.ts) ----------------------------------------------------------------
@@ -654,6 +664,8 @@ pub struct GEdge {
     pub title: String,
     /// A deferred privacy hop: warning colour, dashed.
     pub warning: bool,
+    pub grade: String,
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -753,6 +765,16 @@ pub fn provenance_graph(
             ll
         };
         let warning = e["deferred_privacy_hop"].as_bool() == Some(true);
+        let grade = s(e, "evidence_grade").to_owned();
+        let shared = e["shared_transaction"] == true;
+        let mut label = if shared {
+            role_label("shared_transaction")
+        } else {
+            label
+        };
+        if !grade.is_empty() {
+            label = format!("{label} · {}", role_label(&grade));
+        }
         let asset = {
             let a = s(e, "asset");
             if a.is_empty() { "BTC" } else { a }
@@ -777,6 +799,8 @@ pub fn provenance_graph(
             label,
             title,
             warning,
+            grade,
+            shared,
         });
     }
     g.subject = g
@@ -787,7 +811,7 @@ pub fn provenance_graph(
     g
 }
 
-/// `layoutEvidenceGraph`: stable breadth-first levels (graph units), 265 apart, rows 90 apart.
+/// Stable topological levels (graph units), 265 apart, rows 90 apart.
 pub struct Layout {
     pub pos: HashMap<String, (f32, f32)>,
     pub width: f32,
@@ -824,9 +848,16 @@ pub fn layout(g: &Graph) -> Layout {
     while i < queue.len() {
         let id = queue[i];
         for next in adj.get(id).cloned().unwrap_or_default() {
-            if !level.contains_key(next) {
-                let l = (level[id] + 1).min(50);
-                level.insert(next, l);
+            // A payout may split into branches of different lengths. Place a
+            // merged destination after the last parent, not the first one.
+            let l = level[id] + 1;
+            level
+                .entry(next)
+                .and_modify(|v| *v = (*v).max(l))
+                .or_insert(l);
+            let remaining = indeg.get_mut(next).expect("known edge target");
+            *remaining -= 1;
+            if *remaining == 0 {
                 queue.push(next);
             }
         }
@@ -938,21 +969,25 @@ mod tests {
     #[test]
     fn auto_assembly_rules() {
         let none = HashSet::new();
-        assert!(should_auto_assemble("tx-1", 0, false, "k", &none));
-        assert!(!should_auto_assemble("tx-1", 3, false, "k", &none));
-        assert!(!should_auto_assemble("tx-1", 0, true, "k", &none));
-        assert!(!should_auto_assemble("", 0, false, "k", &none));
+        let empty = json!({"graph":{"edges":[]}});
+        let mut partial = json!({"graph":{"edges":[{}]},"explain_gates":{"warnings":[{"code":"missing_history"}]}});
+        assert!(should_auto_assemble("tx-1", &empty, false, "k", &none));
+        assert!(!should_auto_assemble("tx-1", &partial, false, "k", &none));
+        partial["explain_gates"]["blockers"] = json!([{"code":"missing_history"}]);
+        assert!(should_auto_assemble("tx-1", &partial, false, "k", &none));
+        assert!(!should_auto_assemble("tx-1", &empty, true, "k", &none));
+        assert!(!should_auto_assemble("", &empty, false, "k", &none));
         let seen: HashSet<String> = [auto_assemble_key("book", "tx-1", Some(7))].into();
         assert!(!should_auto_assemble(
             "tx-1",
-            0,
+            &partial,
             false,
             &auto_assemble_key("book", "tx-1", Some(7)),
             &seen
         ));
         assert!(should_auto_assemble(
             "tx-1",
-            0,
+            &partial,
             false,
             &auto_assemble_key("book", "tx-1", Some(8)),
             &seen
@@ -1102,6 +1137,22 @@ mod tests {
         assert!(provenance_graph(&dangling, &id, &id, &id).edges.is_empty());
         let l = layout(&g);
         assert!(l.pos["tx:c"].0 > l.pos["tx:b"].0);
+        let mut merged = flow;
+        merged["edges"] = json!([
+            {"id":"short","from":"source:a","to":"tx:c","evidence_grade":"declared_source"},
+            {"id":"long","from":"source:a","to":"tx:b","evidence_grade":"owner_declared_gap"},
+            {"id":"join","from":"tx:b","to":"tx:c","evidence_grade":"owner_confirmed","shared_transaction":true}
+        ]);
+        let g = provenance_graph(&merged, &id, &id, &id);
+        let l = layout(&g);
+        assert!(l.pos["tx:c"].0 > l.pos["tx:b"].0);
+        assert_eq!(g.edges[1].grade, "owner_declared_gap");
+        assert!(g.edges[2].shared && !g.edges[2].warning);
+        assert!(
+            g.edges[2]
+                .title
+                .contains("shared_transaction · owner_confirmed")
+        );
     }
 
     #[test]
@@ -1109,6 +1160,9 @@ mod tests {
         let r = json!({"id": "x", "direction": "outbound", "amount": 0.5, "wallet": "W", "occurred_at": "2025-01-02T03:04:05Z", "external_id": "abc"});
         assert_eq!(tx_flow(&r), "outgoing");
         assert_eq!(tx_signed_amount(&r), "-0.50000000 BTC");
+        let pair =
+            json!({"internal":true,"amountSat":0,"pair":{"type":"transfer","inAmountSat":2445896}});
+        assert_eq!(tx_signed_amount(&pair), "0.02445896 BTC");
         assert_eq!(tx_label(&r), "2025-01-02 · W · outbound · abc");
         assert_eq!(short_id("0123456789abcdefghij"), "0123456789...efghij");
         assert_eq!(format_datetime("2025-01-02T03:04:05Z"), "2025-01-02 03:04");

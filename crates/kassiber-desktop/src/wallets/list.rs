@@ -1319,6 +1319,7 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Ve
     }
     labels.push((t("connections:table.columns.balance"), true));
     let mut deficit = 0.0;
+    let mut spare = Vec::new();
     for (i, (label, sortable)) in labels.iter().enumerate() {
         let k = i + 1;
         if w[k] <= 0.0 {
@@ -1340,7 +1341,21 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Ve
         if w[k] < need {
             deficit += need - w[k];
             w[k] = need;
+        } else {
+            spare.push((k, w[k] - need));
         }
+    }
+    // At the minimum table width, font metrics can put Connection just
+    // below its floor while other columns still have room. Reclaim only
+    // space above their measured requirements before adding a scrollbar.
+    let mut shortage = 260.0 - (w[0] - deficit);
+    for (column, available) in spare {
+        if shortage <= 0.0 {
+            break;
+        }
+        let take = shortage.min(available);
+        w[column] -= take;
+        shortage -= take;
     }
     w[0] = (w[0] - deficit).max(260.0);
     w

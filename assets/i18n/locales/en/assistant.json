@@ -592,6 +592,8 @@
       "transactions_other": "{{count}} transactions",
       "allCoarse": "every transaction waiting on its approximate price",
       "classify_pair_residual": "Book difference as network fee",
+      "shared_residual_classification": "Classify a shared transaction difference",
+      "undo_shared_residual": "Reopen a shared transaction",
       "residualNetworkFee": "Network fee you attest",
       "channel_close": "Book channel close to own wallet",
       "closeFee": "Close fee you stated"

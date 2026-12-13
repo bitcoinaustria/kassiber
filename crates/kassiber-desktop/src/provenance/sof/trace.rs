@@ -237,6 +237,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("sourceFunds:journey.traceHint"),
             action,
         ));
+    if let Some(panel) = super::questions::view(app, tk) {
+        out = out.child(panel);
+    }
     if let Some(r) = &report
         && let Some(f) = flow_preview(app, cx, tk, "trace", &r["simplified_flow"], true)
     {

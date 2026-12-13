@@ -386,6 +386,11 @@ fn open_root(app: &mut App, g: &Group, id: &str, tab: Option<&str>) {
 fn run_action(app: &mut App, g: &Group, a: &model::Action) {
     let root = g.root_transaction_id.clone();
     match a.kind.as_str() {
+        "classify_shared_residual" => {
+            if let Some(id) = a.transaction_id.clone().or(root) {
+                crate::provenance::sof::trace_target(app, &id);
+            }
+        }
         "sync_wallet" => {
             if let Some(w) = &a.wallet_id {
                 let label = a.wallet_label.clone().unwrap_or_else(|| w.clone());

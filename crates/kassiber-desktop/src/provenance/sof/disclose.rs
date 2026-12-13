@@ -68,6 +68,73 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
     let c = app.provenance.sof.case.as_ref().expect("case");
     let report = super::report(app).cloned();
     let r = report.clone().unwrap_or(Value::Null);
+    let choice = kit::bordered(tk)
+        .px(tk.r(0.875))
+        .py(tk.r(0.75))
+        .gap(tk.r(0.5))
+        .child(kit::checkbox(
+            tk,
+            "sof-summary-only",
+            c.summary_only,
+            &t("sourceFunds:review.summaryOnly"),
+            |a| {
+                let c = case(a);
+                c.summary_only = !c.summary_only;
+                c.summary_target_id = false;
+                c.reviewed_fingerprint = None;
+            },
+        ))
+        .child(
+            text(t(if c.summary_only {
+                "sourceFunds:review.privateScope"
+            } else {
+                "sourceFunds:review.detailScope"
+            }))
+            .font(tk.tsm(400.0))
+            .color(tk.muted_fg)
+            .wrap(),
+        );
+    if c.summary_only {
+        let mut view = col()
+            .w_full()
+            .gap(tk.r(1.0))
+            .child(
+                text(t("sourceFunds:review.title"))
+                    .font(tk.tlg(600.0))
+                    .color(tk.fg)
+                    .role("heading")
+                    .level(2),
+            )
+            .child(choice)
+            .child(summary_amounts(app, tk, &r));
+        if c.purpose == "existing_transaction" {
+            view = view.child(kit::checkbox(
+                tk,
+                "sof-summary-target",
+                c.summary_target_id,
+                &t("sourceFunds:review.targetId"),
+                |a| {
+                    let c = case(a);
+                    c.summary_target_id = !c.summary_target_id;
+                    c.reviewed_fingerprint = None;
+                },
+            ));
+            if c.summary_target_id && super::current(app) {
+                let preview = &r["disclosure_preview"];
+                view = if model::arr(preview, "txids").is_empty() {
+                    view.child(
+                        text(t("sourceFunds:review.noTargetId"))
+                            .font(tk.tsm(400.0))
+                            .color(tk.muted_fg)
+                            .wrap(),
+                    )
+                } else {
+                    view.child(txid_list(tk, preview))
+                };
+            }
+        }
+        return view;
+    }
     let reveal_opts: Vec<(String, String, bool)> = REVEAL_MODES
         .iter()
         .map(|m| ((*m).to_owned(), reveal_label(m), false))
@@ -107,6 +174,7 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
         .min_w(0.0)
         .gap(tk.r(1.25))
         .child(head)
+        .child(choice)
         .child(summary(app, tk, &r));
     if let Some(f) =
         super::trace::flow_preview(app, cx, tk, "disclose", &r["simplified_flow"], false)
@@ -242,6 +310,111 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
         ));
     }
     out.child(sections)
+}
+
+fn summary_breakdown(r: &Value) -> &[Value] {
+    let rows = model::arr(&r["disclosure_preview"]["evidence_summary"], "breakdown");
+    if rows.is_empty() {
+        model::arr(&r["evidence_grades"], "breakdown")
+    } else {
+        rows
+    }
+}
+
+/// Mirror only aggregate figures from the reviewed case. Never reuse
+/// transaction or wallet labels as fallbacks in this view.
+fn summary_amounts(app: &App, tk: &Tk, r: &Value) -> El {
+    let hidden = app.prefs.hide_sensitive();
+    let line = |name: String, value: String| {
+        row()
+            .w_full()
+            .gap(tk.r(1.0))
+            .justify_between()
+            .center_y()
+            .child(text(name).font(tk.tsm(400.0)).color(tk.fg).wrap().shrink())
+            .child(crate::ui::sensitive(
+                value,
+                kit::tnum(tk.tsm(500.0).mono()),
+                tk.fg,
+                hidden,
+            ))
+    };
+    let entry = |name: String, amount: &Value, asset: &str| {
+        line(name, format!("{} {asset}", model::amount_input(amount)))
+    };
+    let target = &r["target"];
+    let asset = model::s(target, "asset");
+    let mut body = col().w_full().gap(tk.r(0.75));
+    if target.is_null() {
+        return body;
+    }
+    body = body.child(entry(
+        t(
+            if r["disclosure_preview"]["target_is_platform"] == true
+                && model::s(target, "direction") == "inbound"
+                && r["purpose"]["type"] == "existing_transaction"
+            {
+                "sourceFunds:review.deposit"
+            } else {
+                "sourceFunds:journey.roles.target"
+            },
+        ),
+        &target["required_amount_msat"],
+        asset,
+    ));
+    for source in model::arr(r, "source_mix") {
+        let key = format!("sourceFunds:sourceType.{}", model::s(source, "source_type"));
+        let name = if crate::i18n::has(&key) {
+            t(&key)
+        } else {
+            t("sourceFunds:sourceType.unknown")
+        };
+        body = body.child(entry(
+            name,
+            &source["amount_msat"],
+            model::s(source, "asset"),
+        ));
+    }
+    let breakdown = summary_breakdown(r);
+    if !breakdown.is_empty() {
+        body = body.child(
+            text(t("sourceFunds:review.evidence"))
+                .font(tk.tsm(600.0))
+                .color(tk.fg)
+                .wrap(),
+        );
+    }
+    for grade in breakdown {
+        let amount = &grade["amount_msat"];
+        if model::msat(amount).is_some_and(|v| v > 0) {
+            let name = match model::s(grade, "grade") {
+                "owner_at_source" => t("sourceFunds:review.ownerAtSource"),
+                "owner_confirmed" => t("sourceFunds:review.ownerAllocation"),
+                "owner_declared_gap" => t("sourceFunds:journey.roles.owner_declared_gap"),
+                "proven" => t("sourceFunds:journey.roles.proven"),
+                _ => t("sourceFunds:review.untraced"),
+            };
+            body = body.child(entry(name, amount, asset));
+        }
+    }
+    let summary = &r["disclosure_preview"]["evidence_summary"];
+    if let (Some(total), Some(linked)) = (
+        summary["purchases"].as_u64(),
+        summary["bank_linked"].as_u64(),
+    ) && total > 0
+    {
+        body = body.child(line(
+            t("sourceFunds:review.bankPurchases"),
+            tr(
+                "sourceFunds:review.bankCount",
+                &[
+                    ("linked", &linked.to_string()),
+                    ("total", &total.to_string()),
+                ],
+            ),
+        ));
+    }
+    body
 }
 
 /// `DisclosureSummary`.
@@ -559,7 +732,7 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
         .gap(tk.r(0.75))
         .opacity(if omitted { 0.5 } else { 1.0 });
     for lv in levels {
-        let mut lh = row()
+        let lh = row()
             .w_full()
             .px(tk.r(0.75))
             .py(tk.r(0.375))
@@ -580,33 +753,20 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
                 .font(tk.txs(500.0))
                 .color(tk.fg),
             );
-        if let Some(v) = model::f(lv, "fiat_value_total") {
-            let cur = {
-                let c = model::s(lv, "fiat_currency");
-                if c.is_empty() { "EUR" } else { c }
-            };
-            lh = lh.child(crate::ui::sensitive(
-                crate::format::fiat(v, cur),
-                kit::tnum(tk.txs(500.0).mono()),
-                tk.fg,
-                hidden,
-            ));
-        }
         let mut b = kit::bordered(tk).clip_rounded(tk.r(0.375)).child(lh);
         let nodes = model::arr(lv, "nodes");
         for (i, n) in nodes.iter().enumerate() {
             let src = model::s(n, "node_type") == "source";
             let amount = model::f(n, "required_amount").or_else(|| model::f(n, "amount"));
             let inbound = src || model::s(n, "direction") == "inbound";
-            let prov = if src {
-                "attested".to_owned()
-            } else {
-                match model::s(n, "data_provenance") {
-                    "chain_sync" => "chain".into(),
-                    "platform_export" => "platform".into(),
-                    "manual_import" => "manual".into(),
-                    _ => String::new(),
-                }
+            let prov = match model::s(n, "data_provenance") {
+                "platform_export" if src => t("sourceFunds:workstation.exchangeRecord"),
+                "chain_sync" => t("sourceFunds:workstation.chainRecord"),
+                "platform_export" => t("sourceFunds:workstation.platformRecord"),
+                "manual_import" => t("sourceFunds:workstation.manualRecord"),
+                "owner_confirmed" => t("sourceFunds:journey.roles.owner_confirmed"),
+                _ if src => t("sourceFunds:journey.roles.declared_source"),
+                _ => String::new(),
             };
             let date = {
                 let d = model::s(n, "occurred_at");
@@ -706,16 +866,92 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
     )
 }
 
+// A layout changes only the optional PDF appendices and diagram density.
+// Disclosure, precision and the recipient remain independent review choices.
+pub(super) const COMPLIANCE_OMISSIONS: &[&str] = &["flow_levels", "graph_nodes"];
+const LAYOUTS: [(&str, &str, &[&str]); 3] = [
+    (
+        "executive",
+        "summary",
+        &[
+            "flow_levels",
+            "transaction_details",
+            "flow_links",
+            "graph_nodes",
+        ],
+    ),
+    ("compliance", "summary", COMPLIANCE_OMISSIONS),
+    ("forensic", "detailed", &[]),
+];
+
+fn layout(c: &super::Case) -> &'static str {
+    LAYOUTS
+        .into_iter()
+        .find(|(_, detail, omit)| {
+            c.diagram_detail == *detail
+                && c.omit_sections.len() == omit.len()
+                && c.omit_sections.iter().all(|s| omit.contains(&s.as_str()))
+        })
+        .map_or("custom", |(name, _, _)| name)
+}
+
+fn apply_layout(c: &mut super::Case, name: &str) {
+    if let Some((_, detail, omit)) = LAYOUTS.into_iter().find(|(id, _, _)| *id == name) {
+        c.diagram_detail = detail.into();
+        c.omit_sections = omit.iter().map(|s| (*s).to_owned()).collect();
+    }
+}
+
 /// "Adjust report": diagram detail, amount precision, masking, omitted sections, recipient.
 fn report_options(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let c = app.provenance.sof.case.as_ref().expect("case");
     let dl = t("sourceFunds:workstation.diagramDetail");
+    let profile = t("sourceFunds:workstation.reportLayout");
     let al = t("sourceFunds:workstation.amounts");
     let mut left = col()
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
         .gap(tk.r(1.0))
+        .child(kit::field(
+            tk,
+            &profile,
+            kit::select(
+                app,
+                tk,
+                layer,
+                "sof-layout",
+                &profile,
+                vec![
+                    (
+                        "executive".into(),
+                        t("sourceFunds:workstation.executive"),
+                        false,
+                    ),
+                    (
+                        "compliance".into(),
+                        t("sourceFunds:workstation.compliance"),
+                        false,
+                    ),
+                    (
+                        "forensic".into(),
+                        t("sourceFunds:workstation.forensic"),
+                        false,
+                    ),
+                    ("custom".into(), t("sourceFunds:workstation.custom"), true),
+                ],
+                layout(c),
+                "",
+                tk.r(2.25),
+                |a, v| apply_layout(case(a), v),
+            ),
+        ))
+        .child(
+            text(t("sourceFunds:workstation.layoutHint"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        )
         .child(kit::field(
             tk,
             &dl,
@@ -1034,7 +1270,11 @@ pub fn export(app: &App, tk: &Tk) -> El {
         .child(stage_header(
             tk,
             &t("sourceFunds:journey.exportTitle"),
-            &t("sourceFunds:journey.exportHint"),
+            &t(if c.summary_only {
+                "sourceFunds:review.privateScope"
+            } else {
+                "sourceFunds:journey.exportHint"
+            }),
             None,
         ));
     if !exportable && !sof.preview.fetching() {
@@ -1148,6 +1388,22 @@ pub fn export(app: &App, tk: &Tk) -> El {
             );
         }
     }
+    if c.summary_only {
+        if let Some(report) = super::report(app) {
+            let preview = &report["disclosure_preview"];
+            if !model::arr(preview, "txids").is_empty() {
+                pdf = pdf.child(txid_list(tk, preview));
+            }
+        }
+        return out.child(kit::card(
+            tk,
+            "sof-export-pdf-card",
+            None,
+            &t("sourceFunds:workstation.sourceoffundsPdf"),
+            Some(t("sourceFunds:review.summaryOnly")),
+            pdf,
+        ));
+    }
     let zip_label = t(if saving {
         "sourceFunds:export.savingCase"
     } else if rendering_zip {
@@ -1214,5 +1470,80 @@ pub fn export(app: &App, tk: &Tk) -> El {
         out.child(r)
     } else {
         out.child(col().w_full().gap(tk.r(1.0)).children(cards))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Case, Draft, preview_args};
+    use super::*;
+    #[test]
+    fn summary_uses_the_frozen_split_without_adding_the_combined_grade() {
+        let mut r = serde_json::json!({
+            "evidence_grades":{"breakdown":[{"grade":"owner_confirmed"}]}
+        });
+        assert_eq!(summary_breakdown(&r)[0]["grade"], "owner_confirmed");
+        r["disclosure_preview"] = serde_json::json!({
+            "evidence_summary":{"breakdown":[{"grade":"owner_at_source"}]}
+        });
+        assert_eq!(summary_breakdown(&r).len(), 1);
+        assert_eq!(summary_breakdown(&r)[0]["grade"], "owner_at_source");
+    }
+    #[test]
+    fn a_restored_case_starts_with_an_aggregate_pdf() {
+        let draft = Draft {
+            target: "tx".into(),
+            selected_recipient: "Bank".into(),
+            ..Draft::default()
+        };
+        let mut c = Case::new(&draft, "tx");
+        c.reveal_overrides.insert("tx".into(), "show".into());
+        let limited = preview_args(&c);
+        assert_eq!(limited["reveal_mode"], "labels_only");
+        assert_eq!(
+            limited["report_options"]["omit_sections"],
+            serde_json::json!(["identifying_details"])
+        );
+        assert_eq!(
+            limited["report_options"]["reveal_overrides"],
+            serde_json::json!({})
+        );
+        assert_eq!(limited["report_options"]["mask_recipient"], true);
+        assert!(limited.get("recipient").is_none());
+        c.summary_target_id = true;
+        assert_eq!(preview_args(&c)["reveal_mode"], "minimal");
+        c.purpose = "planned_exchange_sale".into();
+        assert_eq!(preview_args(&c)["reveal_mode"], "labels_only");
+        c.purpose = "existing_transaction".into();
+        assert!(!Case::new(&c.draft(), "tx").summary_target_id);
+        c.summary_only = false;
+        assert_eq!(preview_args(&c)["reveal_mode"], "labels_only");
+        assert_ne!(preview_args(&c), limited);
+        c.reveal_mode = "full".into();
+        let restored = Case::new(&c.draft(), "tx");
+        assert!(restored.summary_only);
+        assert_eq!(restored.reveal_mode, "labels_only");
+    }
+    #[test]
+    fn layout_only_changes_the_reviewed_pdf_options() {
+        let mut c = Case::new(&Draft::default(), "tx");
+        c.summary_only = false;
+        assert_eq!(layout(&c), "compliance");
+        c.mask_recipient = true;
+        c.reveal_mode = "labels_only".into();
+        c.amount_precision = "sats".into();
+        c.recipient = "recipient".into();
+        c.reveal_overrides.insert("tx".into(), "hidden".into());
+        let baseline = preview_args(&c);
+        for (name, detail, omit) in LAYOUTS {
+            apply_layout(&mut c, name);
+            let mut expected = baseline.clone();
+            expected["report_options"]["diagram_detail"] = serde_json::json!(detail);
+            expected["report_options"]["omit_sections"] = serde_json::json!(omit);
+            assert_eq!(preview_args(&c), expected);
+            assert_eq!(layout(&c), name);
+        }
+        c.omit_sections.push("transaction_details".into());
+        assert_eq!(layout(&c), "custom");
     }
 }
