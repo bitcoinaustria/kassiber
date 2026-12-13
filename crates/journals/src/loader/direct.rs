@@ -92,6 +92,7 @@ impl Gate {
                         "excluded_txids",
                         "bark_sync_provenance",
                         "payment_hash_provenance",
+                        "shared_answers",
                         "gap_reviews",
                         "pair_dismissals",
                         "gap_worklist",
@@ -730,8 +731,8 @@ pub fn load_read_snapshot(
             .ordered
             .insert("provider_hold_quarantines", holds);
     }
-    // Excluded rows are not loaded, but a collaborative receipt is released
-    // only as its transaction's single row; only while one shares it.
+    // Excluded rows are not loaded. A shared transaction also named by
+    // an excluded row cannot be resolved across the book automatically.
     let mut statement = conn.prepare_cached(
         "SELECT external_id FROM transactions WHERE profile_id=? AND (excluded IS NULL OR excluded<>0) AND external_id IS NOT NULL",
     )?;
@@ -763,6 +764,16 @@ pub fn load_read_snapshot(
             .gate
             .ordered
             .insert("payment_hash_provenance", records);
+    }
+    // The owner's active shared-transaction answers; only while the book
+    // holds one, so other books' inputs are unchanged.
+    let answers =
+        kassiber_transfers::shared_answers::active(conn, &profile_id).map_err(app_refusal)?;
+    if !answers.is_empty() {
+        let records =
+            kassiber_custody::codec::from_json(&J::Array(answers)).map_err(Error::Invalid)?;
+        snapshot.shared_answers = Some(native_rows(records.clone())?);
+        reader.gate.ordered.insert("shared_answers", records);
     }
     snapshot.gap_reviews = gap_reviews;
     snapshot.pair_dismissals = reader.rows(

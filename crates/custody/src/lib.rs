@@ -14,6 +14,7 @@ pub mod interpretation;
 pub mod journal_support;
 /// `core.onchain` ownership graph parsing shared with desktop projections.
 pub mod onchain {
+    pub use crate::graph::shared::{shared_transactions, Leg as SharedLeg, Shared};
     use kassiber_pyjson::Value as Py;
     use serde_json::Value;
 

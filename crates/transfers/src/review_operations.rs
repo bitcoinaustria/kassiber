@@ -13,12 +13,14 @@ pub const MAX_DISMISSAL_DAYS: i64 = 3650;
 pub const CUSTODY_GAP_ACTIONS: [&str; 5] =
     ["create", "dismiss", "revise", "reopen", "classify_residual"];
 /// Operations that change which transfer candidates are open.
-pub const PAIRING_OPERATION_TYPES: [&str; 5] = [
+pub const PAIRING_OPERATION_TYPES: [&str; 7] = [
     "pair",
     "unpair",
     "dismiss_pair",
     "undismiss_pair",
     "channel_close",
+    "shared_residual_classification",
+    "undo_shared_residual",
 ];
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -307,6 +309,84 @@ fn accept(operation: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Batch only explicitly selected transactions. The book supplies the owned
+/// outpoints and the loss, never the caller or a language model.
+fn shared(operation: &mut Value, undo: bool, seen: &mut BTreeSet<String>) -> Result<()> {
+    let allowed: &[&str] = if undo {
+        &["type", "txids", "reason"]
+    } else {
+        &["type", "txids", "reason", "classification", "amount_msat"]
+    };
+    if !allowed_keys(operation, allowed) {
+        return Err(error(
+            "Shared transaction review contains unsupported fields",
+        ));
+    }
+    trimmed(operation, "reason")?;
+    reason(operation)?;
+    let Some(Value::List(ids)) = get(operation, "txids") else {
+        return Err(error("Shared transaction review requires txids"));
+    };
+    if ids.is_empty() || ids.len() > 100 {
+        return Err(error("Select 1 to 100 shared transactions per answer"));
+    }
+    let mut txids = Vec::new();
+    for id in ids {
+        let Value::Str(id) = id else {
+            return Err(error("A shared transaction needs a txid"));
+        };
+        let id = id.as_str().unwrap_or_default().trim().to_ascii_lowercase();
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(error(
+                "A shared transaction needs a 64-digit hexadecimal txid",
+            ));
+        }
+        if !seen.insert(id.clone()) {
+            return Err(error("Review each shared transaction only once per batch"));
+        }
+        txids.push(id);
+    }
+    txids.sort_unstable();
+    set(
+        operation,
+        "txids",
+        Value::List(txids.into_iter().map(s).collect()),
+    );
+    if undo {
+        return Ok(());
+    }
+    trimmed(operation, "classification")?;
+    let classification = crate::text(operation, "classification");
+    if !crate::shared_answers::CLASSIFICATIONS.contains(&classification.as_str()) {
+        return Err(supported(
+            "Unknown shared transaction classification",
+            &crate::shared_answers::CLASSIFICATIONS,
+        ));
+    }
+    if matches!(classification.as_str(), "service_fee" | "external_payment") {
+        let Some(Value::Str(raw)) = get(operation, "amount_msat") else {
+            return Err(error(
+                "A service fee or payment requires amount_msat as an exact positive integer string",
+            ));
+        };
+        let amount = raw.as_str().unwrap_or_default();
+        if !amount.bytes().all(|b| b.is_ascii_digit()) || !matches!(amount.parse::<i64>(), Ok(1..))
+        {
+            return Err(error(
+                "amount_msat must be an exact positive integer string",
+            ));
+        }
+        set(
+            operation,
+            "amount_msat",
+            s(amount.trim_start_matches('0').to_owned()),
+        );
+    } else if get(operation, "amount_msat").is_some() {
+        return Err(error("Only a service fee or payment takes amount_msat"));
+    }
+    Ok(())
+}
+
 pub fn normalize(operations: &Value) -> Result<Value> {
     if !matches!(operations, Value::List(operations) if (1..=MAX_OPERATIONS).contains(&operations.len()))
     {
@@ -323,6 +403,7 @@ pub fn normalize(operations: &Value) -> Result<Value> {
     else {
         unreachable!("encoded operation list")
     };
+    let mut shared_txids = BTreeSet::new();
     for operation in &mut operations {
         if !matches!(operation, Value::Dict(_)) {
             return Err(error("Each review operation must be an object"));
@@ -332,6 +413,13 @@ pub fn normalize(operations: &Value) -> Result<Value> {
             _ => String::new(),
         };
         let kind = kind.as_str();
+        if matches!(
+            kind,
+            "shared_residual_classification" | "undo_shared_residual"
+        ) {
+            shared(operation, kind == "undo_shared_residual", &mut shared_txids)?;
+            continue;
+        }
         if kind == "custody_component" {
             let request = value(operation, "request");
             if !exact(operation, &["type", "request"]) || !matches!(request, Value::Dict(_)) {

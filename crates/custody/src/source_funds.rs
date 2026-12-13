@@ -102,7 +102,43 @@ pub fn weighted(weights: &[i128], target: i128) -> Vec<i128> {
     allocations
 }
 
+/// Current, non-quarantined custody decisions only. The caller derives
+/// these from the active book, independently of any provenance declaration.
+#[derive(Default)]
+pub struct Resolved {
+    pub rounds: BTreeMap<String, crate::onchain::Shared>,
+    pub fee_only: BTreeSet<String>,
+}
+
+impl Resolved {
+    /// Only a complete sweep of a same-wallet remix or fee-only round
+    /// carries the earlier mining fees. Its ancestors already include the
+    /// full debit of each previous sweep, even across a free remix.
+    fn sweep_demand(
+        &self,
+        txid: &str,
+        wallet: &str,
+        spent: i128,
+        upstream: &[(usize, i128)],
+    ) -> i128 {
+        if self.rounds.get(txid).is_some_and(|round| {
+            round.nets.len() == 1
+                && round
+                    .nets
+                    .get(wallet)
+                    .is_some_and(|delta| *delta == 0 || self.fee_only.contains(txid))
+                && round.own_out_msat() == spent
+        }) {
+            upstream.iter().map(|(_, amount)| amount).sum()
+        } else {
+            spent
+        }
+    }
+}
+
 struct Deriver<'a> {
+    resolved: &'a Resolved,
+    via: HashMap<MemoKey, BTreeSet<String>>,
     rows: &'a [Value],
     scopes: Vec<Option<Scope>>,
     groups: BTreeMap<Scope, Vec<usize>>,
@@ -112,7 +148,7 @@ struct Deriver<'a> {
 }
 
 impl<'a> Deriver<'a> {
-    fn new(rows: &'a [Value], owned: &[Value]) -> Self {
+    fn new(rows: &'a [Value], owned: &[Value], resolved: &'a Resolved) -> Self {
         let scopes: Vec<_> = rows
             .iter()
             .map(|row| scope(row).map(|s| (s.0, s.1, s.2)))
@@ -122,7 +158,7 @@ impl<'a> Deriver<'a> {
         for (i, scope) in scopes.iter().enumerate() {
             if let Some(scope) = scope {
                 groups.entry(scope.clone()).or_default().push(i);
-                if skip(&rows[i]) {
+                if skip(&rows[i]) && !resolved.rounds.contains_key(&scope.2) {
                     blocked.insert(scope.clone());
                 }
             }
@@ -169,6 +205,8 @@ impl<'a> Deriver<'a> {
             rows,
             scopes,
             groups,
+            resolved,
+            via: HashMap::new(),
             blocked,
             owned: inventory,
             memo: HashMap::new(),
@@ -177,6 +215,23 @@ impl<'a> Deriver<'a> {
 
     fn inputs(&self, i: usize, chain: &str, network: &str) -> Option<Vec<(String, i128)>> {
         let row = &self.rows[i];
+        if let Some(round) = self.scopes[i]
+            .as_ref()
+            .and_then(|s| self.resolved.rounds.get(&s.2))
+        {
+            // Several outputs of the same round may be spent together.
+            // Check the sweep and apportion once for their combined value.
+            let mut parents = BTreeMap::new();
+            for leg in round
+                .inputs
+                .iter()
+                .filter(|leg| leg.wallet == row["wallet_id"])
+            {
+                let parent = leg.outpoint.split_once(':')?.0;
+                *parents.entry(parent.to_owned()).or_default() += leg.msat;
+            }
+            return Some(parents.into_iter().collect());
+        }
         let parsed = graph::parse(&row["raw_json"]).ok()??;
         let entries = parsed["inputs"].as_array()?;
         let outer = graph::transfer_object(&row["raw_json"]);
@@ -240,6 +295,7 @@ impl<'a> Deriver<'a> {
             inputs: Option<Vec<(String, i128)>>,
             next: usize,
             carried: BTreeMap<usize, i128>,
+            via: BTreeSet<String>,
         }
         let key = |txid: &str| {
             (
@@ -257,6 +313,7 @@ impl<'a> Deriver<'a> {
             inputs: None,
             next: 0,
             carried: BTreeMap::new(),
+            via: BTreeSet::new(),
         };
         let mut stack = vec![frame(txid.clone())];
         while let Some(current) = stack.last_mut() {
@@ -279,6 +336,20 @@ impl<'a> Deriver<'a> {
                 let outbound = matching("outbound");
                 if *budget < 0 || self.blocked.contains(&scope) || inbound.len() > 1 {
                     finish = Some(None);
+                } else if let Some(round) = self.resolved.rounds.get(&current.txid) {
+                    // A gain row represents only the extra value. Its own
+                    // inputs continue alongside that receipt. A change or
+                    // remix output has only the wallet's inputs upstream.
+                    current.via.insert(current.txid.clone());
+                    let &i = inbound.first().or_else(|| outbound.first())?;
+                    if !authoritative(&self.rows[i]) || !round.nets.contains_key(wallet) {
+                        return None;
+                    }
+                    if !inbound.is_empty() && amount(&self.rows[i]) > 0 {
+                        current.carried.insert(i, amount(&self.rows[i]));
+                    }
+                    current.inputs = Some(self.inputs(i, chain, network)?);
+                    continue;
                 } else if let Some(&i) = inbound.first() {
                     finish = Some(
                         (authoritative(&self.rows[i]) && amount(&self.rows[i]) > 0)
@@ -308,10 +379,18 @@ impl<'a> Deriver<'a> {
                     }
                 }
                 let current = stack.last_mut().unwrap();
+                if let Some(via) = self.via.get(&parent_key) {
+                    current.via.extend(via.iter().cloned());
+                }
                 if let Some(upstream) = self.memo[&parent_key].as_ref() {
+                    let required = if self.resolved.rounds.contains_key(&current.txid) {
+                        self.resolved.sweep_demand(&parent, wallet, msat, upstream)
+                    } else {
+                        msat
+                    };
                     for ((i, _), share) in upstream.iter().zip(weighted(
                         &upstream.iter().map(|p| p.1).collect::<Vec<_>>(),
-                        msat,
+                        required,
                     )) {
                         if share > 0 {
                             *current.carried.entry(*i).or_default() += share;
@@ -329,6 +408,9 @@ impl<'a> Deriver<'a> {
             }
             if let Some(result) = finish {
                 let current = stack.pop().unwrap();
+                if !current.via.is_empty() {
+                    self.via.insert(key(&current.txid), current.via);
+                }
                 self.memo.insert(key(&current.txid), result);
             }
         }
@@ -346,6 +428,7 @@ pub struct StructuralPair {
     pub allocation: i128,
     pub from_allocation: i128,
     pub passthrough: bool,
+    pub shared: Vec<String>,
 }
 
 pub fn structural_pairs(
@@ -364,7 +447,37 @@ pub fn structural_pairs(
 }
 
 pub fn structural_pair_details(rows: &[Value], owned: &[Value]) -> Vec<StructuralPair> {
-    let mut deriver = Deriver::new(rows, owned);
+    derive(rows, owned, &Resolved::default(), false)
+}
+
+/// Allocate the wallet debit, excluding change. A fee-only round swept in
+/// full also consumes its confirmed fee. A payment inside a round does
+/// not follow the change toward the target.
+pub fn resolved_pairs(rows: &[Value], owned: &[Value], resolved: &Resolved) -> Vec<StructuralPair> {
+    derive(rows, owned, resolved, true)
+}
+
+fn owned_change(row: &Value) -> Option<i128> {
+    let graph = graph::parse(&row["raw_json"]).ok()??;
+    let outer = graph::transfer_object(&row["raw_json"]);
+    let scripts = outer["observer_owned_scripts"].as_array()?;
+    graph["outputs"]
+        .as_array()?
+        .iter()
+        .filter(|output| output["role"] == "owned" || scripts.contains(&output["script"]))
+        .try_fold(0i128, |total, output| {
+            let sats = output["value_sats"].as_u64()?;
+            total.checked_add(i128::from(sats) * 1000)
+        })
+}
+
+fn derive(
+    rows: &[Value],
+    owned: &[Value],
+    resolved: &Resolved,
+    deduct_change: bool,
+) -> Vec<StructuralPair> {
+    let mut deriver = Deriver::new(rows, owned, resolved);
     let mut pairs = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         if row["direction"] != "outbound" || !authoritative(row) {
@@ -394,6 +507,7 @@ pub fn structural_pair_details(rows: &[Value], owned: &[Value]) -> Vec<Structura
         }
         let mut budget = 5000;
         let mut parents = BTreeMap::<String, (usize, i128)>::new();
+        let mut via = BTreeMap::<usize, BTreeSet<String>>::new();
         let mut complete = true;
         for (txid, gross) in &contributions {
             let Some(upstream) =
@@ -402,11 +516,21 @@ pub fn structural_pair_details(rows: &[Value], owned: &[Value]) -> Vec<Structura
                 complete = false;
                 break;
             };
+            let path = deriver.via.get(&(
+                wallet.clone(),
+                scope.0.clone(),
+                scope.1.clone(),
+                txid.clone(),
+            ));
+            let required = resolved.sweep_demand(txid, &wallet, *gross, &upstream);
             for ((parent, _), share) in upstream.iter().zip(weighted(
                 &upstream.iter().map(|p| p.1).collect::<Vec<_>>(),
-                *gross,
+                required,
             )) {
                 if share > 0 {
+                    if let Some(path) = path {
+                        via.entry(*parent).or_default().extend(path.iter().cloned());
+                    }
                     parents
                         .entry(codec::text(&rows[*parent]["id"]))
                         .or_insert((*parent, 0))
@@ -424,11 +548,42 @@ pub fn structural_pair_details(rows: &[Value], owned: &[Value]) -> Vec<Structura
         let passthrough = parents.values().any(|&(j, _)| {
             !contributions.contains_key(&codec::text(&rows[j]["external_id"]).py_lower())
         });
-        let shares = weighted(
-            &parents.values().map(|p| p.1).collect::<Vec<_>>(),
-            amount(row),
-        );
-        for ((parent, (_, gross)), share) in parents.into_iter().zip(shares) {
+        let weights = parents.values().map(|p| p.1).collect::<Vec<_>>();
+        let mut gross_parts = weights.clone();
+        let total: i128 = contributions.values().sum();
+        if deduct_change && scope.0 == "bitcoin" {
+            let Ok(boundary) = crate::components::review::boundary_amounts(row) else {
+                continue;
+            };
+            let Some(debit) = boundary["wallet_movement_msat"].as_i64().map(i128::from) else {
+                continue;
+            };
+            if debit < amount(row) || debit > total {
+                continue;
+            }
+            if debit < total {
+                // A smaller debit means change returned to this wallet.
+                // A mismatch or missing attestation must never manufacture it.
+                let change = if let Some(round) = resolved.rounds.get(&scope.2) {
+                    Some(
+                        round
+                            .outputs
+                            .iter()
+                            .filter(|leg| leg.wallet == wallet)
+                            .map(|leg| leg.msat)
+                            .sum(),
+                    )
+                } else {
+                    owned_change(row)
+                };
+                if change != Some(total - debit) {
+                    continue;
+                }
+                gross_parts = weighted(&weights, debit);
+            }
+        }
+        let shares = weighted(&weights, amount(row));
+        for (((parent, (j, _)), share), gross) in parents.into_iter().zip(shares).zip(gross_parts) {
             if share > 0 {
                 pairs.push(StructuralPair {
                     from: parent,
@@ -436,6 +591,7 @@ pub fn structural_pair_details(rows: &[Value], owned: &[Value]) -> Vec<Structura
                     allocation: share,
                     from_allocation: gross,
                     passthrough,
+                    shared: via.remove(&j).unwrap_or_default().into_iter().collect(),
                 });
             }
         }

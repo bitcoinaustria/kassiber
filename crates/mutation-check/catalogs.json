@@ -247,7 +247,8 @@
     "crates/journals/scripts/probe_mutations.json",
     "crates/journals/scripts/process_native_mutations.json",
     "crates/journals/scripts/recorder_mutations.json",
-    "crates/journals/scripts/scalar_mutations.json"
+    "crates/journals/scripts/scalar_mutations.json",
+    "crates/journals/scripts/shared_transaction_mutations.json"
    ],
    "cargo": [
     "-p",

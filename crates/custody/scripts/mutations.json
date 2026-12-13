@@ -4075,8 +4075,8 @@
   {
     "id": "R2c-arithmetic-row-before-index",
     "file": "crates/custody/src/graph.rs",
-    "find": "    let mut ids = BTreeSet::new();\n    for row in rows {",
-    "replace": "    let mut ids = BTreeSet::new();\n    if snapshot.owned_index.is_none() { return Ok(ids); }\n    for row in rows {",
+    "find": "    let mut ids = BTreeSet::new();\n    let mut unproven = BTreeSet::new();\n    for row in rows {",
+    "replace": "    let mut ids = BTreeSet::new();\n    if snapshot.owned_index.is_none() { return Ok(ids); }\n    let mut unproven = BTreeSet::new();\n    for row in rows {",
     "expect_failing": [
       "graph_arithmetic_native"
     ],
@@ -7687,8 +7687,8 @@
   {
     "id": "R2c-receipt-complete-inputs",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "        && complete_inputs(row.at(\"raw_json\"))",
-    "replace": "        && true",
+    "find": "net_receipt(row) && complete_inputs(row.at(\"raw_json\"))",
+    "replace": "net_receipt(row)",
     "expect_failing": [
       "a_receipt_needs_every_input_with_its_complete_previous_output"
     ],
@@ -7747,8 +7747,8 @@
   {
     "id": "R2c-receipt-single-row",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "rows_per_txid.get(&key) != Some(&1)",
-    "replace": "false",
+    "find": "rows_per_txid.get(&key) == Some(&1)",
+    "replace": "true",
     "expect_failing": [
       "any_other_row_of_the_transaction_keeps_a_receipt_held"
     ],
@@ -7807,12 +7807,12 @@
   {
     "id": "R2c-receipt-loader-candidates",
     "file": "crates/custody/src/interpretation/mod.rs",
-    "find": ".filter(|row| privacy::may_be_receipt(*row))",
+    "find": ".filter(|row| privacy::may_be_shared(*row))",
     "replace": ".filter(|_| true)",
     "expect_failing": [
-      "excluded_receipt_txids_name_only_a_possible_receipts_transaction"
+      "excluded_txids_include_only_shared_transactions"
     ],
-    "rule": "The loader reports excluded txids only for a possible collaborative receipt's transaction."
+    "rule": "The loader reports excluded txids only for a possible shared transaction."
   },
   {
     "id": "R2c-receipt-loader-shared",
@@ -7820,9 +7820,9 @@
     "find": ".filter(|txid| receipts.contains(txid))",
     "replace": ".filter(|_| true)",
     "expect_failing": [
-      "excluded_receipt_txids_name_only_a_possible_receipts_transaction"
+      "excluded_txids_include_only_shared_transactions"
     ],
-    "rule": "The loader reports only excluded txids a possible collaborative receipt shares."
+    "rule": "The loader reports only excluded txids an active shared row names."
   },
   {
     "id": "R2c-safety-privacy-fee-exact",
@@ -10350,8 +10350,8 @@
   {
     "id": "native11-native-privacy",
     "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "                &ids(&samourai[\"candidate_ids\"]),\n                &native_ids,\n                excluded_txids,\n            )?\n        } else {",
-    "replace": "                &ids(&samourai[\"candidate_ids\"]),\n                &Ids::new(),\n                excluded_txids,\n            )?\n        } else {",
+    "find": "                &privacy_resolved,\n                &native_ids,\n                excluded_txids,\n                &shared.receipts,\n            )?\n        } else {",
+    "replace": "                &privacy_resolved,\n                &Ids::new(),\n                excluded_txids,\n                &shared.receipts,\n            )?\n        } else {",
     "expect_failing": [
       "interpretation_native_projection"
     ],
@@ -21046,6 +21046,16 @@
       "projection_fee_allocation_vectors"
     ],
     "rule": "A reviewed bundle fee is consumed by the first projected move only."
+  },
+  {
+    "id": "projection2-component-fee-additive",
+    "file": "crates/custody/src/finalized_projection/fees.rs",
+    "find": "&& !residual\n",
+    "replace": "&& (!residual || residual)\n",
+    "expect_failing": [
+      "reviewed_residual_network_fee_keeps_the_source_miner_fee"
+    ],
+    "rule": "A reviewed component's residual network fee adds to the source's observed miner fee."
   },
   {
     "id": "projection2-component-replacement",

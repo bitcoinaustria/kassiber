@@ -178,6 +178,24 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         )
         .with_hint("Keep the book whole, or partition a backup from before the merchant sync."));
     }
+    // The owner's shared-transaction answers name txids and outpoints, not
+    // rows: refused, never dropped (custody-resolution.md#coinjoin-payjoin-and-intermediate-wallets).
+    let answers = kassiber_store::optional::SHARED_ANSWERS;
+    if kassiber_store::optional::present(conn, answers)
+        .map_err(|e| AppError::new(e.code, e.message))?
+        && !rows(
+            conn,
+            "SELECT 1 FROM shared_transaction_answers WHERE profile_id=? LIMIT 1",
+            [profile],
+        )?
+        .is_empty()
+    {
+        return Err(error(
+            "validation",
+            "This book holds answers about shared transactions, which a network partition cannot carry yet",
+        )
+        .with_hint("Keep the book whole, or partition a backup from before the answers."));
+    }
     let mut tables = scopes::SCOPES
         .iter()
         .map(|&(table, sql)| rows(conn, sql, [profile]).map(|rows| (table, rows)))

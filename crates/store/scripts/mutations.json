@@ -629,5 +629,55 @@
       "fee_reading::tests::classify_reads_a_stated_file_convention_over_the_blank_cell"
     ],
     "rule": "A generic row that took the file-wide fee statement is read by that statement, not by its blank cell."
+  },
+  {
+    "id": "residual-network-fee-attested-only",
+    "file": "crates/store/src/semantics.rs",
+    "find": "      AND f.notes = 'reviewed_residual:network_fee' \\\n",
+    "replace": "",
+    "expect_failing": [
+      "residual_network_fee_invalidates_books_with_an_attested_fee_beside_a_miner_fee_once"
+    ],
+    "rule": "The residual network-fee invalidation selects only components with an owner-attested fee leg."
+  },
+  {
+    "id": "residual-network-fee-miner-fee",
+    "file": "crates/store/src/semantics.rs",
+    "find": "      AND coalesce(t.fee, 0) != 0)\";",
+    "replace": "      AND 1)\";",
+    "expect_failing": [
+      "residual_network_fee_invalidates_books_with_an_attested_fee_beside_a_miner_fee_once"
+    ],
+    "rule": "The residual network-fee invalidation selects only sources that record a miner fee."
+  },
+  {
+    "id": "residual-network-fee-anchor",
+    "file": "crates/store/src/semantics.rs",
+    "find": "JOIN transactions t ON t.id = coalesce(s.transaction_id, s.anchor_transaction_id)",
+    "replace": "JOIN transactions t ON t.id = s.transaction_id",
+    "expect_failing": [
+      "residual_network_fee_invalidates_books_with_an_attested_fee_beside_a_miner_fee_once"
+    ],
+    "rule": "The residual network-fee invalidation follows a source leg's anchor when its live transaction id is gone."
+  },
+  {
+    "id": "residual-network-fee-on-open",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::residual_network_fee(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "residual_network_fee_invalidates_books_with_an_attested_fee_beside_a_miner_fee_once"
+    ],
+    "rule": "Opening a book runs the residual network-fee invalidation."
+  },
+  {
+    "id": "shared-transactions-on-open",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::shared_transactions(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "shared_transactions_invalidate_only_observed_active_profiles_once"
+    ],
+    "rule": "Opening an existing book schedules a rebuild for affected observed shared transactions once."
   }
 ]

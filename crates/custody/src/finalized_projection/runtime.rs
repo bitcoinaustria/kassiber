@@ -598,8 +598,17 @@ fn state_input<'a>(
             Value::Array(items) => items,
             _ => Vec::new(),
         }),
+        privacy_resolved: Cow::Owned(privacy_resolved(interpreter)?),
         source_rank: super::composition::source_rank(transaction_ids(snapshot)),
     })
+}
+
+/// The interpreter's `privacy_resolved_transaction_ids`, when present.
+fn privacy_resolved(interpreter: &Py) -> Result<Vec<Value>, String> {
+    match stored::get(interpreter, "privacy_resolved_transaction_ids") {
+        Py::Null => Ok(Vec::new()),
+        ids => Ok(exact(ids)?.as_array().cloned().unwrap_or_default()),
+    }
 }
 
 /// The snapshot's transaction ids in its source order, keyed as
@@ -689,6 +698,13 @@ fn py_input(snapshot: &Snapshot, quantity: &Py, interpreter: &Py) -> Result<Valu
         "reviewed".into(),
         exact(stored::get(quantity, "reviewed_conversion_pairs"))?,
     );
+    let resolved = privacy_resolved(interpreter)?;
+    if !resolved.is_empty() {
+        input.insert(
+            "privacy_resolved_transaction_ids".into(),
+            Value::Array(resolved),
+        );
+    }
     Ok(Value::Object(input))
 }
 

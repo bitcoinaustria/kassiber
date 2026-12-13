@@ -345,6 +345,20 @@ const INTERPRETERS: &[&str] = &[
 /// here is a review decision: check it is never read from `raw_json`,
 /// evidence, configuration or a loaded column first.
 const COMPUTED: &[&str] = &[
+    // Calculated FIFO allocation cells, review diagnostics and resolution
+    // state, never fields in a raw document (shared_transaction.rs).
+    "cells",
+    "external_economic_subtype",
+    "privacy_resolved_transaction_ids",
+    "sink_id",
+    "sink_start_msat",
+    "sink_remaining",
+    "source_id",
+    "source_remaining",
+    "source_start_msat",
+    "stale_answer_id",
+    // Computed by components::review::boundary_amounts for source_funds.
+    "wallet_movement_msat",
     // Pair specs and movements the matcher and reviewed-pair compiler build
     // (interpretation/pairs.rs, matcher.rs, fanout.rs, exchange.rs).
     "allow_cross_rail",

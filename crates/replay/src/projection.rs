@@ -1296,6 +1296,30 @@ const PAIR_DISMISSAL: Schema = &[
     ("expires_at", F::Time),
 ];
 
+/// The owner's shared-transaction answers (custody's
+/// `shared_transaction.rs`): txids and own outpoints keep their shape.
+const SHARED_ANSWER: Schema = &[
+    ("id", F::Row),
+    ("txid", F::External),
+    ("revision", F::Int),
+    ("action", F::Enum(&["answer", "undo"])),
+    ("own_inputs_json", F::DocList(&EXTERNAL_LIST)),
+    ("own_outputs_json", F::DocList(&EXTERNAL_LIST)),
+    ("residual_msat", F::Amount),
+    (
+        "classification",
+        F::Enum(&[
+            "network_fee",
+            "service_fee",
+            "external_payment",
+            "external_loss",
+        ]),
+    ),
+    ("payment_msat", F::Amount),
+    ("note", F::Text),
+    ("created_at", F::Time),
+];
+
 const BINDING: Schema = &[
     ("profile_id", F::Row),
     ("environment_id", F::Row),
@@ -1388,6 +1412,7 @@ pub const SECTIONS: &[(&str, Schema)] = &[
     ("evidence_snapshots", EVIDENCE_SNAPSHOT),
     ("bark_sync_provenance", BARK_SYNC_PROVENANCE),
     ("payment_hash_provenance", PAYMENT_HASH_PROVENANCE),
+    ("shared_answers", SHARED_ANSWER),
     ("migration_issues", MIGRATION_ISSUE),
     ("import_duplicate_quarantines", QUARANTINE),
     ("reset_hold_quarantines", QUARANTINE),

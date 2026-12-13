@@ -2585,8 +2585,8 @@
   {
     "id": "gap-read-component-effective",
     "file": "crates/transfers/src/gap_snapshot.rs",
-    "find": "if text(&component, \"effective_state\") != \"active\" {",
-    "replace": "if text(&component, \"effective_state\") == \"active\" {",
+    "find": "if text(component, \"effective_state\") != \"active\" {",
+    "replace": "if text(component, \"effective_state\") == \"active\" {",
     "expect_failing": [
       "gap_snapshot_states_freshness_and_cursor_validation_match_python"
     ],

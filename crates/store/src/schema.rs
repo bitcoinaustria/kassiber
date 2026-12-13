@@ -94,6 +94,8 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "platform-lightning-off-chain-v1",
                     crate::semantics::OWN_LIGHTNING_HASH,
                     "bark-custody-parity-v1",
+                    "reviewed-residual-network-fee-v1",
+                    "shared-transactions-v1",
                     crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]
                 .contains(&id.as_str()))

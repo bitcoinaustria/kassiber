@@ -882,3 +882,47 @@ fn liquid_rows_on_testnet4_are_contradictory() {
     assert!(valid);
     assert_eq!(environment.as_deref(), Some("testnet4"));
 }
+
+#[test]
+fn shared_answer_history_survives_reset_and_blocks_partition_until_wiped() {
+    let f = Fixture::seed();
+    let conn = f.book.connection();
+    let pid: String = conn
+        .query_row("SELECT id FROM profiles", [], |row| row.get(0))
+        .unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    kassiber_store::optional::ensure(conn, kassiber_store::optional::SHARED_ANSWERS).unwrap();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        SELECT 'wallet-a',workspace_id,id,'Wallet A','address','{\"network\":\"main\",\"chain\":\"bitcoin\"}','2026' FROM profiles;
+        INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,own_inputs_json,residual_msat,classification,created_at)
+        SELECT 'answer',workspace_id,id,lower(hex(zeroblob(32))),1,'answer','[\"own:0\"]',300000,'network_fee','2026' FROM profiles;
+        INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,created_at)
+        SELECT 'undo',workspace_id,id,lower(hex(zeroblob(32))),2,'undo','2026' FROM profiles;
+        COMMIT;").unwrap();
+    let reset = |wipe| {
+        let args = dict([("wipe_everything", Value::Bool(wipe))]);
+        kassiber_setup::profile_reset::execute(
+            conn,
+            &args,
+            &f._root.path().join("attachments"),
+            &f.sources,
+        )
+        .unwrap()
+    };
+    let plan = || {
+        let args = dict([
+            ("environment", s("main")),
+            ("wallet_ids", Value::List(vec![s("wallet-a")])),
+            ("declared_wallet_ids", Value::List(vec![])),
+        ]);
+        partition::plan(conn, &pid, &args)
+    };
+    reset(false);
+    assert!(plan().unwrap_err().message.contains("shared transactions"));
+    let result = reset(true);
+    assert_eq!(
+        member(member(&result, "removed"), "shared_transaction_answers"),
+        &Value::Int(2.into())
+    );
+    assert!(plan().is_ok());
+}

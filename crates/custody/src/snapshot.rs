@@ -96,6 +96,12 @@ pub struct StageSnapshot {
     /// reads its hash as self-reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_hash_provenance: Option<Vec<Record>>,
+    /// The owner's active answers to shared-transaction residual questions
+    /// (`{"id", "txid", "own_inputs_json", "own_outputs_json",
+    /// "residual_msat", "classification", "payment_msat"}`), one per
+    /// transaction; present only while the book holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_answers: Option<Vec<Record>>,
     pub gap_reviews: Vec<Record>,
     pub pair_dismissals: Vec<Record>,
     pub gap_worklist: GapWorklist,
@@ -131,6 +137,7 @@ impl StageSnapshot {
             .chain(self.provider_hold_quarantines.iter_mut())
             .chain(self.bark_sync_provenance.iter_mut())
             .chain(self.payment_hash_provenance.iter_mut())
+            .chain(self.shared_answers.iter_mut())
         {
             rows.iter_mut().for_each(Record::escape_wire_tags);
         }

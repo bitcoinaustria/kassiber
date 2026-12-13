@@ -172,6 +172,25 @@ pub fn execute(
                 Value::Int((n as i64).into()),
             );
         }
+        // The owner's shared-transaction answers (opt-in) go with the wipe.
+        // The keep-decisions reset keeps them: they name txids and
+        // outpoints, so the resync binds them again. Counted only when the
+        // book has the table.
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::SHARED_ANSWERS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute(
+                    "DELETE FROM shared_transaction_answers WHERE profile_id = ?",
+                    [&pid],
+                )
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "shared_transaction_answers",
+                Value::Int((n as i64).into()),
+            );
+        }
     } else {
         rebind = crate::book_reset::park_profile(&tx, &wid, &pid, &sources.now(&tx)?)?;
         for sql in DERIVED_DELETES {
