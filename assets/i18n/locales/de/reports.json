@@ -37,7 +37,10 @@
     "empty": "In diesem Steuerjahr gibt es keine Verkäufe. Andere Buchungen wie Einkünfte und Gebühren können das Jahresergebnis beeinflussen.",
     "stale": "Das Buch hat sich geändert. Lade die Berechnung erneut.",
     "truncated": "Die ersten 100 Anteile sind sichtbar. Das Ergebnis enthält alle Anteile.",
-    "advanced": "Erweiterte Simulation",
+    "advanced": "Steueroptimierung",
+    "reports": "Berichte",
+    "ready": "Was ändert sich?",
+    "readyHint": "Klicke auf „Vergleichen“, um die Auswirkungen auf einzelne Verkäufe und Steuerjahre zu sehen.",
     "back": "Zum Verkauf",
     "prev": "Zurück",
     "next": "Weiter"

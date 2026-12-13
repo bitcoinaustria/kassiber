@@ -19,7 +19,7 @@ pub(super) fn loading(state: &State) -> bool {
     state.result.is_null() && state.error.is_none()
 }
 
-fn label(key: &str) -> String {
+pub(super) fn label(key: &str) -> String {
     t(&format!("reports:sale.{key}"))
 }
 fn message(key: &str, values: &[(&str, &str)]) -> String {
@@ -32,6 +32,14 @@ pub(super) fn date(v: &Value) -> String {
     crate::format::Day::parse(string(v))
         .map(model::long_date)
         .unwrap_or_else(|| "—".into())
+}
+
+pub(super) fn when(event: &Value) -> String {
+    let day = date(&event["date"]);
+    match event["clock"].as_str() {
+        Some(clock) => format!("{day} · {clock}"),
+        None => day,
+    }
 }
 
 pub(crate) fn open_report(a: &mut App) {
@@ -55,6 +63,10 @@ pub(crate) fn open_report(a: &mut App) {
         trial: false,
     });
 }
+pub(super) fn from_sale(state: &State) -> bool {
+    !state.result.is_null() || state.error.is_some() || state.ticket.is_some()
+}
+
 pub(crate) fn close(a: &mut App) {
     if form(a).sale.is_some() {
         super::super::dialogs::close(a);
@@ -139,10 +151,19 @@ pub(crate) fn select(a: &mut App, trial: bool) {
     }
 }
 
-fn nav(tk: &Tk, tab: Tab) -> El {
+pub(super) fn nav(tk: &Tk, tab: Tab, from_sale: bool) -> El {
     let link = |to, key: &str, name: String, icon| {
-        button(tk, key, Variant::Link, Size::Sm, Some(icon), &name, true)
-            .on_press(move |a: &mut App| show_tab(a, to))
+        button(tk, key, Variant::Link, Size::Sm, Some(icon), &name, true).on_press(
+            move |a: &mut App| {
+                show_tab(a, to);
+                if tab == Tab::Sale
+                    && to == Tab::Scenarios
+                    && form(a).comparison.submitted.is_null()
+                {
+                    comparison::preview(a);
+                }
+            },
+        )
     };
     let mut bar = row()
         .key("sale-nav")
@@ -150,7 +171,7 @@ fn nav(tk: &Tk, tab: Tab) -> El {
         .center_y()
         .gap(tk.r(0.75))
         .flex_wrap();
-    if tab != Tab::Sale {
+    if tab != Tab::Sale && from_sale {
         bar = bar.child(link(Tab::Sale, "sale-back", label("back"), &I::ARROW_LEFT));
     }
     if tab != Tab::Scenarios {
@@ -175,72 +196,57 @@ fn nav(tk: &Tk, tab: Tab) -> El {
 pub(super) fn build(
     app: &App,
     tk: &Tk,
-    layer: &mut Vec<El>,
     base: &Settings,
     state: &State,
 ) -> (String, String, El, f32) {
     let hidden = app.prefs.hide_sensitive();
-    let tab = app.reports.books.form.tab;
     let wide = app.shell.window_w >= tk.r(45.0);
     let sale = &state.result["sale"];
     let side = &sale[if state.trial { "trial" } else { "active" }];
-    let mut title = match tab {
-        Tab::Sale => label("open"),
-        Tab::Scenarios => label("advanced"),
-        Tab::History => t("onboarding:books.settings.comparison.timeline"),
-    };
-    let mut desc = base.label.clone();
+    let mut title = label("open");
     let mut body = col().w_full().gap(tk.r(0.875));
-    if tab == Tab::Sale {
-        desc = message(
-            "year",
-            &[("year", &state.year.to_string()), ("book", &base.label)],
+    let desc = message(
+        "year",
+        &[("year", &state.year.to_string()), ("book", &base.label)],
+    );
+    if let Some(error) = &state.error {
+        body = body.child(error_box(tk, error)).child(
+            row().child(
+                button(
+                    tk,
+                    "sale-retry",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("common:actions.retry"),
+                    true,
+                )
+                .on_press(open_report),
+            ),
         );
-        if let Some(error) = &state.error {
-            body = body.child(error_box(tk, error)).child(
-                row().child(
-                    button(
-                        tk,
-                        "sale-retry",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t("common:actions.retry"),
-                        true,
-                    )
-                    .on_press(open_report),
-                ),
-            );
-        } else if state.ticket.is_some() {
-            body = body.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(tk.r(0.5))
-                    .child(spinner(tk, tk.r(1.0)))
-                    .child(note(tk, &t("common:state.loading"))),
-            );
-        } else if !side.is_object() {
-            body = body.child(note(tk, &label("empty")));
-        } else {
-            let view = Sale {
-                base,
-                sale,
-                side,
-                hidden,
-                trial: state.trial,
-            };
-            title = view.heading();
-            body = body.child(view.contents(tk, wide).key("sale-contents"));
-        }
-        body = body.child(nav(tk, tab));
+    } else if state.ticket.is_some() {
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(spinner(tk, tk.r(1.0)))
+                .child(note(tk, &t("common:state.loading"))),
+        );
+    } else if !side.is_object() {
+        body = body.child(note(tk, &label("empty")));
     } else {
-        body = body.child(nav(tk, tab)).child(if tab == Tab::History {
-            comparison::history(tk, base, hidden, app.reports.books.form.comparison.busy())
-        } else {
-            comparison::view(app, tk, layer, base, wide)
-        });
+        let view = Sale {
+            base,
+            sale,
+            side,
+            hidden,
+            trial: state.trial,
+        };
+        title = view.heading();
+        body = body.child(view.contents(tk, wide).key("sale-contents"));
     }
+    body = body.child(nav(tk, Tab::Sale, true));
     let head = col()
         .w_full()
         .pr(tk.r(2.0))
@@ -311,11 +317,7 @@ impl Sale<'_> {
             .unwrap_or_else(|| "—".into())
     }
     fn wallet(&self, v: &Value) -> &str {
-        self.base
-            .wallets
-            .iter()
-            .find(|(id, _)| v == id)
-            .map_or("—", |(_, name)| name.as_str())
+        self.base.wallets.name(v).unwrap_or("—")
     }
     fn heading(&self) -> String {
         let gain = string(&self.side["gain"]);
@@ -361,7 +363,7 @@ impl Sale<'_> {
                     .min_w(0.0)
                     .gap(tk.r(0.2))
                     .child(text(name).font(tk.tsm(600.0)).color(tk.fg).wrap_anywhere())
-                    .child(note(tk, &date(&sale["date"]))),
+                    .child(note(tk, &when(sale))),
             );
         let count = sale["count"].as_u64().unwrap_or(0);
         if count > 1 {

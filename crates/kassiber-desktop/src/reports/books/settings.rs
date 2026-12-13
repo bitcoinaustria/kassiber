@@ -20,6 +20,7 @@
 //! with a region-switch confirmation; this one replaces that confirmation with the preview.
 
 mod comparison;
+pub(crate) mod optimisation;
 mod profile;
 pub(crate) mod sale;
 pub(super) use comparison::preview as preview_comparison;
@@ -302,7 +303,7 @@ fn fallback_choices(base: &Settings, code: &str) -> Settings {
         input_version: base.input_version.clone(),
         history: vec![],
         variants: vec![],
-        wallets: vec![],
+        wallets: Default::default(),
         max_rate_age: base.max_rate_age,
         long_term_days_editable: c.long_term == LongTerm::Days,
         method: c.default_method.to_owned(),
@@ -630,7 +631,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                     if mine {
                         seed(app, s);
                         if form(app).sale.is_some() {
-                            sale::request(app, 0);
+                            if form(app).tab == Tab::Scenarios {
+                                comparison::preview(app);
+                            } else {
+                                sale::request(app, 0);
+                            }
                         }
                     }
                 }
@@ -1943,7 +1948,7 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         return (title, desc, body, width);
     };
     if let Some(state) = &f.sale {
-        return sale::build(app, tk, inner, &base, state);
+        return sale::build(app, tk, &base, state);
     }
     let Some(c) = choices(f) else {
         return (String::new(), String::new(), el(), width);

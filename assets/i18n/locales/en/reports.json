@@ -37,7 +37,10 @@
     "empty": "There are no sales in this tax year. Other entries such as income and fees can affect the annual result.",
     "stale": "The book has changed. Reload the calculation.",
     "truncated": "Showing the first 100 portions. The result includes every portion.",
-    "advanced": "Advanced simulation",
+    "advanced": "Tax Optimisation",
+    "reports": "Reports",
+    "ready": "What changes?",
+    "readyHint": "Choose “Compare” to see the effect on individual sales and tax years.",
     "back": "Back to sale",
     "prev": "Previous",
     "next": "Next"

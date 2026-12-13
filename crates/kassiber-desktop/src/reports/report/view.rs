@@ -277,7 +277,31 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
         !locked,
     )
     .on_press(|a: &mut App| crate::settings::open_section(a, "book"));
-    lc::page_header(tk, left, Some(settings))
+    let optimisation = w::button(
+        tk,
+        "rep-optimisation",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::FLASK_CONICAL),
+        &t("reports:sale.advanced"),
+        !locked,
+    )
+    .on_press(crate::reports::books::settings::optimisation::open);
+    let actions = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .flex_wrap()
+        .child(optimisation)
+        .child(settings);
+    if page_width(app, cx, tk) < tk.r(40.0) {
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(left)
+            .child(actions.w_full())
+    } else {
+        lc::page_header(tk, left, Some(actions))
+    }
 }
 
 /// `TaxCountryPreviewNotice`: `rounded-md border px-3 py-2 text-xs leading-5`.

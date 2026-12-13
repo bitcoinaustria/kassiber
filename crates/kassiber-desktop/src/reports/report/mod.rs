@@ -1273,6 +1273,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }
+    if let Some(page) = super::books::settings::optimisation::page(app, cx, tk, layer) {
+        return page;
+    }
     let body = view::page(app, cx, tk, layer);
     if app.reports.books.form.sale.is_some() {
         super::books::settings::mount(app, tk, layer);

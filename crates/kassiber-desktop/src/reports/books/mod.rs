@@ -329,6 +329,14 @@ fn scene_sale(a: &mut App) {
     super::pump_until(a, |a| a.pending.is_empty());
 }
 
+fn scene_simulation(a: &mut App) {
+    scene_sale(a);
+    settings::show_tab(a, settings::Tab::Scenarios);
+    crate::i18n::set_lang(a.prefs.lang);
+    settings::preview_comparison(a);
+    super::pump_until(a, |a| a.pending.is_empty());
+}
+
 pub const SCENES: &[super::Scene] = &[
     ("reports-books", scene_books),
     ("reports-books-light", |a| {
@@ -391,6 +399,13 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-books-settings-review", |a| {
         scene_settings_at(a, "books-set-sec-review")
     }),
+    ("reports-optimisation", |a| {
+        a.navigate("/reports");
+        super::report::prime(a);
+        crate::i18n::set_lang(a.prefs.lang);
+        settings::optimisation::open(a);
+        super::pump_until(a, |a| a.pending.is_empty());
+    }),
     ("reports-sale", scene_sale),
     ("reports-sale-trial", |a| {
         scene_sale(a);
@@ -404,13 +419,10 @@ pub const SCENES: &[super::Scene] = &[
         scene_sale(a);
         settings::show_tab(a, settings::Tab::Scenarios);
     }),
-    ("reports-simulation-result", |a| {
-        scene_sale(a);
-        settings::show_tab(a, settings::Tab::Scenarios);
-        // The default scenario name is localized. Scenes run before the first view sets it.
-        crate::i18n::set_lang(a.prefs.lang);
-        settings::preview_comparison(a);
-        super::pump_until(a, |a| a.pending.is_empty());
+    ("reports-simulation-result", scene_simulation),
+    ("reports-simulation-hidden", |a| {
+        scene_simulation(a);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
     }),
     ("reports-simulation-history", |a| {
         scene_sale(a);

@@ -1,6 +1,11 @@
 # Comparing tax policies
 
-After processing the journals, open **Reports**, select a tax year and
+After processing the journals, open **Reports → Tax Optimisation**.
+The page automatically compares the saved profile with the other wallet
+scope across all tax years. It shows changes in gains and cost basis.
+It does not calculate tax due or determine filing eligibility.
+
+To start with one sale, select a tax year in **Reports** and
 click **How is this calculated?** on the realized gain or loss. The
 dialog explains one sale at a time. Use **Previous** and **Next** to
 step through sales in that tax year. The annual figure can include
@@ -15,10 +20,13 @@ scope cannot be calculated, the active result remains visible.
 The remaining basis covers the entire book after all entries.
 Lower gains on one sale can mean higher gains on a later one.
 
-Open **Advanced simulation** for comparisons across all tax years.
+You can also open **Tax Optimisation** from this dialog and return
+to the selected sale afterwards.
 Try **Per wallet** and **Whole book** with the same method. To combine
 some of the wallets, choose **Wallet group** and select two or more
-wallets by name. Select a member again to remove it. Use custom rules for
+wallets by name. When there are more than six wallets, search by name
+or use the page controls. Selections persist across searches and pages.
+Select a member again to remove it. Use custom rules for
 several disjoint groups. In Austria you can change the order for old and
 new holdings in the comparison without editing the saved election.
 
@@ -26,14 +34,28 @@ The default method comes from the saved book. Open **More options** to name the
 scenario, change the method or try different fee treatment. Choose
 **Try other rules** there to compare saved scenarios together or enter
 custom rules. The results explain the change in net gains and show the
-active profile and scenario side by side. **Show entries** reveals the
-affected transactions and whether a loss is deductible. Open **Lots and
-technical IDs** for the lot, wallet and row references.
+active profile and scenario side by side. The changed entries below the
+totals show the transaction date, time when known, wallet, quantity and
+change in gain or income. Browse ten entries at a time in chronological
+order. Use the outer arrows to jump to the beginning or end. For more
+than 100 changes, enter a page number and press Return. The desktop
+loads 100 entries at a time. Crossing a block boundary repeats the local
+calculation against the same snapshot. Totals include all entries.
+Open an entry to see the amounts and any matched acquisition portions
+on each side. A single changed entry opens automatically. A portion's
+quantity and cost cover only the part used in this calculation.
+For averages and matching windows, the detail names the calculation
+instead of attributing a pooled cost to an individual purchase. A loss can
+change deductibility even when the gain is unchanged.
+Edit the rules on the left and choose **Compare** to recalculate.
+In narrow windows choose **Edit rules** to see the controls. Open **Lots and
+technical IDs** for the lot, wallet and row references. Hiding amounts
+also hides the list and references.
 **Save scenario** records a revision only after the comparison succeeds.
 **History** lists saved scenarios and recent profile changes. Choose
 **Replay** to check one revision independently of other saved rules.
 A revision needs its original policy and inputs. Switching between
-views keeps the simulation draft until you close the dialog.
+views keeps the simulation draft until you return to Reports or leave the page.
 Use the separate [book settings preview](tax.md#book-settings) to change
 a filing choice the registry supports.
 
@@ -42,6 +64,10 @@ For example, buy one BTC for EUR 20,000 in wallet A and another for EUR
 80,000 and leaves EUR 80,000 of basis. Wallet FIFO realizes EUR 20,000
 and leaves EUR 20,000 of basis. The difference of EUR −60,000 is a change
 in realized gain. It says nothing about the applicable tax rate.
+If you also sell A's BTC the next year for EUR 110,000, global FIFO
+realizes EUR 30,000 on that sale and wallet FIFO realizes EUR 90,000.
+EUR 60,000 of gain shifts into the later year. Both methods give the
+same EUR 110,000 gain across the two years.
 
 ```sh
 kassiber profiles settings
@@ -87,7 +113,7 @@ policy. The shared engine refuses incompatible combinations.
 
 Use the row IDs of the finalized projection, including any synthetic
 prefix. A single observed transaction can have several projected rows.
-The desktop's **Show entries** section and the CLI's `row_references`
+The desktop's **Lots and technical IDs** section and the CLI's `row_references`
 list the first 250 rows with wallet and row IDs, event times, kinds and
 integer quantities. `row_count` gives the total. For example, a comparison's `changes[].row` identifies the disposal and
 `before[].lots[].lot` identifies its original source. Amounts use integer
@@ -122,7 +148,7 @@ Neu-first default is a product choice.
 The baseline and each scenario show realized gains before tax, income
 and remaining cost in the book currency. `delta` and `year_deltas` subtract
 the baseline. `changed_count` covers all changed realized rows. The
-first 100 rows in ID order include the underlying lot choices where
+CLI's first 100 rows in ID order include the underlying lot choices where
 applicable. `truncated` indicates more rows. Changes in holding period,
 loss treatment or tax category can matter even with zero gross delta.
 
