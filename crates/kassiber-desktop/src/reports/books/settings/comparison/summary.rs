@@ -1,10 +1,11 @@
 //! Exact, locale-aware display of the daemon's scenario and revision summaries.
 use super::*;
 
-fn decimal(raw: &str) -> String {
+pub(in crate::reports::books::settings) fn decimal(raw: &str) -> String {
     // Group digits only. A leading sign is not part of the integer.
     let digits = raw.strip_prefix('-').unwrap_or(raw);
-    let value = crate::review::model::format_exact_decimal(digits);
+    // Austrian currency groups use a dot where plain numbers use a space.
+    let value = crate::review::model::format_exact_decimal(digits).replace('\u{a0}', ".");
     if digits == raw {
         value
     } else {
@@ -49,6 +50,14 @@ fn entry_values(v: &Value, references: bool) -> String {
         ];
         if let Some(deductible) = d["loss_deductible"].as_bool() {
             parts.push(label(if deductible { "lossYes" } else { "lossNo" }));
+        }
+        match d["holding"].as_str() {
+            Some("long") => parts.push(label("longTerm")),
+            Some("short") => parts.push(label("shortTerm")),
+            _ => {}
+        }
+        if let Some(category) = d["category"].as_str() {
+            parts.push(category.to_owned());
         }
         if references {
             for lot in rows(&d["lots"]) {
@@ -307,12 +316,17 @@ fn entry_label(change: &Value, report: &Value, base: &Settings) -> String {
         .map_or(wallet, |(_, n)| n.as_str());
     format!(
         "{} · {name} · {}",
-        display(&entry["at"]),
+        sale::date(&entry["at"]),
         display(&entry["asset"])
     )
 }
 
-pub(in crate::reports::books::settings) fn history(tk: &Tk, base: &Settings, hidden: bool) -> El {
+pub(in crate::reports::books::settings) fn history(
+    tk: &Tk,
+    base: &Settings,
+    hidden: bool,
+    busy: bool,
+) -> El {
     let mut body = col().w_full().gap(tk.r(1.25));
     if base.variants.is_empty() && base.history.is_empty() {
         return body.child(note(tk, &label("empty")));
@@ -347,6 +361,22 @@ pub(in crate::reports::books::settings) fn history(tk: &Tk, base: &Settings, hid
                             .min_w(0.0),
                     )
                     .child(crate::ui::table::num(tk, amount, tk.fg, hidden))
+                    .children(v["revision"].as_u64().map(|rev| {
+                        button(
+                            tk,
+                            format!("sale-replay-{rev}"),
+                            Variant::Outline,
+                            Size::Xs,
+                            None,
+                            &label("replay"),
+                            !busy,
+                        )
+                        .on_press(move |a: &mut App| {
+                            choose(a, &format!("revision:{rev}"));
+                            show_tab(a, Tab::Scenarios);
+                            preview(a);
+                        })
+                    }))
             })
             .collect();
         body = body.child(section(
@@ -388,7 +418,7 @@ pub(in crate::reports::books::settings) fn history(tk: &Tk, base: &Settings, hid
                         tk,
                         tk.fg,
                         Some(&I::HISTORY),
-                        format!("#{} · {}", h["revision"], display(&h["recorded_at"])),
+                        format!("#{} · {}", h["revision"], sale::date(&h["recorded_at"])),
                     ))
                     .children(diffs)
             })

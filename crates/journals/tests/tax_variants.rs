@@ -43,6 +43,24 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
     assert_eq!(writes, conn.total_changes());
     assert_eq!(result["report_ready"], false);
     assert_eq!(result["row_count"], 3);
+    let explain = |year, index| {
+        dispatch(&conn,"ui.profiles.settings",&from_json(&json!({"profile_id":"p","compare":{"sale_year":year,"index":index},"expected_input_version":result["input_version"]})).unwrap(),&SystemSources)
+    };
+    let explanation = to_json(&explain(2024, 0).unwrap());
+    assert_eq!(explanation["snapshot_sha256"], result["snapshot_sha256"]);
+    let sale = &explanation["sale"];
+    assert_eq!(sale["date"], "2024-03-01");
+    assert_eq!(sale["wallet_id"], "b");
+    assert_eq!(sale["active"]["lots"][0]["wallet_id"], "a");
+    assert_eq!(sale["active"]["lots"][0]["date"], "2024-01-01");
+    assert_eq!(sale["active"]["gain"], "80000");
+    assert_eq!(sale["trial"]["lots"][0]["wallet_id"], "b");
+    assert_eq!(sale["trial"]["gain"], "20000");
+    assert_eq!(sale["delta"], "-60000");
+    assert_eq!(sale["trial"]["remaining"], "20000");
+    assert_eq!(to_json(&explain(2023, 0).unwrap())["sale"]["count"], 0);
+    assert_eq!(explain(2024, 1).unwrap_err().code, "validation");
+    assert_eq!(writes, conn.total_changes());
     let change = &result["variants"][0]["changes"][0];
     let mut picks = json!({});
     picks[change["row"].as_str().unwrap()] =
@@ -173,4 +191,50 @@ fn rates_expire_on_exact_instant_and_explicit_prices_survive() {
     .unwrap();
     assert_eq!(price(), 3);
     assert_eq!(rate("edge"), Some(30000));
+}
+
+#[test]
+fn sale_explanations_include_unchanged_sales_and_follow_the_report_calendar() {
+    let conn = open_book();
+    insert_wallet(&conn, "a", "Cold", "bitstamp", json!({}));
+    conn.execute("INSERT INTO settings(key,value) VALUES('tax.calendar.profile.p','{\"tax_year_start\":\"07-01\",\"timezone\":\"Australia/Sydney\"}')",[]).unwrap();
+    for (id, at, direction, kind) in [
+        ("a1", "2024-01-01T00:00:00Z", "inbound", "buy"),
+        ("a2", "2024-02-01T00:00:00Z", "inbound", "buy"),
+        ("a3", "2024-06-30T15:00:00Z", "outbound", "sell"),
+        ("a4", "2025-01-31T15:00:00Z", "outbound", "sell"),
+    ] {
+        insert_tx(&conn, id, "a", id, false, at, direction, BTC, 0, kind, "{}");
+    }
+    run_journals(&conn);
+    let read = |index| {
+        to_json(
+            &dispatch(
+                &conn,
+                "ui.profiles.settings",
+                &from_json(&json!({"profile_id":"p","compare":{"sale_year":2024,"index":index}}))
+                    .unwrap(),
+                &SystemSources,
+            )
+            .unwrap(),
+        )
+    };
+    let first = read(0);
+    let second = read(1);
+    assert_eq!(first["sale"]["count"], 2);
+    assert_eq!(first["sale"]["date"], "2024-07-01");
+    assert_eq!(second["sale"]["date"], "2025-02-01");
+    assert_eq!(first["sale"]["active"], first["sale"]["trial"]);
+    assert_eq!(first["sale"]["active"]["lots"][0]["date"], "2024-01-01");
+    assert_eq!(second["sale"]["active"]["lots"][0]["date"], "2024-02-01");
+    let stale = from_json(
+        &json!({"profile_id":"p","compare":{"sale_year":2024,"index":1},"expected_snapshot":"old"}),
+    )
+    .unwrap();
+    assert_eq!(
+        dispatch(&conn, "ui.profiles.settings", &stale, &SystemSources)
+            .unwrap_err()
+            .code,
+        "stale_input"
+    );
 }

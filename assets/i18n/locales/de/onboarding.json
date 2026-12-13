@@ -137,18 +137,23 @@
       "description": "Änderungen gelten nur für dieses Buch. Du siehst vor dem Speichern, was sich ändert.",
       "loadError": "Die Einstellungen dieses Buchs konnten nicht geladen werden.",
       "reviewChanges": "Änderungen prüfen",
-      "reviewSummary": "Kurse höchstens {{minutes}} Min. alt",
+      "hours_one": "1 Stunde",
+      "hours_other": "{{count}} Stunden",
+      "reviewSummary": "{{minutes}} Min.",
       "discardChanges": "Änderungen verwerfen",
       "afterSwitch": "Speichere zuerst die Region; danach kannst du das ändern.",
       "on": "Ein",
       "off": "Aus",
       "sections": {
+        "tax": "Steuerprofil",
+        "rules": "Bewertung",
+        "checks": "Prüfung",
         "book": "Buchname",
         "country": "Land und Währung",
         "taxYear": "Steuerjahr",
         "costBasis": "Gewinne und Verluste",
         "holding": "Behaltedauer",
-        "review": "Prüfoptionen"
+        "review": "Maximales Kursalter und Prüfoptionen"
       },
       "currency": {
         "locked": "Bücher für {{country}} verwenden immer {{currency}}.",
@@ -191,7 +196,7 @@
         "unsupported": "Mit {{method}} nicht verfügbar.",
         "regionUnsupported": "In Büchern für {{country}} nicht verfügbar.",
         "default": "Standard",
-        "only": "Für {{country}} ist diese Zuordnung im Profil vorgegeben. Andere Varianten kannst du unter „Steuervarianten“ vergleichen.",
+        "only": "Für {{country}} ist diese Zuordnung im Profil vorgegeben. Unter „Berichte“ kannst du Alternativen testen.",
         "perCoin": "Jeder Bitcoin-Layer hat seinen eigenen Pool: On-chain-BTC und L-BTC teilen sich nie einen Pool. Anschaffungskosten werden zwischen den Layern nur so übernommen, wie unter Prüfoptionen eingestellt."
       },
       "holding": {
@@ -216,6 +221,9 @@
         "deferral": "Verlust auf spätere Rückkäufe übertragen",
         "dayCount": "Folgetage",
         "invalidDays": "Gib 1 bis 365 Tage ein. Für den Abgleich am selben Tag ist auch 0 möglich.",
+        "replay": "Erneut prüfen",
+        "shortTerm": "Kurzfristig",
+        "longTerm": "Langfristig",
         "recent": "Zuletzt gespeicherte Varianten",
         "truncated": "Die ersten 100 Änderungen werden angezeigt.",
         "profile": "Profil",
@@ -258,7 +266,7 @@
         "help": "Für Gruppen, einzelne Lose und Methodenwechsel kannst du eigene Regeln eingeben. Wallet- und Zeilen-IDs müssen aus diesem Buch stammen.",
         "stale": "Bitte zuerst die Journale neu berechnen.",
         "blocked": "Es gibt ungeklärte Buchungen. Kontrolliere unter „Prüfen“ die Zuordnungen, Bestände und Bewertungen. Falls nur diese Variante betroffen ist, passe ihre Regeln an.",
-        "changed": "Der Buchstand hat sich geändert. Öffne die Bucheinstellungen erneut und wiederhole den Vergleich.",
+        "changed": "Der Buchstand hat sich geändert. Öffne die Simulation erneut.",
         "details": "Buchungen anzeigen",
         "hide": "Buchungen ausblenden",
         "lot": "Los",

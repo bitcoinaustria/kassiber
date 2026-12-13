@@ -1,5 +1,7 @@
 {
   "appearance": {
+    "displayGroup": "Display",
+    "localeGroup": "Language and amounts",
     "theme": {
       "title": "Theme",
       "description": "Match the system, or always use light or dark.",
@@ -50,14 +52,16 @@
   },
   "nav": {
     "ariaLabel": "Settings sections",
+    "find": "Search …",
+    "findLabel": "Search settings",
+    "noMatches": "No matches. Try “wallet” or “rates”.",
+    "bookHint": "{{name}} · Applies only to this book",
     "group": {
       "book": "Book",
       "general": "General",
-      "data": "Networks",
-      "privacySecurity": "Privacy & security",
-      "assistant": "Assistant",
-      "dataGroup": "Data",
-      "desktop": "Desktop"
+      "app": "Kassiber",
+      "connections": "Connections",
+      "system": "System"
     },
     "section": {
       "book": {
@@ -89,7 +93,7 @@
         "description": "What is shown on screen and what leaves this device."
       },
       "lock": {
-        "label": "Lock & encryption",
+        "label": "Security",
         "description": "App lock, Touch ID and your passphrase."
       },
       "ai": {
@@ -112,7 +116,6 @@
   },
   "bookPage": {
     "name": "Book name",
-    "scenarios": "Tax scenarios",
     "country": "Country and currency",
     "taxYear": "Tax year",
     "costBasis": "Gains and losses",
@@ -1083,7 +1086,6 @@
       "bookCountry": "region, tax country, Austria, Germany, currency, fiat",
       "bookTaxYear": "fiscal year, tax year start, time zone",
       "bookName": "Rename, label",
-      "bookScenarios": "Compare, simulation, preview, per wallet, wallet group, global, tax",
       "bookCostBasis": "Accounting method, FIFO, LIFO, HIFO, LOFO, moving average, pool, per wallet, global, cost basis",
       "bookHolding": "holding period, tax-free, long-term, speculation period",
       "theme": "dark mode, light mode, colors, design",

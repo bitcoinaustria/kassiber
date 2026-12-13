@@ -34,6 +34,9 @@ fn title(k: &str) -> String {
     }
 }
 impl State {
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
     fn choice(&self, base: &Settings) -> &str {
         if self.choice.is_empty() {
             if base.pool == "wallet" {
@@ -67,6 +70,14 @@ impl State {
         let k = self.choice(base);
         let mut v = match k {
             "saved" => return Some(json!("saved")),
+            k if k.starts_with("revision:") => {
+                let rev = k.strip_prefix("revision:")?.parse::<u64>().ok()?;
+                return base
+                    .variants
+                    .iter()
+                    .any(|v| v["revision"] == rev)
+                    .then(|| json!(k));
+            }
             "wallet" | "global" => json!({"pool":k}),
             "group" => {
                 if self.group.len() < 2 {
@@ -114,7 +125,7 @@ impl State {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
     #[default]
-    Profile,
+    Sale,
     Scenarios,
     History,
 }
@@ -124,42 +135,6 @@ pub(crate) fn show_tab(a: &mut App, tab: Tab) {
         a.reports.books.popup = None;
         form(a).tab = tab;
     }
-}
-
-pub(super) fn navigation(tk: &Tk, current: Tab) -> El {
-    use crate::ui::{segment, segmented, tag};
-    let items = [
-        (Tab::Profile, "profile"),
-        (Tab::Scenarios, "title"),
-        (Tab::History, "timeline"),
-    ]
-    .into_iter()
-    .map(|(tab, name)| {
-        segment(
-            tk,
-            &format!("books-tab-{name}"),
-            label(name),
-            tab == current,
-        )
-        .role("radio")
-        .focus_selected(tab == current)
-        .on_press(move |a: &mut App| show_tab(a, tab))
-    })
-    .collect();
-    row()
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .child(
-            segmented(tk, items)
-                .role("radiogroup")
-                .label(t("onboarding:books.renameProfile.title")),
-        )
-        .children(
-            (current == Tab::Scenarios)
-                .then(|| tag(tk, tk.muted_fg, Some(&I::FLASK_CONICAL), label("planning"))),
-        )
 }
 
 pub(crate) fn preview(a: &mut App) {
@@ -260,8 +235,8 @@ fn display(v: &Value) -> &str {
     v.as_str().unwrap_or("—")
 }
 mod summary;
-pub(super) use summary::history;
 use summary::results;
+pub(super) use summary::{decimal, history};
 
 /// A choice row pairs the rule with what it means for a sale.
 fn pool_option(tk: &Tk, key: &'static str, selected: bool, enabled: bool) -> El {
@@ -450,7 +425,14 @@ pub(super) fn view(
     let enabled = c.pending.is_none() && !app.reports.books.submitting;
     let k = c.choice(base);
     let pool = matches!(k, "global" | "wallet" | "group");
-    let heading = if pool { label("scope") } else { title(k) };
+    let saved = k == "saved" || k.starts_with("revision:");
+    let heading = if pool {
+        label("scope")
+    } else if let Some(rev) = k.strip_prefix("revision:") {
+        format!("{} · #{rev}", label("saved"))
+    } else {
+        title(k)
+    };
     let summary = format!(
         "{} · {} · {}",
         label("active"),
@@ -692,7 +674,7 @@ pub(super) fn view(
                 .w(0.0)
                 .child(note(tk, &label("lead"))),
         );
-    } else if k != "saved" {
+    } else if !saved {
         let l = label("name");
         let name = labelled(
             tk,
@@ -712,7 +694,7 @@ pub(super) fn view(
         );
         actions = actions.child(name.grow(1.0).w(0.0).min_w(0.0));
     }
-    let save = current && k != "saved" && c.result["revision"].is_null();
+    let save = current && !saved && c.result["revision"].is_null();
     let action = crate::ui::button::button_busy(
         tk,
         "books-compare",
@@ -783,7 +765,7 @@ pub(super) fn view(
         }
     }
     col()
-        .key("set-anchor-bookScenarios")
+        .key("reports-simulation")
         .w_full()
         .gap(tk.r(1.0))
         .children(fields)
@@ -793,28 +775,44 @@ pub(super) fn view(
 mod tests {
     use super::*;
     #[test]
-    fn switching_sections_keeps_both_drafts_and_closes_the_menu() {
+    fn switching_report_sections_keeps_the_simulation_and_closes_the_menu() {
         let mut a = crate::app::tests::quiet_app();
         let base = Settings {
             pool: "global".into(),
             ..Default::default()
         };
         seed(&mut a, base.clone());
-        form(&mut a).pool = "wallet".into();
+
         show_tab(&mut a, Tab::Scenarios);
         choose(&mut a, "global");
         form(&mut a).comparison.name = te("Trial");
         toggle_sel(&mut a, "scenario");
         show_tab(&mut a, Tab::History);
         assert!(a.reports.books.popup.is_none());
-        show_tab(&mut a, Tab::Profile);
-        assert_eq!(form(&mut a).pool, "wallet");
+        show_tab(&mut a, Tab::Sale);
+
         show_tab(&mut a, Tab::Scenarios);
         assert_eq!(
             form(&mut a).comparison.rules(&base),
             Some(json!({"name":"Trial","pool":"global"}))
         );
         assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn replay_uses_only_a_stored_revision_and_ignores_draft_overrides() {
+        let base = Settings {
+            variants: vec![json!({"revision":2})],
+            ..Default::default()
+        };
+        let mut state = State {
+            choice: "revision:2".into(),
+            method: "lifo".into(),
+            ..Default::default()
+        };
+        assert_eq!(state.rules(&base), Some(json!("revision:2")));
+        state.choice = "revision:1".into();
+        assert_eq!(state.rules(&base), None);
     }
 
     #[test]

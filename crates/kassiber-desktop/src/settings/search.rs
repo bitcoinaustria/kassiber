@@ -13,7 +13,6 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::BOOK, "bookTaxYear", "bookPage.taxYear"),
     (super::BOOK, "bookCostBasis", "bookPage.costBasis"),
     (super::BOOK, "bookHolding", "bookPage.holding"),
-    (super::BOOK, "bookScenarios", "bookPage.scenarios"),
     (
         super::BOOK,
         "coarsePricingReview",
@@ -153,7 +152,6 @@ pub fn anchor_ready(app: &App, anchor: &str) -> bool {
         | "bookCountry"
         | "bookTaxYear"
         | "bookCostBasis"
-        | "bookScenarios"
         | "bookHolding"
         | "coarsePricingReview"
         | "bitcoinRails" => {
@@ -254,6 +252,17 @@ pub fn results(app: &App) -> Vec<Result> {
     out
 }
 
+pub(super) fn matching(app: &App, query: &str) -> Vec<Result> {
+    let query = query.to_lowercase();
+    results(app)
+        .into_iter()
+        .filter(|hit| {
+            let keywords = hit.keywords.to_lowercase();
+            query.split_whitespace().all(|word| keywords.contains(word))
+        })
+        .collect()
+}
+
 /// (section, page anchor, title key) for the palette's sub-page results.
 pub const PAGES: &[(usize, &str, &str)] = &[
     (
@@ -282,6 +291,28 @@ pub const PAGES: &[(usize, &str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_search_finds_rules_and_respects_developer_mode() {
+        let mut a = crate::app::tests::quiet_app();
+        a.prefs.developer_tools = false;
+        assert!(
+            matching(&a, "FIFO wallet")
+                .iter()
+                .any(|r| r.href == "/settings/book#bookCostBasis")
+        );
+        assert!(
+            !matching(&a, "lightning")
+                .iter()
+                .any(|r| r.href.starts_with("/settings/lightning"))
+        );
+        a.prefs.developer_tools = true;
+        assert!(
+            matching(&a, "lightning")
+                .iter()
+                .any(|r| r.href == "/settings/lightning")
+        );
+    }
 
     #[test]
     fn every_anchor_belongs_to_one_section() {

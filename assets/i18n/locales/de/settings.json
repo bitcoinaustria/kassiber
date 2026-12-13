@@ -1,5 +1,7 @@
 {
   "appearance": {
+    "displayGroup": "Darstellung",
+    "localeGroup": "Sprache und Beträge",
     "theme": {
       "title": "Erscheinungsbild",
       "description": "Wie das System oder immer hell bzw. dunkel.",
@@ -50,14 +52,16 @@
   },
   "nav": {
     "ariaLabel": "Einstellungsbereiche",
+    "find": "Suchen …",
+    "findLabel": "Einstellungen durchsuchen",
+    "noMatches": "Keine Treffer. Versuche „Wallet“ oder „Kurse“.",
+    "bookHint": "{{name}} · Nur für dieses Buch",
     "group": {
       "book": "Buch",
       "general": "Allgemein",
-      "data": "Netzwerke",
-      "privacySecurity": "Privatsphäre & Sicherheit",
-      "assistant": "Assistent",
-      "dataGroup": "Daten",
-      "desktop": "Desktop"
+      "app": "Kassiber",
+      "connections": "Verbindungen",
+      "system": "System"
     },
     "section": {
       "book": {
@@ -89,7 +93,7 @@
         "description": "Was am Bildschirm erscheint und was dieses Gerät verlässt."
       },
       "lock": {
-        "label": "Sperre & Verschlüsselung",
+        "label": "Sicherheit",
         "description": "App-Sperre, Touch ID und deine Passphrase."
       },
       "ai": {
@@ -112,7 +116,6 @@
   },
   "bookPage": {
     "name": "Buchname",
-    "scenarios": "Steuervarianten",
     "country": "Land und Währung",
     "taxYear": "Steuerjahr",
     "costBasis": "Gewinne und Verluste",
@@ -1083,7 +1086,6 @@
       "bookCountry": "Region, Steuerland, Österreich, Deutschland, Währung, Fiat",
       "bookTaxYear": "Veranlagungsjahr, Wirtschaftsjahr, Geschäftsjahr, Beginn des Steuerjahres, Zeitzone",
       "bookName": "Umbenennen, Bezeichnung",
-      "bookScenarios": "Vergleichen, Simulation, Vorschau, pro Wallet, Wallet-Gruppe, global, Steuern",
       "bookCostBasis": "Bewertungsmethode, FIFO, LIFO, HIFO, LOFO, gleitender Durchschnittspreis, gleitender Durchschnitt, Pool, pro Wallet, global, Anschaffungskosten, Altbestand, Neubestand",
       "bookHolding": "Behaltedauer, Haltedauer, Altbestand, Neubestand, steuerfrei, Spekulationsfrist, langfristig",
       "theme": "Dunkelmodus, Hellmodus, Farben, Design, Theme",

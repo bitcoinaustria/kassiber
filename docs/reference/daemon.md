@@ -557,6 +557,16 @@ request this field.
 The update also accepts integer `max_rate_age_minutes` (1–1440).
 For [planning](tax-variants.md), send `profile_id` and `compare` to
 `ui.profiles.settings`. Pass a scenario array, `saved` or `revision:N`.
+The desktop can also send `compare: {"sale_year":2024,"index":0}` with
+`expected_input_version` to explain one sale. The zero-based index
+selects a sale in projection order within the capital gains report's
+tax year. The `sale` object gives the count and, when available, the
+active figures, alternative pool figures and per-sale gain difference.
+Each side includes up to 100 lot portions with a truncation flag.
+Remaining basis covers the entire projection. Subsequent reads pass
+`expected_snapshot` from the first read. This local projection is
+separate from the assistant's aggregate comparison.
+
 To save a single scenario send `save_variant` to `ui.profiles.update`
 with the book ID, `expected_input_version` and `expected_snapshot` from
 the comparison's `input_version` and `snapshot_sha256`. The open book

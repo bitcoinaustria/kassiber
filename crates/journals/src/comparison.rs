@@ -18,6 +18,8 @@ use kassiber_tax_core::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod sale;
+
 type Result<T> = std::result::Result<T, Refusal>;
 fn invalid(message: impl Into<String>) -> Refusal {
     AppError::new("validation", message.into()).into()
@@ -49,11 +51,21 @@ pub fn dispatch(
         ));
     }
     if !save {
-        return read_comparison(conn, args, sources).map_err(service::application_error);
+        let sale = if operation == "ui.profiles.settings" {
+            present(args, "compare")
+                .map(codec::to_json)
+                .filter(Value::is_object)
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| AppError::new("validation", "Expected a sale year and index."))?
+        } else {
+            None
+        };
+        return read_comparison(conn, args, sources, sale).map_err(service::application_error);
     }
     let run = || -> Result<Py> {
         let tx = kassiber_store::write_transaction(conn)?;
-        let result = compare(&tx, args, sources, true)?;
+        let result = compare(&tx, args, sources, true, None)?;
         let result = codec::from_json(&result)?;
         tx.commit()?;
         Ok(result)
@@ -61,15 +73,26 @@ pub fn dispatch(
     run().map_err(service::application_error)
 }
 
-fn read_comparison(conn: &Connection, args: &Py, sources: &dyn Sources) -> Result<Py> {
+fn read_comparison(
+    conn: &Connection,
+    args: &Py,
+    sources: &dyn Sources,
+    sale: Option<sale::Selection>,
+) -> Result<Py> {
     let tx = conn.unchecked_transaction()?;
-    let result = compare(&tx, args, sources, false);
+    let result = compare(&tx, args, sources, false, sale);
     kassiber_store::debug_assert_no_write(&tx, true, "tax comparison");
     tx.rollback()?;
     Ok(codec::from_json(&result?)?)
 }
 
-fn compare(conn: &Connection, args: &Py, sources: &dyn Sources, save: bool) -> Result<Value> {
+fn compare(
+    conn: &Connection,
+    args: &Py,
+    sources: &dyn Sources,
+    save: bool,
+    sale: Option<sale::Selection>,
+) -> Result<Value> {
     let (_, row) = book_settings::select_book(conn, args)?;
     let settings = book_settings::settings(conn, &row)?;
     let policy = codec::to_json(&book_settings::policy_snapshot(&settings));
@@ -120,7 +143,9 @@ fn compare(conn: &Connection, args: &Py, sources: &dyn Sources, save: bool) -> R
     };
     let raw_saved = raw == "saved";
     let mut revision_check = None;
-    let variants: Vec<Variant> = if save {
+    let variants: Vec<Variant> = if sale.is_some() {
+        vec![]
+    } else if save {
         vec![serde_json::from_str(&raw)
             .map_err(|_| invalid("Expected one variant object with a name and supported rules."))?]
     } else if let Some(rev) = raw.strip_prefix("revision:") {
@@ -149,7 +174,10 @@ fn compare(conn: &Connection, args: &Py, sources: &dyn Sources, save: bool) -> R
             .map_err(|_| invalid("Expected an array of named variants with supported tax rules."))?
     };
     let names: BTreeSet<_> = variants.iter().map(|v| v.name.trim()).collect();
-    if variants.is_empty() || variants.len() > 12 || names.len() != variants.len() {
+    if (variants.is_empty() && sale.is_none())
+        || variants.len() > 12
+        || names.len() != variants.len()
+    {
         return Err(invalid(
             "Choose 1 to 12 uniquely named variants for the current book policy.",
         ));
@@ -169,6 +197,10 @@ fn compare(conn: &Connection, args: &Py, sources: &dyn Sources, save: bool) -> R
     let at = get(&row, "last_processed_at")
         .map(py_str)
         .ok_or_else(|| invalid("Process journals first."))?;
+    let cut = sale
+        .as_ref()
+        .map(|_| kassiber_reports::tax_years::Cut::of(conn, &row))
+        .transpose()?;
     let snapshot = loader::load_read_snapshot(conn, row, &at)
         .and_then(|s| s.into_custody())
         .map_err(|e| invalid(e.to_string()))?;
@@ -195,6 +227,12 @@ fn compare(conn: &Connection, args: &Py, sources: &dyn Sources, save: bool) -> R
         }
         let request: LedgerRequest =
             serde_json::from_value(raw.clone()).map_err(|_| invalid("Invalid ledger input."))?;
+        if let (Some(selection), Some(cut)) = (sale, cut) {
+            let detail = sale::explain(selection, cut, &request, baseline)?;
+            return Ok(
+                json!({"profile_id":id,"input_version":settings["journal_input_version"],"snapshot_sha256":snapshot_hash,"planning_only":true,"report_ready":false,"sale":detail}),
+            );
+        }
         let original = Figures::new(baseline)?;
         // Local references for group and lot elections. No notes, source
         // configuration, addresses or raw transaction payloads.

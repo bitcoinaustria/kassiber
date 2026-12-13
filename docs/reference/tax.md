@@ -38,10 +38,11 @@ and no capital gains tax ([specification](tax-country-none.md)).
 
 ## Book settings
 
-Open **Settings → Book settings → Profile**. Each row shows the current
-value. Open **Gains and losses** to choose how purchases are matched to
+Open **Settings → Book settings** or use **Book settings** in Reports.
+Search settings by keyword (for example, FIFO) to open the corresponding
+editor. Each row shows the current value. Open **Gains and losses** to choose how purchases are matched to
 sales and whether wallets share cost basis. The book's country determines
-which choices are available. Open **Review options** for the age limit on
+which choices are available. Open **Maximum price age and review options** for the age limit on
 cached prices. Review the effects of tax changes before applying them.
 If you only rename the book, **Save** updates the name directly.
 

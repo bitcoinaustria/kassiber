@@ -156,8 +156,10 @@ impl Group {
             let mut head = row().w_full().gap(tk.r(0.75)).justify_between().items_end();
             head = head.child(match self.title {
                 Some(tt) => text(tt)
-                    .font(tk.tsm(600.0))
-                    .color(tk.fg)
+                    .font(tk.tsm(500.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .shrink()
                     .role("heading")
                     .level(3),
                 None => el(),
@@ -184,11 +186,11 @@ impl Group {
 pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
     let mut b = col()
         .w_full()
-        .radius(tk.r(0.5))
+        .radius(tk.r(0.75))
         .fill(tk.background)
         .border(1.0, tk.border)
         .border_layout()
-        .clip_rounded(tk.r(0.5));
+        .clip_rounded(tk.r(0.75));
     for (i, r) in rows.into_iter().enumerate() {
         b = b.child(if i == 0 {
             r
@@ -231,13 +233,17 @@ pub fn srow_a(
     if let Some(d) = description {
         left = left.child(d);
     }
-    let mut r = row()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .gap(tk.r(1.5))
-        .center_y()
-        .child(left);
+    let stacked = app.shell.window_w > 0.0 && app.shell.window_w < tk.r(40.0);
+    let mut r = if stacked {
+        col().items_start()
+    } else {
+        row().center_y()
+    }
+    .w_full()
+    .px(tk.r(1.0))
+    .py(tk.r(0.875))
+    .gap(tk.r(if stacked { 0.625 } else { 1.25 }))
+    .child(left);
     if !controls.is_empty() {
         r = r.child(row().gap(tk.r(0.5)).center_y().children(controls));
     }
@@ -252,7 +258,7 @@ pub fn srow_a(
 
 /// A description line (`text-sm text-muted-foreground`).
 pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
-    Some(muted(tk, s))
+    Some(muted(tk, s).font(tk.txs(400.0).lh(tk.r(1.125))))
 }
 
 /// A press handler only while enabled.

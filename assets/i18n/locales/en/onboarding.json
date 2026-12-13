@@ -137,18 +137,23 @@
       "description": "Changes apply to this book only. You see what will change before anything is saved.",
       "loadError": "Could not load this book's settings.",
       "reviewChanges": "Review changes",
+      "hours_one": "1 hour",
+      "hours_other": "{{count}} hours",
       "reviewSummary": "Prices up to {{minutes}} min old",
       "discardChanges": "Discard changes",
       "afterSwitch": "Save the region first; you can change this afterwards.",
       "on": "On",
       "off": "Off",
       "sections": {
+        "tax": "Tax profile",
+        "rules": "Valuation",
+        "checks": "Review",
         "book": "Book name",
         "country": "Country and currency",
         "taxYear": "Tax year",
         "costBasis": "Gains and losses",
         "holding": "Holding period",
-        "review": "Review options"
+        "review": "Maximum price age and review options"
       },
       "currency": {
         "locked": "{{country}} books always use {{currency}}.",
@@ -191,7 +196,7 @@
         "unsupported": "Not available with {{method}}.",
         "regionUnsupported": "Not available for {{country}} books.",
         "default": "Default",
-        "only": "The {{country}} profile fixes this choice. You can compare alternatives under Tax scenarios.",
+        "only": "The {{country}} profile fixes this choice. Try alternatives in Reports.",
         "perCoin": "Each Bitcoin layer keeps its own pool: on-chain BTC and L-BTC never share one. Cost basis moves between layers only as set under Review options."
       },
       "holding": {
@@ -216,6 +221,9 @@
         "deferral": "Defer losses to subsequent repurchases",
         "dayCount": "Following days",
         "invalidDays": "Enter 1 to 365 days. Same-day matching also accepts 0.",
+        "replay": "Replay",
+        "shortTerm": "Short-term",
+        "longTerm": "Long-term",
         "recent": "Recent saved scenarios",
         "truncated": "Showing the first 100 changes.",
         "profile": "Profile",
@@ -258,7 +266,7 @@
         "help": "Use custom rules for groups, specific lots and method changes. Wallet and row IDs must belong to this book.",
         "stale": "Process the journals first.",
         "blocked": "Some entries are unresolved. Check custody, balances and valuations in Review. If only this scenario is affected, adjust its rules.",
-        "changed": "The book has changed. Reopen book settings and run the comparison again.",
+        "changed": "The book has changed. Reopen the simulation.",
         "details": "Show entries",
         "hide": "Hide entries",
         "lot": "Lot",

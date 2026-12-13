@@ -46,7 +46,7 @@ pub(crate) fn reveal(a: &mut App, anchor: &str) {
     if a.reports.books.submitting || a.reports.books.form.preview.is_some() {
         return;
     }
-    show_tab(a, Tab::Profile);
+    a.reports.books.popup = None;
     form(a).panel = if anchor == "bitcoinRails" {
         Some(Panel::Review)
     } else {
@@ -83,7 +83,10 @@ fn summary(app: &App, c: &Settings, panel: Panel, switched: bool) -> String {
     match panel {
         Panel::Basis => {
             let mut pieces = vec![
-                model::method_label(&f.method),
+                match f.method.to_ascii_uppercase().as_str() {
+                    name @ ("FIFO" | "LIFO" | "HIFO" | "LOFO") => name.to_owned(),
+                    _ => model::method_label(&f.method),
+                },
                 model::pool_scope_label(&f.pool),
             ];
             if c.disposal_orders.contains(&f.order) {
@@ -109,6 +112,18 @@ fn summary(app: &App, c: &Settings, panel: Panel, switched: bool) -> String {
             }
         }
         Panel::Holding => holding_rule(f, c),
+        Panel::Review
+            if f.age
+                .text
+                .parse::<usize>()
+                .is_ok_and(|n| n > 0 && n % 60 == 0) =>
+        {
+            tc(
+                "onboarding:books.settings.hours",
+                f.age.text.parse::<usize>().unwrap_or_default() / 60,
+                &[],
+            )
+        }
         Panel::Review => tr(
             "onboarding:books.settings.reviewSummary",
             &[("minutes", &f.age.text)],
@@ -120,113 +135,117 @@ fn summary(app: &App, c: &Settings, panel: Panel, switched: bool) -> String {
 pub(super) fn rows(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Settings, switched: bool) -> El {
     let b = &app.reports.books;
     let f = &b.form;
-    let mut list = col().w_full().key("books-profile");
-    for panel in PANELS {
-        let (key, icon) = match panel {
-            Panel::Book => ("book", &I::BOOK_OPEN),
-            Panel::Country => ("country", &I::GLOBE),
-            Panel::Basis => ("costBasis", &I::SCALE),
-            Panel::Year => ("taxYear", &I::CALENDAR_DAYS),
-            Panel::Holding => ("holding", &I::CLOCK),
-            Panel::Review => ("review", &I::SLIDERS_HORIZONTAL),
-        };
-        let title = t(&format!("onboarding:books.settings.sections.{key}"));
-        let value = summary(app, c, panel, switched);
-        let fixed = panel == Panel::Holding && !c.long_term_days_editable;
-        let open = !fixed && f.panel == Some(panel);
-        // A disclosure row keeps its current value readable when the field is folded.
-        let mut head = row()
-            .key(format!("books-profile-{key}"))
-            .w_full()
-            .center_y()
-            .py(tk.r(0.875))
-            .px(tk.r(0.375))
-            .gap(tk.r(0.75))
-            .child(ic(icon, tk.r(1.0), tk.muted_fg).a11y_hidden())
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.25))
-                    .a11y_hidden()
-                    .child(
-                        text(title.clone())
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .wrap()
-                            .w_full(),
-                    )
-                    .child(note(tk, &value)),
-            );
-        if fixed {
-            head = head.role("group").label(title).description(value);
-        } else {
-            head = head
-                .role("button")
-                .expanded(open)
-                .focusable(!b.submitting)
-                .disabled(b.submitting)
-                .label(title)
-                .description(value)
-                .hover(tk.row_hover)
-                .on_press(move |a: &mut App| {
-                    if !a.reports.books.submitting {
-                        a.reports.books.popup = None;
-                        form(a).panel = (!open).then_some(panel);
-                    }
-                })
-                .child(
-                    ic(
-                        if open {
-                            &I::CHEVRON_DOWN
-                        } else {
-                            &I::CHEVRON_RIGHT
-                        },
-                        tk.r(1.0),
-                        tk.muted_fg,
-                    )
-                    .a11y_hidden(),
-                );
-        }
-        let mut group = col()
-            .key(format!("set-anchor-{}", panel.anchor()))
-            .w_full()
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .child(head);
-        if open {
-            let editor = match panel {
-                Panel::Book => {
-                    let label = t("onboarding:books.renameProfile.nameLabel");
-                    input(
-                        app,
-                        tk,
-                        "books-set-name",
-                        &label,
-                        &b.name,
-                        None,
-                        bad(app, "name"),
-                        None,
-                        |a| &mut a.reports.books.name,
-                        "name",
-                    )
-                }
-                Panel::Country => country_section(app, tk, layer, f, c),
-                Panel::Year => tax_year_section(app, tk, layer, f, c, switched),
-                Panel::Basis => cost_basis_section(app, tk, layer, f, c),
-                Panel::Holding => holding_section(app, tk, f, c, switched),
-                Panel::Review => review_section(app, tk, f),
+    let mut list = col().w_full().key("books-profile").gap(tk.r(1.375));
+    for (heading, panels) in [
+        ("tax", &[Panel::Book, Panel::Country, Panel::Year][..]),
+        ("rules", &[Panel::Basis, Panel::Holding][..]),
+        ("checks", &[Panel::Review][..]),
+    ] {
+        let mut box_rows = crate::settings::controls::group()
+            .title(t(&format!("onboarding:books.settings.sections.{heading}")));
+        for &panel in panels {
+            let key = match panel {
+                Panel::Book => "book",
+                Panel::Country => "country",
+                Panel::Basis => "costBasis",
+                Panel::Year => "taxYear",
+                Panel::Holding => "holding",
+                Panel::Review => "review",
             };
-            group = group.child(
-                col()
-                    .w_full()
-                    .pl(tk.r(2.125))
-                    .pr(tk.r(0.5))
-                    .pb(tk.r(1.0))
-                    .child(editor),
-            );
+            let title = t(&format!("onboarding:books.settings.sections.{key}"));
+            let value = summary(app, c, panel, switched);
+            let fixed = panel == Panel::Holding && !c.long_term_days_editable;
+            let open = !fixed && f.panel == Some(panel);
+            // A disclosure row keeps its current value readable when the field is folded.
+            let narrow = app.shell.window_w > 0.0 && app.shell.window_w < tk.r(45.0);
+            let labels = if narrow {
+                col().gap(tk.r(0.25))
+            } else {
+                row().center_y().justify_between().gap(tk.r(1.0))
+            };
+            let mut head = row()
+                .key(format!("books-profile-{key}"))
+                .w_full()
+                .center_y()
+                .py(tk.r(1.0))
+                .px(tk.r(1.0))
+                .gap(tk.r(0.5))
+                .child(
+                    labels
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .a11y_hidden()
+                        .child(text(title.clone()).font(tk.tsm(500.0)).color(tk.fg).wrap())
+                        .child(
+                            text(value.clone())
+                                .font(tk.tsm(400.0))
+                                .color(tk.muted_fg)
+                                .wrap_anywhere()
+                                .shrink(),
+                        ),
+                );
+            if fixed {
+                head = head.role("group").label(title).description(value);
+            } else {
+                head = head
+                    .role("button")
+                    .expanded(open)
+                    .focusable(!b.submitting)
+                    .disabled(b.submitting)
+                    .label(title)
+                    .description(value)
+                    .hover(tk.row_hover)
+                    .on_press(move |a: &mut App| {
+                        if !a.reports.books.submitting {
+                            a.reports.books.popup = None;
+                            form(a).panel = (!open).then_some(panel);
+                        }
+                    })
+                    .child(
+                        ic(
+                            if open {
+                                &I::CHEVRON_DOWN
+                            } else {
+                                &I::CHEVRON_RIGHT
+                            },
+                            tk.r(1.0),
+                            tk.muted_fg,
+                        )
+                        .a11y_hidden(),
+                    );
+            }
+            let mut group = col()
+                .key(format!("set-anchor-{}", panel.anchor()))
+                .w_full()
+                .child(head);
+            if open {
+                let editor = match panel {
+                    Panel::Book => {
+                        let label = t("onboarding:books.renameProfile.nameLabel");
+                        input(
+                            app,
+                            tk,
+                            "books-set-name",
+                            &label,
+                            &b.name,
+                            None,
+                            bad(app, "name"),
+                            None,
+                            |a| &mut a.reports.books.name,
+                            "name",
+                        )
+                    }
+                    Panel::Country => country_section(app, tk, layer, f, c),
+                    Panel::Year => tax_year_section(app, tk, layer, f, c, switched),
+                    Panel::Basis => cost_basis_section(app, tk, layer, f, c),
+                    Panel::Holding => holding_section(app, tk, f, c, switched),
+                    Panel::Review => review_section(app, tk, f),
+                };
+                group = group.child(col().w_full().px(tk.r(1.0)).pb(tk.r(1.0)).child(editor));
+            }
+            box_rows = box_rows.row(group);
         }
-        list = list.child(group);
+        list = list.child(box_rows.build(app, tk));
     }
     list
 }

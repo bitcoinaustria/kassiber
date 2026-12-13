@@ -67,67 +67,67 @@ pub static SECTIONS: [Section; 12] = [
     Section {
         slug: "appearance",
         key: "appearance",
-        group: "general",
+        group: "app",
         icon: &I::PALETTE,
     },
     Section {
         slug: "market",
         key: "market",
-        group: "general",
+        group: "connections",
         icon: &I::CHART_LINE,
     },
     Section {
         slug: "bitcoin",
         key: "bitcoin",
-        group: "data",
+        group: "connections",
         icon: &I::BITCOIN,
     },
     Section {
         slug: "lightning",
         key: "lightning",
-        group: "data",
+        group: "connections",
         icon: &I::ZAP,
     },
     Section {
         slug: "liquid",
         key: "liquid",
-        group: "data",
+        group: "connections",
         icon: &I::DROPLETS,
     },
     Section {
         slug: "privacy",
         key: "privacy",
-        group: "privacySecurity",
+        group: "app",
         icon: &I::EYE,
     },
     Section {
         slug: "security",
         key: "lock",
-        group: "privacySecurity",
+        group: "app",
         icon: &I::LOCK,
     },
     Section {
         slug: "ai",
         key: "ai",
-        group: "assistant",
+        group: "connections",
         icon: &I::BOT,
     },
     Section {
         slug: "data",
         key: "storage",
-        group: "dataGroup",
+        group: "system",
         icon: &I::HARD_DRIVE,
     },
     Section {
         slug: "terminal",
         key: "terminal",
-        group: "desktop",
+        group: "system",
         icon: &I::TERMINAL,
     },
     Section {
         slug: "developer",
         key: "developer",
-        group: "desktop",
+        group: "system",
         icon: &I::WRENCH,
     },
     Section {
@@ -138,15 +138,7 @@ pub static SECTIONS: [Section; 12] = [
     },
 ];
 
-const GROUPS: [&str; 7] = [
-    "book",
-    "general",
-    "data",
-    "privacySecurity",
-    "assistant",
-    "dataGroup",
-    "desktop",
-];
+const GROUPS: [&str; 4] = ["book", "app", "connections", "system"];
 
 /// `SETTINGS_SECTION_FOR_SLUG`: canonical slugs and the older menu aliases.
 pub fn section_for_slug(slug: &str) -> Option<usize> {
@@ -224,6 +216,7 @@ impl Default for LocalPrefs {
 #[derive(Default)]
 pub struct Ui {
     pub prefs: LocalPrefs,
+    pub query: rune::TextEdit,
     /// The open select's trigger key.
     pub select: Option<String>,
     /// A copy button showing its check: (key, until).
@@ -335,7 +328,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             && search::anchor_ready(app, anchor)
         {
             if current(app) == BOOK {
-                reveal_book_tab(app, anchor);
+                crate::reports::books::settings::reveal_profile(app, anchor);
             }
             if let Some(key) = search::reveal_key(app, anchor) {
                 app.settings.open.insert(key, true);
@@ -384,6 +377,7 @@ fn step(app: &mut App) -> bool {
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
+            app.settings.query = Default::default();
             app.settings.pending_anchor = None;
             if let Some(prev) = app.settings.loaded {
                 leave_section(app, prev);
@@ -664,15 +658,6 @@ pub fn open_section(app: &mut App, slug: &str) {
     }
 }
 
-fn reveal_book_tab(app: &mut App, anchor: &str) {
-    use crate::reports::books::settings::{Tab, reveal_profile, show_tab};
-    if anchor == "bookScenarios" {
-        show_tab(app, Tab::Scenarios);
-    } else {
-        reveal_profile(app, anchor);
-    }
-}
-
 /// Headless runs: load what the open section needs before the first frame.
 pub fn prime(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -701,7 +686,7 @@ pub fn prime(app: &mut App) {
     {
         app.settings.pending_anchor = None;
         if current(app) == BOOK {
-            reveal_book_tab(app, a);
+            crate::reports::books::settings::reveal_profile(app, a);
         }
         if let Some(key) = search::reveal_key(app, a) {
             app.settings.open.insert(key, true);
@@ -727,7 +712,7 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         900.0
     };
-    // `sm:p-6 lg:p-10`, `sm:max-w-[80rem] sm:max-h-[60rem]`, rounded and bordered from `sm`.
+    // Fit the full rail and one column of settings on large screens.
     let pad = if w >= 1024.0 {
         tk.r(2.5)
     } else if w >= 640.0 {
@@ -736,10 +721,10 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         0.0
     };
     let framed = w >= 640.0;
-    let mw = (w - 2.0 * pad).min(if framed { tk.r(80.0) } else { w });
+    let mw = (w - 2.0 * pad).min(if framed { tk.r(71.0) } else { w });
     // The overlay and its centring box start below the title bar (`top-[var(--kb-window-top-inset)]`).
     let inset = crate::shell::window_top_inset();
-    let mh = (h - inset - 2.0 * pad).min(if framed { tk.r(60.0) } else { h - inset });
+    let mh = (h - inset - 2.0 * pad).min(if framed { tk.r(53.0) } else { h - inset });
     // Closing Settings from a sub-page with changes asks first.
     let close_fn = |a: &mut App| subpage::leave(a, subpage::After::Close);
     // The surface's `modal` dismissal. Rune hands Escape to the topmost modal before the app's
@@ -764,6 +749,8 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     );
     let mut overlays: Vec<El> = Vec::new();
     let body = section_body(app, tk, sec, &mut overlays);
+    let narrow = mw < tk.r(45.0);
+    let rail = rail(app, tk, sec, narrow);
     let book = app
         .reports
         .books
@@ -773,12 +760,8 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .filter(|_| sec == BOOK && app.reports.books.form.page);
     let (heading, description) = if let Some(book) = book {
         (
-            book.label.clone(),
-            format!(
-                "{} · {}",
-                crate::reports::books::model::region_label(&book.tax_country),
-                book.fiat_currency
-            ),
+            t("settings:nav.section.book.label"),
+            crate::i18n::tr("settings:nav.bookHint", &[("name", &book.label)]),
         )
     } else {
         let key = SECTIONS[sec].key;
@@ -787,38 +770,38 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             t(&format!("settings:nav.section.{key}.description")),
         )
     };
-    let content = col().w_full().padding(tk.r(1.25)).child(
-        col()
-            .w_full()
-            .max_w(1100.0)
-            .min_w(0.0)
-            .child(
-                col()
-                    .w_full()
-                    .gap(tk.r(0.25))
-                    .pb(tk.r(0.75))
-                    .mb(tk.r(0.75))
-                    .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                    .border_layout()
-                    .child(
-                        text(heading)
-                            .wrap()
-                            .w_full()
-                            .font(tk.tlg(600.0).lh(tk.r(1.125) * 1.25))
-                            .color(tk.fg)
-                            .role("heading")
-                            .level(2),
-                    )
-                    .child(
-                        text(description)
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .max_w(tk.r(48.0)),
-                    ),
-            )
-            .child(body),
-    );
+    let content = col()
+        .w_full()
+        .padding(tk.r(if narrow { 1.0 } else { 1.75 }))
+        .child(
+            col()
+                .w_full()
+                .max_w(tk.r(52.0))
+                .min_w(0.0)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(tk.r(0.25))
+                        .mb(tk.r(1.5))
+                        .child(
+                            text(heading)
+                                .wrap()
+                                .w_full()
+                                .font(tk.tlg(600.0).lh(tk.r(1.625)))
+                                .color(tk.fg)
+                                .role("heading")
+                                .level(2),
+                        )
+                        .child(
+                            text(description)
+                                .font(tk.tsm(400.0))
+                                .color(tk.muted_fg)
+                                .wrap()
+                                .max_w(tk.r(48.0)),
+                        ),
+                )
+                .child(body),
+        );
     let mut scroll = col()
         .key(format!("set-body-{}", SECTIONS[sec].slug))
         .w_full()
@@ -840,12 +823,29 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         area = area.child(scroll);
     }
-    let main = col()
+    let mut main = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(header(tk, sec, crumb))
-        .child(area);
+        .child(header(tk, sec, crumb));
+    if narrow && page.is_none() {
+        main = main.child(
+            col()
+                .w_full()
+                .padding(tk.r(0.75))
+                .child(search_box(app, tk)),
+        );
+        if !app.settings.query.text.trim().is_empty() {
+            area = search_results(app, tk)
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .px(tk.r(0.75));
+        }
+    }
+    main = main.child(area);
     let mut surface = row()
         .key("set-dialog")
         .w(mw)
@@ -854,7 +854,7 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .role("dialog")
         .label(t("settings:page.title"))
         .modal_tx(true, dismiss_fn)
-        .child(rail(app, tk, sec, w < 768.0))
+        .child(rail)
         .child(main);
     if framed {
         surface = surface
@@ -978,12 +978,82 @@ fn counts(app: &App) -> [usize; SECTIONS.len()] {
     c
 }
 
+fn search_box(app: &App, tk: &Tk) -> El {
+    let field = controls::input(
+        tk,
+        &app.settings.query,
+        "settings-find",
+        &t("settings:nav.findLabel"),
+        &t("settings:nav.find"),
+        false,
+        true,
+        tk.r(2.25),
+        false,
+        |a| &mut a.settings.query,
+    );
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.25))
+        .child(col().grow(1.0).min_w(0.0).child(field));
+    if !app.settings.query.text.is_empty() {
+        bar = bar.child(
+            crate::ui::icon_button(tk, "settings-find-clear", &I::X, &t("common:actions.reset"))
+                .on_press(|a: &mut App| a.settings.query = Default::default()),
+        );
+    }
+    bar
+}
+
+fn search_results(app: &App, tk: &Tk) -> El {
+    let mut list = col().w_full().gap(tk.r(0.25)).key("settings-matches");
+    let matches = search::matching(app, &app.settings.query.text);
+    if matches.is_empty() {
+        return list.child(controls::muted(tk, t("settings:nav.noMatches")));
+    }
+    for hit in matches {
+        let slug = hit.href.trim_start_matches("/settings/").to_owned();
+        list = list.child(
+            col()
+                .key(format!("settings-find-{slug}"))
+                .w_full()
+                .gap(tk.r(0.125))
+                .padding(tk.r(0.5))
+                .radius(tk.r(0.5))
+                .role("link")
+                .label(hit.title.clone())
+                .description(hit.subtitle.clone())
+                .focusable(true)
+                .hover(tk.row_hover)
+                .child(
+                    text(hit.title)
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(hit.subtitle)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere()
+                        .a11y_hidden(),
+                )
+                .on_press(move |a: &mut App| {
+                    a.settings.query = Default::default();
+                    open_section(a, &slug);
+                }),
+        );
+    }
+    list
+}
+
 /// `SettingsSidebarNav`: grouped rows on the sidebar surface; an icon rail below `md`.
 fn rail(app: &App, tk: &Tk, active: usize, narrow: bool) -> El {
     let counts = counts(app);
     let ink = tk.sidebar_fg;
     let muted = tk.sidebar_muted_fg;
-    let mut groups = col().w_full().gap(tk.r(1.0));
+    let mut groups = col().w_full().gap(tk.r(1.125));
     for g in GROUPS {
         let items: Vec<usize> = (0..SECTIONS.len())
             .filter(|&i| SECTIONS[i].group == g && (app.prefs.developer_tools || !dev_only(i)))
@@ -1010,27 +1080,22 @@ fn rail(app: &App, tk: &Tk, active: usize, narrow: bool) -> El {
                 .focusable(true)
                 .on_press(move |a: &mut App| {
                     // From a sub-page any section (its own too) leaves the page first.
+                    a.settings.query = Default::default();
                     if subpage::active(a).is_some() {
                         subpage::leave(a, subpage::After::Section(i));
                     } else {
                         open_index(a, i);
                     }
-                })
-                .child(
-                    ic(
-                        SECTIONS[i].icon,
-                        tk.r(1.0),
-                        if on { ink } else { muted.alpha(0.7) },
-                    )
-                    .a11y_hidden(),
-                );
+                });
             if on {
-                r = r.fill(tk.row_active).checked(true);
+                r = r.fill(tk.background).checked(true);
             } else {
                 r = r.hover(tk.row_hover);
             }
             if narrow {
-                r = r.justify_center();
+                r = r.justify_center().child(
+                    ic(SECTIONS[i].icon, tk.r(1.0), if on { ink } else { muted }).a11y_hidden(),
+                );
             } else {
                 r = r.child(
                     text(label)
@@ -1065,9 +1130,9 @@ fn rail(app: &App, tk: &Tk, active: usize, narrow: bool) -> El {
         }
         groups = groups.child(gcol.child(list));
     }
-    col()
+    let mut rail = col()
         .key("set-rail")
-        .w(if narrow { tk.r(3.5) } else { tk.r(15.0) })
+        .w(if narrow { tk.r(3.5) } else { tk.r(14.5) })
         .h_full()
         .fill(tk.chrome)
         .border_sides([0.0, 1.0, 0.0, 0.0], tk.border)
@@ -1076,10 +1141,16 @@ fn rail(app: &App, tk: &Tk, active: usize, narrow: bool) -> El {
         .py(tk.r(0.75))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(groups)
+        .gap(tk.r(1.0));
+    if !narrow {
+        rail = rail.child(search_box(app, tk));
+        if !app.settings.query.text.trim().is_empty() {
+            groups = search_results(app, tk);
+        }
+    }
+    rail.child(groups.grow(1.0).min_h(0.0).scroll(ScrollSpec {
+        stick_bottom: false,
+    }))
 }
 
 // ---- Scenes ----
@@ -1206,10 +1277,9 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
     }),
-    ("settings-book-scenarios", |a| {
+    ("settings-search", |a| {
         open_scene(a, BOOK);
-        crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
-        reveal_book_tab(a, "bookScenarios");
+        a.settings.query = rune::TextEdit::new("FIFO");
     }),
     ("settings-bitcoin", |a| open_scene(a, BITCOIN)),
     ("settings-lightning", |a| {
@@ -1857,10 +1927,10 @@ mod tests {
         );
         on_reply(&mut a, "app.profiles", &reply);
         assert!(!a.reports.books.form.page);
-        open_section(&mut a, "book#bookScenarios");
+        open_section(&mut a, "book#bookCostBasis");
         assert_eq!(
             a.settings.pending_anchor.map(|(k, _)| k),
-            Some("bookScenarios")
+            Some("bookCostBasis")
         );
         on_reply(&mut a, "app.profiles", &reply);
         assert!(a.reports.books.form.page);
@@ -1876,9 +1946,9 @@ mod tests {
         a.reports.books.form.page = true;
         a.reports.books.form.base = Some(Default::default());
         a.reports.books.form.preview = Some(Default::default());
-        assert!(!search::anchor_ready(&a, "bookScenarios"));
+        assert!(!search::anchor_ready(&a, "bookCostBasis"));
         crate::reports::books::settings::back(&mut a);
-        assert!(search::anchor_ready(&a, "bookScenarios"));
+        assert!(search::anchor_ready(&a, "bookCostBasis"));
         a.reports.books.submitting = true;
         assert!(!search::anchor_ready(&a, "bookCostBasis"));
     }

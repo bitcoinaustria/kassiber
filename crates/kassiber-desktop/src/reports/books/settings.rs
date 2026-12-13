@@ -21,6 +21,7 @@
 
 mod comparison;
 mod profile;
+pub(crate) mod sale;
 pub(super) use comparison::preview as preview_comparison;
 pub(crate) use comparison::{Tab, show_tab};
 pub(crate) use profile::{Panel, reveal as reveal_profile};
@@ -50,6 +51,8 @@ const CUSTOM: &str = "__custom__";
 #[derive(Default)]
 pub struct Form {
     tab: Tab,
+    pub(crate) sale: Option<sale::State>,
+    loading: Option<crate::app::Ticket>,
     pub(super) panel: Option<Panel>,
     comparison: comparison::State,
     pub profile_id: String,
@@ -113,11 +116,12 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     if let Some(s) = b.cache.get(profile_id).cloned() {
         seed(app, s);
     }
-    app.send(
+    let ticket = app.send_ticket(
         "ui.profiles.settings",
         json!({"profile_id": profile_id,"include_wallets":true}),
         "reports.books.form_settings",
     );
+    form(app).loading = Some(ticket);
 }
 
 /// Opens the active book's settings as Settings › Book: the same form and review, without the
@@ -599,11 +603,22 @@ fn refusal(r: &Reply) -> String {
 
 /// This dialog's replies; true when the tag was one of them.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
-    if comparison::on_reply(app, tag, r) {
+    if sale::on_reply(app, tag, r) || comparison::on_reply(app, tag, r) {
         return true;
     }
     match tag {
         "reports.books.form_settings" => {
+            if !app
+                .reports
+                .books
+                .form
+                .loading
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                return true;
+            }
+            form(app).loading = None;
             let mine =
                 r.data["profile_id"].as_str() == Some(app.reports.books.form.profile_id.as_str());
             match (&r.error, Settings::parse(&r.data)) {
@@ -614,6 +629,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                         .insert(s.profile_id.clone(), s.clone());
                     if mine {
                         seed(app, s);
+                        if form(app).sale.is_some() {
+                            sale::request(app, 0);
+                        }
                     }
                 }
                 _ => {
@@ -1852,8 +1870,14 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         t("common:actions.cancel")
     };
     let Some(base) = f.base.clone() else {
-        let title = t("onboarding:books.renameProfile.title");
-        let desc = t("onboarding:books.settings.description");
+        let (title, desc) = if f.sale.is_some() {
+            (t("reports:sale.open"), b.name.text.clone())
+        } else {
+            (
+                t("onboarding:books.renameProfile.title"),
+                t("onboarding:books.settings.description"),
+            )
+        };
         let mut body = col().w_full().gap(tk.r(1.0)).child(header(&title, &desc));
         body = match &f.load_error {
             Some(e) => body.child(error_box(tk, e)).child(
@@ -1889,7 +1913,11 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
                                 a.reports.books.form.profile_id.clone(),
                                 a.reports.books.name.text.clone(),
                             );
-                            open(a, &ws, &id, &name);
+                            if form(a).sale.is_some() {
+                                sale::open_report(a)
+                            } else {
+                                open(a, &ws, &id, &name);
+                            }
                         }),
                     ),
             ),
@@ -1914,6 +1942,9 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         };
         return (title, desc, body, width);
     };
+    if let Some(state) = &f.sale {
+        return sale::build(app, tk, inner, &base, state);
+    }
     let Some(c) = choices(f) else {
         return (String::new(), String::new(), el(), width);
     };
@@ -1959,20 +1990,6 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
     let mut body = col().key("books-settings-form").w_full().gap(tk.r(1.25));
     if !page {
         body = body.child(header(&title, &desc));
-    }
-    body = body.child(comparison::navigation(tk, f.tab));
-    match f.tab {
-        Tab::Scenarios => {
-            // The Settings page also has a navigation rail and an outer margin.
-            let horizontal = if page { win_w >= tk.r(68.0) } else { wide };
-            body = body.child(comparison::view(app, tk, inner, &base, horizontal));
-            return (title, desc, body, width);
-        }
-        Tab::History => {
-            body = body.child(comparison::history(tk, &base, app.prefs.hide_sensitive()));
-            return (title, desc, body, width);
-        }
-        Tab::Profile => {}
     }
     if model::is_preview(&f.country) {
         body = body.child(note(
@@ -2021,11 +2038,25 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let mut inner: Vec<El> = Vec::new();
     let (title, desc, body, width) = build(app, tk, &mut inner, false);
+    // Centre the sale on its actual contents. The dialog keeps the position
+    // of its first layout, which otherwise belongs to a small loading spinner.
+    let key = if app
+        .reports
+        .books
+        .form
+        .sale
+        .as_ref()
+        .is_some_and(sale::loading)
+    {
+        "books-sale-loading"
+    } else {
+        "books-settings"
+    };
     kit::dialog_scroll(
         app,
         tk,
         layer,
-        "books-settings",
+        key,
         &title,
         &desc,
         width,
@@ -2054,9 +2085,6 @@ pub fn page_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.reports.books.form;
     if f.preview.is_some() || f.base.is_none() {
         page = page.child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
-    }
-    if f.tab != Tab::Profile {
-        return page.child(body);
     }
     // Rows priced from a coarse daily rate while the review is off: worth knowing before
     // turning it on (the count Market data showed when the switch lived there).
@@ -2119,9 +2147,8 @@ mod reseed_tests {
         a.reports.books.name = te("Demo");
         seed(&mut a, base.clone());
         assert!(!profile::settings_changed(&a, &base));
-        show_tab(&mut a, Tab::Scenarios);
         reveal_profile(&mut a, "bitcoinRails");
-        assert!(form(&mut a).tab == Tab::Profile && form(&mut a).panel == Some(Panel::Review));
+        assert!(form(&mut a).panel == Some(Panel::Review));
         reveal_profile(&mut a, "bookCostBasis");
         assert!(form(&mut a).panel == Some(Panel::Basis));
         form(&mut a).currency = te("X");
