@@ -767,6 +767,7 @@ mod demo_tests {
         let mut app = quiet_app();
         with_backend(&mut app);
         app.demo.active = Some(crate::demo::Session {
+            example: crate::demo::Example::Business,
             data_root: "/d/data".into(),
             state_root: "/d".into(),
             env: Vec::new(),

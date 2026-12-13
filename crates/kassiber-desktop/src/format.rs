@@ -444,6 +444,13 @@ impl Day {
     pub fn iso(self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
+    pub fn numeric_ui(self) -> String {
+        if crate::i18n::lang().is_german() {
+            format!("{:02}.{:02}.{:04}", self.d, self.m, self.y)
+        } else {
+            self.iso()
+        }
+    }
     /// `Mar 24` (`month: short, year: 2-digit`).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn month_year(self) -> String {

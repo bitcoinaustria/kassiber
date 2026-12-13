@@ -28,6 +28,7 @@ Use these without opening extra references when the request clearly matches:
 | Largest outbound transactions | `kassiber --machine transactions list --direction outbound --sort amount --order desc --limit 10` |
 | Smallest inbound transactions | `kassiber --machine transactions list --direction inbound --sort amount --order asc --limit 10` |
 | Smallest outbound transactions | `kassiber --machine transactions list --direction outbound --sort amount --order asc --limit 10` |
+| Check a messy workbook against the book offline | `kassiber --machine wallets identify --workbook <file>` (follow `workbook_summary.next_offset` with `--workbook-offset`) |
 | Import an export from a platform Kassiber doesn't list | `kassiber --machine wallets analyze-file --file <export>` |
 | Undo an import that mapped columns wrongly | `kassiber imports list` then `imports rollback --batch <id> --confirm` |
 | An import refused with `import_changed_rows` (rows that look like rows the book has) | ask the user, then rerun with `--changed-rows skip` (keep the book's rows) or `--changed-rows import` (separate transactions); never pick for them ([re-importing](../../docs/reference/imports.md#re-importing-a-newer-export)) |

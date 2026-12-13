@@ -540,6 +540,8 @@ pub fn filter(
 pub struct Header {
     pub app_version: String,
     pub os: String,
+    /// The adapter the window draws on (`crate::gpu::summary`).
+    pub gpu: String,
     pub generated_at: String,
     pub time_range: String,
     pub active_filter: String,
@@ -580,6 +582,7 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     }
     out.push(format!("- App version: {}", h.app_version));
     out.push(format!("- OS: {}", h.os));
+    out.push(format!("- GPU: {}", gpu_header(h, o)));
     out.push(format!("- Generated: {}", h.generated_at));
     out.push(format!("- Time range: {}", h.time_range));
     out.push(format!(
@@ -597,6 +600,17 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     out.push("```".into());
     out.push(String::new());
     out.join("\n")
+}
+
+/// The driver supplies the adapter name. Keep it on one line and apply the export's
+/// redaction policy, including the secret floor for raw snapshots.
+fn gpu_header(h: &Header, o: &Opts) -> String {
+    let text = if o.redacted {
+        redact::text_for_mode(&h.gpu, o)
+    } else {
+        redact::secret_floor_text(&h.gpu)
+    };
+    text.replace(char::is_control, " ")
 }
 
 fn is_failure(r: &Record) -> bool {
@@ -675,6 +689,7 @@ pub fn support_bundle(records: &[&Record], issue: &str, mode: Mode, h: &Header) 
             ("generated_at", v(h.generated_at.clone())),
             ("app_version", v(h.app_version.clone())),
             ("os", v(h.os.clone())),
+            ("gpu", v(gpu_header(h, &o))),
             ("time_range", v(h.time_range.clone())),
             (
                 "active_filter",

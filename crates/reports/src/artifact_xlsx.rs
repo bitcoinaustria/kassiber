@@ -384,6 +384,15 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Fixed;
+    impl kassiber_setup::Sources for Fixed {
+        fn now(&self, _: &Connection) -> Result<String> {
+            Ok("2026-01-02T03:04:05Z".into())
+        }
+        fn uuid(&self, _: &Connection) -> Result<String> {
+            panic!("observed list requested an identity")
+        }
+    }
     #[test]
     fn transaction_xlsx_cells_preserve_types_formats_and_links() {
         let spec = Section {
@@ -428,5 +437,56 @@ mod tests {
                 ..
             }
         ));
+    }
+    #[test]
+    fn unresolved_collateral_allows_only_draft_transaction_lists() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE transactions SET asset='BTC' WHERE id='earn';
+            INSERT INTO loan_legs(id, workspace_id, profile_id, transaction_id, loan_id, role, created_at)
+            VALUES ('lock','ws','p','out','loan','collateral_lock','now'),
+                   ('return','ws','p','earn','loan','collateral_release','now');").unwrap();
+        let args = dict::<&str>([]);
+        let (_, profile) = kassiber_setup::references::scope(conn, &args).unwrap();
+        assert_eq!(
+            require_context(conn, &profile, false).unwrap_err().code,
+            "loan_return_unresolved"
+        );
+        let (section, _) = standalone_csv::project(conn, &profile, &args).unwrap();
+        assert!(!section.rows.is_empty());
+        for row in section.rows {
+            assert_eq!(text(&row, "status"), "draft");
+            assert_eq!(value(&row, "cost_basis"), &Value::Null);
+            assert_eq!(value(&row, "gain_loss"), &Value::Null);
+        }
+        let warned = |data: &Value| {
+            artifact_csv::list(value(data, "warnings"))
+                .iter()
+                .any(|w| py_str(w).contains("collateral return"))
+        };
+        for format in ["csv", "xlsx"] {
+            let preview = export_preview::preview(
+                conn,
+                &dict([("export", s("transactions")), ("format", s(format))]),
+                &Fixed,
+                &|_, _| unreachable!(),
+            )
+            .unwrap();
+            assert!(warned(&preview));
+            let target = root.path().join(format!("transactions.{format}"));
+            let result = export::export(
+                conn,
+                &format!("reports.export-transactions-{format}"),
+                &args,
+                &target,
+                &Fixed,
+            )
+            .unwrap();
+            assert!(warned(&result));
+            assert!(target.is_file());
+        }
     }
 }

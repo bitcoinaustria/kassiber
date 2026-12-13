@@ -57,7 +57,9 @@ pub fn consent_request(
 
 /// `_AI_PLAN_BOUND_CONSENT_TOOLS`: applies bound to a plan the daemon
 /// recomputes for the card.
-pub const PLAN_BOUND_CONSENT_TOOLS: [&str; 3] = [
+pub const PLAN_BOUND_CONSENT_TOOLS: [&str; 5] = [
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.apply",
     "ui.wallets.import_attachment.apply",
     "ui.wallets.import_document.apply",
     "ui.imports.rollback",
@@ -77,6 +79,15 @@ pub fn plan_consent_preview(
     let plan = scoped(runtime, host, &mut |book, state| {
         let full_access = crate::executor::full_access(state);
         match name {
+            "ui.chat_files.wallets.apply" | "ui.chat_files.reference.apply" => {
+                use crate::workbook::{action_for_ai, Action};
+                let action = if name == "ui.chat_files.wallets.apply" {
+                    Action::WalletsPlan
+                } else {
+                    Action::ReferencePlan
+                };
+                action_for_ai(action, arguments, state, book, true)
+            }
             "ui.imports.rollback" => {
                 crate::import_runs::rollback_for_ai(book, arguments, full_access, false)
             }
@@ -128,7 +139,11 @@ pub fn plan_consent_preview(
         Some(Value::Null) | None => "0".to_owned(),
         Some(value) => kassiber_envelope::py_str(value),
     };
-    let summary = if name == "ui.imports.rollback" {
+    let summary = if name == "ui.chat_files.wallets.apply" {
+        "Confirm that all listed wallets are yours. Future matches and journal runs will treat their addresses as yours.".to_owned()
+    } else if name == "ui.chat_files.reference.apply" {
+        "Save the full private URL on this transaction, including any access token. No link will be opened.".to_owned()
+    } else if name == "ui.imports.rollback" {
         format!(
             "Delete {} row(s) created by an import run",
             count(get(&plan, "transactions_to_delete"))

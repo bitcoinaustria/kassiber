@@ -477,6 +477,13 @@ pub fn submit_label(app: &App) -> String {
     {
         "add.submit.saving"
     } else if k == SetupKind::Btcpay {
+        if super::btcpay::reviewing(app) {
+            return crate::i18n::tc(
+                "connections:add.btcpay.saveStores",
+                super::btcpay::selected_count(app),
+                &[],
+            );
+        }
         "add.submit.setupBtcpayAccount"
     } else if k == SetupKind::Coinos {
         "coinos.submit"

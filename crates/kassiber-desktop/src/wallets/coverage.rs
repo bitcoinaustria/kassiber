@@ -148,7 +148,7 @@ fn mode_word(c: &Value) -> String {
 }
 
 /// `coverageSummary`: the Connections list's one line (`Live · synced 2h ago`,
-/// `File · covers through Jun 30, 2026`, `Behind for 2025`, `Sync failed`).
+/// `File · through Jun 30, 2026`, `Behind for 2025`, `Sync failed`).
 pub fn summary(c: &Value, period_end: Option<&str>, now: f64) -> String {
     let m = mode_word(c);
     match state(c) {

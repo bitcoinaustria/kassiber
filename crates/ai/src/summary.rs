@@ -165,6 +165,8 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             import_target(arguments),
             "Import the attached file",
         ),
+        "ui.chat_files.wallets.apply" => text("Confirm ownership and add watch-only wallets"),
+        "ui.chat_files.reference.apply" => text("Keep a private document link on a transaction"),
         "ui.imports.rollback" => text("Delete the rows an import run created"),
         "ui.wallets.import_document.apply" => with_target(
             "Import rows from the attached document into ",

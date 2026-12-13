@@ -15,6 +15,7 @@ use crate::i18n::{t, tc};
 use crate::theme::Tk;
 
 pub mod actions;
+pub mod collateral;
 pub mod dialogs;
 pub mod draft;
 pub mod graph;
@@ -129,12 +130,17 @@ pub struct ReviewHost {
 }
 
 pub struct Reuse {
+    /// Freeze the option order for this dialog. A refresh must never retarget a focused
+    /// ordinal to another transaction. Apply privacy when rendering, even mid-dialog.
+    pub candidates: Vec<(String, String)>,
     pub source: Option<String>,
     pub list: Option<Vec<Value>>,
     pub selected: Vec<String>,
 }
 
 pub struct Open {
+    pub collateral: collateral::Review,
+    pub collateral_first: bool,
     /// `App::book_generation` this panel's record was read for (None before its first read): a
     /// book refresh since (an exclusion in the table, reprocessed journals) re-reads it. The
     /// first generation is 0 too, so 0 cannot also mean unread.
@@ -170,6 +176,7 @@ pub struct Open {
     pub explorer_error: Option<String>,
     pub reuse: Option<Reuse>,
     pub history_open: bool,
+    pub history_focus: Option<String>,
     pub expanded: Vec<String>,
     pub revert_confirm: Option<(String, Option<String>, String)>,
     pub busy: Busy,
@@ -209,6 +216,8 @@ impl Open {
     pub(crate) fn new(query: &str, tab: Tab, trail: Vec<String>) -> Open {
         let empty = draft::baseline(&Value::Null);
         Open {
+            collateral: Default::default(),
+            collateral_first: false,
             generation: None,
             serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             query: query.to_owned(),
@@ -236,6 +245,7 @@ impl Open {
             explorer_error: None,
             reuse: None,
             history_open: false,
+            history_focus: None,
             expanded: vec![],
             revert_confirm: None,
             busy: Busy::default(),
@@ -464,6 +474,7 @@ fn park_active(app: &mut App) {
         .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
+        o.collateral = Default::default();
         let d = &app.detail;
         o.split_text = [
             d.split_out.text.clone(),
@@ -727,17 +738,17 @@ fn restore_split(app: &mut App) {
 /// The side reads of the panel and transaction `to` names.
 pub fn side_reads(app: &mut App, to: &Target) {
     let id = to.tx.clone();
+    let mut history = json!({ "transaction": id, "limit": 25 });
+    if let Some(event) = panel_mut(app, to).and_then(|o| o.history_focus.as_ref()) {
+        history["include_event"] = json!(event);
+    }
     let reads = [
         (
             "ui.attachments.list",
             json!({ "transaction": id }),
             "txd.attachments",
         ),
-        (
-            "ui.transactions.history",
-            json!({ "transaction": id, "limit": 25 }),
-            "txd.history",
-        ),
+        ("ui.transactions.history", history, "txd.history"),
         (
             "ui.journals.events.list",
             json!({ "transaction": id, "limit": 20 }),
@@ -816,6 +827,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         return;
     }
+    if tag == "txd.collateral" {
+        return collateral::on_reply(app, r);
+    }
     // Every save reply drains its queued entry, even after the last tab closed.
     if tag == "txd.save" {
         actions::on_saved(app, r);
@@ -849,7 +863,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 _ => o.commercial = Some(r.data.clone()),
             }
         }
-        "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial" => {}
+        "txd.history" => {
+            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
+                && o.history_focus.is_some()
+            {
+                o.history = Some(Value::Null);
+            }
+        }
+        "txd.attachments" | "txd.events" | "txd.commercial" => {}
         "txd.explain" => {
             let Some(to) = target else { return };
             // Only the dialog still explaining the reference that was asked.

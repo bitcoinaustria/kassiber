@@ -3,6 +3,7 @@
 //! its wallet (the folded "Other sources" row opens none) and shows a dot while its sync runs or
 //! after it fails.
 
+use crate::gpu::Privacy;
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, row, text};
 
 use super::holdings::{Ctx, rail_icon, two_columns};
@@ -504,11 +505,7 @@ pub fn trend(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
             } else {
                 el()
             };
-            let spark_cell =
-                row()
-                    .w(tk.r(6.0))
-                    .center_y()
-                    .child(if c.hide { spark.blur(3.5) } else { spark });
+            let spark_cell = row().w(tk.r(6.0)).center_y().child(spark.privacy(c.hide));
             let change_text = if trend.len() < 2 {
                 String::new()
             } else if direction == 0 {

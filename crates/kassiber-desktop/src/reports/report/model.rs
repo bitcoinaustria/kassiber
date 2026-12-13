@@ -734,6 +734,7 @@ fn n(v: f64) -> usize {
 /// One of the core's report blockers (`ui.report.blockers`), in its own words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoreBlocker {
+    pub id: String,
     pub title: String,
     pub detail: String,
     /// `severity: blocking` (else review or warning).
@@ -761,6 +762,7 @@ impl CoreReadiness {
             .map(|a| {
                 a.iter()
                     .map(|b| CoreBlocker {
+                        id: s(&b["id"]),
                         title: s(&b["title"]),
                         detail: s(&b["detail"]),
                         blocking: b["severity"] == "blocking",
@@ -894,6 +896,7 @@ pub fn readiness(
                 .find(|b| b.blocking)
                 .or_else(|| blockers.first());
             let mut detail = match first {
+                Some(b) if b.id == "loan_return_unresolved" => t("reports:readiness.loanReturn"),
                 Some(b) if !b.title.is_empty() && !b.detail.is_empty() => {
                     format!("{}: {}", b.title, b.detail)
                 }
@@ -1235,6 +1238,25 @@ mod tests {
             .detail,
             "3 quarantined items should be resolved before filing."
         );
+    }
+
+    #[test]
+    fn collateral_hold_uses_the_desktop_message() {
+        let core = CoreReadiness::parse(&json!({"ready":false, "blockers":[
+            {"id":"loan_return_unresolved","severity":"blocking","title":"daemon title","detail":"daemon detail"}
+        ]}));
+        let got = readiness(
+            &generic(),
+            2.0,
+            2025,
+            Some(&complete()),
+            false,
+            0,
+            &core,
+            &[],
+        );
+        assert_eq!(got.tone, Tone::Alert);
+        assert_eq!(got.detail, t("reports:readiness.loanReturn"));
     }
 
     /// The core's `ready: false` wins over clean local checks, and its blocker shows; only an

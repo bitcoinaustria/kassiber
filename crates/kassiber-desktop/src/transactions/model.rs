@@ -741,9 +741,20 @@ impl Row {
         }
     }
 
-    /// The legs of a pair's `Out -> In` wallet text.
+    /// Arrow characters are valid in a wallet label. Paired rows expose
+    /// the two original wallet labels separately from the display text.
     pub fn wallet_legs(&self) -> Vec<String> {
-        split_legs(&self.wallet)
+        if let Some(pair) = &self.pair {
+            let legs: Vec<_> = ["outWallet", "inWallet"]
+                .iter()
+                .map(|key| s(pair, key))
+                .filter(|label| !label.is_empty())
+                .collect();
+            if !legs.is_empty() {
+                return legs;
+            }
+        }
+        vec![self.wallet.clone()]
     }
 
     /// Parsed `date` ("YYYY-MM-DD HH:MM") as epoch seconds, for the client date sort.
@@ -1366,6 +1377,16 @@ pub fn sort_indices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wallet_filters_preserve_arrows_inside_labels_and_match_both_transfer_legs() {
+        let ordinary = Row::parse(&json!({"account":"Savings -> Cold"}));
+        let pair = Row::parse(
+            &json!({"account":"Savings -> Cold -> Other", "pair":{"outWallet":"Savings -> Cold","inWallet":"Other"}}),
+        );
+        assert_eq!(ordinary.wallet_legs(), ["Savings -> Cold"]);
+        assert_eq!(pair.wallet_legs(), ["Savings -> Cold", "Other"]);
+    }
 
     #[test]
     fn paired_transfer_rows_show_what_moved() {

@@ -503,10 +503,12 @@ pub fn rail_label(a: &Value) -> String {
 
 // ---- Evidence reuse (§6.2) ---------------------------------------------------------------------
 
-pub fn open_reuse(app: &mut App, candidates: &[(String, String)]) {
+pub fn open_reuse(app: &mut App) {
+    let candidates = super::dialogs::reuse_candidates(app);
     let first = candidates.first().map(|c| c.0.clone());
     if let Some(o) = app.detail.open.as_mut() {
         o.reuse = Some(Reuse {
+            candidates,
             source: first.clone(),
             list: None,
             selected: vec![],
@@ -761,7 +763,8 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     Some(t("transactions:notification.loanUnmarked.body")),
                 ),
             }
-            app.send("ui.loans.list", Value::Null, "txd.loans");
+            app.detail.loans = None;
+            super::want_loans(app);
             app.refresh_reads();
         }
         "txd.loan_link" => {
@@ -786,7 +789,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     Some(t("transactions:notification.loanLinked.body")),
                 ),
             }
-            app.send("ui.loans.list", Value::Null, "txd.loans");
+            app.detail.loans = None;
+            super::want_loans(app);
+            app.refresh_reads();
         }
         "txd.unpair" => {
             if let Some(o) = panel_mut(app, &to) {

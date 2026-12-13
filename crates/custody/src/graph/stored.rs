@@ -212,24 +212,28 @@ fn assets(entry: &Py) -> (Py, Py) {
     }
     (id, asset)
 }
+pub(crate) fn input_outpoint(entry: &Py) -> Result<Py, String> {
+    let txid = text(get(entry, "txid")).py_strip().py_lower();
+    let valid =
+        txid.len() == 64 && txid.bytes().all(|c| c.is_ascii_hexdigit()) && txid != "0".repeat(64);
+    let outpoint = if valid {
+        index(get(entry, "vout"), None)?
+            .filter(|n| n >= &BigInt::from(0))
+            .map(|n| string(format!("{txid}:{n}")))
+            .unwrap_or(Py::Null)
+    } else {
+        Py::Null
+    };
+    Ok(outpoint)
+}
+
 fn mapping(payload: &Py, chain: &str, network: &str) -> Result<Option<Py>, String> {
     let (Py::List(vin), Py::List(vout)) = (get(payload, "vin"), get(payload, "vout")) else {
         return Ok(None);
     };
     let mut inputs = Vec::new();
     for entry in vin.iter().filter(|v| matches!(v, Py::Dict(_))) {
-        let txid = text(get(entry, "txid")).py_strip().py_lower();
-        let valid = txid.len() == 64
-            && txid.bytes().all(|c| c.is_ascii_hexdigit())
-            && txid != "0".repeat(64);
-        let outpoint = if valid {
-            index(get(entry, "vout"), None)?
-                .filter(|n| n >= &BigInt::from(0))
-                .map(|n| string(format!("{txid}:{n}")))
-                .unwrap_or(Py::Null)
-        } else {
-            Py::Null
-        };
+        let outpoint = input_outpoint(entry)?;
         let prevout = get(entry, "prevout");
         let (id, asset) = assets(if matches!(prevout, Py::Dict(_)) {
             prevout

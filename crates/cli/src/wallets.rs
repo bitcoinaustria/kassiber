@@ -341,6 +341,11 @@ fn identify_args(namespace: &Namespace) -> kassiber_wallets::identify::CliArgs {
         candidates: list("candidate"),
         file: text("file"),
         csv: text("csv"),
+        workbook: text("workbook"),
+        workbook_offset: match namespace.get("workbook_offset") {
+            Some(Value::Int(n)) => Some(n.clone()),
+            _ => None,
+        },
         scan_to_index: match namespace.get("scan_to_index") {
             Some(Value::Int(depth)) => depth.clone(),
             _ => kassiber_wallets::identify::DEFAULT_SCAN_TO_INDEX.into(),
@@ -355,6 +360,9 @@ fn identify_args(namespace: &Namespace) -> kassiber_wallets::identify::CliArgs {
 pub fn identify_output(format: crate::render::Format, report: Value) -> Value {
     if format == crate::render::Format::Json {
         return report;
+    }
+    if let Some(summary) = kassiber_envelope::get(&report, "workbook_summary") {
+        return summary.clone();
     }
     match kassiber_envelope::get(&report, "results") {
         Some(Value::List(results)) => Value::List(

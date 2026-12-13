@@ -163,6 +163,10 @@ fn import_long_unlocked(a: &mut App) {
 
 pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-start", welcome),
+    ("onboarding-demo-choice", |a| {
+        welcome(a);
+        a.demo.chooser = Some("onb-demo");
+    }),
     ("onboarding-start-light", |a| {
         light(a);
         welcome(a);

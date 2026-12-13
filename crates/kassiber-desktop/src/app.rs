@@ -823,7 +823,9 @@ impl App {
     pub fn send(&mut self, kind: &str, args: Value, tag: &'static str) -> Option<String> {
         let id = self.daemon.alloc_id();
         let args = scope_args(kind, args, &self.expected_scope());
-        if let Err(e) = kinds::check(kind, self.prefs.ai_features) {
+        if let Err(e) = kinds::check(kind, self.prefs.ai_features)
+            .and_then(|()| self.demo.check_request(self.session, kind, &args))
+        {
             self.register(&id, kind, tag, &args);
             self.local.push_back((
                 0,
@@ -894,11 +896,15 @@ impl App {
             }
             Err(e) => {
                 self.daemon_error = Some(e.message.clone());
+                // Only this request failed to dispatch. Other pending requests may
+                // receive the same pipe error on exit after reaching the daemon.
+                let mut envelope = e.envelope(id);
+                envelope["error"]["dispatch_failed"] = json!(true);
                 self.local.push_back((
                     0,
                     Incoming::Record {
                         request_id: id.to_owned(),
-                        envelope: e.envelope(id),
+                        envelope,
                     },
                 ));
             }
@@ -2193,6 +2199,17 @@ pub(crate) mod tests {
 
     pub(crate) fn answer(app: &mut App, id: &str, kind: &str, data: Value) {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
+    }
+
+    pub(crate) fn answer_error(app: &mut App, id: &str, error: Value) {
+        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
+        app.local.push_back((
+            0,
+            Incoming::Record {
+                request_id: id.to_owned(),
+                envelope: env,
+            },
+        ));
     }
 
     pub(crate) fn refuse(app: &mut App, id: &str, code: &str) {

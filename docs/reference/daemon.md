@@ -177,6 +177,22 @@ Stream records add `approval` to `ai.chat.tool_call` and `reversible`,
 `egresses` and `can_allow_session` to `ai.chat.tool_consent_required`. See
 [permission modes](ai.md#permission-modes).
 
+If a later provider round fails after an encrypted write, the terminal
+`error` record also carries local recovery data in `data.provenance`
+(`restore_point` and `write_actions`) and `data.session_id` when saved.
+The history entry has `finish_reason: "error"`. A branch can pass
+`seed_session_id` with `seed_history: true` so the daemon can recover
+references from the original chat's matching prefix in the same book.
+The optional nonnegative `seed_count` limits the copied prefix to that many
+messages before the current prompt. A saved error turn keeps its session's
+tool diagnostics and any explicit chat-wide approvals in the running daemon.
+
+For a chat without a saved `session_id`, clients may supply a random
+`conversation_id` (1–64 characters) and keep it for that conversation only.
+A new chat, branch or edit gets a fresh ID. The daemon uses this ID locally
+to match tool-limit notes against the book and exact visible history.
+Without either ID no note is reused. A saved session ID takes precedence.
+
 `ai.chat` also accepts `read_pinned_entity` (boolean, `false` when omitted):
 the desktop sets it when the turn's `screen_context` is an item pinned with
 "Ask about this", and the daemon then reads that item's local review packet
@@ -452,6 +468,10 @@ append-only metadata edit events from the same local database as transactions.
 They include stale-report summary metadata by default; callers that only need a
 timeline page can pass `include_stale=false` and use `ui.activity.stale`
 separately so the first page is not coupled to profile-wide stale aggregation.
+On the first page of `ui.transactions.history`, the desktop can pass
+`include_event` with a saved edit ID. If the edit lies outside that page,
+`included_event` returns it under the same transaction, filters and redaction
+rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 `ui.activity.stale` summarizes edit events that happened after the last journal
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
@@ -798,8 +818,11 @@ names `store_id`, `payment_method_id`, and an `action`:
   wallet history. The wallet config records the payment method's chain, the
   detected network, and the store wallet's `wallet_fingerprint`.
 - `existing_wallet` adds a `btcpay_provenance` route to the wallet named in
-  `wallet`; that wallet keeps its own descriptor/file sync. BTCPay wallet
-  sources cannot be mapping targets.
+  `wallet`. The wallet keeps its own descriptor/file sync. An optional
+  `store_name` is display metadata. Setup refreshes the name across the
+  store's existing mappings for that backend and store ID, even when the
+  key exposes only some payment methods. BTCPay wallet sources cannot be
+  mapping targets.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -807,18 +830,30 @@ names `store_id`, `payment_method_id`, and an `action`:
 - `provenance_only` stores a walletless account route for invoices, payouts,
   and payment requests (Lightning booked by a connected node, shared wallets,
   on-chain stores a read-only key cannot import).
-- `skip` removes an existing route for that store payment method.
+- `skip` removes invoice-only records routing for that store payment
+  method. A named mapping can be detached by including its wallet.
+  To leave a balance source unchanged, the desktop omits the route.
 
-The core validates the whole route set before any write and rejects plans that
-would import the same store wallet twice, either inside the request (same
-`wallet_fingerprint`) or next to an existing wallet source, including one
-created through another API key for the same server, and plans that would book
-one store rail's payments through two keys. Routes are written in one
-transaction; invoice and payout provenance is then fetched per store and a
-failure is reported per store in `provenance` instead of undoing the routes.
+For a new wallet or ledger, the optional `store_label` suggests the store
+portion of the generated wallet name. Setup can disambiguate a suggestion
+that collides with an existing name. An explicit route `label` must be free.
+
+The core validates the whole route set under the same writer lock that
+protects the route changes. A waiting import sees the previous writer's
+committed wallets and backends before it can create a source. The core
+rejects duplicate `wallet_fingerprint` values within a batch and conflicts
+with existing wallet sources, including sources on another backend with
+the same store and method IDs. It also rejects plans that would book one
+store rail's payments through two keys. Routes are written in one transaction.
+After releasing the lock, the core fetches invoice and payout provenance
+per store. It reports failures in `provenance` and keeps the saved routes.
 The legacy `wallet_sources` and `existing_wallets` modes remain for older
-callers. Inline credentials create a local `btcpay` backend row first; wallets
-only ever reference its name.
+callers. Inline credentials get a preliminary route check before the local
+`btcpay` backend is saved. That save is separate from the route transaction.
+If another import claims the same wallet or an explicit wallet label is
+already taken, the backend can remain even though no routes were saved.
+Reuse that backend or remove it before retrying with corrected routes.
+Wallets only reference its name.
 
 `ui.connections.btcpay.discover` accepts the same saved-backend or inline
 credential shape, inspects the server with read-only Greenfield requests, and
@@ -957,7 +992,21 @@ and asks for the passphrase on an encrypted one. Asking for the state the wallet
 is already in writes nothing (journal inputs stay as they are), so a repeated or
 retried request has no effect.
 
+For a store-wide archive or restore the desktop sends each wallet ID with
+`expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition
+is valid only for a change to `deprecated` alone. Under the wallet write
+lock the core rechecks that this wallet belongs only to that backend and
+store. A moved, shared or detached wallet causes a conflict. An individual
+wallet action omits this condition and uses the same authentication.
+
 ## Desktop invoke contract
+
+`ui.loans.review` reads one local BTC transaction by internal `transaction` id.
+It returns available choices with exact msat strings and a `plan_digest` per
+choice. The desktop sends `expected_scope` with both the review and the confirmed
+`ui.loans.apply`. Apply rebuilds the choices under the writer lock, checks the
+digest against the book, journal input version, transaction and proposed effect,
+then marks and links atomically. A stale selection requires a new review.
 
 For a new desktop-invoked kind, keep these declarations in lockstep:
 
@@ -1421,10 +1470,18 @@ has `wallet_id`, `label`, `kind`, `role`, `payment_methods` and `store_count`
 methods carry `id`, `rail`, `settlement` and an English `label`, in rail order
 (on-chain, Liquid, Lightning, LNURL, Bark, other plugins).
 
-BTCPay's store name is not stored on its own. `label` comes from the
-invoice-only route's label (`label_source: "route"`) or from the name setup
-generated for its wallets, `<connection> - <store> - <method>`
-(`"wallet_label"`); it is `null` once the user renamed those wallets. A group
+A group with stored sync information includes `record_sync` with
+`last_success_at`, `failed`, `invoices_seen` and `payouts_seen`. The counts
+describe the last successful fetch for that backend and store, which can
+be incremental. A `null` payout count means payouts were unavailable or
+omitted on that fetch. Zero means the payout read succeeded and returned
+no rows. A failed attempt preserves the last successful timestamp and counts.
+The read never includes server error messages or invoice contents.
+
+The group takes its `label` from the mapped route's optional `store_name`
+or the invoice-only route's label (`label_source: "route"`). The fallback is
+the store portion of a generated wallet name, `<connection> - <store> - <method>`
+(`"wallet_label"`). Without either source the label is `null`. A group
 is display structure: it never grants ownership, moves a balance or decides a
 tax fact, and each wallet keeps its own sync and pairing rules.
 
@@ -1585,6 +1642,24 @@ size-limited plus redacted before they become `error.details.body`.
 
 ### Desktop backup and restore
 
+The unlocked desktop can list `ui.backup.checkpoints` and remove one with
+`ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
+Removal fails while a chat holds the point and invalidates any pending
+preview as soon as the archive is deleted. If the directory sync then fails,
+the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
+These admin operations and restore
+are unavailable to the model and MCP. Inventory includes managed file,
+export and checkpoint sizes plus migration and recovery warnings.
+
+To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
+from capture time. The daemon resolves the identifier in the local project
+and verifies the encrypted manifest against the directory and identifier.
+The preview includes current and incoming counts of wallets, transactions,
+attachment records and journal quarantines across all books. Counts alone
+cannot show edited fields, ownership changes or tax effects. The normal
+restore confirmation and freshness checks apply. Finish active chats first.
+
 `ui.backup.export` accepts a native-selected absolute `.kassiber` `path` outside
 the active container and `backup_passphrase_secret`; it uses the unlocked
 SQLCipher session and atomically writes the age archive.
@@ -1602,7 +1677,11 @@ quiesces workers, rechecks the target under exclusive project maintenance,
 checkpoints and closes the database before using the shared staged installer.
 The installer prepares all copies before replacement, preserves current data
 (including exports and SQLite sidecars) in `pre-restore-*`, and rolls back
-installation failures. The restored session stays locked; credential settings
+installation failures. Projects using `satbooks.sqlite3` keep that live
+filename and its matching sidecars. Their restore journal records the name
+in version 2 so recovery works even between renames. Current layouts keep
+version 1. Archive and pre-restore copies use canonical `kassiber.sqlite3`
+member names in both cases. The restored session stays locked; credential settings
 are invalidated and never enrolled implicitly. Post-install unlock-setting
 failures return `restored: true` with `warning: restore_unlock_settings_failed`.
 Analysis-job admission remains closed during installation. Cancellation waits

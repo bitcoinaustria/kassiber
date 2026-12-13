@@ -96,6 +96,14 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.backends.query",
     "ui.wallets.checkpoints.check",
     "ui.wallets.spend_cost",
+    "ui.chat_files.inspect",
+    "ui.chat_files.artifacts",
+    "ui.chat_files.keys",
+    "ui.chat_files.match",
+    "ui.chat_files.wallets.plan",
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.plan",
+    "ui.chat_files.reference.apply",
 ];
 
 #[test]

@@ -1,6 +1,7 @@
 //! Local building blocks of the wallet detail: shadcn Input/Textarea/Checkbox/Select, the
 //! Dialog frame, Card variants, Badge, CopyButton, DetailRow and the Tailwind tint helpers.
 
+use crate::gpu::Frost;
 use rune::{Color, El, Shadow, TextEdit, TextStyle, col, el, row, text, text_input};
 
 use crate::app::App;
@@ -525,8 +526,7 @@ pub fn dialog(
         .label(label.to_owned())
         .w(width)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()

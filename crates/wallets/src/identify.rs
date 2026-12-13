@@ -186,6 +186,11 @@ pub struct Index {
 }
 
 impl Index {
+    /// Any local match, including ambiguous matches, blocks a duplicate wallet.
+    pub(crate) fn watches_address(&self, address: &str) -> bool {
+        !address_matches(self, address).is_empty()
+    }
+
     fn add_script(&mut self, script: Option<String>, item: &Match) {
         if let Some(script) = script.filter(|s| !s.is_empty()) {
             self.by_script
@@ -272,7 +277,7 @@ impl Index {
     }
 }
 
-fn address_key(address: &str) -> String {
+pub(crate) fn address_key(address: &str) -> String {
     let text = kassiber_pytext::strip(address);
     let lower = text.to_lowercase();
     if CASE_INSENSITIVE.iter().any(|p| lower.starts_with(p)) {
@@ -373,7 +378,7 @@ fn sql_value(value: ValueRef<'_>) -> Value {
     }
 }
 
-fn rows(conn: &Connection, sql: &str, params: &[&str]) -> Result<Vec<Vec<Value>>> {
+pub(crate) fn rows(conn: &Connection, sql: &str, params: &[&str]) -> Result<Vec<Vec<Value>>> {
     let mut statement = conn.prepare(sql).map_err(database_error)?;
     let columns = statement.column_count();
     let mapped = statement
@@ -415,7 +420,7 @@ fn field<'a>(config: &'a Value, key: &str) -> &'a Value {
 }
 
 /// `wallets.normalize_addresses`.
-fn normalize_addresses(value: &Value) -> Result<Vec<String>> {
+pub(crate) fn normalize_addresses(value: &Value) -> Result<Vec<String>> {
     let values: Vec<Value> = match value {
         Value::Null => return Ok(vec![]),
         Value::Str(_) => py_str(value).split(',').map(s).collect(),
@@ -742,7 +747,7 @@ fn normalized_script(value: &Value) -> Option<String> {
 }
 
 /// `_is_txid_token`.
-fn txid_token(value: &str) -> bool {
+pub(crate) fn txid_token(value: &str) -> bool {
     value.chars().count() == 64 && codec::is_hex(&value.to_lowercase())
 }
 
@@ -815,7 +820,7 @@ fn private_key(text: &str) -> bool {
     pattern(&CELL, r"(?:[xyztuv]|[YZUV])prv[1-9A-HJ-NP-Za-km-z]{100,}").is_match(text)
 }
 
-fn bolt11(text: &str) -> bool {
+pub(crate) fn bolt11(text: &str) -> bool {
     static CELL: OnceLock<regex::Regex> = OnceLock::new();
     pattern(
         &CELL,
@@ -859,7 +864,7 @@ fn looks_like_address_shape(text: &str) -> bool {
     pattern(&CELL, r"^[0-9A-Za-z]{8,150}$").is_match(text)
 }
 
-fn detect_chain(address: &str) -> &'static str {
+pub(crate) fn detect_chain(address: &str) -> &'static str {
     let lower = kassiber_pytext::strip(address).to_lowercase();
     if ["lq1", "tlq1", "ex1", "tex1", "el1", "ert1"]
         .iter()
@@ -1181,13 +1186,32 @@ pub fn harvest_csv(text: &str) -> Vec<String> {
     out
 }
 
-fn classify_address(token: &Token, index: &Index) -> Value {
-    let mut matches = index.lookup_address(&token.input).to_vec();
-    if matches.is_empty() {
-        matches = index
-            .lookup_script(address_script(&token.input).as_deref())
-            .to_vec();
+fn address_matches(index: &Index, input: &str) -> Vec<Match> {
+    let exact = index.lookup_address(input);
+    if !exact.is_empty() {
+        return exact.to_vec();
     }
+    // Script bytes alone do not identify a Bitcoin network.
+    let Ok(address) = input.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>() else {
+        return vec![];
+    };
+    index
+        .lookup_script(address_script(input).as_deref())
+        .iter()
+        .filter(|m| {
+            m.chain == "bitcoin"
+                && address.is_valid_for_network(match network_family(&m.network) {
+                    "main" => bitcoin::Network::Bitcoin,
+                    "regtest" => bitcoin::Network::Regtest,
+                    _ => bitcoin::Network::Testnet,
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+fn classify_address(token: &Token, index: &Index) -> Value {
+    let matches = address_matches(index, &token.input);
     let chain = if !token.chain.is_empty() {
         token.chain.clone()
     } else {
@@ -1415,6 +1439,26 @@ fn classify_invoice(
         ("note", s(note)),
     ]);
     Ok(dict(fields))
+}
+
+/// [`classify_invoice`] for a caller that holds a payment hash and no invoice
+/// text (a workbook's artefacts keep the hash only): the same local verdict
+/// over every wallet of the profile. `shown` stands in for the invoice.
+pub(crate) fn classify_payment_hash(
+    conn: &Connection,
+    profile_id: &str,
+    payment_hash: &str,
+    shown: &str,
+    wallet_ids: &BTreeSet<&str>,
+) -> Result<Value> {
+    let token = Token {
+        input: shown.to_owned(),
+        normalized: payment_hash.to_owned(),
+        kind: "lightning_invoice",
+        chain: "lightning".into(),
+        network: String::new(),
+    };
+    classify_invoice(conn, profile_id, &token, wallet_ids)
 }
 
 /// Input/output scripts for one transaction (`parse_identification_legs`
@@ -1993,6 +2037,8 @@ pub struct CliArgs {
     pub candidates: Vec<String>,
     pub file: Option<String>,
     pub csv: Option<String>,
+    pub workbook: Option<String>,
+    pub workbook_offset: Option<BigInt>,
     pub scan_to_index: BigInt,
     pub verify_on_chain: bool,
     pub verify_backend: Option<String>,
@@ -2008,6 +2054,49 @@ pub fn cli_report(
     args: CliArgs,
     verifier: impl FnOnce(Option<&str>) -> Result<(onchain::Verifier, kassiber_net::Gate)>,
 ) -> Result<Value> {
+    if let Some(path) = &args.workbook {
+        if !args.wallets.is_empty()
+            || !args.addresses.is_empty()
+            || !args.txids.is_empty()
+            || !args.candidates.is_empty()
+            || args.file.is_some()
+            || args.csv.is_some()
+            || args.verify_on_chain
+            || args.verify_backend.is_some()
+        {
+            return Err(AppError::new("validation", "--workbook checks the whole book locally. Do not combine it with other inputs, a wallet filter or backend verification."));
+        }
+        let offset = args
+            .workbook_offset
+            .as_ref()
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|_| {
+                AppError::new(
+                    "validation",
+                    "--workbook-offset must be a non-negative integer",
+                )
+            })?
+            .unwrap_or(0);
+        let depth = i64::try_from(&args.scan_to_index)
+            .ok()
+            .filter(|n| (0..=MAX_SCAN_TO_INDEX).contains(n))
+            .ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Workbook scan depth is outside the supported range",
+                )
+            })?;
+        return crate::file_import::workbook::matching::cli_report(
+            conn, profile_id, path, offset, depth,
+        );
+    }
+    if args.workbook_offset.is_some() {
+        return Err(AppError::new(
+            "validation",
+            "--workbook-offset requires --workbook",
+        ));
+    }
     let wallet_ids = args
         .wallets
         .iter()
@@ -2217,14 +2306,7 @@ impl kassiber_transactions::metadata::Ownership for Bip329Ownership {
         self.warnings.clone()
     }
     fn address(&self, reference: &str) -> (Vec<kassiber_transactions::metadata::OwnedMatch>, bool) {
-        let mut matches = self.index.lookup_address(reference).to_vec();
-        if matches.is_empty() {
-            matches = self
-                .index
-                .lookup_script(address_script(reference).as_deref())
-                .to_vec();
-        }
-        let matches = sorted(&matches);
+        let matches = sorted(&address_matches(&self.index, reference));
         let ambiguous = !matches.is_empty() && ambiguous(&matches);
         (owned(&matches), ambiguous)
     }

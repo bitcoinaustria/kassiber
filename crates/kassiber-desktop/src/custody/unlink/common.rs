@@ -3,6 +3,7 @@
 //! (`MoveLeg.tsx`), the fee line, labelled sections and what a previewed change does
 //! (`MoveEffects.tsx`), and the panel/dialog frames both use.
 
+use crate::gpu::Frost;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 
@@ -1434,8 +1435,7 @@ pub fn dialog_shell(
         .w(tk.r(max_w).min(win_w - tk.r(2.0)))
         .max_h(max_h.min(crate::shell::dialog_max_h(tk, win_h)))
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .modal(true, close)

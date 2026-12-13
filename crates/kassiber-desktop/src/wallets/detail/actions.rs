@@ -965,8 +965,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             asked: queue,
                             ..super::State::default()
                         };
-                        // `navigate({ to: "/connections", replace: true })`.
-                        app.route = crate::app::Route("/connections".into());
+                        if crate::wallets::route_id(app).as_deref() == Some(&asked.wallet) {
+                            app.route = crate::app::Route("/connections".into());
+                        }
                     }
                     app.refresh_reads();
                 }
@@ -1161,6 +1162,32 @@ mod tests {
         assert!(app.wallets.detail.core_test_wallet.is_none());
     }
 
+    #[test]
+    fn deleting_from_the_list_preserves_the_period_but_detail_redirects() {
+        let list = "/connections?coverage=needs_action&period=2025-12-31";
+        for (start, end) in [(list, list), ("/connections/a", "/connections")] {
+            let mut app = crate::app::tests::quiet_app();
+            app.route = crate::app::Route(start.into());
+            app.wallets.detail.wallet = "a".into();
+            app.wallets
+                .detail
+                .asked
+                .push_back(crate::wallets::detail::Asked {
+                    tag: "wallets.detail.delete",
+                    wallet: "a".into(),
+                    label: "A".into(),
+                    next_label: String::new(),
+                    serial: 1,
+                });
+            on_reply(
+                &mut app,
+                "wallets.detail.delete",
+                &crate::scene_reply(serde_json::json!({}), None),
+            );
+            assert_eq!(app.route.0, end);
+            assert!(app.wallets.detail.wallet.is_empty());
+        }
+    }
     /// A rollback plan for import A that arrives after the dialog moved to import B is not shown
     /// as B's plan (confirm would delete B on A's numbers); B's own plan is.
     #[test]

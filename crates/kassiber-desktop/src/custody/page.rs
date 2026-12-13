@@ -2623,6 +2623,12 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
     let chevron = ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg)
         .a11y_hidden()
         .rotate(if open { std::f32::consts::PI } else { 0.0 });
+    // The turn springs through angles only the GPU draws (`crate::gpu`); the CPU renderer jumps.
+    let chevron = if crate::gpu::cpu_safe() {
+        chevron.rotate_motion(rune::Anim::INSTANT)
+    } else {
+        chevron
+    };
     let head = row()
         .key("tp-setaside-toggle")
         .w_full()

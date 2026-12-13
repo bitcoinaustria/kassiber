@@ -121,6 +121,7 @@ fn validation(message: impl Into<String>) -> AppError {
 type BookCall = Box<dyn FnOnce(&mut HostBook<'_>) -> BookReply + Send>;
 
 enum BookReply {
+    Checkpoint(Result<Option<(String, kassiber_backup::checkpoint::Pin)>, ToolError>),
     Unit(Result<(), ToolError>),
     Bool(Result<bool, ToolError>),
     Pair(Result<(Value, Value), ToolError>),
@@ -149,11 +150,12 @@ fn serve(daemon: &mut Daemon, calls: Receiver<(BookCall, Sender<BookReply>)>) {
 }
 
 /// The worker's view of the book: each call crosses to the request loop.
-struct ProxyBook {
+struct ProxyBook<'a> {
     calls: Sender<(BookCall, Sender<BookReply>)>,
+    point: &'a mut Option<kassiber_backup::checkpoint::Pin>,
 }
 
-impl ProxyBook {
+impl ProxyBook<'_> {
     fn ask(&self, call: BookCall) -> Option<BookReply> {
         let (reply, answer) = channel();
         self.calls.send((call, reply)).ok()?;
@@ -176,7 +178,27 @@ macro_rules! answer {
     };
 }
 
-impl AiBook for ProxyBook {
+impl AiBook for ProxyBook<'_> {
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        let captured = answer!(self, Checkpoint, |book: &mut HostBook<'_>| {
+            let Some(id) = book.before_write()? else {
+                return Ok(None);
+            };
+            let pin =
+                kassiber_backup::checkpoint::pin(std::path::Path::new(&book.daemon.data_root), &id)
+                    .map_err(|_| {
+                        AppError::new(
+                            "checkpoint_failed",
+                            "The restore point is no longer available.",
+                        )
+                    })?;
+            Ok(Some((id, pin)))
+        })?;
+        Ok(captured.map(|(id, pin)| {
+            *self.point = Some(pin);
+            id
+        }))
+    }
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError> {
         let data_root = data_root.to_owned();
         answer!(self, Bool, |book: &mut HostBook<'_>| book
@@ -242,6 +264,32 @@ impl AiBook for ProxyBook {
         let (source_file, arguments) = (source_file.to_owned(), arguments.clone());
         answer!(self, Value, |book: &mut HostBook<'_>| book
             .analyze_file(&source_file, &arguments))
+    }
+    fn workbook(
+        &mut self,
+        view: kassiber_ai::workbook::View,
+        source_file: &str,
+        arguments: &Value,
+        full_access: bool,
+    ) -> Result<Value, ToolError> {
+        let (source_file, arguments) = (source_file.to_owned(), arguments.clone());
+        answer!(self, Value, |book: &mut HostBook<'_>| book.workbook(
+            view,
+            &source_file,
+            &arguments,
+            full_access
+        ))
+    }
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        full: bool,
+    ) -> Result<Value, ToolError> {
+        let (path, args) = (path.to_owned(), args.clone());
+        answer!(self, Value, |book: &mut HostBook<'_>| book
+            .workbook_action(action, &path, &args, full))
     }
     fn attachment_import(
         &mut self,
@@ -387,6 +435,8 @@ impl AiBook for ProxyBook {
 /// The read executor's request loop, from a worker thread.
 struct ProxyReads {
     tasks: Sender<Task>,
+    // Outlives each individual tool callback, including consent waits.
+    point: Option<kassiber_backup::checkpoint::Pin>,
 }
 
 impl ReadHost for ProxyReads {
@@ -408,7 +458,10 @@ impl ReadHost for ProxyReads {
         self.tasks
             .send(Box::new(move |daemon| serve(daemon, served)))
             .map_err(|_| ToolError::Unexpected)?;
-        let mut book = ProxyBook { calls };
+        let mut book = ProxyBook {
+            calls,
+            point: &mut self.point,
+        };
         answer!(book, Unit, |_: &mut HostBook<'_>| Ok(()))?;
         // The request loop serves this callback's calls until `book` drops.
         work(&mut book)
@@ -465,10 +518,12 @@ impl TurnHost for WorkerHost {
             .is_ok()
     }
 
-    fn emit_error(&mut self, error: &AppError) -> bool {
-        self.output
-            .write(&crate::app_error_envelope(error, &self.request_id, None))
-            .is_ok()
+    fn emit_error(&mut self, error: &AppError, recovery: Option<Value>) -> bool {
+        let mut record = crate::app_error_envelope(error, &self.request_id, None);
+        if let Some(data) = recovery {
+            kassiber_envelope::set(&mut record, "data", data);
+        }
+        self.output.write(&record).is_ok()
     }
 
     fn reads(&mut self) -> &mut dyn ReadHost {
@@ -891,6 +946,7 @@ fn start_chat(
         data_root: daemon.data_root.clone(),
         reads: ProxyReads {
             tasks: daemon.chats.tasks.clone(),
+            point: None,
         },
     };
     let workers = Arc::clone(&daemon.chats.workers);
@@ -914,7 +970,7 @@ fn start_chat(
                     .map(|m| (*m).to_owned())
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "panic".to_owned());
-                host.emit_error(&AppError::new("internal_error", message));
+                host.emit_error(&AppError::new("internal_error", message), None);
                 registry.set_cancel_handler(&chat, None);
                 registry.unregister(key.as_deref(), &chat);
             }
@@ -961,13 +1017,17 @@ fn resolve_chat_attachments(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let mask = kassiber_wallets::file_import::workbook::keys::masked;
         files.push(dict([
             ("id", s(id)),
             ("source_file", s(source_file.as_str())),
-            ("filename", s(filename)),
+            ("filename", s(mask(&filename))),
             (
                 "label",
-                get(attachment, "label").cloned().unwrap_or(Value::Null),
+                get(attachment, "label")
+                    .filter(|label| **label != Value::Null)
+                    .map(|label| s(mask(&kassiber_envelope::py_str(label))))
+                    .unwrap_or(Value::Null),
             ),
             (
                 "kind",

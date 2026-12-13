@@ -1209,7 +1209,8 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
                 ..st
             })
             .color(tk.background)
-            .blur(0.7)
+            // A layer blur, which only the GPU draws: the CPU renderer gets the plain heavier copy.
+            .blur(if crate::gpu::cpu_safe() { 0.0 } else { 0.7 })
             .absolute(hit - 20.0, top)
             .w(40.0)
             .align(rune::Align::Center)

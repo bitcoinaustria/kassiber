@@ -1,0 +1,348 @@
+//! Local sample inputs. No sync backend, live credential or remote lookup.
+use super::{sql_error, AppError, Connection, Path};
+use kassiber_envelope::{dict, s};
+use kassiber_pyjson::Value;
+use kassiber_store::{rusqlite::params, write_transaction};
+use kassiber_transactions::{btcpay_records, Scope};
+use kassiber_wallets::{btcpay::setup, config};
+use serde_json::json;
+
+/// Start with an empty book so none of the roastery's evidence, other profiles,
+/// filed reports or commercial activity can turn up in the personal sample.
+pub(super) fn private(root: &Path) -> Result<(), AppError> {
+    let book = kassiber_store::Book::create(root, None).map_err(super::super::error)?;
+    let conn = write_transaction(book.connection()).map_err(sql_error)?;
+    conn.execute_batch(
+        r#"INSERT INTO settings(key,value) VALUES
+            ('context_workspace','private-demo'),('context_profile','personal'),
+            ('backend_bootstrap_mode','manual'),
+            ('bootstrap_backend_tombstones','["fulcrum","liquid","liquid-blockstream","mempool"]');
+        INSERT INTO workspaces(id,label,created_at)
+            VALUES('private-demo','Demo Private','2024-01-01T00:00:00Z');
+        INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,
+            tax_long_term_days,disposal_order,journal_input_version,created_at)
+            VALUES('personal','private-demo','Demo Private','EUR','at','MOVING_AVERAGE_AT',
+                   9223372036854775807,'taxable_first',1,'2024-01-01T00:00:00Z');
+        INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at)
+            VALUES ('savings','private-demo','personal','savings','Long-term savings','asset','BTC','2024-01-01T00:00:00Z'),
+                   ('pocket','private-demo','personal','pocket','Everyday wallet','asset','BTC','2024-01-01T00:00:00Z');
+        INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at)
+            SELECT id, workspace_id, profile_id, id, label, 'custom',
+              '{"chain":"bitcoin","network":"regtest","source_format":"custom_csv","last_synced_at":"2026-11-30T12:00:00Z"}',
+              created_at FROM accounts WHERE profile_id='personal';"#,
+    ).map_err(sql_error)?;
+
+    // Monthly sample EUR/BTC prices, in whole thousands. Quantities are in
+    // thousand-sat steps, so every example has an exact price in cents.
+    let prices = [
+        39, 43, 61, 59, 57, 64, 55, 53, 54, 60, 76, 91, 94, 92, 82, 77, 89, 92, 99, 101, 96, 93,
+        82, 78, 81, 69, 64, 71, 74, 68, 72, 76, 81, 84, 87,
+    ];
+    for (i, price) in prices.into_iter().enumerate() {
+        let month = format!("{}-{:02}", 2024 + i / 12, 1 + i % 12);
+        let date = format!("{month}-01T00:00:00Z");
+        let rate = price * 1000;
+        conn.execute(
+            "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at,granularity,method)
+             VALUES('BTC-EUR',?1,?2,?3,'regtest-demo-synthetic',?1,'monthly','sample')",
+            params![date,rate,rate.to_string()],
+        ).map_err(sql_error)?;
+        let entry = |day: u8, wallet: &str, kind: &str, units: i64, description: &str| {
+            let when = format!("{month}-{day:02}T11:30:00Z");
+            sample_entry(&conn, wallet, &when, kind, units, price, description)
+        };
+        entry(3, "savings", "buy", 250, "Monthly savings plan")?;
+        if i % 3 == 0 {
+            entry(5, "pocket", "buy", 120, "Everyday budget")?;
+        }
+        let (units, label) = [
+            (9, "Coffee and cake"),
+            (24, "Train ticket"),
+            (18, "Bookshop"),
+            (35, "Farmers' market"),
+        ][i % 4];
+        entry(15, "pocket", "spend", units, label)?;
+        if i == 19 || i == 30 {
+            entry(23, "savings", "sell", 650, "Holiday fund")?;
+        }
+    }
+    sample_statement(&conn, "savings")?;
+    sample_statement(&conn, "pocket")?;
+    conn.commit().map_err(sql_error)
+}
+
+/// All samples use thousand-sat steps and whole thousands of EUR per BTC.
+/// Their product is the exact number of euro cents.
+fn sample_entry(
+    conn: &Connection,
+    wallet: &str,
+    when: &str,
+    kind: &str,
+    units: i64,
+    price: i64,
+    description: &str,
+) -> Result<(), AppError> {
+    let rate = price * 1000;
+    let id = format!("demo-{wallet}-{when}");
+    let direction = if matches!(kind, "buy" | "income") {
+        "inbound"
+    } else {
+        "outbound"
+    };
+    let cents = units * price;
+    let value = format!("{}.{:02}", cents / 100, cents % 100);
+    conn.execute(
+        "INSERT INTO transactions(id, workspace_id, profile_id, wallet_id, fingerprint,
+         occurred_at, confirmed_at, direction, asset, amount, kind, description, fiat_currency,
+         fiat_rate, fiat_rate_exact, fiat_value, fiat_value_exact, fiat_price_source,
+         pricing_source_kind, pricing_provider, pricing_pair, pricing_timestamp, pricing_quality, created_at)
+         SELECT ?1,workspace_id,profile_id,id,?1,?3,?3,?4,'BTC',?5,?6,?7,'EUR',
+                ?8,?9,?10,?10,'import','manual','regtest-demo-synthetic','BTC-EUR',?3,'exact',?3
+         FROM wallets WHERE id=?2",
+        params![id,wallet,when,direction,units * 1_000_000,kind,description,rate,rate.to_string(),value],
+    ).map_err(sql_error)?;
+    Ok(())
+}
+
+/// A last-synced date alone would leave the file wallets with no coverage range.
+fn sample_statement(conn: &Connection, wallet: &str) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO import_batches(id, workspace_id, profile_id, wallet_id, source_format,
+             imported_at, rows_inserted, first_row_at, last_row_at, rows_read)
+         SELECT 'sample-'||w.id,w.workspace_id,w.profile_id,w.id,json_extract(w.config_json,'$.source_format'),
+             json_extract(w.config_json,'$.last_synced_at'),count(*),min(t.occurred_at),max(t.occurred_at),count(*)
+         FROM wallets w JOIN transactions t ON t.wallet_id=w.id
+         WHERE w.id=?1 GROUP BY w.id",
+        [wallet],
+    ).map_err(sql_error)?;
+    conn.execute(
+        "INSERT INTO import_batch_transactions(batch_id,transaction_id)
+         SELECT 'sample-'||wallet_id,id FROM transactions WHERE wallet_id=?1",
+        [wallet],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Fixed watch-only public points derived by hashing demo labels to the curve.
+/// The reserve starts empty, with no fabricated on-chain transaction.
+const RESERVE: &str = concat!(
+    "wsh(sortedmulti(2,",
+    "025387d59cc4d1969b76d38dc951f7895ad1f20ed9680aaa5d8cb287a525a24400,",
+    "029cd029257a18ca5ea753c4d93a97183c1d1f6f1f929cb9cb8683df8aa2bd88f7,",
+    "0243ffc7dd7bbb181af333abbeb0bf7939fd4b51c1f0c6347cf32295b1a9a49e5c))"
+);
+
+fn business_wallets(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError> {
+    // The backend names define the source types and store membership. Neither
+    // name points to a configured backend in this disposable book.
+    for (id, label, kind, mut input) in [
+        (
+            "demo-lnd",
+            "Online shop · LND",
+            "lnd",
+            json!({
+                "backend":"lnd.roastery.example",
+                "btcpay_lightning":[{"backend":"pay.roastery.example","store_id":"shop","payment_method_id":"BTC-LN"}]
+            }),
+        ),
+        (
+            "demo-bark",
+            "Café Wien · Bark (Ark)",
+            "custom",
+            setup::wallet_source_config(
+                "pay.roastery.example",
+                "cafe",
+                "BTC-ARK",
+                None,
+                Some("regtest"),
+            ),
+        ),
+        (
+            "demo-reserve",
+            "Multisig reserve (2 of 3)",
+            "descriptor",
+            json!({"descriptor":RESERVE}),
+        ),
+        (
+            "demo-bitstamp",
+            "Bitstamp",
+            "bitstamp",
+            json!({"source_format":"bitstamp_csv"}),
+        ),
+        (
+            "demo-bitvavo",
+            "Bitvavo",
+            "bitvavo",
+            json!({"source_format":"bitvavo_csv"}),
+        ),
+    ] {
+        input["chain"] = json!("bitcoin");
+        input["network"] = json!("regtest");
+        input["last_synced_at"] = json!("2026-12-02T19:30:00Z");
+        let config = config::validate(kind, &input)?;
+        conn.execute(
+            "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at)
+             VALUES(?1,?2,?3,?1,?4,'asset','BTC','2026-11-15T00:00:00Z')",
+            params![id,scope.workspace_id,scope.profile_id,label],
+        ).map_err(sql_error)?;
+        conn.execute(
+            "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at)
+             VALUES(?1,?2,?3,?1,?4,?5,?6,'2026-11-15T00:00:00Z')",
+            params![id,scope.workspace_id,scope.profile_id,label,kind,config::stored_json(&config)],
+        ).map_err(sql_error)?;
+    }
+    // Later than the bundled receipts. None of the invoices below is booked again.
+    for (day, wallet, kind, units, label) in [
+        (16, "demo-bitstamp", "buy", 500, "Treasury purchase"),
+        (17, "demo-bitvavo", "buy", 250, "Weekly savings plan"),
+        (18, "demo-lnd", "income", 45, "Coffee subscription"),
+        (19, "demo-bark", "income", 6, "Cappuccino"),
+        (23, "demo-bitstamp", "buy", 350, "Treasury purchase"),
+        (24, "demo-bitvavo", "buy", 250, "Weekly savings plan"),
+        (25, "demo-lnd", "income", 32, "Espresso beans"),
+        (26, "demo-bark", "income", 12, "Coffee and cake"),
+    ] {
+        let when = format!("2026-11-{day}T11:30:00Z");
+        sample_entry(conn, wallet, &when, kind, units, 78, label)?;
+    }
+    sample_statement(conn, "demo-bitstamp")?;
+    sample_statement(conn, "demo-bitvavo")?;
+    kassiber_wallets::invalidate_journals(conn, scope.profile_id)
+}
+
+/// Enrich the bundled roastery through the same provenance writer as Greenfield.
+pub(super) fn business(database: &Path) -> Result<(), AppError> {
+    let db = Connection::open(database).map_err(sql_error)?;
+    let conn = write_transaction(&db).map_err(sql_error)?;
+    let (workspace, profile): (String, String) = conn.query_row(
+        "SELECT workspace_id,id FROM profiles WHERE id=(SELECT value FROM settings WHERE key='context_profile')",
+        [], |r| Ok((r.get(0)?,r.get(1)?)),
+    ).map_err(sql_error)?;
+    let scope = Scope {
+        workspace_id: &workspace,
+        profile_id: &profile,
+    };
+    business_wallets(&conn, &scope)?;
+    // Two storefronts share one receiving wallet. Alternate their receipts
+    // so the same payment is never attributed to both stores.
+    for (server, store, label, wallet, method, parity) in [
+        (
+            "pay.roastery.example",
+            "cafe",
+            "Café Wien",
+            "Merchant 2022",
+            "BTC-CHAIN",
+            0,
+        ),
+        (
+            "pay.roastery.example",
+            "shop",
+            "Online shop",
+            "Merchant 2022",
+            "BTC-CHAIN",
+            1,
+        ),
+        (
+            "events.roastery.example",
+            "tickets",
+            "Tasting tickets",
+            "Merchant",
+            "BTC-CHAIN",
+            0,
+        ),
+        (
+            "pay.roastery.example",
+            "wholesale",
+            "Wholesale",
+            "Liquid Payments",
+            "LBTC-CHAIN",
+            0,
+        ),
+    ] {
+        let changed = conn.execute(
+            "UPDATE wallets SET config_json=json_insert(
+              json_insert(config_json,'$.btcpay_provenance',json_array()),
+              '$.btcpay_provenance[#]',json_object('backend',?1,'store_id',?2,'store_name',?3,'payment_method_id',?4))
+              WHERE profile_id=?5 AND label=?6",
+            params![server,store,label,method,profile,wallet],
+        ).map_err(sql_error)?;
+        if changed != 1 {
+            return Err(AppError::new(
+                "demo_payload_invalid",
+                "Demo settlement wallet missing",
+            ));
+        }
+        let mut stmt = conn.prepare(
+            "SELECT t.external_id, t.occurred_at, t.amount, t.fiat_value_exact, t.fiat_rate_exact
+             FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+             WHERE w.profile_id=?1 AND w.label=?2 AND t.external_id_kind='txid'
+             AND t.direction='inbound' AND t.confirmed_at IS NOT NULL AND t.excluded=0
+             AND t.fiat_value_exact IS NOT NULL AND t.fiat_rate_exact IS NOT NULL
+             ORDER BY t.occurred_at DESC,t.id LIMIT 24"
+        ).map_err(sql_error)?;
+        let rows = stmt
+            .query_map(params![profile, wallet], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(sql_error)?;
+        let mut invoices = Vec::new();
+        for (index, row) in rows.enumerate() {
+            let (txid, when, msat, fiat, rate) = row.map_err(sql_error)?;
+            if wallet == "Merchant 2022" && index % 2 != parity {
+                continue;
+            }
+            let btc = format!("{}.{:011}", msat / 100_000_000_000, msat % 100_000_000_000);
+            let payment = dict([
+                ("txid", s(txid)),
+                ("amount", s(btc)),
+                ("rate", s(rate)),
+                ("payment_method_id", s(method)),
+                ("status", s("Settled")),
+            ]);
+            invoices.push(dict([
+                ("store_id", s(store)),
+                ("invoice_id", s(format!("demo-{store}-{index}"))),
+                ("order_id", s(format!("{store}-{}", 1200 - index))),
+                ("amount", s(fiat)),
+                ("currency", s("EUR")),
+                ("created_at", s(when)),
+                ("status", s("Settled")),
+                ("origin_label", s(label)),
+                ("payments", Value::List(vec![payment])),
+            ]));
+        }
+        btcpay_records::upsert_provenance(&conn, &scope, server, &invoices)?;
+        if store == "cafe" {
+            btcpay_records::upsert_account_route(
+                &conn,
+                &scope,
+                server,
+                store,
+                "BTC-LN",
+                Some(label),
+            )?;
+        }
+        // This is a fixed sample snapshot, not a live sync at demo startup.
+        conn.execute(
+            "INSERT INTO btcpay_store_sync_states(profile_id,backend_name,store_id,last_attempt_at,
+             last_success_at,invoices_seen,payouts_seen,updated_at)
+             VALUES(?1,?2,?3,?4,?4,?5,0,?4)",
+            params![
+                profile,
+                server,
+                store,
+                "2026-12-02T19:30:00Z",
+                invoices.len() as i64
+            ],
+        )
+        .map_err(sql_error)?;
+    }
+    conn.commit().map_err(sql_error)
+}

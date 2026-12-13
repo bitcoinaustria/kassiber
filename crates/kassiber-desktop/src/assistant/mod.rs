@@ -31,7 +31,6 @@ pub mod screen;
 pub mod setup;
 pub mod stream;
 pub mod synthetic;
-pub mod think;
 pub mod thread;
 pub mod tray;
 
@@ -177,8 +176,17 @@ pub struct Ui {
     /// Questions held while an answer streams (or the book is loading).
     pub queued: Vec<chat::Queued>,
     pub session_id: Option<String>,
+    pub conversation_id: String,
     pub incognito: bool,
+    /// The composer's files: what the next message adds to the chat.
     pub files: Vec<ChatFile>,
+    /// Files a sent message already carried. Every turn names their tokens again (the daemon
+    /// resolves attachments per turn); the composer no longer draws them.
+    pub chat_files: Vec<ChatFile>,
+    /// The queue tray row whose ⋯ menu is open (its queued question's id).
+    pub queue_menu: Option<String>,
+    /// The composer whose "files in this chat" list is open (its host: `page`, `panel`, `bar`).
+    pub files_menu: Option<&'static str>,
     pub focus: Option<Focus>,
     /// `assistantModelSelection`: (provider, model). Set it with [`choose`], which records the
     /// row it names.
@@ -198,18 +206,15 @@ pub struct Ui {
     pub permission: PermissionMode,
     /// `useAssistantDraftStore`: the composer text, shared by the page and the panel.
     pub draft: TextEdit,
-    /// A page's handoff parked with the draft (`ParkedHandoff`): its page context and book,
-    /// kept while the draft has text, sent as that handoff.
+    /// The page handoff or edited queue entry bound to the draft.
     pub parked: Option<chat::Parked>,
     // ---- The engine (useAiChatStream / AssistantSessionProvider refs) ----
     pub turn: Option<chat::Turn>,
     pub in_flight: chat::InFlight,
-    /// The stopped turn's answer, marked cancelled by `abort`.
-    pub cancelled_turn: Option<String>,
     /// The book the conversation belongs to (`conversationBookRef`).
     pub book: Option<chat::Book>,
     /// The next send persists the seeded prefix (an explicit branch or edit).
-    pub seed_pending: bool,
+    pub seed_pending: Option<chat::Seed>,
     /// Tokens a sent message already showed.
     pub shown: std::collections::HashSet<String>,
     /// `assistantChatPermissionModes`: the mode each saved chat last used.
@@ -222,6 +227,10 @@ pub struct Ui {
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
     /// The page card is removed: the next question leaves the page out (`tray::toggle_page`).
     pub page_off: bool,
+    /// The route of the page context this conversation last shared with a question. While the
+    /// open page is still that one, the composer draws it as a one-line pill instead of the
+    /// card (`tray::page_known`); the page is sent with every question either way.
+    pub page_shared: Option<String>,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
     pub prompt_revision: u64,
@@ -319,8 +328,12 @@ impl Default for Ui {
             streaming: false,
             queued: vec![],
             session_id: None,
+            conversation_id: crate::settings::model::uuid_v4(),
             incognito: false,
             files: vec![],
+            chat_files: vec![],
+            queue_menu: None,
+            files_menu: None,
             focus: None,
             selection: None,
             selection_row: None,
@@ -333,15 +346,15 @@ impl Default for Ui {
             parked: None,
             turn: None,
             in_flight: Default::default(),
-            cancelled_turn: None,
             book: None,
-            seed_pending: false,
+            seed_pending: None,
             shown: Default::default(),
             chat_modes: Default::default(),
             last_screen: None,
             hidden_open: None,
             hidden_chart: None,
             page_off: false,
+            page_shared: None,
             generation: 0,
             prompt_revision: 0,
             turn_generation: 0,
@@ -1181,11 +1194,10 @@ pub fn hand_off(app: &mut App, prompt: &str) {
 /// projection): the prompt goes out under what was on screen when the user asked, never under
 /// a page opened meanwhile. None while no book is open.
 pub fn capture(app: &App) -> Option<chat::Parked> {
-    Some(chat::Parked {
-        context: screen::current_page(app),
-        book: chat::book_now(app)?,
-        page_off: false,
-    })
+    Some(chat::Parked::page(
+        screen::current(app),
+        chat::book_now(app)?,
+    ))
 }
 
 /// `hand_off` with the page and book captured at the user's action.
@@ -1218,12 +1230,14 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if picker::on_key(app, ev, tx) || thread::on_key(app, ev, tx) {
         return true;
     }
+    if matches!(ev.key, Key::Escape) && app.assistant.queue_menu.take().is_some() {
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && app.assistant.files_menu.take().is_some() {
+        return true;
+    }
     if app.assistant.menu.is_some() && matches!(ev.key, Key::Escape) {
-        // The submenu closes first, then the menu.
-        app.assistant.menu = match app.assistant.menu {
-            Some(Menu::History) => Some(Menu::More),
-            _ => None,
-        };
+        app.assistant.menu = None;
         return true;
     }
     // ⌘I / Ctrl+I shows and hides the whole side panel in its last state.
@@ -1264,6 +1278,12 @@ fn scene_page(a: &mut App) {
 
 fn scene_model(a: &mut App) {
     choose_here(a, "ollama", "qwen3.6:35b");
+}
+
+/// SYNTHETIC: a question of this chat already shared the open page (`tray::page_known`).
+fn scene_page_shared(a: &mut App) {
+    let page = screen::current(a);
+    a.assistant.page_shared = page["route"].as_str().map(str::to_owned);
 }
 
 fn scene_surface(a: &mut App, s: Surface) {
@@ -1930,6 +1950,100 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_panel(a);
         synthetic::load_pending(a);
+    }),
+    // SYNTHETIC: the queue tray above the composer. Three questions wait behind a streaming
+    // answer, the second cut at two lines and carrying a file; five scroll inside the tray.
+    ("assistant-thread-queue", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_queue(a, 3);
+        scene_page_shared(a);
+    }),
+    ("assistant-thread-queue-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_queue(a, 3);
+        scene_page_shared(a);
+    }),
+    ("assistant-thread-queue-long", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_queue(a, 5);
+        scene_page_shared(a);
+    }),
+    ("assistant-panel-queue", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_queue(a, 3);
+        scene_page_shared(a);
+    }),
+    // The ⋯ menu of the second row (Move to front).
+    ("assistant-thread-queue-menu", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_queue(a, 3);
+        scene_page_shared(a);
+        a.assistant.queue_menu = Some("sq1".into());
+    }),
+    // SYNTHETIC: a reply that narrates between its calls, in the order it arrived: a sentence,
+    // a read, reasoning, another sentence, a failed read's card where it happened, and the
+    // live step last. Then the same turn finished: the steps fold, the card and answer stay.
+    ("assistant-thread-interleaved", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_interleaved(a, false);
+    }),
+    ("assistant-thread-interleaved-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_interleaved(a, false);
+    }),
+    ("assistant-panel-interleaved", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_interleaved(a, false);
+    }),
+    ("assistant-thread-interleaved-done", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_interleaved(a, true);
+    }),
+    ("assistant-thread-interleaved-done-open", |a| {
+        scene_model(a);
+        scene_page(a);
+        a.assistant
+            .thread
+            .toggles
+            .insert("asst-work-ia1".into(), true);
+        synthetic::load_interleaved(a, true);
+    }),
+    // SYNTHETIC: a page this chat already shared with a question is a one-line pill beside
+    // the files the next message adds; left out, the pill is dimmed and struck.
+    ("assistant-thread-pill", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load(a);
+        scene_page_shared(a);
+        a.assistant.files = synthetic::files();
+    }),
+    ("assistant-panel-transactions-pill", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load(a);
+        scene_page_shared(a);
+    }),
+    ("assistant-panel-transactions-pill-off", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load(a);
+        scene_page_shared(a);
+        a.assistant.page_off = true;
     }),
     // SYNTHETIC: a failed turn's error under the thread (the page's alert and the message's line).
     ("assistant-thread-error", |a| {
