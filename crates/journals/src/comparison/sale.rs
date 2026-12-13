@@ -51,6 +51,11 @@ pub(super) fn explain(
     };
     let index: Index = request.rows.iter().map(|r| (r.id.as_str(), r)).collect();
     result["date"] = json!(cut.date(row.ts.raw())?);
+    result["clock"] = json!(activity::clock(
+        row.ts.raw(),
+        cut.zone,
+        result["date"].as_str().unwrap_or_default()
+    ));
     result["wallet_id"] = json!(row.wallet_id);
     result["asset"] = json!(row.asset);
     let lots = matches!(

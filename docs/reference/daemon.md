@@ -567,6 +567,25 @@ Remaining basis covers the entire projection. Subsequent reads pass
 `expected_snapshot` from the first read. This local projection is
 separate from the assistant's aggregate comparison.
 
+For scenario comparisons and saves, `include_activity: true` returns the
+first 100 changed rows per variant in chronological order with row ID
+as the tie-breaker. Pass `activity_offsets` (one nonnegative row offset
+per variant), `expected_input_version` and `expected_snapshot` to read
+another window. Each variant includes its `offset` and full
+`changed_count`. The desktop pages through the returned `changes` locally.
+`activity.window` gives the block size. The optional projection adds
+`activity.events` keyed by projection row ID, covering the returned
+changes and up to 100 matched source portions per side of each change.
+Further portions set `lots_truncated` on the affected leg. Changes in
+display limits never change the totals or the canonical ID-ordered digest.
+These lookups use the full projection even beyond the 250 technical
+references. Dates follow the report calendar. The optional clock names
+the book zone or retains the source offset. The instant is a sort key.
+`activity.effects` follows variant order and keys each before, after
+and delta by row ID. A mixed income and disposal row has a null effect
+and its legs remain separate. This context is excluded from revision
+hashes, saved summaries and the AI tool.
+
 To save a single scenario send `save_variant` to `ui.profiles.update`
 with the book ID, `expected_input_version` and `expected_snapshot` from
 the comparison's `input_version` and `snapshot_sha256`. The open book

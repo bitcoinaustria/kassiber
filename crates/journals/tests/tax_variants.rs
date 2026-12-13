@@ -62,6 +62,37 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
     assert_eq!(explain(2024, 1).unwrap_err().code, "validation");
     assert_eq!(writes, conn.total_changes());
     let change = &result["variants"][0]["changes"][0];
+    let activity_args = from_json(&json!({
+        "profile_id":"p", "compare":[chosen], "include_activity":true,
+        "expected_input_version":result["input_version"]
+    }))
+    .unwrap();
+    let detailed = to_json(
+        &dispatch(
+            &conn,
+            "ui.profiles.settings",
+            &activity_args,
+            &SystemSources,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        detailed["variants"][0]["changes"],
+        result["variants"][0]["changes"]
+    );
+    assert_eq!(detailed["variants"][0]["offset"], 0);
+    assert!(result.get("activity").is_none());
+    let activity = &detailed["activity"];
+    let id = change["row"].as_str().unwrap();
+    assert_eq!(activity["events"][id]["wallet_id"], "b");
+    assert_eq!(activity["events"][id]["date"], "2024-03-01");
+    assert_eq!(activity["events"][id]["msat"], BTC);
+    assert_eq!(activity["effects"][0][id]["delta"], "-60000");
+    for (side, origin) in [("before", "a"), ("after", "b")] {
+        let lot = change[side][0]["lots"][0]["lot"].as_str().unwrap();
+        assert_eq!(activity["events"][lot]["wallet_id"], origin);
+    }
+    assert_eq!(writes, conn.total_changes());
     let mut picks = json!({});
     picks[change["row"].as_str().unwrap()] =
         json!([{"lot":change["after"][0]["lots"][0]["lot"],"msat":BTC}]);
@@ -87,7 +118,7 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
         .unwrap();
     assert_eq!(delta, kassiber_pydecimal::Decimal::from(-60000));
     let save = |dry| {
-        dispatch(&conn,"ui.profiles.update",&from_json(&json!({"profile_id":"p","expected_input_version":result["input_version"],"expected_snapshot":result["snapshot_sha256"],"save_variant":chosen,"dry_run":dry})).unwrap(),&SystemSources).unwrap()
+        dispatch(&conn,"ui.profiles.update",&from_json(&json!({"profile_id":"p","expected_input_version":result["input_version"],"expected_snapshot":result["snapshot_sha256"],"save_variant":chosen,"dry_run":dry,"include_activity":true})).unwrap(),&SystemSources).unwrap()
     };
     save(true);
     assert_eq!(writes, conn.total_changes());
@@ -127,6 +158,80 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
         .unwrap(),
         "global"
     );
+}
+
+#[test]
+fn desktop_pages_all_changes_across_reference_limits_on_one_snapshot() {
+    let conn = open_book();
+    for (w, day) in [("a", "01"), ("b", "02")] {
+        insert_wallet(&conn, w, w, "bitstamp", json!({}));
+        for n in 0..125 {
+            let id = format!("buy-{w}-{n}");
+            insert_tx(
+                &conn,
+                &id,
+                w,
+                &id,
+                false,
+                &format!("2024-01-{day}T00:{:02}:{:02}Z", n / 60, n % 60),
+                "inbound",
+                BTC,
+                0,
+                "buy",
+                "{}",
+            );
+        }
+    }
+    for n in 0..105 {
+        let id = format!("sale-{}", 105 - n);
+        insert_tx(
+            &conn,
+            &id,
+            "b",
+            &id,
+            false,
+            &format!("2024-02-01T00:{:02}:{:02}Z", n / 60, n % 60),
+            "outbound",
+            BTC,
+            0,
+            "sell",
+            "{}",
+        );
+    }
+    conn.execute("UPDATE transactions SET fiat_rate=10000,fiat_value=10000,fiat_rate_exact='10000',fiat_value_exact='10000' WHERE wallet_id='a'",[]).unwrap();
+    run_journals(&conn);
+    let writes = conn.total_changes();
+    let mut args = json!({"profile_id":"p","compare":[{"name":"By wallet","pool":"wallet"}],"include_activity":true});
+    let page = |a: &serde_json::Value| {
+        dispatch(
+            &conn,
+            "ui.profiles.settings",
+            &from_json(a).unwrap(),
+            &SystemSources,
+        )
+        .map(|v| to_json(&v))
+    };
+    let first = page(&args).unwrap();
+    assert_eq!(first["variants"][0]["changed_count"], 105);
+    assert_eq!(
+        first["variants"][0]["changes"].as_array().unwrap().len(),
+        100
+    );
+    args["activity_offsets"] = json!([100]);
+    assert_eq!(page(&args).unwrap_err().code, "validation");
+    args["expected_input_version"] = first["input_version"].clone();
+    args["expected_snapshot"] = first["snapshot_sha256"].clone();
+    let last = page(&args).unwrap();
+    let v = &last["variants"][0];
+    assert_eq!(v["offset"], 100);
+    assert_eq!(v["delta"], first["variants"][0]["delta"]);
+    assert_eq!(v["delta"], "-4200000");
+    assert_eq!(v["changes"].as_array().unwrap().len(), 5);
+    let id = v["changes"][4]["row"].as_str().unwrap();
+    assert_eq!(last["activity"]["events"][id]["clock"], "00:01:44 UTC");
+    args["expected_snapshot"] = json!("stale");
+    assert_eq!(page(&args).unwrap_err().code, "stale_input");
+    assert_eq!(writes, conn.total_changes());
 }
 
 #[test]
@@ -223,6 +328,7 @@ fn sale_explanations_include_unchanged_sales_and_follow_the_report_calendar() {
     let second = read(1);
     assert_eq!(first["sale"]["count"], 2);
     assert_eq!(first["sale"]["date"], "2024-07-01");
+    assert_eq!(first["sale"]["clock"], "01:00:00 Australia/Sydney");
     assert_eq!(second["sale"]["date"], "2025-02-01");
     assert_eq!(first["sale"]["active"], first["sale"]["trial"]);
     assert_eq!(first["sale"]["active"]["lots"][0]["date"], "2024-01-01");

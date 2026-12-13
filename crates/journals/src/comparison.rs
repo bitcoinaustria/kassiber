@@ -18,6 +18,7 @@ use kassiber_tax_core::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod activity;
 mod sale;
 
 type Result<T> = std::result::Result<T, Refusal>;
@@ -197,13 +198,15 @@ fn compare(
     let at = get(&row, "last_processed_at")
         .map(py_str)
         .ok_or_else(|| invalid("Process journals first."))?;
-    let cut = sale
-        .as_ref()
-        .map(|_| kassiber_reports::tax_years::Cut::of(conn, &row))
+    let activity = matches!(present(args, "include_activity"), Some(Py::Bool(true)));
+    let offsets = activity::offsets(args, activity, variants.len())?;
+    let cut = (sale.is_some() || activity)
+        .then(|| kassiber_reports::tax_years::Cut::of(conn, &row))
         .transpose()?;
     let snapshot = loader::load_read_snapshot(conn, row, &at)
         .and_then(|s| s.into_custody())
         .map_err(|e| invalid(e.to_string()))?;
+    let mut save_digest = None;
     let mut result = process::with_ledger(&profile, &snapshot, |state, raw, baseline| {
         if !state.quarantines.is_empty()
             || !array(&state.custody_quantity["issues"]).is_empty()
@@ -249,6 +252,7 @@ fn compare(
             })
             .collect::<Vec<_>>();
         let mut comparisons = vec![];
+        let timeline = activity.then(|| activity::timeline(&request));
         for variant in &variants {
             let pinned = revision_check.as_ref().or_else(|| {
                 if raw_saved
@@ -287,24 +291,47 @@ fn compare(
             for adjustment in &alternative.adjustments {
                 figures.adjust(adjustment)?;
             }
-            let difference = figures.difference(&original, variant)?;
-            if pinned.is_some_and(|v| {
-                v["result_sha256"] != crate::evidence_summary::sha256_hex(&difference.to_string())
-            }) {
-                return Err(AppError::new(
-                    "comparison_drift",
-                    "The stored calculation no longer reproduces.",
-                )
-                .into());
+            let (mut difference, mut changed) = figures.difference(&original, variant)?;
+            if !activity || save || pinned.is_some() {
+                difference["changes"] = figures.window(&original, &changed, 0);
+            }
+            // Revisions always hash the canonical ID-ordered result, independently
+            // of the page and the order in which the desktop browses it.
+            if save || pinned.is_some() {
+                let digest = crate::evidence_summary::sha256_hex(&difference.to_string());
+                if pinned.is_some_and(|v| v["result_sha256"] != digest) {
+                    return Err(AppError::new(
+                        "comparison_drift",
+                        "The stored calculation no longer reproduces.",
+                    )
+                    .into());
+                }
+                if save {
+                    save_digest = Some(digest);
+                }
+            }
+            if let Some(times) = &timeline {
+                let offset = offsets[comparisons.len()];
+                if offset > 0 && offset >= changed.len() {
+                    return Err(invalid("Activity page unavailable."));
+                }
+                changed.sort_by_cached_key(|id| times.get(id).copied().unwrap_or(i64::MAX));
+                difference["changes"] = figures.window(&original, &changed, offset);
+                difference["offset"] = json!(offset);
+                activity::limit_lots(&mut difference);
             }
             comparisons.push(difference);
         }
-        Ok(
-            json!({"profile_id":id,"input_version":settings["journal_input_version"],"as_of":at,
+        let mut report = json!({"profile_id":id,"input_version":settings["journal_input_version"],"as_of":at,
             "row_references":references,"row_count":request.rows.len(),
             "snapshot_sha256":snapshot_hash,"planning_only":true,"report_ready":false,"policy":policy,"baseline":original.summary()?,
-            "variants":comparisons,"engine_version":baseline.engine_version}),
-        )
+            "engine_version":baseline.engine_version});
+        // Presentation metadata stays outside the pinned variant digest.
+        if let Some(cut) = cut {
+            report["activity"] = activity::project(&request, &comparisons, cut)?;
+        }
+        report["variants"] = Value::Array(comparisons);
+        Ok(report)
     })?;
     if save {
         let rule = &variants[0];
@@ -323,7 +350,7 @@ fn compare(
         if !dry {
             saved.push(json!({"revision":revision,"recorded_at":sources.now(conn)?,"input_version":settings["journal_input_version"],
                 "policy":policy,"rules":rule,"engine_version":result["engine_version"],
-                "snapshot_sha256":result["snapshot_sha256"],"result_sha256":crate::evidence_summary::sha256_hex(&result["variants"][0].to_string()),
+                "snapshot_sha256":result["snapshot_sha256"],"result_sha256":save_digest.ok_or_else(||invalid("Missing comparison digest."))?,
                 "baseline":result["baseline"],"summary":{ "realized_gain":result["variants"][0]["realized_gain"],"remaining_basis":result["variants"][0]["remaining_basis"],"income":result["variants"][0]["income"],"years":result["variants"][0]["years"]}}));
             let encoded = Value::Array(saved).to_string();
             if encoded.len() > 4 * 1024 * 1024 {
@@ -418,7 +445,17 @@ impl Figures {
             json!({"realized_gain":amount(&self.gain)?,"income":amount(&self.income)?,"remaining_basis":amount(&self.remaining)?,"years":years}),
         )
     }
-    fn difference(&self, base: &Self, rules: &Variant) -> Result<Value> {
+    fn window(&self, base: &Self, ids: &[&str], offset: usize) -> Value {
+        Value::Array(
+            ids.iter()
+                .skip(offset)
+                .take(activity::WINDOW)
+                .map(|&id| json!({"row":id,"before":base.rows.get(id),"after":self.rows.get(id)}))
+                .collect(),
+        )
+    }
+
+    fn difference<'a>(&'a self, base: &'a Self, rules: &Variant) -> Result<(Value, Vec<&'a str>)> {
         let mut result = self.summary()?;
         let mut years = BTreeMap::new();
         let zero = Decimal::zero();
@@ -440,22 +477,17 @@ impl Figures {
             .chain(base.rows.keys())
             .collect::<BTreeSet<_>>();
         let mut changed = Vec::new();
-        let mut count = 0;
         for id in ids {
             let (before, after) = (base.rows.get(id), self.rows.get(id));
             if before != after {
-                count += 1;
-                if count <= 100 {
-                    changed.push(json!({"row":id,"before":before,"after":after}));
-                }
+                changed.push(id.as_str());
             }
         }
         result["rules"] = json!(rules);
         result["delta"] = json!(amount(&self.gain.sub(&base.gain, &Context::RP2)?)?);
         result["year_deltas"] = json!(years);
-        result["changed_count"] = json!(count);
-        result["truncated"] = json!(count > 100);
-        result["changes"] = Value::Array(changed);
-        Ok(result)
+        result["changed_count"] = json!(changed.len());
+        result["truncated"] = json!(changed.len() > activity::WINDOW);
+        Ok((result, changed))
     }
 }
