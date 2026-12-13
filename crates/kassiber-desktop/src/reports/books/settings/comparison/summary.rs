@@ -18,6 +18,16 @@ fn nonzero(raw: &str) -> bool {
     raw.bytes().any(|b| matches!(b, b'1'..=b'9'))
 }
 
+// Decimal strings can differ in precision, e.g. 60000 and 60000.00.
+fn magnitude(raw: &str) -> &str {
+    let raw = raw.trim_start_matches('-');
+    if raw.contains('.') {
+        raw.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        raw
+    }
+}
+
 pub(super) fn signed(v: &Value) -> String {
     match v.as_str() {
         Some(raw) if !raw.starts_with('-') && nonzero(raw) => format!("+{}", decimal(raw)),
@@ -35,10 +45,37 @@ fn outcome(variant: &Value, currency: &str, hidden: bool) -> Option<String> {
         return None;
     }
     if !nonzero(digits) {
-        let shift = variant["year_deltas"]
+        let mut years = variant["year_deltas"]
             .as_object()
-            .is_some_and(|years| years.values().any(|d| d.as_str().is_some_and(nonzero)));
-        return Some(label(if shift { "shift" } else { "equal" }));
+            .into_iter()
+            .flatten()
+            .filter_map(|(year, n)| Some((year.as_str(), n.as_str().filter(|x| nonzero(x))?)));
+        let Some((first, a)) = years.next() else {
+            return Some(label("equal"));
+        };
+        // Name the years only for a single, fully offsetting pair. Do not
+        // infer a transfer between individual sales from annual totals.
+        if let Some((second, b)) = years.next()
+            && years.next().is_none()
+            && a.starts_with('-') != b.starts_with('-')
+            && magnitude(a) == magnitude(b)
+        {
+            let (lower, higher) = if a.starts_with('-') {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            return Some(tr(
+                "onboarding:books.settings.comparison.twoYears",
+                &[
+                    ("lower", lower),
+                    ("higher", higher),
+                    ("amount", &decimal(magnitude(a))),
+                    ("currency", currency),
+                ],
+            ));
+        }
+        return Some(label("shift"));
     }
     Some(tr(
         if raw.starts_with('-') {
@@ -54,19 +91,33 @@ fn number(v: &Value) -> String {
     v.as_str().map(decimal).unwrap_or_else(|| "—".into())
 }
 
-fn line(tk: &Tk, cells: [String; 4], header: bool, hidden: bool) -> El {
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Header,
+    Year,
+    Total,
+}
+
+fn line(tk: &Tk, cells: [String; 4], kind: Line, hidden: bool) -> El {
     use crate::ui::table;
-    let mut r = row().w_full().center_y().py(tk.r(0.375));
+    let header = kind == Line::Header;
+    let mut r = row().w_full().center_y().py(tk.r(0.625));
     if header {
         r = r.fill(tk.muted.alpha(0.4));
+    } else if kind == Line::Total {
+        r = r
+            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+            .border_layout();
     }
     for (i, cell) in cells.into_iter().enumerate() {
         let style = if header {
             tk.txs(500.0)
+        } else if kind == Line::Total {
+            tk.tsm(600.0).features("'tnum' 1")
         } else {
             table::num_style(tk)
         };
-        let ink = if header || i == 0 { tk.muted_fg } else { tk.fg };
+        let ink = if header { tk.muted_fg } else { tk.fg };
         let value = if hidden && !header && i > 0 && !cell.is_empty() {
             crate::ui::hidden_amount()
         } else {
@@ -77,9 +128,78 @@ fn line(tk: &Tk, cells: [String; 4], header: bool, hidden: bool) -> El {
         } else {
             table::cell_text(value, style, ink)
         };
-        r = r.child(table::td(tk, None, i > 0, 0.0, content).grow(if i == 0 { 1.5 } else { 1.0 }));
+        r = r.child(table::td(tk, None, i > 0, 0.0, content));
     }
     r
+}
+
+fn columns_for(base: &Settings, rules: &Value) -> [String; 2] {
+    if let Some(scope @ ("wallet" | "global")) = rules["pool"].as_str()
+        && scope != base.pool
+        && matches!(base.pool.as_str(), "wallet" | "global")
+    {
+        let trial = if rows(&rules["groups"]).next().is_some() {
+            label("group")
+        } else {
+            title(scope)
+        };
+        [model::pool_scope_label(&base.pool), trial]
+    } else {
+        [label("active"), label("option")]
+    }
+}
+
+fn extra_figures(tk: &Tk, baseline: &Value, variant: &Value, fiat: &str, items: &mut Vec<El>) {
+    for (field, caption) in [("remaining_basis", "remaining"), ("income", "income")] {
+        let (Some(before), Some(after)) = (baseline[field].as_str(), variant[field].as_str())
+        else {
+            continue;
+        };
+        if !nonzero(before) && !nonzero(after) {
+            continue;
+        }
+        let changed = magnitude(before) != magnitude(after)
+            || before.starts_with('-') != after.starts_with('-');
+        let amounts = if changed {
+            format!("{} {fiat} → {} {fiat}", decimal(before), decimal(after))
+        } else {
+            format!("{} {fiat}", decimal(after))
+        };
+        let mut detail = col().key(field).w_full().gap(tk.r(0.375)).child(
+            row()
+                .w_full()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .justify_between()
+                .child(
+                    text(label(caption))
+                        .font(tk.tsm(500.0))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                )
+                .child(
+                    text(amounts)
+                        .font(crate::ui::table::num_style(tk))
+                        .color(tk.fg)
+                        .wrap_anywhere(),
+                ),
+        );
+        if field == "remaining_basis" && changed {
+            detail = detail.child(note(tk, &label("future")));
+        }
+        items.push(detail);
+    }
+}
+
+fn edit(a: &mut App) {
+    let c = &mut form(a).comparison;
+    if c.busy() {
+        return;
+    }
+    c.result = Value::Null;
+    if !c.submitted.is_object() {
+        c.choice.clear();
+    }
 }
 
 pub(super) fn results(
@@ -105,15 +225,9 @@ pub(super) fn results(
                 } else {
                     "back"
                 }),
-                true,
+                !c.busy(),
             )
-            .on_press(|a: &mut App| {
-                let c = &mut form(a).comparison;
-                c.result = Value::Null;
-                if !c.submitted.is_object() {
-                    c.choice.clear();
-                }
-            }),
+            .on_press(edit),
         );
     }
     let save = c.submitted.is_object() && c.result["revision"].is_null();
@@ -149,6 +263,7 @@ pub(super) fn results(
         ));
     }
     for (i, v) in rows(&r["variants"]).enumerate() {
+        let [active, trial] = columns_for(base, &v["rules"]);
         let mut table = col()
             .key(format!("books-v-{i}"))
             .w_full()
@@ -157,37 +272,15 @@ pub(super) fn results(
             .clip_rounded(tk.r(0.625))
             .child(line(
                 tk,
-                [
-                    fiat.clone(),
-                    label("active"),
-                    label("option"),
-                    label("delta"),
-                ],
-                true,
+                [t("reports:page.taxYear"), active, trial, label("delta")],
+                Line::Header,
                 hidden,
             ));
-        for (key, name) in [
-            ("realized_gain", "gain"),
-            ("remaining_basis", "remaining"),
-            ("income", "income"),
-        ] {
-            let delta = if key == "realized_gain" {
-                signed(&v["delta"])
-            } else {
-                String::new()
-            };
-            table = table.child(line(
-                tk,
-                [label(name), number(&baseline[key]), number(&v[key]), delta],
-                false,
-                hidden,
-            ));
-        }
-        if v["year_deltas"]
-            .as_object()
-            .is_some_and(|years| !years.is_empty())
+        let years = v["year_deltas"].as_object();
+        if let Some(years) = years
+            && years.len() > 1
         {
-            for (y, n) in v["year_deltas"].as_object().into_iter().flatten() {
+            for (y, n) in years {
                 table = table.child(line(
                     tk,
                     [
@@ -196,32 +289,72 @@ pub(super) fn results(
                         decimal(v["years"][y].as_str().unwrap_or("0")),
                         signed(n),
                     ],
-                    false,
+                    Line::Year,
                     hidden,
                 ));
             }
         }
+        let total = years
+            .filter(|y| y.len() == 1)
+            .and_then(|y| y.keys().next())
+            .cloned()
+            .unwrap_or_else(|| label("allYears"));
+        table = table.child(line(
+            tk,
+            [
+                total,
+                number(&baseline["realized_gain"]),
+                number(&v["realized_gain"]),
+                signed(&v["delta"]),
+            ],
+            Line::Total,
+            hidden,
+        ));
         let mut items = Vec::new();
         if let Some(sentence) = outcome(v, fiat, hidden) {
             items.push(
                 text(sentence)
-                    .font(tk.tbase(600.0))
+                    .font(tk.tlg(600.0))
                     .color(tk.fg)
                     .wrap()
                     .w_full()
                     .role("status"),
             );
         }
+        items.push(note(tk, &format!("{} · {fiat}", label("gain"))));
         items.push(table);
         if !hidden {
-            activity::append(tk, c, base, i, wide, &mut items);
+            extra_figures(tk, baseline, v, fiat, &mut items);
         }
-        let heading = format!(
-            "{}  ·  {} ({})",
-            display(&v["rules"]["name"]),
-            label("rows"),
-            v["changed_count"]
-        );
+        let count = v["changed_count"].as_u64().unwrap_or(0) as usize;
+        if !hidden && count > 0 {
+            let open = c.details == Some(i);
+            let caption = tc("onboarding:books.settings.comparison.entries", count, &[]);
+            items.push(
+                row().items_start().child(
+                    button(
+                        tk,
+                        format!("books-entries-toggle-{i}"),
+                        Variant::Link,
+                        Size::Sm,
+                        Some(if open {
+                            &I::CHEVRON_DOWN
+                        } else {
+                            &I::CHEVRON_RIGHT
+                        }),
+                        &caption,
+                        !c.busy(),
+                    )
+                    .expanded(open)
+                    .on_press(move |a: &mut App| toggle_entries(a, i)),
+                ),
+            );
+            if open {
+                activity::append(tk, c, base, i, wide, &mut items);
+                references(tk, c, &mut items);
+            }
+        }
+        let heading = format!("{} · {}", label("option"), display(&v["rules"]["name"]));
         fields.push(section(
             tk,
             &format!("books-result-{i}"),
@@ -232,7 +365,8 @@ pub(super) fn results(
         ));
     }
     fields.extend(footer);
-    if !hidden {
+    // Keep source IDs reachable for custom elections even without a change.
+    if !hidden && c.details.is_none() && c.advanced {
         references(tk, c, &mut fields);
     }
     col()
@@ -413,6 +547,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editing_cannot_clear_the_snapshot_during_a_page_request() {
+        let mut a = crate::app::tests::quiet_app();
+        let ticket = a.send_ticket("ui.profiles.settings", json!({}), TAG);
+        let c = &mut form(&mut a).comparison;
+        c.result = json!({"snapshot_sha256":"snapshot"});
+        c.paging = Some((0, 100));
+        c.pending = Some(ticket);
+        edit(&mut a);
+        let c = &mut form(&mut a).comparison;
+        assert_eq!(c.result["snapshot_sha256"], "snapshot");
+        c.pending = None;
+        c.paging = None;
+        edit(&mut a);
+        assert!(form(&mut a).comparison.result.is_null());
+    }
+
+    #[test]
+    fn overview_names_the_compared_pools_and_distinguishes_groups() {
+        let base = Settings {
+            pool: "global".into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            columns_for(&base, &json!({"pool":"wallet"})),
+            [title("global"), title("wallet")]
+        );
+        assert_eq!(
+            columns_for(&base, &json!({"pool":"wallet","groups":[["a","b"]]}))[1],
+            label("group")
+        );
+        assert_eq!(
+            columns_for(&base, &json!({"method":"lifo"})),
+            [label("active"), label("option")]
+        );
+    }
+
+    #[test]
     fn exact_figures_keep_the_sign_and_all_digits() {
         assert_eq!(decimal("-100"), "−100");
         let s = decimal("-9007199254740993.00000000001");
@@ -427,8 +598,17 @@ mod tests {
     #[test]
     fn outcome_respects_privacy_and_exact_changes() {
         let show = |n: &str| outcome(&json!({"delta":n}), "EUR", false).unwrap();
-        let shift = json!({"delta":"0.00","year_deltas":{"2024":"-60000","2025":"60000"}});
-        assert_eq!(outcome(&shift, "EUR", false), Some(label("shift")));
+        let shift = json!({"delta":"0.00","year_deltas":{"2024":"-60000.00","2025":"60000"}});
+        let sentence = outcome(&shift, "EUR", false).unwrap();
+        assert!(
+            sentence.contains("2024")
+                && sentence.contains("2025")
+                && sentence.contains(&decimal("60000"))
+        );
+        let many = json!({"delta":"0","year_deltas":{"2023":"100","2024":"-200","2025":"100"}});
+        assert_eq!(outcome(&many, "EUR", false), Some(label("shift")));
+        let uneven = json!({"delta":"0","year_deltas":{"2024":"-60000.00001","2025":"60000"}});
+        assert_eq!(outcome(&uneven, "EUR", false), Some(label("shift")));
         assert_eq!(outcome(&shift, "EUR", true), None);
         assert_eq!(signed(&json!("60000")), format!("+{}", decimal("60000")));
         assert_eq!(signed(&json!("0.00")), decimal("0.00"));

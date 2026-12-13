@@ -24,6 +24,7 @@ pub(crate) mod optimisation;
 mod profile;
 pub(crate) mod sale;
 pub(super) use comparison::preview as preview_comparison;
+pub(super) use comparison::toggle_entries;
 pub(crate) use comparison::{Tab, show_tab};
 pub(crate) use profile::{Panel, reveal as reveal_profile};
 

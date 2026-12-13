@@ -236,7 +236,7 @@ pub(super) fn entries(tk: &Tk, c: &State, i: usize, start: usize, total: usize) 
         );
     }
     if c.paging.is_some_and(|(index, _)| index == i) {
-        bar = bar.child(spinner(tk, tk.r(1.0)));
+        bar = bar.child(spinner(tk, tk.r(1.0)).key(format!("books-page-loading-{i}")));
     }
     bar
 }

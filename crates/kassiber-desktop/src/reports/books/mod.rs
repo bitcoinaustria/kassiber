@@ -420,8 +420,13 @@ pub const SCENES: &[super::Scene] = &[
         settings::show_tab(a, settings::Tab::Scenarios);
     }),
     ("reports-simulation-result", scene_simulation),
+    ("reports-simulation-entries", |a| {
+        scene_simulation(a);
+        settings::toggle_entries(a, 0);
+    }),
     ("reports-simulation-hidden", |a| {
         scene_simulation(a);
+        settings::toggle_entries(a, 0);
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
     }),
     ("reports-simulation-history", |a| {

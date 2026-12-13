@@ -33,24 +33,32 @@ new holdings in the comparison without editing the saved election.
 The default method comes from the saved book. Open **More options** to name the
 scenario, change the method or try different fee treatment. Choose
 **Try other rules** there to compare saved scenarios together or enter
-custom rules. The results explain the change in net gains and show the
-active profile and scenario side by side. The changed entries below the
-totals show the transaction date, time when known, wallet, quantity and
-change in gain or income. Browse ten entries at a time in chronological
-order. Use the outer arrows to jump to the beginning or end. For more
-than 100 changes, enter a page number and press Return. The desktop
-loads 100 entries at a time. Crossing a block boundary repeats the local
+custom rules. The overview compares net gains by tax year and across
+all years. When two years offset each other, the headline names both
+years and the amount that shifts. Remaining basis and income appear
+when either side has a balance. You can save the scenario from here.
+
+Expand **Changed entries** below the totals to inspect the transaction
+date, time when known, wallet, quantity and change in gain or income.
+The list starts collapsed even for a single change. Browse ten entries
+at a time in chronological order. Use the outer arrows to jump to the
+beginning or end. With more than 100 changes, you can also enter a
+page number and press Return. The desktop keeps the first 100 entries
+per scenario ready to view. Crossing a block boundary repeats the local
 calculation against the same snapshot. Totals include all entries.
+
 Open an entry to see the amounts and any matched acquisition portions
-on each side. A single changed entry opens automatically. A portion's
-quantity and cost cover only the part used in this calculation.
+on each side. When there is only one entry, expanding the list also
+opens its calculation. A portion's quantity and cost cover only the
+part used in this calculation.
 For averages and matching windows, the detail names the calculation
 instead of attributing a pooled cost to an individual purchase. A loss can
 change deductibility even when the gain is unchanged.
 Edit the rules on the left and choose **Compare** to recalculate.
-In narrow windows choose **Edit rules** to see the controls. Open **Lots and
-technical IDs** for the lot, wallet and row references. Hiding amounts
-also hides the list and references.
+In narrow windows choose **Edit rules** to see the controls once the
+page has loaded. Expand **Changed entries** or **More options** to
+access **Lots and technical IDs** for the lot, wallet and row references.
+Hiding amounts also hides the list and references.
 **Save scenario** records a revision only after the comparison succeeds.
 **History** lists saved scenarios and recent profile changes. Choose
 **Replay** to check one revision independently of other saved rules.

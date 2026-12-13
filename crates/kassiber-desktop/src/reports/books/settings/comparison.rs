@@ -22,6 +22,7 @@ pub(super) struct State {
     pub(super) submitted: Value,
     result: Value,
     error: Option<String>,
+    details: Option<usize>,
     expanded: Option<(usize, usize)>,
     references: bool,
     advanced: bool,
@@ -197,6 +198,7 @@ fn request(a: &mut App, save: bool) {
         state.result = Value::Null;
         state.positions.clear();
         state.jumps.clear();
+        state.details = None;
         state.references = false;
     }
     state.submitted = rules;
@@ -255,15 +257,25 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
         }
         c.positions.resize(rows(&c.result["variants"]).count(), 0);
         c.jumps.resize_with(c.positions.len(), TextEdit::default);
-        if rows(&r.data["variants"]).count() == 1 && r.data["variants"][0]["changed_count"] == 1 {
-            f.comparison.expanded = Some((0, 0));
-        }
         if let Some(rev) = r.data["revision"].as_u64() {
             base.variants
                 .push(json!({"rules":f.comparison.submitted,"revision":rev,"summary":{"realized_gain":r.data["variants"][0]["realized_gain"]}}));
         }
     }
     true
+}
+
+pub(crate) fn toggle_entries(a: &mut App, index: usize) {
+    let c = &mut form(a).comparison;
+    let count = c.result["variants"][index]["changed_count"]
+        .as_u64()
+        .unwrap_or(0);
+    if c.busy() || count == 0 {
+        return;
+    }
+    c.details = (c.details != Some(index)).then_some(index);
+    c.expanded = (c.details.is_some() && count == 1).then_some((index, 0));
+    c.references = false;
 }
 
 fn rows(v: &Value) -> impl Iterator<Item = &Value> {
@@ -755,6 +767,26 @@ pub(super) fn view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn comparisons_start_on_the_overview_even_for_one_change() {
+        let mut a = crate::app::tests::quiet_app();
+        let c = &mut form(&mut a).comparison;
+        c.result =
+            json!({"variants":[{"changed_count":1},{"changed_count":5001},{"changed_count":0}]});
+        assert!(c.details.is_none() && c.expanded.is_none());
+        toggle_entries(&mut a, 0);
+        assert_eq!(form(&mut a).comparison.expanded, Some((0, 0)));
+        form(&mut a).comparison.references = true;
+        toggle_entries(&mut a, 1);
+        let c = &form(&mut a).comparison;
+        assert_eq!(c.details, Some(1));
+        assert!(c.expanded.is_none() && !c.references);
+        toggle_entries(&mut a, 1);
+        toggle_entries(&mut a, 2);
+        assert!(form(&mut a).comparison.details.is_none());
+        assert!(a.pending.is_empty());
+    }
+
     #[test]
     fn switching_report_sections_keeps_the_simulation_and_closes_the_menu() {
         let mut a = crate::app::tests::quiet_app();
