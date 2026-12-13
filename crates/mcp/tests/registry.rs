@@ -164,7 +164,9 @@ fn every_tool_is_classified_as_python_classifies_it() {
 /// leaves the Python definitions as they were: a `residual` property on
 /// `transfers_pair`, `transfers_update` and `review_plan`'s operations, the
 /// `classify_pair_residual` and `channel_close` operations (with its
-/// `close_fee_msat`) and the `network_fee` classification.
+/// `close_fee_msat`) and the `network_fee` classification. The Rust-only
+/// shared transaction questions, answer summaries and graded source-funds
+/// recipes are also compared separately from the frozen definitions.
 fn frozen_residuals(definition: &mut Value) {
     fn at<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
         match value {
@@ -184,6 +186,19 @@ fn frozen_residuals(definition: &mut Value) {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
     };
+    if name == "source_funds_cases_save" {
+        let required = at(definition, "inputSchema")
+            .and_then(|schema| at(schema, "required"))
+            .unwrap();
+        assert_eq!(
+            *required,
+            Value::List(vec![
+                s("target_transaction"),
+                s("expected_review_fingerprint")
+            ])
+        );
+        *required = Value::List(vec![s("target_transaction")]);
+    }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
@@ -195,10 +210,22 @@ fn frozen_residuals(definition: &mut Value) {
             Some(items) => {
                 drop_choice(items, "type", "classify_pair_residual");
                 drop_choice(items, "type", "channel_close");
+                drop_choice(items, "type", "shared_residual_classification");
+                drop_choice(items, "type", "undo_shared_residual");
                 if let Value::Dict(fields) = items {
-                    fields.retain(|(k, _)| *k != Key::from("close_fee_msat"));
+                    fields.retain(|(k, _)| {
+                        !["close_fee_msat", "txids", "amount_msat"]
+                            .iter()
+                            .any(|key| *k == Key::from(*key))
+                    });
                 }
                 drop_choice(items, "classification", "network_fee");
+                drop_choice(items, "classification", "service_fee");
+                if let Some(description) =
+                    at(items, "classification").and_then(|v| at(v, "description"))
+                {
+                    *description = s("custody_gap classify_residual only.");
+                }
                 items
             }
             None => return,
@@ -221,13 +248,31 @@ fn frozen_residuals(definition: &mut Value) {
                     if let Some(Value::Dict(fields)) =
                         at(artifact, side).and_then(|v| at(v, "properties"))
                     {
-                        fields.retain(|(k, _)| *k != Key::from("attested_fees"));
+                        fields.retain(|(k, _)| {
+                            *k != Key::from("attested_fees")
+                                && *k != Key::from("shared_transactions")
+                        });
                     }
                 }
             }
         }
         "custody_review_plan" | "custody_review_apply" => {
             drop_choice(properties, "classification", "network_fee")
+        }
+        "source_funds_preview" | "source_funds_review_context" | "source_funds_cases_save" => {
+            assert_eq!(
+                field(field(properties, "evidence_grades"), "type"),
+                &s("boolean")
+            );
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("evidence_grades"));
+            }
+            // The canonical existing-transaction recipe has null planned fields.
+            for name in ["planned_destination", "planned_note"] {
+                let ty = at(properties, name).and_then(|v| at(v, "type")).unwrap();
+                assert_eq!(*ty, Value::List(vec![s("string"), s("null")]));
+                *ty = s("string");
+            }
         }
         // The preview's what-if price (docs/reference/tax.md#exit-tax-what-if-price).
         "reports_exit_tax_preview" => {

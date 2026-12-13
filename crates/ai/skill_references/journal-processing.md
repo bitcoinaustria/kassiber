@@ -138,8 +138,28 @@ covers everything the user agreed to:
   one movement.
 - `custody_gap`: `action` (`create`, `dismiss`, `revise`, `reopen`,
   `classify_residual` with `classification`), `gap_id`, and a reason.
-- `kind_override`: an inbound kind (or null) for a non-quarantined inbound
-  transaction outside an active custody review.
+  A created bridge can disappear from discovery. Check the first page of
+  `ui_review_cases` for `resolved_gaps`, or look up a held case's `gap_ids`
+  with `ui_custody_gaps_review_context`. A positive historical `residual_msat`
+  still needs a decision if `residual_classification` is absent or its
+  `classification` is `suspense_continuation`. Ask the owner what happened
+  to the balance before proposing an answer.
+- `shared_residual_classification` takes `txids` from the selected cases'
+  `shared_transaction.txid`, `classification` and a reason. Ask what the
+  difference covered, even when the network fee is suggested. For
+  `external_payment` and `service_fee` give the exact positive amount paid
+  to others in each transaction as a decimal integer string in `amount_msat`.
+  The rest is the mining fee. For `network_fee` or `external_loss` omit the
+  amount. Explain before applying `external_loss` that it resolves custody
+  but leaves a `non_sale_disposal_kind` tax hold for separate review.
+  Group at most 100 explicitly confirmed transactions with the same
+  `group_key` and answer. Leave unknown amounts open.
+- `undo_shared_residual` takes `txids` and a reason. The first page of
+  `ui_review_cases` lists up to 100 recent active `shared_answers`. Undo
+  appends a revision and reopens the question when the loss still exists.
+- `kind_override` sets an inbound kind (or null) outside an active custody
+  review. For a held shared receipt offering this operation, ask about the
+  net `receipt_msat` only. Never assume a maker fee is income without asking.
 - `accept_coarse_prices`: a reason and optional `transaction_ids`. It accepts
   the daily or coarser price of `pricing_review_required` cases as it stands,
   bound to that exact price; a changed price is held again. Without ids the

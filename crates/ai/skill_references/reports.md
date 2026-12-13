@@ -342,7 +342,9 @@ books, UTC otherwise). Optional flags:
 - `--privacy-mode` (also `privacy_mode` on the desktop and assistant report
   exports; the CLI has it only on the wealth commands) replaces self-custody
   wallet names with `Eigenverwahrung` / `Self-custody`, exchange wallet names
-  with custody categories, and omits transaction IDs.
+  with custody categories, and omits transaction IDs and the book caption.
+  The desktop starts regular report exports in this mode. The audit package
+  has independent disclosure controls.
 - `--draft` (also `draft` on the desktop and assistant report exports; the CLI
   has it only on the wealth commands) explicitly marks the export
   as a draft with a diagonal PDF watermark and skips saving a `report_snapshots`
@@ -632,6 +634,39 @@ For agent-led work, begin with `ui.source_funds.review_context` for the exact
 target instead of loading whole-book coverage. It returns the canonical report,
 reachable links/sources/evidence, documentary `input_needs`, and a
 `review_fingerprint` binding the current provenance facts and complete `recipe`.
+For a proof-of-funds investigation set `evidence_grades: true`. Quote the
+returned `evidence_grades.breakdown` amounts and `attribution` by source.
+Each amount takes the weakest grade along its route. Identify owner-confirmed
+steps, owner-declared gaps and untraced amounts separately. A shared
+transaction shows the owner's participation. Proportional attribution cannot
+identify which specific coins emerged from a round. Keep `evidence_grades`
+in the recipe when asking for evidence or saving the case.
+Use the target valuation and the original source values separately. Funds
+can appear on multiple branches at one level, so never use a level's fiat
+total as the amount funded. Explain the difference between gross and target
+quantities from the recorded route breakdown. An exchange purchase alone
+does not establish where its fiat funding came from.
+For a minimal PDF use `report_options.omit_sections: ["identifying_details"]`
+with `reveal_mode: "labels_only"`. This is the desktop starting point.
+It preserves aggregate sources, target, amounts and evidence gaps. Only
+on explicit request, keep that omission and set `reveal_mode: "minimal"`
+to include the eligible target transaction ID and any matching public
+explorer link. The reveal mode alone does not select this layout. A
+minimal case cannot export an evidence bundle. Review a separate detailed
+case for that. Never send the raw investigation as the summary.
+
+For the Minimal preview use `disclosure_preview.evidence_summary.breakdown`
+when present. Its `owner_at_source` amount is part of the original
+`owner_confirmed` total. It has documented transfers and a holder-attributed
+origin. The preview's remaining `owner_confirmed` row excludes this amount.
+Never add the preview to the original grades. Compare `bank_linked` with
+`purchases` as counts of purchases. A linked payment alone cannot establish
+ownership or how the purchase funds were earned.
+
+The detailed Compliance layout uses a summary diagram and omits `flow_levels`
+and `graph_nodes`. Executive also omits `transaction_details` and `flow_links`.
+Forensic uses detailed diagrams with no omissions. Layout choices do not
+change the reveal mode or authorize disclosure of additional identifiers.
 Respect `scope_truncated`; historical inbound coverage is not current holdings.
 Each link carries exact `allocation_amount_msat` / `from_allocation_amount_msat`;
 review a link by sending only what the user actually asked to change, and pass
@@ -669,6 +704,11 @@ Gotchas:
 - `export-source-funds-pdf` / `export-source-funds-bundle` take ONLY
   `--case` + `--file`: target, reveal mode, and report options are frozen
   into the snapshot at `--save-case` time and cannot be reshaped at export.
+- PDF shortcuts and bookmarks navigate the disclosed records. The wallet
+  overview groups compact graded routes. Band widths show amounts and a
+  dashed gap remains an owner declaration. Check the detailed rows for
+  exact amounts. An explorer link opens outside Kassiber and discloses
+  that ID to the saved explorer. Never infer ownership from a wallet logo.
 - Export hard-fails (`export_blocked`) while `explain_gates.blockers` is
   non-empty; there is no force flag. Resolve blockers (review suggested
   links, fix allocations, attach missing-history attestations) instead.

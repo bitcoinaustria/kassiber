@@ -356,6 +356,57 @@ fn output(record: &Value) -> Value {
 }
 
 #[test]
+fn graded_case_save_requires_the_reviewed_disclosure_and_preserves_exact_amounts() {
+    let sandbox = sandbox("reports");
+    let mut live = Live::start(&sandbox);
+    let mut t = transcript("graded case");
+    let mut invoke = |name, args, call| {
+        output(&live.send(
+            &mut t,
+            &sandbox,
+            tool(name, args, call, state(REMOTE, "reports", json!({}))),
+        ))
+    };
+    let reviewed = invoke(
+        "ui_source_funds_review_context",
+        json!({"target_transaction":"in","reveal_mode":"labels_only","evidence_grades":true}),
+        "inspect",
+    );
+    assert_eq!(reviewed["ok"], true, "{reviewed}");
+    let context = &reviewed["envelope"]["data"];
+    let mut args = context["recipe"].clone();
+    assert_eq!(args["evidence_grades"], true);
+    assert_eq!(args["target_amount"], "1.23456789001");
+    args["target_transaction"] = json!("in");
+    let save = "ui_source_funds_cases_save";
+    let unbound = invoke(save, args.clone(), "unbound");
+    assert_eq!(unbound["reason"], "validation", "{unbound}");
+    args["expected_review_fingerprint"] = context["review_fingerprint"].clone();
+    let mut changed = args.clone();
+    changed["reveal_mode"] = json!("full");
+    let stale = invoke(save, changed, "changed");
+    assert_eq!(stale["ok"], false, "{stale}");
+    assert!(
+        stale.to_string().contains("source_funds_review_stale"),
+        "{stale}"
+    );
+    let saved = invoke(save, args, "save");
+    live.finish();
+    assert_eq!(saved["ok"], true, "{saved}");
+    let report = &saved["envelope"]["data"];
+    assert!(report["case"]["id"].is_string());
+    assert_eq!(report["reveal_mode"], "labels_only");
+    assert_eq!(
+        report["allocations"]["target_amount_msat"],
+        123456789001_i64
+    );
+    assert_eq!(
+        report["evidence_grades"],
+        context["report"]["evidence_grades"]
+    );
+}
+
+#[test]
 fn test_review_apply_flow_matches_python() {
     // The desktop book holds incompatible network histories, which block
     // review: it pins the refusals, the reports book the applied flow.
