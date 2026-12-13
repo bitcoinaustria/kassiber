@@ -10,8 +10,8 @@ and link tools remain available on demand.
 
 The report step shows a concise disclosure summary and the shared interactive
 evidence graph, using only the report's disclosure-filtered flow. Exact references,
-recipient and detail controls, and original PDF graphics are expandable. Print
-graphics retain their original palette in either app theme. Continuing to export requires
+recipient and detail controls, and saved flow graphics are expandable. The
+PDF arranges the saved graph for print. Continuing to export requires
 a current exportable review, an available printable preview and explicit preview
 confirmation. Approval is bound to the review fingerprint: changed evidence,
 amount or disclosure options require another review. A restored draft step is
@@ -19,7 +19,8 @@ not approval. Truncated reviews, stale/error responses and preview rendering
 errors cannot authorize export. Saved PDF and ZIP receipts describe the frozen
 case, not future edits. No step sends information to a bank or external service.
 
-`core/source_funds_review.py` composes the existing source-funds report with
+The Rust review service in `crates/reports/src/source_funds_review.rs`
+combines the source-of-funds report with
 target-reachable links, sources and attachments under one database read
 snapshot. It does not interpret custody or tax independently. The result names
 the canonical book and target, the normalized report recipe, current findings,
@@ -38,29 +39,225 @@ into a different BTC display amount or rewrite the retained evidence.
 
 A report states the gross upstream demand its reviewed routes require, per
 source denomination, and says so explicitly when that gross differs from the
-selected target. It claims a target composition share only when the gross
-equals the target in a single asset matching it. A route difference is named as
-network fees only when the disclosed rows actually account for it: every hop
-that consumed value must have consumed exactly the fee its own row records, the
-totals must agree, and no privacy boundary may sit on the route. Otherwise it
-stays reported as a difference, never silently reclassified as a fee. The
+selected target. The simplified flow gives a link a `share_of_target` only
+when the gross equals the target in a single matching asset. The separate
+graded attribution divides the net deposit among its sources proportionally,
+even when fees reduced the deposit. A route difference is named as
+network fees in a graded report only when the disclosed fees add up to
+the difference and no unresolved privacy boundary remains. When one wallet
+sweeps all its outputs through several fee-only rounds and free remixes,
+the gross requirement includes each reconciled fee once. A partial spend
+does not inherit a whole round's fees. A difference that includes other
+booked movements is broken down separately. The
 verdict is computed once and stored as
 `allocations.route_difference_explanation`, so a saved case renders what it was
 saved with rather than whatever today's rules would conclude. Source denominations are
 never summed together, so a peg-out route funding a BTC target from an L-BTC
-root shows both assets rather than one target-denominated total. A `unknown`
+root shows both assets rather than one target-denominated total. An `unknown`
 root source is exportable but establishes no economic origin, so coverage
 reports it in its own `unattributed` bucket rather than as fully traced or
 attested, and the report carries a matching `unknown_origin` warning naming the
 unattributed amount. Cases saved before source assets and gross demand were
 recorded are not re-exported; re-run the report and save the case again.
 
-The fee explanation has a known discrepancy, kept for parity with the Python
-reference: the transaction-node projection omits the privacy-boundary flag
-that the fee guard checks, and the guard does not inspect privacy link types.
-A reviewed CoinJoin route can therefore retain its privacy warning while its
-difference is still named as network fees. The privacy restriction above
-remains the intended contract.
+### PDF layouts
+
+The desktop starts new and reopened reviews in **Minimal**. The PDF groups
+sources by kind and asset, shows the destination category, date and selected
+amount, and reconciles differences where the records allow. A valuation for
+the whole transaction is omitted for a partial amount. Evidence coverage,
+declared gaps and missing bank matches remain visible. Intermediate transfers,
+names, free text, bank entries, attachments and transaction IDs stay out.
+The export controls show the disclosure setting. The recipient sees the
+purpose of the statement and a closing note describing its basis and scope.
+
+Read the figures separately. The percentages describe shares of the selected
+amount. A transfer can be documented even when the holder supplied the link
+to the original purchase. The bank section counts purchases with at least one
+accepted bank entry, once per purchase. A payment record alone does not
+establish how the buyer earned the money. The statement summarizes the
+holder's records and provides no independent certification of ownership.
+
+Select **Include the target transaction ID** only if the recipient needs it.
+This can add one 64-digit hexadecimal reference for an existing transaction.
+A matching saved public explorer link can accompany it. Private explorer
+addresses and planned sales never produce an explorer link in this summary.
+Check the preview again after any change. An evidence ZIP would disclose
+additional metadata, so a Minimal case can export only the PDF.
+
+On the CLI, add `--omit-section identifying_details` when reviewing and saving
+the case. Add `--reveal-mode minimal` to that option only for the target ID.
+The omission forces evidence grades and recipient masking. Individual
+`show` overrides and broader reveal modes cannot expand the summary. A
+`hide` override still suppresses the target ID. The saved investigation and
+machine output contain sensitive records. Share only the reviewed PDF.
+
+For more detail, clear **Share only the summary** and choose **Adjust report →
+PDF layout**. The following layouts change diagrams and appendices. Check
+recipient, masking, reveal mode, overrides and precision separately. Even
+Executive can include transaction IDs and bank evidence.
+
+| Layout | Diagram | Optional appendices |
+| --- | --- | --- |
+| Executive | Summary | None |
+| Compliance | Summary | Transactions by level and reviewed links |
+| Forensic | Detailed | All, including the graph node register |
+
+Manual combinations show as **Custom**. On the CLI, use `--evidence-grades`
+and `--omit-section flow_levels --omit-section graph_nodes` for the Compliance
+layout. Also omit `transaction_details` and `flow_links` for Executive.
+For Forensic use `--diagram-detail detailed` with no omissions. When level and
+transaction details are both selected, they share one table. The saved SVG
+and PDF use the same disclosed graph but can arrange it differently.
+
+The opening statement distinguishes acquisition records from evidence of
+how the purchase money was obtained. It shows the target amount, the
+original values of the sources, recorded fees and other uses of funds.
+A declared gap or untraced share remains visible even when the quantities
+balance. Follow the report-local source (`S-`) and transaction (`T-`)
+references through repeated diagram panels. The disclosure section lists
+included attachments (`E-`), accepted bank entries by source, and the
+snapshot hash. The same funds may appear on several transaction rows.
+Adding the fiat values of a level can double count them.
+
+The PDF opens with the amount, a breakdown of the original funding and
+an evidence checklist. A matching bank entry supports the funding of a
+purchase. The recorded path after purchase is a separate question. On
+compact graded routes, **How the funds moved** groups wallet movements
+and shows larger amounts as wider bands. Violet marks shared transfers.
+An amber dashed line depends on a declared gap. Amber dots mark an
+owner confirmation. When flow links are included, the table below the
+diagram gives exact amounts and references, including small shares that
+may be hard to see. Wallet logos come from exact matches against a bundled list
+of names. They do not identify a protocol or prove ownership.
+
+Click an underlined reference to inspect its source, transaction, bank
+entry or evidence record when that section is present. Use the blue title
+on later pages to return to the cover. Blue transaction IDs in the
+disclosure and detail tables can open the explorer recorded in the saved
+case. Opening a link exposes the transaction ID to that explorer. Check
+the destination before following any external link. Exporting the PDF or
+bundle makes no explorer request.
+
+### Shared transactions and exchange records
+
+Start from the transfer out of an owned wallet or the matching credit on
+the selling exchange. In the desktop, choose **Where did this come from?** on the transaction. To trace the deposit locally from the CLI, run
+the following after syncing wallets and importing exchange records.
+
+```sh
+kassiber journals process
+kassiber review cases
+# Resolve the relevant questions and process any changed inputs.
+kassiber source-funds assemble --target-transaction TRANSACTION_ID
+kassiber --machine reports source-funds --target-transaction TRANSACTION_ID \
+  --evidence-grades --reveal-mode labels_only
+```
+
+The desktop uses graded reports. The CLI report and graded review recipes
+default to 32 levels. The desktop and CLI run up to 16 assembly passes.
+Ungraded review recipes retain the eight-level default used by existing
+inspections. Explicit depth limits still stop traversal.
+
+The evidence checklist in a graded report lists checks for the reader.
+Passing the export checks does not guarantee that the recipient has every
+document they require.
+
+Kassiber uses the current journal and the wallet observers’ own input and
+output evidence across the book. A protocol name or denomination pattern
+never establishes ownership. The same rules handle Whirlpool, Wasabi,
+JoinMarket and Payjoin. A balanced remix needs no answer. A net debit needs
+a [reviewed explanation](custody-resolution.md) even when it fits inside
+the mining fee. A net receipt needs an acquisition classification.
+A stale answer, contradictory parent, excluded leg or quarantine prevents
+automatic traversal. Connecting another wallet can change the observed
+legs and reopen an earlier question.
+
+`shared_transactions` lists each reached round once in chronological order.
+It records the owner's total inputs, outputs, mining fee, payment or service
+fee and acquisition in integer msat. A round's amounts cover the owner's
+whole participation, even if only part later reaches the target. An
+`evidence_grade` on a round describes the wallet observations. A separate
+`classification_grade` marks the owner's explanation. Allocation is
+proportional and does not identify individual coins after a shared round.
+Only full disclosure includes the owner's outpoints. The preview lists
+those outpoints and hides an input when its parent is hidden. No other
+participant's input, output reference, address or whole-round fee is
+needed for the report. Sharing a visible transaction ID still allows
+the recipient to look up that public transaction.
+
+An automatic purchase root requires a matching exchange CSV import batch
+with a file hash, exact positive fiat pricing, an unmodified purchase kind,
+a current BTC acquisition and a verified withdrawal naming the payout
+transaction. The withdrawal plus its separate fee must consume the entire
+unambiguous pool of earlier purchases in that wallet. The report derives
+these links locally. It writes no source declaration and respects manual
+links and rejections. An API price alone, a generic ledger, an opening
+balance or an ambiguous pool needs further evidence. A purchase record
+shows how BTC was acquired. The source of the fiat can still require
+separate bank or income documentation.
+
+A row whose reviewed upstream covers all of it can continue toward the target
+with only part of its amount: a Whirlpool Tx0 sends most of its value into the
+mix and the rest to the badbank wallet and the coordinator, and a reviewed gap
+bridge carries less than the outbound row because the owner classified the
+residual as a network fee. Such a row is not `ambiguous_allocation` when the
+current journal accounts for every millisatoshi of the part that does not
+continue: the row is not quarantined, every quantity posting is a wallet,
+fee or external (booked disposal) posting, the custody moves, fees and
+disposals add up to the row's full outflow, and the demand arrived only
+through verified custody links whose moves cover it. The report lists each
+such row under `allocations.partial_continuations` (network fee, disposal,
+moves to other own wallets, and value used further along the route without
+reaching the target). The route difference then counts those remainders: when
+they are only fees, it is still `network_fees`; otherwise its kind is
+`booked_custody` with the disposal and own-wallet parts named. A remainder the
+books do not explain keeps blocking. Upstream demand is not scaled down: the
+gross requirement still shows the full reviewed sources, and the explanation
+says where the rest went.
+
+`reports source-funds --evidence-grades` (daemon argument `evidence_grades`
+on `ui.source_funds.preview` and `ui.source_funds.cases.save`) adds evidence
+grades, separate from a link's arithmetic `confidence`. Minimal cases always
+include grades. For detailed cases the flag controls the grade breakdown
+and link labels. Each graded graph edge and simplified-flow edge carries
+`evidence_grade`:
+
+- `proven`: chain facts from the owner's wallets, a verified same-wallet spend
+  (`utxo_spend`), a custody move the journal verified natively or a reconciled
+  movement within the imported exchange account.
+- `owner_confirmed`: an owner-reviewed pair or link over observed
+  transactions, including hand links through a CoinJoin.
+- `owner_declared_gap`: a bridge from the custody-gap review, a missing-history
+  attestation or opening balance, and any evidence the report cannot place.
+- `declared_source`: a root source; its edge also names `source_backing`
+  (`bank_statement`, `document`, `exchange_record` or `owner_statement`).
+  An imported purchase is a declared economic origin backed by the exchange
+  record. Its documented movement counts in the wallet or exchange records
+  bucket. A manually declared source can count at most as owner-confirmed.
+- `untraced` covers an unknown economic origin or demand with no reviewed link.
+
+`evidence_grades` splits the target amount by the weakest grade on its route
+(`untraced` for demand no reviewed link covers) and attributes it to root
+sources in proportion to the reviewed allocations where funds were pooled.
+The narrative states both, the text output adds a grade table, and a case
+saved with grades prints the breakdown in the PDF. A declaration
+never reads as chain proof, and grades change no gate, ownership or tax fact.
+
+Minimal cases freeze an additional `disclosure_preview.evidence_summary`.
+Its `breakdown` splits `owner_confirmed` into two disjoint rows. The
+`owner_at_source` share has at least one transfer, every intervening transfer
+is graded `proven` and only the source attribution depends on the holder.
+Direct declarations and paths with owner-reviewed transfers remain in the
+residual `owner_confirmed` row. Older snapshots keep the combined figure.
+The PDF reports no gap in the recorded route only for an exportable case
+with the exact amount allocated, no declared or untraced share and no
+findings. The bank counts are independent of this assessment.
+
+Graded reports suppress fee attribution across unresolved privacy links.
+Legacy ungraded reports without a resolved round retain the historical fee
+explanation, which can still name fees on a route with a privacy warning.
+Use the graded report for a new investigation.
 
 Reviewing a link is not editing it. The editor is built from exact stored
 millisatoshis rather than an 8-decimal projection, only fields the reviewer
@@ -167,8 +364,7 @@ disclosure, current stored custody and
 structural-lineage checks, recipients, explorer references, findings, text and
 SVG diagrams. These reads hold a database snapshot and open no evidence file
 or network connection. Tied-flow order is deterministic; its complete
-bytes match one measured Python hash-seed variant. The fee-attribution
-discrepancy above is retained for parity; see the historical
+bytes match one measured Python hash-seed variant. See the historical
 [producer checkpoint](rust-shell.md#source-funds-report-producer-checkpoint-r5-partial).
 Case saving through `reports source-funds --save-case` and
 `ui.source_funds.cases.save` freezes the complete report, SVG, recipient fields
@@ -211,8 +407,8 @@ failure. Suggestions remain heuristic provenance requiring review; they grant
 no ownership or tax authority. Evidence files and backends are not opened.
 Persisted suggestions and assembly run natively through CLI and daemon.
 Assembly loads inputs once, then commits each suggestion pass and each review
-pass separately, retaining completed stages if a later stage fails. It defaults
-to eight passes and caps requests at sixteen. There is no assembly dry-run
+pass separately, retaining completed stages if a later stage fails. The CLI and desktop request up to sixteen passes.
+A daemon call without a pass limit defaults to eight. The cap is sixteen. There is no assembly dry-run
 contract. See the
 [suggestion checkpoint](rust-shell.md#source-funds-suggestion-preview-checkpoint-r5-partial).
 

@@ -549,6 +549,74 @@ quarantines, custody gaps, or missing prices exist, and names the cause with a
 link to the page that resolves it. Reports copy stays English under the
 deferred reporting-language policy in [i18n.md](i18n.md).
 
+**Where did this come from?** in a transaction's menu or detail opens
+**Source of funds** directly on **Trace & resolve** for the full selected
+transaction. It is also available under Extras without developer tools.
+Opening an incomplete route assembles local links once per target and book
+revision. After a decision changes the book, the trace can continue from a
+previously blocked hop. The graph distinguishes wallet or exchange records,
+owner confirmations, declared gaps and declared sources. Its shared
+transaction list shows the owner's amounts, including rounds with no net
+change. A confirmed fee is labelled separately from the evidence for the
+movement.
+
+The questions above the route cover the **whole book** because a trace
+can stop before it reaches the affected wallet. A shared difference can
+be a mining fee, a service fee, a payment or a loss. For a service fee or
+payment enter whole sats. The rest is the mining fee. A loss needs separate
+tax review. A mining fee suggestion is optional, and a batch requires
+selecting the similar transactions and checking each amount. A receipt can
+be reviewed as income. When records are missing, confirm continued control
+only if you recognize both sides. The report still identifies the gap.
+Leave unrelated or uncertain questions open.
+
+**Preview changes** shows the journal and tax effects from the same
+review plan used by the assistant. **Apply decision** confirms the
+displayed plan for this book and revision. Recent shared differences and
+bridges can be reopened through another preview. The assistant receives
+the selected target and recipe when you ask for help. The
+[report's export checks](source-of-funds-review.md) and confirmation of
+the current disclosure preview still govern PDF and evidence bundle export.
+
+New and reopened reviews start with **Minimal**. Check the destination,
+source totals, evidence by amount and the number of purchases with a linked
+bank entry. The preview uses the same saved evidence split as the PDF.
+Decide whether the recipient needs the target transaction ID. For appendices or an evidence bundle,
+clear **Share only the summary** and review the additional disclosures.
+Changing targets resets the disclosure choices. The regular report export
+panel also starts with minimal disclosure enabled. The audit package has
+separate settings.
+
+The Rune scenes `provenance-sof-story`, `provenance-sof-story-entry`,
+`provenance-sof-story-batch`, `provenance-sof-story-preview`,
+`provenance-sof-story-history` and `provenance-sof-story-export` use the
+isolated [regtest story](../../tests/integration/coinjoin_story.py) books.
+Use a disposable copy of the Whirlpool book after journal processing.
+Run the entry, trace, batch and preview scenes before answering the fee
+questions. Run history and export on the completed book. The scenes find
+the cold wallet's outbound transaction automatically. Pass `--tx` to
+inspect a specific transaction. Preview requests a plan without applying it.
+
+Headless runs need `KASSIBER_DESKTOP_PREFS_TOOLING=1` and an absolute
+`KASSIBER_DESKTOP_PREFS_FILE` outside the disposable data root. Seed that
+temporary file with the synthetic book's identity so the route opens the
+book. An empty preferences file opens Welcome.
+
+```json
+{
+  "schemaVersion": 1,
+  "ui": {
+    "identity": {
+      "name": "Coinjoin story",
+      "workspace": "Coinjoin story",
+      "profile": "whirlpool",
+      "country": "AT",
+      "encrypted": false
+    }
+  }
+}
+```
+
 Review sits in the main nav and collects what waits on the owner, each item
 decided where it is listed. **Transfers** (`/transfers`; `/swaps` and
 `/custody-gaps` redirect to it) sits in the main nav too and is built from
@@ -587,8 +655,9 @@ an exchange fee taken off the amount, is not a part waiting for a receipt: it
 stays the missing-wallet hold it was, and the transfer's details name it as
 the fee between the two sides. A hold that names a pair for another reason
 (an old fee allocation to repair) is not read as a rest. A
-hold a missing-wallet review explains is shown there read-only; reviewing it
-stays in the developer-gated advanced tools. Needs you holds the open
+hold a missing-wallet review explains is shown there read-only. The full
+gap tools are in the developer-gated advanced section. Source of funds
+also offers individual gap decisions. Needs you holds the open
 suggestions (the same list as Review's; with none, one line whose info icon
 says what Kassiber checks, with Check again; several suggestions can be ticked
 and set aside in one step, with one Undo); Set aside lists the suggestions the

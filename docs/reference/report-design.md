@@ -164,17 +164,68 @@ and gets landscape pages.
 
 ### Source of funds
 
-The source-of-funds report renders a saved case snapshot. Its flow diagram is
-drawn natively: columns of boxes per visible level (Python's level and node
-caps, `summary` or `detailed`), links as arrows whose stroke grows with the
-share of the target, privacy hops dashed; emphasis is by stroke weight and
-dash, never colour. The source-mix and data-source rings become their
-tables. Austrian EUR books read German headings and labels; the review's own
-prose saved in the snapshot (narrative, findings, gap and privacy notes, link
-explanations the user wrote) keeps the snapshot's English until it has
-string keys. The wide detail sections (flow levels, transaction details,
-links, graph nodes) share landscape pages; the per-level transaction tables
-become one table with a `level` column and a level summary.
+The source-of-funds PDF renders the saved case snapshot. The desktop starts
+with the [Minimal statement](source-of-funds-review.md#pdf-layouts). It uses
+an explicit set of aggregate fields for origins, destination, reconciliation
+and evidence coverage. It omits the detailed route and individual records.
+Only the selected target ID and its saved public explorer link can be added
+without moving to a detailed layout.
+
+The compact layout opens with the pixel wordmark and a small print of
+Kassiber's [dawn motif](desktop.md). The renderer draws the same fixed
+orange pixels for every book, clear of the figures. The
+transaction purpose, selected amount, receipt date and reference value
+follow where applicable. The disclosure setting stays in the export
+controls. Neither the first page nor continuation headers use a book
+caption. Numbered sections use spacing, with a single rule above the
+reconciliation total. A partial selection is labelled as such and omits the
+whole transaction's valuation. Source categories replace the opening
+gross row only when their integer amounts add up exactly to that row in
+the same asset. Otherwise sources and reconciliation stay separate.
+Payment history is graded by share of the selected amount. The statement
+distinguishes recorded transfers with a holder-attributed origin from
+routes that also require a holder's allocation along the way. The closing
+scope note identifies the holder's records as the basis of the summary and
+explains that individual documents are separate. The bank section
+counts purchases with linked entries. The reference value at receipt is
+distinct from purchase cost. Missing records remain visible in text.
+
+In the detailed layouts the opening statement
+shows the selected amount, its valuation if available, economic origins and the
+recorded differences between gross sources and the target. Each original fiat
+amount belongs to its whole source. A difference in valuations does not
+establish a gain or loss. The PDF keeps multiple source assets separate.
+Graded cases show nonzero evidence categories and proportional allocations,
+including fractions of a satoshi. The allocation chart covers up to five
+sources. The table retains the exact shares when a small bar is hard to see.
+The cover shows a single divided bar only when all displayed shares add
+up to the target in integer msat. It quotes a combined purchase cost only
+for whole imported purchases in one currency.
+
+The wallet overview uses bands proportional to the amounts on the saved
+edges. It groups directly connected internal movements and preserves shared
+allocations and declared gaps. A legend identifies the bands, with dotted
+lines for owner confirmations and dashes for declared gaps. Omitting flow
+links also hides the overview's transfer table. The overview requires a graded, single-asset graph with
+a unique destination and room for every branch (up to eight columns, four
+rows and fourteen visible transfers). Ambiguous groupings, deferred privacy
+boundaries, incomplete data and larger graphs use the transaction panels
+alone. The overview never changes allocations or combines fiat valuations.
+
+The diagram uses only the saved simplified flow. It arranges branches so a
+join follows its parents and repeats references across panels. Summary panels
+fit four columns and detailed panels fit three, with up to five nodes per
+column in each band. Extra rows and columns continue in further panels.
+Connections that cannot fit between adjacent boxes are listed by endpoint.
+Dashed outlines distinguish attestations and deferred privacy boundaries.
+Transaction table levels retain the saved distance from the target, independent
+of these visual positions. One table covers transaction and level details when
+both are selected. Values can overlap within a level and are never summed there.
+
+Findings, authored explanations and privacy notes keep the saved text. The
+PDF composes its local summary from saved fields in the report language.
+The scope and snapshot hash appear with the disclosure and limitations.
+The appendices use landscape pages. See the [layout choices](source-of-funds-review.md#pdf-layouts).
 
 ## Language
 
@@ -203,19 +254,28 @@ reads either book the same way.
 
 - **Type:** DM Sans (upstream 4.004, Regular and Medium) for text and
   amounts, amounts with its tabular figures (`tnum`) so columns line up;
-  JetBrains Mono (2.304 Regular) only for identifiers such as codes, ids and
-  hashes. One typeface per key/value block. Liberation Sans is the glyph
+  JetBrains Mono (2.304 Regular) for identifiers such as codes, ids and
+  hashes, plus the compact statement's headline amount and section numbers.
+  Liberation Sans is the glyph
   fallback (Greek, Cyrillic, ₿); characters no bundled font draws become
   U+FFFD before layout, so nothing renders as a missing glyph. Sources and
   hashes: [`crates/pdf/fonts/README.md`](../../crates/pdf/fonts/README.md).
-- **Colour:** ink `#1f2328`, two greys (`#5b6169` secondary text, `#d0d4d9`
-  hairlines) and Kassiber red `#c8102e` only for report blockers (stale
-  journals, quarantined transactions) and the main chart line. Everything
-  reads in black and white: series differ by line weight and dash, not only
-  by colour.
-- **No boxes:** no cell borders, fills or zebra stripes. A table is an
-  optional caption, its header (secondary grey, medium weight), a 0.5 pt rule
-  under it and a totals row set in medium weight above a hairline.
+- **Identity and navigation.** Every PDF opens with the bundled Kassiber
+  wordmark and report title. The desktop starts regular exports in privacy
+  mode. It replaces the book caption with a generic label and removes the
+  book fact, including in the shared model used for XLSX and CSV. The audit
+  package has separate controls. Longer PDFs link to key sections from the
+  cover. PDF bookmarks cover the whole report. From page 2 the blue running
+  title returns to the cover. Links work across page rotations.
+- **Colour.** PDF headings use near-black ink and Bitcoin orange
+  (`#F7931A`) marks sections. The shared palette in `kassiber_pdf::palette`
+  keeps blue for navigation, violet for shared transfers, amber for
+  caveats and red for blockers. Labels, numbers, line weights and dashes
+  keep the information available in black and white.
+- **Tables and figures.** Pale grey PDF headers and fine horizontal rules
+  guide the eye across amount columns. Detailed tables use a warm tint
+  behind totals. Headline
+  figures sit together above the detailed tables.
 - **Numbers:** right-aligned; fiat with two decimals and thousands
   separators, the currency named once in the column header; BTC with eight
   decimals, `sat` where the report option asks for it; true minus sign
@@ -232,7 +292,9 @@ reads either book the same way.
   wider than any page (a 400-character unbroken description) may still run
   off, never a figure. Running header from page 2:
   *Kassiber · report title* left, *book · period* right. Footer on every page:
-  *Generated … · journal input v…* left, *Page x of y* right.
+  generation time and journal version where applicable on the left,
+  page count on the right. Only the last page links to the public
+  [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
 - **Charts:** few and quiet: a balance line (market value solid, cost basis
   dashed, quantity thin on a second axis) and monthly bars (gain/loss,
   inflow/outflow). Axes step on round values (1, 2, 2.5 or 5 times a power of
@@ -255,8 +317,10 @@ Checks a reviewer recomputes stay live formulas: the year handoff's
 roll-forward and reconciliation columns are formula cells over the row's own
 columns with their computed values cached, and the full report's
 verification appendix (Verify, Acquisitions, Disposals, Control, Evidence,
-Quarantined) keeps its formulas, in the design's palette: grey headers over
-a rule, a neutral fill only on input cells, red only for a failed check.
+Quarantined) keeps its formulas. Headers and totals use the PDF palette.
+Verification inputs remain neutral, passes are teal, coarse checks amber
+and failures red. Report sheets have blue tabs, a printed Kassiber header
+with the sheet name and a page counter. Import templates stay separate.
 
 | Workbook | Sheets |
 | --- | --- |
@@ -422,4 +486,4 @@ keep byte parity with Python except where the new format changes them:
 3. **CSV:** the new format, no legacy option.
 4. **Austrian sections:** shared Disposals and Income tables with a `section`
    column; a section index on the Kennzahl page.
-5. **Colour:** red only for blockers and the main chart line.
+5. **Colour.** PDF and XLSX reports use the shared palette above.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -248,9 +249,6 @@ def holdings(root: Path) -> dict[str, int]:
 
 # -- owner answers ---------------------------------------------------------------
 
-# The operation layer L1b is to add for a shared transaction's residual
-# (REQUIREMENT decision 3). This is the shape the story proposes; until it
-# exists `review plan` refuses it and the lane records that as a known gap.
 SHARED_RESIDUAL_OPERATION = "shared_residual_classification"
 
 
@@ -309,30 +307,6 @@ def apply_answer(book: Book, names: Names, lane: dict, answer: dict, work: Path,
     raise ValueError(f"Unknown answer type {kind}")
 
 
-def confirm_purchases(book: Book, names: Names, lane: dict, missing: list[str]) -> None:
-    """Today's workaround: the owner confirms each exchange purchase as the
-    root of its withdrawal through the source-of-funds editor."""
-    for key in missing:
-        buy = names.find(f"buy_{key}")
-        withdrawal = names.find(f"payout_{key}", wallet=f"Exchange {key}", direction="outbound")
-        amount = f"{lane['payouts'][key]['sats'] / 100_000_000:.8f}"
-        source = book("source-funds", "sources", "create", "--type", "fiat_purchase",
-                      "--label", f"Exchange {key} purchase", "--asset", "BTC", "--amount", amount,
-                      "--fiat-currency", "EUR",
-                      "--fiat-value", str(lane["payouts"][key]["sats"] * EUR_PER_BTC // 100_000_000),
-                      "--acquired-at", buy["occurred_at"], "--description", "Bought with euros from my bank account")
-        common = ["--state", "reviewed", "--confidence", "strong", "--method", "owner_review",
-                  "--explanation", "Purchase and withdrawal in the imported exchange export"]
-        book("source-funds", "links", "create", "--from-source", source["id"], "--to-transaction", buy["id"],
-             "--type", "manual_source", "--allocation-amount", amount, *common)
-        book("source-funds", "links", "create", "--from-transaction", buy["id"], "--to-transaction",
-             withdrawal["id"], "--type", "exchange_transfer", "--allocation-amount", amount,
-             "--from-amount", amount, *common)
-
-
-# -- the source-of-funds report ----------------------------------------------------
-
-
 def report_roots(report: dict, names: Names) -> dict[str, int]:
     """Where the report's trace starts, by story name, with the amount it
     requires from each start: an exchange purchase is `A`/`B`, any other
@@ -364,8 +338,10 @@ def peer_references(report: dict, lane: dict) -> list[str]:
     as text (`txid:vout`) or as an object with `txid` and `vout`."""
     peers = lane["peers"]
     text = json.dumps(report)
-    found = {ref for ref in [*peers["txids"], *peers["addresses"], *peers["outpoints"]] if ref in text}
+    found = {ref for ref in [*peers["txids"], *peers["addresses"]] if ref in text}
     outpoints = set(peers["outpoints"])
+    # Output 1 and output 14 can belong to different participants.
+    found.update(outpoints.intersection(re.findall(r"[0-9a-f]{64}:[0-9]+", text)))
 
     def walk(value: Any) -> None:
         if isinstance(value, dict):
@@ -381,10 +357,10 @@ def peer_references(report: dict, lane: dict) -> list[str]:
     return sorted(found)
 
 
-def source_funds(book: Book, names: Names, lane: dict) -> dict:
-    target = names.find("deposit", wallet="cold", direction="outbound")["id"]
+def source_funds(book: Book, names: Names, wallet: str) -> dict:
+    target = names.find("deposit", wallet=wallet)["id"]
     book("source-funds", "assemble", "--target-transaction", target)
-    report = book("reports", "source-funds", "--target-transaction", target)
+    report = book("reports", "source-funds", "--target-transaction", target, "--evidence-grades")
     return report
 
 
@@ -405,6 +381,7 @@ def run_lane(root: Path, lane: dict, backend: str, *, core: dict | None = None,
         book = create_book(root, lane, backend, core=core or {}, electrum_url=electrum_url or "")
         shutil.copytree(root, root.parent / "synced")
     else:
+        shutil.copytree(synced, root.parent / "synced")
         shutil.copytree(synced, root)
         book = Book(root)
     spec = LANE_SPECS[lane["name"]]
@@ -434,19 +411,60 @@ def run_lane(root: Path, lane: dict, backend: str, *, core: dict | None = None,
     measured["final.fees_msat"] = -sum(value for kind, value in totals.items()
                                        if kind == "fee" or kind.endswith("_fee"))
     measured["final.holdings_msat"] = holdings(root)
-    report = source_funds(book, names, lane)
-    automatic_roots = report_roots(report, names)
-    measured["sof.purchases_rooted_automatically"] = sorted(key for key in ("A", "B") if key in automatic_roots)
-    diagnostics["sof.automatic_blockers"] = blockers(report)
-    missing = [key for key in ("A", "B") if key not in automatic_roots]
-    if missing:
-        confirm_purchases(book, names, lane, missing)
-        report = source_funds(book, names, lane)
-    measured["sof.blockers"] = blockers(report)
-    measured["sof.exportable"] = report["explain_gates"]["exportable"]
-    measured["sof.roots_msat"] = report_roots(report, names)
-    measured["sof.peer_references"] = peer_references(report, lane)
-    diagnostics["sof.gates"] = report["explain_gates"]
+    for prefix, wallet in (("sof", "cold"), ("exchange", "Exchange C")):
+        report = source_funds(book, names, wallet)
+        roots = report_roots(report, names)
+        if prefix == "sof":
+            measured["sof.purchases_rooted_automatically"] = sorted(key for key in ("A", "B") if key in roots)
+        measured[f"{prefix}.blockers"] = blockers(report)
+        measured[f"{prefix}.exportable"] = report["explain_gates"]["exportable"]
+        measured[f"{prefix}.roots_msat"] = roots
+        measured[f"{prefix}.peer_references"] = peer_references(report, lane)
+        breakdown = {row["grade"]: row["amount_msat"] for row in report["evidence_grades"]["breakdown"]}
+        measured[f"{prefix}.graded_msat"] = sum(breakdown.values())
+        measured[f"{prefix}.untraced"] = breakdown["untraced"]
+        measured[f"{prefix}.gap_msat"] = breakdown["owner_declared_gap"]
+        measured[f"{prefix}.confirmed_msat"] = breakdown["owner_confirmed"]
+        measured[f"{prefix}.deferred"] = len(report["simplified_flow"]["deferred_privacy_hops"])
+        rounds = report.get("shared_transactions", [])
+        measured[f"{prefix}.shared"] = len(rounds)
+        measured[f"{prefix}.classifications"] = sorted(row["classification"] for row in rounds)
+        measured[f"{prefix}.rounds_reconcile"] = all(
+            row["own_in_msat"] + row["acquisition_msat"]
+            == row["own_out_msat"] + row["network_fee_msat"] + row["disposal_msat"]
+            and row["evidence_grade"] == "proven"
+            and (row["classification"] == "balanced" or row.get("classification_grade") == "owner_confirmed")
+            for row in rounds)
+        measured[f"{prefix}.purchase_grades"] = sorted(
+            edge["evidence_grade"] for edge in report["graph"]["edges"]
+            if edge.get("source_backing") == "exchange_record")
+        measured[f"{prefix}.route_fee_msat"] = report["allocations"].get(
+            "route_difference_explanation", {}).get("fee_msat")
+        diagnostics[f"{prefix}.gates"] = report["explain_gates"]
+    target = names.find("deposit", wallet="Exchange C")["id"]
+    def disclosed(mode: str, *extra: str) -> dict:
+        return book("reports", "source-funds", "--target-transaction", target, "--evidence-grades",
+                    "--reveal-mode", mode, *extra)
+    full = disclosed("full")
+    measured["full.peer_references"] = peer_references(full, lane)
+    measured["full.outpoints"] = sorted(full["disclosure_preview"].get("own_outpoints", [])) == sorted({
+        point for row in full.get("shared_transactions", [])
+        for side in ("own_inputs", "own_outputs") for point in row[side]})
+    for mode in ("minimal", "labels_only"):
+        hidden = disclosed(mode)
+        refs = {step["txid"] for step in (*lane["steps"].values(), *lane["payouts"].values())}
+        if mode == "minimal":
+            refs.discard(lane["steps"]["deposit"]["txid"])
+        encoded = json.dumps(hidden)
+        measured[f"{mode}.hidden"] = (not any(ref in encoded for ref in refs)
+                                      and not hidden["disclosure_preview"].get("own_outpoints")
+                                      and not peer_references(hidden, lane))
+    if lane["name"] == "whirlpool":
+        # The remix's input must respect a hidden parent even in full mode.
+        mix = lane["steps"]["mix1"]["txid"]
+        overrides = [arg for row in names.rows.values() if row["external_id"] == mix
+                     for arg in ("--reveal-override", row["id"] + "=hide")]
+        measured["full.hidden_parent"] = bool(overrides) and mix not in json.dumps(disclosed("full", *overrides))
     result = {"lane": lane["name"], "backend": backend, "data_root": str(root),
               "measured": measured, "diagnostics": diagnostics}
     (root.parent / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True))
@@ -562,182 +580,50 @@ def targets(name: str) -> dict[str, Any]:
             **{wallet: _msat(sats) for wallet, sats in spec.get("left", {}).items()},
         }.items())),
         "sof.purchases_rooted_automatically": ["A", "B"],
-        "sof.blockers": [],
-        "sof.exportable": True,
-        "sof.roots_msat": spec["roots"],
-        "sof.peer_references": [],
+        "full.peer_references": [],
+        "full.outpoints": True,
+        "minimal.hidden": True,
+        "labels_only.hidden": True,
     })
+    if name == "whirlpool":
+        expected["full.hidden_parent"] = True
+    deposit = expected["final.holdings_msat"]["Exchange C"]
+    for prefix in ("sof", "exchange"):
+        expected.update({
+            f"{prefix}.blockers": [],
+            f"{prefix}.exportable": True,
+            f"{prefix}.roots_msat": spec["roots"],
+            f"{prefix}.peer_references": [],
+            f"{prefix}.graded_msat": deposit,
+            f"{prefix}.untraced": 0,
+            f"{prefix}.gap_msat": deposit if name == "gap" else 0,
+            f"{prefix}.confirmed_msat": {"joinmarket_maker": 499_600, "payjoin_received": 299_785_714}.get(name, 0),
+            f"{prefix}.deferred": 0,
+            f"{prefix}.purchase_grades": ["declared_source", "declared_source"],
+            f"{prefix}.rounds_reconcile": True,
+            f"{prefix}.route_fee_msat": _msat(HOPS if name == "payjoin_sent" else spec["fees"]),
+            f"{prefix}.classifications": {
+                "whirlpool": ["balanced", "network_fee", "network_fee"],
+                "joinmarket_taker": ["service_fee"], "joinmarket_maker": ["income"],
+                "payjoin_sent": ["external_payment"], "payjoin_received": ["income"],
+                "wasabi": ["network_fee"],
+            }.get(name, []),
+            f"{prefix}.shared": {"whirlpool": 3, "plain": 0, "partial": 0, "gap": 0}.get(name, 1),
+        })
     return expected
 
 
-# -- known gaps ------------------------------------------------------------------------
-
-
-class ByBackend(dict):
-    """A known gap's value today when it differs between the backends; a
-    backend it does not name already meets the target for that check."""
-
-
-class Gap:
-    """Checks a lane does not meet yet: today's value per check on main,
-    the layer that is to close them, and why."""
-
-    def __init__(self, layer: str, why: str, today: dict[str, Any]):
-        self.layer, self.why, self.today = layer, why, today
-
-
-REFUSED = "refused: validation: Review operation type is unsupported"
-
-
-def _rooted_at_purchases() -> Gap:
-    return Gap("L2a", "The trace stops at the exchange's withdrawal row (missing_history): an imported "
-               "purchase is not a root yet (decision 6, a declared source an import backs). The "
-               "lane confirms each purchase by hand meanwhile (confirm_purchases).",
-               {"sof.purchases_rooted_automatically": []})
-
-
-def _held(*, held: Any, fees: Any = 0, holdings: Any, **more: Any) -> dict[str, Any]:
-    return {"final.quarantined": held, "final.custody_blocked": True if not isinstance(held, ByBackend)
-            else ByBackend({backend: True for backend in held}), "final.fees_msat": fees,
-            "final.holdings_msat": holdings, **more}
-
-
-# Today's value of every check a lane misses, measured on main (5c18e9c88)
-# on both backends; `today_table` in a run's today.json regenerates them.
-# A layer that changes a value updates its row here in the same change; a
-# check that reaches its target must leave the table (evaluate fails).
-KNOWN_GAPS: dict[str, list[Gap]] = {
-    "plain": [_rooted_at_purchases()],
-    "partial": [
-        _rooted_at_purchases(),
-        Gap("L2a/L2b", "The report asks the full payouts of both exchanges although only 2,001,000 of "
-            "the pool moved on; decision 7 apportions the pool pro rata (decision 8: the change left "
-            "behind is accounted for).",
-            {"sof.roots_msat": {"A": 1_500_000_000, "B": 1_000_000_000}}),
-    ],
-    "whirlpool": [
-        _rooted_at_purchases(),
-        Gap("L1a", "Both mixes are held (ownership_transfer_source_ambiguous), the free remix is held on "
-            "Core RPC (privacy_hop_unresolved), and the gap engine offers premix -> postmix as a missing "
-            "wallet. Target: one question per mix, none for the remix.",
-            {"auto.questions": ByBackend({
-                "bitcoinrpc": ["gap:premix->postmix", "mix1", "mix2", "remix"],
-                "electrum": ["gap:premix->postmix", "mix1", "mix2"]})}),
-        Gap("L1b", "No review operation answers a shared transaction's residual (decision 3).",
-            {"answer.0.shared_residual": REFUSED}),
-        Gap("L1a+L1b", "Everything after Tx0 waits behind the held mixes; only Tx0 books.",
-            _held(held=ByBackend({"bitcoinrpc": 11, "electrum": 10}), fees=500_000,
-                  holdings={"badbank": 448_896_000, "premix": 2_000_604_000})),
-        Gap("L2b", "The trace does not go through the mixes (decision 7) and stops at the postmix "
-            "sweep; Tx0's badbank and coordinator outputs leave an ambiguous allocation (decision 8).",
-            {"sof.blockers": ["ambiguous_allocation", "missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"A": 1_500_000_000, "B": 1_000_000_000, "postmix_to_cold": 1_999_000_000}}),
-    ],
-    "wasabi": [
-        _rooted_at_purchases(),
-        Gap("L1b", "No review operation answers the round's 398-sat residual.",
-            {"answer.0.shared_residual": REFUSED}),
-        Gap("L1a+L1b", "The round's net row is held (privacy_hop_unresolved), everything after it waits.",
-            _held(held=5, holdings={"wallet": 2_500_000_000})),
-        Gap("L2b", "The trace stops at the sweep after the round (decision 7).",
-            {"sof.blockers": ["missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"to_cold": 2_498_602_000}}),
-    ],
-    "joinmarket_taker": [
-        _rooted_at_purchases(),
-        Gap("L1b", "No review operation books the maker fees and the mining fee.",
-            {"answer.0.shared_residual": REFUSED}),
-        Gap("L1a+L1b", "The coinjoin is held (ownership_transfer_source_ambiguous), everything after "
-            "it waits.",
-            _held(held=6, holdings={"wallet": 2_500_000_000}, **{"final.disposals_msat": 0})),
-        Gap("L2b", "The trace stops at the deposit (decision 7).",
-            {"sof.blockers": ["missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"deposit": 2_495_700_000}}),
-    ],
-    "joinmarket_maker": [
-        _rooted_at_purchases(),
-        Gap("L1a", "On Core RPC classifying the +500 receipt as income does not release it: Core "
-            "states no previous output for the other participants' inputs (decision 4).",
-            _held(held=ByBackend({"bitcoinrpc": 5}), fees=ByBackend({"bitcoinrpc": 0}),
-                  holdings=ByBackend({"bitcoinrpc": {"wallet": 2_500_000_000}}),
-                  **{"final.income_msat": ByBackend({"bitcoinrpc": 0})})),
-        Gap("L2b", "The trace stops at the sweep after the coinjoin (decision 7).",
-            {"sof.blockers": ["missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"to_cold": 2_499_500_000}}),
-    ],
-    "payjoin_sent": [
-        _rooted_at_purchases(),
-        Gap("L1b", "No review operation books the payment inside the Payjoin.",
-            {"answer.0.shared_residual": REFUSED}),
-        Gap("L1a+L1b", "The Payjoin's net row is held (privacy_hop_unresolved), everything after it waits.",
-            _held(held=5, holdings={"wallet": 2_500_000_000}, **{"final.disposals_msat": 0})),
-        Gap("L2b", "The trace stops at the sweep after the Payjoin (decision 7).",
-            {"sof.blockers": ["missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"to_cold": 1_897_800_000}}),
-    ],
-    "payjoin_received": [
-        _rooted_at_purchases(),
-        Gap("L1a", "On Core RPC classifying the Payjoin receipt as income does not release it (Core "
-            "states no previous output for the payer's input; decision 4).",
-            _held(held=ByBackend({"bitcoinrpc": 5}), fees=ByBackend({"bitcoinrpc": 0}),
-                  holdings=ByBackend({"bitcoinrpc": {"wallet": 2_500_000_000}}),
-                  **{"final.income_msat": ByBackend({"bitcoinrpc": 0})})),
-        Gap("L2b", "The trace stops at the sweep after the Payjoin (decision 7).",
-            {"sof.blockers": ["missing_history"], "sof.exportable": False,
-             "sof.roots_msat": {"to_cold": 2_799_000_000}}),
-    ],
-    "gap": [
-        _rooted_at_purchases(),
-        Gap("unassigned", "The reviewed bridge books the 2,000-sat residual but not the source row's own "
-            "1,000-sat network fee: the journals keep 1,000 sats in `main` that left on chain.",
-            {"final.fees_msat": 3_000_000, "final.holdings_msat": {"Exchange C": 2_496_000_000, "main": 1_000_000}}),
-        Gap("L2a", "The bridge's residual leaves an ambiguous allocation (decision 8).",
-            {"sof.blockers": ["ambiguous_allocation"], "sof.exportable": False}),
-    ],
-}
-
-
-def known_gaps(name: str) -> dict[str, Gap]:
-    found: dict[str, Gap] = {}
-    for gap in KNOWN_GAPS.get(name, []):
-        for check in gap.today:
-            if check in found:
-                raise ValueError(f"KNOWN_GAPS[{name!r}] names {check!r} twice")
-            found[check] = gap
-    return found
-
-
 def evaluate(name: str, backend: str, measured: dict) -> list[str]:
-    """Failures: a check short of its target without a known gap, a known gap
-    whose value moved, or a known gap that now meets the target."""
-    failures = []
-    expected = targets(name)
-    gaps = known_gaps(name)
-    for check in gaps:
-        if check not in expected:
-            failures.append(f"KNOWN_GAPS[{name!r}] names unknown check {check!r}")
-    for check, target in expected.items():
-        actual = measured.get(check, "<not measured>")
-        gap = gaps.get(check)
-        today = gap.today[check] if gap else None
-        if isinstance(today, ByBackend):
-            gap = gap if backend in today else None
-            today = today.get(backend)
-        if gap is None:
-            if actual != target:
-                failures.append(f"{check}: {actual!r}, target {target!r}")
-        elif actual == target:
-            failures.append(f"{check}: meets its target now; remove it from the {gap.layer} gap "
-                            f"in KNOWN_GAPS[{name!r}]")
-        elif actual != today:
-            failures.append(f"{check}: {actual!r} differs from today's {today!r} recorded in the "
-                            f"{gap.layer} gap (target {target!r}); update KNOWN_GAPS[{name!r}]")
-    return failures
+    """Every check is required on both backends."""
+    if backend not in BACKENDS:
+        raise ValueError(f"Unknown backend {backend}")
+    return [f"{check}: {measured.get(check, '<not measured>')!r}, target {target!r}"
+            for check, target in targets(name).items() if measured.get(check) != target]
 
 
 def today_table(results: dict) -> dict[str, dict[str, Any]]:
     """Every check short of its target, per lane, with its value per
-    backend: the raw material for KNOWN_GAPS after a behaviour change."""
+    backend for diagnosing regressions."""
     table: dict[str, dict[str, Any]] = {}
     for result in results.values():
         name, backend = result["lane"], result["backend"]

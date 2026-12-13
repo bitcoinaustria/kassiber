@@ -2,7 +2,7 @@
 
 One chain (tests/integration/coinjoin_chain.py), one book per lane and
 backend (tests/integration/coinjoin_story.py). Each lane must meet its
-target or match the known gap recorded for it; see
+target on both backends. See
 docs/reference/testing.md#coinjoin-proof-of-funds-story.
 
 Run through `./scripts/integration-harness.sh coinjoin-story`. Set
@@ -54,6 +54,8 @@ class CoinjoinStoryTest(unittest.TestCase):
         cls.out = Path(kept) if kept else Path(tempfile.mkdtemp(prefix="kassiber-coinjoin-story-"))
         cls.keep = bool(kept)
         cls.out.mkdir(parents=True, exist_ok=True)
+        if any(cls.out.iterdir()):
+            raise ValueError(f"Coinjoin story output {cls.out} must be empty")
         rpc = chain.Rpc(cls.core["url"], cls.core["user"], cls.core["password"])
         cls.scenario = chain.build(rpc, _lanes())
         (cls.out / "scenario.json").write_text(json.dumps(cls.scenario, indent=1))

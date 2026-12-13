@@ -764,15 +764,73 @@ competing wallet activity or different allocations retain the reviewed
 interpretation and its remaining holds. This changes the effective projection,
 never the immutable authored review.
 
-The whole transaction fee is a chain fact; the owner's share can still be
-unknown. If the owner contributes 1 BTC and receives 0.9999 BTC while another
-participant does the same, the transaction fee is 20,000 sats but the owner's
-net reduction is only 10,000 sats. The adapter preserves that net movement and
-does not charge the owner the entire fee. An unexplained own difference remains
-`privacy_hop_unresolved` until evidence distinguishes a payment, receipt or fee.
-Adding all connections does not by itself supply that commercial meaning.
+### Shared transactions across the whole book
 
-Use settled wallet records or supporting documents for the missing attribution.
+Kassiber checks the owner's share of a CoinJoin, JoinMarket join or Payjoin
+across every connected wallet. A wallet adapter's `privacy_boundary` marks
+a candidate. Electrum can record a free remix as an outbound zero amount
+with zero fee and `implicit_wallet_delta` attribution, even without that
+marker. The protocol name and the shape of the outputs cannot prove ownership.
+
+- At least one input must belong to the book and at least one must fall
+  outside its ownership index. An owned script identifies a wallet's input
+  or output. A known owned outpoint can also identify an input.
+- Every owned input needs a value. Bitcoin Core may supply previous outputs
+  only for a wallet's own inputs. Kassiber also checks observations from other
+  wallets and current parent transactions on the same network. Conflicting
+  values, scripts or sets of inputs keep the transaction on hold, even if an
+  earlier answer matched. Unknown outside values leave the total fee unknown.
+- Each wallet's rows must state its exact net change under a current chain
+  observation of the same event. A loss needs one outbound row with the fee
+  included in the net debit. A gain needs one inbound row. A wallet whose
+  inputs and outputs cancel can have a zero row or no row. Ambiguous owners,
+  rows without owned legs and excluded rows prevent automatic resolution.
+  Existing reviewed custody components retain their own allocation rules.
+
+| Owner's net change | What happens in the journal |
+| --- | --- |
+| Zero | A move across wallets carries basis and acquisition dates under the book's lot method. A free remix within a wallet has no journal entry. |
+| Loss | The retained amount carries across wallets. One question covers the remaining debit across the entire transaction. Each affected row stays under `shared_transaction_residual_unclassified` until the owner answers. |
+| Gain | The owner classifies the additional receipt with an acquisition kind, as for [a received Payjoin](#a-payjoin-you-received). If the transaction also moved funds across wallets, the move carries basis. Only the excess on each receiving row needs classification. The hold names that amount in `receipt_msat`. |
+
+A loss question names the transaction (`txid`), its owned inputs and outputs
+(`own_inputs`, `own_outputs`), the wallet labels (`wallets`), the two owned
+totals (`own_in_msat`, `own_out_msat`) and their difference (`residual_msat`).
+The `group_key` groups similar questions by sending and receiving wallets
+and by `between_wallets`, `same_wallet` or `no_own_output`. The detail omits
+other participants' outpoints.
+
+When all input and output values are known, `total_fee_msat` is the mining
+fee for the entire transaction. Kassiber suggests `network_fee` only if that
+fee covers the residual. A payment can hide inside a round, so use settled
+wallet records or supporting documents to choose the answer.
+
+| Answer | How Kassiber books the residual |
+| --- | --- |
+| `network_fee` | All of it as the owner's share of the mining fee. |
+| `service_fee` | The stated coordinator or maker payment as a disposal and the remainder as a mining fee. |
+| `external_payment` | The stated payment as a disposal and the remainder as a mining fee. |
+| `external_loss` | All of it as a reviewed custody loss. The tax journal keeps a `non_sale_disposal_kind` hold. |
+
+A payment or service fee must be positive and at most the residual. The
+other two answers take no amount. The owner's mining fee share cannot
+exceed a known total fee. Kassiber checks the split again on every rebuild.
+
+**A loss still blocks tax reports.** A loss answer settles the custody
+question and sends the lost amount to the [tax engine](tax-engine.md#rules-countries)
+as `lost`. Tax treatment remains unresolved. The hold can also affect later
+disposals. The answer grants no deduction and cannot establish sale proceeds.
+
+Each answer or undo appends a revision to the opt-in
+[`shared_transaction_answers` table](database-compatibility.md#opt-in-schema-groups).
+Only the latest revision can apply. An undo reopens the question. So does
+adding a wallet that changes the owned outpoints or residual while a loss
+remains. The question then identifies the earlier answer in `stale_answer_id`.
+“Reset book data” keeps answers for resync. “Wipe everything” deletes them.
+A book with answer history cannot be partitioned by network.
+
+A Samourai mix keeps its lifecycle movement and asks the same question about
+its residual. A Tx0 with an exact coordinator fee keeps that fee.
 
 ### A Payjoin you received
 
@@ -789,22 +847,26 @@ Classify the net receipt instead. The owner's acquisition kind (`income`,
 `airdrop`, `hardfork`) supplies the commercial meaning the graph cannot,
 and the next journal run books the net amount as that acquisition at market
 value. The wallet's own input never left the wallet, so its lots stay where
-they were. Classify only when the other inputs are not yours; if they are,
-add that wallet and use a custody component instead. The hold clears only
-when all of these hold:
+they were. If another input belongs to one of your wallets, connect that
+wallet before classifying. The [shared transaction rule](#shared-transactions-across-the-whole-book)
+separates any verified movement from the gain. Use a custody component for
+remaining gaps.
+
+For a single receiving wallet the hold clears under these conditions.
 
 - the row is inbound and carries a `privacy_boundary`;
 - its amount is the wallet's net delta (`implicit_wallet_delta`) under a
   current authoritative chain observation, so the graph still matches what
   native sync recorded;
 - its stored graph has every input's outpoint and complete previous output
-  (value and script). Bitcoin Core's fallback can state a net delta without
-  them; such a row stays held until a sync reads them;
-- no other row in the book (another wallet's row, an import, a custody
-  component's anchor, or an excluded row) has the same txid, so the
-  receiving wallet's delta is all of the owner's part in it. When another
-  connected wallet also took part, review the transaction with a custody
-  component instead; and
+  (value and script), and no other row in the book (another wallet's row,
+  an import, a custody component's anchor, or an excluded row) has the same
+  txid, so the receiving wallet's delta is all of the owner's part in it;
+  or, instead of both, the book judges it a [shared
+  transaction](#shared-transactions-across-the-whole-book) in which this
+  wallet alone gained and no other wallet put anything in (Bitcoin Core
+  states previous outputs only for the wallet's own inputs, which is all
+  that judgement needs; an excluded row of the txid still keeps it held).
 - the kind is an acquisition kind. `deposit` says nothing about where the
   value came from and keeps the hold.
 
@@ -830,13 +892,14 @@ fee; its row is an inbound 0.1 BTC:
 `review plan` shows the receipt and the rows behind the barrier leave the
 quarantine and adds the 0.1 BTC to that year's income; `review apply` books
 it. Setting the kind with `metadata records kind set` has the same effect,
-since both write the same authored classification with its history. Books
-processed before this rule keep their journals until the next rebuild.
+since both write the same authored classification with its history.
+Previously processed books with active observed shared transactions are
+[marked for a rebuild once](database-compatibility.md).
 
 Outbound collaborative rows (a payment whose fee the outside party paid, a
-CoinJoin fee share) have no equivalent yet: an outbound kind review does not
-exist, and a custody component needs an owned destination. They stay held;
-see [TODO.md](../../TODO.md).
+CoinJoin fee share) are [shared transactions](#shared-transactions-across-the-whole-book)
+when the book proves every own input: their loss is the owner's one question.
+A row whose own inputs the book cannot value stays `privacy_hop_unresolved`.
 
 Wasabi `paymentsInCoinJoin` metadata is retained in wallet import metadata, but a
 scheduled or running round does not prove a settled transaction payment and is

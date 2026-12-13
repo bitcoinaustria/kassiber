@@ -831,28 +831,23 @@ once on a Bitcoin Core RPC backend and once on the stack's Fulcrum, with
 descriptor wallets (receive and change descriptors), through the public CLI
 only. Exchanges A, B and C are Strike CSV imports whose withdrawals and
 deposit name the on-chain txids, imported before the wallets sync so custody
-links them (`exchange_txid_exact`). The owner answers only through the
-review surfaces the desktop uses: `review plan` / `review apply`,
-`transfers gaps plan` / `apply`, `metadata records kind set` and the
-source-of-funds editor. A shared transaction's residual is answered with the
-operation the coinjoin layers are to add; the story proposes its shape as
-`{"type": "shared_residual_classification", "txids": [...],
-"classification": "network_fee" | "service_fee" | "external_payment",
-"amount_msat": "...", "reason": "..."}`.
+links them (`exchange_txid_exact`). The owner answers through
+`review plan` and `review apply` for shared residuals, the gap review for a
+missing wallet and `metadata records kind set` for a receipt. The harness
+never creates the purchases or their provenance links by hand.
 
-Each lane declares its questions, answers and target result: no quarantine,
-custody not blocked, exact msat of fees, disposals, income and final
-holdings per wallet, an exportable `reports source-funds` for the deposit
-whose roots are the two purchases (pro rata where only part of the pool
-moves on), and no other participant's txid, outpoint or address anywhere in
-the report. Where Kassiber does not meet a target yet, `KNOWN_GAPS` records
-today's value per check and backend, with the layer that is to close it. A
-check must equal its target or exactly its recorded value: a gap that is
-fixed without removing it from the table fails, so progress is explicit.
-After a change, `today.json` in the output directory lists every check
-short of its target with its values, the material for the table.
-`tests/integration/test_coinjoin_story_table.py` checks the table and the
-expected arithmetic in the fast lane.
+Both backends must meet every target in every lane. Checks include exact
+fees, disposals, income and wallet holdings, no remaining quarantine or
+custody block, and exportable graded reports starting from both the cold
+wallet withdrawal and the selling exchange credit. The report must reach
+both imported purchases and explain the route fees. Amounts attributed to
+each grade must sum to the deposit. The owner-declared gap stays visible.
+The shared round list includes the balanced remix and reconciles every
+owner input, output and classified difference. The disclosure checks cover
+other participants’ identifiers, hidden parent outpoints and all four
+reveal modes. `today.json` lists deviations. A passing run produces `{}`.
+`tests/integration/test_coinjoin_story_table.py` checks the targets and
+arithmetic without a node.
 
 Each book is kept right after its sync as `synced` beside `data`. Later
 work replays everything after the sync on copies of those, without Docker

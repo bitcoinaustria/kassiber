@@ -305,9 +305,12 @@ The same choice is a review operation: `pair` with `residual`
 fingerprint like `unpair` (see [custody resolution](custody-resolution.md#resolve-with-the-cli-or-chat)).
 A reviewed bridge's suspense classifies the same way through guided gap
 review: `classify_residual` with classification `network_fee` turns the
-suspense leg into a fee leg on the rail of the source that fed it. The
-assistant uses these instead of a hand-authored `manual_bridge` component,
-under the usual plan and consent.
+suspense leg into a fee leg on the rail of the source that fed it. Either
+way, the reviewed network fee covers a separate slice of the source's
+principal. The bridged amount, the observed miner fee and that attested fee
+together make up the complete debit. Ordinary component fee legs that already
+account for an observed fee keep their existing treatment. The assistant uses
+these operations under the usual plan and consent.
 
 An attested fee is an amount the owner signs off on, so the assistant's
 direct `ui.transfers.pair` or `ui.transfers.update` call with `residual`

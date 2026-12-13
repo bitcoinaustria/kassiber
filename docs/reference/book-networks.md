@@ -101,6 +101,11 @@ reports `legacy_ledger_present` and export fails with
 data with `kassiber maintenance purge-legacy-ledger --confirm` if it is no
 longer needed.
 
+Shared transaction answers refer to Bitcoin outpoints across wallets.
+The split refuses a book with any answer history, including revisions
+that were later undone. Keep the book together or split a backup made
+before the first answer.
+
 The partition retains original immutable row IDs. Authored relationships must be
 closed within the selected connections: a custody component or other linked
 record crossing the boundary blocks export. Import batches travel with the rows
