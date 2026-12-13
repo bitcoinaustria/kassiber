@@ -21,6 +21,7 @@
     "lifo": "LIFO uses the most recent available purchases first.",
     "hifo": "HIFO uses the highest cost per unit first.",
     "lofo": "LOFO uses the lowest cost per unit first.",
+    "austrian": "Legacy holdings use the oldest purchases first (FIFO). New holdings use the moving average cost.",
     "average": "The cost basis of the units sold comes from the average price under “{{method}}”.",
     "matching": "Purchases on the same day count first, then purchases in the next 30 days. The rest uses the pool’s average cost.",
     "proceeds": "Proceeds",

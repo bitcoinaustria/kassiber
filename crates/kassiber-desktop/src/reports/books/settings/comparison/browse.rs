@@ -47,7 +47,7 @@ impl Picker {
     }
 }
 
-fn pager(
+pub(super) fn pager(
     tk: &Tk,
     key: &str,
     start: usize,

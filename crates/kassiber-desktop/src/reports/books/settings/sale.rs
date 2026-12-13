@@ -9,6 +9,8 @@ const TAG: &str = "reports.books.sale";
 pub(crate) struct State {
     generation: u64,
     year: i32,
+    requested: u64,
+    stale: bool,
     ticket: Option<crate::app::Ticket>,
     result: Value,
     error: Option<String>,
@@ -57,6 +59,8 @@ pub(crate) fn open_report(a: &mut App) {
     form(a).sale = Some(State {
         generation: a.book_generation,
         year,
+        requested: 0,
+        stale: false,
         ticket: None,
         result: Value::Null,
         error: None,
@@ -87,6 +91,27 @@ pub(crate) fn dismiss_stale(a: &mut App) -> bool {
     false
 }
 
+pub(super) fn request_selected(a: &mut App) {
+    if let Some(state) = &form(a).sale {
+        let index = state.requested;
+        request(a, index);
+    }
+}
+
+fn retry(a: &mut App) {
+    let f = form(a);
+    let Some(state) = &mut f.sale else { return };
+    if state.stale {
+        state.result = Value::Null;
+        state.error = None;
+        f.comparison.invalidate();
+        f.base = None;
+        load_settings(a);
+    } else {
+        request_selected(a);
+    }
+}
+
 pub(super) fn request(a: &mut App, index: u64) {
     let f = &a.reports.books.form;
     let (Some(base), Some(s)) = (&f.base, &f.sale) else {
@@ -100,6 +125,8 @@ pub(super) fn request(a: &mut App, index: u64) {
     }
     let ticket = a.send_ticket("ui.profiles.settings", args, TAG);
     if let Some(state) = &mut form(a).sale {
+        state.requested = index;
+        state.stale = false;
         state.ticket = Some(ticket);
         state.error = None;
         state.trial = false;
@@ -127,6 +154,10 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     };
     s.ticket = None;
     if r.error.is_some() {
+        s.stale = matches!(
+            r.error_detail["code"].as_str(),
+            Some("stale_input" | "journals_stale")
+        );
         s.error = Some(match r.error_detail["code"].as_str() {
             Some("journals_stale") => t("onboarding:books.settings.comparison.stale"),
             Some("comparison_blocked") => t("onboarding:books.settings.comparison.blocked"),
@@ -137,9 +168,16 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
         && r.data["input_version"] == base.input_version
         && r.data["planning_only"] == true
         && r.data["sale"]["year"] == s.year
+        && r.data["sale"]["index"] == s.requested
+        && r.data["sale"]["count"]
+            .as_u64()
+            .is_some_and(|n| s.requested < n || (s.requested == 0 && n == 0))
+        && r.data["snapshot_sha256"].is_string()
+        && (s.result.is_null() || s.result["snapshot_sha256"] == r.data["snapshot_sha256"])
     {
         s.result = r.data.clone();
     } else {
+        s.stale = true;
         s.error = Some(label("stale"))
     }
     true
@@ -221,7 +259,7 @@ pub(super) fn build(
                     &t("common:actions.retry"),
                     true,
                 )
-                .on_press(open_report),
+                .on_press(retry),
             ),
         );
     } else if state.ticket.is_some() {
@@ -462,6 +500,7 @@ impl Sale<'_> {
         let why = match method.as_str() {
             "fifo" | "lifo" | "hifo" | "lofo" => label(&method),
             "uk_share_matching" => label("matching"),
+            "moving_average_at" => label("austrian"),
             _ => message("average", &[("method", &model::method_label(&method))]),
         };
         let pool = match scope {
@@ -694,12 +733,46 @@ mod tests {
         assert!(sale.money(&side["gain"]).starts_with('−'));
     }
     #[test]
+    fn retry_keeps_the_failed_index_and_refreshes_only_a_stale_snapshot() {
+        let mut a = crate::app::tests::quiet_app();
+        let f = form(&mut a);
+        f.base = Some(Settings::default());
+        f.sale = Some(State {
+            generation: 0,
+            year: 2024,
+            requested: 2,
+            stale: false,
+            ticket: None,
+            result: json!({"snapshot_sha256":"old","sale":{"index":1}}),
+            error: Some("failed".into()),
+            trial: false,
+        });
+        f.comparison.submitted = json!({"pool":"wallet"});
+        retry(&mut a);
+        let f = form(&mut a);
+        assert!(f.comparison.submitted.is_object());
+        let state = f.sale.as_mut().unwrap();
+        assert_eq!(state.requested, 2);
+        assert!(state.ticket.take().is_some());
+        assert_eq!(state.result["snapshot_sha256"], "old");
+        state.stale = true;
+        retry(&mut a);
+        let f = form(&mut a);
+        assert!(f.loading.is_some() && f.base.is_none());
+        let state = f.sale.as_ref().unwrap();
+        assert_eq!(state.requested, 2);
+        assert!(state.result.is_null() && f.comparison.submitted.is_null());
+    }
+
+    #[test]
     fn switching_preview_is_local_and_book_refresh_drops_the_dialog() {
         let mut a = crate::app::tests::quiet_app();
         a.reports.report.year = Some(2024);
         form(&mut a).sale = Some(State {
             generation: a.book_generation,
             year: 2024,
+            requested: 0,
+            stale: false,
             ticket: None,
             result: json!({"sale":{"trial":{"gain":"20"}}}),
             error: None,

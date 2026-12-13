@@ -118,6 +118,12 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     if let Some(s) = b.cache.get(profile_id).cloned() {
         seed(app, s);
     }
+    load_settings(app);
+}
+
+fn load_settings(app: &mut App) {
+    let profile_id = app.reports.books.form.profile_id.clone();
+    form(app).load_error = None;
     let ticket = app.send_ticket(
         "ui.profiles.settings",
         json!({"profile_id": profile_id,"include_wallets":true}),
@@ -635,7 +641,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                             if form(app).tab == Tab::Scenarios {
                                 comparison::preview(app);
                             } else {
-                                sale::request(app, 0);
+                                sale::request_selected(app);
                             }
                         }
                     }
@@ -1920,7 +1926,7 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
                                 a.reports.books.name.text.clone(),
                             );
                             if form(a).sale.is_some() {
-                                sale::open_report(a)
+                                load_settings(a)
                             } else {
                                 open(a, &ws, &id, &name);
                             }

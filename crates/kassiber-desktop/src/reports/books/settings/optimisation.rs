@@ -94,7 +94,7 @@ pub(crate) fn page(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) 
                         &t("common:actions.retry"),
                         true,
                     )
-                    .on_press(open),
+                    .on_press(load_settings),
                 )
         } else {
             lc::inline_status(tk, t("common:state.loading"))
@@ -103,12 +103,9 @@ pub(crate) fn page(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) 
     let hidden = app.prefs.hide_sensitive();
     let c = &f.comparison;
     if f.tab == Tab::History {
-        return Some(
-            page.child(
-                panel(tk, comparison::history(tk, base, hidden, c.busy()))
-                    .key("rep-optimisation-history"),
-            ),
-        );
+        return Some(page.child(
+            panel(tk, comparison::history(tk, base, hidden, c)).key("rep-optimisation-history"),
+        ));
     }
     if base.tax_country == "at" {
         page = page.child(note(tk, &t("onboarding:books.settings.comparison.austria")));

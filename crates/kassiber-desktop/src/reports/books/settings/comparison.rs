@@ -15,6 +15,7 @@ pub(super) struct State {
     order: String,
     group: Vec<String>,
     picker: browse::Picker,
+    history_start: usize,
     positions: Vec<usize>,
     jumps: Vec<TextEdit>,
     paging: Option<(usize, usize)>,
@@ -42,6 +43,22 @@ impl State {
     pub(super) fn busy(&self) -> bool {
         self.pending.is_some()
     }
+    // A settings reload may change the snapshot and the wallet list. Keep
+    // the draft rules but discard results, pending replies and search indices.
+    pub(super) fn invalidate(&mut self) {
+        self.pending = None;
+        self.paging = None;
+        self.result = Value::Null;
+        self.submitted = Value::Null;
+        self.error = None;
+        self.picker = browse::Picker::default();
+        self.positions.clear();
+        self.jumps.clear();
+        self.details = None;
+        self.expanded = None;
+        self.references = false;
+    }
+
     fn choice(&self, base: &Settings) -> &str {
         if self.choice.is_empty() {
             if base.pool == "wallet" {
@@ -75,8 +92,8 @@ impl State {
         let k = self.choice(base);
         let mut v = match k {
             "saved" => return Some(json!("saved")),
-            k if k.starts_with("revision:") => {
-                let rev = k.strip_prefix("revision:")?.parse::<u64>().ok()?;
+            k if k.starts_with("revision:") || k.starts_with("saved:") => {
+                let rev = k.split_once(':')?.1.parse::<u64>().ok()?;
                 return base
                     .variants
                     .iter()
@@ -482,10 +499,13 @@ pub(super) fn view(
     let enabled = c.pending.is_none() && !app.reports.books.submitting;
     let k = c.choice(base);
     let pool = matches!(k, "global" | "wallet" | "group");
-    let saved = k == "saved" || k.starts_with("revision:");
+    let revision = k
+        .strip_prefix("revision:")
+        .or_else(|| k.strip_prefix("saved:"));
+    let saved = k == "saved" || revision.is_some();
     let heading = if pool {
         label("scope")
-    } else if let Some(rev) = k.strip_prefix("revision:") {
+    } else if let Some(rev) = revision {
         format!("{} · #{rev}", label("saved"))
     } else {
         title(k)
@@ -824,6 +844,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(state.rules(&base), Some(json!("revision:2")));
+        state.choice = "saved:2".into();
+        assert_eq!(state.rules(&base), Some(json!("saved:2")));
         state.choice = "revision:1".into();
         assert_eq!(state.rules(&base), None);
     }

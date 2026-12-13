@@ -51,7 +51,16 @@ pub(super) fn classification(d: &Value) -> String {
         _ => {}
     }
     if let Some(category) = d["category"].as_str() {
-        parts.push(category.to_owned());
+        parts.push(label(match category {
+            "alt_taxfree" => "altTaxFree",
+            "alt_spekulation" => "altSpeculation",
+            "neu_gain" => "newGain",
+            "neu_loss" => "newLoss",
+            "neu_swap" => "newSwap",
+            "income_general" => "generalIncome",
+            "income_capital_yield" => "capitalYield",
+            _ => "otherCategory",
+        }));
     }
     parts.join(" · ")
 }
@@ -105,9 +114,15 @@ impl View<'_> {
         if let Some(method) = &pooled {
             body = body.child(note(tk, method));
         }
+        let adjusted = rows(entries).any(|leg| leg["kind"] == "adjusted_disposal");
         let mut truncated = false;
         for leg in rows(entries) {
             let income = leg["kind"] == "income";
+            if adjusted && leg["kind"] == "disposal" {
+                body = body.child(note(tk, &label("beforeAdjustment")));
+            } else if leg["kind"] == "adjusted_disposal" {
+                body = body.child(strong(tk, label("adjustedTotal")));
+            }
             if matches!(leg["kind"].as_str(), Some("fee" | "transfer_fee")) {
                 body = body.child(strong(tk, t("transactions:type.fee")));
             }
@@ -367,6 +382,15 @@ pub(super) fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn austrian_categories_are_translated_in_the_disposal_details() {
+        let alt = classification(&json!({"category":"alt_taxfree"}));
+        let neu = classification(&json!({"category":"neu_gain"}));
+        assert_eq!(alt, label("altTaxFree"));
+        assert_ne!(alt, neu);
+        assert!(!alt.contains("alt_taxfree"));
+    }
+
     #[test]
     fn pooled_methods_do_not_attribute_average_cost_to_a_purchase() {
         assert!(pooled_method("FIFO", &Value::Null).is_none());

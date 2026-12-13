@@ -432,17 +432,21 @@ pub(in crate::reports::books::settings) fn history(
     tk: &Tk,
     base: &Settings,
     hidden: bool,
-    busy: bool,
+    c: &State,
 ) -> El {
+    let busy = c.busy();
     let mut body = col().w_full().gap(tk.r(1.25));
     if base.variants.is_empty() && base.history.is_empty() {
         return body.child(note(tk, &label("empty")));
     }
     if !base.variants.is_empty() {
-        let recent = base
+        let total = base.variants.len();
+        let start = c.history_start.min((total - 1) / 10 * 10);
+        let mut recent: Vec<El> = base
             .variants
             .iter()
             .rev()
+            .skip(start)
             .take(10)
             .map(|v| {
                 let currency = v["policy"]["fiat_currency"]
@@ -468,6 +472,23 @@ pub(in crate::reports::books::settings) fn history(
                             .min_w(0.0),
                     )
                     .child(crate::ui::table::num(tk, amount, tk.fg, hidden))
+                    .flex_wrap()
+                    .children(v["revision"].as_u64().map(|rev| {
+                        button(
+                            tk,
+                            format!("sale-compare-{rev}"),
+                            Variant::Outline,
+                            Size::Xs,
+                            None,
+                            &label("reapply"),
+                            !busy,
+                        )
+                        .on_press(move |a: &mut App| {
+                            choose(a, &format!("saved:{rev}"));
+                            show_tab(a, Tab::Scenarios);
+                            preview(a);
+                        })
+                    }))
                     .children(v["revision"].as_u64().map(|rev| {
                         button(
                             tk,
@@ -486,6 +507,17 @@ pub(in crate::reports::books::settings) fn history(
                     }))
             })
             .collect();
+        if total > 10 {
+            recent.push(browse::pager(
+                tk,
+                "books-revisions",
+                start,
+                total,
+                10,
+                !busy,
+                |app, start| form(app).comparison.history_start = start,
+            ));
+        }
         body = body.child(section(
             tk,
             "books-variant-revisions",
