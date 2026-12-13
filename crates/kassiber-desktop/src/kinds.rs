@@ -13,6 +13,18 @@
 use crate::daemon::DaemonError;
 
 pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
+    "ui.wallets.configuration",
+    "ui.wallets.inspection",
+    #[cfg(feature = "pro")]
+    "ui.wallets.draft",
+    #[cfg(feature = "pro")]
+    "ui.wallets.policy",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signatures",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signers",
+    #[cfg(feature = "pro")]
+    "ui.wallets.broadcast",
     "ui.chain_analysis.ai_context",
     "ui.chain_analysis.query",
     "ui.chain_analysis.entropy",

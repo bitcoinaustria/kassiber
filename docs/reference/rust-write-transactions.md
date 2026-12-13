@@ -190,6 +190,11 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/analysis_index/views.rs` | `with_read` | `SAVEPOINT` | read |
 | `wallets/src/analysis_index/sources.rs` | `build_index_at` | `SAVEPOINT` | read |
 | `wallets/src/key_exposure.rs` | `report` | `SAVEPOINT`, released without writes | read |
+| `wallets/src/draft.rs` (Pro) | `build` | deferred snapshot for the unsigned PSBT and matching signer labels, rolled back without writes | read |
+| `wallets/src/draft/signers.rs` | `apply`, `record` | `write_transaction` for account creation, signer names and verification records in both editions and for payment state in Pro. Listing and configuration export use `read_snapshot`. | write |
+| `wallets/src/draft/signers/transactions.rs` | `inspect`, `statuses` | `read_snapshot` for status and receipt pages. Explicit `verify_transaction` resolves the outgoing row and policy and records the verified witness under `write_transaction`. | read / write |
+| `wallets/src/draft/accounts.rs` | `dispatch`, `attach_created` | `read_snapshot` for options, group balances and activity. `write_transaction` binds the roster and revision before save or dissolve. Attaching a new account shares the creation transaction. | read / write |
+| `wallets/src/draft/queue.rs` (Pro) | `dispatch` | shares the signer transaction for revision checks, revalidation, saving and removal | write |
 | `wallets/src/analysis_ops.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/analysis_ops/sources.rs` | `run` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
 | `wallets/src/btcpay/provenance.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |

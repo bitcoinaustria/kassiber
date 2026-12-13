@@ -173,3 +173,22 @@ fn book_bound_writes_are_told_apart_from_reads_and_machine_kinds() {
         assert!(!is_book_mutation(k), "{k}");
     }
 }
+
+#[test]
+fn payments_require_a_pro_build_and_a_book_scope() {
+    let kind = "ui.wallets.inspection";
+    assert!(check(kind, false).is_ok() && is_book_mutation(kind));
+    assert!(!ALLOWED_WHILE_LOCKED.contains(&kind) && !is_read(kind));
+    for kind in [
+        "ui.wallets.policy",
+        "ui.wallets.draft",
+        "ui.wallets.signatures",
+        "ui.wallets.signers",
+        "ui.wallets.broadcast",
+    ] {
+        assert_eq!(check(kind, false).is_ok(), cfg!(feature = "pro"));
+        assert!(!ALLOWED_WHILE_LOCKED.contains(&kind));
+        assert!(is_book_mutation(kind));
+        assert!(!is_read(kind));
+    }
+}

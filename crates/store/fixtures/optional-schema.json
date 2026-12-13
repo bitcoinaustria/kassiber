@@ -1,5 +1,55 @@
 {
   "format_version": 1,
+  "bitcoin_accounts": [
+    [
+      "index",
+      "idx_bitcoin_accounts_group",
+      "bitcoin_account_memberships",
+      "CREATE INDEX idx_bitcoin_accounts_group ON bitcoin_account_memberships(profile_id, group_id)"
+    ],
+    [
+      "table",
+      "bitcoin_account_memberships",
+      "bitcoin_account_memberships",
+      "CREATE TABLE bitcoin_account_memberships (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, group_id TEXT NOT NULL, label TEXT NOT NULL, binding TEXT NOT NULL, revision TEXT NOT NULL)"
+    ]
+  ],
+  "bitcoin_proposals": [
+    [
+      "table",
+      "bitcoin_proposals",
+      "bitcoin_proposals",
+      "CREATE TABLE bitcoin_proposals (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, review_id TEXT NOT NULL, revision TEXT NOT NULL, proposal TEXT NOT NULL, progress TEXT NOT NULL, partial BLOB)"
+    ]
+  ],
+  "bitcoin_signer_lookup": [
+    [
+      "index",
+      "idx_bitcoin_signer_names",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_names ON bitcoin_signer_events(wallet_id, policy, profile_id, id) WHERE kind='names'"
+    ],
+    [
+      "index",
+      "idx_bitcoin_signer_txid",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_txid ON bitcoin_signer_events(wallet_id, policy, profile_id, txid, id, kind)"
+    ]
+  ],
+  "bitcoin_signers": [
+    [
+      "index",
+      "idx_bitcoin_signer_events_wallet",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_events_wallet ON bitcoin_signer_events(wallet_id, policy, id)"
+    ],
+    [
+      "table",
+      "bitcoin_signer_events",
+      "bitcoin_signer_events",
+      "CREATE TABLE bitcoin_signer_events (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, policy TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('names','psbt','witness')), evidence TEXT, txid TEXT, names_json TEXT NOT NULL, recorded_at TEXT NOT NULL, UNIQUE(wallet_id,policy,kind,evidence))"
+    ]
+  ],
   "bank_statements": [
     [
       "index",

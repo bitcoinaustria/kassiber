@@ -7,7 +7,7 @@ persistence and privacy contracts that the replacement must preserve.
 
 > **Python removed.** The observers were first built in the Python backend on
 > the `bdkpython` 3.0.0 and `lwk` 0.18.0 bindings. The Rust backend
-> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 3.2.1 in
+> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 4.0.0-alpha.0 in
 > `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.20.0 in `lwk.rs`) over Kassiber's
 > own transports (`kassiber-net`), with the named compatibility fetchers in
 > `fetch/`. It keeps the Python binding's stored values, so older books
@@ -645,9 +645,13 @@ or network access:
   `ui.wallets.preview_descriptor` and `ui.wallets.detect_script_types` via
   `_wallet_config_from_ui_args`, `_apply_wallet_material_config`,
   `_preview_descriptor_payload` and `_detect_script_types_payload`.
-- JSON/Core/Sparrow-style descriptor exports and free-form descriptor files via
-  `wallet_setup.normalize_wallet_material`.
-- BSMS descriptor records via `parse_bsms_descriptor_record`.
+- Public [coordinator formats](kassiber-pro.md#offline-devices-and-recovery)
+  via `material::normalize` and `interchange`. Core lists are paired using
+  the full policy, including the receive and change branches.
+- BSMS descriptor records via `material::bsms_for`, with first-address verification.
+- In both desktop editions, `ui.wallets.configuration` previews public
+  accounts and rechecks the reviewed branches before creating a descriptor
+  wallet. The desktop reads USB accounts only on explicit request.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input.
   When the user requests script-type detection for a bare xpub, Esplora probes

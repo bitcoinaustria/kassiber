@@ -308,6 +308,42 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
                 .push((*row).clone());
         }
     }
+    // A display group connects no accounting components. Keep only the
+    // selected accounts and bind the partition preview to their memberships.
+    if kassiber_store::optional::present(conn, kassiber_store::optional::BITCOIN_ACCOUNTS)
+        .map_err(storage_error)?
+    {
+        let memberships: Vec<_> = rows(
+            conn,
+            "SELECT * FROM bitcoin_account_memberships WHERE profile_id=? ORDER BY wallet_id",
+            [profile],
+        )?
+        .into_iter()
+        .filter(|r| selected.contains(&text(r, "wallet_id")))
+        .collect();
+        if !memberships.is_empty() {
+            tables.push(("bitcoin_account_memberships", memberships.clone()));
+            kept.push(("bitcoin_account_memberships", memberships));
+        }
+    }
+    // Signer events belong only to their wallet. Never interpret a signer's
+    // display name or a local integer event ID as a cross-wallet reference.
+    if kassiber_store::optional::present(conn, kassiber_store::optional::BITCOIN_SIGNERS)
+        .map_err(storage_error)?
+    {
+        let events: Vec<_> = rows(
+            conn,
+            "SELECT * FROM bitcoin_signer_events WHERE profile_id=? ORDER BY id",
+            [profile],
+        )?
+        .into_iter()
+        .filter(|r| selected.contains(&text(r, "wallet_id")))
+        .collect();
+        if !events.is_empty() {
+            tables.push(("bitcoin_signer_events", events.clone()));
+            kept.push(("bitcoin_signer_events", events));
+        }
+    }
     let kept_ids: BTreeMap<_, BTreeSet<_>> = kept
         .iter()
         .map(|(t, rs)| {
@@ -546,6 +582,20 @@ pub fn export(
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE")
         .map_err(sql_error)?;
     for (table, rs) in &kept {
+        if *table == "bitcoin_account_memberships" {
+            kassiber_store::optional::ensure(
+                target_conn,
+                kassiber_store::optional::BITCOIN_ACCOUNTS,
+            )
+            .map_err(storage_error)?;
+        }
+        if *table == "bitcoin_signer_events" {
+            kassiber_store::optional::ensure(
+                target_conn,
+                kassiber_store::optional::BITCOIN_SIGNERS,
+            )
+            .map_err(storage_error)?;
+        }
         for row in rs {
             let mut row = row.clone();
             if *table == "transaction_edit_events" {

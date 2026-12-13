@@ -11,6 +11,12 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
     let wallet_material = d::field(args, "wallet_material");
     if !wallet_material.is_empty() {
         let material = material::normalize(&wallet_material, args).map_err(d::Error::into_app)?;
+        if material["descriptor_source"] == "bsms"
+            && !descriptor.is_empty()
+            && descriptor != d::field(&material, "descriptor")
+        {
+            return Err(AppError::new("validation", "BSMS descriptor override"));
+        }
         if let Some(network) = material.get("network") {
             config["network"] = network.clone();
         }
@@ -127,7 +133,18 @@ mod tests {
             serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
         let mut failures = vec![];
         for case in vectors["previews"].as_array().unwrap() {
-            let actual = match preview(&case["args"]) {
+            let mut args = case["args"].clone();
+            let field = if args.get("wallet_material").is_some() {
+                "wallet_material"
+            } else {
+                "descriptor"
+            };
+            if let Some(record) = args.get_mut(field) {
+                material::bsms_vector(&vectors, case, record, || {
+                    preview(&case["args"]).err().unwrap()
+                });
+            }
+            let actual = match preview(&args) {
                 Ok(value) => {
                     json!({"ok":serde_json::from_str::<Value>(&kassiber_pyjson::dumps(&value, &Default::default()).unwrap()).unwrap()})
                 }

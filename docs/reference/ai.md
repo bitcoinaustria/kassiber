@@ -2115,6 +2115,22 @@ rather than assume it is complete. Details:
 [imports](imports.md#onboarding-an-unsupported-exchange-with-the-assistant) and
 [wallet completeness](imports.md#wallet-completeness-and-scan-bounds).
 
+`ui_wallets_list` can include a local `wallet_group` with only its `id`
+and `label` on each grouped Bitcoin account. Use the individual wallet ID
+for reads and sync. Never count the parent as another balance or infer
+shared keys, ownership, internal transfers or authority from membership.
+The user can change membership in the desktop's
+[account manager](kassiber-pro.md#group-accounts-under-a-wallet).
+
+In either desktop edition, direct the user to **Add connection** to read
+a public account from a device or import a wallet configuration. They
+choose the account and review its derivation locally. An outgoing payment's
+**Signatures** section shows saved checks in this book. These checks do
+not identify a person or establish signing order. The Assistant and MCP
+cannot access signer names, checks, public keys, descriptors, device
+operations, payment drafts or broadcast. Never request a seed, extended
+public key, QR payload or wallet file in chat.
+
 `ui_sources_coverage` reads how current each source is for a period end (live
 sync, file snapshot, hybrid, or manual; `covered_through`, `freshness_state`,
 and the one action that fixes it). Before saying a report for a period is

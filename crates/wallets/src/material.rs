@@ -3,7 +3,7 @@ use crate::descriptors::{self as d, Error, Result};
 use kassiber_envelope::AppError;
 use serde_json::{json, Value};
 
-fn validation(message: impl Into<String>) -> Error {
+pub(crate) fn validation(message: impl Into<String>) -> Error {
     AppError::new("validation", message).into()
 }
 fn invalid_script(kind: &str) -> Error {
@@ -51,6 +51,12 @@ fn looks_like(text: &str) -> bool {
     .any(|p| text.to_lowercase().starts_with(p))
 }
 pub fn bsms(text: &str) -> Result<Option<Value>> {
+    bsms_for(text, &Value::Null)
+}
+
+/// Bind the coordinator record to the selected chain, network and change
+/// branch before normalization discards the coordinator's address.
+pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     let lines = lines(text);
     if !lines
         .first()
@@ -58,10 +64,53 @@ pub fn bsms(text: &str) -> Result<Option<Value>> {
     {
         return Ok(None);
     }
-    if lines.len() < 4 {
+    if lines.len() != 4 {
         return Err(AppError::new("validation","Incomplete BSMS descriptor record").with_hint("Paste the plaintext coordinator descriptor record, not an encrypted .dat payload.").into());
     }
-    let descriptor = &lines[1];
+    // The address is part of the BSMS record. Verify it before any caller
+    // discards the original text, including CLI and desktop normalization.
+    let checked = |record: Value| -> Result<Option<Value>> {
+        let mut config = validate(record.clone())?;
+        let expected = &lines[3];
+        let change = d::field(options, "change_descriptor");
+        if !change.is_empty() && change != d::field(&record, "change_descriptor") {
+            return Err(validation("BSMS change descriptor override"));
+        }
+        let chain = d::field(options, "chain");
+        if !chain.is_empty() && d::normalize_chain(&chain)? != "bitcoin" {
+            return Err(validation("BSMS requires a Bitcoin wallet"));
+        }
+        let network = d::field(options, "network");
+        if !network.is_empty() {
+            config["network"] = json!(network);
+        } else if expected.starts_with("bcrt1") {
+            config["network"] = json!("regtest");
+        } else if expected.starts_with("tb1") || expected.starts_with(['m', 'n', '2']) {
+            config["network"] = json!("test");
+        }
+        let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
+        let rows = plan.derive(Some(0), 0, 1)?;
+        if plan.chain != "bitcoin"
+            || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
+        {
+            return Err(validation(
+                "BSMS first address does not match the descriptor",
+            ));
+        }
+        Ok(Some(record))
+    };
+    let descriptor = if let Some((body, supplied)) = lines[1].split_once('#') {
+        if miniscript::descriptor::checksum::desc_checksum(body)
+            .ok()
+            .as_deref()
+            != Some(supplied)
+        {
+            return Err(validation("Invalid BSMS descriptor checksum"));
+        }
+        body
+    } else {
+        lines[1].as_str()
+    };
     if !looks_like(descriptor) {
         return Err(
             AppError::new("validation", "BSMS key records are not wallet descriptors")
@@ -75,9 +124,9 @@ pub fn bsms(text: &str) -> Result<Option<Value>> {
                 "BSMS descriptor template requires path restrictions",
             ));
         }
-        return Ok(Some(
+        return checked(
             json!({"descriptor":descriptor,"descriptor_source":"bsms","synthesize_change":false}),
-        ));
+        );
     }
     let restrictions: Vec<_> = lines[2]
         .split(',')
@@ -111,30 +160,36 @@ pub fn bsms(text: &str) -> Result<Option<Value>> {
     if restrictions.len() > 1 {
         result["change_descriptor"] = json!(descriptor.replace("/**", restrictions[1]));
     }
-    Ok(Some(result))
+    checked(result)
 }
-fn first(payload: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
+fn unique_field(payload: &Value, keys: &[&str]) -> Result<Option<String>> {
+    let mut values = keys.iter().filter_map(|key| {
         payload
             .get(key)
             .and_then(Value::as_str)
             .map(kassiber_pytext::strip)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
-    })
+    });
+    let field = values.next();
+    if values.next().is_some() {
+        return Err(validation("Ambiguous descriptor fields"));
+    }
+    Ok(field)
 }
-fn from_json(payload: &Value) -> Option<Value> {
-    let mut receive = first(
+fn from_json(payload: &Value) -> Result<Option<Value>> {
+    let receive = unique_field(
         payload,
         &[
             "descriptor",
+            "recv_descriptor",
             "receive_descriptor",
             "external_descriptor",
             "receive",
             "external",
         ],
-    );
-    let mut change = first(
+    )?;
+    let change = unique_field(
         payload,
         &[
             "change_descriptor",
@@ -142,23 +197,35 @@ fn from_json(payload: &Value) -> Option<Value> {
             "change",
             "internal",
         ],
-    );
-    if let Some(descriptors) = payload.get("descriptors").and_then(Value::as_array) {
-        for item in descriptors {
-            if item.get("active") == Some(&Value::Bool(false)) {
-                continue;
-            }
-            let descriptor = first(item, &["desc", "descriptor"]);
-            if item.get("internal").is_some_and(d::truthy) {
-                if change.is_none() {
-                    change = descriptor;
-                }
-            } else if receive.is_none() {
-                receive = descriptor;
-            }
+    )?;
+    if payload.get("extendedPublicKeys").is_some() || payload.get("wallet_type").is_some() {
+        if receive.is_some() || change.is_some() || payload.get("descriptors").is_some() {
+            return Err(validation("Mixed wallet formats"));
         }
+        return crate::interchange::json_wallet(payload).map(Some);
     }
-    receive.map(|receive| pair(receive, change))
+    if let Some(rows) = payload
+        .get("descriptors")
+        .or_else(|| payload.is_array().then_some(payload))
+    {
+        if receive.is_some() || change.is_some() {
+            return Err(validation("Mixed wallet formats"));
+        }
+        let mut pairs = crate::interchange::core(
+            rows.as_array()
+                .ok_or_else(|| validation("Invalid descriptor list"))?,
+        )?;
+        if pairs.len() != 1 {
+            return Err(validation(
+                "Select one account from the descriptor list before importing",
+            ));
+        }
+        let mut v = pairs.remove(0);
+        v.as_object_mut().unwrap().remove("kind");
+        v.as_object_mut().unwrap().remove("origin");
+        return Ok(Some(v));
+    }
+    Ok(receive.map(|receive| pair(receive, change)))
 }
 fn pair(receive: String, change: Option<String>) -> Value {
     let mut result = json!({"descriptor":receive});
@@ -167,7 +234,19 @@ fn pair(receive: String, change: Option<String>) -> Value {
     }
     result
 }
-fn from_text(text: &str) -> Option<Value> {
+fn from_text(text: &str) -> Result<Option<Value>> {
+    if text.starts_with("addwallet ") {
+        let (_, body) = text
+            .split_once('&')
+            .ok_or_else(|| validation("Invalid Specter DIY configuration"))?;
+        return Ok(Some(pair(body.trim().to_owned(), None)));
+    }
+    if lines(text)
+        .iter()
+        .any(|l| l.to_ascii_lowercase().starts_with("policy:"))
+    {
+        return crate::interchange::multisig_file(text).map(Some);
+    }
     let mut receive = None;
     let mut change = None;
     let mut descriptors = vec![];
@@ -183,7 +262,12 @@ fn from_text(text: &str) -> Option<Value> {
             ]
             .contains(&key.as_str())
             {
-                receive = Some(kassiber_pytext::strip(value).to_owned());
+                if receive
+                    .replace(kassiber_pytext::strip(value).to_owned())
+                    .is_some()
+                {
+                    return Err(validation("Duplicate descriptor field"));
+                }
                 continue;
             }
             if [
@@ -194,7 +278,12 @@ fn from_text(text: &str) -> Option<Value> {
             ]
             .contains(&key.as_str())
             {
-                change = Some(kassiber_pytext::strip(value).to_owned());
+                if change
+                    .replace(kassiber_pytext::strip(value).to_owned())
+                    .is_some()
+                {
+                    return Err(validation("Duplicate descriptor field"));
+                }
                 continue;
             }
         }
@@ -202,9 +291,16 @@ fn from_text(text: &str) -> Option<Value> {
             descriptors.push(line);
         }
     }
-    receive
+    if (!descriptors.is_empty() && (receive.is_some() || change.is_some())) || descriptors.len() > 3
+    {
+        return Err(validation("Select one unambiguous wallet configuration"));
+    }
+    if descriptors.len() == 3 {
+        return crate::interchange::sparrow(&descriptors).map(Some);
+    }
+    Ok(receive
         .or_else(|| descriptors.first().cloned())
-        .map(|receive| pair(receive, change.or_else(|| descriptors.get(1).cloned())))
+        .map(|receive| pair(receive, change.or_else(|| descriptors.get(1).cloned()))))
 }
 fn decode(key: &str) -> Result<Vec<u8>> {
     if key
@@ -225,10 +321,48 @@ fn decode(key: &str) -> Result<Vec<u8>> {
         }
     }
 }
+fn contains_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(o) => o.iter().any(|(k, v)| {
+            (!v.is_null()
+                && matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "xprv"
+                        | "seed"
+                        | "mnemonic"
+                        | "passphrase"
+                        | "private_key"
+                        | "xpriv"
+                        | "privkey"
+                ))
+                || contains_secret(v)
+        }),
+        Value::Array(a) => a.iter().any(contains_secret),
+        _ => false,
+    }
+}
 fn validate(value: Value) -> Result<Value> {
     d::assert_standalone_watch_only(&d::field(&value, "xpub"))?;
     d::assert_watch_only(&d::field(&value, "descriptor"))?;
     d::assert_watch_only(&d::field(&value, "change_descriptor"))?;
+    let r = d::field(&value, "descriptor");
+    let c = d::field(&value, "change_descriptor");
+    if !r.starts_with("ct(") && !r.starts_with("el") && !r.starts_with("blinded(") {
+        for text in [&r, &c] {
+            if let Some((body, checksum)) = text.split_once('#') {
+                if miniscript::descriptor::checksum::desc_checksum(body)
+                    .ok()
+                    .as_deref()
+                    != Some(checksum)
+                {
+                    return Err(validation("Invalid descriptor checksum"));
+                }
+            }
+        }
+        if !c.is_empty() && (r.contains("/0/*") || c.contains("/1/*") || r.contains("/<0;1>/*")) {
+            crate::interchange::check_pair(&r, &c)?;
+        }
+    }
     Ok(value)
 }
 
@@ -241,14 +375,20 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
     }
     d::assert_standalone_watch_only(material)?;
     if let Ok(payload) = serde_json::from_str::<Value>(material) {
-        if let Some(parsed) = from_json(&payload) {
+        if contains_secret(&payload) {
+            return Err(validation("Only public wallet configurations are accepted"));
+        }
+        if let Some(parsed) = from_json(&payload)? {
             return validate(parsed);
         }
     }
-    if let Some(parsed) = bsms(material)? {
+    if material.starts_with('[') && material.contains(']') {
+        return validate(crate::interchange::origin_account(material)?);
+    }
+    if let Some(parsed) = bsms_for(material, options)? {
         return validate(parsed);
     }
-    if let Some(parsed) = from_text(material) {
+    if let Some(parsed) = from_text(material)? {
         return validate(parsed);
     }
     let prefix = material.get(..4).unwrap_or(material);
@@ -304,6 +444,51 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
     Err(AppError::new("validation","Unsupported wallet export format").with_hint("Paste a descriptor, a BSMS descriptor record, Bitcoin Core descriptor JSON, Sparrow-style descriptor text, or a ypub/zpub/upub/vpub key.").into())
 }
 
+/// The legacy BSMS examples used a placeholder. Check its rejection before
+/// exercising the original projection with the address from the frozen plan.
+#[cfg(test)]
+pub(crate) fn bsms_vector(
+    vectors: &Value,
+    case: &Value,
+    input: &mut Value,
+    check: impl FnOnce() -> AppError,
+) {
+    let name = case["name"].as_str().unwrap();
+    let name = name
+        .strip_prefix("plan-")
+        .or_else(|| name.strip_prefix("material-"))
+        .unwrap_or(name);
+    if !matches!(name, "bsms-/0/*,/1/*" | "bsms-/0/*") {
+        return;
+    }
+    let err = check();
+    assert_eq!(err.code, "validation");
+    let prefix = if case["name"].as_str().unwrap().starts_with("plan-") {
+        "Could not parse descriptor: "
+    } else {
+        ""
+    };
+    assert_eq!(
+        err.message,
+        format!("{prefix}BSMS first address does not match the descriptor")
+    );
+    let plan = vectors["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap();
+    let address = plan["expected"]["ok"]["targets"][0]["address"]
+        .as_str()
+        .unwrap();
+    let record = input
+        .as_str()
+        .unwrap()
+        .strip_suffix("first-address")
+        .unwrap();
+    *input = json!(format!("{record}{address}"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,7 +497,14 @@ mod tests {
         let vectors: Value =
             serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
         for case in vectors["materials"].as_array().unwrap() {
-            let actual = match normalize(case["material"].as_str().unwrap(), &case["options"]) {
+            let mut input = case["material"].clone();
+            bsms_vector(&vectors, case, &mut input, || {
+                normalize(case["material"].as_str().unwrap(), &case["options"])
+                    .err()
+                    .unwrap()
+                    .into_app()
+            });
+            let actual = match normalize(input.as_str().unwrap(), &case["options"]) {
                 Ok(v) => json!({"ok":v}),
                 Err(e) => e.projection(),
             };

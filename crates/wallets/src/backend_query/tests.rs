@@ -284,6 +284,46 @@ fn electrum_reply(id: u64, result: Value) -> (usize, String) {
 }
 
 #[test]
+fn electrum_histogram_is_bounded_and_checks_the_whole_volume() {
+    let rows = (1..=42)
+        .rev()
+        .map(|n| json!([n, 10_000]))
+        .collect::<Vec<_>>();
+    let mut broken = rows.clone();
+    broken.push(json!([3]));
+    for (input, valid) in [
+        (json!(rows), true),
+        (json!([[1, u64::MAX], [0, 2]]), false),
+        (json!(broken), false),
+        (json!([[1, 200], [2, 25]]), false),
+        (json!([[-1, 50]]), false),
+        (json!([[5, 0]]), false),
+        (json!([["missing", 20]]), false),
+        (json!({}), false),
+    ] {
+        let server = FakeElectrum::script(vec![
+            electrum_reply(1, json!(["Fulcrum 1.11", "1.4"])),
+            electrum_reply(2, input),
+        ])
+        .unwrap();
+        let backend = json!({"name":"f","kind":"electrum","url":server.url()});
+        let response = ask(&backend, json!({"question":"mempool"}));
+        if valid {
+            let answer = &response.unwrap()["answer"];
+            assert_eq!(answer["vsize"], 420_000);
+            assert_eq!(answer["fee_histogram"].as_array().unwrap().len(), 40);
+        } else {
+            assert!(response.is_err());
+        }
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        let query: Value = serde_json::from_str(&requests[1]).unwrap();
+        assert_eq!(query["method"], "mempool.get_fee_histogram");
+        assert_eq!(query["params"], json!([]));
+    }
+}
+
+#[test]
 fn electrum_tip_decodes_the_header() {
     let server = FakeElectrum::script(vec![
         electrum_reply(1, json!(["Fulcrum 1.11", "1.4"])),

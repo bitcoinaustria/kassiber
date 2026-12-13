@@ -298,6 +298,7 @@ fn list(conn: &Connection, profile: &str) -> Result<Py, AppError> {
             ("created_at", s(w.created_at)),
         ]));
     }
+    crate::draft::accounts::annotate(conn, profile, &mut out)?;
     Ok(Py::List(out))
 }
 /// `repo.accounts.resolve_account(...)["id"]`: exact id, then code, then a

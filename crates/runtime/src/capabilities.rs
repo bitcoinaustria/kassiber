@@ -295,7 +295,9 @@ const DAEMON_ADMIN_KINDS: &str = "
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
-fn registry(groups: [(Capability, &'static str); 4]) -> HashMap<&'static str, Capability> {
+fn registry<const N: usize>(
+    groups: [(Capability, &'static str); N],
+) -> HashMap<&'static str, Capability> {
     let mut registry = HashMap::new();
     for (capability, paths) in groups {
         for path in paths.split_whitespace() {
@@ -333,6 +335,12 @@ fn daemon_registry() -> &'static HashMap<&'static str, Capability> {
                 DAEMON_ACCOUNTING_DECISION_KINDS,
             ),
             (Capability::Admin, DAEMON_ADMIN_KINDS),
+            (Capability::Admin, "ui.wallets.inspection ui.wallets.configuration"),
+            #[cfg(feature = "pro")]
+            (
+                Capability::Admin,
+                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signers ui.wallets.broadcast",
+            ),
         ])
     })
 }

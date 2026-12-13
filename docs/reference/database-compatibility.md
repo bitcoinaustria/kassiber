@@ -969,6 +969,38 @@ them its journals are unaffected. BTCPay's own provenance stays in
 `btcpay_provenance_records`; moving it into this group is a follow-up
 (TODO.md).
 
+The `bitcoin_accounts` group adds `bitcoin_account_memberships` and its
+group index on the first explicit account grouping. Each wallet ID can
+belong to one group. The rows hold the profile, group ID, display name,
+account binding digest and membership revision. The editor checks the
+current wallet roster and network before a write. Grouping and dissolving
+do not modify accounting inputs. Ordinary reset keeps the rows. Wiping
+the book removes them, and deleting an account removes its membership.
+Network partitions bind the selected rows into the plan digest and copy
+only memberships for selected accounts. A remaining single account can
+still be ungrouped. Existing books without this group retain their layout.
+
+The `bitcoin_signers` group adds `bitcoin_signer_events` and its wallet
+index on the first saved name or [verified signature](kassiber-pro.md#signers-and-history)
+in either edition. The companion `bitcoin_signer_lookup` group contains
+two indexes for transaction ID and current-name lookups. A book with the
+original signer schema alone is admitted and adds both indexes on its
+next signer write. A partial or drifted index group fails admission.
+Review, unsigned export and listing an unnamed wallet leave the layout
+unchanged. Both current builds admit the group. Older Rust builds refuse
+books containing it. These append-only records have no journal, custody,
+ownership or report effect and do not advance the journal input version.
+Reset book data keeps the history. Wiping the book or deleting its wallet
+removes the records. Network partition exports bind the selected wallets'
+records into the plan digest and include only those records.
+
+The optional `bitcoin_proposals` table is created on the first explicit
+**Hold for later**. Both current builds accept it. Older builds may refuse
+the book. It holds a single reviewed proposal, revision, progress summary
+and optional partial PSBT per wallet. A normal reset keeps the row but can
+invalidate its review. Wiping the book or deleting the wallet removes it.
+Network partition exports omit pending payments. Full backups include them.
+
 ## Testnet4 network bindings
 
 `book_network_bindings.environment` carries a CHECK listing `main`, `test`

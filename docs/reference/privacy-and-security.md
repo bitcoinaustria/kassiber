@@ -114,6 +114,7 @@ configurable.
 | Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, beside a sync error caused by an untrusted or changed certificate, or in the Add backend form after its connection test failed on the certificate) | only that saved backend's server, through its configured proxy; for a backend being added, only the form's endpoint through the form's proxy (and **Trust this server** then re-runs the form's connection test with the pin) | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Trusting a new backend's certificate saves no backend. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
 | `wallets sync` against the built-in `mempool` backend | `https://mempool.bitcoin-austria.at/api` (Bitcoin Austria) | Esplora over HTTPS | IP, User-Agent, scripthashes, query timing, descriptor scan shape |
 | `wallets sync` against the built-in `fulcrum` default | `ssl://index.bitcoin-austria.at:50002` (Bitcoin Austria) | Electrum JSON-RPC over TLS | IP, queried scripthashes, query timing |
+| Pro desktop **Broadcast Transaction** after external signing and slider confirmation | the reviewed wallet's named Electrum server | Electrum TCP or TLS through its configured route, subject to offline mode and `KASSIBER_NO_EGRESS` | IP or proxy address, timing, genesis and checkpoint heights, input scripthashes and the complete signed transaction. For RBF and CPFP this also reveals the parent transaction ID and the script hashes checked for its history and unspent outputs. |
 | `wallets sync` against the built-in `liquid` default | `ssl://les.bullbitcoin.com:995` (BullBitcoin) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
 | `wallets sync` against the built-in `liquid-blockstream` default | `ssl://blockstream.info:995` (Blockstream) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
 | `wallets sync` against a user-configured Esplora backend | your configured URL | Esplora over HTTP(S) | same categories as `mempool` above |
@@ -136,7 +137,7 @@ configurable.
 | A CLI proxy provider (`kind: "cli_proxy"`, [CLI proxy providers](ai-cli-proxy.md)): **Test & discover** in its provider form, **Refresh models** on its Settings row, saving a new CLI proxy or one whose address or key changed (one listing as part of that save), `kassiber ai models` or `kassiber ai providers test`, and chats with it, after acknowledgement | the proxy's base URL you entered (no default address; typically loopback or a tailnet host) | `GET /v1/models` with the proxy's optional client key as `Authorization: Bearer`, then, for a chat or a test with a model, `/v1/responses` (Codex models) or `/v1/chat/completions` (every other known family), always with `store: false` | IP, the client key, request timing, the model list request, and, for chats, the prompt and tool context; the proxy forwards prompts to the upstream services of the subscriptions signed in to it (Anthropic, OpenAI, Google, …) under those accounts. Never on launch, display reads, Settings, idle or provider edits that keep the address and key; the management API and its key are never used. A chat reads each model's format from the list saved by the last of these explicit actions and contacts nothing to find it |
 | A Claude chat turn the user sends with **Fast** on (the `opus` alias, Claude Code 2.1.205 or later), in the desktop or with `kassiber chat --fast` | `api.anthropic.com`, Claude Code's own fast-mode availability check, in addition to the CLI's normal inference destination; the check does not follow `ANTHROPIC_BASE_URL`, so it leaves even when inference goes through a gateway | HTTPS from the Claude CLI process, through the CLI's configured HTTP proxy, with the CLI's credential | IP, request timing, the Claude account or key, and that fast mode was requested. Kassiber passes `fastMode: true` only on such a turn; status checks and model listing pass no fast setting, and every other turn passes `fastMode: false`, so none of them turns fast mode on in the CLI |
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
-| A network question to one Bitcoin backend: the assistant's `ui.backends.query` after the user approves that call, an MCP agent's `backends_query` (row below), or a direct `ui.backends.query` daemon request | only the named backend, else the book's default; a Bitcoin Core RPC, Esplora or Electrum backend, never Liquid, BTCPay, Lightning or exchanges, and no fallback to another server | that backend's configured transport and proxy, with the fixed reads listed in [asking a backend](backends.md#asking-a-backend); each request at most 10 seconds, 30 seconds in all | IP, request timing, and which question was asked: a block height or hash, or a txid, tells that server what the user looked up. A question the backend kind cannot answer contacts nothing. Never an automatic context read; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
+| A network question to one Bitcoin backend from Pro’s **Fetch fees & mempool** (the wallet’s named Electrum server, fee targets and aggregate histogram only), the assistant's `ui.backends.query` after the user approves that call, an MCP agent's `backends_query` (row below), or a direct `ui.backends.query` daemon request | only the named backend, else the book's default; a Bitcoin Core RPC, Esplora or Electrum backend, never Liquid, BTCPay, Lightning or exchanges, and no fallback to another server | that backend's configured transport and proxy, with the fixed reads listed in [asking a backend](backends.md#asking-a-backend); each request at most 10 seconds, 30 seconds in all | IP, request timing, and which question was asked: a block height or hash, or a txid, tells that server what the user looked up. A question the backend kind cannot answer contacts nothing. Never an automatic context read; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
 | A holdings check of one chain-synced wallet: `kassiber wallets checkpoints check`, the assistant's `ui.wallets.checkpoints.check` after the user approves that call, an MCP agent's `wallets_checkpoints_check`, or a direct daemon request ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)) | only the named backend, else the book's default; Bitcoin Core RPC, Esplora or Electrum on the wallet's network, no fallback | that backend's protocol (`gettxout` per coin; Esplora `scripthash/<hash>/utxo` or Electrum `blockchain.scripthash.listunspent` per known script; the tip before and after) | the backend learns every coin (Core) or every script (Esplora, Electrum) the book knows for that wallet, linked to one connection; use your own node |
 | consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.reports.lightning_profitability`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. A tool that leaves the machine always prompts, even when it changes nothing, and is never chosen by the assistant's automatic context reads |
 | An external agent's MCP tool call, only at the user's chosen MCP grant of `operator` or above, approved by the agent host: `wallets_sync`, `maintenance_run`, `rates_rebuild`, `rates_latest`, `connections_node_snapshot`, `reports_lightning_profitability`, `backends_query`, `wallets_checkpoints_check`, and with full agent access `chain_analysis_acquire_apply`, `chain_analysis_sources_run`. Two of them only grant later egress: `maintenance_configure` can turn on the book's background refresh and report-read sync, whose rows above then apply to the desktop, and `chain_analysis_sources_authorize` stores a recurring acquisition permission the desktop daemon then uses under the acquisition row above | the backends/rate sources of the rows above | as in those rows | as in those rows. These tools carry `openWorldHint: true`; offline mode and `KASSIBER_NO_EGRESS` still block them. Launch, `server/discover`, `tools/list`, and every other tool make no request at any grant, even with the book's report-read sync enabled, and a `read` grant reaches none of these tools. See [MCP](mcp.md) |
@@ -1517,6 +1518,136 @@ marker rather than claiming visibility into child sockets. Raw output and
 command details are excluded from errors. It serves the same explicit profitability
 requests through the shared book service. See the
 [CLN subprocess boundary](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
+
+## Public Bitcoin wallet setup
+
+Both desktop editions can import public account keys and descriptors.
+Browsing the catalog, selecting a model or editing the account index starts
+no device scan. An explicit USB read sends the requested account path to
+the selected device family. QR scanning starts only on request. Wallet
+configuration exchange works locally without a hosted service. Files,
+clipboard history and QR codes can expose every cosigner key, the signing
+rule and address history. Treat them as sensitive. The dedicated BIP329
+export can also disclose labels. For multisig, a signed BSMS key file can
+include a signer name, account key and origin. The public BSMS coordinator
+file includes all cosigner public keys and the first receive address. It
+can be saved before wallet creation. Never load a private wallet backup.
+
+## Experimental Pro wallet
+
+The [Pro desktop](kassiber-pro.md) keeps spending keys on external signers.
+Selecting a USB family starts one local device action. The app does not
+poll devices, contact simulators or perform online PIN unlock. USB signing
+can share the payment, public policy and cosigner keys with the device.
+Pairing information is transient. Reject unexpected requests on the device.
+
+Opening **Receive** or **Verify address** does not access USB. Choosing a
+device for address display rechecks the address, index and network locally.
+The desktop requests public account material only for that action and
+matches the device fingerprint, public key and chain code before sending
+the wallet policy. Multisig display can share other signers' public keys
+and prompt for registration. Manual address comparison stays in the dialog.
+Closing it discards the entered text. No address verification is logged.
+
+The address explorer reads local BDK observations. Exporting a CSV links
+the displayed addresses and balances in an unencrypted file. A message
+proof links an address to the exact text and may authenticate you to a
+third party. Reject unfamiliar challenges. Choosing a device for message
+signing sends it the message and derivation path after checking its public
+account. Checking a pasted signature needs no USB access. Both paths use
+the paired daemon for local verification. Pro keeps messages and proofs
+out of the book, signer history, AI tools and payment approvals. Copied
+signatures can remain in another application's clipboard history.
+
+[Account groups](kassiber-pro.md#group-accounts-under-a-wallet) link
+public Bitcoin accounts in this book. Keep group labels free of secrets.
+A wallet listing can share the group ID and label with the CLI and
+permitted Assistant reads. Its group field contains no derivation paths,
+account keys, signer labels or evidence. The desktop reads account paths,
+balances and group activity locally through its scoped configuration
+operation. Grouping never connects to a device or backend. Backups and
+network partitions can include the group labels and memberships.
+
+Opening a supported, unmasked Bitcoin wallet in either edition reads
+signer labels and fingerprints locally. A transaction page reads saved
+signature counts in one local request. Opening an outgoing payment reads
+its previously recorded checks. These reads do not verify signatures or
+request graph information. The separate transaction graph lookup follows
+the [privacy setting](#external-requests-complete-list).
+Checking an observed payment
+uses only local BDK data and records the verified keys on explicit request.
+No wallet scan, device lookup or external request runs for that check.
+Pro also reads saved payment progress locally, including recipient and amount. The wallet
+page drops its copy on masking, locking or navigation.
+The summary contains no extended public keys or signature history.
+
+**Hold for later** saves one reviewed proposal per wallet in the book,
+including any verified partial PSBT. Full backups can contain these data
+even after later removal. Protect them like exported PSBTs. The queue
+excludes completed payments and broadcast confirmations. Network partition
+exports omit the queue. Saving and resuming are local. Signers exchange
+files, clipboard data or QR codes explicitly. No relay or peer discovery runs.
+
+The transaction editor computes BDK previews, coin suggestions, acceleration
+options and historical conversions locally. It uses no graph lookups.
+**Fetch fees & mempool** contacts only the wallet's named Electrum backend
+for two fixed questions, `fees` and `mempool`. They report estimates and an
+aggregate histogram. Neither sends a transaction ID or script hash.
+**Refresh spot** uses the existing live market-rate permission and provider.
+Neither request sends recipients, amounts, labels, outpoints or PSBTs.
+Offline mode and `KASSIBER_NO_EGRESS` block both requests. Entering a
+fiat amount, changing a fee and opening a wallet never trigger either request.
+
+Batch CSV files contain all destinations, amounts and optional labels,
+even when the displayed list is filtered. Treat these unencrypted files
+as confidential. The clipboard is read for a signed PSBT only on explicit
+paste. Copying a PSBT uses the same clipboard protections
+as other sensitive copies. Other applications or clipboard managers can
+retain it. A completed PSBT can be broadcast by its recipient.
+
+Public account setup, receive address derivation, review, PSBT exchange and
+signature checks make no network requests. Wallet creation stores public
+descriptors. The desktop writes unencrypted PSBTs and wallet configurations
+to new files only (0600 on Unix). Configuration backups and QR codes can
+reveal every cosigner's public account. Explicit export offers PSBT v0,
+v2, Base64, hex, BBQr and BC-UR. A fully signed transaction can also be
+exported as raw hex for independent broadcast.
+
+Only **Scan** starts capture. Linux Pro requests YUYV from `/dev/video0`.
+macOS uses AVFoundation subject to permissions and signing entitlements.
+Closing the scanner drops the session and requests capture cancellation.
+The desktop decodes camera frames and selected QR images locally. No camera
+frame is logged, saved or uploaded. File import remains available without
+camera access.
+
+PSBTs disclose addresses, previous transactions, public keys, scripts
+and origins. Treat a signed proposal as potentially spendable. The desktop
+keeps Pro replies out of the global read cache. No payment action is exposed
+to AI or MCP.
+
+Signer names and verification history are private book data. Both wallet
+overviews request only key counts. Saved progress exposes a signature count
+without signer names or fingerprints, including when reading older entries.
+The named roster, transaction detail, signing screens and history remain
+sensitive. The local
+records contain key fingerprints, labels, a policy digest, transaction IDs,
+verification times and, for synced transactions, witness transaction IDs.
+They add no copies of raw signatures, PSBTs or account keys. The ordinary
+wallet observation still contains transaction data. Labels never enter
+exported PSBTs, USB policies or the assistant. Book backups and network
+partitions containing the wallet can carry its labels and history.
+
+Only a completed **Slide to broadcast** confirmation for the current
+transaction contacts the named server for final checks and submission.
+For an acceleration, this includes re-reading the original transaction
+and checking its witness, script history and relevant unspent output
+through the same server. Opening the acceleration editor grants no network
+access. The separate transaction-detail graph setting still governs missing
+graph references when a transaction is opened. A server may relay the transaction
+even if the reply is lost. Submission can be irreversible. The daemon checks
+the reviewed signed bytes and backend again and never automatically retries.
+Access to the unlocked admin daemon is privileged. These checks do not protect
+against a compromised host or prove which device produced a file signature.
 
 ## Native reduced PSBT privacy reads
 

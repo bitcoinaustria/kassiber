@@ -15,6 +15,27 @@ pub struct ElectrumClient {
     pub server_version: Value,
 }
 impl ElectrumClient {
+    /// Dedicated one-shot Pro submit. The generic read allowlist stays closed.
+    /// Never reconnect or retry a submission whose outcome may be unknown.
+    #[cfg(feature = "pro")]
+    pub fn submit_payment(mut self, raw: String, deadline: Instant) -> Result<Value> {
+        self.gate
+            .authorize(self.backend.request.clone(), self.consent.clone())
+            .map_err(|e| e.app_error())?;
+        self.batch_chunk(
+            &[("blockchain.transaction.broadcast".into(), json!([raw]))],
+            deadline,
+        )
+        .ok()
+        .flatten()
+        .and_then(|mut replies| replies.pop())
+        .ok_or_else(|| {
+            AppError::new(
+                "broadcast_unknown",
+                "Check the transaction ID before any further attempt.",
+            )
+        })
+    }
     /// Full-header anchor for compatibility history and timestamp caches.
     /// Height alone cannot distinguish a same-height reorg.
     pub fn tip_fingerprint(&mut self, deadline: Instant) -> Option<String> {

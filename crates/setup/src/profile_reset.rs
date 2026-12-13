@@ -153,6 +153,48 @@ pub fn execute(
                 }
             }
         }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_PROPOSALS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute("DELETE FROM bitcoin_proposals WHERE profile_id = ?", [&pid])
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "bitcoin_proposals",
+                Value::Int((n as i64).into()),
+            );
+        }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute(
+                    "DELETE FROM bitcoin_account_memberships WHERE profile_id = ?",
+                    [&pid],
+                )
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "bitcoin_account_memberships",
+                Value::Int((n as i64).into()),
+            );
+        }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_SIGNERS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute(
+                    "DELETE FROM bitcoin_signer_events WHERE profile_id = ?",
+                    [&pid],
+                )
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "bitcoin_signer_events",
+                Value::Int((n as i64).into()),
+            );
+        }
         // Merchant evidence (opt-in; docs/reference/coinos.md#merchant-invoices)
         // goes with the wipe; its links follow by cascade. The keep-decisions
         // reset keeps it, like BTCPay provenance, for the resync to name

@@ -45,9 +45,17 @@ fn desktop_list(name: &str) -> BTreeSet<String> {
         .unwrap_or_else(|| panic!("{name} not found in the desktop kinds.rs"));
     let body = &text[start..];
     let end = body.find("\n];").expect("list end");
+    let mut pro_only = false;
     body[..end]
         .lines()
         .skip(1)
+        .filter(|line| {
+            if line.trim() == "#[cfg(feature = \"pro\")]" {
+                pro_only = true;
+                return false;
+            }
+            !std::mem::take(&mut pro_only) || cfg!(feature = "pro")
+        })
         .map(|line| line.split("//").next().unwrap_or(""))
         .flat_map(|line| {
             line.split('"')
@@ -256,5 +264,26 @@ fn refresh_kinds_are_stream_capable_in_desktop_boundaries() {
             desktop.contains(kind),
             "{kind} emits progress records and must stream"
         );
+    }
+}
+
+#[test]
+fn draft_is_pro_desktop_only() {
+    for kind in [
+        "ui.wallets.configuration",
+        "ui.wallets.inspection",
+        "ui.wallets.draft",
+        "ui.wallets.policy",
+        "ui.wallets.signatures",
+        "ui.wallets.signers",
+        "ui.wallets.broadcast",
+    ] {
+        let enabled = matches!(kind, "ui.wallets.inspection" | "ui.wallets.configuration")
+            || cfg!(feature = "pro");
+        assert_eq!(supported().contains(kind), enabled);
+        assert_eq!(desktop_allowlist().contains(kind), enabled);
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(!read("crates/ai/src/data/catalog.json").contains(kind));
+        assert!(!read("crates/daemon/src/ai_tools.rs").contains(kind));
     }
 }

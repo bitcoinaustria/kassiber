@@ -14,6 +14,18 @@
 //! Python. See docs/reference/rust-shell.md.
 
 mod agent_access;
+pub const WALLET_CONFIGURATION: &str = "ui.wallets.configuration";
+pub const WALLET_INSPECTION: &str = "ui.wallets.inspection";
+#[cfg(feature = "pro")]
+pub const PRO_KINDS: &[&str] = &[
+    "ui.wallets.policy",
+    "ui.wallets.draft",
+    "ui.wallets.signatures",
+    "ui.wallets.signers",
+    "ui.wallets.broadcast",
+];
+#[cfg(not(feature = "pro"))]
+pub const PRO_KINDS: &[&str] = &[];
 mod ai_chat;
 mod ai_providers;
 mod ai_tools;
@@ -148,6 +160,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    WALLET_CONFIGURATION,
+    WALLET_INSPECTION,
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -324,6 +338,9 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(checkpoints::KINDS);
+    kinds.push(WALLET_INSPECTION);
+    kinds.push(WALLET_CONFIGURATION);
+    kinds.extend(PRO_KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
     kinds.sort_by_key(|kind| {
         kind_order::PYTHON
@@ -964,6 +981,18 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
+        if (kind_text == WALLET_INSPECTION
+            || kind_text == WALLET_CONFIGURATION
+            || PRO_KINDS.contains(&kind_text.as_str()))
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "expected_scope"))
+                .is_none()
+        {
+            return Err(
+                AppError::new("validation", "Wallet operations require a book scope").into(),
+            );
+        }
         if let Some(Value::Dict(pairs)) = &args {
             if pairs
                 .iter()
@@ -1288,7 +1317,11 @@ impl Daemon {
                 false,
             ));
         }
-        if checkpoints::KINDS.contains(&kind_text.as_str()) {
+        if checkpoints::KINDS.contains(&kind_text.as_str())
+            || kind_text == WALLET_INSPECTION
+            || kind_text == WALLET_CONFIGURATION
+            || PRO_KINDS.contains(&kind_text.as_str())
+        {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }

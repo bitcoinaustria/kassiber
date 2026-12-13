@@ -124,6 +124,18 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        ("ui.wallets.inspection", "wallets.reveal_descriptor"),
+        ("ui.wallets.configuration", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.draft", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.policy", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.signatures", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.broadcast", "wallets.reveal_descriptor"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",

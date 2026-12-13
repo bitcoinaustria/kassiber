@@ -350,7 +350,7 @@ pub const CPFP_CHILD_VSIZE: i64 = 110;
 
 /// `fee_bump`: a transaction's fee rate against the fee estimates, and for
 /// each target what a replacement (RBF) or a child (CPFP) would pay. Advice
-/// only: Kassiber builds, signs and broadcasts nothing.
+/// only. This backend query never constructs, signs or submits a transaction.
 fn fee_bump(status: Value, fees: &Value) -> Value {
     let mut out = json!({
         "found": status["found"],
@@ -989,15 +989,25 @@ impl Electrum {
             }
             Question::Mempool => {
                 let bands = self.call("mempool.get_fee_histogram", json!([]))?;
-                let bands: Vec<(f64, u64)> = bands
-                    .as_array()
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|b| Some((b.get(0)?.as_f64()?, b.get(1)?.as_u64()?)))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let vsize: u64 = bands.iter().map(|(_, v)| v).sum();
+                let malformed = || invalid("Invalid mempool histogram.");
+                let mut vsize = 0_u64;
+                let mut previous = f64::INFINITY;
+                let mut visible = Vec::with_capacity(HISTOGRAM_BANDS);
+                for row in bands.as_array().ok_or_else(malformed)? {
+                    let [fee, size] = row.as_array().ok_or_else(malformed)?.as_slice() else {
+                        return Err(malformed());
+                    };
+                    let rate = fee
+                        .as_f64()
+                        .filter(|r| (0.0..=previous).contains(r) && round2(*r).is_finite())
+                        .ok_or_else(malformed)?;
+                    let n = size.as_u64().filter(|n| *n > 0).ok_or_else(malformed)?;
+                    vsize = vsize.checked_add(n).ok_or_else(malformed)?;
+                    previous = rate;
+                    if visible.len() < HISTOGRAM_BANDS {
+                        visible.push((rate, n));
+                    }
+                }
                 Ok(json!({
                     "tx_count": Value::Null,
                     "vsize": vsize,
@@ -1006,7 +1016,7 @@ impl Electrum {
                     "total_fee_sat": Value::Null,
                     "min_sat_per_vb": Value::Null,
                     "min_relay_sat_per_vb": Value::Null,
-                    "fee_histogram": histogram(bands.into_iter()),
+                    "fee_histogram": histogram(visible.into_iter()),
                 }))
             }
             Question::Block(BlockRef::Height(height)) => {

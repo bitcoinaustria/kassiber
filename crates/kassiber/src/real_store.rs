@@ -1827,6 +1827,43 @@ impl Book for RealBook {
         Some(self.backends.default_backend.clone())
     }
     fn service(&mut self, operation: &str, args: &Value) -> Result<Value, AppError> {
+        if operation == kassiber_daemon::WALLET_INSPECTION
+            || operation == kassiber_daemon::WALLET_CONFIGURATION
+        {
+            let invalid = || AppError::new("validation", "Invalid wallet inspection");
+            let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let args = serde_json::from_str(&args).map_err(|_| invalid())?;
+            use kassiber_wallets::draft::signers;
+            let data = if operation == kassiber_daemon::WALLET_CONFIGURATION {
+                signers::configuration(self.conn()?, &args, &self.backends)?
+            } else {
+                signers::inspection(self.conn()?, &args)?
+            };
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
+        }
+        #[cfg(feature = "pro")]
+        if kassiber_daemon::PRO_KINDS.contains(&operation) {
+            use kassiber_wallets::draft;
+            let invalid = || AppError::new("validation", "Invalid payment draft");
+            let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let args = serde_json::from_str(&args).map_err(|_| invalid())?;
+            let draft = match operation {
+                "ui.wallets.signers" => draft::signers::dispatch(self.conn()?, &args),
+                "ui.wallets.policy" => draft::setup::preview(self.conn()?, &args),
+                "ui.wallets.draft" => draft::prepare(self.conn()?, &args),
+                "ui.wallets.signatures" => {
+                    draft::signatures::inspect(self.conn()?, &self.backends, &args)
+                }
+                "ui.wallets.broadcast" => draft::signatures::broadcast(
+                    self.conn()?,
+                    &self.backends,
+                    &args,
+                    &kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::process()),
+                ),
+                _ => Err(invalid()),
+            }?;
+            return kassiber_pytext::loads(&draft.to_string()).map_err(|_| invalid());
+        }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }

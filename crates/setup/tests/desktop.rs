@@ -445,3 +445,55 @@ fn profile_reset_clears_import_run_ranges() {
         .unwrap();
     assert_eq!(after, (None, None, None, Some("aa".into())));
 }
+
+#[test]
+fn signer_history_survives_reset_but_is_removed_by_wipe() {
+    let f = Fixture::seed();
+    let conn = f.book.connection();
+    let tx = kassiber_store::write_transaction(conn).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_PROPOSALS).unwrap();
+    tx.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        SELECT 'vault',workspace_id,id,'Vault','descriptor','{}','2026' FROM profiles LIMIT 1;
+        INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
+        SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
+        SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_proposals(wallet_id,profile_id,review_id,revision,proposal,progress)
+        SELECT id,profile_id,'r','v','{}','{}' FROM wallets WHERE id='vault';",
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    for wipe in [false, true] {
+        kassiber_setup::profile_reset::execute(
+            conn,
+            &dict([("wipe_everything", Value::Bool(wipe))]),
+            &f._root.path().join("attachments"),
+            &f.sources,
+        )
+        .unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM bitcoin_account_memberships",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            i64::from(!wipe)
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM bitcoin_proposals", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            i64::from(!wipe)
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM bitcoin_signer_events", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            i64::from(!wipe)
+        );
+    }
+}
