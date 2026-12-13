@@ -110,6 +110,7 @@
       "title": "Keine steuerpflichtigen Zeilen",
       "detail": "Das Paket für {{year}} enthält derzeit keine Veräußerungen und keine Zeilen mit Kennzahl."
     },
+    "loanReturn": "Prüfe die Rückgabe der Kreditsicherheit unter „Transaktionen“. Kontrolliere die verknüpften Buchungen und eine mögliche Differenz.",
     "coreBlocked": {
       "title": "Noch nicht bereit für Berichte",
       "detail": "Kassibers Berichtsprüfung hat offene Punkte gefunden, die vor der Einreichung geklärt werden müssen.",

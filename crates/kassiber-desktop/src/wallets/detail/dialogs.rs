@@ -615,7 +615,7 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             &t("connections:detail.edit.browse"),
             true,
         )
-        .on_press_tx(move |_a: &mut App, tx: &mut rune::Tx| {
+        .on_press(move |_a: &mut App, tx: &mut rune::Tx| {
             let title = tr(
                 "connections:detail.edit.selectExportFileTitle",
                 &[("label", &label)],

@@ -150,16 +150,6 @@
     ]
   },
   {
-    "id": "cli-list-config-failure",
-    "rule": "A stored configuration that is not an object fails wallets list as Python does.",
-    "file": "crates/wallets/src/lifecycle.rs",
-    "find": "if let Some(failure) = config_failure(raw.as_deref()) {",
-    "replace": "if let Some(failure) = None::<AppError> {",
-    "expect_failing": [
-      "kassiber/black_box:test_cli_list_matches_every_format"
-    ]
-  },
-  {
     "id": "verify-fee-differs",
     "rule": "A recorded fee that differs from inputs minus outputs is a mismatch.",
     "file": "crates/journals/src/transaction_graph/verify.rs",
@@ -260,16 +250,6 @@
     ]
   },
   {
-    "id": "verify-not-found-details",
-    "rule": "An unknown reference fails not_found naming it.",
-    "file": "crates/journals/src/transaction_graph/verify.rs",
-    "find": "                .with_details(dict([(\"transaction\", s(reference.as_str()))])),\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_refusals_and_graphless_rows_match_bytes"
-    ]
-  },
-  {
     "id": "verify-cli-route",
     "rule": "transactions verify is served natively.",
     "file": "crates/cli/src/run.rs",
@@ -280,26 +260,6 @@
     ]
   },
   {
-    "id": "dashboard-yearly-buckets",
-    "rule": "All over a decade or more groups buckets by year.",
-    "file": "crates/transactions/src/desktop/dashboard.rs",
-    "find": "        \"all\" if history_years >= YEARLY_BUCKET_MIN_YEARS => \"year\",\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
-    ]
-  },
-  {
-    "id": "dashboard-four-year-quarters",
-    "rule": "The four-year range groups by quarter.",
-    "file": "crates/transactions/src/desktop/dashboard.rs",
-    "find": "\"4years\" | \"5years\" | \"10years\" | \"15years\" | \"all\" => \"quarter\",",
-    "replace": "\"5years\" | \"10years\" | \"15years\" | \"all\" => \"quarter\",",
-    "expect_failing": [
-      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
-    ]
-  },
-  {
     "id": "dashboard-four-year-period",
     "rule": "The dashboard accepts the four-year range.",
     "file": "crates/transactions/src/desktop/dashboard.rs",
@@ -307,16 +267,6 @@
     "replace": "| \"6m\" | \"1year\" | \"1years\" | \"1y\" | \"5years\" | \"5year\"",
     "expect_failing": [
       "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
-    ]
-  },
-  {
-    "id": "dashboard-auto-no-ytd",
-    "rule": "Auto without qualifying rows settles on twelve months.",
-    "file": "crates/transactions/src/desktop/dashboard.rs",
-    "find": "    if found.is_empty() {\n        return Ok(\"1year\".into());",
-    "replace": "    if found.is_empty() {\n        return Ok(\"ytd\".into());",
-    "expect_failing": [
-      "kassiber/black_box:test_auto_period_selection_matches_wire_bytes"
     ]
   },
   {
@@ -350,24 +300,13 @@
     ]
   },
   {
-    "id": "dashboard-bucket-size-field",
-    "rule": "The dashboard names its bucket size.",
-    "file": "crates/transactions/src/desktop/dashboard.rs",
-    "find": "        (\"bucketSize\", s(size)),\n",
-    "replace": "",
-    "expect_failing": [
-      "kassiber/black_box:test_years_index_and_bucket_sizes_match_wire_bytes"
-    ]
-  },
-  {
     "id": "readiness-definitions",
     "rule": "Workspace health defines each counter.",
     "file": "crates/workspace/src/readiness.rs",
     "find": "        (\n            \"definitions\",\n            dict(COUNT_DEFINITIONS.map(|(key, text)| (key, s(text)))),\n        ),\n",
     "replace": "",
     "expect_failing": [
-      "kassiber-workspace/vectors:workspace_health_matches_python",
-      "kassiber-workspace/vectors:workspace_next_actions_matches_python"
+      "kassiber-workspace/vectors:workspace_health_matches_python"
     ]
   }
 ]

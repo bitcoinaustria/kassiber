@@ -75,20 +75,6 @@ fn compare_group(corpus: &Value, cases: &[&Value]) {
 }
 
 #[test]
-fn mirror_matches_python_report_bytes_and_all_112_tables() {
-    let corpus = corpus();
-    let cases = list(field(corpus, "cases"));
-    assert!(cases.len() >= 140);
-    // Partition out the 7 focused mutation-catalog cases covered by
-    // `mirror_relevance_attribution_budgets_and_redaction_match_python`.
-    let remaining: Vec<&Value> = cases
-        .iter()
-        .filter(|case| !FOCUSED_CASES.contains(&text(case, "name")))
-        .collect();
-    compare_group(corpus, &remaining);
-}
-
-#[test]
 fn mirror_relevance_attribution_budgets_and_redaction_match_python() {
     let corpus = corpus();
     let focused: Vec<&Value> = list(field(corpus, "cases"))

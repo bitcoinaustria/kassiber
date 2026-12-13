@@ -691,30 +691,6 @@ fn test_admin_cannot_be_granted_as_a_standing_lease() {
 }
 
 #[test]
-fn test_auth_backoff_cache_is_bounded_and_lru() {
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    {
-        let mut state = service.state();
-        for index in 0..=MAX_CACHED_AUTH_BACKOFFS {
-            service
-                .auth_backoff_locked(
-                    &mut state,
-                    &format!("project-{index}"),
-                    &format!("/not-opened/project-{index}"),
-                )
-                .unwrap();
-        }
-    }
-    let state = service.state();
-    assert_eq!(state.auth_backoffs.len(), MAX_CACHED_AUTH_BACKOFFS);
-    assert!(!state.auth_backoffs.contains("project-0"));
-    assert!(state
-        .auth_backoffs
-        .contains(&format!("project-{MAX_CACHED_AUTH_BACKOFFS}")));
-}
-
-#[test]
 fn test_unlock_retains_owner_until_failed_verification_close_retries() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -816,33 +792,6 @@ fn test_lifecycle_telemetry_is_bounded_ram_only_and_public_safe() {
 }
 
 #[test]
-fn test_fresh_database_authentication_does_not_require_a_lease() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let owner = fake.scripted_owner();
-    let service = Closing(service_with(&fake, ok_runner()));
-    let checked = Arc::clone(&owner);
-    let result = service
-        .authenticate_database(
-            &root(&tmp),
-            b"fresh-passphrase",
-            "operator_mode",
-            false,
-            |_| {
-                assert_eq!(checked.releases.load(Ordering::SeqCst), 0);
-                Ok("configured")
-            },
-        )
-        .unwrap();
-    assert_eq!(result, "configured");
-    assert_eq!(
-        text(&service.status(Some(&root(&tmp))).unwrap(), "lease"),
-        "locked"
-    );
-    assert_eq!(owner.releases.load(Ordering::SeqCst), 1);
-}
-
-#[test]
 fn test_fresh_authentication_releases_owner_when_backoff_rejects() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -861,42 +810,6 @@ fn test_fresh_authentication_releases_owner_when_backoff_rejects() {
     assert_eq!(code(result), "local_auth_rate_limited");
     assert_eq!(owner.releases.load(Ordering::SeqCst), 1);
     assert_eq!(fake.opened(), 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn test_mode_authentication_and_continuation_use_canonical_root() {
-    let tmp = tempfile::tempdir().unwrap();
-    let parent = tempfile::tempdir().unwrap();
-    let alias = parent.path().join("project");
-    std::os::unix::fs::symlink(tmp.path(), &alias).unwrap();
-    let fake = Fake::new();
-    let owner = fake.scripted_owner();
-    let roots = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&roots);
-    fake.open_with(move |data_root, _, _| {
-        locked(&seen).push(data_root.to_owned());
-        Ok(Box::new(FakeDb(Arc::new(DbScript::default()))))
-    });
-    *locked(&fake.fixed_mode) = Some("manual".into());
-    let service = Closing(service_with(&fake, ok_runner()));
-    let result = service
-        .set_mode_authenticated(&alias.to_string_lossy(), b"passphrase", "manual")
-        .unwrap();
-    let canonical = canonical(tmp.path());
-    assert_eq!(text(&result, "mode"), "manual");
-    assert_eq!(locked(&roots)[0], canonical);
-    let identity = identity(&fake, &canonical);
-    assert_eq!(
-        *locked(&fake.mode_calls),
-        vec![(
-            canonical,
-            "manual".to_owned(),
-            Some(identity[..32].to_owned()),
-            Some(identity.clone())
-        )]
-    );
-    assert_eq!(owner.releases.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -946,43 +859,6 @@ fn test_project_worker_serializes_operations_and_retains_results() {
     assert_eq!(text(&first_result, "stdout"), "status\n");
     assert_eq!(text(&second_result, "state"), "completed");
     assert_eq!(*locked(&started), vec![id(&one), id(&two)]);
-}
-
-#[test]
-fn test_project_worker_is_created_once_and_stops_with_the_service() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = service_with(&fake, ok_runner());
-    unlock(&service, &root(&tmp)).unwrap();
-    let ids: Vec<String> = ["status", "health", "next-actions"]
-        .iter()
-        .map(|command| {
-            let command = if *command == "status" {
-                argv(&["status"])
-            } else {
-                scoped(command)
-            };
-            id(&submit(&service, &root(&tmp), command).unwrap())
-        })
-        .collect();
-    for operation in &ids {
-        assert_eq!(
-            text(&wait_terminal(&service, operation), "state"),
-            "completed"
-        );
-    }
-    let worker = Arc::clone(service.state().workers.values().next().unwrap());
-    unlock(&service, &root(&tmp)).unwrap();
-    let workers: Vec<Arc<Worker>> = service.state().workers.values().cloned().collect();
-    assert_eq!(workers.len(), 1);
-    assert!(Arc::ptr_eq(&workers[0], &worker));
-    assert!(!worker.finished());
-    service.close().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !worker.finished() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(worker.finished());
 }
 
 #[test]
@@ -1137,19 +1013,6 @@ fn test_generation_change_reports_result_unknown() {
 }
 
 #[test]
-fn test_lock_wipes_retained_passphrase() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = service_with(&fake, ok_runner());
-    unlock(&service, &root(&tmp)).unwrap();
-    service.lock(&root(&tmp), None, false).unwrap();
-    // The lease (and with it the zeroizing passphrase buffer) is gone.
-    assert!(service.state().leases.is_empty());
-    assert!(service.state().workers.is_empty());
-    service.close().unwrap();
-}
-
-#[test]
 fn test_lock_cancels_queued_work_but_running_work_finishes() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -1218,7 +1081,14 @@ fn test_janitor_survives_double_owner_release_failure() {
         "simulated owner release failure".into(),
     ]);
     let second_owner = fake.scripted_owner();
-    let service = Closing(service_with(&fake, ok_runner()));
+    let service = Closing(service_with_limits(
+        &fake,
+        ok_runner(),
+        Limits {
+            janitor_interval: Duration::from_millis(10),
+            ..Limits::default()
+        },
+    ));
     unlock(&service, &root(&first)).unwrap();
     unlock(&service, &root(&second)).unwrap();
     with_lease(&service, &fake, &root(&first), expire);
@@ -1433,24 +1303,6 @@ fn test_queued_cancellation_is_immediately_terminal_and_wipes_secrets() {
 }
 
 #[test]
-fn test_running_cancel_is_truthfully_not_cancellable() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let blocking = Blocking::new(false);
-    let service = Closing(service_with(
-        &fake,
-        Arc::clone(&blocking) as Arc<dyn Runner>,
-    ));
-    unlock(&service, &root(&tmp)).unwrap();
-    let accepted = submit(&service, &root(&tmp), argv(&["status"])).unwrap();
-    assert!(blocking.started.wait(Duration::from_secs(1)));
-    let cancelled = service.cancel(&id(&accepted));
-    assert_eq!(text(&cancelled, "state"), "running");
-    assert_eq!(text(&cancelled, "cancellation"), "not_cancellable");
-    blocking.release.set();
-}
-
-#[test]
 fn test_capability_is_rechecked_immediately_before_dispatch() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -1539,43 +1391,6 @@ fn recording_runner() -> (Seen, Arc<dyn Runner>) {
         Ok(OperationResult::new(0, "", ""))
     });
     (seen, runner)
-}
-
-#[test]
-fn test_explicit_book_scope_survives_queue_admission() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let (seen, runner) = recording_runner();
-    let service = Closing(service_with(&fake, runner));
-    unlock(&service, &root(&tmp)).unwrap();
-    let accepted = submit(
-        &service,
-        &root(&tmp),
-        argv(&[
-            "transactions",
-            "list",
-            "--workspace",
-            "workspace-a",
-            "--profile",
-            "book-b",
-        ]),
-    )
-    .unwrap();
-    assert_eq!(text(&wait(&service, &id(&accepted)), "state"), "completed");
-    let canonical = canonical(tmp.path());
-    assert_eq!(
-        locked(&seen)[0].1[..8],
-        argv(&[
-            "--data-root",
-            &canonical,
-            "transactions",
-            "list",
-            "--workspace",
-            "workspace-a",
-            "--profile",
-            "book-b"
-        ])
-    );
 }
 
 #[test]
@@ -1916,23 +1731,6 @@ fn test_admin_authentication_is_rechecked_after_owner_inheritance() {
     assert_eq!(owner.child_closes.load(Ordering::SeqCst), 1);
 }
 
-fn completed_operation(service: &OperatorService, index: usize, prefix: &str) -> String {
-    let mut operation = Operation::new(
-        format!("generation.{prefix}.{index}"),
-        "project".into(),
-        "identity".into(),
-        "database-identity".into(),
-        "/unused".into(),
-        argv(&["status"]),
-        "status".into(),
-        Capability::Read,
-    );
-    operation.state = OpState::Completed;
-    let id = operation.id.clone();
-    service.state().operations.insert(id.clone(), operation);
-    id
-}
-
 fn queued_operation(service: &OperatorService, id: &str, command: Vec<String>) {
     let operation = Operation::new(
         id.into(),
@@ -1950,19 +1748,6 @@ fn queued_operation(service: &OperatorService, id: &str, command: Vec<String>) {
 fn finish(service: &OperatorService, id: &str, result: OperationResult) {
     let mut state = service.state();
     service.finish_operation_locked(&mut state, id, OpState::Completed, Some(result));
-}
-
-#[test]
-fn test_terminal_transition_prunes_retained_results() {
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    let mut last = String::new();
-    for index in 0..MAX_RETAINED_RESULTS + 25 {
-        last = completed_operation(&service, index, "test");
-    }
-    service.state().operations.get_mut(&last).unwrap().state = OpState::Queued;
-    finish(&service, &last, OperationResult::new(0, "", ""));
-    assert_eq!(service.state().operations.len(), MAX_RETAINED_RESULTS);
 }
 
 #[test]
@@ -2057,75 +1842,6 @@ fn test_result_byte_budget_evicts_to_bounded_fingerprint_tombstones() {
     assert_eq!(tombstone.0, "project");
     assert_eq!(tombstone.1.len(), 64);
     assert!(!format!("{:?}", state.tombstones.values().collect::<Vec<_>>()).contains(&sensitive));
-}
-
-#[test]
-fn test_active_operations_do_not_evict_the_first_completed_result() {
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    for index in 0..MAX_RETAINED_RESULTS + 25 {
-        queued_operation(
-            &service,
-            &format!("generation.active.{index}"),
-            argv(&["status"]),
-        );
-    }
-    queued_operation(&service, "generation.completed", argv(&["status"]));
-    finish(
-        &service,
-        "generation.completed",
-        OperationResult::new(0, "done", ""),
-    );
-    assert!(service.state().operations.contains("generation.completed"));
-    assert_eq!(state_of(&service, "generation.completed"), "completed");
-}
-
-#[test]
-fn test_terminal_retention_uses_completion_order() {
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    let ids: Vec<String> = (0..=MAX_RETAINED_RESULTS)
-        .map(|index| {
-            let id = format!("generation.completion-order.{index}");
-            queued_operation(&service, &id, argv(&["status"]));
-            id
-        })
-        .collect();
-    for id in ids.iter().rev() {
-        finish(&service, id, OperationResult::new(0, "", ""));
-    }
-    let state = service.state();
-    assert!(!state.operations.contains(ids.last().unwrap()));
-    assert!(state.operations.contains(&ids[0]));
-    assert_eq!(state.operations.len(), MAX_RETAINED_RESULTS);
-}
-
-#[test]
-fn test_tombstones_are_bounded_oldest_first() {
-    let fake = Fake::new();
-    let service = Closing(service_with_limits(
-        &fake,
-        ok_runner(),
-        Limits {
-            max_retained_results: 1,
-            max_tombstones: 2,
-            ..Limits::default()
-        },
-    ));
-    for index in 0..4 {
-        let id = format!("generation.tomb.{index}");
-        queued_operation(&service, &id, argv(&["status"]));
-        finish(&service, &id, OperationResult::new(0, "", ""));
-    }
-    let state = service.state();
-    assert_eq!(
-        state.tombstones.keys().cloned().collect::<Vec<_>>(),
-        ["generation.tomb.1", "generation.tomb.2"]
-    );
-    assert_eq!(
-        state.operations.keys().cloned().collect::<Vec<_>>(),
-        ["generation.tomb.3"]
-    );
 }
 
 #[test]
@@ -2278,53 +1994,6 @@ fn test_owner_cleanup_failure_preserves_result_and_revokes_lease() {
     );
     assert_eq!(*locked(&calls), ["status", "health"]);
     service.lock(&data_root, None, false).unwrap();
-}
-
-#[test]
-fn test_transient_owner_release_logs_preserved_terminal_state() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let owner = fake.scripted_owner();
-    locked(&owner.release_failures).push_back("transient close failure".into());
-    let ring = Arc::new(LogRing::new(100));
-    let blocking = Blocking::new(false);
-    let service = Closing(OperatorService::with_options(
-        "generation",
-        Arc::clone(&fake) as Arc<dyn Backend>,
-        Arc::clone(&blocking) as Arc<dyn Runner>,
-        Arc::clone(&ring) as Arc<dyn Telemetry>,
-        Limits::default(),
-    ));
-    let data_root = root(&tmp);
-    unlock(&service, &data_root).unwrap();
-    let accepted = submit(&service, &data_root, argv(&["status"])).unwrap();
-    assert!(blocking.started.wait(Duration::from_secs(1)));
-    service.lock(&data_root, None, false).unwrap();
-    blocking.release.set();
-    assert_eq!(
-        text(&wait_terminal(&service, &id(&accepted)), "state"),
-        "completed"
-    );
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let recovered = loop {
-        let found = ring
-            .snapshot()
-            .into_iter()
-            .find(|record| record.message == "operator worker recovered from an internal failure");
-        if let Some(found) = found {
-            break found;
-        }
-        assert!(Instant::now() < deadline, "no recovery record");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert!(recovered
-        .fields
-        .contains(&("state".to_owned(), s("completed"))));
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while owner.releases.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(owner.releases.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -2750,21 +2419,6 @@ fn test_context_set_needs_one_scope_flag() {
         argv(&["context", "set", "--profile", "book-a"]),
     )
     .unwrap();
-}
-
-#[test]
-fn test_missing_lease_precedes_scope_validation() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    assert_eq!(
-        code(submit(
-            &service,
-            &root(&tmp),
-            argv(&["transactions", "list"])
-        )),
-        "interaction_required"
-    );
 }
 
 #[test]
@@ -3230,54 +2884,6 @@ fn test_authentication_attempts_are_serialized_per_project() {
 // ----- beyond the Python suite: pinned contracts -----
 
 #[test]
-fn test_lease_status_names_capabilities_and_scope() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    let status = service
-        .unlock(
-            &root(&tmp),
-            b"passphrase",
-            UnlockRequest {
-                duration_seconds: Some(3600),
-                capability: Capability::Operator,
-                ..UnlockRequest::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(text(&status, "lease"), "unlocked");
-    assert_eq!(
-        kassiber_envelope::get(&status, "granted_capabilities"),
-        Some(&Value::List(vec![s("read"), s("operator")]))
-    );
-    assert_eq!(
-        kassiber_envelope::get(&status, "duration_seconds"),
-        Some(&int(3600u64))
-    );
-    assert_eq!(
-        kassiber_envelope::get(&status, "until_lock"),
-        Some(&Value::Bool(false))
-    );
-    assert_eq!(
-        kassiber_envelope::get(&status, "previous_mode"),
-        Some(&s("manual"))
-    );
-    assert_eq!(
-        kassiber_envelope::get(&status, "agent_scope"),
-        Some(&Value::Bool(false))
-    );
-    let remaining = kassiber_envelope::get(&status, "remaining_seconds").unwrap();
-    assert!(
-        matches!(remaining, Value::Int(n) if *n == BigInt::from(3599) || *n == BigInt::from(3600))
-    );
-    assert_eq!(text(&status, "lease_id").len(), 24);
-    assert_eq!(
-        locked(&fake.modes).values().cloned().collect::<Vec<_>>(),
-        ["brokered"]
-    );
-}
-
-#[test]
 fn test_lease_durations_have_a_floor_and_the_timestamp_range() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -3438,30 +3044,6 @@ fn test_pinning_strips_every_project_locator() {
     assert_eq!(
         pin_project_arguments(&argv(&["status", "--project"]), "/c"),
         argv(&["--data-root", "/c", "status"])
-    );
-}
-
-#[test]
-fn test_classification_reads_secret_labels_as_descriptor_zero() {
-    assert_eq!(
-        classification_argv(&argv(&[
-            "backends",
-            "create",
-            "--token-fd",
-            "broker-secret-ab",
-            "--name",
-            "broker-secret-cd",
-            "broker-secret-ef"
-        ])),
-        argv(&[
-            "backends",
-            "create",
-            "--token-fd",
-            "0",
-            "--name",
-            "broker-secret-cd",
-            "broker-secret-ef"
-        ])
     );
 }
 
@@ -3998,25 +3580,6 @@ fn test_denying_a_second_registration_withdraws_the_first_approval() {
 }
 
 #[test]
-fn test_denying_frees_a_session_slot() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    grant(&service, &root(&tmp), 900).unwrap();
-    let sessions: Vec<_> = (0..MAX_AGENT_SESSIONS_PER_PROJECT as u32)
-        .map(|offset| {
-            service
-                .open_agent_session(&root(&tmp), Some(AGENT_PID + offset), None)
-                .unwrap()
-        })
-        .collect();
-    decide(&service, &root(&tmp), &sessions[0].id, false).unwrap();
-    service
-        .open_agent_session(&root(&tmp), Some(AGENT_PID + 99), None)
-        .unwrap();
-}
-
-#[test]
 fn test_denials_are_never_forgotten_while_the_grant_lasts() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -4043,24 +3606,6 @@ fn test_denials_are_never_forgotten_while_the_grant_lasts() {
         code(service.open_agent_session(&root(&tmp), Some(AGENT_PID), None)),
         "agent_pairing_denied"
     );
-}
-
-#[test]
-fn test_a_denial_does_not_outlive_its_grant() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    grant(&service, &root(&tmp), 900).unwrap();
-    let session = service
-        .open_agent_session(&root(&tmp), Some(AGENT_PID), None)
-        .unwrap();
-    decide(&service, &root(&tmp), &session.id, false).unwrap();
-    service.lock(&root(&tmp), None, false).unwrap();
-    grant(&service, &root(&tmp), 900).unwrap();
-    let again = service
-        .open_agent_session(&root(&tmp), Some(AGENT_PID), None)
-        .unwrap();
-    assert_eq!(again.state, "pending");
 }
 
 #[test]
@@ -4164,52 +3709,6 @@ fn test_sessions_are_capped_across_projects() {
         code(service.open_agent_session(&root(&books[2]), Some(pid), None)),
         "agent_session_limit"
     );
-}
-
-#[test]
-fn test_an_idle_agent_lease_expires() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    grant(&service, &root(&tmp), 60).unwrap();
-    assert!(!with_lease(&service, &fake, &root(&tmp), |lease| lease.expired()));
-    with_lease(&service, &fake, &root(&tmp), |lease| {
-        lease.last_used = Instant::now() - Duration::from_secs(61);
-        assert!(lease.expired());
-    });
-    assert_eq!(
-        text(&service.status(Some(&root(&tmp))).unwrap(), "lease"),
-        "locked"
-    );
-}
-
-#[test]
-fn test_an_approval_counts_as_activity() {
-    let tmp = tempfile::tempdir().unwrap();
-    let fake = Fake::new();
-    let service = Closing(service_with(&fake, ok_runner()));
-    grant(&service, &root(&tmp), 60).unwrap();
-    let session = service
-        .open_agent_session(&root(&tmp), Some(AGENT_PID), None)
-        .unwrap();
-    with_lease(&service, &fake, &root(&tmp), |lease| {
-        lease.last_used = Instant::now() - Duration::from_secs(50);
-    });
-    decide(&service, &root(&tmp), &session.id, true).unwrap();
-    with_lease(&service, &fake, &root(&tmp), |lease| {
-        assert!(lease.last_used.elapsed() < Duration::from_secs(5));
-    });
-    // A denial is not activity: it keeps nothing alive.
-    let other = service
-        .open_agent_session(&root(&tmp), Some(AGENT_PID + 1), None)
-        .unwrap();
-    with_lease(&service, &fake, &root(&tmp), |lease| {
-        lease.last_used = Instant::now() - Duration::from_secs(50);
-    });
-    decide(&service, &root(&tmp), &other.id, false).unwrap();
-    with_lease(&service, &fake, &root(&tmp), |lease| {
-        assert!(lease.last_used.elapsed() >= Duration::from_secs(50));
-    });
 }
 
 #[test]

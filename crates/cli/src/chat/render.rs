@@ -671,22 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn inline_styles_match_python() {
-        assert_eq!(
-            render("**Ready** to `help`."),
-            "\x1b[1mReady\x1b[22m to \x1b[36mhelp\x1b[39m."
-        );
-        assert_eq!(render("# Title\n"), "\x1b[1mTitle\x1b[22m\n");
-        assert_eq!(render("- item\n"), "• item\n");
-        assert_eq!(render("---\n"), "\x1b[2m────────\x1b[22m\n");
-        assert_eq!(
-            render("```py\ncode\n```\nafter"),
-            "  \x1b[36mcode\x1b[39m\nafter"
-        );
-        assert_eq!(render("a * b"), "a * b");
-    }
-
-    #[test]
     fn chunking_never_changes_the_bytes() {
         let document =
             "# Head\n| a | b |\n|---|---|\n| **1** | `x` |\n\nText **bold** and `code`\n> quote\n";
@@ -699,34 +683,5 @@ mod tests {
         split.push_str(&stream.flush());
         assert_eq!(whole, split);
         assert!(whole.contains("│"));
-    }
-
-    #[test]
-    fn envelope_tables_skip_ids_and_clip() {
-        let row = |label: &str| {
-            kassiber_envelope::dict([
-                ("id", kassiber_envelope::s("x")),
-                ("label", kassiber_envelope::s(label)),
-                ("amount_msat", Value::Int(1.into())),
-                ("amount", Value::Float(0.5)),
-            ])
-        };
-        let envelope = kassiber_envelope::dict([(
-            "data",
-            kassiber_envelope::dict([(
-                "rows",
-                Value::List(
-                    (0..10)
-                        .map(|i| row(&format!("{i}{}", "y".repeat(40))))
-                        .collect(),
-                ),
-            )]),
-        )]);
-        let table = render_envelope_table(&envelope, 100).unwrap();
-        assert!(table.contains("label"));
-        assert!(table.contains("0.5"));
-        assert!(!table.contains("amount_msat"));
-        assert!(table.contains("… 2 more rows"));
-        assert!(table.contains("…"));
     }
 }

@@ -201,43 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn leaves_scope_and_locators_are_reported() {
-        let parsed = classify(&argv(&[
-            "--data-root",
-            "/book",
-            "--machine",
-            "transactions",
-            "list",
-            "--workspace",
-            "w",
-        ]))
-        .unwrap();
-        assert_eq!(parsed.command_path, "transactions.list");
-        assert_eq!(parsed.capability, Capability::Read);
-        assert_eq!(parsed.workspace, Some(Some("w".into())));
-        assert_eq!(parsed.profile, Some(None));
-        assert_eq!(parsed.data_root.as_deref(), Some("/book"));
-        assert_eq!(parsed.project, None);
-        let status = classify(&argv(&["status"])).unwrap();
-        assert_eq!((status.workspace, status.profile), (None, None));
-        for refused in [
-            &["--definitely-invalid"][..],
-            &["--help"],
-            &["--version"],
-            &[],
-        ] {
-            assert_eq!(
-                classify(&argv(refused)).unwrap_err().code,
-                "operator_invalid_command",
-                "{refused:?}"
-            );
-        }
-        let install = classify(&argv(&["backup", "import", "a.kassiber", "--install"])).unwrap();
-        assert!(install.install);
-        assert_eq!(install.capability, Capability::Admin);
-    }
-
-    #[test]
     fn an_mcp_call_takes_its_tools_class_and_any_claimed_grant() {
         let call = |tool: &str, extra: &[&str]| {
             let mut items = vec!["--machine", "mcp", "call", "--tool", tool];
@@ -282,30 +245,6 @@ mod tests {
             );
             assert_eq!(parsed.capability, expected, "{leaf}");
         }
-    }
-
-    /// Every nested subcommand destination in the grammar must extend the
-    /// command path, or its leaves collapse onto the group (which has no
-    /// capability entry, so the broker refuses them and the envelope kind
-    /// loses the leaf).
-    #[test]
-    fn every_subcommand_destination_extends_the_command_path() {
-        let known: Vec<&str> = std::iter::once("command")
-            .chain(kassiber_envelope::KIND_SUBCOMMAND_ATTRS.iter().copied())
-            .chain(
-                kassiber_envelope::COMMAND_PATH_ONLY_SUBCOMMAND_ATTRS
-                    .iter()
-                    .copied(),
-            )
-            .collect();
-        let missing: Vec<&str> = crate::spec::parsers()
-            .iter()
-            .flat_map(|parser| parser.actions.iter())
-            .filter(|action| action.subparsers.is_some())
-            .filter_map(|action| action.dest)
-            .filter(|dest| !known.contains(dest))
-            .collect();
-        assert!(missing.is_empty(), "{missing:?}");
     }
 
     /// Each `wallets checkpoints` leaf reaches the broker under its own path

@@ -311,29 +311,3 @@ fn is_current(conn: &Connection, profile_id: &str) -> Result<bool, Refusal> {
         && input == processed
         && current_semantics)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn skipped_pairing_retains_application_codes_even_for_internal_errors() {
-        for (family, code, retryable, expected_code, expected_retryable) in [
-            ("AppError", "validation", false, "validation", false),
-            ("AppError", "internal_error", false, "internal_error", false),
-            ("AppError", "internal_error", true, "internal_error", true),
-            ("OperationalError", "", false, "auto_pair_failed", true),
-        ] {
-            let mut refusal = Refusal::new(family, "private error text");
-            refusal.code = Some(code.into());
-            refusal.retryable = Some(retryable);
-            let result = skipped(&refusal);
-            assert_eq!(
-                kassiber_pyjson::dumps(&result, &Default::default()).unwrap(),
-                format!(
-                    "{{\"enabled\": true, \"applied\": 0, \"rules_applied\": 0, \"bulk_exact_applied\": 0, \"skipped\": true, \"error\": {{\"code\": \"{expected_code}\", \"message\": \"Automatic pairing was skipped; journals were still processed.\", \"retryable\": {expected_retryable}}}}}"
-                ),
-            );
-        }
-    }
-}

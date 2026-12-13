@@ -128,7 +128,7 @@ fn render(
                     .pr(tk.r(0.5))
                     .role("menuitemcheckbox")
                     .checked(checked)
-                    .on_press_tx(pick(anchor, on));
+                    .on_press(pick(anchor, on));
                 if checked {
                     r = r.child(
                         row()
@@ -165,7 +165,7 @@ fn render(
                     .justify_between()
                     .role("menuitemradio")
                     .checked(checked)
-                    .on_press_tx(pick(anchor, on));
+                    .on_press(pick(anchor, on));
                 if checked {
                     r = r.child(
                         row()

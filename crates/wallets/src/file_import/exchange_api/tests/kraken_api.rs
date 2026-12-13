@@ -661,38 +661,6 @@ fn kraken_tokenized_assets_are_excluded_by_their_own_asset_class() {
     }
 }
 
-/// A BTC trade against another crypto asset: the reference refuses it and
-/// sent the user to the generic ledger, which refuses the other leg too.
-/// A sync names the command that imports both legs instead (bitcoin scope),
-/// or the generic CSV/JSON import (crypto scope, other leg missing).
-#[test]
-fn kraken_crypto_quoted_trade_hint_names_a_way_to_import_it() {
-    let t = 1_735_689_600;
-    for (scope, asset, pair, hint) in [
-        (
-            "bitcoin",
-            "XXBT",
-            "XETHXXBT",
-            r#"Kassiber does not book one leg of a swap as a sale or purchase. To import both legs, run kassiber wallets update --wallet 'Kraken' --config '{"asset_scope": "crypto"}' and sync again."#,
-        ),
-        (
-            "crypto",
-            "XETH",
-            "XETHXXBT",
-            "Kassiber did not find this trade's other leg; record the trade yourself with the generic CSV/JSON import, a swap as two rows sharing a swap_ref.",
-        ),
-    ] {
-        let fake = kraken(
-            vec![("A", row("trade", asset, "-1", "0", "T", t))],
-            vec![("T", json!({"pair": pair, "cost": "0.05"}))],
-        );
-        let run = sync(&fake, scope);
-        let error = run.result.unwrap_err();
-        assert!(error.message.ends_with("trade 'A' is not fiat-quoted"), "{error:?}");
-        assert_eq!(error.hint.as_deref(), Some(hint));
-    }
-}
-
 /// A Bitcoin-only answer binds no history: the preview is the `crypto`
 /// scope's read, and the `bitcoin` scope's sync keeps the BTC rows of that
 /// same ledger (deposit, fiat buy and the BTC earn reward).

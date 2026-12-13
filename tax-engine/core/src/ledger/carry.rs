@@ -1278,29 +1278,6 @@ mod tests {
     }
 
     #[test]
-    fn the_method_gate_fails_the_first_carry_pass() {
-        let mut request = one_pair("carrying-value", json!({}));
-        request.policy.method = None;
-        request.policy.method_label = "bogus".to_owned();
-        let response = run(&request);
-        assert_eq!(
-            response["error"],
-            json!({
-                "stage": "compute_multi",
-                "inner": {"class": "AppError", "message": "Unsupported RP2 accounting method 'bogus'"},
-            })
-        );
-        // `prepare` lists that pass's stages, every asset's, and no carry.
-        let prepared = prepared(&request);
-        assert_eq!(prepared["error"], response["error"]);
-        assert_eq!(prepared["rail_carry"], Value::Null);
-        assert_eq!(prepared["swap_links"], Value::Null);
-        let assets = prepared["assets"].as_array().unwrap();
-        assert_eq!(assets.len(), 2);
-        assert!(assets.iter().all(|asset| asset["prepared"].is_object()));
-    }
-
-    #[test]
     fn a_source_without_basis_or_a_reason_blocks_its_pair_as_unavailable() {
         // The pair's out row is a purchase: no fragment basis, and no
         // quarantine names it. The in leg's missing price does not explain

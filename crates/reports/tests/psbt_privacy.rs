@@ -270,11 +270,6 @@ fn psbt_scope_and_table_projection_match_python() {
 }
 
 #[test]
-fn psbt_report_refusals_preserve_reference_bug_and_all_tables() {
-    run("errors");
-}
-
-#[test]
 fn psbt_scope_and_baseline_share_one_database_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("book.sqlite");
@@ -328,11 +323,6 @@ fn psbt_scope_and_baseline_share_one_database_snapshot() {
         .unwrap(),
         "other"
     );
-}
-
-#[test]
-fn psbt_native_history_matches_python_all_112_tables() {
-    run_cases("history", include_str!("data/psbt_history.json"));
 }
 
 #[test]

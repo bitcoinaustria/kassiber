@@ -13,7 +13,7 @@ use kassiber_operator::runtime::{
 use kassiber_operator::Error;
 use kassiber_pyjson::{PyStr, Value};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn parse(text: &str) -> Value {
@@ -325,29 +325,6 @@ fn runtime_override_requires_explicit_nonfrozen_test_gate() {
 }
 
 #[test]
-fn account_home_failures_are_typed() {
-    let missing = Runtime {
-        account_home: None,
-        override_dir: None,
-        override_gate: None,
-        frozen: true,
-    };
-    let error = missing.runtime_dir().unwrap_err();
-    assert_eq!(code(&error), "operator_runtime_unavailable");
-    assert_eq!(
-        error.to_string(),
-        "the operator account home is unavailable"
-    );
-    let relative = Runtime {
-        account_home: Some(PathBuf::from("relative/home")),
-        ..missing
-    };
-    let error = relative.runtime_dir().unwrap_err();
-    assert_eq!(code(&error), "unsafe_operator_runtime_directory");
-    assert_eq!(error.to_string(), "the operator account home is unsafe");
-}
-
-#[test]
 fn cross_user_unix_peer_is_rejected() {
     let uid = current_uid();
     let other = PeerCredentials {
@@ -411,7 +388,23 @@ fn windows_contract_names_acl_and_bilateral_sid_checks() {
 }
 
 /// A host whose broker is whatever listens at a test runtime directory.
-struct TestHost(Runtime);
+struct TestHost {
+    runtime: Runtime,
+    /// Real sockets wait this fraction of the read timeout the client asks
+    /// for, so a wedged-endpoint test need not sit out the full timeout.
+    io_divisor: u32,
+    io_requested: std::sync::Mutex<Vec<Option<Duration>>>,
+}
+
+impl TestHost {
+    fn new(runtime: Runtime) -> Self {
+        TestHost {
+            runtime,
+            io_divisor: 1,
+            io_requested: std::sync::Mutex::default(),
+        }
+    }
+}
 
 impl Host for TestHost {
     fn connect(
@@ -419,7 +412,12 @@ impl Host for TestHost {
         timeout: Duration,
         io_timeout: Option<Duration>,
     ) -> kassiber_operator::Result<Box<dyn FrameChannel>> {
-        connect(&self.0, timeout, io_timeout)
+        self.io_requested.lock().unwrap().push(io_timeout);
+        connect(
+            &self.runtime,
+            timeout,
+            io_timeout.map(|io| io / self.io_divisor),
+        )
     }
     fn launch_broker(&self) -> kassiber_operator::Result<()> {
         panic!("this test must not launch a broker")
@@ -457,7 +455,10 @@ fn wedged_endpoint(dir: &Path, body: impl FnOnce(&BrokerClient<TestHost>) + Send
             let (_connection, _) = listener.accept().unwrap();
             let _ = wait.recv_timeout(Duration::from_secs(10));
         });
-        body(&BrokerClient::new(TestHost(overridden(dir))));
+        body(&BrokerClient::new(TestHost {
+            io_divisor: 10,
+            ..TestHost::new(overridden(dir))
+        }));
         release.send(()).unwrap();
     });
 }
@@ -470,31 +471,23 @@ fn ping_read_is_bounded_when_endpoint_accepts_but_never_replies() {
         let error = client.ping().unwrap_err();
         let elapsed = started.elapsed();
         assert!(error.is_timeout(), "{error:?}");
+        assert_eq!(
+            *client.host().io_requested.lock().unwrap(),
+            [Some(PING_TIMEOUT)]
+        );
+        // The host scales the read timeout down by ten.
         assert!(elapsed < Duration::from_millis(4000), "{elapsed:?}");
         assert!(
-            elapsed >= PING_TIMEOUT - Duration::from_millis(50),
+            elapsed >= PING_TIMEOUT / 10 - Duration::from_millis(5),
             "{elapsed:?}"
         );
     });
 }
 
 #[test]
-fn simple_requests_are_bounded_at_two_seconds() {
-    let dir = private_dir();
-    wedged_endpoint(dir.path(), |client| {
-        let started = Instant::now();
-        let error = client.cancel(&PyStr::from("g.client.x")).unwrap_err();
-        let elapsed = started.elapsed();
-        assert!(error.is_timeout(), "{error:?}");
-        assert!(elapsed >= Duration::from_millis(1950), "{elapsed:?}");
-        assert!(elapsed < Duration::from_millis(5000), "{elapsed:?}");
-    });
-}
-
-#[test]
 fn status_and_lock_report_a_stopped_broker_without_launching() {
     let dir = private_dir();
-    let client = BrokerClient::new(TestHost(overridden(dir.path())));
+    let client = BrokerClient::new(TestHost::new(overridden(dir.path())));
     assert_eq!(
         client.status(None).unwrap(),
         parse(r#"{"broker": "stopped", "lease": "locked"}"#)

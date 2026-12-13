@@ -29,6 +29,11 @@ fn error(e: kassiber_envelope::AppError) -> serde_json::Value {
     serde_json::from_str(&kassiber_pyjson::dumps(&value, &Default::default()).unwrap()).unwrap()
 }
 
+/// The case whose layout is the point (long Unicode text). Only it and the
+/// first ordinary case are rendered; every case's report model and figures
+/// are checked without rendering. A long wallet name has its own test below.
+const RENDERED: [&str; 1] = ["xlsx-unicode-long"];
+
 #[test]
 fn austrian_model_matches_python_and_renders_deterministically() {
     let cases: Vec<serde_json::Value> =
@@ -36,6 +41,7 @@ fn austrian_model_matches_python_and_renders_deterministically() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
     let conn = book.connection();
+    let mut modelled = 0;
     let mut rendered = 0;
     for case in &cases {
         let name = case["name"].as_str().unwrap();
@@ -45,60 +51,69 @@ fn austrian_model_matches_python_and_renders_deterministically() {
         let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
         let expected = &case["expected"];
         let command = "reports.export-austrian-e1kv-pdf";
-        match kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed) {
-            Ok(prepared) => {
-                let ok = &expected["ok"];
-                assert!(ok.is_object(), "{name}: Python failed with {expected}");
-                let (workspace, profile) = kassiber_setup::references::scope(conn, &args).unwrap();
-                let model = kassiber_reports::austrian_pdf::model(
-                    conn, &workspace, &profile, &args, &Fixed,
-                )
-                .unwrap();
-                let document = report_design::austrian(&model);
-                let model: serde_json::Value = serde_json::from_str(
-                    &kassiber_pyjson::dumps(&model, &Default::default()).unwrap(),
-                )
-                .unwrap();
-                assert_eq!(model, ok["model"], "{name}: report model");
-                check_sections(&document, &ok["model"], name);
-                // A table wider than its page draws its last columns past the
-                // edge: the Disposals table once showed Kennzahl 174 as "17".
-                let shown = report_design::rendered_pdf(&document).unwrap();
-                assert_eq!(
-                    shown.off_page,
-                    Vec::<String>::new(),
-                    "{name}: text past the page edge"
-                );
-                let [file] = prepared.files.as_slice() else {
-                    panic!("{name}: one PDF")
-                };
-                assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
-                if rendered < 2 {
-                    let again =
-                        kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed)
-                            .unwrap();
-                    assert!(
-                        again.files[0].bytes == file.bytes,
-                        "{name}: PDF bytes repeat"
-                    );
-                }
-                let metadata =
-                    kassiber_pyjson::dumps(&prepared.metadata, &Default::default()).unwrap();
-                let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
-                assert_eq!(metadata["title"], ok["title"], "{name}");
-                assert_eq!(
-                    metadata["transactions"].as_u64().unwrap() as usize,
-                    ok["model"]["transactions"].as_array().unwrap().len(),
-                    "{name}"
-                );
-                rendered += 1;
+        let ok = &expected["ok"];
+        if !ok.is_object() {
+            match kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed) {
+                Ok(_) => panic!("{name}: Python failed with {expected}"),
+                Err(e) => assert_eq!(error(e), *expected, "{name}"),
             }
-            Err(e) => assert_eq!(error(e), *expected, "{name}"),
+            conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
+                .unwrap();
+            continue;
         }
+        let (workspace, profile) = kassiber_setup::references::scope(conn, &args).unwrap();
+        let model =
+            kassiber_reports::austrian_pdf::model(conn, &workspace, &profile, &args, &Fixed)
+                .unwrap();
+        let document = report_design::austrian(&model);
+        let model: serde_json::Value =
+            serde_json::from_str(&kassiber_pyjson::dumps(&model, &Default::default()).unwrap())
+                .unwrap();
+        assert_eq!(model, ok["model"], "{name}: report model");
+        check_sections(&document, &ok["model"], name);
+        modelled += 1;
+        if rendered > 0 && !RENDERED.contains(&name) {
+            conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
+                .unwrap();
+            continue;
+        }
+        // A table wider than its page draws its last columns past the
+        // edge: the Disposals table once showed Kennzahl 174 as "17".
+        let shown = report_design::rendered_pdf(&document).unwrap();
+        assert_eq!(
+            shown.off_page,
+            Vec::<String>::new(),
+            "{name}: text past the page edge"
+        );
+        let prepared = kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        let [file] = prepared.files.as_slice() else {
+            panic!("{name}: one PDF")
+        };
+        assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
+        // Prove byte-for-byte repeat rendering once.
+        if rendered == 0 {
+            let again =
+                kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed).unwrap();
+            assert!(
+                again.files[0].bytes == file.bytes,
+                "{name}: PDF bytes repeat"
+            );
+        }
+        let metadata = kassiber_pyjson::dumps(&prepared.metadata, &Default::default()).unwrap();
+        let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(metadata["title"], ok["title"], "{name}");
+        assert_eq!(
+            metadata["transactions"].as_u64().unwrap() as usize,
+            ok["model"]["transactions"].as_array().unwrap().len(),
+            "{name}"
+        );
+        rendered += 1;
         conn.execute_batch("ROLLBACK TO oracle_fixture; RELEASE oracle_fixture")
             .unwrap();
     }
-    assert!(rendered >= 30, "{rendered}");
+    assert!(modelled >= 30, "{modelled}");
+    assert_eq!(rendered, RENDERED.len() + 1, "every layout case rendered");
 }
 
 /// Every detail row of every Austrian section appears once, in section

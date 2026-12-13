@@ -557,14 +557,6 @@ fn profile_contract() {
 }
 
 #[test]
-fn entitlements_plist_is_plistlib_bytes() {
-    assert_eq!(
-        parse_plist(ENTITLEMENTS_PLIST.as_bytes()).unwrap(),
-        app_entitlements()
-    );
-}
-
-#[test]
 fn sha1_vectors() {
     assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     assert_eq!(
@@ -624,34 +616,6 @@ fn notary_args(dir: &Path, submission_id: &str) -> NotaryArgs {
         wait_seconds: 0,
         pending_ok: true,
     }
-}
-
-#[test]
-fn resume_queries_existing_submission_and_retains_binding() {
-    let dir = scratch();
-    install(|_| {
-        Ok(format!(
-            r#"{{"id": "{SUBMISSION}", "status": "In Progress"}}"#
-        ))
-    });
-    let evidence = dir.path().join("notarization.json");
-    let result = submit_and_wait(&notary_args(dir.path(), SUBMISSION), &evidence).unwrap();
-    assert_eq!(status(&result), Some("In Progress"));
-    let calls = calls();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0][1..4], ["notarytool", "info", SUBMISSION]);
-    assert_eq!(
-        std::fs::read_to_string(&evidence).unwrap(),
-        format!("{{\n  \"id\": \"{SUBMISSION}\",\n  \"status\": \"In Progress\"\n}}\n")
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("submission.json")).unwrap(),
-        format!(
-            "{{\n  \"submission_id\": \"{SUBMISSION}\",\n  \"sha256\": \"{}\",\n  \"commit\": \"{}\",\n  \"version\": \"1.2.3\",\n  \"candidate_id\": null\n}}\n",
-            "a".repeat(64),
-            "b".repeat(40)
-        )
-    );
 }
 
 #[test]

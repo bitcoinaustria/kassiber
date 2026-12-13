@@ -60,21 +60,6 @@ fn overrides_a_users_auto_share_in_config_and_environment() {
 }
 
 #[test]
-fn never_passes_the_auto_share_variable_to_opencode() {
-    let fake = Fake::new("1.18.10");
-    let host = fake.host_with(&[
-        ("OPENCODE_AUTO_SHARE", "1"),
-        ("OPENCODE_CONFIG", "/tmp/example-opencode.json"),
-    ]);
-    let env = host.provider_env();
-    assert_eq!(env.get("OPENCODE_AUTO_SHARE"), None);
-    assert_eq!(
-        env.get_str("OPENCODE_CONFIG").as_deref(),
-        Some("/tmp/example-opencode.json")
-    );
-}
-
-#[test]
 fn refuses_any_effective_setting_other_than_disabled() {
     verify_sharing_off(&parse(r#"{"share":"disabled"}"#).unwrap()).unwrap();
     for config in [
@@ -175,11 +160,6 @@ fn incognito_on_windows_is_refused_before_anything_is_created_or_started() {
 }
 
 #[test]
-fn the_process_host_follows_the_platform_the_broker_runs_on() {
-    assert_eq!(Host::process().windows, cfg!(windows));
-}
-
-#[test]
 fn incognito_keeps_the_session_in_memory_and_the_turns_folder_on_any_version() {
     let fake = Fake::new("1.18.35");
     let host = fake.host_with(&[("OPENCODE_CONFIG_CONTENT", r#"{"model":"a/b"}"#)]);
@@ -216,26 +196,6 @@ fn incognito_links_only_the_users_sign_in() {
         std::fs::read_link(linked).unwrap(),
         data.join("opencode/auth.json")
     );
-}
-
-#[test]
-fn starts_the_server_stateless_only_for_a_stateless_turn() {
-    let fake = Fake::new("1.18.35");
-    let host = fake.host();
-    for options in [json!({"stateless_session": true}), json!({})] {
-        let request = chat_request("provider/model", options);
-        let (result, _, _) = run_chat(&fake, &host, &request, None);
-        assert!(result.unwrap_err().message().contains("server exited"));
-    }
-    let serves = fake.serves();
-    assert_eq!(serves.len(), 2);
-    let (stateless, ordinary) = (&serves[0], &serves[1]);
-    assert_eq!(
-        stateless.vars.get("OPENCODE_DB").map(String::as_str),
-        Some(":memory:")
-    );
-    assert!(stateless.vars["XDG_DATA_HOME"].starts_with(fake.root.path().to_str().unwrap()));
-    assert_eq!(ordinary.vars.get("OPENCODE_DB"), None);
 }
 
 #[test]

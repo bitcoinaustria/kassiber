@@ -188,6 +188,7 @@ pub fn diagnostics(app: &App, c: &Crash) -> String {
     let header = logstore::Header {
         app_version: format!("{version} (unknown)"),
         os: std::env::consts::OS.into(),
+        gpu: crate::gpu::summary(),
         generated_at: generated.clone(),
         time_range: if records.is_empty() {
             "none".into()
@@ -281,7 +282,7 @@ pub fn card(tk: &Tk, rec: &Recovery) -> El {
                 .autofocus()
                 .on_press(reload_pressed),
         )
-        .child(crate::ui::outline_button(tk, "crash-copy", None, &copy_label).on_press_tx(copy));
+        .child(crate::ui::outline_button(tk, "crash-copy", None, &copy_label).on_press(copy));
     let mut body = col()
         .key("crash-card")
         .w_full()

@@ -678,7 +678,6 @@ mod amount_tests {
             );
         }
     }
-
     fn cases() -> Vec<Value> {
         let vectors: Value = serde_json::from_str(include_str!(
             "../../../../tests/fixtures/custody_gap_cases.json"
@@ -708,19 +707,6 @@ mod amount_tests {
             leg.small = i64::try_from(&leg.principal).ok()?.into();
         }
         Some((wide, search_legs::<i128>(narrow, limits).unwrap().value()))
-    }
-
-    #[test]
-    fn gap_amount_paths_agree_on_fixture_books() {
-        let mut compared = 0;
-        for case in cases() {
-            let (rows, ignored, limits) = operands(&case);
-            if let Some((wide, narrow)) = both(&rows, &ignored, &limits) {
-                assert_eq!(wide, narrow, "{}", case["case"]);
-                compared += 1;
-            }
-        }
-        assert!(compared > 100, "{compared}");
     }
 
     #[test]

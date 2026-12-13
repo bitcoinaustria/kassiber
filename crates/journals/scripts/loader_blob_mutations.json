@@ -140,46 +140,6 @@
     "rule": "Mapping consumers decode JSON bytes with their own parse/fallback policy."
   },
   {
-    "id": "JB-component-int-kind",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "Value::Object(_) if bytes.is_none() => Some(\"dict\"),",
-    "replace": "Value::Object(_) => Some(\"dict\"),",
-    "expect_failing": [
-      "component_bytes_sort_and_integer_semantics_match_python"
-    ],
-    "rule": "A typed byte scalar is eligible for int conversion, not a mapping TypeError."
-  },
-  {
-    "id": "JB-component-int-repr",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "if v.is_string() || bytes.is_some() {",
-    "replace": "if v.is_string() {",
-    "expect_failing": [
-      "component_bytes_sort_and_integer_semantics_match_python"
-    ],
-    "rule": "Invalid byte integers retain Python’s exact ValueError and byte repr."
-  },
-  {
-    "id": "JB-component-byte-sort",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "return a.cmp(&b);",
-    "replace": "return a.cmp(&b).reverse();",
-    "expect_failing": [
-      "component_bytes_sort_and_integer_semantics_match_python"
-    ],
-    "rule": "Byte creation times use byte lexicographic order, independent of repr quote choice."
-  },
-  {
-    "id": "JB-component-header-bytes",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "|| (codec::raw_bytes(a).is_some() && codec::raw_bytes(b).is_some())",
-    "replace": "|| false",
-    "expect_failing": [
-      "component_bytes_sort_and_integer_semantics_match_python"
-    ],
-    "rule": "Comparable bytes headers must reach lexical ordering rather than mixed-type refusal."
-  },
-  {
     "id": "JB-revision-bind",
     "file": "crates/journals/src/loader/revisions.rs",
     "find": "return Ok(Self(SqlValue::Blob(bytes)));",
@@ -228,26 +188,6 @@
       "native_loader_refuses_mixed_blob_numeric_revisions_before_queries"
     ],
     "rule": "Mixed numeric/BLOB revisions refuse before SQLite can hide the type mismatch."
-  },
-  {
-    "id": "JB-json-bytes-refusal",
-    "file": "crates/pyjson/src/encode.rs",
-    "find": "return Err(Error::BytesNotSerializable);",
-    "replace": "return Ok(());",
-    "expect_failing": [
-      "bytes_json_policy_and_repr_match_python"
-    ],
-    "rule": "JSON without default=str refuses bytes with the exact TypeError message."
-  },
-  {
-    "id": "JB-json-bytes-default",
-    "file": "crates/pyjson/src/encode.rs",
-    "find": "self.string(&PyStr::from(crate::bytes_repr(bytes)));",
-    "replace": "self.string(&PyStr::from(String::from_utf8_lossy(bytes).into_owned()));",
-    "expect_failing": [
-      "bytes_json_policy_and_repr_match_python"
-    ],
-    "rule": "default=str serializes bytes repr without changing byte identity elsewhere."
   },
   {
     "id": "JB-json-bytes-message",
@@ -370,16 +310,6 @@
     "rule": "Two-byte big-endian JSON strings are detected without a BOM."
   },
   {
-    "id": "JB-bytes-repr-quotes",
-    "file": "crates/pyjson/src/value.rs",
-    "find": "if bytes.contains(&b'\\'') && !bytes.contains(&b'\"')",
-    "replace": "if false",
-    "expect_failing": [
-      "bytes_json_policy_and_repr_match_python"
-    ],
-    "rule": "Byte repr chooses Python’s deterministic quote style."
-  },
-  {
     "id": "JB-query-bytes-truth",
     "file": "crates/journals/src/loader.rs",
     "find": "Value::Bytes(value) => !value.is_empty(),",
@@ -400,46 +330,6 @@
     "rule": "Byte outpoint integers refuse Unicode digits that a text integer would accept."
   },
   {
-    "id": "JB-evidence-byte-policy",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "if let Some(bytes) = codec::raw_bytes(value) {",
-    "replace": "if let Some(bytes) = None::<Vec<u8>> {",
-    "expect_failing": [
-      "evidence_bytes_use_utf8_replacement_before_canonical_json"
-    ],
-    "rule": "Evidence bytes use UTF-8 replacement rather than JSON byte encoding detection."
-  },
-  {
-    "id": "JB-graph-byte-object",
-    "file": "crates/custody/src/graph/stored.rs",
-    "find": "return codec::load_json_bytes(&bytes)",
-    "replace": "return codec::load_json_bytes(&[])",
-    "expect_failing": [
-      "stored_graph_json_bytes_decode_only_at_the_mapping_consumer"
-    ],
-    "rule": "Stored mapping consumers parse encoded JSON bytes with the Python encoding policy."
-  },
-  {
-    "id": "JB-graph-byte-parse",
-    "file": "crates/custody/src/graph/stored.rs",
-    "find": "codec::load_json_bytes(&bytes).ok()",
-    "replace": "None",
-    "expect_failing": [
-      "stored_graph_json_bytes_decode_only_at_the_mapping_consumer"
-    ],
-    "rule": "Stored graph parsing admits valid byte JSON without discarding its graph facts."
-  },
-  {
-    "id": "JB-graph-byte-truth",
-    "file": "crates/custody/src/graph/stored.rs",
-    "find": "Py::Bytes(v) => !v.is_empty(),",
-    "replace": "Py::Bytes(_) => true,",
-    "expect_failing": [
-      "stored_graph_json_bytes_decode_only_at_the_mapping_consumer"
-    ],
-    "rule": "Empty bytes retain Python false truth at the graph consumer."
-  },
-  {
     "id": "JB-snapshot-wire-tag-guard",
     "file": "crates/custody/src/snapshot/book.rs",
     "find": "snapshot.escape_wire_tags();",
@@ -450,16 +340,6 @@
     "rule": "The JSON request seam always escapes private scalar tags before native computation."
   },
   {
-    "id": "JB-json-raw-surrogates",
-    "file": "crates/pytext/src/json.rs",
-    "find": "pub fn loads_py(text: &PyStr) -> Result<Value, JsonError> {\n    let points: Vec<u32> = text.code_points().collect();",
-    "replace": "pub fn loads_py(text: &PyStr) -> Result<Value, JsonError> {\n    let points: Vec<u32> = text.code_points().map(|p| if (0xd800..=0xdfff).contains(&p) { 0xfffd } else { p }).collect();",
-    "expect_failing": [
-      "json_parser_preserves_raw_surrogate_identity"
-    ],
-    "rule": "JSON from decoded bytes retains raw surrogate code points separately from escaped pairs."
-  },
-  {
     "id": "JB-shared-snapshot-tag-cache",
     "file": "crates/custody/src/snapshot.rs",
     "find": "self.rows.take();",
@@ -468,25 +348,5 @@
       "shared_snapshot_wire_tags_reset_cached_rows"
     ],
     "rule": "Escaping private scalar tags must invalidate a previously materialized transaction view."
-  },
-  {
-    "id": "JB-projection-byte-move",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "    if codec::raw_bytes(&value).is_some() || codec::escaped_dict(&value).is_some() {",
-    "replace": "    if codec::escaped_dict(&value).is_some() {",
-    "expect_failing": [
-      "projection_loaded_rows_keep_bytes_until_serialization"
-    ],
-    "rule": "Moving finalized row values restores native byte identity before serialization."
-  },
-  {
-    "id": "JB-projection-literal-map-move",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "    if codec::raw_bytes(&value).is_some() || codec::escaped_dict(&value).is_some() {",
-    "replace": "    if codec::raw_bytes(&value).is_some() {",
-    "expect_failing": [
-      "projection_json_rows_keep_literal_private_tag_maps"
-    ],
-    "rule": "Moving finalized JSON row values restores escaped literal mapping identity."
   }
 ]

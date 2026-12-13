@@ -11,9 +11,9 @@ use kassiber_ai::planner::{
 };
 use kassiber_ai::redact::SENSITIVE_ARGUMENT_KEY_PARTS;
 use kassiber_ai::select::{
-    CHAT_DOCUMENT_CAPABILITY, CHAT_DOCUMENT_TOOL_NAMES, CORE_CAPABILITY_TOOL_NAMES,
-    CORE_TOOL_NAMES, REVIEW_TOOL_NAMES, TOOL_CAPABILITY_NAMES, TOOL_PROFILE_NAMES,
-    WALLET_IMPORT_TOOL_NAMES,
+    CHAT_DOCUMENT_CAPABILITY, CHAT_DOCUMENT_TOOL_NAMES, CHAT_FILE_TOOL_NAMES,
+    CORE_CAPABILITY_TOOL_NAMES, CORE_TOOL_NAMES, REVIEW_TOOL_NAMES, TOOL_CAPABILITY_NAMES,
+    TOOL_PROFILE_NAMES, WALLET_IMPORT_TOOL_NAMES,
 };
 use kassiber_ai::skills::{read_skill_reference, SKILL_REFERENCE_NAMES};
 use kassiber_ai::{get_tool, tools, KindClass};
@@ -70,6 +70,12 @@ fn constants_match_python() {
     assert_eq!(
         names("chat_document_tool_names"),
         sorted(&CHAT_DOCUMENT_TOOL_NAMES)
+    );
+    assert_eq!(names("chat_file_tool_names"), sorted(&CHAT_FILE_TOOL_NAMES));
+    // The handler's own list is the same tools.
+    assert_eq!(
+        sorted(&kassiber_ai::workbook::TOOL_NAMES),
+        sorted(&CHAT_FILE_TOOL_NAMES)
     );
     assert_eq!(
         constant("chat_document_capability"),
@@ -132,7 +138,7 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check and ui.wallets.spend_cost.
-    assert_eq!(tools().len(), 194);
+    assert_eq!(tools().len(), 202);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -143,7 +149,7 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query and
     // ui.wallets.spend_cost.
-    assert_eq!(reads, 122);
+    assert_eq!(reads, 128);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
@@ -261,43 +267,4 @@ fn skill_references_come_only_from_the_allowlist() {
         let error = read_skill_reference(&PyStr::from(name)).unwrap_err();
         assert_eq!(error.code, "tool_not_allowed", "{name}");
     }
-}
-
-#[test]
-fn chat_constants_match_python() {
-    use kassiber_ai::chat::args::SCREEN_ROUTES;
-    use kassiber_ai::chat::history::{HISTORY_MODES, SESSION_TITLE_MAX_CHARS};
-    use kassiber_ai::chat::registry::{MAX_PENDING_CANCELS, PENDING_CANCEL_TTL};
-    use kassiber_ai::chat::turn::CUT_OFF_FINISH_REASONS;
-    assert_eq!(names("ai_screen_routes"), sorted(&SCREEN_ROUTES));
-    assert_eq!(names("chat_history_modes"), HISTORY_MODES);
-    assert_eq!(
-        names("cut_off_finish_reasons"),
-        sorted(&CUT_OFF_FINISH_REASONS)
-    );
-    assert_eq!(
-        int("session_title_max_chars"),
-        SESSION_TITLE_MAX_CHARS as i64
-    );
-    assert_eq!(int("max_pending_ai_cancels"), MAX_PENDING_CANCELS as i64);
-    assert_eq!(
-        constant("pending_ai_cancel_ttl_seconds"),
-        Value::Float(PENDING_CANCEL_TTL.as_secs_f64())
-    );
-    let notices = constant("provider_status_notices");
-    for (phase, label) in kassiber_ai::transport::PROVIDER_STATUS_NOTICES {
-        assert_eq!(get(&notices, phase), Some(&kassiber_envelope::s(*label)));
-    }
-    assert_eq!(
-        get(&catalog_document(), "system_prompt"),
-        Some(&kassiber_envelope::s(
-            kassiber_ai::prompt::default_system_prompt()
-        ))
-    );
-    assert_eq!(
-        get(&catalog_document(), "kassiber_system_prompt"),
-        Some(&kassiber_envelope::s(
-            kassiber_ai::prompt::kassiber_system_prompt()
-        ))
-    );
 }

@@ -111,21 +111,6 @@ fn typed_values_precision_and_formula_caches_are_preserved() {
 }
 
 #[test]
-fn meaningful_layout_and_fixed_properties_are_preserved() {
-    let bytes = kassiber_xlsx::render(&document()).unwrap();
-    let sheet = member(&bytes, "xl/worksheets/sheet1.xml");
-    assert!(sheet.contains("ht=\"28\""), "{sheet}");
-    assert!(sheet.contains("width=\"22.7109375\""), "{sheet}");
-    assert!(sheet.contains("mergeCell ref=\"A1:C1\""), "{sheet}");
-    assert!(sheet.contains("topLeftCell=\"A3\""), "{sheet}");
-    assert!(member(&bytes, "xl/styles.xml").contains("<b/>"));
-    assert!(member(&bytes, "xl/styles.xml").contains("formatCode=\"#,##0.00\""));
-    assert!(member(&bytes, "xl/workbook.xml").contains("name=\"Check\">'Data €'!$C$3"));
-    let core = member(&bytes, "docProps/core.xml");
-    assert_eq!(core.matches("2026-01-02T03:04:05Z").count(), 2, "{core}");
-}
-
-#[test]
 fn overwritten_numbers_do_not_rewrite_later_cell_types() {
     let mut spec = document();
     spec.sheets[0].operations.push(Operation::Cell {

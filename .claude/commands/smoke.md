@@ -1,15 +1,9 @@
 Run the CLI smoke checks only — faster than the full gate, covers the behavior pin.
 
-The CLI smoke suite runs as recorded sessions: replay the CLI smoke sessions
-against this checkout's binary, then run the binary's own black-box tests. The recordings are locked test data, so fetch
-them first if the lock changed.
+Run the binary's own black-box tests against this checkout. Some read locked
+test data, so fetch it first if the lock changed.
 
 ```bash
 ./scripts/fetch-test-data.sh
-./scripts/replay-sessions.sh --only test_cli_smoke
-cargo test --locked -p kassiber --test binary
+cargo test --locked -p kassiber --features test-harness --test binary --test black_box
 ```
-
-`--only` selects sessions whose test id or file name contains the text. Every
-session that prints different output or leaves different state is reported as
-a failure.

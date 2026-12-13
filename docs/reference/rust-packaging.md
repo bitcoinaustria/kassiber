@@ -247,6 +247,11 @@ zip, builds the Rune app and runs
 `crates/kassiber-desktop/packaging/windows/build-installers.sh`, which stages
 the sidecar and the PATH copy `bin/kassiber.exe` and builds the MSI and NSIS
 setup into `dist/windows-x64/`.
+The Rune app links an 8 MB main-thread stack on Windows
+(`crates/kassiber-desktop/build.rs`), matching macOS and Linux. Windows'
+1 MB default crashed 1.0.0-alpha.3 before its first frame (#1009). A macOS
+release build run under `ulimit -s 1024` reproduces that budget, since macOS
+sizes the main thread from the stack limit.
 Nothing on Windows has been run for this change: the build, the SQLCipher
 open, the keyring formats and the installers all need that run. The
 OS-level no-egress check is Linux-only.

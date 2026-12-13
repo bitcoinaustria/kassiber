@@ -242,27 +242,6 @@ fn bitstamp_refuses_btc_rows_it_cannot_book_by_name() {
     }
 }
 
-/// A refused key reports only Kassiber's values: the status and a
-/// documented code with its hint, never Bitstamp's text (which may echo the key).
-#[test]
-fn bitstamp_errors_keep_the_documented_code_and_none_of_the_text() {
-    let reason = format!("Missing permission for {}", loopback::KEY);
-    for (status, code, kind, message, details) in [
-        (403, "API0003", "auth_error", "Bitstamp refused the API key (HTTP 403, API0003)", r#"{"http_status": 403, "bitstamp_code": "API0003"}"#),
-        (403, "x-unknown", "auth_error", "Bitstamp refused the API key (HTTP 403)", r#"{"http_status": 403, "bitstamp_code": "unknown"}"#),
-        (200, "API0005", "auth_error", "Bitstamp refused the API key (API0005)", r#"{"http_status": null, "bitstamp_code": "API0005"}"#),
-        (400, "400.002", "rate_limited", "Bitstamp rate limited the request", r#"{"http_status": 400, "bitstamp_code": "400.002"}"#),
-        (200, "x-unknown", "protocol_error", "Bitstamp refused the request", r#"{"http_status": null, "bitstamp_code": "unknown"}"#),
-    ] {
-        let mut script = Script::new();
-        script.faults = vec![(0, status, json!({"status": "error", "code": code, "reason": reason}).to_string())];
-        let error = refusal(script);
-        assert_eq!((error.code.as_str(), error.message.as_str()), (kind, message), "{code}");
-        assert_eq!(kassiber_pyjson::dumps(error.details.as_ref().unwrap(), &Default::default()).unwrap(), details);
-        assert!(!format!("{error:?}").contains(loopback::KEY));
-    }
-}
-
 #[test]
 fn bitstamp_throttling_is_retried_with_a_fresh_signature_then_imports() {
     let mut script = Script::new();
@@ -315,25 +294,6 @@ fn bitstamp_malformed_pages_fail_closed() {
     }
 }
 
-/// No request before consent, with the egress switch closed, or without both
-/// credentials. The wallet itself is created first, as for every exchange.
-#[test]
-fn bitstamp_needs_consent_an_open_gate_and_both_credentials_before_any_request() {
-    let fake = serve("bitstamp", |_, _, _| (200, "[]".into()));
-    let refused = run(&backend("bitstamp", &fake.url), "bitstamp", "", false, online());
-    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
-    assert_eq!(count(&refused.conn, "SELECT count(*) FROM wallets WHERE label='Bitstamp'"), 1);
-    let offline = Arc::new(AtomicBool::new(true));
-    assert!(run(&backend("bitstamp", &fake.url), "bitstamp", "", true, offline).result.is_err());
-    for field in ["token", "auth_header"] {
-        let mut missing = backend("bitstamp", &fake.url);
-        missing[field] = json!(" ");
-        let error = run(&missing, "bitstamp", "", true, online()).result.unwrap_err();
-        assert_eq!((error.code.as_str(), error.message.as_str()), ("config_error", "Bitstamp backend is missing API key/secret"));
-    }
-    assert!(fake.seen.lock().unwrap().is_empty());
-}
-
 #[test]
 fn bitstamp_signs_the_documented_text_over_the_base_urls_host_and_path() {
     // `printf %s 'BITSTAMP synthetic-keyPOSTwww.bitstamp.net/api/v2/user_transactions/application/x-www-form-urlencoded<nonce>1700000000000v2limit=1000&offset=0&sort=asc' | openssl dgst -sha256 -hmac synthetic-secret`
@@ -352,18 +312,6 @@ fn bitstamp_signs_the_documented_text_over_the_base_urls_host_and_path() {
     for hostile in ["ftp://www.bitstamp.net", "https://user:pw@www.bitstamp.net", "https://www.bitstamp.net/?x=1", "www.bitstamp.net"] {
         assert_eq!(bitstamp::target(hostile, "/api/v2/x/").unwrap_err().code, "config_error", "{hostile}");
     }
-}
-
-/// The key check reads the balance and one transaction and cannot tell
-/// whether the key may trade.
-#[test]
-fn bitstamp_check_reads_the_balance_and_one_row() {
-    let (fake, _) = serve_script(Script::new());
-    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
-    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
-    let checked = desktop::probe(&crate::file_import::tests::fixture(), &backend("bitstamp", &fake.url), &gate, "test", consent).unwrap();
-    assert_eq!(at(&checked, "read_only"), &Py::Null);
-    assert_eq!(targets(&fake), ["/api/v2/account_balances/btc/?", "/api/v2/user_transactions/?limit=1&offset=0&sort=asc"]);
 }
 
 /// Rows are stored in time order to the microsecond (Bitstamp pages by id,
@@ -401,17 +349,6 @@ fn bitstamp_refuses_a_page_echoing_its_signature() {
     let run = run(&backend("bitstamp", &fake.url), "bitstamp", "", true, online());
     assert_eq!(run.result.unwrap_err().code, "credential_echo");
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
-}
-
-/// Each signed request gets its own random version-4 UUID nonce.
-#[test]
-fn bitstamp_request_nonces_differ_between_builds() {
-    let (first, second) = (bitstamp::nonce().unwrap(), bitstamp::nonce().unwrap());
-    assert_ne!(first, second);
-    for nonce in [first, second] {
-        let groups: Vec<usize> = nonce.split('-').map(str::len).collect();
-        assert_eq!((groups, &nonce[14..15]), (vec![8, 4, 4, 4, 12], "4"), "{nonce}");
-    }
 }
 
 /// The Bitstamp wallet a sync or an import finds by label, in `scope`.

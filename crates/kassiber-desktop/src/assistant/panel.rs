@@ -144,7 +144,7 @@ fn resize_handle(tk: &Tk) -> El {
                 }
             }
         })
-        .on_double_press_tx(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
+        .on_double_press(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
         .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
             let w = a.detail.width;
             let next = match ev.key {

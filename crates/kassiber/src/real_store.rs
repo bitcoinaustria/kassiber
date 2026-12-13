@@ -102,6 +102,8 @@ fn graph_sources() -> Box<dyn kassiber_wallets::publication::wallet::Sources> {
 #[derive(Default)]
 pub struct RealStore {
     auth: Mutex<()>,
+    // Keep the demo directory reserved through indexing and desktop adoption.
+    demo_writer: Mutex<Option<std::fs::File>>,
 }
 
 fn error(error: kassiber_paths::Error) -> AppError {
@@ -247,28 +249,6 @@ impl ProjectOwner for RealOwner {
 }
 
 impl BookStore for RealStore {
-    #[cfg(feature = "test-harness")]
-    fn journal_replay_guard(&self, selection: &Selection) -> Option<Box<dyn Fn() -> bool + Send>> {
-        // Resolve without bootstrap: layout creation, restore recovery and
-        // compatibility migrations must all remain inside this comparison.
-        let database = context()
-            .ok()?
-            .resolve_for_bootstrap(&options(selection))
-            .ok()?
-            .database;
-        if !database.is_file() {
-            return None;
-        }
-        let guard = kassiber_journals::service::ReplayGuard::capture_path(&database);
-        let selection = selection.clone();
-        Some(Box::new(move || {
-            context()
-                .ok()
-                .and_then(|context| context.resolve_for_bootstrap(&options(&selection)).ok())
-                .is_some_and(|paths| paths.database == database)
-                && guard.files_unchanged()
-        }))
-    }
     fn restore_maintenance(&self, data_root: &str) -> Result<Box<dyn Send>, AppError> {
         Ok(Box::new(
             kassiber_store::restore::maintenance(
@@ -506,7 +486,9 @@ impl BookStore for RealStore {
             };
         }
         if operation == "demo.create" {
-            return demo::create(&context()?, args);
+            let (payload, writer) = demo::create_locked(&context()?, args)?;
+            *self.demo_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
+            return Ok(payload);
         }
         if operation.starts_with("offline.") || operation.starts_with("ui.network.offline") {
             return kassiber_setup::offline::execute(&context()?, operation, args);
@@ -1655,20 +1637,11 @@ impl Book for RealBook {
         progress: &mut dyn FnMut(&'static str),
     ) -> Result<Box<dyn JournalReply + '_>, JournalFailure> {
         let conn = self.conn()?;
-        let guard = kassiber_journals::service::ReplayGuard::capture(conn);
-        let mut last_phase = "admission";
         let result = journals::process(conn, workspace, profile, auto_pair, &mut |phase| {
-            last_phase = phase;
-            progress(phase);
+            progress(phase)
         })
-        .map_err(|refusal| JournalFailure {
-            // Typed AppError refusals are exact natively (registered-route
-            // census); only exception families keep the development replay.
-            replay_shape: (last_phase != "complete"
-                && refusal.family != "AppError"
-                && guard.unchanged(conn))
-            .then(|| format!("{last_phase}:{}", refusal.family)),
-            error: Box::new(kassiber_journals::service::application_error(refusal)),
+        .map_err(|refusal| {
+            JournalFailure::from(kassiber_journals::service::application_error(refusal))
         })?;
         Ok(Box::new(NativeJournalReply {
             result,
@@ -1750,6 +1723,25 @@ impl Book for RealBook {
         project: Option<&str>,
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         kassiber_backup::desktop::fingerprint(self.conn()?, Path::new(&self.data_root), project)
+    }
+    fn ai_checkpoint(&self) -> Result<Option<String>, AppError> {
+        if !self.book.as_ref().is_some_and(StoredBook::encrypted) {
+            return Ok(None);
+        }
+        let failed = || {
+            AppError::new(
+                "checkpoint_failed",
+                "The change was stopped because an encrypted restore point could not be saved.",
+            )
+            .with_hint("Check available disk space and permissions in Data & storage.")
+        };
+        let pass = self.db_passphrase.as_ref().ok_or_else(failed)?;
+        kassiber_backup::checkpoint::create(self.conn()?, Path::new(&self.data_root), pass.expose())
+            .map(Some)
+            .map_err(|_| failed())
+    }
+    fn checkpoint_counts(&self) -> Result<Value, AppError> {
+        kassiber_backup::checkpoint::counts(self.conn()?)
     }
     fn backup_summary(&self) -> Result<Value, AppError> {
         kassiber_backup::desktop::summary(self.conn()?)
@@ -2919,6 +2911,18 @@ impl Book for RealBook {
             command,
         )
     }
+    fn collateral(&mut self, id: &str, digest: Option<&str>) -> Result<Value, AppError> {
+        let (workspace_id, profile_id) = self.resolve_scope(None, None)?;
+        kassiber_journals::collateral::execute(
+            self.conn()?,
+            &kassiber_transactions::Scope {
+                workspace_id: &workspace_id,
+                profile_id: &profile_id,
+            },
+            id,
+            digest,
+        )
+    }
     fn loans(
         &mut self,
         workspace: Option<&Value>,
@@ -3326,6 +3330,45 @@ impl Book for RealBook {
                 wallet: wallet.as_ref(),
             },
         )
+    }
+    fn workbook_match(
+        &mut self,
+        request: kassiber_wallets::file_import::workbook::matching::Request<'_>,
+    ) -> Result<Value, AppError> {
+        kassiber_wallets::file_import::workbook::matching::match_file(self.conn()?, &request)
+    }
+    fn workbook_action(
+        &mut self,
+        action: kassiber_ai::workbook::Action,
+        path: &str,
+        args: &Value,
+        access: kassiber_wallets::file_import::workbook::Access,
+    ) -> Result<Value, AppError> {
+        use kassiber_ai::workbook::Action;
+        use kassiber_wallets::file_import::workbook::{key_wallets, reference, Book};
+        let (workspace_id, profile_id) = self.resolve_scope(None, None)?;
+        let book = Book {
+            conn: self.conn()?,
+            workspace_id: &workspace_id,
+            profile_id: &profile_id,
+        };
+        let args = kassiber_custody::codec::to_json(args);
+        let result = match action {
+            Action::WalletsPlan => key_wallets::plan(&book, path, &args, access),
+            Action::WalletsApply => key_wallets::apply(&book, path, &args, access),
+            Action::ReferencePlan => reference::run(&book, path, &args, access, None),
+            Action::ReferenceApply => {
+                let paths = context()?
+                    .resolve(&ResolveOptions {
+                        data_root: Some(PathBuf::from(&self.data_root)),
+                        ..Default::default()
+                    })
+                    .map_err(error)?;
+                reference::run(&book, path, &args, access, Some(&paths.attachments_root))
+            }
+        }?;
+        kassiber_custody::codec::from_json(&result)
+            .map_err(|_| AppError::new("internal_error", "Invalid workbook result"))
     }
     fn document_reader(&mut self, name: &Value) -> Result<Value, AppError> {
         kassiber_wallets::file_import::document::local_reader(self.conn()?, name)

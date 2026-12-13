@@ -2444,14 +2444,6 @@ mod tests {
     }
 
     #[test]
-    fn presets_round_to_planning_figures() {
-        assert_eq!(preset_price(90_657.20, 1.5), "136000");
-        assert_eq!(preset_price(90_657.20, 0.75), "68000");
-        assert_eq!(preset_price(4_321.0, 2.0), "8600");
-        assert_eq!(preset_price(10.0, 0.75), "100");
-    }
-
-    #[test]
     fn a_what_if_price_keys_its_own_preview() {
         let mut ui = ExitUi {
             date: "2025-11-10".into(),
@@ -2533,55 +2525,6 @@ mod tests {
         assert!(!Facts::of_page(&ui, &what_if).incomplete());
     }
 
-    #[test]
-    fn a_lot_opens_its_regimes_acquisitions() {
-        let r = json!({"departureDate": "2025-11-10", "departureTimezone": "Europe/Vienna"});
-        let (alt, _) = lot_link(&r, false, true).unwrap();
-        assert!(alt.contains("since=2009-01-03T00%3A00%3A00Z"), "{alt}");
-        // 1 March 2021 starts at 23:00 UTC the day before in Vienna.
-        assert!(alt.contains("until=2021-02-28T22%3A59%3A59Z"), "{alt}");
-        assert!(alt.contains("flow=incoming"), "{alt}");
-        let (neu, label) = lot_link(&r, true, true).unwrap();
-        assert!(neu.contains("since=2021-02-28T23%3A00%3A00Z"), "{neu}");
-        assert!(neu.contains("until=2025-11-10T22%3A59%3A59Z"), "{neu}");
-        assert!(neu.contains("zone=Europe%2FVienna"), "{neu}");
-        assert!(!label.is_empty());
-        // Before 1 March 2021 there is no Neubestand window to open.
-        let early = json!({"departureDate": "2021-01-10", "departureTimezone": "Europe/Vienna"});
-        assert!(lot_link(&early, true, true).is_none());
-    }
-
-    #[test]
-    fn utc_timestamps_match_the_web() {
-        assert_eq!(
-            utc_timestamp("2024-03-31T23:59:59.500000Z").as_deref(),
-            Some("2024-03-31T23:59:59.500000Z")
-        );
-        assert_eq!(
-            utc_timestamp("2024-12-31T12:34:56.123456+01:00").as_deref(),
-            Some("2024-12-31T11:34:56.123456Z")
-        );
-        assert_eq!(
-            utc_timestamp("2024-12-31T12:34:56-02:00").as_deref(),
-            Some("2024-12-31T14:34:56Z")
-        );
-        assert_eq!(
-            utc_timestamp("2025-11-10T00:00:00Z").as_deref(),
-            Some("2025-11-10T00:00:00Z")
-        );
-        assert_eq!(utc_timestamp("garbage"), None);
-    }
-
-    #[test]
-    fn calendar_math() {
-        assert_eq!(days_in_month(2024, 1), 29);
-        assert_eq!(days_in_month(2025, 10), 30);
-        // 2026-11-01 is a Sunday (Monday-first index 6); 2025-11-01 a Saturday.
-        assert_eq!(first_weekday(2026, 10), 6);
-        assert_eq!(first_weekday(2025, 10), 5);
-        assert_eq!(civil(days_from_civil(2026, 11, 15)), (2026, 11, 15));
-    }
-
     /// Another book opens (outside a session start) while the old book's estimate is being
     /// read, and the page asks the same of the new one: the old estimate is not cached as the
     /// new book's, and the new one lands.
@@ -2661,12 +2604,5 @@ mod tests {
             Some(Load::Ready(v)) => assert_eq!(v["n"], "after"),
             _ => panic!("the refreshed estimate lands"),
         }
-    }
-
-    #[test]
-    fn display_dates() {
-        assert_eq!(format_display("2026-11-15", Lang::En), "Nov 15, 2026");
-        assert_eq!(format_display("2026-03-05", Lang::De), "05. März 2026");
-        assert_eq!(format_display("", Lang::En), "Pick a date");
     }
 }

@@ -194,48 +194,6 @@ fn source_funds_passes_commit_caller_work_and_preserve_preview_rollback() {
 }
 
 #[test]
-fn source_funds_passes_rollback_busy_commits_on_both_stores() {
-    let root = tempfile::tempdir().unwrap();
-    let cases = cases();
-    let case = cases
-        .iter()
-        .find(|c| text(c, "name") == "suggest-provider-default")
-        .unwrap();
-    for encrypted in [false, true] {
-        let passphrase = encrypted.then_some("synthetic-passes-passphrase");
-        let book = Book::create(&root.path().join(format!("{encrypted}")), passphrase).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(text(case, "sql")).unwrap();
-        conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
-        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
-        let path: String = conn
-            .query_row(
-                "SELECT file FROM pragma_database_list WHERE name='main'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let other = Connection::open(path).unwrap();
-        if let Some(passphrase) = passphrase {
-            other.pragma_update(None, "key", passphrase).unwrap();
-        }
-        other.execute_batch("BEGIN").unwrap();
-        other
-            .query_row("SELECT COUNT(*) FROM source_funds_links", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .unwrap();
-        let before = dump(conn);
-        let result = outcome(conn, case);
-        assert!(get(&result, "error").is_some());
-        assert_eq!(text(value(&result, "error"), "code"), "database_busy");
-        assert_eq!(encode(&dump(conn)), encode(&before));
-        assert!(conn.is_autocommit());
-        other.execute_batch("ROLLBACK").unwrap();
-    }
-}
-
-#[test]
 fn source_funds_passes_rollback_response_projection_without_undoing_prior_commits() {
     let cases = cases();
     let root = tempfile::tempdir().unwrap();

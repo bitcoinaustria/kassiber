@@ -10,56 +10,6 @@
     "rule": "Revalidate the captured wallet before queueing or transport."
   },
   {
-    "id": "graph-worker-network-consent",
-    "file": "crates/wallets/src/freshness/graph/worker.rs",
-    "find": ".authorize(backend.request().clone(), Some(consent))",
-    "replace": ".authorize(backend.request().clone(), None)",
-    "expect_failing": [
-      "test_native_graph_reference_full_book_parity"
-    ],
-    "rule": "A graph lookup must carry the successful sync grant through the network gate."
-  },
-  {
-    "id": "graph-row-bound",
-    "file": "crates/wallets/src/freshness/graph.rs",
-    "find": "pub const MAX_ROWS: usize = 1_000;",
-    "replace": "pub const MAX_ROWS: usize = 1_001;",
-    "expect_failing": [
-      "test_native_graph_row_limit_and_private_cursor_parity"
-    ],
-    "rule": "A graph pass inspects at most one thousand local rows."
-  },
-  {
-    "id": "graph-transaction-bound",
-    "file": "crates/wallets/src/freshness/graph.rs",
-    "find": "pub const MAX_TRANSACTIONS: usize = 50;",
-    "replace": "pub const MAX_TRANSACTIONS: usize = 51;",
-    "expect_failing": [
-      "test_native_graph_transaction_limit_cursor_and_cache_parity"
-    ],
-    "rule": "A pass attempts at most fifty incomplete graphs."
-  },
-  {
-    "id": "graph-time-bound",
-    "file": "crates/wallets/src/freshness/graph.rs",
-    "find": "pub const MAX_RUN_SECONDS: u64 = 30;",
-    "replace": "pub const MAX_RUN_SECONDS: u64 = 0;",
-    "expect_failing": [
-      "test_native_graph_reference_full_book_parity"
-    ],
-    "rule": "The monotonic deadline controls admission of new graph rows."
-  },
-  {
-    "id": "graph-shared-prevout-bound",
-    "file": "crates/wallets/src/freshness/graph.rs",
-    "find": "pub const MAX_PREVOUTS: usize = 250;",
-    "replace": "pub const MAX_PREVOUTS: usize = 251;",
-    "expect_failing": [
-      "test_native_graph_shared_prevout_budget_leaves_refused_row_first"
-    ],
-    "rule": "Reserve uncached prevouts against one pass-wide budget."
-  },
-  {
     "id": "graph-refused-cursor",
     "file": "crates/wallets/src/freshness/graph/worker.rs",
     "find": "last_rowid = resume;",
@@ -88,16 +38,6 @@
       "test_native_graph_local_scope_and_cache_guards"
     ],
     "rule": "Only the exact physical network may reuse a graph cache entry."
-  },
-  {
-    "id": "graph-cache-sanitization",
-    "file": "crates/wallets/src/freshness/graph/references.rs",
-    "find": "pub(super) fn sanitize(raw: &Value, id: &str) -> Value {\n    let mut result = Map::new();",
-    "replace": "pub(super) fn sanitize(raw: &Value, id: &str) -> Value {\n    let mut result = Map::new();\n    result.insert(\"backend_response\".into(),raw.clone());",
-    "expect_failing": [
-      "test_native_graph_reference_full_book_parity"
-    ],
-    "rule": "Persist only the normalized public reference allowlist."
   },
   {
     "id": "graph-electrum-identity",

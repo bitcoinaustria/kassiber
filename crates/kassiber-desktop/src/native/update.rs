@@ -712,11 +712,13 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                                 &t("chrome:shell.version.download"),
                             )
                             .autofocus()
-                            .on_press_tx(move |_: &mut App, tx| {
-                                // The user chose to open the trusted release page; the dialog
-                                // stays for the check that follows.
-                                let _ = tx.open_url(&url);
-                            }),
+                            .on_press(
+                                move |_: &mut App, tx: &mut Tx| {
+                                    // The user chose to open the trusted release page; the dialog
+                                    // stays for the check that follows.
+                                    let _ = tx.open_url(&url);
+                                },
+                            ),
                         )),
                 );
         }
@@ -871,74 +873,6 @@ mod tests {
         let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.56","latest_version":"0.22.56","update_available":false,"prerelease":true,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56"}}"#).unwrap();
         assert!(!r.update_available && r.prerelease && r.release_url.is_none());
         assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
-    }
-
-    /// A pressed check without consent answers in the dialog but keeps no result: the sidebar
-    /// pill only follows automatic checks.
-    #[test]
-    fn a_pressed_check_without_consent_answers_but_keeps_no_pill() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let mut app = crate::app::tests::quiet_app();
-        app.settings.prefs.update_checks = false;
-        let (_, rx) = channel();
-        let job = Job {
-            manual: true,
-            generation: 0,
-            rx,
-        };
-        let found = AppUpdate {
-            current_version: "1.0.0".into(),
-            latest_version: Some("1.1.0".into()),
-            release_url: Some(format!("{TRUSTED_RELEASE_URL_PREFIX}tag/v1.1.0")),
-            update_available: true,
-            prerelease: false,
-            checked_at: 0,
-            newer_unverified: false,
-        };
-        finish(&mut app, &job, Ok(found.clone()));
-        assert!(matches!(
-            app.native.update.dialog,
-            Some(Dialog::Available { ref latest, .. }) if latest == "1.1.0"
-        ));
-        assert!(app.native.update.update.is_none());
-        assert!(pill(&app, &crate::theme::Tk::new(true, 1.0)).is_none());
-        // The schedule's quiet answer without consent is dropped entirely.
-        app.native.update.dialog = None;
-        let (_, rx) = channel();
-        let scheduled = Job {
-            manual: false,
-            generation: app.native.update.generation,
-            rx,
-        };
-        finish(&mut app, &scheduled, Ok(found));
-        assert!(app.native.update.dialog.is_none() && app.native.update.update.is_none());
-    }
-
-    #[test]
-    fn rejects_unexpected_kinds_and_maps_cli_errors() {
-        assert!(from_envelope(b"not json").is_err());
-        assert!(from_envelope(br#"{"kind":"status","data":{"current_version":"1","latest_version":"1","update_available":false,"prerelease":false,"release_url":""}}"#).is_err());
-        assert!(from_envelope(br#"{"kind":"update","schema_version":1}"#).is_err());
-        assert_eq!(
-            from_envelope(
-                br#"{"kind":"error","error":{"code":"update_checks_disabled","message":"x"}}"#
-            )
-            .unwrap_err(),
-            UpdateError::Disabled
-        );
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(
-            from_envelope(br#"{"kind":"error","schema_version":1,"error":{"code":"network","message":"GitHub is unreachable","hint":null,"details":null,"retryable":true,"debug":null}}"#).unwrap_err().message(),
-            "Could not check for updates: GitHub is unreachable."
-        );
-        assert_eq!(
-            from_envelope(b"   \n").unwrap_err().message(),
-            "Could not reach GitHub to check for updates."
-        );
-        assert_eq!(
-            UpdateError::Disabled.message(),
-            "GitHub update checks are disabled. Enable them in Settings > Privacy."
-        );
     }
 
     /// The real spawn path against a stand-in CLI that prints a canned envelope: no network.

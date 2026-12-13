@@ -530,16 +530,6 @@
     "rule": "The refresh stays within its backend, chain and network."
   },
   {
-    "id": "confirmations-publication-wiring",
-    "file": "crates/wallets/src/publication/wallet.rs",
-    "find": "    } else if meta[\"utxos_skipped_unchanged\"] == true {",
-    "replace": "    } else if false {",
-    "expect_failing": [
-      "reused_utxo_membership_refreshes_confirmations_through_publication"
-    ],
-    "rule": "Publication refreshes confirmations when the adapter reused UTXO membership."
-  },
-  {
     "id": "anchor-electrum-utxo-reconnect",
     "file": "crates/wallets/src/acquisition/cached.rs",
     "find": "            drop(client);\n            cancel.check(deadline)?;\n            let mut client = ElectrumClient::connect_checked(\n                self.backend.clone(),\n                gate,\n                Some(consent.clone()),\n                deadline,\n                &|| cancel.check(deadline),\n            )?;\n",

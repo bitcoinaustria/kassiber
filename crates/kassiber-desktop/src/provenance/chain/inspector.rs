@@ -97,7 +97,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         tk.r(0.875),
         copy_label,
     )
-    .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+    .on_press(move |a: &mut App, tx: &mut Tx| {
         crate::settings::effects::copy(a, tx, id.clone());
         st(a).copied = Some(a.clock + 1.5);
         tx.wake_after(std::time::Duration::from_millis(1550));

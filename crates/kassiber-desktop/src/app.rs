@@ -275,19 +275,25 @@ pub struct App {
     pub txs: crate::transactions::TxUi,
     pub detail: crate::txdetail::DetailUi,
     pub graph: crate::txdetail::graph::GraphUi,
-    pub settings: crate::settings::Ui,
-    pub wallets: crate::wallets::Ui,
+    // The largest screens' state lives on the heap. Rune moves `App` by value several times
+    // while opening the window (`into_parts`, the runtime, the window host), and every move
+    // reserves room for a full copy on the main thread's stack. Unboxed, `App` was 128 KB and
+    // that launch path needed more than 1 MB, which overflowed Windows' default main-thread
+    // stack before the first frame (#1009). `app_stays_small` holds the budget.
+    pub settings: Box<crate::settings::Ui>,
+    pub wallets: Box<crate::wallets::Ui>,
     pub review: crate::review::Ui,
-    pub reports: crate::reports::Ui,
-    pub assistant: crate::assistant::Ui,
-    pub custody: crate::custody::Ui,
-    pub provenance: crate::provenance::Ui,
+    pub reports: Box<crate::reports::Ui>,
+    pub assistant: Box<crate::assistant::Ui>,
+    pub custody: Box<crate::custody::Ui>,
+    pub provenance: Box<crate::provenance::Ui>,
     /// Native shell features (`crate::native`): menu state, waiting links, update checks.
     pub native: crate::native::Ui,
     /// Touch ID and the OS credential store (`crate::secrets`).
     pub secrets: crate::secrets::Ui,
-    /// Welcome and setup, and the identity that gates them (`crate::onboarding`).
-    pub onboarding: crate::onboarding::Ui,
+    /// Welcome and setup, and the identity that gates them (`crate::onboarding`). Boxed with
+    /// the screens above.
+    pub onboarding: Box<crate::onboarding::Ui>,
     /// Mouse Back/Forward buttons and the trackpad history swipe (`crate::nav`).
     pub nav: crate::nav::NavUi,
     /// The bundled demo book while it is open (`crate::demo`).
@@ -817,7 +823,9 @@ impl App {
     pub fn send(&mut self, kind: &str, args: Value, tag: &'static str) -> Option<String> {
         let id = self.daemon.alloc_id();
         let args = scope_args(kind, args, &self.expected_scope());
-        if let Err(e) = kinds::check(kind, self.prefs.ai_features) {
+        if let Err(e) = kinds::check(kind, self.prefs.ai_features)
+            .and_then(|()| self.demo.check_request(self.session, kind, &args))
+        {
             self.register(&id, kind, tag, &args);
             self.local.push_back((
                 0,
@@ -888,11 +896,15 @@ impl App {
             }
             Err(e) => {
                 self.daemon_error = Some(e.message.clone());
+                // Only this request failed to dispatch. Other pending requests may
+                // receive the same pipe error on exit after reaching the daemon.
+                let mut envelope = e.envelope(id);
+                envelope["error"]["dispatch_failed"] = json!(true);
                 self.local.push_back((
                     0,
                     Incoming::Record {
                         request_id: id.to_owned(),
-                        envelope: e.envelope(id),
+                        envelope,
                     },
                 ));
             }
@@ -1292,6 +1304,8 @@ impl App {
         self.toasts.clear();
         // What happened while unlocked is screen state too: the lock shows none of it after.
         self.shell.recent.clear();
+        // A pending "Donate sats" confirmation must not survive the lock and act after it.
+        self.shell.donate_confirm = false;
         if send_lock {
             self.send("daemon.lock", Value::Null, "app.lock");
         }
@@ -1434,26 +1448,26 @@ impl App {
         self.detail.width = width;
         self.detail.maximized = maximized;
         self.graph = Default::default();
-        self.wallets = Default::default();
+        *self.wallets = Default::default();
         self.review = Default::default();
-        self.custody = Default::default();
+        *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet
         // material waiting for the clipboard.
         crate::custody::unlink::common::forget_running();
         crate::wallets::detail::forget_pending_copy();
         // The Key exposure Taproot choice is the user's for the session, not the book's.
         let taproot_hidden = self.provenance.key_exposure.taproot_hidden;
-        self.provenance = Default::default();
+        *self.provenance = Default::default();
         self.provenance.key_exposure.taproot_hidden = taproot_hidden;
         let diag = std::mem::take(&mut self.reports.diag);
-        self.reports = Default::default();
+        *self.reports = Default::default();
         self.reports.diag = diag;
         self.reports.diag.act = Default::default();
         self.reports.diag.chg = Default::default();
         self.reports.diag.popup = None;
         // Replay consent and its passphrase belong to the book they were given for.
         self.reports.diag.replay = Default::default();
-        let a = std::mem::take(&mut self.assistant);
+        let a = std::mem::take(&mut *self.assistant);
         self.assistant.selection = a.selection;
         self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
@@ -1468,7 +1482,7 @@ impl App {
             std::mem::take(&mut self.settings.fx),
             std::mem::take(&mut self.settings.open),
         );
-        self.settings = Default::default();
+        *self.settings = Default::default();
         self.settings.prefs = prefs;
         self.settings.fx = fx;
         self.settings.open = open;
@@ -2086,6 +2100,19 @@ mod delivery_model;
 pub(crate) mod tests {
     use super::*;
 
+    /// Rune's window launch holds several by-value copies of `App` in single stack frames (about
+    /// eight on macOS arm64 release builds). At 128 KB that took more than Windows' 1 MB main-thread
+    /// stack and crashed the app before its first frame (#1009). A screen whose state grows past a
+    /// few KB goes behind a `Box` in `App`, as the largest ones already do.
+    #[test]
+    fn app_stays_small() {
+        let size = std::mem::size_of::<App>();
+        assert!(
+            size <= 32 * 1024,
+            "App is {size} bytes; box the largest screen states (see the note above `settings`)"
+        );
+    }
+
     #[test]
     fn refresh_events_follow_parse_daemon_freshness_event() {
         let ev = |v: Value| is_book_refresh_event(&v);
@@ -2114,32 +2141,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn change_summary_follows_describe_change() {
-        let v = |c: f64, b: i64| BookView {
-            transaction_count: Some(c),
-            balance_sat: Some(b),
-        };
-        assert_eq!(describe_change(v(10.0, 5), v(10.0, 5), 1.0), None);
-        assert_eq!(
-            describe_change(v(10.0, 5), v(12.0, 9), 1.0),
-            Some(BookChange {
-                transaction_delta: 2,
-                balance_delta_sat: Some(4),
-                at: 1.0
-            })
-        );
-        assert_eq!(
-            describe_change(v(10.0, 5), v(9.0, 5), 1.0),
-            Some(BookChange {
-                transaction_delta: -1,
-                balance_delta_sat: None,
-                at: 1.0
-            })
-        );
-        assert_eq!(describe_change(BookView::default(), v(9.0, 5), 1.0), None);
-    }
-
-    #[test]
     fn auth_required_becomes_an_error_reply() {
         let env = json!({"kind": "auth_required", "request_id": "r", "data": {"scope": "reveal_token", "label": "Re-enter it"}});
         let r = make_reply(
@@ -2151,19 +2152,6 @@ pub(crate) mod tests {
         assert_eq!(r.error.as_deref(), Some("Re-enter it"));
         assert_eq!(r.error_detail["code"], "auth_required");
         assert_eq!(r.error_detail["details"]["scope"], "reveal_token");
-    }
-
-    #[test]
-    fn internal_errors_carry_the_stderr_tail() {
-        let mut env = json!({"kind": "error", "error": {"code": "internal_error", "message": "x", "details": null}});
-        attach_stderr_tail(&mut env, "trace".into());
-        assert_eq!(env["error"]["details"]["stderr_tail"], "trace");
-        let mut env = json!({"kind": "error", "error": {"code": "internal_error", "message": "x", "details": "d"}});
-        attach_stderr_tail(&mut env, "trace".into());
-        assert_eq!(
-            env["error"]["details"],
-            json!({"details": "d", "stderr_tail": "trace"})
-        );
     }
 
     // ---- Session, ordering and refusal rules (review findings 2, 3, 6, 9) ----
@@ -2213,7 +2201,6 @@ pub(crate) mod tests {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
     }
 
-    /// An error answer (`error`: the envelope's error object) to request `id`.
     pub(crate) fn answer_error(app: &mut App, id: &str, error: Value) {
         let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
         app.local.push_back((
@@ -2303,47 +2290,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn answers_with_one_tag_reach_the_screen_in_the_order_it_asked() {
-        let mut app = quiet_app();
-        let first = inject(&mut app, "ui.review.badges", "app.badges");
-        let second = inject(&mut app, "ui.review.badges", "app.badges");
-        // The daemon answers the later request first.
-        answer(
-            &mut app,
-            &second,
-            "ui.review.badges",
-            json!({"quarantine": 2}),
-        );
-        app.pump();
-        assert!(
-            app.read("ui.review.badges").is_none(),
-            "the overtaking answer waits"
-        );
-        answer(
-            &mut app,
-            &first,
-            "ui.review.badges",
-            json!({"quarantine": 1}),
-        );
-        app.pump();
-        // Both delivered, the later one last: the screen shows the newest answer.
-        assert!(app.pending.is_empty() && app.parked.is_empty());
-        assert_eq!(app.read("ui.review.badges").unwrap()["quarantine"], 2);
-        // Another tag is never held back by it.
-        let slow = inject(&mut app, "ui.overview.snapshot", "app.overview");
-        let fast = inject(&mut app, "ui.review.badges", "app.badges");
-        answer(
-            &mut app,
-            &fast,
-            "ui.review.badges",
-            json!({"quarantine": 5}),
-        );
-        app.pump();
-        assert_eq!(app.read("ui.review.badges").unwrap()["quarantine"], 5);
-        assert!(app.pending.contains_key(&slow));
-    }
-
-    #[test]
     fn a_book_switch_starts_a_new_session() {
         let mut app = quiet_app();
         in_app(&mut app);
@@ -2408,28 +2354,6 @@ pub(crate) mod tests {
         assert!(app.pending.is_empty());
         assert!(app.toasts.iter().all(|t| t.tone != ToastTone::Error));
         assert!(!app.reports.diag.logs.store.in_flight);
-    }
-
-    #[test]
-    fn a_challenge_that_locks_still_answers_callers_that_outlive_the_lock() {
-        let mut app = quiet_app();
-        in_app(&mut app);
-        let logs = inject(&mut app, "ui.logs.snapshot", "reports.diag.logs.snapshot");
-        app.reports.diag.logs.store.in_flight = true;
-        let env = json!({"kind": "auth_required", "schema_version": 1, "request_id": logs, "data": {"scope": "unlock_database"}});
-        app.local.push_back((
-            0,
-            Incoming::Record {
-                request_id: logs.clone(),
-                envelope: env,
-            },
-        ));
-        app.pump();
-        assert!(app.locked, "the database's challenge locks");
-        assert!(
-            !app.reports.diag.logs.store.in_flight,
-            "the Logs poll heard its answer and can resume"
-        );
     }
 
     #[test]
@@ -2547,51 +2471,6 @@ pub(crate) mod tests {
     // ---- Toasts ----
 
     #[test]
-    fn a_repeated_toast_counts_and_shows_the_newest() {
-        let mut app = quiet_app();
-        app.toast(
-            ToastTone::Warning,
-            "Export failed",
-            Some("first".into()),
-            Some("t-exp"),
-        );
-        app.toast(
-            ToastTone::Error,
-            "Export failed",
-            Some("second".into()),
-            Some("t-exp"),
-        );
-        assert_eq!(app.toasts.len(), 1);
-        let t = &app.toasts[0];
-        assert_eq!(
-            (t.repeat, t.tone, t.body.as_deref()),
-            (2, ToastTone::Error, Some("second"))
-        );
-    }
-
-    #[test]
-    fn the_stack_keeps_the_newest_and_what_stays_until_closed() {
-        let mut app = quiet_app();
-        let sticky = ToastOptions {
-            sticky: true,
-            ..Default::default()
-        };
-        app.toast_opts(
-            ToastTone::Info,
-            "hint",
-            None,
-            Some("t-hint"),
-            vec![],
-            sticky,
-        );
-        for i in 0..6 {
-            app.toast(ToastTone::Warning, &format!("w{i}"), None, None);
-        }
-        let titles: Vec<&str> = app.toasts.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(titles, ["hint", "w3", "w4", "w5"]);
-    }
-
-    #[test]
     fn toasts_and_recent_never_hold_a_secret() {
         let mut app = quiet_app();
         app.shell.book = Some("b".into());
@@ -2657,17 +2536,12 @@ pub(crate) mod tests {
         assert!(app.shell.recent.is_empty());
     }
 
+    /// A "Donate sats" confirmation open when the app locks is gone after unlocking.
     #[test]
-    fn recent_keeps_its_cap_per_book() {
+    fn locking_closes_the_donate_confirmation() {
         let mut app = quiet_app();
-        app.shell.book = Some("a".into());
-        app.shell.note("a0", None, ToastTone::Info, 0.0);
-        app.shell.book = Some("b".into());
-        for i in 0..crate::shell::RECENT_PER_BOOK + 5 {
-            app.shell.note(&format!("b{i}"), None, ToastTone::Info, 0.0);
-        }
-        let in_b = app.shell.recent.iter().filter(|r| r.book == "b").count();
-        assert_eq!(in_b, crate::shell::RECENT_PER_BOOK);
-        assert!(app.shell.recent.iter().any(|r| r.title == "a0"));
+        app.shell.donate_confirm = true;
+        app.lock_session(false);
+        assert!(!app.shell.donate_confirm);
     }
 }

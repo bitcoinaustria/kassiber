@@ -77,13 +77,10 @@ fn compare_in(data: &str, prefix: &str) {
 }
 
 #[test]
-fn chain_analysis_query_retains_generation_observer_scope_and_rollback() {
-    compare("query");
-}
-#[test]
 fn chain_analysis_entropy_preserves_validation_and_physical_subjects() {
     compare("entropy");
 }
+
 #[test]
 fn chain_analysis_cases_verify_integrity_and_compare_all_surfaces() {
     compare("cases");

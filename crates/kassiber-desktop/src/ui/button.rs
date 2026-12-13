@@ -295,7 +295,7 @@ pub fn copy_button(
         .label(name.clone())
         .help(name)
         .focusable(true)
-        .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
+        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
             crate::osleaks::clipboard::copy(a, tx, value.clone());
             let until = a.clock + COPIED_SECS;
             mark(a, until);

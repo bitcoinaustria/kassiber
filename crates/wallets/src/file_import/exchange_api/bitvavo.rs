@@ -546,7 +546,7 @@ pub(super) struct Event {
 }
 
 /// One `/account/history` row, read strictly.
-fn event(row: &Py) -> Result<Event, AppError> {
+pub(super) fn event(row: &Py) -> Result<Event, AppError> {
     if !matches!(row, Py::Dict(_)) {
         return Err(protocol("Bitvavo history row was not a JSON object"));
     }

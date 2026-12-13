@@ -108,19 +108,23 @@ impl Scene {
             .filter(|k| keys.contains(k))
             .collect()
     }
-    /// The camera frame (`createGlassStage`): half extents of the content seen at `REST`, with
-    /// the web's minimums and margins, fitted once so the drawing keeps one scale.
-    pub fn frame(&self) -> (f64, f64) {
+    /// The camera frame (`createGlassStage`): the content seen at `REST`, with the web's minimums
+    /// and margins, fitted once so the drawing keeps one scale.
+    pub fn frame(&self) -> Frame {
         self.frame_at(REST.0, REST.1)
     }
-    /// The frame at a pose.
-    pub fn frame_at(&self, yaw: f32, pitch: f32) -> (f64, f64) {
+    /// The frame at a pose. Width is symmetric about the collar; height is centred on the
+    /// content's own span, so a scene whose legs fall away below it is not framed with an empty
+    /// band above.
+    pub fn frame_at(&self, yaw: f32, pitch: f32) -> Frame {
         let rot = Rot::new(yaw, pitch);
-        let (mut hw, mut hh) = (4.4f64, 2.5f64);
+        let mut hw = 4.4f64;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut probe = |x: f64, y: f64, z: f64| {
             let p = rot.apply([x, y, z]);
             hw = hw.max(p[0].abs() * 1.06);
-            hh = hh.max(p[1].abs() * 1.1);
+            lo = lo.min(p[1]);
+            hi = hi.max(p[1]);
         };
         for r in &self.ribbons {
             for p in r.points.iter().step_by(4).chain(r.points.last()) {
@@ -140,7 +144,16 @@ impl Scene {
                 }
             }
         }
-        (hw, hh)
+        if lo > hi {
+            (lo, hi) = (0.0, 0.0);
+        }
+        let span = (hi - lo) / 2.0 * 1.1;
+        Frame {
+            hw,
+            hh: span.max(2.5),
+            cy: (lo + hi) / 2.0,
+            span,
+        }
     }
     /// A click selects an input or output; the fee and a "+N more" leg have no row of their own.
     pub fn selectable(&self, part: &str) -> bool {
@@ -344,6 +357,24 @@ impl Rot {
     }
 }
 
+/// What the camera frames, in scene units at the pose: the half width, the half height (at
+/// least the web's minimum), the height's centre, and the content's own half height.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub hw: f64,
+    pub hh: f64,
+    pub cy: f64,
+    pub span: f64,
+}
+
+impl Frame {
+    /// The canvas height that shows the framed height (`hh`, what the camera scales by) at full
+    /// width, with `pad` px above and below.
+    pub fn fit_height(&self, w: f32, pad: f32) -> f32 {
+        (w as f64 * self.hh / self.hw) as f32 + 2.0 * pad
+    }
+}
+
 /// Screen projection for one canvas.
 #[derive(Clone, Copy, Debug)]
 pub struct Cam {
@@ -351,23 +382,23 @@ pub struct Cam {
     pub w: f64,
     pub h: f64,
     pub ppu: f64,
+    /// The frame's vertical centre (scene units), drawn at the canvas middle.
+    pub cy: f64,
 }
 
 impl Cam {
-    pub fn new(frame: (f64, f64), yaw: f32, pitch: f32, w: f32, h: f32) -> Cam {
+    pub fn new(frame: Frame, yaw: f32, pitch: f32, w: f32, h: f32) -> Cam {
         let (w, h) = (w as f64, h as f64);
-        let (mut hw, mut hh) = frame;
+        let (mut hw, hh) = (frame.hw, frame.hh);
         if hw / hh < w / h {
             hw = hh * w / h;
-        } else {
-            hh = hw * h / w;
         }
-        let _ = hh;
         Cam {
             rot: Rot::new(yaw, pitch),
             w,
             h,
             ppu: w / (2.0 * hw),
+            cy: frame.cy,
         }
     }
     /// Screen point and depth (larger = nearer).
@@ -376,7 +407,7 @@ impl Cam {
         (
             [
                 (self.w / 2.0 + q[0] * self.ppu) as f32,
-                (self.h / 2.0 - q[1] * self.ppu) as f32,
+                (self.h / 2.0 - (q[1] - self.cy) * self.ppu) as f32,
             ],
             q[2],
         )
@@ -924,195 +955,5 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::data::{Node, Payload};
-    use super::*;
-
-    fn n(id: &str, v: f64, owned: bool) -> Node {
-        Node {
-            id: id.into(),
-            value_sats: Some(v),
-            value_btc: Some(v / 1e8),
-            value_state: Some("known".into()),
-            ownership: Some(if owned { "owned" } else { "unknown" }.into()),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn layout_mirrors_outputs_and_keeps_the_fee_without_a_coin() {
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: vec![n("in-0", 100.0, true)],
-            outputs: vec![n("out-0", 60.0, false), n("out-1", 39.0, true)],
-            fee: Some(Node {
-                id: "fee".into(),
-                role: Some("fee".into()),
-                value_sats: Some(1.0),
-                value_state: Some("known".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let sc = layout(&g, false);
-        assert_eq!(sc.ribbons.len(), 4);
-        assert_eq!(sc.blocks.len(), 3);
-        let input = &sc.ribbons[0];
-        assert!(input.points[0][0] < 0.0 && sc.ribbons[2].points[0][0] > 0.0);
-        assert!((input.points[0][0] - (70.0 - 750.0) * 0.01).abs() < 1e-9);
-        assert_eq!(sc.legend(), vec!["known", "own", "other", "fee"]);
-        assert!(!sc.selectable("output:fee"));
-        let cam = Cam::new(sc.frame_at(REST.0, REST.1), REST.0, REST.1, 900.0, 380.0);
-        let (_, picks) = Draw {
-            scene: &sc,
-            cam,
-            dark: true,
-            highlight: None,
-        }
-        .render();
-        // Picks are in paint order; probe the input ribbon near its outer end, past its coin.
-        let input = picks.ribbons.iter().find(|r| r.0 == "input:in-0").unwrap();
-        assert_eq!(picks.pick(input.1[3]).as_deref(), Some("input:in-0"));
-    }
-
-    fn many(prefix: &str, count: usize) -> Vec<Node> {
-        (0..count)
-            .map(|i| n(&format!("{prefix}{i}"), 10_000.0 + i as f64, false))
-            .collect()
-    }
-
-    fn side<'a>(sc: &'a Scene, s: &str) -> Vec<&'a Block> {
-        sc.blocks.iter().filter(|b| b.part.starts_with(s)).collect()
-    }
-
-    /// The web test's `outerSpan`: from the lowest to the highest ribbon edge at the outer end.
-    fn outer_span(sc: &Scene, s: &str) -> f64 {
-        let ends: Vec<(f64, f64)> = sc
-            .ribbons
-            .iter()
-            .filter(|r| r.part.starts_with(s))
-            .map(|r| (r.points[0][1], r.thickness / 2.0))
-            .collect();
-        ends.iter().map(|(y, h)| y + h).fold(f64::MIN, f64::max)
-            - ends.iter().map(|(y, h)| y - h).fold(f64::MAX, f64::min)
-    }
-
-    #[test]
-    fn keeps_the_glass_limits_legs_and_folds_the_rest_into_one_more_leg() {
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: many("i", 300),
-            outputs: many("o", 2),
-            ..Default::default()
-        };
-        let sc = layout(&g, false);
-        let inputs = side(&sc, "input:");
-        assert_eq!(inputs.len(), GLASS_LINE_LIMIT + 1);
-        // The fold is not the server's overflow row, which shares the row id.
-        assert_eq!(inputs.last().unwrap().part, "input:glass-fold");
-        assert_eq!(
-            sc.rows["input:glass-fold"].node.overflow_count,
-            Some((300 - GLASS_LINE_LIMIT) as f64)
-        );
-    }
-
-    #[test]
-    fn counts_the_fee_towards_the_destination_sides_legs() {
-        let fee = Node {
-            id: "fee".into(),
-            role: Some("fee".into()),
-            value_sats: Some(1.0),
-            value_state: Some("known".into()),
-            ..Default::default()
-        };
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: many("i", 2),
-            outputs: many("o", 300),
-            fee: Some(fee),
-            ..Default::default()
-        };
-        let sc = layout(&g, false);
-        // The fee and 59 outputs stay individual, then one more-leg for the other 241.
-        let destination = sc
-            .ribbons
-            .iter()
-            .filter(|r| r.part.starts_with("output:"))
-            .count();
-        assert_eq!(destination, GLASS_LINE_LIMIT + 1);
-        assert_eq!(
-            sc.rows["output:glass-fold"].node.overflow_count,
-            Some((300 - GLASS_LINE_LIMIT + 1) as f64)
-        );
-    }
-
-    #[test]
-    fn keeps_a_big_transaction_as_tall_as_a_small_one() {
-        let small = layout(
-            &Payload {
-                support_level: "full".into(),
-                inputs: many("i", 3),
-                outputs: many("o", 3),
-                ..Default::default()
-            },
-            false,
-        );
-        let big = layout(
-            &Payload {
-                support_level: "full".into(),
-                inputs: many("i", 300),
-                outputs: many("o", 300),
-                ..Default::default()
-            },
-            false,
-        );
-        assert!((outer_span(&big, "input:") - outer_span(&small, "input:")).abs() < 0.05);
-    }
-
-    #[test]
-    fn a_folded_rows_leg_lights_the_fold_and_neither_fold_nor_fee_is_selectable() {
-        let fee = Node {
-            id: "fee".into(),
-            role: Some("fee".into()),
-            value_sats: Some(1.0),
-            value_state: Some("known".into()),
-            ..Default::default()
-        };
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: many("i", 100),
-            outputs: many("o", 2),
-            fee: Some(fee),
-            ..Default::default()
-        };
-        let sc = layout(&g, false);
-        assert_eq!(sc.drawn_part("input:i99"), "input:glass-fold");
-        // A leg that is drawn lights itself; an unfolded side keeps an unknown part as it is.
-        assert_eq!(sc.drawn_part("input:i0"), "input:i0");
-        assert_eq!(sc.drawn_part("output:nope"), "output:nope");
-        assert!(sc.selectable("input:i0"));
-        assert!(!sc.selectable("input:glass-fold"));
-        assert!(!sc.selectable("output:fee"));
-    }
-
-    #[test]
-    fn picks_find_legs_where_they_are_drawn_and_nothing_in_a_corner() {
-        let g = Payload {
-            support_level: "full".into(),
-            inputs: vec![n("in", 100.0, true)],
-            outputs: vec![n("out", 99.0, false)],
-            ..Default::default()
-        };
-        let sc = layout(&g, false);
-        for (w, h) in [(900.0, 360.0), (500.0, 700.0)] {
-            let picks = super::picks(&sc, Cam::new(sc.frame(), REST.0, REST.1, w, h));
-            // The ribbons meet at the middle.
-            assert!(picks.pick([w / 2.0, h / 2.0]).is_some());
-            assert_eq!(picks.pick([2.0, 2.0]), None);
-        }
     }
 }

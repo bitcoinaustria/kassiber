@@ -592,7 +592,7 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
 fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
     button(tk, key, Variant::Link, Size::Xs, None, &label, true)
         .role("link")
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             if tx.open_url(url).is_err() {
                 a.toast(
                     ToastTone::Warning,
@@ -636,8 +636,8 @@ fn kraken(app: &App, tk: &Tk) -> El {
         (full, inc)
     } else {
         (
-            full.on_press_tx(|a: &mut App, tx: &mut Tx| start_import(a, tx, "full")),
-            inc.on_press_tx(|a: &mut App, tx: &mut Tx| start_import(a, tx, "incremental")),
+            full.on_press(|a: &mut App, tx: &mut Tx| start_import(a, tx, "full")),
+            inc.on_press(|a: &mut App, tx: &mut Tx| start_import(a, tx, "incremental")),
         )
     };
     let path = input(
@@ -659,7 +659,7 @@ fn kraken(app: &App, tk: &Tk) -> El {
         if importing {
             return b.disabled(true).focusable(false).opacity(0.5);
         }
-        b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        b.on_press(move |a: &mut App, tx: &mut Tx| {
             a.settings.market.import_error = None;
             let answer = |a: &mut App, r: rune::FileDialogResult, _: &mut Tx| {
                 if let Ok(Some(p)) = r {

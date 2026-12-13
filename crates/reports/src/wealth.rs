@@ -295,6 +295,9 @@ pub(crate) fn draft_admission_reasons(
         crate::austrian::validate(profile)?;
     }
     let mut reasons = freshness_reasons(conn, &id)?;
+    if kassiber_transactions::loans::needs_review(conn, &id)? {
+        reasons.push("A collateral return needs review.".into());
+    }
     let blockers = components::blockers(conn, profile)?;
     if !blockers.is_empty() {
         reasons.push(format!(

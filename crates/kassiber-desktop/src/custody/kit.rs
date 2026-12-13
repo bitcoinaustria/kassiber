@@ -3,6 +3,7 @@
 //! name, exact bitcoin figures, row hints, the readiness action, the developer badge, dropdown
 //! menus and dialogs. Each part keeps its own popup state; a menu or dialog is told how to close.
 
+use crate::gpu::Frost;
 use std::rc::Rc;
 
 use rune::{Color, Cx, El, Icon, Shadow, TextStyle, col, el, row, text};
@@ -298,10 +299,11 @@ pub fn wallet_name_fit(name: &str, style: TextStyle, color: Color, hidden: bool,
             .max_w(avail)
             .help_when_truncated(name.to_owned())
             .child(
+                // Cut in the middle, so a name without a usable break keeps its end.
                 text(head)
                     .font(style)
                     .color(color)
-                    .truncate()
+                    .truncate_middle()
                     .max_w(avail)
                     .min_w(0.0)
                     .shrink(),
@@ -795,8 +797,7 @@ pub fn dialog(
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .modal(true, close)

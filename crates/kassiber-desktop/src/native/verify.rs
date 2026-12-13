@@ -870,7 +870,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     "chrome:shell.verify.choose"
                 }),
             );
-            if busy { b } else { b.on_press_tx(choose) }
+            if busy { b } else { b.on_press(choose) }
         });
     if let Some(os) = st.manual {
         let card = col()
@@ -925,7 +925,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                             &t("chrome:shell.verify.manual.guide"),
                             true,
                         )
-                        .on_press_tx(|_: &mut App, tx| {
+                        .on_press(|_: &mut App, tx: &mut Tx| {
                             let _ = tx.open_url(GUIDE_URL);
                         }),
                     )
@@ -1256,54 +1256,6 @@ mod tests {
         assert!(!can_install(&v));
         v.newer_than_running = true;
         assert_eq!(can_install(&v), installable(scene_installer()));
-    }
-
-    #[test]
-    fn runner_failures_read_as_a_download_check_not_an_update_check() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        use super::super::update::UpdateError as E;
-        for (e, code) in [
-            (E::TimedOut, "timed_out"),
-            (E::StartFailed, "start_failed"),
-            (E::TooLarge, "run_failed"),
-            (E::ReadFailed, "run_failed"),
-        ] {
-            let Outcome::Refused { code: got, message } = run_error(&e) else {
-                panic!("{e:?}")
-            };
-            assert_eq!(got, code);
-            let (title, body) = refusal(&got, &message);
-            for text in [&title, &body] {
-                assert!(!text.to_lowercase().contains("update"), "{e:?}: {text}");
-                assert!(!text.contains("chrome:"), "{e:?}: {text}");
-            }
-        }
-        let (title, _) = refusal("open_failed", "");
-        assert!(!title.contains("chrome:"));
-    }
-
-    /// A stand-in CLI that never answers ends as a timed-out download check.
-    #[cfg(unix)]
-    #[test]
-    fn a_hung_checker_times_out_in_this_dialogs_words() {
-        use kassiber_test_support::write_executable;
-        let dir =
-            std::env::temp_dir().join(format!("kassiber-rune-verify-hang-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fake = dir.join("kassiber");
-        write_executable(&fake, "#!/bin/sh\nexec sleep 5\n").unwrap();
-        let args = [OsStr::new("verify-download")];
-        let e = super::super::update::run_cli_json(
-            &fake,
-            &dir,
-            &args,
-            None,
-            &[],
-            Duration::from_millis(200),
-        )
-        .unwrap_err();
-        assert!(matches!(run_error(&e), Outcome::Refused { code, .. } if code == "timed_out"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub fn brand_mark(tk: &Tk, key: Option<&str>, size: f32) -> Option<El> {
         Some("copilot") => Some(icon(&B::GITHUB, size).color(ink)),
         Some("ollama") => Some(icon(&B::OLLAMA, size).color(ink)),
         Some("omlx") => Some(icon(&B::OMLX, size).color(ink)),
+        Some("maple") => Some(icon(&B::MAPLE, size).color(ink)),
         _ => None,
     }
 }

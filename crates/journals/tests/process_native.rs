@@ -61,8 +61,22 @@ impl Sources for Tapes<'_> {
 #[test]
 fn native_process_real_prebuild_matches_complete_python_books_and_lifecycle_tapes() {
     let vectors = vectors();
+    let mut scoped_outcomes = std::collections::BTreeSet::new();
     for case in vectors["cases"].as_array().unwrap() {
-        for scoped in [false, true] {
+        // Every case runs through `process_native`. The scoped service entry
+        // differs only in how it resolves the profile, so it runs once per
+        // distinct phase sequence and outcome.
+        let outcome = (
+            case["phases"].to_string(),
+            case["error"]["code"].to_string(),
+            case["error"]["family"].to_string(),
+        );
+        let scopes: &[bool] = if scoped_outcomes.insert(outcome) {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        for &scoped in scopes {
             let c = Connection::open_in_memory().unwrap();
             support::load(&c, &expand(&vectors, case, "before"));
             let sources = Tapes::new(case);

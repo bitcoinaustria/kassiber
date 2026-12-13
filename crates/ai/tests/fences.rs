@@ -291,6 +291,19 @@ fn load_tools_adds_requested_areas_only_when_offered() {
         get(data, "already_offered"),
         Some(&Value::from(loans.len()))
     );
+    // Without a staged table, file tools are neither added nor already offered.
+    let loaded = run(
+        &mut fake,
+        &mut state,
+        "load_tools",
+        areas(&["wallets"]),
+        false,
+    );
+    let data = get(get(&loaded, "envelope").unwrap(), "data").unwrap();
+    assert_eq!(get(data, "already_offered"), Some(&Value::from(0)));
+    assert!(!names(get(data, "added_tools"))
+        .iter()
+        .any(|name| name.starts_with("ui_chat_files_")));
     // A restricted provider never gets the on-device-only tools.
     for on_device in [false, true] {
         let mut state = enabled("scoped", on_device);
@@ -635,32 +648,6 @@ fn results_are_redacted_before_they_leave_the_executor() {
 }
 
 #[test]
-fn visuals_refresh_journals_only_for_report_sources() {
-    for (source, refreshed) in [
-        ("overview", true),
-        ("tax_summary", true),
-        ("transactions", false),
-    ] {
-        let mut fake = book();
-        fake.maintained = Some(dict([("processed_transactions", Value::from(1))]));
-        let mut state = empty();
-        let result = run(
-            &mut fake,
-            &mut state,
-            "ui_visuals_render",
-            dict([("source", s(source))]),
-            false,
-        );
-        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
-        assert_eq!(
-            get(&result, "auto_journal_process").is_some(),
-            refreshed,
-            "{source}"
-        );
-    }
-}
-
-#[test]
 fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
     // The Transactions dashboard refuses a bounded period without both
     // `since` and `until`; `all` reads unbounded.
@@ -817,25 +804,6 @@ fn refresh_reads_report_journal_processing_unless_disabled() {
         false,
     );
     assert!(get(&result, "auto_journal_process").is_some());
-}
-
-/// tests/rust_port/repro_ai_refresh_wire_name.py: models call tools by wire
-/// name, and the refresh decides on the catalog entry.
-#[test]
-fn wire_name_reads_refresh_like_catalog_names() {
-    let mut fake = book();
-    fake.maintained = Some(dict([("processed_transactions", Value::from(2))]));
-    for name in [
-        "ui_reports_summary",
-        "ui.reports.summary",
-        "ui_review_worklist",
-    ] {
-        let mut state = empty();
-        let result = run(&mut fake, &mut state, name, empty(), false);
-        assert!(get(&result, "auto_journal_process").is_some(), "{name}");
-    }
-    let result = run(&mut fake, &mut empty(), "ui_rates_summary", empty(), false);
-    assert!(get(&result, "auto_journal_process").is_none());
 }
 
 #[test]

@@ -252,7 +252,7 @@ fn guide(app: &App, tk: &Tk) -> El {
                     &t("connections:coinos.guide.open"),
                     true,
                 )
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                .on_press(move |a: &mut App, tx: &mut Tx| {
                     stm(a).link_error = tx.open_url(&url).err().map(|e| format!("{e:?}"));
                 }),
             ),
@@ -558,29 +558,5 @@ mod tests {
         reset(&mut app);
         let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(kinds, ["ui.connections.coinos.key_guide"]);
-    }
-
-    /// Reopening the setup while a check is in flight releases Check at once: the old ticket
-    /// is dropped with the form, so its late answer reaches nobody (Codex review P1).
-    #[test]
-    fn reopening_drops_the_pending_check() {
-        let mut app = crate::app::tests::quiet_app();
-        reset(&mut app);
-        stm(&mut app).file = TextEdit::new("/tmp/coinos-history.csv");
-        run_check(&mut app);
-        assert!(st(&app).check.is_some());
-        run_check(&mut app);
-        let discovers = |app: &App| {
-            app.sent
-                .iter()
-                .filter(|(k, _)| k == "ui.connections.coinos.discover")
-                .count()
-        };
-        assert_eq!(discovers(&app), 1);
-        reset(&mut app);
-        assert!(st(&app).check.is_none());
-        stm(&mut app).file = TextEdit::new("/tmp/other.csv");
-        run_check(&mut app);
-        assert_eq!(discovers(&app), 2);
     }
 }

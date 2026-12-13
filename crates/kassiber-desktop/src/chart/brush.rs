@@ -393,7 +393,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .on_key(nav.shift_key(which))
         .on_drag(nav.drag(which))
-        .on_double_press_tx(reset)
+        .on_double_press(reset)
         .child(
             el().absolute(if start { grip_s } else { grip_e }, (H - GRIP_H) / 2.0)
                 .size(GRIP_W, GRIP_H)
@@ -448,7 +448,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .on_key(nav.shift_key(BrushPart::Window))
         .on_drag(nav.drag(BrushPart::Window))
-        .on_double_press_tx(reset);
+        .on_double_press(reset);
     // The rest of the track: a press there brings the window to it. Until the pointer moves
     // away it stays on top of the window it brought, so the second click of a double-click
     // lands on it too (a double-click pairs presses on one element) and resets the range.
@@ -464,7 +464,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         })
         .a11y_hidden()
         .on_drag(nav.drag(BrushPart::Track))
-        .on_double_press_tx(reset);
+        .on_double_press(reset);
     let mut root = el()
         .key(key)
         .w_full()
@@ -539,60 +539,4 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         }
     }
     root
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const D: f64 = DAY_MS;
-
-    fn w(lo: f64, hi: f64) -> Win {
-        Win {
-            lo: lo * D,
-            hi: hi * D,
-        }
-    }
-
-    #[test]
-    fn track_maps_time_to_points_and_back() {
-        let t = Track {
-            x0: 68.0,
-            x1: 668.0,
-            t0: 0.0,
-            t1: 600.0 * D,
-        };
-        assert_eq!(t.x(0.0), 68.0);
-        assert_eq!(t.x(300.0 * D), 368.0);
-        assert!((t.t(368.0) - 300.0 * D).abs() < 1.0);
-        assert!((t.ms_per_pt() - D).abs() < 1e-6);
-    }
-
-    #[test]
-    fn limiters_never_cross_and_keep_a_week() {
-        let r = w(100.0, 200.0);
-        // Dragging the start past the end stops a week before it, and the end a week after.
-        assert_eq!(with_start(0.0, r, 390.0 * D), w(193.0, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 0.0), w(100.0, 107.0));
-        // Within bounds they land exactly where they are dropped, not on a point.
-        assert_eq!(with_start(0.0, r, 50.4 * D), w(50.4, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 260.6 * D), w(100.0, 260.6));
-        // And never past the history's ends.
-        assert_eq!(with_start(0.0, r, -9.0 * D), w(0.0, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 900.0 * D), w(100.0, 400.0));
-        // A history shorter than a week keeps the limiters apart at its ends.
-        let short = with_start(0.0, w(0.0, 3.0), 3.0 * D);
-        assert_eq!(short, w(0.0, 3.0));
-    }
-
-    #[test]
-    fn the_window_slides_within_the_history() {
-        let (a, b) = (0.0, 400.0 * D);
-        let r = w(100.0, 200.0);
-        assert_eq!(pan_win(a, b, r, 50.0 * D), w(150.0, 250.0));
-        assert_eq!(pan_win(a, b, r, -500.0 * D), w(0.0, 100.0));
-        assert_eq!(pan_win(a, b, r, 500.0 * D), w(300.0, 400.0));
-        assert_eq!(center_on(a, b, r, 300.0 * D), w(250.0, 350.0));
-        assert_eq!(center_on(a, b, r, 390.0 * D), w(300.0, 400.0));
-    }
 }

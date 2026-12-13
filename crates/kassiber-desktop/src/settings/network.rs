@@ -904,7 +904,7 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                 &t("common:actions.save"),
                 true,
             )
-            .on_press_tx(|_a: &mut App, tx: &mut rune::Tx| {
+            .on_press(|_a: &mut App, tx: &mut rune::Tx| {
                 let opts = rune::FileDialogOptions {
                     file_name: Some("network-partition.kassiber".into()),
                     ..Default::default()

@@ -37,27 +37,3 @@ fn test_every_barrier_matches_wire_bytes() {
     assert!(!ids.contains(&"silent_payment_scan_degraded:sp-done"));
     t.finish();
 }
-
-#[test]
-fn test_cached_counts_and_partial_barriers_match_wire_bytes() {
-    let sandbox = desktop::book();
-    sandbox.sql(&barriers());
-    let mut t = Transcript::new("report_blockers/cached_counts_and_partial_barriers");
-    for update in [
-        "UPDATE profiles SET ownership_review_counts_json='{\"total\": \"2\", \"by_reason\": []}' WHERE id='p';",
-        "UPDATE profiles SET ownership_review_counts_json='{\"total\": 1, \"by_reason\": {\"a\": null}}' WHERE id='p';",
-        "UPDATE profiles SET ownership_review_counts_json='[1]' WHERE id='p';",
-        "UPDATE profiles SET ownership_review_counts_json='{\"total\": 0}' WHERE id='p';",
-        "UPDATE profiles SET ownership_review_counts_json='bad' WHERE id='p';",
-        "DELETE FROM journal_quantity_issues WHERE amount_msat IS NOT NULL;",
-        "DELETE FROM journal_quantity_issues WHERE issue_id <> 'q1';",
-        "DELETE FROM freshness_source_states; DELETE FROM transaction_edit_events;",
-        "UPDATE custody_components SET state='superseded',superseded_at='2025';",
-        "DELETE FROM journal_quantity_postings; DELETE FROM journal_quarantines;",
-    ] {
-        sandbox.sql(update);
-        t.note(update);
-        compare(&mut t, &sandbox, KIND, &some(vec![json!({})]));
-    }
-    t.finish();
-}

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::fields::{self as f, Choice, Text, ink, opt};
 use super::model::{
-    self as m, BackendKind, BackendMode, DbMode, Reach, Strength, is_native_locator,
+    self as m, BackendKind, BackendMode, DbMode, Folder, Reach, Strength, is_native_locator,
 };
 use super::{BackendRow, Flow, STEPS, Test};
 use crate::app::App;
@@ -56,7 +56,8 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         .h(40.0)
         .center_y()
         .justify_end()
-        .pr(tk.r(0.75))
+        // The alpha chip ends where the Windows caption buttons start (`Cx::chrome_insets`).
+        .pr(tk.r(0.75) + cx.chrome_insets().trailing)
         .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
@@ -155,31 +156,6 @@ fn page(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
 
 // ---- Start (`StartChoicePanel`) -----------------------------------------------------------------
 
-/// "Try the demo": a fresh local copy of the bundled demo book, separate from the user's books.
-pub fn demo_button(app: &App, tk: &Tk, blocked: bool) -> El {
-    let busy = app.demo.busy();
-    let label = t(if busy {
-        "onboarding:start.tryDemo.titleOpening"
-    } else {
-        "onboarding:start.tryDemo.title"
-    });
-    let enabled = !busy && !blocked;
-    let mut demo = button(
-        tk,
-        "onb-demo",
-        Variant::Ghost,
-        Size::Lg,
-        Some(&I::FLASK_CONICAL),
-        &label,
-        enabled,
-    )
-    .help(t("onboarding:start.tryDemo.tooltip"));
-    if enabled {
-        demo = demo.on_press(crate::demo::start);
-    }
-    demo
-}
-
 fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let i = ink(tk);
     let ui = &app.onboarding;
@@ -221,7 +197,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     )
     .help(t("onboarding:start.openExisting.tooltipAvailable"));
     if !ui.importing {
-        open = open.on_press_tx(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
+        open = open.on_press(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
     }
     // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
     // setting up books of their own (the lock screen offers it too).
@@ -232,7 +208,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .center_y()
         .child(create)
         .child(open)
-        .child(demo_button(app, tk, ui.importing));
+        .child(crate::demo::chooser(app, tk, layer, ui.importing, false));
     actions = actions.child(buttons);
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");
@@ -593,10 +569,22 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "workspace",
         t("onboarding:essentials.booksName"),
         &form.workspace,
-        t("onboarding:essentials.booksNamePlaceholder"),
+        t(if form.folder.has_books() {
+            "onboarding:essentials.booksNamePlaceholderExisting"
+        } else {
+            "onboarding:essentials.booksNamePlaceholder"
+        }),
         |a| &mut a.onboarding.form.workspace,
     );
     ws.description = Some(t("onboarding:essentials.booksNameDescription"));
+    if form.name_taken() {
+        ws.hint = Some(t("onboarding:essentials.booksNameTaken"));
+        ws.touched = true;
+    } else if form.workspace.text.trim().is_empty() {
+        // Shown once the field was left (Sparrow's "Wallet name is required").
+        ws.hint = Some(t("onboarding:essentials.booksNameRequired"));
+        ws.touched = touched(app, "workspace");
+    }
     let countries: Vec<f::Opt> = crate::reports::books::model::COUNTRIES
         .iter()
         .map(|c| f::Opt {
@@ -785,14 +773,20 @@ fn sync_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         Some(sw),
         offline,
     );
-    let content = form_body(
-        vec![
-            connections(app, tk, layer),
-            f::section(tk, &t("onboarding:sync.updateChecksHeading"), vec![row_el]),
-            actions(app, tk, None, None),
-        ],
-        tk,
-    );
+    let mut parts = vec![];
+    if form.folder.has_books() {
+        parts.push(f::note(
+            tk,
+            &I::FOLDER_OPEN,
+            &t("onboarding:sync.existingFolder"),
+        ));
+    }
+    parts.extend([
+        connections(app, tk, layer),
+        f::section(tk, &t("onboarding:sync.updateChecksHeading"), vec![row_el]),
+        actions(app, tk, None, None),
+    ]);
+    let content = form_body(parts, tk);
     f::step_page(tk, &t("onboarding:sync.title"), None, content)
 }
 
@@ -810,16 +804,52 @@ fn server_list(rows: &[&BackendRow]) -> Vec<(String, Option<String>)> {
     out
 }
 
+/// The Bitcoin server to sync from: Bitcoin Austria's pair, or one of the public servers setup
+/// offers in its place (`settings::backend::setup_servers`).
+fn public_servers(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    pair: &[&BackendRow],
+    chosen: Option<&'static str>,
+) -> El {
+    // Each server by its URL; the pair by both of its URLs once the daemon listed them.
+    let pair_urls: Vec<&str> = pair.iter().map(|b| b.url.as_str()).collect();
+    let mut options = vec![opt(
+        "",
+        if pair_urls.is_empty() {
+            t("onboarding:connections.default.pairOption")
+        } else {
+            pair_urls.join(" + ")
+        },
+    )];
+    for p in crate::settings::backend::setup_servers() {
+        options.push(opt(p.id, p.url));
+    }
+    f::select(
+        app,
+        tk,
+        layer,
+        "onb-public-server",
+        &t("onboarding:connections.default.serverLabel"),
+        chosen.unwrap_or(""),
+        options,
+        None,
+        |a: &mut App, v: &str| {
+            a.onboarding.form.public_server =
+                crate::settings::backend::setup_server(v).map(|p| p.id);
+        },
+    )
+}
+
 /// `ConnectionsFields`.
 fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
     let defaults: Vec<BackendRow> = ui.defaults.clone().unwrap_or_default();
     let liquid: Vec<&BackendRow> = defaults.iter().filter(|b| b.liquid_opt_in).collect();
-    let shown: Vec<&BackendRow> = defaults
-        .iter()
-        .filter(|b| form.include_liquid || !b.liquid_opt_in)
-        .collect();
+    let built_in = form.built_in_rows(&defaults);
+    let shown: Vec<&BackendRow> = built_in.iter().collect();
     let custom = form.backend_mode == Some(BackendMode::Custom);
     let electrum = custom && form.backend_kind == BackendKind::Electrum;
     let electrum_url = m::electrum_url(
@@ -845,32 +875,26 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         None
     };
 
-    // Built-in servers.
-    let mut default_children = vec![];
-    if !liquid.is_empty() {
-        let i = ink(tk);
-        let mut d = col().gap(tk.r(0.25)).child(f::check_desc(
+    // Built-in servers: Bitcoin Austria's pair or one public server in its place, then the
+    // optional Liquid servers.
+    // A folder that already holds books keeps its servers: there is nothing to pick.
+    let active = form.backend_mode == Some(BackendMode::Default);
+    let kept = form.folder.has_books();
+    let mut default_children = Vec::new();
+    if !kept {
+        default_children.push(public_servers(
+            app,
             tk,
-            &t("onboarding:connections.default.liquidDescription"),
+            layer,
+            &defaults
+                .iter()
+                .filter(|b| !b.liquid_opt_in)
+                .collect::<Vec<_>>(),
+            form.public_server,
         ));
-        for (h, l) in server_list(&liquid) {
-            d = d.child(
-                row()
-                    .gap(tk.r(1.0))
-                    .child(
-                        text(h)
-                            .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
-                            .color(i.ink2)
-                            .w(tk.r(15.0))
-                            .wrap(),
-                    )
-                    .child(
-                        text(l.unwrap_or_default())
-                            .font(tk.t2xs(400.0).lh(tk.r(1.25)))
-                            .color(i.ink3),
-                    ),
-            );
-        }
+    }
+    if !liquid.is_empty() && !kept {
+        let d = f::check_desc(tk, &t("onboarding:connections.default.liquidDescription"));
         default_children.push(f::check_row(
             tk,
             "include-liquid-backends",
@@ -884,16 +908,17 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         Choice {
             key: "onb-sync-default",
-            active: form.backend_mode == Some(BackendMode::Default),
+            active,
             glyph: Some(&I::EARTH),
             title: t("onboarding:connections.default.title"),
-            description: t("onboarding:connections.default.description"),
-            detail: Some(t("onboarding:connections.default.tradeoff")),
+            description: t("onboarding:connections.default.tradeoff"),
+            detail: None,
             network: Some(m::Network {
                 reach: Reach::Internet,
                 label: f::reach_label(Reach::Internet, "sync"),
-                hosts: server_list(&shown),
-                pending: Some(t("onboarding:network.loadingServers")),
+                // Open, the card lists its servers itself.
+                hosts: if active { vec![] } else { server_list(&shown) },
+                pending: (!active).then(|| t("onboarding:network.loadingServers")),
             }),
             warning: false,
             on_press: |a| {
@@ -1242,16 +1267,29 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
         cc,
     );
+    // On a folder that already holds books, offline only turns update checks off: the
+    // folder's servers and AI providers stay.
+    let (skip_title, skip_description) = if form.folder.has_books() {
+        (
+            "onboarding:connections.skip.titleExisting",
+            "onboarding:connections.skip.descriptionExisting",
+        )
+    } else {
+        (
+            "onboarding:connections.skip.title",
+            "onboarding:connections.skip.description",
+        )
+    };
     let skip_card = f::choice(
         tk,
         Choice {
             key: "onb-sync-skip",
             active: form.backend_mode == Some(BackendMode::Skip),
             glyph: Some(&I::WIFI_OFF),
-            title: t("onboarding:connections.skip.title"),
-            description: t("onboarding:connections.skip.description"),
+            title: t(skip_title),
+            description: t(skip_description),
             detail: None,
-            network: Some(m::no_connections()),
+            network: (!form.folder.has_books()).then(m::no_connections),
             warning: true,
             on_press: |a| {
                 // Offline keeps the AI and update answers, so going back online restores them.
@@ -1273,7 +1311,9 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// contacts nothing; the choice is saved when setup finishes.
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
-    let content = if form.backend_mode == Some(BackendMode::Skip) {
+    let content = if form.keeps_assistant() {
+        f::note(tk, &I::FOLDER_OPEN, &t("onboarding:ai.existingFolder"))
+    } else if form.backend_mode == Some(BackendMode::Skip) {
         let i = ink(tk);
         row()
             .w_full()
@@ -1305,6 +1345,9 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 fn security_step(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
+    if form.folder.keeps_storage() {
+        return kept_storage_step(app, tk);
+    }
     let encrypted = form.db_mode == DbMode::Sqlcipher;
     let issue = if encrypted {
         m::passphrase_issue(&form.passphrase.text, &form.confirm.text)
@@ -1474,6 +1517,44 @@ fn security_step(app: &App, tk: &Tk) -> El {
     )
 }
 
+/// The security step for a data folder that keeps its own storage: encryption belongs to the
+/// folder, so setup says what the new books get, and asks a locked folder for its passphrase.
+fn kept_storage_step(app: &App, tk: &Tk) -> El {
+    let ui = &app.onboarding;
+    let form = &ui.form;
+    let (glyph, key) = match form.folder {
+        Folder::Locked => (&I::LOCK_KEYHOLE, "locked"),
+        Folder::Known {
+            encrypted: true, ..
+        } => (&I::LOCK_KEYHOLE, "encrypted"),
+        _ => (&I::DATABASE, "plaintext"),
+    };
+    let mut parts = vec![f::note(
+        tk,
+        glyph,
+        &t(&format!("onboarding:security.existing.{key}")),
+    )];
+    if form.folder == Folder::Locked {
+        let mut p = Text::new(
+            "database-passphrase",
+            t("onboarding:security.passphrase"),
+            &form.passphrase,
+            String::new(),
+            |a| &mut a.onboarding.form.passphrase,
+        );
+        p.secure = true;
+        p.revealed = ui.reveal.contains("database-passphrase");
+        parts.push(p.build(tk));
+    }
+    parts.push(actions(app, tk, None, None));
+    f::step_page(
+        tk,
+        &t("onboarding:security.title"),
+        None,
+        form_body(parts, tk),
+    )
+}
+
 // ---- Review ------------------------------------------------------------------------------------
 
 struct ReviewRow {
@@ -1521,7 +1602,9 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             s.trim().to_owned()
         }
     };
+    let kept_servers = form.folder.has_books() && form.backend_mode != Some(BackendMode::Custom);
     let sync_value = match form.backend_mode {
+        _ if kept_servers => t("onboarding:review.sync.valueKept"),
         Some(BackendMode::Skip) => t("onboarding:review.sync.valueManual"),
         Some(BackendMode::Default) => t("onboarding:review.sync.valueDefault"),
         _ => {
@@ -1547,6 +1630,16 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
     };
     let sync_note = match form.backend_mode {
+        _ if kept_servers => None,
+        Some(BackendMode::Custom) if form.folder.has_books() => Some(if form.use_proxy {
+            format!(
+                "{} {}",
+                t("onboarding:review.sync.noteAdded"),
+                t("onboarding:review.sync.noteCustomProxy")
+            )
+        } else {
+            t("onboarding:review.sync.noteAdded")
+        }),
         Some(BackendMode::Default) => Some(t(if defaults.is_empty() {
             "onboarding:review.sync.noteDefaultLoading"
         } else {
@@ -1557,10 +1650,9 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
         _ => None,
     };
-    let sync_details = if form.backend_mode == Some(BackendMode::Default) {
-        defaults
+    let sync_details = if form.backend_mode == Some(BackendMode::Default) && !kept_servers {
+        form.built_in_rows(&defaults)
             .iter()
-            .filter(|b| form.include_liquid || !b.liquid_opt_in)
             .map(|b| {
                 (
                     format!("{} ({})", b.name, m::kind_label(&b.kind)),
@@ -1583,6 +1675,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "sync",
         )
     };
+    let kept_ai = form.keeps_assistant();
     let ai_off = offline || form.ai_off;
     let choice = if ai_off { None } else { form.ai_choice() };
     let ai_url = choice
@@ -1591,6 +1684,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         .map(|c| c.base_url.clone())
         .unwrap_or_default();
     let ai_value = match &choice {
+        _ if kept_ai => t("onboarding:review.ai.valueKept"),
         _ if ai_off => t("onboarding:review.ai.valueDisabled"),
         None => t("onboarding:review.ai.valueLater"),
         Some(c) => tr(
@@ -1618,11 +1712,16 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "assistant",
         ),
     };
-    let enc = form.db_mode == DbMode::Sqlcipher;
+    let enc = form.folder.encrypted(form.db_mode);
+    // Only a new folder is encrypted by setup (and only then are credentials moved).
+    let encrypting = enc && !form.folder.keeps_storage();
     let books = tr(
         "onboarding:review.books.value",
         &[
-            ("workspace", m::or(form.workspace.text.trim(), "My Books")),
+            (
+                "workspace",
+                m::or(form.workspace.text.trim(), m::DEFAULT_BOOKS_NAME),
+            ),
             ("profile", m::or(form.profile.trim(), "Private")),
         ],
     );
@@ -1634,7 +1733,9 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             ("method", &m::method_label(&form.gains)),
         ],
     );
-    let storage_note = if enc {
+    let storage_note = if form.folder.keeps_storage() {
+        t("onboarding:review.storage.noteExisting")
+    } else if enc {
         tr(
             "onboarding:review.storage.noteEncrypted",
             &[(
@@ -1675,7 +1776,8 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             note: sync_note,
             step: Some(1),
             details: sync_details,
-            network: Some(sync_network),
+            // The folder's own servers reach what they reach; setup claims nothing for them.
+            network: (!kept_servers).then_some(sync_network),
         },
         ReviewRow {
             area: "ai",
@@ -1691,7 +1793,8 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             } else {
                 vec![(t("settings:aiProvider.urlLabel"), ai_url.clone())]
             },
-            network: Some(ai_network),
+            // The folder's own providers reach what they reach; setup claims nothing for them.
+            network: (!kept_ai).then_some(ai_network),
         },
         ReviewRow {
             area: "updates",
@@ -1744,12 +1847,12 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         ReviewRow {
             area: "secrets",
             network_group: false,
-            value: t(if enc && form.migrate_credentials {
+            value: t(if encrypting && form.migrate_credentials {
                 "onboarding:review.secrets.valueEncrypted"
             } else {
                 "onboarding:review.secrets.valueNone"
             }),
-            note: (enc && form.migrate_credentials)
+            note: (encrypting && form.migrate_credentials)
                 .then(|| t("onboarding:review.secrets.noteEncrypted")),
             step: Some(3),
             details: vec![],
@@ -1783,9 +1886,12 @@ fn review_step(app: &App, tk: &Tk) -> El {
             if !r.details.is_empty() {
                 let mut list = col().w_full().gap(tk.r(0.125));
                 for (l, v) in &r.details {
+                    // A backend name can outgrow the 10 rem column: it wraps there rather than
+                    // run under the value.
                     let lt = text(l.clone())
                         .font(tk.txs(400.0).lh(tk.r(1.0)))
-                        .color(i.ink2);
+                        .color(i.ink2)
+                        .wrap_anywhere();
                     let vt = text(v.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)

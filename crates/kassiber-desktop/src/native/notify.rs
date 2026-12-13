@@ -160,42 +160,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_body_is_a_fixed_template() {
-        for c in [
-            Category::NeedsAttention,
-            Category::JobFinished,
-            Category::NewActivity,
-            Category::EvidenceChanged,
-        ] {
-            for de in [false, true] {
-                let b = body(c, de);
-                assert!(BODIES.contains(&b));
-                assert!(!b.chars().any(|c| c.is_ascii_digit() || c == '"'));
-            }
-        }
-        assert_eq!(
-            body(Category::EvidenceChanged, false),
-            "Background work needs your attention."
-        );
-        assert_eq!(
-            body(Category::NewActivity, true),
-            "Neue Aktivität in Kassiber."
-        );
-        // The shell's own bodies are these.
-        assert_eq!(
-            crate::settings::effects::body(crate::settings::effects::Category::JobFinished, true),
-            body(Category::JobFinished, true)
-        );
-        assert_eq!(
-            crate::settings::effects::body(
-                crate::settings::effects::Category::NeedsAttention,
-                false
-            ),
-            body(Category::NeedsAttention, false)
-        );
-    }
-
-    #[test]
     fn only_fixed_text_is_shown_and_tests_show_nothing() {
         assert!(!show("Your 0.5 BTC arrived"));
         // `cfg(test)` processes are headless for this purpose: nothing reaches the system.

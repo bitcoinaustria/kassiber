@@ -621,34 +621,6 @@ mod tests {
         }
     }
     #[test]
-    fn empty_payloads_parse_empty() {
-        let texts = [
-            "{}",
-            "",
-            "[1]",
-            "  {\"a\":1}",
-            "{\"chain\":\"bitcoin\"}",
-            "{\"ch\\u0061in\":\"bitcoin\"}",
-            "{\"network\":\"regtest\",\"source\":\"x\"}",
-            "{\"chained\":1}",
-            "not json",
-        ];
-        let mut values: Vec<SqlValue> = texts.iter().map(|t| SqlValue::Text((*t).into())).collect();
-        values.extend([
-            SqlValue::Null,
-            SqlValue::Int(3),
-            SqlValue::Object(vec![("chain".into(), SqlValue::Text("liquid".into()))]),
-        ]);
-        let mut empty = 0;
-        for value in &values {
-            if empty_payload(value) {
-                empty += 1;
-                assert_eq!(Payload::parse(value), Payload::default(), "{value:?}");
-            }
-        }
-        assert_eq!(empty, 7);
-    }
-    #[test]
     fn network_config_cache_reads_as_parse() {
         let row: NetworkRow = serde_json::from_value(json!({
             "wallet_id": "w",

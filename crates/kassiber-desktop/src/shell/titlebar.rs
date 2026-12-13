@@ -698,7 +698,17 @@ fn locked_bar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .window_drag()
 }
 
-pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>) -> El {
+/// `chrome`: what the window's own controls take of the bar (`Cx::chrome_insets`). On Windows
+/// Rune draws the minimize, maximize and close buttons over its right end, so the right cluster
+/// ends where they start.
+pub fn view(
+    app: &App,
+    tk: &Tk,
+    chrome: rune::ChromeInsets,
+    folded: bool,
+    narrow: bool,
+    layer: &mut Vec<El>,
+) -> El {
     if app.locked {
         return locked_bar(app, tk, layer);
     }
@@ -787,7 +797,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
         .shrink()
         .gap(tk.r(0.125))
         .pl(tk.r(0.5))
-        .pr(tk.r(0.5))
+        .pr(tk.r(0.5) + chrome.trailing)
         .center_y()
         .child(freshness(app, tk, narrow))
         .child(refresh_split(app, tk, layer))

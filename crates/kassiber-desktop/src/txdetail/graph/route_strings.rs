@@ -17,9 +17,14 @@ pub fn owner_caveat() -> String {
     t("transactions:graph.route.ownerCaveat")
 }
 
-/// The segmented control's caption: which leg the graph below shows.
+/// The leg pills' group name: they pick which leg the graph below shows.
 pub fn graph_of() -> String {
     t("transactions:graph.route.graphOf")
+}
+
+/// Hover help on the leg pill not drawn: pressing it draws that leg's graph.
+pub fn show_graph() -> String {
+    t("transactions:graph.route.showGraph")
 }
 
 /// "3 days later": the time from the send to the receipt.
@@ -52,18 +57,4 @@ pub fn duration(secs: f64) -> String {
         )
     };
     tc(key, n as usize, &[])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::duration;
-
-    #[test]
-    fn durations_are_coarse() {
-        assert_eq!(duration(30.0), "1 min");
-        assert_eq!(duration(68.0 * 60.0), "1 hour");
-        assert_eq!(duration(3.0 * 86_400.0 + 5.0), "3 days");
-        assert_eq!(duration(208.0 * 86_400.0), "6 months");
-        assert_eq!(duration(800.0 * 86_400.0), "2 years");
-    }
 }

@@ -21,20 +21,26 @@ tooling = ["rune/tooling"]
 [dependencies]
 # Rune without its defaults, then only what the app uses: AccessKit adapters (`accessibility`), the
 # Linux D-Bus services (`dbus`: the desktop's light/dark preference; `native-file-dialog` needs it
-# too), the Metal renderer Mac apps draw with by default (`metal-backend`), SVG logos (`svg`) and
-# native Open/Save dialogs. Left out: `embedded-fonts` (on native Rune only falls back to its Inter
-# when an app registers no fonts, and this one registers its own, src/main.rs `FONTS`) and
-# `ogg-audio` (no audio; it would link the MPL-2.0 symphonia/opuscule decoders).
-rune = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20", default-features = false, features = ["accessibility", "dbus", "metal-backend", "native-file-dialog", "svg"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
+# too), the Metal renderer Mac apps draw with by default (`metal-backend`), SVG logos (`svg`),
+# native Open/Save dialogs, X11 sessions on Linux (`x11`) and the client-side window frame GNOME's
+# Wayland compositor leaves to apps (`wayland-csd-frame`, without a title: the app draws its own
+# bar). Rune built both of the last two in unconditionally before they became features. PNG
+# decoding needs no feature natively (`png` only gates it on the web). Left out: `embedded-fonts`
+# (on native Rune only falls back to its Inter when an app registers no fonts, and this one
+# registers its own, src/main.rs `FONTS`), `hunspell` (no spell checking), and `ogg-audio`,
+# `audio-decode`, `web-video`, `jspi` and `png` (no audio or video; no web build).
+rune = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7", default-features = false, features = ["accessibility", "dbus", "metal-backend", "native-file-dialog", "svg", "wayland-csd-frame", "x11"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
 # OS notifications through the platform's API (UNUserNotificationCenter, Windows toasts):
 # Rune's own crate at the same revision (src/native/notify.rs).
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The transaction graph's 3D glass renderer (src/txdetail/graph/gpu): the same wgpu Rune draws with
-# (its compositor hands us its device), and bytemuck for vertex/uniform uploads.
-wgpu = { version = "~30.0.2", default-features = false, features = ["std", "wgsl"] }
+# (its compositor hands us its device), and bytemuck for vertex/uniform uploads. Locked at Rune's own
+# wgpu (30.0.1), whose naga its `[patch.crates-io]` fork below replaces; a newer wgpu would pull an
+# unpatched naga.
+wgpu = { version = "~30.0.1", default-features = false, features = ["std", "wgsl"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 # The OS credential store (src/secrets): the Tauri shell's crates and versions, so items it wrote
 # keep working. `zeroize` clears passphrase buffers.
@@ -64,12 +70,18 @@ zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-c
 [dev-dependencies]
 kassiber-test-support = { path = "../test-support" }
 
+# Rune's forks, at its revision: Cargo doesn't inherit a dependency's patches, so an app lists the
+# ones Rune's own `[patch.crates-io]` (and its README) name. Check that list on every bump.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "f6cf57db95c662c99c40d682a6076f20f18b2f20" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7" }
 
 [profile.dev]
 debug = "line-tables-only"

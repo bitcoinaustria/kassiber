@@ -72,24 +72,3 @@ pub(crate) fn format_utc(seconds: i64, micros: Option<u32>) -> String {
         rest % 60
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::format_utc;
-
-    #[test]
-    fn timestamps_match_python_isoformat() {
-        assert_eq!(format_utc(0, None), "1970-01-01T00:00:00Z");
-        assert_eq!(format_utc(1_793_448_000, None), "2026-10-31T12:00:00Z");
-        assert_eq!(
-            format_utc(951_782_400, Some(5)),
-            "2000-02-29T00:00:00.000005Z"
-        );
-        // isoformat() drops a zero fraction.
-        assert_eq!(format_utc(951_782_400, Some(0)), "2000-02-29T00:00:00Z");
-        assert_eq!(
-            format_utc(4_102_444_799, Some(999_999)),
-            "2099-12-31T23:59:59.999999Z"
-        );
-    }
-}

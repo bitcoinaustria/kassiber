@@ -578,7 +578,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(row().child(if busy {
                 choose
             } else {
-                choose.on_press_tx(|a: &mut App, tx: &mut Tx| pick(a, tx))
+                choose.on_press(|a: &mut App, tx: &mut Tx| pick(a, tx))
             })),
     );
     let mut fields: Vec<El> = TEXT_FIELDS

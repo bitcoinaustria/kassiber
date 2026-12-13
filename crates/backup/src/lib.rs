@@ -1,6 +1,7 @@
 //! The Python backup format: a SQLCipher hot copy and count-checked sidecars
 //! in a tar archive inside an age envelope. No provider or Python dispatch.
 pub mod archive;
+pub mod checkpoint;
 pub mod desktop;
 mod encryption;
 #[cfg(feature = "test-hooks")]
@@ -109,23 +110,9 @@ pub fn export(
     // Backup paths are project-local even when bootstrap used --env-file.
     let env = paths.config_root.join("backends.env");
     let settings = &paths.settings_file;
-    for (source, name) in [
-        (&env, "config/backends.env"),
-        (settings, "config/settings.json"),
-    ] {
-        if source.exists() {
-            archive::append_file(&mut tar, source, name)?;
-        }
-    }
-    let manifest = manifest(
-        paths,
-        created,
-        count,
-        env.exists(),
-        settings.exists(),
-        refs,
-        version,
-    )?;
+    let has_env = archive::append_optional(&mut tar, &env, "config/backends.env")?;
+    let has_settings = archive::append_optional(&mut tar, settings, "config/settings.json")?;
+    let manifest = manifest(paths, created, count, has_env, has_settings, refs, version)?;
     let bytes = dumps(
         &manifest,
         &Options {

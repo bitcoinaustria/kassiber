@@ -361,16 +361,6 @@ impl Sandbox {
         self.with_book(false, dump)
     }
 
-    /// The plaintext database dumped without the store's open (which
-    /// refuses schema drift).
-    pub fn dump_raw(&self) -> String {
-        assert!(self.passphrase.is_none());
-        let conn = Connection::open(self.root.join("kassiber.sqlite3")).unwrap();
-        let text = dump(&conn);
-        conn.close().map_err(|(_, e)| e).unwrap();
-        text
-    }
-
     /// Apply `sql` on a raw plaintext connection, outside the store.
     pub fn sql_raw(&self, sql: &str) {
         assert!(self.passphrase.is_none());

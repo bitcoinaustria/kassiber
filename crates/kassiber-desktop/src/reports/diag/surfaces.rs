@@ -155,7 +155,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             crate::ui::segment(tk, &format!("{key}-{i}"), name, on)
                 .role("radio")
                 .focus_selected(on)
-                .on_press_tx(move |a: &mut App, _: &mut Tx| pick(a, value))
+                .on_press(move |a: &mut App, _: &mut Tx| pick(a, value))
         })
         .collect();
     crate::ui::segmented(tk, items)

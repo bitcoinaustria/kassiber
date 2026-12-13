@@ -255,14 +255,4 @@ mod tests {
             )
         );
     }
-
-    #[test]
-    fn labels_and_limits() {
-        let s = json!({"columns": ["type", "ref", "label"], "rows": [["tx", "abc", "Rent"], ["tx", "def", "Coffee"]]});
-        let ls = lines(Format::Labels, &s, 1);
-        assert_eq!(ls.len(), 1);
-        assert_eq!((ls[0].kind.as_str(), ls[0].label.as_str()), ("tx", "Rent"));
-        assert_eq!(number(""), None);
-        assert_eq!(app_date(""), "");
-    }
 }

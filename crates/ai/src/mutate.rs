@@ -165,6 +165,13 @@ fn scoped(
     let state = &mut *runtime.state;
     let mut work = |book: &mut dyn Book| -> Result<Value, ToolError> {
         assert_scope(book, &data_root, state)?;
+        // Only a successful capture is reusable within this daemon-owned
+        // turn. Plaintext projects have no restore point.
+        if get(state, "restore_point").is_none() {
+            if let Some(point) = book.before_write()? {
+                set(state, "restore_point", s(point));
+            }
+        }
         write(book, state)
     };
     Ok(redact_ai_tool_result(&host.on_request_loop(&mut work)?))
@@ -614,6 +621,20 @@ fn mutate(
                 crate::chat_imports::import_document_for_ai(book, state, arguments, true)?,
             ))
         }),
+        "ui.chat_files.wallets.apply" | "ui.chat_files.reference.apply" => {
+            scoped(runtime, host, &mut |book, state| {
+                use crate::workbook::{action_for_ai, Action};
+                let action = if kind == "ui.chat_files.wallets.apply" {
+                    Action::WalletsApply
+                } else {
+                    Action::ReferenceApply
+                };
+                Ok(envelope(
+                    kind,
+                    action_for_ai(action, arguments, state, book, false)?,
+                ))
+            })
+        }
         "ui.imports.rollback" => scoped(runtime, host, &mut |book, state| {
             let full_access = crate::executor::full_access(state);
             Ok(envelope(

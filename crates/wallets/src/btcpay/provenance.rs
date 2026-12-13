@@ -155,7 +155,10 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
             None,
             (
                 Some(invoices.len() as i64),
-                payouts.as_ref().map(|(rows, _)| rows.len() as i64),
+                payouts.as_ref().and_then(|(rows, meta)| {
+                    (get(meta, "payouts_available") == Some(&Value::Bool(true)))
+                        .then_some(rows.len() as i64)
+                }),
             ),
         )?;
         if !request.suggest {

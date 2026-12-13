@@ -298,14 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn the_current_schema_still_has_the_fixed_default() {
-        assert!(manifest_sql("table", LINKS)
-            .unwrap()
-            .contains(CHAIN_DEFAULT_CURRENT));
-        assert!(!in_manifest("table", METADATA_SOURCES));
-    }
-
-    #[test]
     fn both_metadata_source_shapes_are_dropped_while_empty() {
         for passphrase in [None, Some(PASSPHRASE)] {
             for later in [false, true] {

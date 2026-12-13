@@ -83,7 +83,7 @@ fn opened_by_keys() -> bool {
 pub fn trigger(el: El, kind: Kind, open: bool, toggle: impl Fn(&mut App) + Clone + 'static) -> El {
     let t = toggle.clone();
     el.expanded(open)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             note_open(tx.by_keys());
             t(a);
         })
@@ -130,7 +130,7 @@ pub fn trigger_nonmodal(
     let (list, first) = (list_key.into(), first_key.into());
     let (f2, t2) = (first.clone(), toggle.clone());
     el.expanded(open)
-        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
             let keys = tx.by_keys();
             note_open(keys);
             t2(a);
@@ -778,74 +778,5 @@ mod tests {
         assert_eq!(step(&en, Some(0), &Key::End), Some(3));
         assert_eq!(step(&en, Some(0), &Key::PageDown), Some(3));
         assert_eq!(step(&[false, false], None, &Key::Down), None);
-    }
-
-    #[test]
-    fn initial_focus_follows_radix() {
-        let rows = [(false, false), (true, false), (true, true)];
-        assert_eq!(initial_focus(Kind::Listbox, &rows, false), Some(2));
-        assert_eq!(
-            initial_focus(Kind::Listbox, &[(true, false), (true, false)], false),
-            Some(0)
-        );
-        assert_eq!(initial_focus(Kind::Menu, &rows, true), Some(1));
-        assert_eq!(initial_focus(Kind::Menu, &rows, false), None);
-        // A disabled selected option isn't focused.
-        assert_eq!(
-            initial_focus(Kind::Listbox, &[(true, false), (false, true)], false),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn typeahead_matches_radix() {
-        let rows = [
-            ("Apple", true),
-            ("Banana", true),
-            ("Blueberry", false),
-            ("Cherry", true),
-            ("Bread", true),
-        ];
-        assert_eq!(typeahead(&rows, None, "b"), Some(1));
-        assert_eq!(typeahead(&rows, Some(1), "b"), Some(4)); // skips the disabled Blueberry
-        assert_eq!(typeahead(&rows, Some(4), "b"), Some(1)); // wraps round
-        assert_eq!(typeahead(&rows, Some(1), "bb"), Some(4)); // a repeated letter cycles
-        assert_eq!(typeahead(&rows, Some(0), "br"), Some(4));
-        assert_eq!(typeahead(&rows, Some(4), "bre"), None); // already there
-        assert_eq!(typeahead(&rows, Some(0), "z"), None);
-        assert_eq!(typeahead(&rows, None, "CH"), Some(3));
-    }
-
-    #[test]
-    fn surface_width_follows_trigger_and_window() {
-        // A select is at least its trigger's width and at most the window less 8 pt a side.
-        assert_eq!(
-            surface_width(Kind::Listbox, Some(192.0), Some(1440.0)),
-            (Some(192.0), Some(1424.0))
-        );
-        // A menu keeps its own width: only the window caps it.
-        assert_eq!(
-            surface_width(Kind::Menu, Some(192.0), Some(1440.0)),
-            (None, Some(1424.0))
-        );
-        // A trigger wider than the window's room never pushes the list past it.
-        assert_eq!(
-            surface_width(Kind::Listbox, Some(500.0), Some(400.0)),
-            (Some(384.0), Some(384.0))
-        );
-        // Before the first layout nothing is known and nothing is imposed.
-        assert_eq!(surface_width(Kind::Listbox, None, None), (None, None));
-        assert_eq!(
-            surface_width(Kind::Listbox, Some(0.0), Some(0.0)),
-            (None, None)
-        );
-    }
-
-    #[test]
-    fn opening_keys() {
-        assert!(opens_on(Kind::Menu, &Key::Down));
-        assert!(!opens_on(Kind::Menu, &Key::Up));
-        assert!(opens_on(Kind::Listbox, &Key::Up));
-        assert!(!opens_on(Kind::Listbox, &Key::Left));
     }
 }

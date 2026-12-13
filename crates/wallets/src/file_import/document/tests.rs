@@ -341,6 +341,7 @@ fn document_metadata_binding_refusals_preserve_codepoints_and_roll_back() {
         }
     }
 }
+
 #[test]
 fn document_source_refusals_and_explicit_empty_selection_never_write() {
     let (root, source) = source();

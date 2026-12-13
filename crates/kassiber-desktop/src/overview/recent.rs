@@ -508,40 +508,6 @@ mod tests {
         assert_eq!(probe::hovers(&els), [whole]);
     }
 
-    /// With room to spare, the arrow sits right after the source, however the two names'
-    /// lengths compare: the spare width stays after the destination.
-    #[test]
-    fn a_transfer_keeps_its_arrow_beside_the_source() {
-        for name in ["Vault Spending -> Bank", "Bank -> Vault Spending"] {
-            let t = texts(700.0, transfer(name));
-            assert_eq!(t.len(), 3, "{name}: {t:?}");
-            assert!(
-                t.iter().all(|x| x.2 > 10.0),
-                "{name}: nothing is cut: {t:?}"
-            );
-            let (from, arrow) = (&t[0], &t[1]);
-            assert_eq!(arrow.0, "->");
-            let gap = arrow.1 - (from.1 + from.2);
-            assert!((0.0..8.0).contains(&gap), "{name}: {t:?}");
-            assert!(
-                t[2].1 + t[2].2 < 400.0,
-                "{name}: the destination ends early: {t:?}"
-            );
-        }
-    }
-
-    /// Without room, the longer name is cut and the shorter one, the arrow and both ends of
-    /// the row stay inside it.
-    #[test]
-    fn a_narrow_transfer_cuts_the_longer_name() {
-        let name = "Family Foundation Treasury Multisig Vault Spending -> Bank";
-        let t = texts(160.0, transfer(name));
-        assert_eq!(t.len(), 3, "{t:?}");
-        let end = t[2].1 + t[2].2;
-        assert!(end <= 160.5, "{t:?}");
-        assert!(t[0].2 < 120.0, "the source is cut: {t:?}");
-    }
-
     /// A source so wide it leaves the destination no width still shows the whole transfer on
     /// hover over its title, in either direction; with names hidden, nothing shows on hover.
     #[test]

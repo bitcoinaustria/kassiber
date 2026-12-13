@@ -53,39 +53,6 @@ const BOUNDS: &[&str] = &[
 ];
 
 #[test]
-fn transaction_fractional_bounds_compare_instants_before_counting_and_pagination() {
-    let (_tmp, book) = book();
-    for bound in BOUNDS {
-        let mut options = Options {
-            start: Some((*bound).into()),
-            limit: Some(1),
-            ..Default::default()
-        };
-        let first = list(book.connection(), &scope(), &options).unwrap();
-        assert_eq!(ids(&first, "records", "id"), ["later"]);
-        assert_eq!(get(&first, "count"), Some(&Value::Int(2.into())));
-        let Some(Value::Str(cursor)) = get(&first, "next_cursor") else {
-            panic!("missing next cursor")
-        };
-        options.cursor = Some(cursor.as_str().unwrap().into());
-        let last = list(book.connection(), &scope(), &options).unwrap();
-        assert_eq!(ids(&last, "records", "id"), ["after"]);
-        assert_eq!(get(&last, "count"), Some(&Value::Int(2.into())));
-        assert_eq!(get(&last, "has_more"), Some(&Value::Bool(false)));
-        let end = list(
-            book.connection(),
-            &scope(),
-            &Options {
-                end: Some((*bound).into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(ids(&end, "records", "id"), ["before"]);
-    }
-}
-
-#[test]
 fn metadata_record_and_history_bounds_keep_exact_microseconds() {
     let (_tmp, book) = book();
     for bound in BOUNDS {

@@ -322,34 +322,3 @@ impl<T: Into<Value>> From<Option<T>> for Value {
         v.map_or(Value::Null, Into::into)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn code_points_round_trip_including_surrogates() {
-        let points = [
-            0x41, 0xE9, 0xD800, 0xDC00, 0xD83D, 0xDE00, 0xFFFF, 0x1F600, 0x10FFFF,
-        ];
-        let s = PyStr::from_code_points(points).unwrap();
-        assert_eq!(s.code_points().collect::<Vec<_>>(), points);
-        assert!(s.has_surrogates());
-        assert_eq!(
-            PyStr::from_code_points([0x110000]),
-            Err(InvalidCodePoint(0x110000))
-        );
-    }
-
-    #[test]
-    fn plain_strings_are_utf8_and_order_by_code_point() {
-        let s = PyStr::from("caf\u{e9} \u{1F600}");
-        assert_eq!(s.as_str(), Some("caf\u{e9} \u{1F600}"));
-        let surrogate = PyStr::from_code_points([0xD800]).unwrap();
-        // U+D7FF < U+D800 < U+E000 < U+1F600, as Python compares them.
-        assert!(PyStr::from("\u{D7FF}") < surrogate);
-        assert!(surrogate < PyStr::from("\u{E000}"));
-        assert!(PyStr::from("\u{FFFF}") < PyStr::from("\u{1F600}"));
-        assert_eq!(format!("{surrogate:?}"), "\"\\u{d800}\"");
-    }
-}

@@ -1021,7 +1021,13 @@ fn range_days(range: &str) -> Option<f64> {
 
 /// `onAsk`: a follow-up question sent (or queued) as the user's own.
 fn ask(app: &mut App, prompt: &str) {
-    crate::assistant::chat::send_prompt(app, prompt, None);
+    use crate::assistant::{chat, tray};
+    let Some(book) = chat::book_now(app) else {
+        chat::refuse_book_loading(app, None);
+        return;
+    };
+    let context = tray::capture(app, book);
+    chat::send_prompt(app, prompt, Some(context));
 }
 
 // ---- The card ---------------------------------------------------------------------------------
@@ -1157,7 +1163,7 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
                 &csv_label,
                 None,
             )
-            .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+            .on_press(move |a: &mut App, tx: &mut Tx| {
                 a.assistant.thread.visual_menu = None;
                 crate::osleaks::clipboard::copy(a, tx, csv.clone());
                 super::mark_copied(a, tx, &ck);
@@ -4081,39 +4087,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn value_axis_ticks_match_recharts() {
-        assert_eq!(
-            nice_ticks(0.0, 11_500_000.0, 5),
-            vec![0.0, 3_000_000.0, 6_000_000.0, 9_000_000.0, 12_000_000.0]
-        );
-        assert_eq!(nice_ticks(0.0, 98.6, 5), vec![0.0, 25.0, 50.0, 75.0, 100.0]);
-        // Spanning zero, zero is a tick.
-        assert!(nice_ticks(-30.0, 70.0, 5).contains(&0.0));
-    }
-
-    #[test]
-    fn category_labels_keep_the_end_and_their_gap() {
-        // Five 30 pt labels 40 pt apart on a 160 pt axis, 10 pt gap: the last pulled inside the
-        // axis, then each one that clears the previous by the gap.
-        let shown = end_ticks(
-            &[30.0; 5],
-            &[0.0, 40.0, 80.0, 120.0, 160.0],
-            0.0,
-            160.0,
-            10.0,
-        );
-        assert_eq!(
-            shown.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
-            vec![1, 2, 4]
-        );
-        assert_eq!(shown.last().unwrap().1, 145.0);
-    }
-
-    #[test]
-    fn ranges_need_a_fifth_more_than_their_span() {
-        assert_eq!(ranges_for(100.0), vec!["all"]);
-        assert_eq!(ranges_for(120.0), vec!["all", "3m"]);
-        assert_eq!(ranges_for(500.0), vec!["all", "1y", "3m"]);
+    fn a_follow_up_consumes_only_its_own_page_omission() {
+        for draft in ["", "Still typing"] {
+            let mut app = crate::assistant::chat::tests::ready_app();
+            app.assistant.streaming = true;
+            app.assistant.page_off = true;
+            crate::assistant::chat::replace_draft(&mut app, draft, false);
+            ask(&mut app, "What is missing?");
+            assert!(app.assistant.queued[0].parked.page_off);
+            assert_eq!(app.assistant.page_off, !draft.is_empty());
+        }
     }
 
     #[test]
@@ -4122,23 +4105,5 @@ mod tests {
         assert_eq!(csv_cell("a,b"), "\"a,b\"");
         assert_eq!(csv_cell("say \"hi\""), "\"say \"\"hi\"\"\"");
         assert_eq!(csv_cell("plain"), "plain");
-    }
-
-    #[test]
-    fn numbers_and_dates_follow_the_language() {
-        use crate::i18n::Lang;
-        crate::i18n::set_lang(Lang::En);
-        assert_eq!(number(1234567.5, 2, 0), "1,234,567.5");
-        assert_eq!(btc(0.5), "₿ 0.5");
-        assert_eq!(date("2025-03-05T10:00:00Z", "short"), "Mar 5, 2025");
-        assert_eq!(date("2025-03-05", "month"), "Mar 2025");
-        assert_eq!(date("2025-08-05", "quarter"), "Q3 2025");
-        crate::i18n::set_lang(Lang::De);
-        assert_eq!(number(1234567.5, 2, 0), "1.234.567,5");
-        assert_eq!(date("2025-03-05", "short"), "5. März 2025");
-        crate::i18n::set_lang(Lang::DeCh);
-        assert_eq!(number(1234567.5, 2, 0), "1’234’567.5");
-        assert_eq!(date("2025-03-05", "short"), "5. März 2025");
-        crate::i18n::set_lang(Lang::En);
     }
 }

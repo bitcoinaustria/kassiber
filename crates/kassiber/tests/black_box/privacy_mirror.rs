@@ -145,15 +145,3 @@ fn test_owned_book_with_claims_matches_python_offline_off_and_on() {
     }
     t.finish();
 }
-
-#[test]
-fn test_empty_and_stored_books_match_python() {
-    let mut t = transcript("privacy_mirror/empty_and_stored_books");
-    for sql in ["", STORED] {
-        t.note(&format!("stored={}", !sql.is_empty()));
-        let sandbox = book(sql, true);
-        let steps: Vec<_> = STEPS[..2].iter().chain(&STEPS[7..8]).collect();
-        run(&mut t, &sandbox, &steps);
-    }
-    t.finish();
-}

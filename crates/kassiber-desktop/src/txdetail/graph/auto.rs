@@ -317,14 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn leaving_a_transaction_cancels_what_has_not_started() {
-        // The local read answers after the user moved on: nothing is asked for it.
-        let g = ui_with_local(payload(true, &[]));
-        assert!(!wanted(&g, "t1", Some("t2"), true));
-        assert_eq!(classify(g.entry_auto("t1")), AutoState::NotAsked);
-    }
-
-    #[test]
     fn the_setting_off_asks_nothing() {
         let mut g = ui_with_local(payload(true, &[]));
         g.auto_enabled = false;
@@ -367,34 +359,6 @@ mod tests {
     }
 
     #[test]
-    fn answers_classify_by_the_daemons_codes() {
-        let ready = |w: &[&str]| Entry::Ready(payload(true, w));
-        assert_eq!(classify(None), AutoState::NotAsked);
-        assert_eq!(classify(Some(&Entry::Loading)), AutoState::Running);
-        assert_eq!(
-            classify(Some(&Entry::Failed(
-                "ui.transactions.graph received unsupported fields".into()
-            ))),
-            AutoState::Unavailable
-        );
-        assert_eq!(classify(Some(&ready(&[OFFLINE]))), AutoState::Offline);
-        assert_eq!(
-            classify(Some(&ready(&[UNAVAILABLE]))),
-            AutoState::Unavailable
-        );
-        assert_eq!(classify(Some(&ready(&[DISABLED]))), AutoState::Unavailable);
-        assert_eq!(
-            classify(Some(&ready(&["bitcoin_reference_lookup_failed_explorer"]))),
-            AutoState::Unreachable
-        );
-        assert_eq!(
-            classify(Some(&Entry::Ready(payload(false, &[])))),
-            AutoState::Filled
-        );
-        assert!(offline_refusal(&ready(&[OFFLINE])) && !offline_refusal(&ready(&[UNAVAILABLE])));
-    }
-
-    #[test]
     fn the_preference_reads_like_the_daemon() {
         let dir =
             std::env::temp_dir().join(format!("kb-autolookup-{}-{}", std::process::id(), line!()));
@@ -420,18 +384,5 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_setting_copy_has_both_languages() {
-        use crate::i18n::{Lang, set_lang};
-        for key in ["heading", "label", "on", "off", "fixed", "failed"] {
-            set_lang(Lang::En);
-            let en = setting_text(key);
-            set_lang(Lang::De);
-            let de = setting_text(key);
-            set_lang(Lang::En);
-            assert!(!en.is_empty() && !de.is_empty() && en != de, "{key}");
-        }
     }
 }

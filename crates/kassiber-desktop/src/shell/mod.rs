@@ -20,6 +20,7 @@ pub(crate) mod titlebar;
 pub(crate) mod transient;
 pub(crate) mod wordmark;
 
+use crate::gpu::Frost;
 use rune::{Color, Cx, El, Icon, ScrollSpec, Shadow, TextEdit, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
@@ -86,6 +87,8 @@ pub struct ShellUi {
     /// focus:not-sr-only`).
     pub skip_focused: bool,
     pub support_open: bool,
+    /// Support's "Donate sats" asks before it hands the donation page to the browser.
+    pub donate_confirm: bool,
     pub extras_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
@@ -133,6 +136,7 @@ impl Default for ShellUi {
             journals_failed: None,
             skip_focused: false,
             support_open: false,
+            donate_confirm: false,
             extras_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
@@ -480,8 +484,7 @@ pub(crate) fn glass(tk: &Tk, content: El) -> El {
     // 12 px backdrop blur (saturate(1.14) isn't available and is left out).
     content
         .radius(tk.r(0.375))
-        .fill(tk.popover.alpha(0.836))
-        .backdrop_blur(12.0)
+        .frost(tk.popover.alpha(0.836), 12.0)
         .border(1.0, tk.fg.alpha(0.10))
         .border_layout()
         .box_shadow(shadow)
@@ -564,7 +567,7 @@ pub(crate) fn dialog_blur(tk: &Tk) -> f32 {
 /// The backdrop behind a side sheet (`bg-background/60 backdrop-blur-sm`), below the title bar,
 /// the same for every sheet. Add the press handler / a11y role at the call site.
 pub(crate) fn sheet_backdrop(tk: &Tk, key: impl Into<String>) -> El {
-    window_backdrop(key, tk.background.alpha(0.6)).backdrop_blur(4.0)
+    window_backdrop(key, tk.background.alpha(0.6)).scrim_blur(4.0)
 }
 
 /// The highest a dialog sits: 1 rem under the title bar.
@@ -666,8 +669,11 @@ fn placement_split(p: Placement) -> (rune::Side, rune::Align) {
         Placement::BottomStart => (Side::Bottom, Align::Start),
         Placement::BottomEnd => (Side::Bottom, Align::End),
         Placement::Left => (Side::Left, Align::Center),
+        Placement::LeftStart => (Side::Left, Align::Start),
+        Placement::LeftEnd => (Side::Left, Align::End),
         Placement::Right => (Side::Right, Align::Center),
         Placement::RightStart => (Side::Right, Align::Start),
+        Placement::RightEnd => (Side::Right, Align::End),
     }
 }
 
@@ -688,8 +694,7 @@ pub(crate) fn anchored(tk: &Tk, surface: El, anchor: &str, placement: Placement,
 pub(crate) fn glass_surface(tk: &Tk, content: El) -> El {
     let el = content
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), dialog_blur(tk))
         .clip_rounded(tk.r(1.0));
     if tk.dark {
         el.border(1.0, Color::WHITE.alpha(0.08))
@@ -1044,7 +1049,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk)
     } else if app.locked {
-        overlays::lock_screen(app, tk)
+        overlays::lock_screen(app, tk, layer)
     } else {
         page
     };
@@ -1170,7 +1175,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             s.shell.window_h = r[3];
         })
         .child(skip_link(app, tk, layer))
-        .child(titlebar::view(app, tk, folded, is_narrow, layer))
+        .child(titlebar::view(
+            app,
+            tk,
+            cx.chrome_insets(),
+            folded,
+            is_narrow,
+            layer,
+        ))
         .child(body);
     // The mouse's Back and Forward buttons go back and forward anywhere (`crate::nav`). That
     // makes the root pressable: named "Close" while a press on it closes a popover, otherwise
@@ -1198,6 +1210,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     if app.shell.settings_open {
         crate::settings::modal(app, cx, tk, layer);
     }
+    sidebar::donate_dialog(app, tk, layer);
     overlays::toasts(app, tk, layer);
     root
 }
@@ -1235,7 +1248,7 @@ fn skip_link(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .label(label)
         .focusable(!app.locked)
         .no_focus_ring()
-        .on_press_tx(|_: &mut App, tx: &mut rune::Tx| tx.focus("app-main", true))
+        .on_press(|_: &mut App, tx: &mut rune::Tx| tx.focus("app-main", true))
 }
 
 /// Every frame: whether the skip link has focus (Rune reports focus to handlers and polls).

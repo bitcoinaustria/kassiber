@@ -1,7 +1,7 @@
 # MCP server for external agents
 
 `kassiber mcp serve` lets an external agent (Claude Code, Codex, Claude
-Desktop, Cursor, or any other MCP host) work in a Kassiber book through typed
+Desktop, Cursor, Maple Work, or any other MCP host) work in a Kassiber book through typed
 tools over stdio. It is the agent-facing counterpart of the in-product
 Assistant: the same tool catalog, argument validation, AI projections,
 executors, and result redaction, within the access the user grants.
@@ -51,7 +51,7 @@ executors, and result redaction, within the access the user grants.
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
 - **Not chat-only tools.** Tools that need a chat attachment
-  (`wallets_analyze_file`, attachment import, keeping a chat file as
+  (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the
   `request_input` tools), a chat visual, a cross-book view, a PSBT or dataset
   the desktop staged, the desktop daemon's background jobs, or its per-process
@@ -66,6 +66,12 @@ executors, and result redaction, within the access the user grants.
   `query_only` is turned off only for the duration of an allowed write or of
   the local refresh before an `operator` read; the read itself stays
   `query_only`.
+- **Encrypted projects get a restore point per mutating call.** The shared
+  executor takes it before the authorized action and refuses the write if
+  capture fails. Many calls can exhaust the five-point history quickly.
+  The host cannot list, delete or restore these copies. Use the desktop for
+  [project recovery](privacy-and-security.md#automatic-ai-restore-points).
+  Direct CLI writes and maintenance accompanying reads are outside this flow.
 - **Attributable.** Where the core records an author (transaction metadata
   history, review receipts, transfer and custody decisions), writes are
   authored as AI-tool writes, as in chat. A custody review is also recorded
@@ -376,6 +382,7 @@ upgrade Kassiber:
 | Claude Desktop | `mcpServers` entry for `claude_desktop_config.json` (Settings → Developer → Edit Config) |
 | VS Code | `servers` entry with `"type": "stdio"` for `.vscode/mcp.json` or the user configuration |
 | Gemini CLI | `mcpServers` entry for `~/.gemini/settings.json` |
+| Maple Work | one command line, `<launcher> mcp serve --desktop`, for Settings → Integrations → Add a custom server → Standard IO (STDIO) → Command |
 | Other (JSON) | the generic `mcpServers` entry most local MCP hosts accept |
 
 Every setup uses the installed terminal command, or the app's own launcher
@@ -385,6 +392,30 @@ Windows the commands are quoted for PowerShell. Gemini CLI expands `$VAR` and
 VS Code and Cursor substitute `${...}` in their config files with no escape,
 so when a launcher path contains those the desktop warns that the JSON could
 start another folder and points to the command hosts or Claude Desktop.
+
+### Maple Work
+
+[Maple Work](https://maple.ai/work) keeps custom MCP servers under Settings →
+Integrations → Add a custom server. Name the server `kassiber`, choose
+**Standard IO (STDIO)**, paste the line the desktop shows for **Maple Work**
+into **Command**, and leave the environment values empty. Maple splits that
+line into words itself (double quotes, or single quotes opening a word, keep
+spaces; nothing escapes) and starts it in the task's folder with the login
+shell's `PATH`; `--desktop` does not depend on either. The desktop quotes each
+word for that rule. A launcher path it cannot write that way (it holds both
+kinds of quote mark or starts with `~`) gets a warning instead of a command, so
+nothing that would start another program is offered for copying. Maple names the tools
+`mcp__kassiber__<tool>`; a server switched on in Settings is used by new tasks,
+and edits apply from a task's next run. The first call asks for pairing like
+any other host: allow it in Kassiber's External agents row.
+
+Maple's agent can also have shell, file, and web tools of its own. Those run
+outside Kassiber: Kassiber's tools stay bounded by the External agents grant,
+the book session, and the pairing above, and the server exposes no shell or
+CLI dispatch. A shell tool is still a program running as the same OS user, so
+the limits in [Books and encrypted databases](#books-and-encrypted-databases)
+apply (a plaintext book's file stays readable to it), and book contents
+reaching that agent should be treated as possible prompt injection.
 
 For headless or CLI-only use without the desktop app, register a pinned server
 by hand (using an absolute path if `kassiber` is not on the host's `PATH`):
@@ -418,3 +449,8 @@ For an encrypted book without the desktop app, the user runs
 agents) in their own terminal for each work session. A successful unlock also
 selects brokered mode for the project. `kassiber operator lock` ends the
 session.
+
+For a user-selected spreadsheet, a CLI-capable host can separately run
+`kassiber --machine wallets identify --workbook PATH` for a local
+[reconciliation report](imports.md#workbooks-as-evidence). MCP has no
+permission to open paths or use a desktop chat attachment grant.

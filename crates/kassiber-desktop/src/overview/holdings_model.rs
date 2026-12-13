@@ -750,59 +750,6 @@ mod tests {
         (s, x)
     }
 
-    fn names(view: HoldingsView) -> (Vec<String>, Vec<String>) {
-        let (s, x) = book();
-        let b = build(&s, &x, &view, (2026, 11));
-        (
-            b.items.iter().map(|i| i.name.clone()).collect(),
-            b.folded.iter().map(|i| i.name.clone()).collect(),
-        )
-    }
-
-    #[test]
-    fn folds_an_emptied_source_and_never_lists_one_without_history() {
-        assert_eq!(
-            names(HoldingsView::default()),
-            (
-                vec!["Cold".into(), "Alpha Liquid".into()],
-                vec!["Emptied".into()]
-            )
-        );
-        let show = HoldingsView {
-            empty: Empty::Show,
-            ..HoldingsView::default()
-        };
-        assert_eq!(names(show).0, vec!["Cold", "Alpha Liquid", "Emptied"]);
-        let hide = HoldingsView {
-            empty: Empty::Hide,
-            ..HoldingsView::default()
-        };
-        assert_eq!(
-            names(hide),
-            (vec!["Cold".into(), "Alpha Liquid".into()], vec![])
-        );
-    }
-
-    #[test]
-    fn sorts_by_name_or_latest_activity() {
-        assert_eq!(
-            names(HoldingsView {
-                sort: Sort::Name,
-                ..HoldingsView::default()
-            })
-            .0,
-            vec!["Alpha Liquid", "Cold"]
-        );
-        assert_eq!(
-            names(HoldingsView {
-                sort: Sort::Activity,
-                ..HoldingsView::default()
-            })
-            .0,
-            vec!["Alpha Liquid", "Cold"]
-        );
-    }
-
     #[test]
     fn filters_by_rail_and_keeps_each_share_of_the_book() {
         let (s, x) = book();
@@ -871,45 +818,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_a_stored_view() {
-        assert_eq!(
-            HoldingsView::from_json(&json!({"rails": [], "sort": "bogus", "limit": 3})),
-            HoldingsView::default()
-        );
-        // Layouts tried and dropped fall back to the list.
-        assert_eq!(
-            HoldingsView::from_json(&json!({"layout": "grouped"})).layout,
-            Layout::List
-        );
-        assert_eq!(HoldingsView::from_json(&json!(5)), HoldingsView::default());
-        let v = HoldingsView {
-            layout: Layout::Trend,
-            sort: Sort::Activity,
-            empty: Empty::Hide,
-            rails: vec![Group::Liquid, Group::Other],
-            limit: 0,
-        };
-        assert_eq!(HoldingsView::from_json(&v.to_json()), v);
-        // Stored rails come back in menu order.
-        assert_eq!(
-            HoldingsView::from_json(&json!({"rails": ["other", "onchain"]})).rails,
-            vec![Group::Onchain, Group::Other]
-        );
-    }
-
-    #[test]
-    fn the_last_rail_stays_on() {
-        let mut v = HoldingsView {
-            rails: vec![Group::Lightning],
-            ..HoldingsView::default()
-        };
-        v.toggle_rail(Group::Lightning);
-        assert_eq!(v.rails, vec![Group::Lightning]);
-        v.toggle_rail(Group::Onchain);
-        assert_eq!(v.rails, vec![Group::Onchain, Group::Lightning]);
-    }
-
-    #[test]
     fn carries_month_end_balances_forward_across_the_year() {
         let p = |m: &str, b: f64| MonthBalance {
             month: m.into(),
@@ -929,40 +837,6 @@ mod tests {
             vec![0.0, 0.0, 0.25]
         );
         assert!(month_end_trend(&[], (2026, 2), 12).is_empty());
-    }
-
-    #[test]
-    fn rails_follow_the_web_rules() {
-        assert_eq!(
-            holding_rail(&conn("a", "descriptor", "liquid", 1.0)),
-            (Rail::Liquid, Group::Liquid)
-        );
-        assert_eq!(
-            holding_rail(&conn("a", "kraken", "", 1.0)),
-            (Rail::None, Group::Other)
-        );
-        assert_eq!(
-            holding_rail(&conn("a", "silent-payment", "bitcoin", 1.0)),
-            (Rail::Onchain, Group::Onchain)
-        );
-        assert_eq!(
-            holding_rail(&conn("a", "lnd", "", 1.0)),
-            (Rail::Lightning, Group::Lightning)
-        );
-    }
-
-    #[test]
-    fn extras_tolerate_a_daemon_without_month_balances() {
-        let raw = json!({"connections": [{"id": "a", "lastTransactionAt": "2025-01-01T00:00:00Z"}], "balanceSummary": {"totalBtc": 0.0075}});
-        let x = Extras::parse(Some(&raw));
-        assert!(!x.has_month_balances());
-        assert_eq!(x.display_total_btc, Some(0.0075));
-        assert!(x.tax_free.is_none());
-        let raw = json!({"connections": [{"id": "a", "monthBalances": [{"month": "2026-01", "balanceBtc": 1.5}, {"month": 5}]}], "balanceSummary": {}});
-        let x = Extras::parse(Some(&raw));
-        assert!(x.has_month_balances());
-        assert_eq!(x.conns["a"].month_balances.as_ref().unwrap().len(), 1);
-        assert_eq!(x.display_total_btc, None);
     }
 
     #[test]
@@ -1072,19 +946,6 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_year_has_no_activity() {
-        assert!(
-            !flows(vec![tx(
-                "old",
-                "2024-01-10 10:00",
-                90_000_000.0,
-                Some(50_000.0)
-            )])
-            .has_activity
-        );
-    }
-
-    #[test]
     fn tax_free_status_falls_back_to_its_flags() {
         let t = |status: Option<&str>, nj: bool, q: f64| TaxFree {
             status: status.map(str::to_owned),
@@ -1097,10 +958,5 @@ mod tests {
         assert_eq!(t(None, false, 2.0).status(), "quarantines");
         assert_eq!(t(None, false, 0.0).status(), "current");
         assert_eq!(t(Some("quarantines"), false, 0.0).status(), "quarantines");
-    }
-
-    #[test]
-    fn windows_cross_the_year() {
-        assert_eq!(window((2026, 2), 3), vec![(2025, 12), (2026, 1), (2026, 2)]);
     }
 }

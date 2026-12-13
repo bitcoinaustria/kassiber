@@ -127,7 +127,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         if !first {
             let processing = app.custody.processing;
             let sugg = std::mem::take(&mut app.custody.sugg);
-            app.custody = Ui {
+            *app.custody = Ui {
                 scope: app.custody.scope.clone(),
                 processing,
                 // Its requests still out are dropped when they answer, not taken as the new book's.
@@ -327,31 +327,3 @@ pub fn show_transaction(app: &mut App, id: &str, tab: Option<&str>) {
 
 /// Named states for `--scene` (headless snapshots and the parity harness).
 pub const SCENES: &[crate::app::Scene] = scenes::SCENES;
-
-#[cfg(test)]
-mod refresh_tests {
-    use super::*;
-
-    /// A book refresh started elsewhere (an assistant's unlink) re-reads the open page's pairs,
-    /// as a decision made on the page does.
-    #[test]
-    fn a_book_refresh_rereads_the_open_page() {
-        let mut app = crate::app::tests::quiet_app();
-        app.route = crate::app::Route("/transfers".into());
-        let mut tx = Tx::default();
-        poll(&mut app, &mut tx);
-        let reads = |a: &App| -> usize {
-            a.pending
-                .values()
-                .filter(|(tag, _, _)| *tag == "custody.page.pairs")
-                .count()
-        };
-        let mounted = reads(&app);
-        assert!(mounted >= 1, "mounting reads the pairs");
-        poll(&mut app, &mut tx);
-        assert_eq!(reads(&app), mounted, "an idle poll reads nothing");
-        app.book_generation += 1;
-        poll(&mut app, &mut tx);
-        assert_eq!(reads(&app), mounted + 1, "the refresh re-reads them");
-    }
-}

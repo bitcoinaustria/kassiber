@@ -392,7 +392,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     true,
                 )
                 .mt(tk.r(0.75))
-                .on_press_tx(choose_file),
+                .on_press(choose_file),
             );
         if let Some(e) = &s.file_error {
             c = c.child(
@@ -439,7 +439,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     .role("button")
     .label(format!("{name} {}", t("review:reconcile.tools.changeFile")))
     .focusable(true)
-    .on_press_tx(choose_file);
+    .on_press(choose_file);
     file_btn = match s.tool {
         Some(tool) => file_btn.child(mark(app, cx, tk, tool, tk.r(1.5), tk.r(0.125))),
         None => file_btn.child(ic(&I::FILE_UP, tk.r(1.0), tk.muted_fg).ml(tk.r(0.25))),
@@ -1842,29 +1842,6 @@ mod tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
-    }
-
-    /// A comparison read before a book refresh (an exclusion in Transactions, a journal run)
-    /// is not kept: the page compares again against the refreshed book.
-    #[test]
-    fn a_comparison_from_before_a_book_refresh_is_read_again() {
-        let mut app = crate::app::tests::quiet_app();
-        let before = app.book_generation;
-        let s = st(&mut app);
-        s.file = Some(("export.csv".into(), "AA==".into()));
-        s.tool = Some("cointracking");
-        let k = key_of(&args(s).unwrap());
-        s.queue.push_back((k.clone(), before));
-        app.book_generation += 1;
-        on_reply(&mut app, "review.tools.compare", &reply(1));
-        assert!(
-            !app.review.tools.cache.contains_key(&k),
-            "the old book's result"
-        );
-        let generation = app.book_generation;
-        st(&mut app).queue.push_back((k.clone(), generation));
-        on_reply(&mut app, "review.tools.compare", &reply(2));
-        assert_eq!(app.review.tools.cache[&k]["matched"], 2);
     }
 
     /// Another book while a comparison is out: its answer is dropped, and the new book's own

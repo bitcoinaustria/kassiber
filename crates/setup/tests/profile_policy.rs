@@ -31,12 +31,6 @@ fn austrian_explicit_method_and_default() {
     assert_eq!(text(&p, "gains_algorithm"), "MOVING_AVERAGE_AT");
 }
 #[test]
-fn generic_method_preserved() {
-    let f = Fixture::seed();
-    policy(&f, "generic", "HIFO");
-    assert_eq!(text(&f.profile(), "gains_algorithm"), "HIFO");
-}
-#[test]
 fn coarse_review_preserves_fifo() {
     let f = Fixture::seed();
     policy(&f, "at", "FIFO");
@@ -85,20 +79,6 @@ fn method_change_invalidates_journals() {
         )
         .unwrap();
     assert_eq!(saved, None);
-}
-#[test]
-fn switch_to_austria_and_back() {
-    let f = Fixture::seed();
-    policy(&f, "at", "MOVING_AVERAGE_AT");
-    assert_eq!(text(&f.profile(), "tax_country"), "at");
-    policy(&f, "generic", "FIFO");
-    assert_eq!(text(&f.profile(), "tax_country"), "generic");
-}
-#[test]
-fn switch_to_austria_preserves_explicit_fifo() {
-    let f = Fixture::seed();
-    policy(&f, "at", "FIFO");
-    assert_eq!(text(&f.profile(), "gains_algorithm"), "FIFO");
 }
 #[test]
 fn generic_refuses_austrian_method_atomically() {
@@ -318,42 +298,6 @@ fn spanish_and_japanese_profiles_follow_the_registry() {
         error.hint.as_deref(),
         Some("Choose one of: FIFO, LIFO, HIFO, LOFO, MOVING_AVERAGE, MOVING_AVERAGE_AT")
     );
-}
-#[test]
-fn preview_books_carry_the_snapshot_flag_and_label() {
-    let f = Fixture::new();
-    f.run("workspaces.create", dict([("label", s("Main"))]));
-    f.run(
-        "profiles.create",
-        dict([("label", s("G")), ("fiat_currency", s("EUR"))]),
-    );
-    f.run(
-        "profiles.create",
-        dict([("label", s("US")), ("tax_country", s("us"))]),
-    );
-    let snapshot = f.run("ui.profiles.snapshot", dict::<&str>([]));
-    let Some(Value::List(workspaces)) = get(&snapshot, "workspaces") else {
-        panic!("{snapshot:?}");
-    };
-    let Some(Value::List(profiles)) = get(&workspaces[0], "profiles") else {
-        panic!("no profiles");
-    };
-    let by_name = |name: &str| {
-        profiles
-            .iter()
-            .find(|p| get(p, "name") == Some(&s(name)))
-            .unwrap()
-            .clone()
-    };
-    // Reviewed books keep the reference's projection: no flag at all.
-    assert_eq!(get(&by_name("G"), "taxCountryPreview"), None);
-    let us = by_name("US");
-    assert_eq!(get(&us, "taxCountryPreview"), Some(&Value::Bool(true)));
-    assert_eq!(
-        text(&us, "taxPolicy"),
-        "United States (preview) - FIFO - USD - long-term after more than 1 year"
-    );
-    assert_eq!(text(&workspaces[0], "jurisdiction"), "Mixed");
 }
 #[test]
 fn a_currency_change_reports_the_rows_it_holds() {

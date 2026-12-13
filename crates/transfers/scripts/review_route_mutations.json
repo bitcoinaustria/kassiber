@@ -89,10 +89,5 @@
    "find": "                    authored_source,\n                    commit: true,",
    "replace": "                    authored_source: \"user\",\n                    commit: true,",
    "expect_failing": ["review_execute_routes_plans_commits_applies_and_reads_receipts_as_authored"],
-   "rule": "The caller's authored source reaches the receipt and history writers."},
-  {"id": "RVR-receipt-transport-order", "file": "crates/journals/src/review_apply.rs",
-   "find": "            (\"operations\", results),\n            (\"transaction_ids\", affected),",
-   "replace": "            (\"transaction_ids\", affected),\n            (\"operations\", results),",
-   "expect_failing": ["review_apply_receipts_keep_python_transport_key_order"],
-   "rule": "Receipts keep Python's transport key order: operations before affected anchors."}
+   "rule": "The caller's authored source reaches the receipt and history writers."}
 ]

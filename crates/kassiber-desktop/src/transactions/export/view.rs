@@ -461,7 +461,7 @@ fn period_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .font(tk.tsm(400.0))
             .color(tk.fg)
             .a11y_hidden();
-        let r = option_row(tk, name.clone(), checked, content).on_press_tx(
+        let r = option_row(tk, name.clone(), checked, content).on_press(
             move |a: &mut App, tx: &mut Tx| {
                 a.txs.export.preset = i;
                 a.txs.popup = None;
@@ -736,7 +736,7 @@ fn wallets_section(tk: &Tk, e: &ExportUi) -> El {
     )
     .label(s::edit_wallets())
     .expanded(false)
-    .on_press_tx(|a: &mut App, tx: &mut Tx| {
+    .on_press(|a: &mut App, tx: &mut Tx| {
         a.txs.export.editing_wallets = true;
         // The first wallet row (the kit's filter field keys its own inner input).
         if let Some(id) = a
@@ -819,7 +819,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
         &t("common:actions.done"),
         true,
     )
-    .on_press_tx(|a: &mut App, tx: &mut Tx| {
+    .on_press(|a: &mut App, tx: &mut Tx| {
         a.txs.export.editing_wallets = false;
         tx.focus("txs-export-wallets-edit".to_owned(), tx.by_keys());
     });

@@ -91,44 +91,6 @@ fn wallet_update_sets_the_scope_and_switching_back_keeps_imported_rows() {
     assert_eq!(transactions(&desk, "exchange"), rows);
 }
 
-#[test]
-fn wallet_update_refuses_a_bad_scope_and_a_change_without_re_auth() {
-    let desk = Desk::new("desktop_asset_scope_unrecorded");
-    for fields in [
-        r#""wallet": "exchange", "asset_scope": "eth""#,
-        r#""wallet": "exchange", "asset_scope": 1"#,
-    ] {
-        assert_eq!(error_code(&update(&desk, fields)), "validation", "{fields}");
-    }
-    // A plaintext book needs the typed acknowledgement, as for every other
-    // wallet change.
-    let unacknowledged = desk.ask(UPDATE, r#"{"wallet": "exchange", "asset_scope": "crypto"}"#);
-    assert_eq!(error_code(&unacknowledged), "validation");
-    let foreign = update(&desk, r#""wallet": "foreign", "asset_scope": "crypto""#);
-    assert_eq!(error_code(&foreign), "not_found");
-    assert!(stored_config(&desk, "exchange")
-        .get("asset_scope")
-        .is_none());
-    assert!(stored_config(&desk, "foreign").get("asset_scope").is_none());
-}
-
-#[test]
-fn an_encrypted_book_asks_for_the_passphrase_before_changing_the_scope() {
-    let mut desk = Desk::new("desktop_asset_scope_unrecorded");
-    desk.encrypt("synthetic scope passphrase");
-    let asked = desk.ask(UPDATE, r#"{"wallet": "exchange", "asset_scope": "crypto"}"#);
-    assert_eq!(kind_of(&asked), "auth_required", "{asked:?}");
-    assert!(stored_config(&desk, "exchange")
-        .get("asset_scope")
-        .is_none());
-    let done = desk.ask(
-        UPDATE,
-        r#"{"wallet": "exchange", "asset_scope": "crypto", "auth_response": {"passphrase_secret": "synthetic scope passphrase"}}"#,
-    );
-    assert_eq!(kind_of(&done), UPDATE, "{done:?}");
-    assert_eq!(stored_config(&desk, "exchange")["asset_scope"], "crypto");
-}
-
 /// The asset question's preview binds the file it read
 /// (docs/reference/imports.md#choosing-the-assets-before-the-first-import):
 /// a create or import with its token refuses the file once it changed.

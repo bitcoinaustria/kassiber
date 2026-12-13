@@ -31,7 +31,7 @@ from tests.integration import cli
 from tests.integration import regtest_tape_cli as tape_cli
 from tests.integration.runtime_parity import (
     GOLDENS, Masker, book_identities, canonical, child_env, envelope, jsonable, load_golden,
-    mask_design, masked_book, scrub_paths, write_golden,
+    mask_app_version, mask_design, masked_book, scrub_paths, write_golden,
 )
 
 RECORD = os.environ.get("KASSIBER_RECORD_GOLDENS") == "1"
@@ -227,6 +227,7 @@ class RegtestTapeGoldenTest(unittest.TestCase):
         return jsonable({"steps": outputs, "book": book})
 
     def assert_same(self, label, expected, actual):
+        expected, actual = mask_app_version(expected), mask_app_version(actual)
         for index, (want, got) in enumerate(zip(expected["steps"], actual["steps"])):
             self.assertEqual(got, want, f"{label}: step {index} envelope differs")
         self.assertEqual(len(actual["steps"]), len(expected["steps"]))

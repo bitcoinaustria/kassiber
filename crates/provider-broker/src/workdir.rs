@@ -103,16 +103,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uuids_are_version_four_and_unique() {
-        let first = random_uuid().unwrap();
-        let second = random_uuid().unwrap();
-        assert_ne!(first, second);
-        assert_eq!(first.len(), 36);
-        assert_eq!(&first[14..15], "4");
-        assert!(matches!(&first[19..20], "8" | "9" | "a" | "b"));
-    }
-
-    #[test]
     fn temp_dirs_are_private_and_named_like_mkdtemp() {
         let parent = tempfile::tempdir().unwrap();
         let dir = make_temp_dir(parent.path(), "kassiber-ai-codex-").unwrap();

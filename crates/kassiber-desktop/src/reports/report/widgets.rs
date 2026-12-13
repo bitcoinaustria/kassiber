@@ -149,17 +149,16 @@ pub fn select_menu(
             );
         if !disabled {
             let back = anchor.to_owned();
-            item = item
-                .hover(tk.accent)
-                .focus_highlight(tk.accent)
-                .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
+            item = item.hover(tk.accent).focus_highlight(tk.accent).on_press(
+                move |a: &mut App, tx: &mut rune::Tx| {
                     close(a);
                     pick(a, &val);
                     // The year changes the route, which remounts the page under the trigger; while
                     // the report reloads the trigger is gone, so the page asks again once it shows.
                     crate::ui::popup::refocus(tx, &back);
                     a.reports.report.refocus = Some((back.clone(), tx.by_keys()));
-                });
+                },
+            );
         }
         p.item(item, format!("{anchor}-opt-{v}"), label, !disabled, checked);
     }

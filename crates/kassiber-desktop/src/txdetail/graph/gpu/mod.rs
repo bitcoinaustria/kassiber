@@ -36,9 +36,10 @@ pub const MARK_BASE: u32 = 0x4b47_0000;
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the GPU view draws (a compositor is installed and its pipelines built).
+/// Whether the GPU view draws (a compositor is installed, its pipelines built, and the window
+/// doesn't keep to the CPU renderer, `crate::gpu`).
 pub fn available() -> bool {
-    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed)
+    INSTALLED.load(Ordering::Relaxed) && !FAILED.load(Ordering::Relaxed) && !crate::gpu::cpu_safe()
 }
 
 /// What one view asks the compositor to draw.
@@ -51,6 +52,8 @@ pub struct Job {
     pub pitch: f32,
     /// Aspect-adjusted frame half extents (scene units), as the picking camera uses.
     pub half: (f64, f64),
+    /// The frame's vertical centre (scene units, view space), drawn at the slot's middle.
+    pub cy: f64,
     pub highlight: Option<String>,
     pub dark: bool,
     /// The surface colour behind the glass (opaque, as the web's scene background).
@@ -260,7 +263,7 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
             col([1.0, 0.0, 0.0]),
             col([0.0, 1.0, 0.0]),
             col([0.0, 0.0, 1.0]),
-            [0.0, 0.0, 0.0, 1.0],
+            [0.0, -job.cy as f32, 0.0, 1.0],
         ],
         half: [
             job.half.0 as f32,
@@ -661,7 +664,16 @@ fn texture(
 }
 
 /// What a target holds: (pose, highlight, theme, background, size, meshes).
-type Drawn = (u32, u32, u32, bool, [u32; 4], (u32, u32), usize, (u32, u32));
+type Drawn = (
+    u32,
+    u32,
+    u32,
+    bool,
+    [u32; 4],
+    (u32, u32),
+    usize,
+    (u32, u32, i64),
+);
 
 struct ViewGpu {
     meshes: usize,
@@ -831,7 +843,11 @@ impl ViewGpu {
             .map(|x| job.meshes.part_id(x))
             .unwrap_or(0);
         let bg = [job.bg.r, job.bg.g, job.bg.b, job.bg.a].map(|v| (v * 1000.0) as u32);
-        let half = ((job.half.0 * 1e4) as u32, (job.half.1 * 1e4) as u32);
+        let half = (
+            (job.half.0 * 1e4) as u32,
+            (job.half.1 * 1e4) as u32,
+            (job.cy * 1e4) as i64,
+        );
         let key = (
             job.yaw.to_bits(),
             job.pitch.to_bits(),
@@ -967,11 +983,31 @@ pub struct GlassCompositor {
     /// A job's rendered size lagged its slot this frame: draw another.
     pending: bool,
     drew: bool,
+    /// The device whose adapter `crate::gpu` last saw.
+    observed: Option<DeviceKey>,
 }
 
 impl Compositor<App> for GlassCompositor {
     fn render(&mut self, f: &mut Frame<'_, App>) {
+        // A fallback frame must not keep a previous device's resize redraw alive.
+        self.pending = false;
         let key = f.device_key();
+        // The adapter decides reduced effects (`crate::gpu`): a change rebuilds the view under it.
+        if self.observed != Some(key) {
+            self.observed = Some(key);
+            if crate::gpu::observe(f.device) {
+                f.rt.invalidate();
+            }
+        }
+        // While the view keeps to the CPU renderer (a software adapter here) the views draw the
+        // 2.5D fallback (`available`): no pipelines.
+        if crate::gpu::cpu_safe() {
+            self.pipes = None;
+            self.views.clear();
+            f.draw_ui();
+            self.drew = false;
+            return;
+        }
         if !FAILED.load(Ordering::Relaxed) && self.pipes.as_ref().is_none_or(|p| p.key != key) {
             self.views.clear();
             // A device that can't build the pipelines (validation, out of memory) turns the GPU
@@ -1018,7 +1054,6 @@ impl Compositor<App> for GlassCompositor {
         for v in self.views.values_mut() {
             v.seen = false;
         }
-        self.pending = false;
         // The part of each slot its scroll viewports show (window device pixels, x0 y0 x1 y1).
         let mut visible: HashMap<u32, [f32; 4]> = HashMap::new();
         for (mark, job) in &jobs {

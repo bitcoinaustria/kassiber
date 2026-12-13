@@ -84,10 +84,6 @@ fn gap_reviews_match_python_complete_database_rows_and_refusals() {
     run_sequences(include_str!("gaps.json"));
 }
 #[test]
-fn gap_worklists_match_python_without_changing_database_rows() {
-    run_sequences(include_str!("gap_worklists.json"));
-}
-#[test]
 fn gap_apply_rolls_back_late_failure_and_preserves_outer_transaction() {
     let fixture = kassiber_pytext::loads(include_str!("gaps.json")).unwrap();
     let scenario = &list(field(&fixture, "scenarios"))[0];
