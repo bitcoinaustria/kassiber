@@ -27,7 +27,7 @@ fn output(output: &TxOut) -> Value {
 impl Prepared {
     /// Project a freshly constructed test wallet through the real record and
     /// inventory builders, without creating an Electrum client.
-    #[cfg(all(feature = "test-harness", feature = "pro"))]
+    #[cfg(all(feature = "test-hooks", feature = "pro"))]
     pub fn from_fixture(mut wallet: Wallet) -> Self {
         let canonical_txids = wallet
             .transactions()

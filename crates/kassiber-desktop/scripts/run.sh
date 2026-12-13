@@ -62,10 +62,10 @@ if $pro; then
   desktop_build=(--locked --features pro)
   "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber --locked --features pro
   if [[ $demo == --demo-signet ]]; then
-    # Only the standalone fixture generator uses test helpers. The paired
-    # daemon above is always a normal Pro build.
+    # Only the generator needs the BDK test hook. Keep the full test harness
+    # and its separately downloaded fixtures out of a fresh checkout.
     "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber-wallets --locked \
-      --example pro_demo --features pro,test-harness
+      --example pro_demo --features pro,test-hooks
   fi
   export KASSIBER_BIN="$CARGO_TARGET_DIR/$profile/kassiber"
 else

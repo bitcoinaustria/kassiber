@@ -598,6 +598,15 @@ independent chain validation. A malicious server can lie or withhold data.
 See [privacy and security](privacy-and-security.md#experimental-pro-wallet)
 and the [daemon contract](daemon.md#desktop-invoke-contract).
 
+The standalone Signet demo test works in a fresh checkout before fetching
+the test-data archive. Its BDK test hook is only enabled for the generator.
+
+```bash
+cargo test --locked -p kassiber-wallets --features pro,test-hooks --example pro_demo
+```
+
+For the full suite, follow the [test-data setup](../../CONTRIBUTING.md#setup).
+
 ```bash
 cargo test --locked -p kassiber-wallets --features pro --lib draft::
 cargo test --locked -p kassiber --features pro,test-harness --test pro_draft

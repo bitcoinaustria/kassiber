@@ -10,6 +10,9 @@ publish.workspace = true
 
 [features]
 pro = ["kassiber-chain/pro"]
+# Only the standalone Signet example needs a synthetic BDK projection.
+# The full test harness includes fixtures from the separate test-data archive.
+test-hooks = []
 # Guarded differential driver only; never enabled by a production binary.
 # The AI clock lets a driver pin provider timestamps (KASSIBER_RUST_TEST_AI_TIME).
 test-harness = ["kassiber-net/test-observer", "kassiber-ai/test-harness"]
@@ -50,7 +53,7 @@ required-features = ["test-harness"]
 
 [[example]]
 name = "pro_demo"
-required-features = ["pro", "test-harness"]
+required-features = ["pro", "test-hooks"]
 
 [[example]]
 name = "lwk_vectors"
