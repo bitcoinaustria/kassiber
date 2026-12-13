@@ -50,6 +50,13 @@ fn check(cases: Vec<serde_json::Value>) {
         }
         conn.execute_batch(case["sql"].as_str().unwrap())
             .unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
+        // Both whole-row inserts and the float version probe seed current
+        // journals. Preserve deliberately older stamps for stale-read probes.
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=11 WHERE journal_semantics_version=10",
+            [],
+        )
+        .unwrap();
         let before = conn.total_changes();
         let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
         let actual = match kassiber_reports::execute_with_sources(

@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{rusqlite::Connection, Book};
@@ -51,8 +53,10 @@ fn outcome(result: Result<Value, AppError>) -> Value {
 }
 
 fn replay(witnesses: bool) {
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("data/source_funds_review.json")).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&rate_age::current_sql(include_str!(
+        "data/source_funds_review.json"
+    )))
+    .unwrap();
     assert!(cases.len() >= 100);
     for passphrase in [None, Some("synthetic-source-funds-review-passphrase")] {
         let root = tempfile::tempdir().unwrap();
@@ -137,8 +141,10 @@ fn source_funds_review_mutation_witnesses() {
 
 #[test]
 fn source_funds_review_recipe_file_preserves_encodings_surrogates_and_limits() {
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("data/source_funds_review.json")).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&rate_age::current_sql(include_str!(
+        "data/source_funds_review.json"
+    )))
+    .unwrap();
     let case = cases
         .iter()
         .find(|c| {

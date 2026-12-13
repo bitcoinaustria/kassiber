@@ -80,6 +80,12 @@ fn restore(template: &Book, scenario: &Value) -> Connection {
             .unwrap_or_else(|e| panic!("{name}: {e}: {q:?}"));
     }
     c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    // These frozen read scenarios use 10 for journals that are current.
+    c.execute(
+        "UPDATE profiles SET journal_semantics_version=? WHERE journal_semantics_version=10",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+    )
+    .unwrap();
     assert!(
         c.prepare("PRAGMA foreign_key_check")
             .unwrap()

@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{rusqlite::Connection, Book};
@@ -63,8 +65,10 @@ fn outcome(result: Result<Value, AppError>) -> Value {
 }
 
 fn replay() {
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("data/source_funds_suggest.json")).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&rate_age::current_sql(include_str!(
+        "data/source_funds_suggest.json"
+    )))
+    .unwrap();
     assert!(cases.len() >= 100);
     // Plaintext only: the store's own tests cover the SQLCipher codec.
     let root = tempfile::tempdir().unwrap();
@@ -118,8 +122,10 @@ fn source_funds_suggest_persists_without_a_preview_marker() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
     let conn = book.connection();
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("data/source_funds_suggest.json")).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&rate_age::current_sql(include_str!(
+        "data/source_funds_suggest.json"
+    )))
+    .unwrap();
     conn.execute_batch(cases[0]["sql"].as_str().unwrap())
         .unwrap();
     let result = kassiber_reports::execute_with_sources(

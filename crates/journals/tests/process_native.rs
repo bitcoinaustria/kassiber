@@ -29,6 +29,7 @@ fn expand(vectors: &Value, case: &Value, side: &str) -> Value {
             }
         }
     }
+    support::rate_age_stamp(&mut result);
     result
 }
 

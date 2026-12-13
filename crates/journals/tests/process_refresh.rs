@@ -16,6 +16,7 @@ fn expand(vectors: &Value, case: &Value, side: &str) -> Value {
     for (table, rows) in case[side].as_object().unwrap() {
         dump[table]["rows"] = rows.clone();
     }
+    support::rate_age_stamp(&mut dump);
     dump
 }
 fn load(vectors: &Value, case: &Value) -> Connection {
