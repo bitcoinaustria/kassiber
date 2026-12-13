@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 mod support;
 
 use kassiber_envelope::{dict, get, py_str, s};
@@ -141,7 +143,7 @@ fn pairing_command_routes_match_python_complete_database_rows_and_ordered_result
 
 fn pairing_fixture() -> &'static Value {
     static FIXTURE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap())
+    FIXTURE.get_or_init(|| rate_age::fixture(include_str!("pairing_services.json")))
 }
 
 fn assert_services(commands: bool) {

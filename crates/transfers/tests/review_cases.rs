@@ -1,4 +1,6 @@
 #![cfg(feature = "test-harness")]
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, get, py_str, s, AppError};
 use kassiber_journals::review_workflow;
 use kassiber_pyjson::{dumps, Options, Value};
@@ -19,7 +21,7 @@ fn bytes(value: &Value) -> String {
     dumps(value, &Options::default()).unwrap()
 }
 fn fixture() -> Value {
-    kassiber_pytext::loads(include_str!("review_cases.json")).unwrap()
+    rate_age::fixture(include_str!("review_cases.json"))
 }
 fn seed(fixture: &Value, scenario: &Value, encrypted: bool) -> Connection {
     let conn = Connection::open_in_memory().unwrap();
