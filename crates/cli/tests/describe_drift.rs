@@ -310,6 +310,28 @@ fn python_catalog() -> Value {
         };
         arguments.push(assumed.clone());
     }
+    // The Rust-only graded report option follows the archived arguments.
+    let grades = kassiber_pytext::loads(&format!(
+        r#"{{"name":"evidence_grades","flags":["--evidence-grades"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::EVIDENCE_GRADES_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&Value::Str("reports.source-funds".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            let omit = arguments
+                .iter_mut()
+                .find(|arg| get(arg, "name") == Some(&Value::Str("omit_section".into())))
+                .unwrap();
+            let Value::List(choices) = field(omit, "choices") else {
+                panic!("omission choices")
+            };
+            choices.push(Value::Str("identifying_details".into()));
+            arguments.push(grades.clone());
+        }
+    }
     // Rust-only leaves without a Python sibling are described by their own
     // reviewed entry (`data/rust_only_describe.jsonl`), placed after the last
     // Python leaf of their command group, where the grammar appends them.

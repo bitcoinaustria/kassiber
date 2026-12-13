@@ -1405,8 +1405,7 @@ pub(super) fn prepare_xlsx(
         doc.apply_privacy_mode_for(&wallet_custody_map(conn, &text(&profile, "id"))?);
     }
     let workbook = report_design::xlsx_document(&doc);
-    let bytes = kassiber_xlsx::render(&workbook)
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let bytes = report_design::render_workbook(&workbook)?;
     let report = value(&model, "report");
     let row_count = artifact_csv::list(value(report, "assets")).len()
         + artifact_csv::list(value(report, "walletHoldings")).len();

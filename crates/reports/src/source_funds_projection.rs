@@ -182,7 +182,8 @@ pub(super) fn ratio(numerator: &BigInt, denominator: &BigInt) -> Result<f64> {
     Ok(f64::from_bits(sign | bits))
 }
 fn privacy(edge: &Value) -> bool {
-    matches!(text(edge, "link_type").as_str(), "coinjoin" | "payjoin")
+    !truthy(value(edge, "shared_transaction"))
+        && matches!(text(edge, "link_type").as_str(), "coinjoin" | "payjoin")
 }
 
 /// Add overview, flow models, rollups and narrative to a finished report.
@@ -254,7 +255,16 @@ pub fn add_shape(envelope: &mut Value) -> Result<()> {
         ("warning_count", count(warning_count)),
     ]);
     let levels = flow_levels(envelope)?;
-    let simplified = simplified_flow(envelope)?;
+    let mut simplified = simplified_flow(envelope)?;
+    let rounds = list(envelope, "shared_transactions");
+    if !rounds.is_empty() {
+        replace(
+            &mut simplified,
+            "shared_transactions",
+            Value::List(rounds.to_vec()),
+        );
+        replace(&mut simplified,"note",s("Shared transactions follow only the inputs and outputs of your wallets. The amounts are allocated proportionally. Unresolved privacy boundaries are listed separately."));
+    }
     let explanation = route_difference_explanation(envelope)?;
     let allocations = value(envelope, "allocations");
     let gross_phrase = gross_requirement_phrase(allocations)?;
@@ -269,7 +279,15 @@ pub fn add_shape(envelope: &mut Value) -> Result<()> {
         if let Some(explanation) = &explanation {
             let hops = int(explanation, "hop_count") as usize;
             let fee = number(value(explanation, "fee"))?;
-            gross_sentence.push_str(&format!("That is {target_amount:.8} {target_asset} plus {fee:.8} {target_asset} of network fees recorded on {hops} disclosed transaction{}. ", plural(hops)));
+            if text(explanation, "kind") == "booked_custody" {
+                gross_sentence.push_str(&booked_custody_sentence(
+                    explanation,
+                    target_amount,
+                    &target_asset,
+                )?);
+            } else {
+                gross_sentence.push_str(&format!("That is {target_amount:.8} {target_asset} plus {fee:.8} {target_asset} of network fees recorded on {hops} disclosed transaction{}. ", plural(hops)));
+            }
         } else if !matches!(value(allocations, "route_difference"), Value::Null) {
             let difference = number(value(allocations, "route_difference"))?;
             if difference != 0.0 {
@@ -298,6 +316,18 @@ pub fn add_shape(envelope: &mut Value) -> Result<()> {
             if blocker_count == 0 { "Export is currently clear under the current review gates.".into() } else { format!("Export is blocked by {blocker_count} unresolved review gate{}.", plural(blocker_count)) },
         ])),
     ]);
+    let mut narrative = narrative;
+    if let Some(grades) = get(envelope, "evidence_grades") {
+        let mut paragraphs = list(&narrative, "paragraphs").to_vec();
+        let extra = grade_paragraphs(grades, value(allocations, "target_amount_msat"))?;
+        paragraphs.splice(2..2, extra.into_iter().map(s));
+        replace(&mut narrative, "paragraphs", Value::List(paragraphs));
+    }
+    if !rounds.is_empty() {
+        let mut paragraphs = list(&narrative, "paragraphs").to_vec();
+        paragraphs.insert(2,s(format!("The route includes {} shared transaction{}. Wallet records establish your inputs and outputs. The report allocates pooled funds proportionally and shows your explanations for any difference separately.",rounds.len(),plural(rounds.len()))));
+        replace(&mut narrative, "paragraphs", Value::List(paragraphs));
+    }
     replace(envelope, "overview", overview);
     replace(envelope, "data_sources", Value::List(data_sources));
     replace(envelope, "data_provenance_summary", Value::List(provenance));
@@ -355,7 +385,11 @@ fn data_sources(nodes: &[Value]) -> Vec<Value> {
                 } else {
                     kind
                 },
-                "attested_source".into(),
+                if truthy(value(node, "data_provenance")) {
+                    text(node, "data_provenance")
+                } else {
+                    "attested_source".into()
+                },
             )
         };
         let group = groups
@@ -794,6 +828,17 @@ fn simplified_flow(report: &Value) -> Result<Value> {
             ("share_of_target", share),
             ("deferred_privacy_hop", Value::Bool(privacy(edge))),
         ]));
+        if truthy(value(edge, "shared_transaction")) {
+            replace(
+                edges.last_mut().expect("flow edge"),
+                "shared_transaction",
+                Value::Bool(true),
+            );
+        }
+        if let Some(grade) = get(edge, "evidence_grade") {
+            let row = edges.last_mut().expect("edge just pushed");
+            replace(row, "evidence_grade", grade.clone());
+        }
     }
     Ok(dict([
         ("levels", Value::List(levels)), ("edges", Value::List(edges)), ("deferred_privacy_hops", Value::List(hops)),
@@ -863,6 +908,14 @@ fn route_difference_explanation(report: &Value) -> Result<Option<Value>> {
         .filter(|n| text(n, "node_type") == "transaction")
         .map(|n| (fallback(n, "id"), n))
         .collect();
+    if (truthy(value(report, "evidence_grades")) || truthy(value(report, "shared_transactions")))
+        && (list(graph, "edges").iter().any(privacy)
+            || list(report, "findings")
+                .iter()
+                .any(|f| text(f, "code") == "privacy_hop_unresolved"))
+    {
+        return Ok(None);
+    }
     let mut consumed: BTreeMap<String, BigInt> = BTreeMap::new();
     for edge in list(graph, "edges") {
         let child = fallback(edge, "to");
@@ -880,29 +933,178 @@ fn route_difference_explanation(report: &Value) -> Result<Option<Value>> {
         };
         *consumed.entry(child).or_default() += integer(from)? - integer(allocation)?;
     }
-    let mut hops = 0;
+    let mut hops = BTreeSet::new();
     let mut total = BigInt::from(0);
+    let mut shared_fee_count = 0;
     for (id, consumed) in consumed {
         if consumed == BigInt::from(0) {
             continue;
         }
         let node = nodes[&id];
-        if consumed < BigInt::from(0)
-            || truthy(value(node, "privacy_boundary"))
-            || consumed != zero_integer(node, "fee_msat")?
+        let fee = zero_integer(node, "fee_msat")?;
+        if consumed < BigInt::from(0) || truthy(value(node, "privacy_boundary")) {
+            return Ok(None);
+        }
+        if consumed != fee {
+            // An entire same-wallet round was swept through this spend.
+            // Only account for independently reconciled, full fee shares.
+            if consumed != &fee + zero_integer(node, "upstream_shared_fees_msat")? {
+                return Ok(None);
+            }
+            shared_fee_count += int(node, "upstream_shared_fee_count") as usize;
+        }
+        if fee > 0.into() {
+            hops.insert(id);
+        }
+        total += consumed;
+    }
+    // Rows whose remainder booked custody accounts for (decision 8): the
+    // remainder is part of the gross demand, split by what booked it.
+    let zero = BigInt::from(0);
+    let mut fees = total.clone();
+    let mut other = [zero.clone(), zero.clone(), zero.clone()];
+    for row in list(value(report, "allocations"), "partial_continuations") {
+        let node = format!("tx:{}", fallback(row, "ref"));
+        if nodes
+            .get(&node)
+            .is_none_or(|n| truthy(value(n, "privacy_boundary")))
         {
             return Ok(None);
         }
-        hops += 1;
-        total += consumed;
+        let fee = integer(value(row, "network_fee_msat"))?;
+        if fee > zero {
+            hops.insert(node);
+        }
+        fees += &fee;
+        total += integer(value(row, "remainder_msat"))?;
+        for (slot, key) in ["disposal_msat", "own_wallet_msat", "not_continued_msat"]
+            .iter()
+            .enumerate()
+        {
+            other[slot] += integer(value(row, key))?;
+        }
     }
-    if hops == 0 || total != *difference {
+    if (hops.is_empty() && shared_fee_count == 0 && other.iter().all(|v| *v == zero))
+        || total != *difference
+    {
         return Ok(None);
     }
-    Ok(Some(dict([
-        ("kind", s("network_fees")),
-        ("fee_msat", Value::Int(total.clone())),
-        ("fee", amount(&total)?),
-        ("hop_count", count(hops)),
-    ])))
+    let mut explanation = dict([
+        (
+            "kind",
+            s(if other.iter().all(|v| *v == zero) {
+                "network_fees"
+            } else {
+                "booked_custody"
+            }),
+        ),
+        ("fee_msat", Value::Int(fees.clone())),
+        ("fee", amount(&fees)?),
+        ("hop_count", count(hops.len() + shared_fee_count)),
+    ]);
+    if other.iter().any(|v| *v != zero) {
+        for ((key, display), quantity) in [
+            ("disposal_msat", "disposal"),
+            ("own_wallet_msat", "own_wallet"),
+            ("not_continued_msat", "not_continued"),
+        ]
+        .into_iter()
+        .zip(&other)
+        {
+            replace(&mut explanation, key, Value::Int(quantity.clone()));
+            replace(&mut explanation, display, amount(quantity)?);
+        }
+    }
+    Ok(Some(explanation))
+}
+
+fn booked_custody_sentence(explanation: &Value, target: f64, asset: &str) -> Result<String> {
+    let hops = int(explanation, "hop_count") as usize;
+    let mut parts = vec![format!(
+        "{:.8} {asset} of network fees recorded on {hops} disclosed transaction{}",
+        number(value(explanation, "fee"))?,
+        plural(hops)
+    )];
+    for (key, phrase) in [
+        ("disposal", "booked as disposals"),
+        ("own_wallet", "moved to your other wallets"),
+        (
+            "not_continued",
+            "used along the route without reaching the target",
+        ),
+    ] {
+        let quantity = number(value(explanation, key))?;
+        if quantity != 0.0 {
+            parts.push(format!("{quantity:.8} {asset} {phrase}"));
+        }
+    }
+    let last = parts.pop().expect("fee part");
+    let joined = if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    };
+    Ok(format!(
+        "That is {target:.8} {asset} plus {joined}. Your books account for all of it. "
+    ))
+}
+
+/// The evidence-grade sentences of the narrative (opt-in reports only).
+fn grade_paragraphs(grades: &Value, target: &Value) -> Result<Vec<String>> {
+    let display =
+        |row| super::source_funds_grades::display_share(row, target, report_design::Lang::En);
+    let mut parts = vec![];
+    for row in list(grades, "breakdown") {
+        if integer(value(row, "amount_msat"))? == BigInt::from(0) {
+            continue;
+        }
+        let phrase = match text(row, "grade").as_str() {
+            "proven" => "is supported by wallet or exchange records",
+            "owner_confirmed" => "rests on your confirmations",
+            "owner_declared_gap" => "crosses a gap you declared",
+            _ => "is not traced yet",
+        };
+        parts.push(format!("{} of the amount {phrase}", display(row)));
+    }
+    let mut paragraphs = vec![];
+    if !parts.is_empty() {
+        let last = parts.pop().expect("grade part");
+        paragraphs.push(if parts.is_empty() {
+            format!("{last}.")
+        } else {
+            format!("{} and {last}.", parts.join(", "))
+        });
+    }
+    let sources = list(grades, "attribution");
+    if sources.len() > 1 {
+        let mut shares = vec![];
+        for (i, row) in sources.iter().take(4).enumerate() {
+            shares.push(format!(
+                "{}{} to {}",
+                display(row),
+                if i == 0 {
+                    " of the amount is attributed"
+                } else {
+                    ""
+                },
+                label_or(row, "label", "an unnamed source")
+            ));
+        }
+        if sources.len() > 4 {
+            shares.push(format!("the rest to {} more sources", sources.len() - 4));
+        }
+        let last = shares.pop().expect("share");
+        paragraphs.push(format!(
+            "For these pooled funds, under proportional allocation, {} and {last}.",
+            shares.join(", ")
+        ));
+    }
+    Ok(paragraphs)
+}
+
+fn label_or(row: &Value, key: &str, fallback_text: &str) -> String {
+    match fallback(row, key) {
+        label if label.is_empty() => fallback_text.to_owned(),
+        label => label,
+    }
 }

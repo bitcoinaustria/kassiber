@@ -71,6 +71,13 @@ pub(super) fn admit(
     }
     let (_, profile) = kassiber_setup::references::scope(conn, args)?;
     let report = load_case(conn, &profile, &py_str(case))?;
+    if bundle && source_funds_disclosure::summary_only(value(&report, "report_options")) {
+        return Err(
+            AppError::new("export_blocked", "Minimal disclosure is PDF only").with_hint(
+                "Export the summary PDF or review a separate case for the evidence bundle.",
+            ),
+        );
+    }
     if artifact_csv::list(value(&report, "source_mix"))
         .iter()
         .any(|row| matches!(value(row, "asset"), Value::Null))

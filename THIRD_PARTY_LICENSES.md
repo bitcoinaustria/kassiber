@@ -699,7 +699,7 @@ SOFTWARE.
 
 ## Practical notes
 
-- Third-party provider names and logos shown in the UI are not covered by
+- Third-party provider names and logos shown in the UI and reports are not covered by
   Kassiber's software license. They remain the property of their respective
   owners and are used solely for provider identification; their appearance
   does not imply endorsement, sponsorship, or affiliation.

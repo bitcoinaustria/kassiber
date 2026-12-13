@@ -66,6 +66,8 @@ pub mod source_funds_cases;
 mod source_funds_coverage;
 pub mod source_funds_disclosure;
 mod source_funds_explorers;
+pub mod source_funds_grades;
+mod source_funds_history;
 pub mod source_funds_links;
 pub mod source_funds_mutations;
 mod source_funds_order;

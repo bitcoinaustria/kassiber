@@ -228,6 +228,7 @@ fn source_funds_report_request(args: &Namespace) -> Value {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ]
         .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
     )
@@ -907,6 +908,7 @@ mod tests {
             "Bank",
             "--reveal-mode",
             "full",
+            "--evidence-grades",
             "--max-depth",
             "12",
             "--diagram-detail",
@@ -956,9 +958,12 @@ mod tests {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ] {
             assert_eq!(get(payload, key), args.get(key));
         }
+        assert_eq!(get(payload, "evidence_grades"), Some(&Value::Bool(true)));
+        assert_eq!(get(payload, "max_depth"), Some(&Value::from(12)));
         let mut saving = argv.to_vec();
         saving.push("--save-case".into());
         let saving = crate::argparse::parse_args(

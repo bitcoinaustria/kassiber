@@ -34,6 +34,7 @@ pub use cross_check::cross_check;
 pub use exit::exit_tax;
 pub use full::full;
 pub use locale::Lang;
+pub use source_funds::journey::Sankey;
 pub use source_funds::source_funds;
 pub(crate) use summary::prepare as prepare_summary;
 pub use summary::{summary, summary_model};
@@ -221,6 +222,7 @@ pub enum Block {
     Table(Table),
     Chart(Chart),
     Flow(Flow),
+    Sankey(Sankey),
     Note { text: String, accent: bool },
 }
 
@@ -245,7 +247,7 @@ pub struct FlowNode {
     pub label: String,
     pub detail: String,
     pub amount: String,
-    /// `target`, `source`, `attested`, `hop`, `privacy` or `omitted`.
+    /// `target`, `source`, `attested`, `hop`, `shared`, `privacy` or `omitted`.
     pub style: &'static str,
 }
 
@@ -254,7 +256,7 @@ pub struct FlowLink {
     pub from: String,
     pub to: String,
     pub label: String,
-    /// `plain`, `swap` or `privacy` (dashed).
+    /// `plain`, `swap`, `gap` or `privacy` (the last two are dashed).
     pub style: &'static str,
     /// Stroke width in points.
     pub weight: f64,
@@ -334,6 +336,9 @@ impl Document {
     ) {
         self.privacy_mode = true;
         let lang = self.lang;
+        // Workspace and profile labels are private too. The book caption
+        // is reused in page headers, workbook properties and CSV manifests.
+        self.book = lang.t("privacy.compact").into();
         let self_custody = lang.t("privacy.self_custody");
         let platform = lang.t("privacy.platform");
         let custody_col = lang.t("privacy.col.custody");
@@ -473,6 +478,7 @@ impl Document {
                     true
                 }
                 Block::Facts(facts) => {
+                    facts.retain(|f| f.key != "book");
                     for f in facts.iter_mut() {
                         if matches!(f.key, "wallets" | "wallets_used" | "wallet_scope") {
                             let already_redacted = matches!(
@@ -1023,6 +1029,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
             };
             obj([
                 ("t", s("table")),
+                ("id", s(t.id)),
                 ("title", s(t.title.as_str())),
                 (
                     "columns",
@@ -1032,6 +1039,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                             .map(|i| {
                                 let c = &t.columns[*i];
                                 obj([
+                                    ("key", s(c.key)),
                                     ("label", s(c.label.as_str())),
                                     ("align", s(if c.kind.right() { "right" } else { "left" })),
                                     ("mono", Value::Bool(c.kind.mono())),
@@ -1123,6 +1131,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                 ),
             ])
         }
+        Block::Sankey(map) => map.data(),
         Block::Flow(f) => obj([
             ("t", s("flow")),
             (
@@ -1244,6 +1253,9 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             ),
         ),
     ]);
+    if doc.kind == "source_funds" && doc.privacy_mode {
+        kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
+    }
     // Only a preview country's report has the key, so every other PDF keeps
     // its bytes.
     if let Some(notice) = doc.preview_notice() {
@@ -1293,7 +1305,11 @@ pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
     kassiber_pdf::engine::render(kassiber_pdf::engine::Document {
         template: kassiber_pdf::engine::REPORT,
         data: pdf_data(doc, stamp),
-        files: Vec::new(),
+        files: if doc.kind == "source_funds" {
+            source_funds::artwork()
+        } else {
+            Vec::new()
+        },
         created: stamp,
     })
     .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))
@@ -1301,7 +1317,13 @@ pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
 
 // ------------------------------------------------------------------ XLSX
 
+use kassiber_pdf::palette;
 use kassiber_xlsx::{Cell as XCell, Operation, Sheet, Style};
+
+pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> {
+    kassiber_xlsx::render_report(doc, palette::BLUE)
+        .map_err(|e| AppError::new("internal_error", e.to_string()))
+}
 
 fn styles(lang: Lang) -> Vec<Style> {
     let (date, month) = match lang {
@@ -1318,20 +1340,27 @@ fn styles(lang: Lang) -> Vec<Style> {
         valign: Some("top".into()),
         ..Default::default()
     };
-    vec![
+    let mut formats = vec![
         make(None, false, false, None),
-        make(None, true, true, Some("#5B6169")),
-        make(None, true, false, None),
+        make(None, true, true, Some(palette::NAVY)),
+        make(None, true, false, Some(palette::NAVY)),
         make(Some("#,##0.00"), false, false, None),
         make(Some("#,##0.00000000"), false, false, None),
         make(Some("#,##0"), false, false, None),
         make(Some("0.0\"%\""), false, false, None),
         make(Some(date), false, false, None),
-        make(None, false, false, Some("#5B6169")),
-        make(Some("#,##0.00"), true, false, None),
-        make(Some("#,##0.00000000"), true, false, None),
+        make(None, false, false, Some(palette::MUTED)),
+        make(Some("#,##0.00"), true, false, Some(palette::TEAL)),
+        make(Some("#,##0.00000000"), true, false, Some(palette::TEAL)),
         make(Some(month), false, false, None),
-    ]
+        make(None, true, false, Some(palette::TEAL)),
+    ];
+    formats[TITLE].font_size = Some(15.);
+    formats[HEADER].bg_color = Some(palette::HEADER.into());
+    for i in [FIAT_TOTAL, BTC_TOTAL, TEXT_TOTAL] {
+        formats[i].bg_color = Some(palette::TOTAL.into());
+    }
+    formats
 }
 const TEXT: usize = 0;
 const HEADER: usize = 1;
@@ -1345,6 +1374,7 @@ const MUTED: usize = 8;
 const FIAT_TOTAL: usize = 9;
 const BTC_TOTAL: usize = 10;
 const MONTH: usize = 11;
+const TEXT_TOTAL: usize = 12;
 
 fn number(d: &Decimal) -> f64 {
     d.to_canonical().parse().unwrap_or(0.0)
@@ -1376,7 +1406,10 @@ fn address(col: usize, row: usize) -> String {
 fn xlsx_cell(cell: &Cell, total: bool) -> (XCell, usize) {
     match cell {
         Cell::Empty => (XCell::Blank, TEXT),
-        Cell::Text(t) => (XCell::String(t.clone()), if total { TITLE } else { TEXT }),
+        Cell::Text(t) => (
+            XCell::String(t.clone()),
+            if total { TEXT_TOTAL } else { TEXT },
+        ),
         Cell::Date(t) => match excel_date(t) {
             Some(serial) => (
                 XCell::Number(serial),
@@ -1423,14 +1456,17 @@ fn sheet_name(id: &str) -> String {
 
 /// The workbook: a Summary sheet of facts, then one sheet per table.
 pub fn xlsx(doc: &Document) -> Result<Vec<u8>> {
-    kassiber_xlsx::render(&xlsx_document(doc))
-        .map_err(|e| AppError::new("internal_error", e.to_string()))
+    render_workbook(&xlsx_document(doc))
 }
 
 /// The workbook before rendering, for exports that append sheets of their
 /// own (the full report's verification appendix).
 pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
     let mut summary = vec![
+        Operation::Row {
+            row: 0,
+            height: 25.,
+        },
         Operation::Column {
             first: 0,
             last: 0,
@@ -1496,7 +1532,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
                 Block::Note { text, .. } => {
                     facts.push((String::new(), Cell::Text(text.clone()), None))
                 }
-                Block::Chart(_) | Block::Flow(_) => (),
+                Block::Chart(_) | Block::Flow(_) | Block::Sankey(_) => (),
             }
         }
         if facts.is_empty() {
@@ -1556,7 +1592,10 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
 }
 
 fn table_sheet(table: &Table) -> Sheet {
-    let mut ops = Vec::new();
+    let mut ops = vec![Operation::Row {
+        row: 0,
+        height: 21.,
+    }];
     for (col, column) in table.columns.iter().enumerate() {
         let col = col as u16;
         ops.push(Operation::Column {

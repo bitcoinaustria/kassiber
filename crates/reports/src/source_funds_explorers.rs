@@ -101,6 +101,71 @@ fn base_url(raw: &str) -> Result<Option<String>> {
     Ok(Some(format!("{scheme}://{host}{port}{path}")))
 }
 
+/// The report renderer may activate only a disclosed transaction's frozen
+/// explorer reference. Never turn arbitrary text, attachment URLs, outpoint
+/// parents or bare 64-character references into public lookups.
+pub(super) fn pdf_url(entry: &Value, id: &str) -> Option<String> {
+    let url = text(entry, "url");
+    if id.len() != 64
+        || !id.bytes().all(|c| c.is_ascii_hexdigit())
+        || text(entry, "txid") != id
+        || url.len() > 2048
+        || !url
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b":/._-[]".contains(&c))
+    {
+        return None;
+    }
+    let base = url.strip_suffix(&format!("/tx/{id}"))?;
+    if base_url(base).ok().flatten().as_deref() != Some(base)
+        || base.split('/').any(|p| matches!(p, "." | ".."))
+    {
+        return None;
+    }
+    let network = text(entry, "network");
+    let chain = text(entry, "chain");
+    if chain == "bitcoin" && text(entry, "asset") != "BTC" {
+        return None;
+    }
+    let public = public_explorer(&chain, &network)?;
+    let host = base
+        .split_once("://")?
+        .1
+        .split('/')
+        .next()?
+        .split(':')
+        .next()?
+        .trim_end_matches('.');
+    if matches!(host, "mempool.space" | "liquid.network") && base != public.1 {
+        return None;
+    }
+    Some(url)
+}
+
+/// A custom explorer can identify the operator through its host or path.
+/// A compact statement never substitutes another site for a private URL.
+pub(super) fn summary_url(entry: &Value, id: &str) -> Option<String> {
+    let url = pdf_url(entry, id)?;
+    let (_, base) = public_explorer(&text(entry, "chain"), &text(entry, "network"))?;
+    (url == format!("{base}/tx/{id}")).then_some(url)
+}
+
+fn public_explorer(chain: &str, network: &str) -> Option<(&'static str, &'static str)> {
+    match (chain, network) {
+        ("bitcoin", "main") => Some(("mempool.space", "https://mempool.space")),
+        ("bitcoin", "test") => Some(("mempool.space testnet", "https://mempool.space/testnet")),
+        ("bitcoin", "testnet4") => {
+            Some(("mempool.space testnet4", "https://mempool.space/testnet4"))
+        }
+        ("bitcoin", "signet") => Some(("mempool.space signet", "https://mempool.space/signet")),
+        ("liquid", "liquidv1") => Some(("Liquid Network", "https://liquid.network")),
+        ("liquid", "liquidtestnet") => {
+            Some(("Liquid Network Testnet", "https://liquid.network/testnet"))
+        }
+        _ => None,
+    }
+}
+
 pub fn link(conn: &Connection, txid: &str, tx: &Value) -> Result<Option<Value>> {
     let checked = strip(txid);
     if checked.len() != 64 || !checked.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -193,29 +258,7 @@ pub fn link(conn: &Connection, txid: &str, tx: &Value) -> Result<Option<Value>> 
     let selected = if let Some((_, _, _, label, base)) = candidates.into_iter().next() {
         Some((label, base))
     } else {
-        match (chain.as_str(), network.as_str()) {
-            ("bitcoin", "main") => Some(("mempool.space".into(), "https://mempool.space".into())),
-            ("bitcoin", "test") => Some((
-                "mempool.space testnet".into(),
-                "https://mempool.space/testnet".into(),
-            )),
-            ("bitcoin", "testnet4") => Some((
-                "mempool.space testnet4".into(),
-                "https://mempool.space/testnet4".into(),
-            )),
-            ("bitcoin", "signet") => Some((
-                "mempool.space signet".into(),
-                "https://mempool.space/signet".into(),
-            )),
-            ("liquid", "liquidv1") => {
-                Some(("Liquid Network".into(), "https://liquid.network".into()))
-            }
-            ("liquid", "liquidtestnet") => Some((
-                "Liquid Network Testnet".into(),
-                "https://liquid.network/testnet".into(),
-            )),
-            _ => None,
-        }
+        public_explorer(&chain, &network).map(|(name, base)| (name.to_owned(), base.to_owned()))
     };
     Ok(selected.map(|(label, base)| {
         dict([

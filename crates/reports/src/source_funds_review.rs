@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
 
 const RECIPE_KEYS: &[&str] = &[
+    "evidence_grades",
     "target_amount",
     "report_purpose",
     "planned_destination",
@@ -49,13 +50,16 @@ fn recipe_options(recipe: &Value) -> Result<Value> {
     for key in RECIPE_KEYS
         .iter()
         .copied()
-        .filter(|key| !["max_depth", "report_options"].contains(key))
+        .filter(|key| !["max_depth", "report_options", "evidence_grades"].contains(key))
     {
         if !matches!(value(recipe, key), Value::Null | Value::Str(_)) {
             return Err(validation(format!(
                 "Source-funds recipe {key} must be text"
             )));
         }
+    }
+    if get(recipe, "evidence_grades").is_some_and(|v| !matches!(v, Value::Bool(_))) {
+        return Err(validation("Evidence grades must be a boolean"));
     }
     if get(recipe, "max_depth")
         .is_some_and(|v| !matches!(v,Value::Int(n) if *n>=1.into() && *n<=32.into()))
@@ -147,7 +151,7 @@ pub fn context(
     .to_string()
     .parse()
     .map_err(arithmetic)?;
-    let canonical = dict([
+    let mut canonical = dict([
         (
             "target_amount",
             s(msat
@@ -173,7 +177,7 @@ pub fn context(
             "max_depth",
             get(recipe, "max_depth")
                 .cloned()
-                .unwrap_or(Value::Int(8.into())),
+                .unwrap_or_else(|| Value::Int(report::default_depth(recipe).into())),
         ),
         (
             "recipient",
@@ -181,6 +185,9 @@ pub fn context(
         ),
         ("report_options", value(&report, "report_options").clone()),
     ]);
+    if truthy(value(recipe, "evidence_grades")) {
+        replace(&mut canonical, "evidence_grades", Value::Bool(true));
+    }
     let mut transaction_ids = BTreeSet::from([text(&target, "id")]);
     for node in list(value(&report, "graph"), "nodes") {
         if text(node, "node_type") == "transaction" {

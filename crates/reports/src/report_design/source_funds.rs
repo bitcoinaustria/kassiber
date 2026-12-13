@@ -1,16 +1,44 @@
 //! The source-of-funds report in the shared design, from a saved case
 //! snapshot (`load_case_snapshot`), its hash and the export clock. Austrian
-//! books read German headings; the review's own prose (narrative, findings,
-//! gap and privacy notes) is the snapshot's text.
+//! books read German headings. The local summary is composed from saved
+//! fields. Authored explanations, findings and privacy notes retain their text.
 use super::*;
+pub(super) mod journey;
+
+/// Only these bundled images exist in the sealed PDF world. Never resolve
+/// a wallet label, URL, attachment or a user's path as a filename.
+pub(super) fn artwork() -> Vec<(String, Vec<u8>)> {
+    macro_rules! images {
+        ($($name:literal),*) => {vec![
+            $(($name.into(),include_bytes!(concat!("../../../../assets/logos/integrations/",$name)).to_vec())),*
+        ]};
+    }
+    images!(
+        "bitcoin.svg",
+        "kraken.svg",
+        "coinbase.svg",
+        "bitpanda.svg",
+        "binance.svg",
+        "wasabi.png",
+        "samourai.png",
+        "bitstamp.svg",
+        "bitfinex.svg",
+        "trezor.svg",
+        "sparrow.png"
+    )
+}
 use crate::report_design::{
     col, fact, list, Block, Cell, Column, Document, Fact, Flow, FlowColumn, FlowLink, FlowNode,
     Kind, Lang, Legend, Section, Table,
 };
 
-/// Keys of the checklist items and fixed texts Python writes in English;
-/// the English table holds Python's text verbatim, so one is found by text.
-const TEXTS: [&str; 6] = [
+/// Match saved English text, including older checklists, to its translation.
+const TEXTS: [&str; 11] = [
+    "sof.verify.origin",
+    "sof.verify.coverage",
+    "sof.verify.destination",
+    "sof.verify.snapshot",
+    "sof.verify.eur",
     "sof.check.root",
     "sof.check.hops",
     "sof.check.target",
@@ -66,61 +94,159 @@ fn exact(v: &Value) -> Option<Decimal> {
         .flatten()
 }
 
-/// Python's `visible_levels`: long paths keep their head and tail around
-/// one omitted level, wide levels their first nodes and a count of the rest.
-fn visible_levels(levels: &[Value], max_levels: usize, max_nodes: usize) -> Vec<Value> {
-    let omitted = |id: String, label: String, kind: &str| {
-        dict([
-            ("id", s(id)),
-            ("label", s(label)),
-            ("kind", s(kind)),
-            ("asset", s("")),
-            ("amount", Value::Null),
-            ("node_type", s("omitted")),
-            ("deferred_privacy_hop", Value::Bool(false)),
-        ])
-    };
-    let mut levels = levels.to_vec();
-    if max_levels > 0 && levels.len() > max_levels {
-        let hidden = levels.len() - (max_levels - 1);
-        let head = ((max_levels - 1) / 2 + 1).max(1);
-        let tail = max_levels - 1 - head;
-        let mut next = levels[..head].to_vec();
-        next.push(dict([
-            ("role", s("omitted")),
-            (
-                "nodes",
-                Value::List(vec![omitted(
-                    "synthetic:omitted".into(),
-                    format!("{hidden} path levels omitted"),
-                    "continued path",
-                )]),
-            ),
-        ]));
-        if tail > 0 {
-            next.extend_from_slice(&levels[levels.len() - tail..]);
-        }
-        levels = next;
+/// Assign references only within this saved report. Never print an internal
+/// graph key as a fallback for a missing label.
+fn references(report: &Value) -> std::collections::BTreeMap<String, String> {
+    let mut ids = std::collections::BTreeMap::new();
+    let (mut sources, mut transactions) = (0, 0);
+    for node in list(value(report, "simplified_flow"), "levels")
+        .iter()
+        .flat_map(|level| list(level, "nodes"))
+        .chain(list(value(report, "graph"), "nodes"))
+        .filter(|node| truthy(value(node, "id")))
+    {
+        ids.entry(text(node, "id")).or_insert_with(|| {
+            if text(node, "node_type") == "source" {
+                sources += 1;
+                format!("S-{sources:03}")
+            } else {
+                transactions += 1;
+                format!("T-{transactions:03}")
+            }
+        });
     }
-    for (index, level) in levels.iter_mut().enumerate() {
-        let nodes = list(level, "nodes").to_vec();
-        if max_nodes > 0 && nodes.len() > max_nodes {
-            let extra = nodes.len() - (max_nodes - 1);
-            let mut next = nodes[..max_nodes - 1].to_vec();
-            next.push(omitted(
-                format!(
-                    "synthetic:extra:{}",
-                    get(level, "level")
-                        .map(py_str)
-                        .unwrap_or_else(|| index.to_string())
-                ),
-                format!("{extra} more items"),
-                "additional reviewed nodes",
-            ));
-            replace(level, "nodes", Value::List(next));
+    ids
+}
+
+/// Shortest distance to the target is useful in a lookup table, but can
+/// draw a backwards arrow when a split rejoins after a longer branch.
+/// Place each node after *all* its parents. Only the diagram order changes.
+fn diagram_columns(columns: Vec<FlowColumn>, links: &[FlowLink], lang: Lang) -> Vec<FlowColumn> {
+    use std::collections::{BTreeMap, VecDeque};
+    let nodes: Vec<_> = columns.iter().flat_map(|c| &c.nodes).collect();
+    let index: BTreeMap<_, _> = nodes.iter().enumerate().map(|(i, n)| (&n.id, i)).collect();
+    let mut incoming = vec![0; nodes.len()];
+    let mut children = vec![vec![]; nodes.len()];
+    for l in links {
+        if let (Some(&a), Some(&b)) = (index.get(&l.from), index.get(&l.to)) {
+            children[a].push(b);
+            incoming[b] += 1;
         }
     }
-    levels
+    let mut ready: VecDeque<_> = (0..nodes.len()).filter(|&i| incoming[i] == 0).collect();
+    let mut ranks = vec![0; nodes.len()];
+    while let Some(i) = ready.pop_front() {
+        for &j in &children[i] {
+            ranks[j] = ranks[j].max(ranks[i] + 1);
+            incoming[j] -= 1;
+            if incoming[j] == 0 {
+                ready.push_back(j);
+            }
+        }
+    }
+    if incoming.iter().any(|&v| v > 0) || links.is_empty() {
+        return columns;
+    }
+    let mut ordered = vec![
+        FlowColumn {
+            title: String::new(),
+            nodes: Vec::new()
+        };
+        1 + ranks.iter().max().copied().unwrap_or(0)
+    ];
+    for (node, rank) in columns.into_iter().flat_map(|c| c.nodes).zip(ranks) {
+        ordered[rank].nodes.push(node);
+    }
+    for col in &mut ordered {
+        col.title = lang
+            .t(if col.nodes.iter().any(|n| n.style == "target") {
+                "sof.role.target"
+            } else if col.nodes.iter().any(|n| n.style == "privacy") {
+                "sof.role.privacy_boundary"
+            } else if col
+                .nodes
+                .iter()
+                .all(|n| matches!(n.style, "source" | "attested"))
+            {
+                "sof.role.source"
+            } else {
+                "sof.role.upstream"
+            })
+            .into();
+    }
+    ordered
+}
+
+/// Repeat boundary columns so each adjacent arrow fits in one panel.
+/// Very wide levels wrap vertically. Cross-panel and non-adjacent links
+/// are given explicit endpoints below the diagram instead of crossing boxes.
+fn panels(
+    columns: Vec<FlowColumn>,
+    links: Vec<FlowLink>,
+    detailed: bool,
+) -> (Vec<Flow>, Vec<FlowLink>) {
+    let width = if detailed { 3 } else { 4 };
+    let mut panels = Vec::new();
+    let nodes: std::collections::BTreeMap<_, _> = columns
+        .iter()
+        .flat_map(|c| &c.nodes)
+        .map(|n| (&n.id, n))
+        .collect();
+    let mut remaining = links;
+    let mut start = 0;
+    while start < columns.len() {
+        let end = (start + width).min(columns.len());
+        let band = &columns[start..end];
+        let height = band.iter().map(|c| c.nodes.len()).max().unwrap_or(0);
+        for offset in (0..height).step_by(5) {
+            let mut columns: Vec<_> = band
+                .iter()
+                .map(|c| FlowColumn {
+                    title: c.title.clone(),
+                    nodes: c.nodes.iter().skip(offset).take(5).cloned().collect(),
+                })
+                .collect();
+            // A shorter branch may reach the second column directly from
+            // an earlier panel. Repeat its actual endpoint at the join.
+            if start > 0 && columns.len() > 1 {
+                for link in &remaining {
+                    if columns[0].nodes.len() == 5 {
+                        break;
+                    }
+                    if columns[1].nodes.iter().any(|n| n.id == link.to)
+                        && !columns
+                            .iter()
+                            .flat_map(|c| &c.nodes)
+                            .any(|n| n.id == link.from)
+                    {
+                        if let Some(node) = nodes.get(&link.from) {
+                            columns[0].nodes.push((*node).clone());
+                        }
+                    }
+                }
+            }
+            let positions: std::collections::BTreeMap<_, _> = columns
+                .iter()
+                .enumerate()
+                .flat_map(|(i, c)| c.nodes.iter().map(move |n| (&n.id, i)))
+                .collect();
+            let (links, other) = remaining.into_iter().partition(|l| {
+                matches!((positions.get(&l.from), positions.get(&l.to)),
+                    (Some(a), Some(b)) if a.abs_diff(*b) == 1)
+            });
+            remaining = other;
+            panels.push(Flow {
+                columns,
+                links,
+                legend: Vec::new(),
+            });
+        }
+        if end == columns.len() {
+            break;
+        }
+        start = end - 1;
+    }
+    (panels, remaining)
 }
 
 /// The source-of-funds document. `model` holds `report` (the saved case
@@ -132,10 +258,57 @@ pub fn source_funds(model: &Value) -> Document {
     let lang = Lang::for_country(&country);
     let t = |key: &str| lang.t(key);
     let options = value(report, "report_options");
-    let sats = text(options, "amount_precision") == "sats";
+    let limited = crate::source_funds_disclosure::summary_only(options);
+    let graph = value(report, "graph");
+    let refs = references(report);
+    let reference = |id: &str| refs.get(id).cloned().unwrap_or_default();
+    let named = |node: &Value| {
+        format!("{}  {}", reference(&text(node, "id")), text(node, "label"))
+            .trim()
+            .to_owned()
+    };
+    let backing = |edge: &Value| {
+        let key = text(edge, "source_backing");
+        lang.get(&format!("sof.backing.{key}"))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    let evidence = |edge: &Value| {
+        let grade = text(edge, "evidence_grade");
+        let support = backing(edge);
+        if grade == "declared_source" && text(edge, "source_backing") == "exchange_record" {
+            return support;
+        }
+        let name = lang.get(&format!("sof.grade.{grade}")).unwrap_or_default();
+        if support.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name} · {support}")
+        }
+    };
+    let provenance = |key: &str, source: bool| match key {
+        "platform_export" if source => t("sof.backing.exchange_record").into(),
+        "owner_confirmed" => t("sof.grade.owner_confirmed").into(),
+        "" | "None" if source => t("sof.provenance.attested").into(),
+        _ => lang
+            .get(&format!("sof.provenance.{key}"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| label(key)),
+    };
+    let target = value(report, "target");
+    let asset = text(target, "asset");
+    let mixed = list(graph, "nodes")
+        .iter()
+        .chain(list(
+            value(report, "allocations"),
+            "gross_source_requirement",
+        ))
+        .any(|n| present(value(n, "asset")) && text(n, "asset") != asset);
+    let sats = text(options, "amount_precision") == "sats" && asset == "BTC" && !mixed;
+    let unit = if sats { "sats" } else { &asset };
     let mask = truthy(value(options, "mask_recipient"));
     let omitted: Vec<String> = list(options, "omit_sections").iter().map(py_str).collect();
-    let target = value(report, "target");
+    let shown = |key: &str| !omitted.iter().any(|o| o == key);
     let purpose = value(report, "purpose");
     let recipient = value(report, "recipient");
     let overview = value(report, "overview");
@@ -143,9 +316,15 @@ pub fn source_funds(model: &Value) -> Document {
     let currency = text(context, "fiat_currency");
     let planned = text(purpose, "type") == "planned_exchange_sale";
     let masked = || t("sof.masked").to_owned();
-    // Amounts follow the snapshot's precision option: BTC, or whole sats.
+    // Prefer exact units where available. Older snapshots also carry decimal amounts.
     let amount_kind = if sats { Kind::Count } else { Kind::Btc };
-    let amount_label = |key: &str| format!("{} ({})", t(key), if sats { "sats" } else { "BTC" });
+    let amount_label = |key: &str| {
+        if mixed {
+            t(key).to_owned()
+        } else {
+            format!("{} ({unit})", t(key))
+        }
+    };
     let amt = |v: &Value| -> Cell {
         match exact(v) {
             None => Cell::Empty,
@@ -157,6 +336,14 @@ pub fn source_funds(model: &Value) -> Document {
                 .map(Cell::Count)
                 .unwrap_or(Cell::Empty),
             Some(d) => Cell::Btc(d),
+        }
+    };
+    let quantity = |row: &Value, key: &str| {
+        let msat = value(row, &format!("{key}_msat"));
+        if present(msat) {
+            exact_quantity(msat, sats, lang)
+        } else {
+            amt(value(row, key))
         }
     };
     let fiat_cell = |v: &Value| exact(v).map(Cell::Fiat).unwrap_or(Cell::Empty);
@@ -234,68 +421,221 @@ pub fn source_funds(model: &Value) -> Document {
             )),
         ));
     }
-    scope.extend([
-        fact(
-            "target",
-            t(if planned {
-                "sof.target.sale"
+    scope.push(fact("target", t("sof.target_ref"), txt_or(target, "label")));
+    scope.push(fact(
+        "snapshot_hash",
+        t("sof.snapshot_hash"),
+        Cell::Text(text(model, "snapshot_hash")),
+    ));
+    let grades = value(report, "evidence_grades");
+    let rounds = list(report, "shared_transactions");
+    let range = value(overview, "time_range");
+    let mut roots: Vec<_> = list(graph, "nodes")
+        .iter()
+        .filter(|n| text(n, "node_type") == "source")
+        .collect();
+    roots.sort_by_key(|n| text(n, "acquired_at"));
+    let preview = value(report, "disclosure_preview");
+    let attachments = list(preview, "attachments");
+    let share = |row| {
+        Cell::Text(crate::source_funds_grades::display_share(
+            row,
+            value(allocations, "target_amount_msat"),
+            lang,
+        ))
+    };
+    let gates = value(report, "explain_gates");
+    let gaps = list(report, "gaps");
+    let partial = value(target, "amount_msat") != value(target, "required_amount_msat");
+    let inbound = text(target, "direction") == "inbound";
+    let target_key = if limited && planned {
+        "sof.compact_sale"
+    } else if limited && partial {
+        "sof.compact_partial"
+    } else if limited && inbound {
+        "sof.compact_received"
+    } else if limited {
+        "sof.compact_amount"
+    } else if planned {
+        "sof.target.sale"
+    } else {
+        "sof.target"
+    };
+    let kpi = |key, title: &str, value, detail| Kpi {
+        key,
+        label: title.into(),
+        value,
+        detail,
+        accent: false,
+    };
+    let mut headline_figures = vec![
+        kpi(
+            "amount",
+            t(target_key),
+            quantity(target, "required_amount"),
+            if limited {
+                unit.into()
             } else {
-                "sof.target"
-            }),
-            Cell::Text(text(target, "label")),
+                format!(
+                    "{} · {}",
+                    unit,
+                    when(value(overview, "target_date")).display(lang)
+                )
+            },
         ),
-        Fact {
-            display: Some(match amt(value(target, "required_amount")) {
-                Cell::Empty => String::new(),
-                cell => format!(
-                    "{} {}",
-                    cell.display(lang),
-                    if sats {
-                        "sats".into()
-                    } else {
-                        text(target, "asset")
-                    }
-                ),
+        kpi(
+            "fiat_value",
+            t(if limited && inbound && !planned {
+                "sof.compact_receipt_value"
+            } else if limited {
+                "sof.compact_fiat"
+            } else {
+                "sof.fiat_value"
             }),
-            ..fact(
-                "amount",
-                t("col.amount"),
-                amt(value(target, "required_amount")),
+            match fiat_cell(value(overview, "target_fiat_value")) {
+                Cell::Empty => Cell::Text(t("sof.not_priced").into()),
+                cell => cell,
+            },
+            txt_or(overview, "target_fiat_currency").display(lang),
+        ),
+        if limited {
+            kpi(
+                "date",
+                t(if planned {
+                    "sof.compact_reference_date"
+                } else if inbound {
+                    "sof.compact_receipt_date"
+                } else {
+                    "col.date"
+                }),
+                Cell::Text(lang.date(&text(overview, "target_date"))),
+                String::new(),
+            )
+        } else {
+            kpi(
+                "transactions",
+                t("col.transactions"),
+                Cell::Count(int(overview, "transaction_count")),
+                format!("{} · {}", t("sof.shared"), rounds.len()),
             )
         },
-        Fact {
-            display: Some(match fiat_cell(value(overview, "target_fiat_value")) {
-                Cell::Empty => t("sof.not_priced").into(),
-                cell => format!(
-                    "{} {}",
-                    cell.display(lang),
-                    text(overview, "target_fiat_currency")
-                ),
-            }),
-            ..fact(
-                "fiat_value",
-                t("sof.fiat_value"),
-                fiat_cell(value(overview, "target_fiat_value")),
-            )
-        },
-        fact(
-            "snapshot_hash",
-            t("sof.snapshot_hash"),
-            Cell::Text(text(model, "snapshot_hash")),
-        ),
-    ]);
-    let mut blocks = vec![
-        note(translated(lang, &{
-            let subtitle = text(context, "report_subtitle");
-            if subtitle.is_empty() {
-                t("sof.subtitle").to_owned()
-            } else {
-                subtitle
-            }
-        })),
-        Block::Facts(scope),
     ];
-    if planned {
+    // The frozen fiat value belongs to the whole transaction. Avoid
+    // presenting it as the valuation of a smaller, selected part.
+    if limited && (partial || !present(value(overview, "target_fiat_value"))) {
+        headline_figures.retain(|k| k.key != "fiat_value");
+    }
+    let mut blocks = vec![Block::Kpis(headline_figures)];
+    let incomplete = list(grades, "breakdown").iter().any(|row| {
+        matches!(
+            text(row, "grade").as_str(),
+            "owner_declared_gap" | "untraced"
+        ) && truthy(value(row, "amount_msat"))
+    });
+    let gross = list(allocations, "gross_source_requirement");
+    // Quote the full purchase cost only for complete purchases in one
+    // currency. A partial allocation has a different scope from its receipt.
+    if !limited
+        && !mixed
+        && !roots.is_empty()
+        && gross.len() == 1
+        && text(&gross[0], "asset") == asset
+        && roots.iter().all(|r| {
+            text(r, "source_type") == "fiat_purchase"
+                && truthy(value(r, "amount_msat"))
+                && value(r, "amount_msat") == value(r, "required_amount_msat")
+                && text(r, "data_provenance") == "platform_export"
+                && truthy(value(r, "fiat_currency"))
+                && text(r, "fiat_currency") == currency
+        })
+    {
+        if let Some(total) = roots.iter().try_fold(Decimal::zero(), |sum, r| {
+            let cost = exact(value(r, "fiat_value"))?;
+            cost.is_positive()
+                .then(|| sum.add(&cost, &DECIMAL).ok())
+                .flatten()
+        }) {
+            blocks.push(note(lang.tf(
+                "sof.purchased",
+                &[
+                    (
+                        "cost",
+                        &format!("{} {}", Cell::Fiat(total).display(lang), currency),
+                    ),
+                    (
+                        "amount",
+                        &format!("{} {unit}", quantity(&gross[0], "amount").display(lang)),
+                    ),
+                ],
+            )));
+        }
+    }
+    if limited {
+        let id = text(target, "external_id");
+        if !planned
+            && text(report, "reveal_mode") == "minimal"
+            && id.len() == 64
+            && id.bytes().all(|c| c.is_ascii_hexdigit())
+            && list(preview, "txids").contains(&s(&id))
+        {
+            let link = match list(preview, "explorer_links") {
+                [entry] => crate::source_funds_explorers::summary_url(entry, &id),
+                _ => None,
+            };
+            let mut columns = vec![col("txid", t("sof.col.txid"), Kind::Code, 3.0)];
+            let mut row = vec![Cell::Text(id)];
+            if let Some(url) = link {
+                columns.push(col("explorer", t("sof.col.explorer"), Kind::Code, 2.0));
+                row.push(Cell::Text(url));
+            }
+            let mut refs = table("disclosed_txids", String::new(), columns, vec![row]);
+            if refs.columns.len() > 1 {
+                refs.note = t("sof.external").into();
+            }
+            blocks.push(Block::Table(refs));
+        }
+    } else if !rounds.is_empty() {
+        blocks.push(note(t("sof.shared_plain")));
+    }
+    let range_note = note(lang.tf(
+        "sof.summary",
+        &[
+            ("start", &when(value(range, "start")).display(lang)),
+            ("end", &when(value(range, "end")).display(lang)),
+            ("links", &lang.integer(int(overview, "link_count").into())),
+            (
+                "sources",
+                &lang.integer(int(overview, "data_source_count").into()),
+            ),
+        ],
+    ));
+    if incomplete {
+        blocks.push(Block::Note {
+            text: t(if limited {
+                "sof.summary_gap"
+            } else {
+                "sof.incomplete"
+            })
+            .into(),
+            accent: true,
+        });
+    }
+    let has_findings = !gaps.is_empty()
+        || !list(gates, "warnings").is_empty()
+        || !list(gates, "blockers").is_empty()
+        || !list(report, "findings").is_empty();
+    if has_findings {
+        blocks.push(Block::Note {
+            text: t(if limited {
+                "sof.summary_warning"
+            } else {
+                "sof.attention"
+            })
+            .into(),
+            accent: true,
+        });
+    }
+    if planned && !limited {
         let or = |key: &str, fallback: &str| {
             if mask {
                 masked()
@@ -324,84 +664,630 @@ pub fn source_funds(model: &Value) -> Document {
             ),
         ]));
     }
-    sections.push(Section {
-        lead: String::new(),
-        ..section("scope", t("scope.title"), blocks)
-    });
-
-    // 2. Overview
-    let range = value(overview, "time_range");
-    sections.push(section(
-        "overview",
-        t("sof.overview"),
-        vec![Block::Facts(vec![
-            fact(
-                "target_date",
-                t("col.date"),
-                when(value(overview, "target_date")),
-            ),
-            fact(
-                "target_wallet",
-                t("sof.wallet_source"),
-                Cell::Text(match text(overview, "target_wallet") {
-                    w if w.is_empty() => text(target, "wallet"),
-                    w => w,
-                }),
-            ),
-            Fact {
-                display: Some(format!(
-                    "{} – {}",
-                    when(value(range, "start")).display(lang),
-                    when(value(range, "end")).display(lang)
-                )),
-                ..fact("time_range", t("sof.time_range"), Cell::Empty)
-            },
-            fact(
-                "transactions",
-                t("col.transactions"),
-                Cell::Count(int(overview, "transaction_count")),
-            ),
-            fact(
-                "reviewed_links",
-                t("sof.reviewed_links"),
-                Cell::Count(int(overview, "link_count")),
-            ),
-            fact(
-                "data_sources",
-                t("sof.data_sources"),
-                Cell::Count(int(overview, "data_source_count")),
-            ),
-            fact(
-                "source_categories",
-                t("sof.source_categories"),
-                Cell::Count(int(overview, "source_category_count")),
-            ),
-        ])],
-    ));
-
-    // 3. Narrative
-    let narrative = value(report, "narrative");
-    let paragraphs = list(narrative, "paragraphs");
-    let mut blocks: Vec<Block> = paragraphs.iter().map(|p| note(py_str(p))).collect();
-    if blocks.is_empty() {
-        blocks.push(note(t("sof.no_narrative")));
-    } else if text(narrative, "generated_by") == "local_rule_summary" {
-        blocks.push(note(t("sof.narrative_local")));
+    let headline = if !limited
+        && !planned
+        && truthy(value(target, "wallet"))
+        && text(target, "direction") == "inbound"
+    {
+        lang.tf(
+            "sof.received",
+            &[("wallet", &compact_label(&text(target, "wallet"), 48))],
+        )
+    } else if limited && !planned && text(target, "direction") == "inbound" {
+        t(if truthy(value(preview, "target_is_platform")) {
+            "sof.platform_deposit"
+        } else {
+            "sof.receipt"
+        })
+        .into()
+    } else if planned {
+        t("sof.purpose.planned_exchange_sale").into()
+    } else if limited {
+        t("sof.compact_amount").into()
+    } else {
+        t("sof.overview").into()
+    };
+    sections.push(section("overview", &headline, blocks));
+    let attribution = list(grades, "attribution");
+    if !limited && !roots.is_empty() && roots.len() <= 5 {
+        let rows = roots
+            .iter()
+            .map(|root| {
+                let cost = match fiat_cell(value(root, "fiat_value")) {
+                    Cell::Empty => Cell::Empty,
+                    v => Cell::Text(format!(
+                        "{} {}",
+                        v.display(lang),
+                        txt_or(root, "fiat_currency").display(lang)
+                    )),
+                };
+                let mut cells = vec![Cell::Text(named(root)), cost];
+                if !attribution.is_empty() {
+                    cells.push(
+                        attribution
+                            .iter()
+                            .find(|r| value(r, "source") == value(root, "id"))
+                            .map(share)
+                            .unwrap_or(Cell::Empty),
+                    );
+                }
+                cells
+            })
+            .collect();
+        let mut cols = vec![
+            col("source", t("sof.col.source"), Kind::Text, 1.8),
+            col("cost", t("sof.col.original_fiat"), Kind::Fiat, 1.0),
+        ];
+        if !attribution.is_empty() {
+            cols.push(col("share", t("sof.col.share"), Kind::Percent, 1.0));
+        }
+        let mut summary = table("origin_summary", String::new(), cols, rows);
+        summary.note = t("sof.summary_cost").into();
+        let mut origin_blocks = Vec::new();
+        if let Some(bar) = share_strip(
+            &roots,
+            attribution,
+            value(allocations, "target_amount_msat"),
+        ) {
+            origin_blocks.push(Block::Chart(bar));
+        }
+        origin_blocks.push(Block::Table(summary));
+        let title = if incomplete || !gaps.is_empty() {
+            "sof.reported_sources"
+        } else {
+            "sof.where"
+        };
+        sections.push(section("origin_summary", t(title), origin_blocks));
     }
-    sections.push(section("narrative", t("sof.narrative"), blocks));
+    // Keep authored prose. The local rule summary is represented by the
+    // localized financial statement, evidence breakdown and actual findings.
+    let narrative = value(report, "narrative");
+    if !limited
+        && text(narrative, "generated_by") != "local_rule_summary"
+        && !list(narrative, "paragraphs").is_empty()
+    {
+        sections.push(section(
+            "narrative",
+            t("sof.narrative"),
+            list(narrative, "paragraphs")
+                .iter()
+                .map(|p| note(py_str(p)))
+                .collect(),
+        ));
+    }
+
+    let mix = list(report, "source_mix");
+    let mut checks = Vec::new();
+    // Older cases have only the combined owner-confirmed row. Never
+    // infer a stronger description for it from labels or bank matches.
+    let evidence_summary = value(preview, "evidence_summary");
+    let coverage = if limited && !list(evidence_summary, "breakdown").is_empty() {
+        evidence_summary
+    } else {
+        grades
+    };
+    for row in list(coverage, "breakdown")
+        .iter()
+        .filter(|r| truthy(value(r, "amount_msat")))
+    {
+        let grade = text(row, "grade");
+        checks.push(Fact {
+            accent: matches!(grade.as_str(), "owner_declared_gap" | "untraced"),
+            ..fact(
+                "coverage",
+                match (limited, grade.as_str()) {
+                    (true, "owner_at_source") => t("sof.compact_owner_source"),
+                    (true, "owner_confirmed") => t("sof.compact_owner"),
+                    _ => lang
+                        .get(&format!("sof.grade.{grade}"))
+                        .unwrap_or(t("sof.col.grade")),
+                },
+                share(row),
+            )
+        });
+    }
+    let purchases: Vec<_> = roots
+        .iter()
+        .filter(|n| text(n, "source_type") == "fiat_purchase")
+        .collect();
+    let (purchase_count, matched) =
+        crate::source_funds_grades::purchase_counts(list(graph, "nodes"));
+    let needs_bank = matched < purchase_count;
+    let bank_check = || Fact {
+        accent: needs_bank,
+        ..fact(
+            "bank",
+            t(if limited {
+                "sof.compact_linked"
+            } else {
+                "sof.matched"
+            }),
+            Cell::Text(if limited {
+                lang.tf(
+                    "sof.compact_matches",
+                    &[
+                        ("matched", &matched.to_string()),
+                        ("total", &purchase_count.to_string()),
+                    ],
+                )
+            } else {
+                format!("{matched} / {purchase_count}")
+            }),
+        )
+    };
+    if !limited && !purchases.is_empty() {
+        checks.push(bank_check());
+    }
+    if !limited && !roots.is_empty() {
+        let mut origins = table(
+            "root_sources",
+            String::new(),
+            vec![
+                col("source", t("sof.col.source"), Kind::Text, 1.95),
+                col("kind", t("col.kind"), Kind::Text, 0.95),
+                col("date", t("col.date"), Kind::Text, 1.65),
+                col("backing", t("sof.col.backing"), Kind::Text, 1.1),
+                col(
+                    "allocated",
+                    amount_label("sof.col.allocated"),
+                    amount_kind,
+                    1.0,
+                ),
+                col("original_fiat", t("sof.col.original_fiat"), Kind::Fiat, 1.0),
+            ],
+            roots
+                .iter()
+                .map(|node| {
+                    let support = list(graph, "edges")
+                        .iter()
+                        .find(|e| value(e, "from") == value(node, "id"))
+                        .map(backing)
+                        .filter(|b| !b.is_empty())
+                        .unwrap_or_else(|| provenance(&text(node, "data_provenance"), true));
+                    let amount = quantity(
+                        node,
+                        if present(value(node, "required_amount")) {
+                            "required_amount"
+                        } else {
+                            "amount"
+                        },
+                    );
+                    vec![
+                        Cell::Text(named(node)),
+                        Cell::Text(label(&text(node, "source_type"))),
+                        when(value(node, "acquired_at")),
+                        Cell::Text(support),
+                        if mixed {
+                            Cell::Text(format!("{} {}", amount.display(lang), text(node, "asset")))
+                        } else {
+                            amount
+                        },
+                        match fiat_cell(value(node, "fiat_value")) {
+                            Cell::Empty => Cell::Empty,
+                            cell => Cell::Text(format!(
+                                "{} {}",
+                                cell.display(lang),
+                                txt_or(node, "fiat_currency").display(lang)
+                            )),
+                        },
+                    ]
+                })
+                .collect(),
+        );
+        origins.note = t("sof.roots_note").into();
+        let mut blocks = vec![Block::Table(origins)];
+        if !purchases.is_empty() {
+            blocks.push(Block::Table(table(
+                "purchase_checks",
+                t("sof.matched").into(),
+                vec![
+                    col("source", t("sof.col.source"), Kind::Text, 1.0),
+                    col("bank", t("sof.bank_evidence"), Kind::Text, 1.1),
+                ],
+                purchases
+                    .iter()
+                    .map(|n| {
+                        vec![
+                            Cell::Text(named(n)),
+                            Cell::Text(
+                                t(if list(n, "bank_evidence").is_empty() {
+                                    "sof.missing_bank"
+                                } else {
+                                    "sof.linked_bank"
+                                })
+                                .into(),
+                            ),
+                        ]
+                    })
+                    .collect(),
+            )));
+        }
+        sections.push(section("origins", t("sof.roots"), blocks));
+    }
+    let explanation = value(allocations, "route_difference_explanation");
+    let origin_label = |r: &Value| {
+        let key = format!("sof.origin.{}", text(r, "source_type"));
+        lang.get(&key).unwrap_or(t("sof.origin.unknown"))
+    };
+    // Use the source categories as the opening rows only when they account
+    // for the exact gross requirement in a single asset.
+    let inline_sources = limited
+        && !mix.is_empty()
+        && gross.len() == 1
+        && text(&gross[0], "asset") == asset
+        && !truthy(value(allocations, "gross_matches_target"))
+        && mix
+            .iter()
+            .try_fold(kassiber_pyjson::BigInt::from(0), |sum, r| {
+                match value(r, "amount_msat") {
+                    Value::Int(n) if text(r, "asset") == asset => Some(sum + n),
+                    _ => None,
+                }
+            })
+            .is_some_and(|sum| value(&gross[0], "amount_msat") == &Value::Int(sum));
+    if gross.len() == 1 && text(&gross[0], "asset") == asset {
+        let root = &gross[0];
+        if !truthy(value(allocations, "gross_matches_target")) {
+            let mut rows = if inline_sources {
+                mix.iter()
+                    .map(|r| vec![Cell::Text(origin_label(r).into()), quantity(r, "amount")])
+                    .collect()
+            } else {
+                vec![vec![
+                    Cell::Text(t("sof.gross_amount").into()),
+                    quantity(root, "amount"),
+                ]]
+            };
+            let explained = matches!(
+                text(explanation, "kind").as_str(),
+                "booked_custody" | "network_fees"
+            );
+            if explained {
+                for (key, caption) in [
+                    ("fee", "sof.mining"),
+                    ("disposal", "sof.disposal"),
+                    ("own_wallet", "sof.other_wallets"),
+                    ("not_continued", "sof.remainder"),
+                ] {
+                    if exact(value(explanation, key)).is_some_and(|d| !d.is_zero()) {
+                        rows.push(vec![
+                            Cell::Text(
+                                t(match (limited, key) {
+                                    (true, "fee") => "sof.compact_fees",
+                                    (true, "disposal") => "sof.compact_outflows",
+                                    _ => caption,
+                                })
+                                .into(),
+                            ),
+                            Cell::Text(format!("− {}", quantity(explanation, key).display(lang))),
+                        ]);
+                    }
+                }
+            }
+            let mut reconciliation = table(
+                "reconciliation",
+                String::new(),
+                vec![
+                    col("movement", t("col.kind"), Kind::Text, 2.0),
+                    col(
+                        "amount",
+                        format!("{} ({unit})", t("col.amount")),
+                        amount_kind,
+                        1.0,
+                    ),
+                ],
+                rows,
+            );
+            reconciliation.total = Some(vec![
+                Cell::Text(t(target_key).into()),
+                quantity(target, "required_amount"),
+            ]);
+            if !explained {
+                reconciliation.note = lang.tf(
+                    "sof.route_difference",
+                    &[
+                        (
+                            "difference",
+                            &quantity(allocations, "route_difference").display(lang),
+                        ),
+                        ("asset", unit),
+                    ],
+                );
+            }
+            sections.push(section(
+                "reconciliation",
+                t(if inline_sources && inbound && !planned && !partial {
+                    "sof.compact_deposit_balance"
+                } else if inline_sources {
+                    "sof.compact_balance"
+                } else {
+                    "sof.reconciliation"
+                }),
+                vec![Block::Table(reconciliation)],
+            ));
+        }
+    } else if !gross.is_empty() {
+        sections.push(section(
+            "reconciliation",
+            t("sof.gross_amount"),
+            vec![note(
+                gross
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{} {}",
+                            quantity(r, "amount").display(lang),
+                            text(r, "asset")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )],
+        ));
+    }
+
+    // The short PDF uses a positive list of aggregate fields. No raw text,
+    // graph records, supplied titles, references or attachment metadata.
+    if limited {
+        sections.retain(|s| matches!(s.id, "overview" | "reconciliation"));
+        if !inline_sources {
+            let sources = mix
+                .iter()
+                .map(|r| {
+                    vec![
+                        Cell::Text(origin_label(r).into()),
+                        quantity(r, "amount"),
+                        Cell::Text(if sats {
+                            "sats".into()
+                        } else {
+                            text(r, "asset")
+                        }),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            let origins = if sources.is_empty() {
+                note(t("sof.no_sources"))
+            } else {
+                Block::Table(table(
+                    "source_mix",
+                    String::new(),
+                    vec![
+                        col("kind", t("sof.col.source"), Kind::Text, 2.0),
+                        col("amount", t("col.amount"), amount_kind, 1.2),
+                        col("asset", t("col.asset"), Kind::Text, 0.6),
+                    ],
+                    sources,
+                ))
+            };
+            sections.insert(
+                1,
+                section("source_mix", t("sof.reported_sources"), vec![origins]),
+            );
+        }
+        if !checks.is_empty() {
+            let mut basis = t("sof.compact_basis").to_owned();
+            if !incomplete
+                && !has_findings
+                && value(gates, "exportable") == &Value::Bool(true)
+                && value(evidence_summary, "allocated_in_full") == &Value::Bool(true)
+            {
+                basis = format!("{} {basis}", t("sof.compact_allocated"));
+            }
+            sections.push(section(
+                "coverage",
+                t("sof.compact_coverage"),
+                vec![Block::Facts(checks), note(basis)],
+            ));
+        }
+        if !purchases.is_empty() {
+            sections.push(section(
+                "payment",
+                t("sof.compact_payment"),
+                vec![
+                    Block::Facts(vec![bank_check()]),
+                    Block::Note {
+                        text: t(if matched == 0 {
+                            "sof.compact_bank_none"
+                        } else if needs_bank {
+                            "sof.compact_bank"
+                        } else {
+                            "sof.compact_paid"
+                        })
+                        .into(),
+                        accent: needs_bank,
+                    },
+                ],
+            ));
+        }
+        sections.push(section(
+            "scope",
+            t("sof.compact_scope"),
+            vec![note(format!(
+                "{} {}",
+                t("sof.compact_origin"),
+                t("sof.summary_scope")
+            ))],
+        ));
+        return Document {
+            kind: "source_funds",
+            title: t("sof.compact_title").into(),
+            // Disclosure mode belongs to the export controls. Never fall
+            // back to a private book label in the statement or running head.
+            kicker: String::new(),
+            book: String::new(),
+            period: t(if planned {
+                "sof.purpose.planned_exchange_sale"
+            } else {
+                "sof.purpose.existing_transaction"
+            })
+            .into(),
+            period_start: String::new(),
+            period_end: String::new(),
+            generated_at: text(model, "generated_at"),
+            input_version: None,
+            fiat: currency,
+            country,
+            lang,
+            watermark: None,
+            privacy_mode: true,
+            sections,
+        };
+    }
+
+    // 3a. Evidence grades, when the case was saved with them
+    if truthy(grades) {
+        let grade_name = |raw: &str| {
+            lang.get(&format!("sof.grade.{raw}"))
+                .map(str::to_owned)
+                .unwrap_or_else(|| label(raw))
+        };
+        let mut blocks = vec![Block::Table(table(
+            "evidence_grades",
+            String::new(),
+            vec![
+                col("grade", t("sof.col.grade"), Kind::Text, 1.8),
+                col(
+                    "amount",
+                    format!("{} ({unit})", t("col.amount")),
+                    amount_kind,
+                    1.1,
+                ),
+                col("share", t("sof.col.share"), Kind::Percent, 0.7),
+            ],
+            list(grades, "breakdown")
+                .iter()
+                .filter(|row| truthy(value(row, "amount_msat")))
+                .map(|row| {
+                    vec![
+                        Cell::Text(grade_name(&text(row, "grade"))),
+                        quantity(row, "amount"),
+                        share(row),
+                    ]
+                })
+                .collect(),
+        ))];
+        if attribution.len() > 1 {
+            let mut title = t("sof.attribution").to_owned();
+            if let Some(mut chart) = attribution_chart(attribution, &reference) {
+                chart.title = std::mem::take(&mut title);
+                blocks.push(Block::Chart(chart));
+            }
+            blocks.push(Block::Table(table(
+                "attribution",
+                title,
+                vec![
+                    col("source", t("sof.col.source"), Kind::Text, 1.8),
+                    col(
+                        "amount",
+                        format!("{} ({unit})", t("col.amount")),
+                        amount_kind,
+                        1.1,
+                    ),
+                    col("share", t("sof.col.share"), Kind::Percent, 0.7),
+                ],
+                attribution
+                    .iter()
+                    .map(|row| {
+                        vec![
+                            Cell::Text(format!(
+                                "{}  {}",
+                                reference(&text(row, "source")),
+                                text(row, "label")
+                            )),
+                            quantity(row, "amount"),
+                            share(row),
+                        ]
+                    })
+                    .collect(),
+            )));
+        }
+        if attribution.len() > 1 || !rounds.is_empty() {
+            blocks.push(note(t("sof.pool")));
+        }
+        sections.push(Section {
+            lead: t("sof.grades_lead").into(),
+            ..section("evidence_grades", t("sof.grades"), blocks)
+        });
+    }
+
+    checks.push(fact(
+        "files",
+        t("sof.evidence_files"),
+        Cell::Count(attachments.len() as i64),
+    ));
+    let mut proof = vec![Block::Facts(checks)];
+    if needs_bank {
+        proof.push(Block::Note {
+            text: t("sof.fiat_limit").into(),
+            accent: true,
+        });
+    }
+    sections.push(section("coverage", t("sof.support"), proof));
+    if !mixed {
+        if let Some(view) = journey::overview(report, &refs, lang, sats, shown("flow_links")) {
+            sections.push(view);
+        }
+    }
+    if !rounds.is_empty() {
+        let mut blocks = Vec::new();
+        let data = rounds
+            .iter()
+            .map(|row| {
+                let kind = text(row, "classification");
+                let explanation = lang
+                    .get(&format!("sof.round.{kind}"))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| label(&kind));
+                vec![
+                    when(value(row, "occurred_at")),
+                    quantity(row, "own_in"),
+                    quantity(row, "own_out"),
+                    quantity(row, "network_fee"),
+                    quantity(
+                        row,
+                        if matches!(kind.as_str(), "income" | "acquisition") {
+                            "acquisition"
+                        } else {
+                            "disposal"
+                        },
+                    ),
+                    Cell::Text(explanation),
+                ]
+            })
+            .collect();
+        blocks.push(Block::Table(table(
+            "shared_transactions",
+            String::new(),
+            vec![
+                col("date", t("col.date"), Kind::Text, 1.75),
+                col("own_in", amount_label("sof.own_in"), amount_kind, 1.1),
+                col("own_out", amount_label("sof.own_out"), amount_kind, 1.1),
+                col("network_fee", amount_label("sof.mining"), amount_kind, 1.1),
+                col("other", amount_label("sof.other"), amount_kind, 1.1),
+                col("classification", t("sof.classification"), Kind::Text, 1.4),
+            ],
+            data,
+        )));
+        sections.push(Section {
+            lead: t("sof.shared_lead").into(),
+            ..section("shared_transactions", t("sof.shared"), blocks)
+        });
+    }
 
     // 4. The simplified flow as a diagram
     let flow = value(report, "simplified_flow");
     let detailed = text(options, "diagram_detail") == "detailed";
-    let (max_levels, max_nodes) = if detailed { (16, 10) } else { (6, 4) };
-    let levels = visible_levels(list(flow, "levels"), max_levels, max_nodes);
+    let levels = list(flow, "levels");
+    let shared: std::collections::BTreeSet<_> = list(graph, "nodes")
+        .iter()
+        .filter(|n| truthy(value(n, "shared_transaction")))
+        .map(|n| text(n, "id"))
+        .collect();
     let mut blocks = Vec::new();
     if levels.is_empty() {
         blocks.push(note(t("sof.no_flow")));
     } else {
-        if truthy(value(flow, "note")) {
-            blocks.push(note(text(flow, "note")));
-        }
+        blocks.push(note(t("sof.map_guide")));
         let mut styles = std::collections::BTreeSet::new();
         let columns = levels
             .iter()
@@ -435,6 +1321,8 @@ pub fn source_funds(model: &Value) -> Document {
                                 } else {
                                     "source"
                                 }
+                            } else if shared.contains(&text(node, "id")) {
+                                "shared"
                             } else {
                                 "hop"
                             };
@@ -445,15 +1333,31 @@ pub fn source_funds(model: &Value) -> Document {
                                 }
                                 id => id,
                             };
+                            let kind = text(node, "kind");
+                            let name = if truthy(value(node, "wallet")) {
+                                text(node, "wallet")
+                            } else {
+                                text(node, "label")
+                            };
+                            let direction = lang
+                                .get(&format!("direction.{kind}"))
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| label(&kind));
                             FlowNode {
+                                label: format!(
+                                    "{}  {}",
+                                    reference(&id),
+                                    compact_label(&name, if detailed { 42 } else { 28 })
+                                ),
                                 id,
-                                label: text(node, "label"),
                                 detail: if deferred {
                                     t("sof.privacy_deferred").into()
+                                } else if style == "shared" {
+                                    format!("{} · {direction}", t("sof.joint"))
                                 } else {
-                                    label(&text(node, "kind")).replace("None", "")
+                                    compact_label(&direction, 24)
                                 },
-                                amount: match amt(value(node, "amount")) {
+                                amount: match quantity(node, "amount") {
                                     Cell::Empty => String::new(),
                                     cell => format!(
                                         "{} {}",
@@ -489,8 +1393,16 @@ pub fn source_funds(model: &Value) -> Document {
                 FlowLink {
                     from: text(edge, "from"),
                     to: text(edge, "to"),
-                    label: share.map(|d| lang.percent(&d)).unwrap_or_default(),
-                    style: if privacy {
+                    label: if detailed {
+                        share.map(|d| lang.percent(&d)).unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                    style: if text(edge, "evidence_grade") == "owner_declared_gap"
+                        || kind == "missing_history"
+                    {
+                        "gap"
+                    } else if privacy {
                         "privacy"
                     } else if swap {
                         "swap"
@@ -506,21 +1418,63 @@ pub fn source_funds(model: &Value) -> Document {
             ("source", "box-strong", "sof.legend.source"),
             ("attested", "box-dashed", "sof.legend.attested"),
             ("hop", "box", "sof.legend.hop"),
+            ("shared", "box-strong", "sof.shared"),
             ("privacy", "box-dashed", "sof.legend.privacy"),
         ]
         .into_iter()
         .filter(|(style, _, _)| styles.contains(style))
-        .map(|(_, mark, key)| Legend {
+        .map(|(style, mark, key)| Legend {
             label: t(key).into(),
             mark,
-            tone: if mark == "box-dashed" { "muted" } else { "ink" },
+            tone: style,
         })
         .collect();
-        blocks.push(Block::Flow(Flow {
-            columns,
-            links,
-            legend,
-        }));
+        let columns = diagram_columns(columns, &links, lang);
+        let (mut panels, other) = panels(columns, links, detailed);
+        if let Some(last) = panels.last_mut() {
+            last.legend = legend;
+        }
+        for panel in panels {
+            let bridges: Vec<_> = panel
+                .links
+                .iter()
+                .filter(|l| l.style == "gap")
+                .map(|l| format!("{} → {}", reference(&l.from), reference(&l.to)))
+                .collect();
+            blocks.push(Block::Flow(panel));
+            if !bridges.is_empty() {
+                blocks.push(note(format!(
+                    "{} · {}",
+                    t("sof.grade.owner_declared_gap"),
+                    bridges.join(", ")
+                )));
+            }
+        }
+        if !other.is_empty() {
+            blocks.push(Block::Table(table(
+                "continuations",
+                t("sof.continuations").into(),
+                vec![
+                    col("from", t("sof.col.from"), Kind::Text, 1.0),
+                    col("to", t("sof.col.to"), Kind::Text, 1.0),
+                    col("details", t("sof.col.details"), Kind::Text, 1.5),
+                ],
+                other
+                    .iter()
+                    .map(|l| {
+                        vec![
+                            Cell::Text(reference(&l.from)),
+                            Cell::Text(reference(&l.to)),
+                            match l.style {
+                                "gap" => Cell::Text(t("sof.grade.owner_declared_gap").into()),
+                                "privacy" => Cell::Text(t("sof.privacy_deferred").into()),
+                                _ => Cell::Empty,
+                            },
+                        ]
+                    })
+                    .collect(),
+            )));
+        }
         let deferred = list(flow, "deferred_privacy_hops").len();
         if deferred > 0 {
             blocks.push(note(lang.tf(
@@ -547,25 +1501,22 @@ pub fn source_funds(model: &Value) -> Document {
         list(report, "data_sources")
             .iter()
             .map(|item| {
-                let provenance = text(item, "provenance");
-                let period =
-                    if truthy(value(item, "first_seen")) || truthy(value(item, "last_seen")) {
-                        format!(
-                            "{} – {}",
-                            when(value(item, "first_seen")).display(lang),
-                            when(value(item, "last_seen")).display(lang)
-                        )
-                    } else {
-                        String::new()
-                    };
+                let key = text(item, "provenance");
+                let period = if value(item, "first_seen") == value(item, "last_seen") {
+                    when(value(item, "first_seen")).display(lang)
+                } else if truthy(value(item, "first_seen")) || truthy(value(item, "last_seen")) {
+                    format!(
+                        "{} – {}",
+                        when(value(item, "first_seen")).display(lang),
+                        when(value(item, "last_seen")).display(lang)
+                    )
+                } else {
+                    String::new()
+                };
                 vec![
                     txt_or(item, "label"),
                     Cell::Text(label(&text(item, "kind"))),
-                    Cell::Text(
-                        lang.get(&format!("sof.provenance.{provenance}"))
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| label(&provenance)),
-                    ),
+                    Cell::Text(provenance(&key, int(item, "source_count") > 0)),
                     Cell::Count(int(item, "transaction_count")),
                     Cell::Count(int(item, "source_count")),
                     Cell::Text(
@@ -580,15 +1531,21 @@ pub fn source_funds(model: &Value) -> Document {
             })
             .collect(),
     );
-    sections.push(section(
-        "data_sources",
-        t("sof.data_sources"),
-        vec![if sources.rows.is_empty() {
-            note(t("sof.no_data_sources"))
-        } else {
-            Block::Table(sources)
-        }],
-    ));
+    sections.push(Section {
+        page_break: levels.len() >= 10 && !detailed,
+        ..section(
+            "data_sources",
+            t("sof.data_sources"),
+            vec![
+                range_note,
+                if sources.rows.is_empty() {
+                    note(t("sof.no_data_sources"))
+                } else {
+                    Block::Table(sources)
+                },
+            ],
+        )
+    });
 
     // 6. Evidence checklist and review gates
     let checklist = list(context, "evidence_checklist");
@@ -614,43 +1571,42 @@ pub fn source_funds(model: &Value) -> Document {
                 .collect(),
         ))
     }];
-    let gates = value(report, "explain_gates");
     let exportable = truthy(value(gates, "exportable"));
-    blocks.push(Block::Facts(vec![
-        Fact {
-            accent: !exportable,
-            ..fact(
-                "gate_status",
-                t("sof.gate_status"),
-                Cell::Text(
-                    t(if exportable {
-                        "sof.exportable"
-                    } else {
-                        "sof.blocked"
-                    })
-                    .into(),
-                ),
-            )
-        },
-        Fact {
-            accent: !list(gates, "blockers").is_empty(),
-            ..fact(
-                "blockers",
-                t("sof.blockers"),
-                Cell::Count(list(gates, "blockers").len() as i64),
-            )
-        },
-        fact(
-            "warnings",
-            t("sof.warnings"),
-            Cell::Count(list(gates, "warnings").len() as i64),
-        ),
-    ]));
+    if !exportable || !list(gates, "warnings").is_empty() || !list(gates, "blockers").is_empty() {
+        blocks.push(Block::Facts(vec![
+            Fact {
+                accent: !exportable,
+                ..fact(
+                    "gate_status",
+                    t("sof.gate_status"),
+                    Cell::Text(
+                        t(if exportable {
+                            "sof.exportable"
+                        } else {
+                            "sof.blocked"
+                        })
+                        .into(),
+                    ),
+                )
+            },
+            Fact {
+                accent: !list(gates, "blockers").is_empty(),
+                ..fact(
+                    "blockers",
+                    t("sof.blockers"),
+                    Cell::Count(list(gates, "blockers").len() as i64),
+                )
+            },
+            fact(
+                "warnings",
+                t("sof.warnings"),
+                Cell::Count(list(gates, "warnings").len() as i64),
+            ),
+        ]));
+    }
     let findings = list(report, "findings");
-    blocks.push(if findings.is_empty() {
-        note(t("sof.no_findings"))
-    } else {
-        Block::Table(table(
+    if !findings.is_empty() {
+        blocks.push(Block::Table(table(
             "findings",
             t("sof.findings").into(),
             vec![
@@ -679,12 +1635,11 @@ pub fn source_funds(model: &Value) -> Document {
                     ]
                 })
                 .collect(),
-        ))
-    });
+        )));
+    }
     sections.push(section("review_gates", t("sof.review_gates"), blocks));
 
     // 7. Missing history and gaps, when there are any
-    let gaps = list(report, "gaps");
     if !gaps.is_empty() {
         sections.push(Section {
             lead: t("sof.gaps_lead").into(),
@@ -706,7 +1661,7 @@ pub fn source_funds(model: &Value) -> Document {
                             vec![
                                 txt_or(gap, "severity"),
                                 txt_or(gap, "message"),
-                                amt(value(gap, "amount")),
+                                quantity(gap, "amount"),
                                 txt_or(gap, "asset"),
                                 txt_or(gap, "ref"),
                             ]
@@ -717,58 +1672,8 @@ pub fn source_funds(model: &Value) -> Document {
         });
     }
 
-    // 8. Source mix and the root sources behind it
-    let mix = list(report, "source_mix");
+    // 8. Source mix
     let mut blocks = Vec::new();
-    let gross = list(allocations, "gross_source_requirement");
-    if !gross.is_empty() && !truthy(value(allocations, "gross_matches_target")) {
-        let phrase = gross
-            .iter()
-            .map(|row| {
-                format!(
-                    "{} {}",
-                    amt(value(row, "amount")).display(lang),
-                    text(row, "asset").replace("None", "")
-                )
-                .trim()
-                .to_owned()
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        blocks.push(note(lang.tf(
-            "sof.gross",
-            &[
-                (
-                    "target",
-                    &amt(value(allocations, "target_amount")).display(lang),
-                ),
-                ("asset", &text(allocations, "asset")),
-                ("gross", &phrase),
-            ],
-        )));
-        let explanation = value(allocations, "route_difference_explanation");
-        if text(explanation, "kind") == "network_fees" {
-            blocks.push(note(lang.tf(
-                "sof.network_fees",
-                &[
-                    ("fee", &amt(value(explanation, "fee")).display(lang)),
-                    ("asset", &text(allocations, "asset")),
-                    ("hops", &lang.integer(int(explanation, "hop_count").into())),
-                ],
-            )));
-        } else if let Some(difference) = exact(value(allocations, "route_difference")) {
-            if !difference.is_zero() {
-                let difference = difference.abs(&DECIMAL).unwrap_or(difference);
-                blocks.push(note(lang.tf(
-                    "sof.route_difference",
-                    &[
-                        ("difference", &Cell::Btc(difference).display(lang)),
-                        ("asset", &text(allocations, "asset")),
-                    ],
-                )));
-            }
-        }
-    }
     let legacy = mix
         .iter()
         .any(|row| matches!(value(row, "asset"), Value::Null));
@@ -793,7 +1698,7 @@ pub fn source_funds(model: &Value) -> Document {
                     let asset = value(row, "asset");
                     vec![
                         Cell::Text(label(&text(row, "source_type"))),
-                        amt(value(row, "amount")),
+                        quantity(row, "amount"),
                         if present(asset) {
                             Cell::Text(py_str(asset))
                         } else {
@@ -812,67 +1717,10 @@ pub fn source_funds(model: &Value) -> Document {
                 .collect(),
         )));
     }
-    let graph = value(report, "graph");
-    let mut roots: Vec<&Value> = list(graph, "nodes")
-        .iter()
-        .filter(|n| text(n, "node_type") == "source")
-        .collect();
-    roots.sort_by_key(|n| {
-        let at = value(n, "acquired_at");
-        if truthy(at) {
-            py_str(at)
-        } else {
-            String::new()
-        }
-    });
-    if !roots.is_empty() {
-        blocks.push(Block::Table(Table {
-            note: t("sof.roots_note").into(),
-            ..table(
-                "root_sources",
-                t("sof.roots").into(),
-                vec![
-                    col("date", t("col.date"), Kind::Text, 1.1),
-                    col("source", t("sof.col.source"), Kind::Text, 1.5),
-                    col("kind", t("col.kind"), Kind::Text, 0.9),
-                    col(
-                        "allocated",
-                        amount_label("sof.col.allocated"),
-                        amount_kind,
-                        1.0,
-                    ),
-                    col("asset", t("col.asset"), Kind::Text, 0.5),
-                    col("original_fiat", t("sof.col.original_fiat"), Kind::Fiat, 1.0),
-                    col("fiat_currency", t("scope.fiat_currency"), Kind::Text, 0.5),
-                    col("review", t("sof.col.review"), Kind::Text, 0.7),
-                ],
-                roots
-                    .iter()
-                    .map(|node| {
-                        let required = value(node, "required_amount");
-                        vec![
-                            when(value(node, "acquired_at")),
-                            txt_or(node, "label"),
-                            Cell::Text(label(&text(node, "source_type"))),
-                            amt(if matches!(required, Value::Null) {
-                                value(node, "amount")
-                            } else {
-                                required
-                            }),
-                            txt_or(node, "asset"),
-                            fiat_cell(value(node, "fiat_value")),
-                            txt_or(node, "fiat_currency"),
-                            txt_or(node, "review_state"),
-                        ]
-                    })
-                    .collect(),
-            )
-        }));
-    }
     sections.push(section("source_mix", t("sof.source_mix"), blocks));
 
+    let mut appendices = Vec::new();
     // 9. The wide detail tables, on landscape pages, unless omitted
-    let shown = |key: &str| !omitted.iter().any(|o| o == key);
     let levels_data = list(report, "flow_levels");
     let nodes_by_id: Vec<(String, &Value)> = list(graph, "nodes")
         .iter()
@@ -880,7 +1728,7 @@ pub fn source_funds(model: &Value) -> Document {
         .map(|n| (text(n, "id"), n))
         .collect();
     let graph_node = |id: &str| nodes_by_id.iter().find(|(k, _)| k == id).map(|(_, n)| *n);
-    if shown("flow_levels") {
+    if shown("flow_levels") && !shown("transaction_details") {
         let rows: Vec<Vec<Cell>> = levels_data
             .iter()
             .flat_map(|level| {
@@ -899,20 +1747,23 @@ pub fn source_funds(model: &Value) -> Document {
                     vec![
                         txt_or(level, "level"),
                         Cell::Text(label(&text(level, "role"))),
-                        txt_or(node, "label"),
+                        Cell::Text(named(node)),
                         Cell::Text(label(&kind)),
                         when(time),
-                        amt(if matches!(required, Value::Null) {
-                            value(node, "amount")
-                        } else {
-                            required
-                        }),
+                        quantity(
+                            node,
+                            if matches!(required, Value::Null) {
+                                "amount"
+                            } else {
+                                "required_amount"
+                            },
+                        ),
                         txt_or(node, "asset"),
                     ]
                 })
             })
             .collect();
-        sections.push(Section {
+        appendices.push(Section {
             landscape: true,
             ..section(
                 "flow_levels",
@@ -939,24 +1790,11 @@ pub fn source_funds(model: &Value) -> Document {
         });
     }
     if shown("transaction_details") {
-        // One table across levels with the level as a column; the levels'
-        // counts and fiat totals precede it.
-        let mut level_rows = Vec::new();
+        // The same funds can occur on several branches, even within a
+        // single level. Keep the valuation on its row and never sum levels.
         let mut rows = Vec::new();
         for level in levels_data {
             let nodes = list(level, "nodes");
-            if nodes.is_empty() {
-                continue;
-            }
-            level_rows.push(vec![
-                txt_or(level, "level"),
-                Cell::Count(int(level, "transaction_count")),
-                Cell::Count(int(level, "source_count")),
-                exact(value(level, "fiat_value_total"))
-                    .map(Cell::Fiat)
-                    .unwrap_or(Cell::Empty),
-                txt_or(level, "fiat_currency"),
-            ]);
             for node in nodes {
                 let full = graph_node(&text(node, "id"));
                 let pick = |key: &str| {
@@ -971,21 +1809,29 @@ pub fn source_funds(model: &Value) -> Document {
                 let direction = py_str(&pick("direction")).replace("None", "");
                 let inbound = is_source || direction == "inbound";
                 let required = value(node, "required_amount");
-                let amount = amt(if matches!(required, Value::Null) {
-                    value(node, "amount")
-                } else {
-                    required
-                });
+                let amount = quantity(
+                    node,
+                    if matches!(required, Value::Null) {
+                        "amount"
+                    } else {
+                        "required_amount"
+                    },
+                );
                 let fee = pick("fee");
                 let fee = match exact(&fee) {
-                    Some(d) if d.is_positive() => amt(&fee),
+                    Some(d) if d.is_positive() => {
+                        if present(value(node, "fee_msat")) {
+                            quantity(node, "fee")
+                        } else {
+                            amt(&fee)
+                        }
+                    }
                     _ => Cell::Empty,
                 };
-                let provenance = if is_source {
-                    "attested".to_owned()
-                } else {
-                    py_str(&pick("data_provenance")).replace("None", "")
-                };
+                let origin = provenance(
+                    &py_str(&pick("data_provenance")).replace("None", ""),
+                    is_source,
+                );
                 let fiat_value = match get(node, "fiat_value_allocated") {
                     Some(v) => v,
                     None => value(node, "fiat_value"),
@@ -997,6 +1843,7 @@ pub fn source_funds(model: &Value) -> Document {
                 };
                 rows.push(vec![
                     txt_or(level, "level"),
+                    Cell::Text(reference(&text(node, "id"))),
                     when(time),
                     if is_source {
                         txt_or(node, "label")
@@ -1014,17 +1861,20 @@ pub fn source_funds(model: &Value) -> Document {
                     if inbound { Cell::Empty } else { amount },
                     fee,
                     txt_or(node, "asset"),
-                    fiat_cell(fiat_value),
-                    Cell::Text(match text(node, "external_id") {
-                        e if !e.is_empty() && e != "None" => e,
-                        _ if is_source => String::new(),
-                        _ => text(node, "label"),
-                    }),
-                    Cell::Text(
-                        lang.get(&format!("sof.provenance.{provenance}"))
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| label(&provenance)),
-                    ),
+                    match fiat_cell(fiat_value) {
+                        Cell::Empty => Cell::Empty,
+                        cell => Cell::Text(
+                            format!(
+                                "{} {}",
+                                cell.display(lang),
+                                txt_or(node, "fiat_currency").display(lang)
+                            )
+                            .trim()
+                            .to_owned(),
+                        ),
+                    },
+                    txt_or(node, "external_id"),
+                    Cell::Text(origin),
                 ]);
             }
         }
@@ -1034,23 +1884,12 @@ pub fn source_funds(model: &Value) -> Document {
             vec![
                 note(t("sof.details_lead")),
                 Block::Table(table(
-                    "levels",
-                    String::new(),
-                    vec![
-                        col("level", t("sof.col.level"), Kind::Text, 0.5),
-                        col("transactions", t("col.transactions"), Kind::Count, 0.9),
-                        col("sources", t("sof.col.sources"), Kind::Count, 0.7),
-                        col("fiat_total", t("sof.col.fiat_total"), Kind::Fiat, 1.0),
-                        col("fiat_currency", t("scope.fiat_currency"), Kind::Text, 0.6),
-                    ],
-                    level_rows,
-                )),
-                Block::Table(table(
                     "transaction_details",
                     String::new(),
                     vec![
                         col("level", t("sof.col.level"), Kind::Text, 0.4),
-                        col("date", t("col.date"), Kind::Text, 1.0),
+                        col("id", "#", Kind::Text, 0.6),
+                        col("date", t("col.date"), Kind::Text, 1.75),
                         col("source", t("sof.col.source"), Kind::Text, 1.1),
                         col("kind", t("col.kind"), Kind::Text, 0.8),
                         col(
@@ -1067,12 +1906,7 @@ pub fn source_funds(model: &Value) -> Document {
                         ),
                         col("fee", amount_label("col.fee"), amount_kind, 0.9),
                         col("asset", t("col.asset"), Kind::Text, 0.5),
-                        col(
-                            "fiat",
-                            lang.tf("col.value", &[("fiat", &currency)]),
-                            Kind::Fiat,
-                            0.9,
-                        ),
+                        col("fiat", t("sof.fiat_value"), Kind::Fiat, 0.9),
                         col("reference", t("at.col.reference"), Kind::Code, 1.6),
                         col("data_source", t("sof.col.provenance"), Kind::Text, 0.7),
                     ],
@@ -1080,27 +1914,27 @@ pub fn source_funds(model: &Value) -> Document {
                 )),
             ]
         };
-        sections.push(Section {
+        appendices.push(Section {
             landscape: true,
             ..section("transaction_details", t("sof.transaction_details"), blocks)
         });
     }
-    let endpoint = |id: &Value| -> String {
-        match graph_node(&py_str(id)) {
-            None => String::new(),
-            Some(node) if text(node, "node_type") == "source" => match text(node, "label") {
-                l if !l.is_empty() => l,
-                _ => label(&text(node, "source_type")),
-            },
-            Some(node) => match text(node, "wallet") {
-                w if !w.is_empty() && w != "None" => w,
-                _ => text(node, "label"),
-            },
-        }
+    let endpoint = |id: &Value| {
+        let id = py_str(id);
+        let name = graph_node(&id)
+            .map(|n| {
+                if truthy(value(n, "wallet")) {
+                    text(n, "wallet")
+                } else {
+                    text(n, "label")
+                }
+            })
+            .unwrap_or_default();
+        format!("{}  {name}", reference(&id))
     };
     if shown("flow_links") {
         let edges = list(graph, "edges");
-        sections.push(Section {
+        appendices.push(Section {
             landscape: true,
             ..section(
                 "flow_links",
@@ -1115,12 +1949,13 @@ pub fn source_funds(model: &Value) -> Document {
                             String::new(),
                             vec![
                                 col("kind", t("col.kind"), Kind::Text, 0.9),
-                                col("from", t("sof.col.from"), Kind::Text, 1.2),
-                                col("to", t("sof.col.to"), Kind::Text, 1.2),
+                                col("from", t("sof.col.from"), Kind::Text, 1.15),
+                                col("to", t("sof.col.to"), Kind::Text, 1.05),
                                 col("amount", amount_label("col.amount"), amount_kind, 1.0),
                                 col("asset", t("col.asset"), Kind::Text, 0.5),
-                                col("method", t("sof.col.method"), Kind::Text, 0.9),
-                                col("explanation", t("sof.col.explanation"), Kind::Text, 2.2),
+                                col("method", t("sof.col.method"), Kind::Text, 1.35),
+                                col("grade", t("sof.col.grade"), Kind::Text, 1.6),
+                                col("explanation", t("sof.col.explanation"), Kind::Text, 1.3),
                             ],
                             edges
                                 .iter()
@@ -1128,6 +1963,17 @@ pub fn source_funds(model: &Value) -> Document {
                                     let kind = text(edge, "link_type");
                                     let explanation = match text(edge, "explanation") {
                                         e if !e.is_empty() && e != "None" => e,
+                                        _ if truthy(value(edge, "shared_transaction")) => {
+                                            t("sof.shared").into()
+                                        }
+                                        _ if text(edge, "source_backing") == "exchange_record"
+                                            || matches!(
+                                                kind.as_str(),
+                                                "self_transfer" | "exchange_transfer"
+                                            ) =>
+                                        {
+                                            String::new()
+                                        }
                                         _ => lang
                                             .get(&format!("sof.link.{kind}"))
                                             .unwrap_or("")
@@ -1137,9 +1983,10 @@ pub fn source_funds(model: &Value) -> Document {
                                         Cell::Text(label(&kind)),
                                         Cell::Text(endpoint(value(edge, "from"))),
                                         Cell::Text(endpoint(value(edge, "to"))),
-                                        amt(value(edge, "allocation_amount")),
+                                        quantity(edge, "allocation_amount"),
                                         txt_or(edge, "asset"),
                                         Cell::Text(label(&text(edge, "method"))),
+                                        Cell::Text(evidence(edge)),
                                         Cell::Text(explanation),
                                     ]
                                 })
@@ -1152,7 +1999,7 @@ pub fn source_funds(model: &Value) -> Document {
     }
     if shown("graph_nodes") {
         let nodes = list(graph, "nodes");
-        sections.push(Section {
+        appendices.push(Section {
             landscape: true,
             ..section(
                 "graph_nodes",
@@ -1177,6 +2024,9 @@ pub fn source_funds(model: &Value) -> Document {
                                 let source = text(node, "node_type") == "source";
                                 let mut details = Vec::new();
                                 if source {
+                                    if present(value(node, "review_state")) {
+                                        details.push(label(&text(node, "review_state")));
+                                    }
                                     if present(value(node, "fiat_value")) {
                                         details.push(lang.tf(
                                             "sof.original_fiat",
@@ -1219,14 +2069,14 @@ pub fn source_funds(model: &Value) -> Document {
                                     } else {
                                         t("sof.transaction").into()
                                     }),
-                                    txt_or(node, "label"),
+                                    Cell::Text(named(node)),
                                     when(if source {
                                         value(node, "acquired_at")
                                     } else {
                                         value(node, "occurred_at")
                                     }),
                                     txt_or(node, "asset"),
-                                    amt(value(node, "required_amount")),
+                                    quantity(node, "required_amount"),
                                     Cell::Text(details.join(" | ")),
                                 ]
                             })
@@ -1238,47 +2088,98 @@ pub fn source_funds(model: &Value) -> Document {
     }
 
     // 10. What sharing this report discloses
-    let preview = value(report, "disclosure_preview");
     let txids = list(preview, "txids");
-    let explorer: Vec<(String, &Value)> = list(preview, "explorer_links")
-        .iter()
-        .filter(|l| truthy(value(l, "txid")) && truthy(value(l, "url")))
-        .map(|l| (text(l, "txid"), l))
-        .collect();
-    let mut blocks = vec![if txids.is_empty() {
-        Block::Facts(vec![fact(
-            "txids",
-            t("sof.txids"),
-            Cell::Text(t("sof.no_txids").into()),
-        )])
-    } else {
-        Block::Table(table(
+    let mut explorer = std::collections::BTreeMap::new();
+    for link in list(preview, "explorer_links") {
+        let id = text(link, "txid");
+        let url = crate::source_funds_explorers::pdf_url(link, &id);
+        explorer
+            .entry(id)
+            .and_modify(|previous| *previous = None)
+            .or_insert(url);
+    }
+    // The footprint below already reports zero counts for excluded items.
+    let mut blocks = Vec::new();
+    if !txids.is_empty() {
+        if txids
+            .iter()
+            .any(|id| explorer.get(&py_str(id)).is_some_and(Option::is_some))
+        {
+            blocks.push(note(t("sof.external")));
+        }
+        blocks.push(Block::Table(table(
             "disclosed_txids",
             String::new(),
             vec![
-                col("txid", t("sof.col.txid"), Kind::Code, 2.6),
-                col("explorer", t("sof.col.explorer"), Kind::Text, 2.0),
+                col("txid", t("sof.col.txid"), Kind::Code, 3.0),
+                col("explorer", t("sof.col.explorer"), Kind::Code, 2.0),
             ],
             txids
                 .iter()
                 .map(|txid| {
                     let id = py_str(txid);
-                    let link = explorer.iter().find(|(k, _)| *k == id).map(|(_, l)| *l);
+                    let link = explorer.get(&id).cloned().flatten();
                     vec![
                         Cell::Text(id),
-                        Cell::Text(match link {
-                            Some(l) => text(l, "url"),
-                            None => t("sof.not_public").into(),
-                        }),
+                        Cell::Text(link.unwrap_or_else(|| t("sof.not_public").into())),
                     ]
                 })
                 .collect(),
-        ))
-    }];
-    let attachments = list(preview, "attachments");
-    if attachments.is_empty() {
-        blocks.push(note(t("sof.no_attachments")));
-    } else {
+        )));
+    }
+    let disclosed: Vec<_> = rounds
+        .iter()
+        .filter(|row| truthy(value(row, "txid")))
+        .map(|row| vec![when(value(row, "occurred_at")), txt_or(row, "txid")])
+        .collect();
+    if !disclosed.is_empty() {
+        blocks.push(Block::Table(table(
+            "shared_txids",
+            t("sof.shared").into(),
+            vec![
+                col("date", t("col.date"), Kind::Text, 1.3),
+                col("txid", t("sof.col.txid"), Kind::Code, 4.0),
+            ],
+            disclosed,
+        )));
+    }
+    let points = list(preview, "own_outpoints");
+    if !points.is_empty() {
+        blocks.push(Block::Table(table(
+            "own_outpoints",
+            String::new(),
+            vec![col("outpoint", t("sof.own_outpoints"), Kind::Code, 1.0)],
+            points.iter().map(|v| vec![Cell::Text(py_str(v))]).collect(),
+        )));
+    }
+    if !attachments.is_empty() {
+        let mut links = Vec::new();
+        for edge in list(graph, "edges") {
+            for item in list(edge, "attachments") {
+                if let Some(i) = attachments
+                    .iter()
+                    .position(|a| truthy(value(a, "id")) && value(a, "id") == value(item, "id"))
+                {
+                    links.push(vec![
+                        Cell::Text(endpoint(value(edge, "from"))),
+                        Cell::Text(endpoint(value(edge, "to"))),
+                        Cell::Text(format!("E-{:03}", i + 1)),
+                    ]);
+                }
+            }
+        }
+        if !links.is_empty() && shown("flow_links") {
+            blocks.push(Block::Table(table(
+                "evidence_links",
+                t("sof.attachments").into(),
+                vec![
+                    col("from", t("sof.col.from"), Kind::Text, 1.3),
+                    col("to", t("sof.col.to"), Kind::Text, 1.3),
+                    col("file", t("at.col.reference"), Kind::Text, 0.6),
+                ],
+                links,
+            )));
+        }
         blocks.push(Block::Table(table(
             "disclosed_attachments",
             t("sof.attachments").into(),
@@ -1291,9 +2192,14 @@ pub fn source_funds(model: &Value) -> Document {
             ],
             attachments
                 .iter()
-                .map(|item| {
+                .enumerate()
+                .map(|(i, item)| {
                     vec![
-                        txt_or(item, "label"),
+                        Cell::Text(format!(
+                            "E-{:03}  {}",
+                            i + 1,
+                            txt_or(item, "label").display(lang)
+                        )),
                         txt_or(item, "attachment_type"),
                         txt_or(item, "media_type"),
                         txt_or(item, "sha256"),
@@ -1310,13 +2216,14 @@ pub fn source_funds(model: &Value) -> Document {
     let bank_rows: Vec<Vec<Cell>> = list(value(report, "graph"), "nodes")
         .iter()
         .filter(|n| text(n, "node_type") == "source")
-        .flat_map(|n| list(n, "bank_evidence").iter())
-        .map(|line| {
+        .flat_map(|n| list(n, "bank_evidence").iter().map(move |line| (n, line)))
+        .map(|(source, line)| {
             let opt = |key: &str| match value(line, key) {
                 Value::Null => Cell::Empty,
                 v => Cell::Text(py_str(v)),
             };
             vec![
+                Cell::Text(reference(&text(source, "id"))),
                 Cell::Date(text(line, "booking_date")),
                 exact(value(line, "amount")).map_or(Cell::Empty, Cell::Fiat),
                 txt_or(line, "currency"),
@@ -1332,6 +2239,7 @@ pub fn source_funds(model: &Value) -> Document {
             "bank_evidence",
             t("sof.bank_evidence").into(),
             vec![
+                col("source", t("sof.col.source"), Kind::Text, 0.7),
                 col("date", t("sof.col.booking_date"), Kind::Date, 0.8),
                 col("amount", t("sof.col.amount"), Kind::Fiat, 0.9),
                 col("currency", t("sof.col.currency"), Kind::Text, 0.5),
@@ -1380,6 +2288,11 @@ pub fn source_funds(model: &Value) -> Document {
     }
     sections.push(section("disclosure", t("sof.disclosure"), blocks));
 
+    sections.push(section(
+        "scope",
+        t("scope.title"),
+        vec![Block::Facts(scope)],
+    ));
     // 11. Limitations
     let mut blocks = vec![
         note(t("sof.limit.evidence")),
@@ -1391,12 +2304,63 @@ pub fn source_funds(model: &Value) -> Document {
     }
     sections.push(section("limitations", t("sof.limitations"), blocks));
 
+    // Keep the printable statement short. Detailed records and repeated
+    // transaction panels remain available after the wallet overview.
+    let has_journey = sections.iter().any(|s| s.id == "journey");
+    let order = [
+        "overview",
+        "origin_summary",
+        "reconciliation",
+        "coverage",
+        "journey",
+        "narrative",
+        "origins",
+        "evidence_grades",
+        "shared_transactions",
+        "gaps",
+        "review_gates",
+        "source_mix",
+        "flow",
+        "data_sources",
+        "disclosure",
+        "scope",
+        "limitations",
+    ];
+    sections.sort_by_key(|s| {
+        order
+            .iter()
+            .position(|&id| id == s.id)
+            .unwrap_or(order.len())
+    });
+    if let Some(first) = sections.iter_mut().find(|s| {
+        matches!(
+            s.id,
+            "narrative"
+                | "origins"
+                | "evidence_grades"
+                | "shared_transactions"
+                | "gaps"
+                | "review_gates"
+        )
+    }) {
+        first.page_break = true;
+    }
+    if let Some(flow) = sections.iter_mut().find(|s| s.id == "flow") {
+        flow.page_break = has_journey || levels.len() > 4;
+    }
+    sections.extend(appendices);
     Document {
         kind: "source_funds",
         title: title.into(),
         kicker: lang.kicker(&country),
         book,
-        period: text(target, "label"),
+        period: format!(
+            "{}  {}",
+            reference(&text(target, "id")),
+            compact_label(&txt_or(target, "wallet").display(lang), 36)
+        )
+        .trim()
+        .into(),
         period_start: String::new(),
         period_end: String::new(),
         generated_at: text(model, "generated_at"),
@@ -1407,6 +2371,102 @@ pub fn source_funds(model: &Value) -> Document {
         watermark: None,
         privacy_mode: false,
         sections,
+    }
+}
+
+/// Draw a single strip only if the represented sources cover the entire
+/// target exactly. Never rescale a missing share into the known sources.
+fn share_strip(roots: &[&Value], attribution: &[Value], target: &Value) -> Option<Chart> {
+    if roots.len() < 2 || roots.len() != attribution.len() {
+        return None;
+    }
+    let total = py_str(target).parse::<i128>().ok()?;
+    if total <= 0 {
+        return None;
+    }
+    let mut bars = Vec::new();
+    let mut sum = 0_i128;
+    for root in roots {
+        let row = attribution
+            .iter()
+            .find(|r| value(r, "source") == value(root, "id"))?;
+        let amount = py_str(value(row, "amount_msat")).parse::<i128>().ok()?;
+        if amount <= 0 {
+            return None;
+        }
+        let next = sum.checked_add(amount)?;
+        bars.push((
+            sum as f64 / total as f64,
+            next as f64 / total as f64,
+            0.,
+            1.,
+        ));
+        sum = next;
+    }
+    (sum == total).then(|| Chart {
+        height: 8.,
+        series: vec![Series::Bars {
+            bars,
+            hollow: false,
+            tone: "ink",
+        }],
+        ..Chart::default()
+    })
+}
+
+/// The chart uses only the saved target shares. Keep the table authoritative
+/// for small amounts and omit the graphic when it would be crowded.
+fn attribution_chart(rows: &[Value], reference: &impl Fn(&str) -> String) -> Option<Chart> {
+    if rows.len() > 5 {
+        return None;
+    }
+    let mut chart = Chart {
+        title: String::new(),
+        height: rows.len() as f64 * 12.0,
+        ..Chart::default()
+    };
+    let mut bars = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let id = reference(&text(row, "source"));
+        let share = number(&exact(value(row, "percent_of_target"))?) / 100.0;
+        if id.is_empty() || !(0.0..=1.0).contains(&share) {
+            return None;
+        }
+        let h = 1.0 / rows.len() as f64;
+        let y = 1.0 - (i as f64 + 0.5) * h;
+        chart.y_labels.push((y, id));
+        bars.push((0.0, share, y - 0.24 * h, y + 0.24 * h));
+    }
+    chart.series.push(Series::Bars {
+        bars,
+        hollow: false,
+        tone: "ink",
+    });
+    Some(chart)
+}
+
+/// Proportional shares can carry fractions of a satoshi. Read the
+/// stored integer directly to avoid rounding two shares away from the target.
+fn exact_quantity(raw: &Value, sats: bool, lang: Lang) -> Cell {
+    let Some(msat) = exact(raw) else {
+        return Cell::Empty;
+    };
+    let divisor = if sats { 1000 } else { 100_000_000_000i64 };
+    let Ok(d) = msat.div(&Decimal::from(divisor), &DECIMAL) else {
+        return Cell::Empty;
+    };
+    let places = plain(&d)
+        .split_once('.')
+        .map_or(0, |(_, f)| f.trim_end_matches('0').len() as u32);
+    Cell::Text(lang.number(&d, places.max(if sats { 0 } else { 8 })))
+}
+
+fn compact_label(raw: &str, limit: usize) -> String {
+    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= limit {
+        clean
+    } else {
+        format!("{}…", clean.chars().take(limit - 1).collect::<String>())
     }
 }
 

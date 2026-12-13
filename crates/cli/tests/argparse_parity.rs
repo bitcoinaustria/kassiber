@@ -97,6 +97,7 @@ fn rust_only(got: String, expected: String) -> (String, String) {
         .iter()
         .flat_map(|leaf| leaf.split('.').skip(1))
         .chain(kassiber_cli::spec::RUST_ONLY_BACKEND_KINDS.iter().copied())
+        .chain(["identifying_details"]) // reports source-funds --omit-section
         // New commands: their own name under their parent (`bank-lines` for
         // the `source-funds.bank-lines.` group).
         .chain(
@@ -166,6 +167,13 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
             .replace(" [--assumed-btc-price ASSUMED_BTC_PRICE]", "");
         changed = true;
     }
+    if out.contains("--evidence-grades") && !expected.contains("--evidence-grades") {
+        let help = collapse(kassiber_cli::spec::EVIDENCE_GRADES_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --evidence-grades {help}"), "")
+            .replace(" [--evidence-grades]", "");
+        changed = true;
+    }
     if out.contains("--desktop") && !expected.contains("--desktop") {
         let help = collapse(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP);
         out = collapse(&out)
@@ -232,6 +240,16 @@ fn optional_verify_inputs(error: &Value) -> Option<Option<String>> {
 /// `--cost-basis-pool-scope` has no parser default in Rust (the country
 /// decides it); Python's is `global`.
 fn registry_default(argv: &[String], got: &str, expected: String) -> String {
+    // Longer wallet histories need more assembly passes and a deeper
+    // report. Only change the archived defaults, never explicit limits.
+    if !argv.iter().any(|a| a.starts_with("--max")) {
+        if argv.windows(2).any(|w| w == ["reports", "source-funds"]) {
+            return expected.replace(r#""max_depth":8,"#, r#""max_depth":32,"#);
+        }
+        if argv.windows(2).any(|w| w == ["source-funds", "assemble"]) {
+            return expected.replace(r#""max_passes":8,"#, r#""max_passes":16,"#);
+        }
+    }
     let creates = argv
         .windows(2)
         .any(|w| w[0] == "profiles" && w[1] == "create");
@@ -379,6 +397,7 @@ fn matches_python_argparse() {
                                     got = got.replace(&format!("\"{dest}\":null,"), "");
                                 }
                             }
+                            let got = got.replace(r#""evidence_grades":false,"#, "");
                             let got = if text(ok).contains("\"desktop\"") {
                                 got
                             } else {
