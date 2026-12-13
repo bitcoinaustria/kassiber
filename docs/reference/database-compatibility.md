@@ -1,7 +1,11 @@
 # Database compatibility fixture matrix
 
-The one-time `cached-rate-age-v1` check marks processed books with
-potentially expired, future or undated active cache prices stale.
+Journal calculation version 11 enforces the maximum cached rate age.
+Previously stamped journals require a rebuild, even if a version 10 writer
+processed the book after upgrade. The one-time `cached-rate-age-v1` check
+clears processing markers and requires version 11 for processed books with
+potentially expired, future or undated active cache prices. It uses each
+book’s limit, with a default of 1,440 minutes.
 SQLite checks the timestamp boundaries conservatively. Journal processing
 checks the precise instants. The settings keys `tax.rate_age.profile.<id>`,
 `tax.history.profile.<id>` and `tax.variants.profile.<id>` require no new
@@ -24,7 +28,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Saved/filed reports | Tested: legacy journal rows survive and filed snapshots remain empty | Tested: same | Tested: saved/filed snapshots, impacts and immutable post-rebuild resolutions | Old journal/export activity is not retroactively called “filed.” Only an explicit filed assertion has that meaning. |
 | Removed device-sync records | Tested: `sync_*` tables are dropped once with a `device-sync-removal-v1` audit of event and open-conflict counts; authored rows keep their values and uncommitted legacy active components remain ineffective | Tested: same | Tested: fresh books create no `sync_*` objects and the removal step only probes `sqlite_master` once applied | Device sync was removed (plan 19). Authored rows are never deleted; unused `transaction_edit_events.sync_*` columns stay in older books and are omitted from partitions. Missing modern evidence commitments are not reconstructed from mutable current rows. |
 | Journals built before the pre-arbitration custody holds | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `custody-fail-closed-holds-v1` marks every processed book stale once, so the next (automatic) rebuild applies the unscoped, fan-out, pending and replaced-spend holds. Retained journals and evidence are unchanged until then. |
-| Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the global version 10 still reports them stale until a rebuild. |
+| Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the version 10 upgrade still required a rebuild of earlier stamped journals. |
 | Austrian disposal regimes | Not applicable | Not applicable | Store semantics migration tests | Opening an Austrian book records the wallet-disposal migration. Processed Austrian profiles with retained disposals or fees require reprocessing through an input-version increment. The audit and invalidation commit together. |
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
@@ -601,9 +605,8 @@ differently, and a Coinos sync marks the journals stale like any import.
 An older build that reopens a book holding a `coinos` wallet reads it as an
 ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
 current binary for such books. If an older build has processed one, run
-`journals process` with the current binary afterwards: both builds share
-semantics version 10, so the current binary does not mark those journals
-stale on its own. The same holds for the Coinos Lightning
+`journals process` after switching builds. Both original builds used
+semantics version 10. Version 11 requires a rebuild of those journals. The same holds for the Coinos Lightning
 payment hashes (2026-12-06, [Coinos](coinos.md#lightning-payment-hashes)):
 an older development build of the Coinos stack reads them as self-reported,
 so a book whose journals it rebuilds after a sync filled them loses the
@@ -836,8 +839,9 @@ The existing `wages-acquisition-semantics-v1`, `rp2-pool-basis-semantics-v1`,
 `custody-partial-payout-pricing-v1` migrations require stamped semantics
 version 1; `at-outflow-consumed-regime-v2` requires version 2,
 `custody-legacy-pair-fee-review-v1` version 7 for their affected books,
-`same-time-source-order-v1` version 8 for every processed book, and
-`price-currency-mismatch-hold-v1` version 10 for its affected books. Their
+`same-time-source-order-v1` version 8 for every processed book,
+`price-currency-mismatch-hold-v1` version 10 and `cached-rate-age-v1`
+version 11 for their affected books. Their
 one-shot audits still record the upgrade, but are no longer the only protection
 against accepting an older calculation. Future calculation changes must bump
 the build semantics version and set the required version for affected books;

@@ -323,12 +323,13 @@ const SAME_TIME_ORDER_REQUIRED: i64 = 8;
 /// The semantics version that includes the legacy pair fee blocker; an
 /// older writer stamping the Austrian version 2 lacks it.
 const LEGACY_PAIR_FEE_REQUIRED: i64 = 7;
+const RATE_AGE_REQUIRED: i64 = 11;
 /// Python's `JOURNAL_CALCULATION_SEMANTICS_VERSION`: main's Austrian outflow
 /// regime (2), 8f's import identities and legacy pair fee blocker (3 to 7),
-/// the same-time source order (8), and the price-currency hold (10; 9 stays
-/// free for a concurrent fix). Retained journals are current only when
+/// the same-time source order (8), the price-currency hold (10) and the
+/// cached-rate age limit (11). Retained journals are current only when
 /// stamped with exactly this.
-pub const JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 10;
+pub const JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 11;
 
 /// Compatibility shared by all retained-journal readers.
 pub fn compatible(required: i64, built: i64) -> bool {
@@ -931,7 +932,8 @@ const RATE_WINDOW: OneTime = OneTime {
         AND t.fiat_price_source='rates_cache' AND coalesce(t.pricing_method,'')!='swap_counter_leg'
         AND (t.pricing_timestamp IS NULL OR julianday(t.pricing_timestamp) IS NULL
           OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at)) IS NULL
-          OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at))-julianday(t.pricing_timestamp) >= 1
+          OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at))-julianday(t.pricing_timestamp) >=
+             coalesce((SELECT CAST(value AS REAL) FROM settings WHERE key='tax.rate_age.profile.' || t.profile_id),1440) / 1440.0 - 0.00000001
           OR julianday(coalesce(nullif(t.confirmed_at,''),t.occurred_at)) <= julianday(t.pricing_timestamp)
              AND coalesce(nullif(t.confirmed_at,''),t.occurred_at) <> t.pricing_timestamp))",
     explanation: "Recheck historical cache prices against the book's maximum rate age.",
@@ -1191,9 +1193,14 @@ fn invalidate_once(
     )
     .map_err(map_sqlite_error)?;
     observer(&format!("{name}.after_audit"))?;
+    let requirement = if name == RATE_WINDOW.name {
+        format!(", required_journal_semantics_version=MAX(required_journal_semantics_version,{RATE_AGE_REQUIRED})")
+    } else {
+        String::new()
+    };
     tx.execute(
         &format!(
-            "UPDATE profiles SET last_processed_at = NULL,\n        last_processed_tx_count = 0, journal_input_version = journal_input_version + 1,\n        ownership_review_counts_json = NULL\n        WHERE {affected}"
+            "UPDATE profiles SET last_processed_at = NULL,\n        last_processed_tx_count = 0, journal_input_version = journal_input_version + 1,\n        ownership_review_counts_json = NULL{requirement}\n        WHERE {affected}"
         ),
         [],
     )
@@ -1417,6 +1424,7 @@ mod tests {
             LEGACY_PAIR_FEE_REQUIRED,
             SAME_TIME_ORDER_REQUIRED,
             PRICE_CURRENCY_REQUIRED,
+            RATE_AGE_REQUIRED,
         ] {
             assert!(!compatible(required, 0));
             assert!(!compatible(required, 1));
@@ -1428,13 +1436,14 @@ mod tests {
             // Version 8 read a price in another currency as the book's.
             assert!(!compatible(required, 8));
             assert!(!compatible(required, 9));
-            assert!(compatible(required, 10));
-            assert!(!compatible(required, 11));
+            assert!(!compatible(required, 10));
+            assert!(compatible(required, 11));
+            assert!(!compatible(required, 12));
         }
         assert!(compatible(0, 0));
-        assert!(!compatible(11, 10));
-        for required in 0..=11 {
-            for built in 0..=11 {
+        assert!(!compatible(12, 11));
+        for required in 0..=12 {
+            for built in 0..=12 {
                 let sql = format!("SELECT {} FROM (SELECT ?1 AS required_journal_semantics_version, ?2 AS journal_semantics_version) p", current_sql("p"));
                 let actual: bool = conn
                     .query_row(&sql, [required, built], |r| r.get(0))
@@ -1458,6 +1467,33 @@ mod tests {
             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('wal','ws','at','Wallet','custom','fixed');
             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,kind,created_at) VALUES('wage','ws','at','wal','wage','fixed','inbound','BTC',1,' WAGES ','fixed'),('airdrop','ws','at','wal','airdrop','fixed','inbound','BTC',1,'airdrop','fixed');").unwrap();
     }
+    #[test]
+    fn short_rate_window_rejects_an_older_writer_even_after_the_audit() {
+        let (_root, mut book) = book();
+        seed(&book.connection);
+        book.connection.execute_batch("INSERT INTO settings(key,value) VALUES('tax.rate_age.profile.at','60');
+          UPDATE transactions SET fiat_price_source='rates_cache', occurred_at='2024-01-01T02:00:00Z', pricing_timestamp='2024-01-01T00:00:00Z' WHERE id='wage';
+          UPDATE profiles SET journal_semantics_version=10, required_journal_semantics_version=1 WHERE id='at'").unwrap();
+        assert!(!journal_current(&book.connection, "at").unwrap());
+        rate_window(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let c = &book.connection;
+        assert_eq!(
+            c.query_row(
+                "SELECT required_journal_semantics_version FROM profiles WHERE id='at'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            RATE_AGE_REQUIRED
+        );
+        c.execute_batch(
+            "UPDATE profiles SET last_processed_at='again' WHERE id='at';
+            UPDATE profiles SET journal_semantics_version=10 WHERE id='at'",
+        )
+        .unwrap();
+        assert!(!journal_current(c, "at").unwrap());
+    }
+
     #[test]
     fn stale_cached_prices_invalidate_only_affected_books_once() {
         let (_root, mut book) = book();
