@@ -1,7 +1,4 @@
-//! The dialog's first step, the source picker, as the web draws it: the command palette's three
-//! columns (categories, a searchable source list, the selected source's summary). Moved here
-//! from overview/add_connection.rs; the catalog is the web's own (overview/catalog.rs).
-
+//! Search across sources or filter by category. The second pane shows only the selected source.
 use rune::{Color, Cx, El, TextStyle, Tx, col, el, row, text, text_input};
 
 use crate::app::App;
@@ -19,28 +16,49 @@ fn h(s: &str) -> Color {
 
 pub fn selected(app: &App) -> &'static Source {
     let id = app.ov.add_selected.unwrap_or(SOURCES[0].id);
+    if super::hardware::available(app)
+        && let Some(src) = crate::overview::catalog::DEVICES
+            .iter()
+            .find(|s| s.id == id)
+    {
+        return src;
+    }
     SOURCES.iter().find(|s| s.id == id).unwrap_or(&SOURCES[0])
 }
 
 /// `visibleSources`: the active category, or the whole catalog matched by a search.
-fn visible(app: &App) -> Vec<&'static Source> {
+pub(super) fn visible(app: &App) -> Vec<&'static Source> {
     let query = app.ov.add_search.text.trim().to_lowercase();
     let category = app.ov.add_category.unwrap_or("wallets");
-    SOURCES
-        .iter()
+    let sources = SOURCES.iter();
+    let sources = sources.chain(
+        crate::overview::catalog::DEVICES
+            .iter()
+            .filter(|_| super::hardware::available(app)),
+    );
+    let shown = sources
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
         .filter(|s| !super::history_import(app) || super::is_history_source(s))
         .filter(|s| super::history_import(app) || !super::meta::history_only(s.id))
         .filter(|s| {
             if query.is_empty() {
-                s.category == category
-            } else {
-                format!("{} {} {}", s.title(), s.description(), s.id)
-                    .to_lowercase()
-                    .contains(&query)
+                return s.category == category;
             }
+            if super::hardware::matches(app, s.id, &query) {
+                return true;
+            }
+            format!(
+                "{} {} {} {}",
+                s.title(),
+                s.description(),
+                s.id,
+                s.format_label().unwrap_or_default()
+            )
+            .to_lowercase()
+            .contains(&query)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    super::hardware::ordered(app, shown)
 }
 
 /// The source's logo file, flattened to a black (dark: white) silhouette where the web's
@@ -145,12 +163,14 @@ fn category_button(app: &App, tk: &Tk, c: &'static Category) -> El {
             Color::TRANSPARENT
         })
         .hover(tk.accent.alpha(0.6))
-        .role("button")
+        .role("option")
+        .checked(active)
         .label(c.label())
         .focusable(true)
         .on_press(move |a: &mut App| {
             // `selectCategory`: the first source of the category becomes the selection (a
             // history import only offers its file formats).
+            a.wallets.add.select = None;
             super::mark_history_chosen(a);
             let Some(first) = super::source_for_category(id, super::history_import(a)) else {
                 return;
@@ -163,14 +183,22 @@ fn category_button(app: &App, tk: &Tk, c: &'static Category) -> El {
         .child(text(c.label()).font(tk.tsm(400.0)).color(ink))
 }
 
-fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
-    let is_selected = selected(app).id == src.id;
+fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, is_selected: bool) -> El {
     let id = src.id;
     let title = src.title();
     let detail = src
         .format_label()
         .or_else(|| src.path_label())
         .unwrap_or_default();
+    let detail = if super::hardware::formats(app, id).is_some() || detail == title {
+        String::new()
+    } else {
+        detail
+    };
+    let hint = src.description();
+    let hint = super::hardware::formats(app, id)
+        .map(|formats| format!("{title} · {formats}"))
+        .unwrap_or(hint);
     let mut r = row()
         .key(format!("add-source-{id}"))
         .w_full()
@@ -188,7 +216,7 @@ fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
         .role("button")
         .checked(is_selected)
         .label(format!("{title} {detail}"))
-        .help(src.description())
+        .help(hint)
         .focusable(true)
         .on_press(move |a: &mut App| {
             super::mark_history_chosen(a);
@@ -233,10 +261,35 @@ fn planned_badge(tk: &Tk) -> El {
 
 /// `renderSourceSummary` for `src`.
 pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
+    if let Some(methods) = super::hardware::panel(app, tk, src.id) {
+        return col()
+            .w_full()
+            .gap(tk.r(1.3))
+            .pt(tk.r(1.1))
+            .child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .gap(tk.r(0.7))
+                    .child(artwork(
+                        app,
+                        cx,
+                        tk,
+                        src,
+                        tk.r(4.5),
+                        tk.r(0.25),
+                        tk.r(3.35),
+                        tk.r(2.5),
+                        tk.r(0.65),
+                    ))
+                    .child(text(src.title()).font(tk.tlg(600.)).color(tk.fg).wrap()),
+            )
+            .child(methods);
+    }
     let sub = match (src.path_label(), src.format_label()) {
         (Some(p), Some(f)) => format!("{p} · {f}"),
         (Some(p), None) => p,
-        (None, Some(f)) => format!(" · {f}"),
+        (None, Some(f)) => f,
         (None, None) => String::new(),
     };
     let mut head = col().w_full().gap(tk.r(0.5)).child(
@@ -340,17 +393,82 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
         )
 }
 
-/// The source step's body (`renderSourceStep`): categories, the searchable source list, and the
-/// selected source's summary.
-pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
-    let shown = visible(app);
-    let mut cats = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
-    let history = super::history_import(app);
-    for c in CATEGORIES
+/// The preview and Continue button must refer to the same visible result.
+pub(super) fn choice(app: &App, shown: &[&'static Source]) -> Option<&'static Source> {
+    let current = selected(app);
+    shown
         .iter()
-        .filter(|c| !history || super::source_for_category(c.id, true).is_some())
-    {
-        cats = cats.child(category_button(app, tk, c));
+        .copied()
+        .find(|s| s.id == current.id)
+        .or_else(|| shown.first().copied())
+}
+
+pub(super) fn body(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    shown: &[&'static Source],
+    selected: Option<&'static Source>,
+    width: f32,
+    popups: &mut Vec<El>,
+) -> El {
+    let summary_width = (width * 0.41).min(tk.r(22.));
+    let history = super::history_import(app);
+    let anchor = "add-category";
+    let open = super::st(app).select.as_deref() == Some(anchor);
+    let current = app.ov.add_category.unwrap_or("wallets");
+    let category = CATEGORIES
+        .iter()
+        .find(|c| c.id == current)
+        .unwrap_or(&CATEGORIES[0]);
+    let label = t("connections:pro.category");
+    let shown_category = if app.ov.add_search.text.trim().is_empty() {
+        category.label()
+    } else {
+        t("connections:pro.allSources")
+    };
+    let filter = crate::ui::popup::trigger(
+        row()
+            .key(anchor)
+            .role("combobox")
+            .label(label.clone())
+            .a11y_value(shown_category.clone())
+            .focusable(true)
+            .center_y()
+            .gap(tk.r(0.4))
+            .px(tk.r(0.55))
+            .h(tk.r(2.))
+            .radius(tk.r(0.4))
+            .hover(tk.accent)
+            .focus_highlight(tk.accent)
+            .child(text(shown_category).font(tk.tsm(500.)).color(tk.fg))
+            .child(ic(&I::CHEVRON_DOWN, tk.r(0.9), tk.muted_fg)),
+        crate::ui::popup::Kind::Listbox,
+        open,
+        move |a| a.wallets.add.select = (!open).then(|| anchor.to_owned()),
+    );
+    if open {
+        let mut menu = crate::ui::popup::Popup::listbox(anchor, |a| a.wallets.add.select = None);
+        for c in CATEGORIES
+            .iter()
+            .filter(|c| !history || super::source_for_category(c.id, true).is_some())
+        {
+            menu.item(
+                category_button(app, tk, c),
+                format!("add-category-{}", c.id),
+                c.label(),
+                true,
+                current == c.id && app.ov.add_search.text.trim().is_empty(),
+            );
+        }
+        menu.mount(
+            tk,
+            popups,
+            col().w(tk.r(13.)).padding(tk.r(0.35)).label(label),
+            |list| crate::shell::glass(tk, col().min_h(0.).child(list)),
+            rune_kit::Placement::BottomStart,
+            4.,
+        );
     }
     let search = row()
         .w_full()
@@ -365,16 +483,15 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             text_input(&app.ov.add_search, tk.tbase(400.0))
                 .key("add-search")
                 .single_line()
-                .placeholder(
-                    t("connections:add.searchPlaceholder"),
-                    tk.muted_fg.alpha(0.8),
-                )
+                .placeholder(t("connections:pro.searchSources"), tk.muted_fg.alpha(0.8))
+                .color(tk.fg)
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .label(t("connections:add.searchPlaceholder"))
                 .on_edit(|a: &mut App| &mut a.ov.add_search)
                 .grow(1.0)
                 .min_w(0.0),
-        );
+        )
+        .child(filter);
     let mut list = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
     if shown.is_empty() {
         let msg = if app.ov.add_search.text.trim().is_empty() {
@@ -390,8 +507,14 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .py(tk.r(0.5)),
         );
     }
-    for s in &shown {
-        list = list.child(source_row(app, cx, tk, s));
+    for s in shown {
+        list = list.child(source_row(
+            app,
+            cx,
+            tk,
+            s,
+            selected.is_some_and(|x| x.id == s.id),
+        ));
     }
     let middle = col()
         .h_full()
@@ -412,7 +535,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .child(list),
         );
     let right = col()
-        .w(340.0)
+        .w(summary_width)
         .h_full()
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
@@ -421,24 +544,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             col()
                 .w_full()
                 .padding(tk.r(1.0))
-                .child(summary_of(app, cx, tk, selected(app))),
+                .children(selected.map(|src| summary_of(app, cx, tk, src))),
         );
-    row()
-        .w_full()
-        .h_full()
-        .child(
-            col()
-                .w(190.0)
-                .h_full()
-                .border_sides([0.0, 1.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(cats),
-        )
-        .child(middle)
-        .child(right)
+    row().w_full().h_full().child(middle).child(right)
 }
 
 #[cfg(test)]

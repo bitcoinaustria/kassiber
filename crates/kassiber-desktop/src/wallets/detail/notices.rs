@@ -53,6 +53,7 @@ pub struct Notices {
     pub backend_missing: bool,
     pub sync_rows: Vec<El>,
     pub attention_rows: Vec<El>,
+    pub pending: Option<String>,
     pub cards: Vec<El>,
 }
 
@@ -63,6 +64,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
         backend_missing: super::backend_required(app, c),
         sync_rows: vec![],
         attention_rows: vec![],
+        pending: None,
         cards: vec![],
     };
     let hide = app.prefs.hide_sensitive();
@@ -226,24 +228,25 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
         );
     }
     if pending > 0.0 {
-        out.attention_rows.push(ui::status_row(
-            tk,
-            "wd-status-pending",
-            &I::CLOCK,
-            tk.muted_fg,
-            text(tc(
-                "connections:detail.attention.pending",
-                pending as usize,
-                &[],
-            ))
-            .font(tk.tsm(400.0))
-            .color(tk.fg)
-            .wrap(),
-            vec![],
-            vec![],
+        out.pending = Some(tc(
+            "connections:detail.attention.pending",
+            pending as usize,
+            &[],
         ));
     }
     out
+}
+
+pub(super) fn pending_row(tk: &Tk, label: String) -> El {
+    ui::status_row(
+        tk,
+        "wd-status-pending",
+        &I::CLOCK,
+        tk.muted_fg,
+        text(label).font(tk.tsm(400.0)).color(tk.fg).wrap(),
+        vec![],
+        vec![],
+    )
 }
 
 fn enc(s: &str) -> String {

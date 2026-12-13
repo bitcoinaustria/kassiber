@@ -698,6 +698,65 @@ fn locked_bar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .window_drag()
 }
 
+fn leading_pad(tk: &Tk) -> f32 {
+    if cfg!(target_os = "macos") && !full_screen() {
+        80.0_f32.max(tk.r(0.5))
+    } else {
+        tk.r(0.5)
+    }
+}
+
+fn lock_button(tk: &Tk) -> El {
+    bar_button(
+        tk,
+        "sh-lock",
+        &I::LOCK_KEYHOLE,
+        &tr(
+            "chrome:shell.lockKassiberTitle",
+            &[("shortcut", &shortcut("L", false))],
+        ),
+        false,
+    )
+    .label(t("chrome:shell.lockKassiber"))
+    .on_press(|s: &mut App| super::overlays::lock(s))
+}
+
+/// Keep the drag area, edition, privacy controls and lock accessible while
+/// the wallet owns the whole content area. No refresh or book switch here.
+pub(super) fn wallet_task(
+    app: &App,
+    tk: &Tk,
+    chrome: rune::ChromeInsets,
+    layer: &mut Vec<El>,
+) -> El {
+    row()
+        .key("titlebar")
+        .w_full()
+        .h(40.)
+        .center_y()
+        .fill(tk.chrome)
+        .window_drag()
+        .pl(leading_pad(tk).max(tk.r(1.)))
+        .pr(tk.r(0.5) + chrome.trailing)
+        .gap(tk.r(0.375))
+        .child(super::wordmark::animated(
+            app,
+            super::wordmark::Site::Shell,
+            1.,
+            tk.sidebar_fg,
+            false,
+        ))
+        .children(
+            app.prefs
+                .alpha_visible
+                .then(|| alpha_chip(app, tk, layer, false)),
+        )
+        .child(el().grow(1.))
+        .child(theme_menu(app, tk, layer))
+        .child(privacy_menu(app, tk, layer))
+        .child(lock_button(tk))
+}
+
 /// `chrome`: what the window's own controls take of the bar (`Cx::chrome_insets`). On Windows
 /// Rune draws the minimize, maximize and close buttons over its right end, so the right cluster
 /// ends where they start.
@@ -714,11 +773,7 @@ pub fn view(
     }
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).
-    let leading_pad = if cfg!(target_os = "macos") && !full_screen() {
-        80.0_f32.max(tk.r(0.5))
-    } else {
-        tk.r(0.5)
-    };
+    let leading_pad = leading_pad(tk);
     let leading_w = if folded {
         leading_pad + tk.r(6.75)
     } else {
@@ -806,20 +861,7 @@ pub fn view(
         .child(theme_menu(app, tk, layer))
         .child(privacy_menu(app, tk, layer))
         .child(network::button(app, tk, layer))
-        .child(
-            bar_button(
-                tk,
-                "sh-lock",
-                &I::LOCK_KEYHOLE,
-                &tr(
-                    "chrome:shell.lockKassiberTitle",
-                    &[("shortcut", &shortcut("L", false))],
-                ),
-                false,
-            )
-            .label(t("chrome:shell.lockKassiber"))
-            .on_press(|s: &mut App| super::overlays::lock(s)),
-        );
+        .child(lock_button(tk));
     if crate::assistant::toggle_available(app) {
         let open = crate::assistant::panel_shown(app);
         right = right.child(

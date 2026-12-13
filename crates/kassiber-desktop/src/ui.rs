@@ -4,6 +4,7 @@ use rune::{Color, El, Icon, Shadow, TextStyle, col, el, icon, row, text};
 
 use crate::theme::{Tk, Tone};
 
+pub mod address;
 pub mod button;
 pub mod date_picker;
 pub mod feedback;

@@ -1220,7 +1220,26 @@ impl App {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
-            self.reads.insert(kind, reply.clone());
+            // Hardware setup and reviewed PSBTs belong only to the open
+            // dialog. Never retain their payloads in the shared read cache.
+            if !matches!(
+                kind.as_str(),
+                "ui.wallets.configuration" | "ui.wallets.inspection" | "ui.wallets.draft"
+            ) && !tag.starts_with("wallets.pro.")
+                && !matches!(
+                    tag,
+                    "wallets.detail.draft"
+                        | "wallets.detail.fees"
+                        | "wallets.detail.mempool"
+                        | "wallets.detail.history"
+                        | "wallets.detail.addresses"
+                        | "wallets.detail.signers"
+                        | "wallets.detail.policy"
+                        | "wallets.detail.page"
+                )
+            {
+                self.reads.insert(kind, reply.clone());
+            }
         }
         crate::shell::on_reply(self, tag, &reply);
         crate::overview::on_reply(self, tag, &reply);
@@ -1662,6 +1681,9 @@ impl App {
     /// now refuses (a developer page with developer tools off, the assistant with AI off) lands
     /// where the guard sends it, as the web router's `beforeLoad` redirect does.
     pub fn go_back(&mut self) {
+        if crate::wallets::task_back(self) {
+            return;
+        }
         if let Some(r) = self.back.pop() {
             let r = self.guarded(r);
             if r == self.route {
@@ -1675,6 +1697,9 @@ impl App {
     }
 
     pub fn go_forward(&mut self) {
+        if crate::wallets::focused(self) {
+            return;
+        }
         if let Some(r) = self.forward.pop() {
             let r = self.guarded(r);
             if r == self.route {

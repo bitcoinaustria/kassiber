@@ -148,6 +148,7 @@ pub struct State {
     pub(super) scanned: Option<String>,
     pub(super) progress: Option<Progress>,
     collector: Collector,
+    ur: crate::wallets::airgap::Collector,
     /// `lastScannedRef`: the same text twice in a row is one scan.
     last: Option<String>,
     devices: Vec<Device>,
@@ -211,6 +212,9 @@ fn use_scanned(app: &mut App) {
 fn set_mode(app: &mut App, mode: Mode) {
     let s = &mut app.wallets.add.scanner;
     s.mode = mode;
+    {
+        s.ur = Default::default();
+    }
     s.collector = Collector::default();
     s.progress = None;
     s.last = None;
@@ -279,6 +283,36 @@ fn on_scan(app: &mut App, raw: &str) {
         return;
     }
     s.last = Some(text.to_owned());
+    if s.mode == Mode::Auto
+        && (s.ur.progress().is_some()
+            || text.get(..3).is_some_and(|v| v.eq_ignore_ascii_case("ur:")))
+    {
+        use crate::wallets::airgap::Purpose;
+        let result = if s.progress.is_some() {
+            Err(())
+        } else {
+            s.ur.push(text, Purpose::Wallet)
+        };
+        match result.and_then(|m| m.map(String::from_utf8).transpose().map_err(|_| ())) {
+            Ok(Some(material)) => {
+                s.camera = None;
+                s.scanned = Some(material);
+                s.status = Status::Scanned;
+                s.error = None;
+                s.ur = Default::default();
+            }
+            Ok(None) => {
+                s.error = None;
+                s.status = Status::Looking(Mode::Auto);
+            }
+            Err(()) => {
+                s.ur = Default::default();
+                s.error = Some(t("connections:pro.badQr"));
+                s.status = Status::Failed;
+            }
+        }
+        return;
+    }
     match bbqr::process(text, s.mode.scan(), &s.collector) {
         ScanResult::Single(material) => {
             s.camera = None;
@@ -340,6 +374,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 
 /// `scannerPreviewLabel`.
 fn preview_label(s: &State) -> String {
+    if let Some((received, total)) = s.ur.progress() {
+        return format!("BC-UR · {received} / {total}");
+    }
     if s.scanned.is_some() {
         t("connections:scanner.preview.ready")
     } else if s.error.is_some() {

@@ -87,11 +87,8 @@ fn ink2(tk: &Tk) -> Color {
 /// button in it (or "Open books" for a plaintext book), one line under it with the error or the
 /// book's own state, the Touch ID notes, and the ways out at the bottom.
 pub fn lock_screen(app: &App, tk: &Tk) -> El {
-    /// `WORDMARK_COLUMNS * MARK_CELL`: the wordmark's width.
     const MARK_CELL: f32 = 4.0;
-    const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
-    /// The form is the wordmark's width, as before the light.
-    const FORM_W: f32 = MARK_WIDTH;
+    const FORM_W: f32 = super::wordmark::COLUMNS as f32 * MARK_CELL;
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
@@ -394,7 +391,7 @@ fn book_name(app: &App) -> Option<String> {
 /// indeterminate "opening" bar has no frame to show in.
 pub fn import_root_screen(app: &App, tk: &Tk) -> El {
     const MARK_CELL: f32 = 4.0;
-    const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
+    const MARK_WIDTH: f32 = super::wordmark::COLUMNS as f32 * MARK_CELL;
     let error = app.onboarding.import_root_error.clone().unwrap_or_default();
     let header = col()
         .items_center()
@@ -987,5 +984,12 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(card) = crate::custody::page::toast_card(app, tk) {
         stack = stack.child(glass(tk, card));
     }
-    layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(tk.r(1.0))));
+    // Export feedback must not cover the destination or confirmation
+    // control. The footer can wrap with large type and in narrow windows.
+    let footer = if crate::wallets::focused(app) {
+        rune::memo::layout_size("wallet-task-actions").map_or(0., |[_, h]| h)
+    } else {
+        0.
+    };
+    layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(footer + tk.r(1.0))));
 }

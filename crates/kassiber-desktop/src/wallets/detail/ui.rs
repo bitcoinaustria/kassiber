@@ -107,6 +107,7 @@ pub fn input(
         .px(tk.r(0.75))
         .py(tk.r(0.4))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -120,6 +121,54 @@ pub fn input(
         .center_y()
         .clip_rounded(tk.r(0.375))
         .child(f)
+}
+
+/// Soft-wrap a single address at the visual spaces. Actual characters stay
+/// untouched, so the editor can select, copy and undo normally.
+pub fn address_input(tk: &Tk, key: &str, edit: &TextEdit, label: &str, access: EditFn) -> El {
+    address_editor(tk, key, edit, label, move |a| Some(access(a)))
+}
+pub fn address_editor(
+    tk: &Tk,
+    key: &str,
+    edit: &TextEdit,
+    label: &str,
+    access: impl Fn(&mut App) -> Option<&mut TextEdit> + Copy + 'static,
+) -> El {
+    let field = text_input(edit, tk.tsm(500.).mono())
+        .key(format!("{key}-field"))
+        .placeholder(label.to_owned(), tk.muted_fg)
+        .wrap()
+        .w_full()
+        .min_w(0.)
+        .min_h(tk.r(3.75))
+        .px(tk.r(0.75))
+        .py(tk.r(0.6))
+        .color(tk.fg)
+        .caret(tk.fg, tk.primary.alpha(0.3))
+        .label(label.to_owned())
+        .on_edit_opt(access)
+        .on_input_change(move |a: &mut App, _| {
+            let Some(value) = access(a) else {
+                return;
+            };
+            if !value.is_composing()
+                && let Some(raw) = crate::ui::address::ungroup(&value.text)
+            {
+                value.amend_text(raw);
+            }
+        });
+    field_frame(tk, key).clip_rounded(tk.r(0.375)).child(
+        col()
+            .w_full()
+            .min_w(0.)
+            .max_h(tk.r(7.5))
+            .key(format!("{key}-scroll"))
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(crate::ui::address::spaced(field, &edit.text)),
+    )
 }
 
 /// `input` that submits its form on Return.
@@ -140,6 +189,7 @@ pub fn input_submit(
         .px(tk.r(0.75))
         .py(tk.r(0.4))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -181,6 +231,7 @@ pub fn textarea(
         .py(tk.r(0.5))
         .min_h(inner_min_h)
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -199,7 +250,7 @@ pub fn textarea(
     field_frame(tk, key).clip_rounded(tk.r(0.375)).child(scroll)
 }
 
-fn field_frame(tk: &Tk, key: &str) -> El {
+pub(super) fn field_frame(tk: &Tk, key: &str) -> El {
     let fill = if tk.dark {
         tk.input.alpha(tk.input.a * 0.3)
     } else {
@@ -446,11 +497,16 @@ pub fn dialog(
     content: El,
     close: fn(&mut App),
 ) {
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    // Use the last laid-out shell width, just as window_h does. A scene or
+    // resize can draw the modal before the window callback updates App.
+    let win_w = rune::memo::layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.0)
+        .unwrap_or(if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        });
     // Never wider than the window less 1 rem each side.
     let width = width.min(win_w - tk.r(2.0));
     let wash = crate::shell::dialog_wash(tk);

@@ -24,6 +24,10 @@ mod glass;
 pub mod gpu;
 mod list;
 mod model;
+#[cfg(feature = "pro")]
+mod proposal;
+#[cfg(feature = "pro")]
+pub(crate) use proposal::Proposal;
 pub mod route;
 mod route_strings;
 pub mod sources;
@@ -54,11 +58,12 @@ pub enum Entry {
     Failed(String),
 }
 
-/// Compact (inline) or expanded (graph focus): each has its own hover and list folding.
+/// The panel, graph focus and a local preview each have their own interaction state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Compact = 0,
     Expanded = 1,
+    Preview = 2,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -93,7 +98,7 @@ pub struct GraphUi {
     approved: Option<String>,
     /// The swap leg picked for a transaction (record id, leg).
     selected_leg: Option<(String, LegKey)>,
-    pub views: [ViewState; 2],
+    pub views: [ViewState; 3],
     /// Graph focus is on (the dev harness page shows it in the page; the panel only while
     /// `focus_shown` holds).
     pub expanded: bool,

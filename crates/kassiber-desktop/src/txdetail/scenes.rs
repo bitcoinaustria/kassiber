@@ -8,6 +8,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use super::graph::{self, Entry, Payload};
+use super::signatures::Example;
 use crate::app::{App, Reply};
 
 use crate::app::Scene;
@@ -127,8 +128,59 @@ fn open_args(a: &mut App) {
     }
 }
 
+// Keep the fixture's outgoing observation. The synthetic multisig receipts
+// and matching script tags apply only to these isolated presentation scenes.
+fn signatures(a: &mut App, expanded: bool, example: Example) {
+    let id = crate::wallets::detail::scene_spending_history(
+        a,
+        matches!(example, Example::Empty),
+        matches!(example, Example::Proposal),
+    )
+    .unwrap_or_else(|| fx("full").to_owned());
+    open(a, &id);
+    if let Some(p) = local(a, &id) {
+        let mut q = (*p).clone();
+        for n in q.inputs.iter_mut().chain(&mut q.outputs) {
+            if n.ownership.as_deref() == Some("owned") {
+                n.script_type = Some("p2wsh".into());
+                n.address = None;
+            }
+        }
+        graph::scene_local(a, &id, Entry::Ready(Rc::new(q)));
+    }
+    super::signatures::scene(a, expanded, example);
+}
+
 pub const SCENES: &[Scene] = &[
     ("txd-open", open_args),
+    #[cfg(feature = "pro")]
+    ("txd-accelerate", |a| {
+        signatures(a, false, Example::Both);
+        super::bump::scene(a);
+    }),
+    // Synthetic receipts, bound to the fixture's real local outgoing row.
+    ("txd-signatures", |a| signatures(a, false, Example::Both)),
+    ("txd-signatures-history", |a| {
+        signatures(a, true, Example::Both)
+    }),
+    ("txd-signatures-empty", |a| {
+        signatures(a, false, Example::Empty)
+    }),
+    ("txd-signatures-psbt", |a| {
+        signatures(a, false, Example::Proposal)
+    }),
+    ("txd-signatures-synced", |a| {
+        signatures(a, true, Example::Synced)
+    }),
+    ("txd-signatures-different", |a| {
+        signatures(a, true, Example::Different)
+    }),
+    ("txd-signatures-versions", |a| {
+        signatures(a, false, Example::Versions)
+    }),
+    ("txd-signatures-rechecked", |a| {
+        signatures(a, false, Example::CheckedVersion)
+    }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
     // Partial graph, online: the lookup is offered, with what it adds and whom it asks.

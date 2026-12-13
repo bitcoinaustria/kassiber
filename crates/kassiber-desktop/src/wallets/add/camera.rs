@@ -9,6 +9,7 @@
 //!   (`CIDetector`), and each decoded text is handed to the dialog. Nothing leaves the machine.
 //! - **Permission**: asked only when the dialog opens (the user pressed Scan), as the web's
 //!   camera start does. A refusal, a missing camera or a failed start ends in the web's messages.
+//! - **Linux Pro** uses the local V4L capture path shared with air-gapped signers.
 //! - **Other platforms** and every headless run (snapshots, scripts, tests): no camera, the web's
 //!   "Camera not found." state. That also keeps agent tooling from ever prompting for a camera.
 //!
@@ -62,6 +63,8 @@ impl Inbox {
 
 /// A running camera; dropping it stops the capture.
 pub struct Camera {
+    #[cfg(target_os = "linux")]
+    _capture: Option<crate::wallets::airgap::linux::CaptureGuard>,
     #[cfg(target_os = "macos")]
     _session: Option<mac::Session>,
 }
@@ -71,6 +74,8 @@ pub fn start(device: Option<String>, surface: rune::NativeSurface, inbox: Inbox)
     if rune::is_headless() || cfg!(test) {
         inbox.push(Event::Failed(NOT_FOUND.into()));
         return Camera {
+            #[cfg(target_os = "linux")]
+            _capture: None,
             #[cfg(target_os = "macos")]
             _session: None,
         };
@@ -81,7 +86,14 @@ pub fn start(device: Option<String>, surface: rune::NativeSurface, inbox: Inbox)
             _session: mac::Session::start(device, surface, inbox),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = device;
+        Camera {
+            _capture: Some(crate::wallets::airgap::linux::start(surface, inbox)),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (device, surface);
         inbox.push(Event::Failed(NOT_FOUND.into()));

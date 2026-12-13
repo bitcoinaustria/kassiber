@@ -470,7 +470,6 @@ fn no_new_file_hardcodes_inline_german() {
         "wallets/add/ledger_preview.rs",
         "wallets/coverage.rs",
         "wallets/detail/coins.rs",
-        "wallets/detail/history.rs",
         "wallets/list.rs",
     ];
 

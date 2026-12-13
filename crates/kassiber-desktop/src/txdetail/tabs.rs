@@ -215,7 +215,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         &t("transactions:details.label"),
         None,
         dirt.label,
-        value(tk, o.draft.label.clone()),
+        value(tk, draft::label_text(&o.draft.label)),
     ));
     if !o.draft.tags.is_empty() || dirt.tags {
         cells.push(fact(

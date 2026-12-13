@@ -512,33 +512,25 @@ fn identifier(
     }
 }
 
-fn fmt_address(v: &str) -> String {
-    if v.chars().count() <= 24 {
-        return v.to_owned();
-    }
-    let head: String = v.chars().take(12).collect();
-    let tail: String = v
-        .chars()
-        .rev()
-        .take(8)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("{head}…{tail}")
-}
-
+use crate::ui::address::short as fmt_address;
 fn location(r: &Value) -> String {
-    let branch = s(r, "branch_label");
-    if let (Some(b), Some(i)) = (branch, r.get("address_index").and_then(Value::as_i64)) {
+    let branch = s(r, "branch_label").map(|b| match b {
+        "receive" | "Receive" => t("connections:utxos.receiveBranch"),
+        "change" | "Change" => t("connections:utxos.changeBranch"),
+        other => other.to_owned(),
+    });
+    if let (Some(b), Some(i)) = (
+        branch.as_deref(),
+        r.get("address_index").and_then(Value::as_i64),
+    ) {
         return tr(
             "connections:utxos.locationLabel",
             &[("branch", b), ("index", &i.to_string())],
         );
     }
     s(r, "address_label")
-        .or(branch)
         .map(str::to_owned)
+        .or(branch)
         .unwrap_or_else(|| t("connections:utxos.watchTarget"))
 }
 
@@ -760,7 +752,48 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
                 .color(tk.muted_fg)
                 .truncate(),
         );
+    #[cfg(feature = "pro")]
+    let head = if let Some(inv) = inv.filter(|inv| can_select(app, inv))
+        && !d.selected.is_empty()
+    {
+        use crate::ui::button::{Size, Variant, button};
+        ui::strip(tk)
+            .flex_wrap()
+            .child(ic(&I::COINS, tk.r(1.), tk.chart_btc))
+            .child(
+                text(format!(
+                    "{} · {}  /  {}",
+                    t("connections:draft.inputs"),
+                    d.selected.len(),
+                    super::draft::MAX_INPUTS
+                ))
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg),
+            )
+            .child(
+                text(super::draft::sats(d.selected.values().sum()))
+                    .font(tk.tsm(600.).features("'tnum' 1"))
+                    .color(tk.fg),
+            )
+            .child(el().grow(1.))
+            .child(
+                button(
+                    tk,
+                    "wd-reset-selection",
+                    Variant::Ghost,
+                    Size::Sm,
+                    None,
+                    &t("common:actions.reset"),
+                    true,
+                )
+                .on_press(|a: &mut App| a.wallets.detail.selected.clear()),
+            )
+            .child(super::draft::send(tk, inv, "wd-send-selected", true))
+    } else {
+        head
+    };
     let card = ui::card(tk).key("wd-utxos").child(head);
+    let card = card.children(super::pages::controls(app, tk, super::Tab::Coins));
     let content: El = match &d.utxos {
         Read::Loading => col()
             .w_full()
@@ -798,6 +831,64 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
         Read::Ready(i) => table(app, tk, i, all, total, returned, truncated, hide, width),
     };
     card.child(content)
+}
+
+#[cfg(feature = "pro")]
+fn can_select(app: &App, inv: &Value) -> bool {
+    app.wallets.detail.queue.saved.is_none()
+        && super::current(app).is_some_and(|c| super::overview::eligible(app, &c))
+        && !super::sync_running(app)
+        && super::draft::available(inv)
+}
+
+#[cfg(feature = "pro")]
+fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
+    let point = outpoint(r).to_owned();
+    let Some(sats) = r["amount_sat"]
+        .as_u64()
+        .filter(|_| confirmed(r) && r["asset"] == "BTC" && !point.is_empty())
+    else {
+        return el().w(tk.r(2.));
+    };
+    let chosen = &app.wallets.detail.selected;
+    let on = chosen.contains_key(&point);
+    let enabled = on || chosen.len() < super::draft::MAX_INPUTS;
+    let action = t(if on {
+        "connections:draft.remove"
+    } else {
+        "connections:draft.add"
+    });
+    let mut control = row()
+        .size(tk.r(2.), tk.r(2.))
+        .center()
+        .key(format!("wd-pick-{key}"))
+        .role("checkbox")
+        .checked(on)
+        .disabled(!enabled)
+        .focusable(enabled)
+        .label(format!("{action} · {} · {point}", super::draft::sats(sats)))
+        .help(t("connections:draft.linkCoins"))
+        .child(ui::checkbox_box(tk, on, enabled));
+    if enabled {
+        control = control.on_press(move |a: &mut App| {
+            if !a
+                .wallets
+                .detail
+                .utxos
+                .ready()
+                .is_some_and(|inv| can_select(a, inv))
+            {
+                return;
+            }
+            let chosen = &mut a.wallets.detail.selected;
+            if on {
+                chosen.remove(&point);
+            } else if chosen.len() < super::draft::MAX_INPUTS {
+                chosen.insert(point.clone(), sats);
+            }
+        });
+    }
+    control
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -903,9 +994,15 @@ fn table(
         .iter()
         .map(|r| chars(&fmt_outpoint(outpoint(r))) * 6.5 + 26.0)
         .fold(hdr("connections:utxos.column.outpoint"), f32::max);
+    #[cfg(feature = "pro")]
+    let can_draft = can_select(app, inv);
+    #[cfg(feature = "pro")]
+    let selector_width = if can_draft { tk.r(2.) } else { 0. };
+    #[cfg(not(feature = "pro"))]
+    let selector_width = 0.;
     let pad = tk.r(1.0);
     let content = [amount_w, loc_w, conf_w, status_w, op_w];
-    let total_w: f32 = content.iter().sum::<f32>() + 5.0 * pad;
+    let total_w: f32 = content.iter().sum::<f32>() + 5.0 * pad + selector_width;
     let avail = (width - 2.0 - 2.0 * tk.r(1.0)).max(total_w);
     let spare = avail - total_w;
     let sum: f32 = content.iter().sum();
@@ -920,6 +1017,9 @@ fn table(
         .px(tk.r(1.0))
         .h(tk.r(crate::ui::table::HEAD_H))
         .center_y();
+    if selector_width > 0. {
+        hr = hr.child(el().w(selector_width));
+    }
     hr = hr
         .child(row().w(w_amount).px(tk.r(0.5)).child(sort_head(
             tk,
@@ -984,7 +1084,7 @@ fn table(
                     .center_y()
                     .child(
                         identifier(
-                            addr,
+                            &crate::ui::address::grouped(addr),
                             fmt_address(addr),
                             tk.txs(400.0).mono(),
                             tk.muted_fg,
@@ -1008,6 +1108,12 @@ fn table(
             el()
         } else {
             crate::ui::table::chip(tk, crate::ui::table::Tone::Info, None, status_label(r))
+        };
+        #[cfg(feature = "pro")]
+        let status = if can_draft && confirmed(r) {
+            text(status_label(r)).font(tk.txs(400.)).color(tk.muted_fg)
+        } else {
+            status
         };
         let rf = reference.clone();
         // The whole outpoint, cut in the middle; the button's hover names it whole. Masked,
@@ -1042,12 +1148,25 @@ fn table(
             ));
         }
         let rf2 = reference.clone();
-        let mut tr_ = row()
+        let line = row();
+        #[cfg(feature = "pro")]
+        let line = if can_draft {
+            line.child(pick(app, tk, r, &key))
+        } else {
+            line
+        };
+        #[cfg(feature = "pro")]
+        let chosen = can_draft && d.selected.contains_key(&op);
+        #[cfg(not(feature = "pro"))]
+        let chosen = false;
+        let mut tr_ = line
             .key(format!("wd-utxo-{key}"))
             .w_full()
             .min_h(tk.r(3.6))
             .center_y()
-            .fill(if mempool {
+            .fill(if chosen {
+                tk.chart_btc.alpha(0.075)
+            } else if mempool {
                 tk.muted.alpha(0.2)
             } else {
                 Color::TRANSPARENT
@@ -1185,6 +1304,10 @@ pub fn panel(app: &App, tk: &Tk, width: f32) -> Vec<El> {
     {
         out.push(b);
     }
+    if super::current(app).is_some_and(|c| super::overview::active(&c)) {
+        out.insert(0, inventory(app, tk, width));
+        return out;
+    }
     out.push(inventory(app, tk, width));
     out
 }
@@ -1239,11 +1362,16 @@ mod tests {
     fn coin_identifiers_are_whole_and_revealed_on_hover() {
         let els = render(|| app(Privacy::Normal));
         let op = format!("{TXID}:3");
+        let grouped = crate::ui::address::grouped(ADDRESS);
         let address = els
             .iter()
-            .find(|e| e.text.as_deref() == Some(ADDRESS))
+            .find(|e| e.text.as_deref() == Some(grouped.as_str()))
             .expect("the address text holds the whole address");
-        assert_eq!(address.help.as_deref(), Some(ADDRESS), "whole on hover");
+        assert_eq!(
+            address.help.as_deref(),
+            Some(grouped.as_str()),
+            "whole on hover"
+        );
         assert!(
             els.iter().any(|e| e.text.as_deref() == Some(op.as_str())),
             "the outpoint text holds the whole outpoint"
@@ -1278,7 +1406,9 @@ mod tests {
             for e in &els {
                 for s in [&e.text, &e.label, &e.help].into_iter().flatten() {
                     assert!(
-                        !s.contains(ADDRESS) && !s.contains(TXID),
+                        !s.contains(ADDRESS)
+                            && !s.contains(&crate::ui::address::grouped(ADDRESS))
+                            && !s.contains(TXID),
                         "{:?} gives a whole identifier away: {s}",
                         e.key
                     );

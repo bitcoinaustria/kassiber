@@ -25,8 +25,39 @@ pub const GRID: [&str; 18] = [
     ".............................................................................#..",
 ];
 
-pub const COLUMNS: usize = 80;
+const BASE_COLUMNS: usize = GRID[0].len();
 pub const ROWS: usize = 18;
+// PRO shares the wordmark's three-cell stems, baseline and descending R.
+// Keep it in the same grid so all three reveals play across the whole name.
+#[cfg(feature = "pro")]
+const PRO: [&str; ROWS] = [
+    "..######.....######.....######.",
+    ".########...########...########",
+    "###...###..###...###..###...###",
+    "###...###..###...###..###...###",
+    "###...###..###...###..###...###",
+    "###...###..###...###..###...###",
+    "###...###..###...###..###...###",
+    "########..#########...###...###",
+    "######....#######.....###...###",
+    "###........###.###....###...###",
+    "###........###..###...###...###",
+    "###........###...###..###...###",
+    "###........###...###..###...###",
+    "###........###...###..###...###",
+    "###........###...###..########.",
+    "###........###...###...######..",
+    ".................##............",
+    ".................#.............",
+];
+#[cfg(feature = "pro")]
+const PRO_START: usize = BASE_COLUMNS + 7;
+#[cfg(feature = "pro")]
+pub const PRO_COLUMNS: usize = PRO[0].len();
+#[cfg(feature = "pro")]
+pub const COLUMNS: usize = PRO_START + PRO_COLUMNS;
+#[cfg(not(feature = "pro"))]
+pub const COLUMNS: usize = BASE_COLUMNS;
 /// The K's size in cells; the next column is the gap before the A.
 pub const K_COLUMNS: usize = 9;
 pub const K_ROWS: usize = 16;
@@ -73,6 +104,10 @@ pub struct Frame {
 }
 
 fn filled(x: usize, y: usize) -> bool {
+    #[cfg(feature = "pro")]
+    if x >= BASE_COLUMNS {
+        return x >= PRO_START && PRO[y].as_bytes()[x - PRO_START] == b'#';
+    }
     GRID[y].as_bytes()[x] == b'#'
 }
 
@@ -107,8 +142,21 @@ fn loose(cells: &[(i32, i32)]) -> Vec<Run> {
 
 /// The whole word at rest.
 pub fn word() -> Frame {
+    word_at_width(COLUMNS)
+}
+
+fn word_at_width(columns: usize) -> Frame {
     Frame {
-        solid: cells(filled, COLUMNS, ROWS),
+        solid: cells(filled, columns, ROWS),
+        noise: vec![],
+    }
+}
+
+/// The collapsed rail puts the same letters below the K.
+#[cfg(feature = "pro")]
+pub fn pro() -> Frame {
+    Frame {
+        solid: cells(|x, y| filled(PRO_START + x, y), PRO_COLUMNS, ROWS),
         noise: vec![],
     }
 }
@@ -121,9 +169,9 @@ pub fn k() -> Frame {
     }
 }
 
-fn filled_cells() -> impl Iterator<Item = (usize, usize)> {
+fn filled_cells(columns: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..ROWS)
-        .flat_map(|y| (0..COLUMNS).map(move |x| (x, y)))
+        .flat_map(move |y| (0..columns).map(move |x| (x, y)))
         .filter(|&(x, y)| filled(x, y))
 }
 
@@ -184,11 +232,11 @@ pub fn decrypt(elapsed: f64, columns: usize, rows: usize) -> Frame {
 }
 
 /// Rain: cells fall from above the mark, in a ripple from the left.
-fn rain(elapsed: f64) -> Frame {
+fn rain(elapsed: f64, columns: usize) -> Frame {
     let t = elapsed / Reveal::Rain.ms();
     let (mut landed, mut falling) = (Vec::new(), Vec::new());
-    for (x, y) in filled_cells() {
-        let start = (x as f64 / COLUMNS as f64) * 0.45 + hash(x as i64, y as i64, 1) * 0.15;
+    for (x, y) in filled_cells(columns) {
+        let start = (x as f64 / columns as f64) * 0.45 + hash(x as i64, y as i64, 1) * 0.15;
         let p = clamp01((t - start) / 0.35);
         if p <= 0.0 {
             continue;
@@ -209,17 +257,17 @@ fn rain(elapsed: f64) -> Frame {
 }
 
 /// Assemble: cells start scattered across the mark and gather into the word.
-fn assemble(elapsed: f64) -> Frame {
+fn assemble(elapsed: f64, columns: usize) -> Frame {
     let t = elapsed / Reveal::Assemble.ms();
     let (mut home, mut moving) = (Vec::new(), Vec::new());
-    for (x, y) in filled_cells() {
+    for (x, y) in filled_cells(columns) {
         let (xi, yi) = (x as i64, y as i64);
         let p = ease_in_out_cubic(clamp01((t - hash(xi, yi, 4) * 0.3) / 0.6));
         if p >= 1.0 {
             home.push((x as i32, y as i32));
             continue;
         }
-        let from_x = hash(xi, yi, 2) * (COLUMNS - 1) as f64;
+        let from_x = hash(xi, yi, 2) * (columns - 1) as f64;
         let from_y = hash(xi, yi, 3) * (ROWS - 1) as f64;
         moving.push((
             js_round(from_x + (x as f64 - from_x) * p),
@@ -234,13 +282,17 @@ fn assemble(elapsed: f64) -> Frame {
 
 /// One frame of `reveal`, `elapsed` ms in; past its length, the plain word.
 pub fn reveal(reveal: Reveal, elapsed: f64) -> Frame {
+    reveal_at_width(reveal, elapsed, COLUMNS)
+}
+
+fn reveal_at_width(reveal: Reveal, elapsed: f64, columns: usize) -> Frame {
     if elapsed >= reveal.ms() {
-        return word();
+        return word_at_width(columns);
     }
     match reveal {
-        Reveal::Rain => rain(elapsed),
-        Reveal::Assemble => assemble(elapsed),
-        Reveal::Decrypt => decrypt(elapsed, COLUMNS, ROWS),
+        Reveal::Rain => rain(elapsed, columns),
+        Reveal::Assemble => assemble(elapsed, columns),
+        Reveal::Decrypt => decrypt(elapsed, columns, ROWS),
     }
 }
 
@@ -374,6 +426,7 @@ mod tests {
 
     #[test]
     fn frames_match_the_web_module() {
+        let reveal = |r, at| reveal_at_width(r, at, BASE_COLUMNS);
         for &(what, at, solid, noise) in GOLDEN {
             let (f, loose) = match what {
                 "decrypt" => (reveal(Reveal::Decrypt, at), false),
@@ -389,7 +442,7 @@ mod tests {
     /// The README's wordmarks (`docs/assets/`) are drawn from this grid.
     #[test]
     fn readme_wordmarks_are_drawn_from_this_grid() {
-        let d = format!("d=\"{}\"", path(&word().solid, false));
+        let d = format!("d=\"{}\"", path(&word_at_width(BASE_COLUMNS).solid, false));
         for variant in ["on-light", "on-dark"] {
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("../../docs/assets/kassiber-wordmark-{variant}.svg"));
@@ -405,7 +458,7 @@ mod tests {
     #[test]
     fn rows_are_even_and_the_k_column_gap_is_empty() {
         for row in GRID {
-            assert_eq!(row.len(), COLUMNS);
+            assert_eq!(row.len(), BASE_COLUMNS);
             assert!(row.bytes().all(|b| b == b'#' || b == b'.'));
             assert_eq!(row.as_bytes()[K_COLUMNS], b'.');
         }
@@ -413,6 +466,28 @@ mod tests {
             assert!(!row[..K_COLUMNS].contains('#'));
         }
         assert!(!k().solid.is_empty());
+    }
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn pro_matches_the_wordmark_and_the_folded_rail() {
+        for (row, base) in PRO.iter().zip(GRID) {
+            assert_eq!(row.len(), PRO_COLUMNS);
+            assert!(row.bytes().all(|b| b == b'#' || b == b'.'));
+            assert_eq!(&row[10..20], &base[BASE_COLUMNS - 10..], "same R");
+        }
+        let suffix: Vec<_> = word()
+            .solid
+            .into_iter()
+            .filter(|r| r.x >= BASE_COLUMNS as i32)
+            .map(|r| Run {
+                x: r.x - PRO_START as i32,
+                ..r
+            })
+            .collect();
+        assert_eq!(suffix, pro().solid);
+        assert!(!suffix.is_empty());
+        assert_eq!(decrypt(Reveal::Decrypt.ms(), COLUMNS, ROWS), word());
     }
 
     #[test]

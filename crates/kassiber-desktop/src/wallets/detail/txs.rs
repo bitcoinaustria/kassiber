@@ -111,7 +111,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
             tk,
             &format!("wd-tab-{}", tab.key()),
             name.clone(),
-            d.tab == tab,
+            d.tab == tab || (d.tab == Tab::Overview && tab == Tab::Transactions),
         )
         .gap(tk.r(0.375))
         .role("tab")
@@ -122,7 +122,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
             }
             _ => name.clone(),
         })
-        .on_press(move |a: &mut App| a.wallets.detail.tab = tab);
+        .on_press(move |a: &mut App| super::overview::select(a, tab));
         match tab {
             Tab::Transactions => trig = trig.child(tab_count(tk, tx_count)),
             Tab::Coins => {
@@ -130,15 +130,20 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
                     trig = trig.child(tab_count(tk, n));
                 }
             }
-            Tab::Details => {}
+            Tab::Overview | Tab::Addresses | Tab::Details => {}
         }
         items.push(trig);
     }
-    row().w_full().child(
-        crate::ui::segmented(tk, items)
-            .role("tablist")
-            .focus_group(),
-    )
+    row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .child(
+            crate::ui::segmented(tk, items)
+                .role("tablist")
+                .focus_group(),
+        )
 }
 
 /// One row of the table, as `toDashboardTransaction` shapes it.
@@ -174,39 +179,6 @@ fn short_txid(v: &str) -> String {
     format!("{head}…{tail}")
 }
 
-/// `transactionTypeLabel`: the daemon's English type labels map to the bundle; tags show as is.
-fn type_label(v: &str) -> String {
-    let key = match v {
-        "Buy" => "buy",
-        "Deposit" => "deposit",
-        "Income" => "income",
-        "Wages" => "wages",
-        "Mining" => "mining",
-        "Staking" => "staking",
-        "Interest" => "interest",
-        "Airdrop" => "airdrop",
-        "Hard fork" => "hardFork",
-        "Acquired" => "acquired",
-        "LN invoice" => "lnInvoice",
-        "Channel close" => "channelClose",
-        "Sell" => "sell",
-        "Withdrawal" => "withdrawal",
-        "Spend" => "spend",
-        "Gift" => "gift",
-        "Donation" => "donation",
-        "Lost" => "lost",
-        "Stolen" => "stolen",
-        "Expense" => "expense",
-        "LN payment" => "lnPayment",
-        "Channel open" => "channelOpen",
-        "Transfer" => "transfer",
-        "Swap" => "swap",
-        "Fee" => "fee",
-        _ => return v.to_owned(),
-    };
-    t(&format!("transactions:type.{key}"))
-}
-
 fn parse_row(tx: &Value) -> RowData {
     let ty = s(tx, "type").unwrap_or("");
     let amount_sat = f(tx, "amountSat").unwrap_or(0.0);
@@ -230,17 +202,22 @@ fn parse_row(tx: &Value) -> RowData {
         "outgoing"
     };
     let tag = s(tx, "tag").unwrap_or("");
-    let tags: Vec<&str> = if tag.is_empty() {
-        vec![ty]
-    } else {
-        tag.split(',')
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .collect()
-    };
-    let type_label = match tags.first().filter(|x| !x.is_empty()) {
-        Some(tg) => type_label(tg),
-        None => t(&format!("overview:txFlow.{flow}")),
+    // The daemon also puts a display fallback in "tag" when no metadata tags exist.
+    // A real tag can have the same spelling, including the literal word "outbound".
+    let first = tag
+        .split(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(ty);
+    let untagged = tx
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    let type_label = match first {
+        "" => t(&format!("overview:txFlow.{flow}")),
+        "outbound" | "inbound" | "Unlabeled" if untagged => t(&format!("overview:txFlow.{flow}")),
+        "Review" if untagged => t("transactions:classification.review"),
+        _ => crate::overview::l10n::transaction_type(first),
     };
     let status = match s(tx, "queueStatus") {
         Some("review") => "review",
@@ -341,9 +318,11 @@ fn amount_ink(tk: &Tk, flow: &str) -> Color {
 /// The Transactions tab: skeleton while loading, the table, or the empty state.
 pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let d = &app.wallets.detail;
-    let rows: Vec<Value> = match &d.txs {
-        Read::Ready(v) => v.clone(),
-        _ => app.snapshot().map(|_| vec![]).unwrap_or_default(),
+    let preview = super::overview::active(c) && d.tab == Tab::Overview;
+    let rows = if preview {
+        &d.recent[..]
+    } else {
+        d.txs.ready().map(Vec::as_slice).unwrap_or_default()
     };
     if d.txs.loading() && rows.is_empty() {
         return ui::card(tk).child(
@@ -356,10 +335,158 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .child(ui::skeleton(tk, Some(width * 0.66), tk.r(2.0))),
         );
     }
+    if matches!(d.txs, Read::Failed(_)) {
+        return ui::helper(tk, &t("connections:detail.recentTransactions.unavailable"))
+            .key("wd-activity-failed")
+            .py(tk.r(0.75));
+    }
+    if preview && rows.is_empty() {
+        return row()
+            .key("wd-activity-first")
+            .w_full()
+            .gap(tk.r(0.95))
+            .center_y()
+            .py(tk.r(0.95))
+            .child(
+                row()
+                    .size(tk.r(2.2), tk.r(2.2))
+                    .center()
+                    .radius(tk.r(1.1))
+                    .fill(tk.muted)
+                    .child(ic(&I::ARROW_LEFT_RIGHT, tk.r(1.1), tk.muted_fg)),
+            )
+            .child(
+                text(t("connections:detail.recentTransactions.first"))
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .grow(1.)
+                    .w(0.),
+            );
+    }
     if rows.is_empty() {
         return empty(app, tk);
     }
-    table(app, tk, c, &rows, width)
+    if preview {
+        return recent(app, tk, rows, width);
+    }
+    table(app, tk, c, rows, width)
+}
+
+/// Keep the same descriptions, proofs, valuation and detail links as the
+/// ledger. The short overview has no horizontal table or empty status cells.
+fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
+    use crate::ui::table as tb;
+    let hide = app.prefs.hide_sensitive();
+    let (currency, _) = super::fiat(app);
+    let mut list = col().key("wd-latest").w_full();
+    let narrow = width < tk.r(37.);
+    for (index, tx) in rows.iter().enumerate() {
+        let r = parse_row(tx);
+        let id = r.id.clone();
+        let mut label = row_label(&r, hide, &currency);
+        let proof = super::proofs::marker(app, tk, tx).map(|(name, el)| {
+            label.push_str(" · ");
+            label.push_str(&name);
+            el
+        });
+        let selected = !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
+        let (bg, ink, _) = flow_chip(tk, r.flow);
+        let glyph = match r.flow {
+            "incoming" => &I::ARROW_DOWN_RIGHT,
+            "outgoing" => &I::ARROW_UP_RIGHT,
+            _ => &I::ARROW_LEFT_RIGHT,
+        };
+        let mut item = tb::interactive(tb::tr(tk, index + 1 == rows.len()), tk, selected)
+            .key(format!("wd-tx-{id}"))
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"))
+            .gap(tk.r(if narrow { 0.6 } else { 0.85 }))
+            .py(tk.r(0.7))
+            .px(tk.r(0.65))
+            .child(
+                row()
+                    .size(tk.r(2.2), tk.r(2.2))
+                    .center()
+                    .radius(tk.r(1.1))
+                    .fill(bg)
+                    .a11y_hidden()
+                    .child(ic(glyph, tk.r(1.2), ink)),
+            );
+        let title = if hide {
+            sensitive(r.counterparty.clone(), tk.tsm(540.), tk.fg, true).truncate()
+        } else {
+            tb::cell_text(r.counterparty.clone(), tk.tsm(540.), tk.fg)
+        };
+        let mut line = row()
+            .w_full()
+            .min_w(0.)
+            .gap(tk.r(0.45))
+            .center_y()
+            .child(title.shrink())
+            .children(proof);
+        let mut sub = row().w_full().min_w(0.).gap(tk.r(0.45)).center_y().child(
+            tb::cell_text(
+                r.date.clone(),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+            )
+            .shrink(),
+        );
+        if !narrow || r.status == "confirmed" {
+            sub = sub
+                .child(text("·").font(tk.txs(450.)).color(tk.muted_fg))
+                .child(tb::cell_text(r.type_label, tk.txs(450.), tk.muted_fg).shrink());
+        }
+        if r.status != "confirmed" {
+            let tone = match r.status {
+                "pending" => tb::Tone::Warning,
+                "review" => tb::Tone::Info,
+                _ => tb::Tone::Danger,
+            };
+            let state = tb::chip(
+                tk,
+                tone,
+                None,
+                t(&format!("overview:txStatus.{}", r.status)),
+            );
+            if narrow {
+                sub = sub.child(state);
+            } else {
+                line = line.child(state);
+            }
+        }
+        let amount = btc(r.amount_btc, 8, r.amount_btc != 0.);
+        let mut values = col().items_end().gap(tk.r(0.18)).child(sensitive(
+            amount,
+            tk.tsm(560.).features("'tnum' 1"),
+            amount_ink(tk, r.flow),
+            hide,
+        ));
+        if let Some(v) = r.fiat {
+            values = values.child(sensitive(
+                crate::format::fiat(v.abs(), r.fiat_cur.as_deref().unwrap_or(&currency)),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+                hide,
+            ));
+        }
+        item = item
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk.r(0.19))
+                    .child(line)
+                    .child(sub),
+            )
+            .child(values);
+        list = list.child(item);
+    }
+    list
 }
 
 fn empty(app: &App, tk: &Tk) -> El {
@@ -538,13 +665,20 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     for (i, r) in visible.into_iter().enumerate() {
         let id = r.id.clone();
         let (fb, ff, fr) = flow_chip(tk, r.flow);
+        let mut label = row_label(&r, hide, &cur);
+        let marker = super::proofs::marker(app, tk, &rows[i]).map(|(status, el)| {
+            label.push_str(" · ");
+            label.push_str(&status);
+            el
+        });
         let tr0 = tb::tr(tk, i + 1 == n)
             .key(format!("wd-tx-{}", r.id))
             .min_h(tk.r(2.75))
             .role("button")
-            .label(row_label(&r, hide, &cur))
+            .label(label)
             .focusable(true);
-        let mut tr_ = tb::interactive(tr0, tk, false)
+        let selected = !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
+        let mut tr_ = tb::interactive(tr0, tk, selected)
             .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
         tr_ = tr_.child(
             row().w(w_date).pl(tk.r(1.0)).pr(tk.r(0.5)).child(
@@ -585,7 +719,17 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         } else {
             tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
         };
-        tr_ = tr_.child(row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(desc));
+        tr_ = tr_.child(
+            row()
+                .grow(1.0)
+                .w(0.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(tk.r(0.42))
+                .px(tk.r(0.5))
+                .child(desc.shrink())
+                .children(marker),
+        );
         let amount = btc(r.amount_btc, 8, r.amount_btc != 0.0);
         tr_ = tr_.child(
             row()
@@ -640,7 +784,8 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     }
     // While rows are left to show (read, or still with the daemon), the next show as the
     // table's end scrolls into view.
-    if remaining > 0 || d.tx_cursor.is_some() {
+    let paged = super::pages::use_pages(app, c);
+    if remaining > 0 || (!paged && d.tx_cursor.is_some()) {
         body = body.child(crate::ui::more::end("wd-tx", n, more));
     }
     let label = c.label.clone();
@@ -686,7 +831,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     // first; below the other columns' widths the table scrolls sideways.
     let least = w_date
         + w_amount
-        + tk.r(1.0)
+        + tk.r(5.5)
         + [
             (show_type, w_type),
             (show_value, w_value),
@@ -704,7 +849,13 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         overflow,
         grid,
     );
-    ui::card(tk).child(grid).child(footer)
+    let panel = ui::card(tk);
+    let panel = if paged {
+        panel.children(super::pages::controls(app, tk, Tab::Transactions))
+    } else {
+        panel
+    };
+    panel.child(grid).child(footer)
 }
 
 /// The row's accessible name: its cells' text, as the web's `role="button"` row reads.
@@ -740,6 +891,27 @@ fn _e() -> El {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn localize_daemon_directions_only_when_there_are_no_real_tags() {
+        for (tag, amount, flow) in [
+            ("outbound", -220_000, "outgoing"),
+            ("inbound", 5, "incoming"),
+        ] {
+            let mut tx = json!({"tag":tag, "amountSat":amount, "tags":[]});
+            assert_eq!(
+                parse_row(&tx).type_label,
+                t(&format!("overview:txFlow.{flow}"))
+            );
+            tx["tags"] = json!([tag]);
+            assert_eq!(parse_row(&tx).type_label, tag);
+        }
+        let review = json!({"tag":"Review", "tags":[]});
+        assert_eq!(
+            parse_row(&review).type_label,
+            t("transactions:classification.review")
+        );
+    }
 
     fn rows(ids: std::ops::Range<usize>) -> Vec<Value> {
         ids.map(|i| json!({"id": format!("t{i}")})).collect()
@@ -876,7 +1048,7 @@ mod tests {
             "ui.overview.snapshot".into(),
             crate::app::Reply {
                 kind: "ui.overview.snapshot".into(),
-                data: json!({"connections": [{"id": "w1", "label": "Spending", "kind": "descriptor",
+                data: json!({"connections": [{"id": "w1", "label": "Imported", "kind": "exchange",
                     "transaction_count": 113}]}),
                 error: None,
                 error_detail: Value::Null,

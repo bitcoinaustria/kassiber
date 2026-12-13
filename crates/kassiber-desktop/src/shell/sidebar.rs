@@ -88,7 +88,7 @@ fn is_active(path: &str, href: &str) -> bool {
 }
 
 /// A main nav row (`h-8 gap-2 rounded-md p-2 text-sm font-medium`), or a 2 rem square folded.
-fn nav_button(
+pub(crate) fn nav_button(
     tk: &Tk,
     key: String,
     glyph: &'static Icon,
@@ -621,7 +621,9 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
     // Header: brand and the search row.
     // SidebarBrand: an `h-8 px-2` row (folded `pl-[calc(1rem-4.5px)]`, inside the header's own
     // `px-2`) around the `h-7 rounded-md` link that holds the wordmark.
+    const MARK_CELL: f32 = 1.0;
     let brand = row()
+        .key("sh-brand-row")
         .h(tk.r(2.0))
         .center_y()
         .pl(if folded { tk.r(1.0) - 4.5 } else { pad })
@@ -639,7 +641,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                 .child(wordmark::animated(
                     app,
                     wordmark::Site::Shell,
-                    1.0,
+                    MARK_CELL,
                     tk.sidebar_fg,
                     folded,
                 )),
@@ -693,8 +695,16 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .pt(tk.r(0.25))
         .pb(tk.r(0.25))
         .gap(tk.r(0.25))
-        .child(brand)
-        .child(search);
+        .child(brand);
+    #[cfg(feature = "pro")]
+    let header = header.children(folded.then(|| {
+        row()
+            .key("sh-compact-edition")
+            .w_full()
+            .center()
+            .child(wordmark::compact_pro(MARK_CELL, tk.sidebar_fg))
+    }));
+    let header = header.child(search);
 
     // The Main group.
     let mut nav = col().w_full().gap(tk.r(0.25));
@@ -730,7 +740,10 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(group.child(nav));
+        .child(
+            crate::wallets::detail::sidebar(app, tk, folded, pad)
+                .unwrap_or_else(|| group.child(nav)),
+        );
 
     // Footer actions.
     let mut actions = col().w_full().gap(tk.r(0.25));

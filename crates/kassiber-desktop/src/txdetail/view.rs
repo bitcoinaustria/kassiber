@@ -860,7 +860,11 @@ fn body(
     if let Some(sp) = super::dialogs::split_card(app, tk, o, r, layer) {
         left = left.child(sp);
     }
-    left = left.child(
+    #[cfg(feature = "pro")]
+    {
+        left = left.children(super::bump::view(app, tk, o));
+    }
+    left = left.children(super::signatures::view(app, tk, o)).child(
         col()
             .key("txd-graph-area")
             .w_full()

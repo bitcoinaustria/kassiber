@@ -1,4 +1,5 @@
 {
+  "proEdition": "PRO",
   "errorBoundary": {
     "overview": "Zur Übersicht",
     "reload": "Neu laden",
@@ -909,7 +910,7 @@
     "error": "Braucht Aufmerksamkeit"
   },
   "connectionStatus": {
-    "synced": "Synced",
+    "synced": "Synchronisiert",
     "syncing": "Sync läuft",
     "idle": "Inaktiv",
     "behind": "Im Rückstand",

@@ -1,0 +1,881 @@
+//! A price is an aid to amount entry only. Accepting a conversion fixes
+//! integer sats. No later quote, sync or price change can modify the payment.
+use super::*;
+use crate::{
+    format::decimal_input as decimal,
+    txdetail::graph::sources::offline,
+    ui::{date_picker, segment, segmented},
+};
+use std::time::{Duration, Instant};
+
+const LATEST: &str = "ui.rates.latest";
+const CALENDAR: &str = "wd-fiat-date";
+const PICKER: date_picker::Access = date_picker::Access {
+    get: |a| a.wallets.detail.date_picker.as_ref(),
+    get_mut: |a| &mut a.wallets.detail.date_picker,
+};
+
+pub(super) struct Editor {
+    pub id: u64,
+    currency: &'static str,
+    historical: bool,
+    day: String,
+    clock: TextEdit,
+    amount: TextEdit,
+    adjustment: TextEdit,
+    discount: bool,
+    requested: Option<Value>,
+    due: Option<Instant>,
+    ticket: Option<Ticket>,
+    live: bool,
+    result: Option<Value>,
+    error: Option<&'static str>,
+}
+
+fn hundredths(input: &str) -> Option<u64> {
+    let v = input.trim();
+    if v.is_empty() || v.len() > 20 {
+        return None;
+    }
+    let (a, b) = match v.split_once(['.', ',']) {
+        Some((a, b)) if (1..=2).contains(&b.len()) => (a, b),
+        Some(_) => return None,
+        None => (v, ""),
+    };
+    if !a.bytes().chain(b.bytes()).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let base = a.parse::<u64>().ok()?.checked_mul(100)?;
+    let frac = match b.len() {
+        0 => 0,
+        1 => b.parse::<u64>().ok()? * 10,
+        _ => b.parse().ok()?,
+    };
+    base.checked_add(frac)
+}
+
+fn minor(c: u64) -> String {
+    decimal(&format!("{}.{:02}", c / 100, c % 100))
+}
+
+fn instant(day: &str, clock: &str) -> Option<String> {
+    let d = date_picker::normalize_date(day)?;
+    let hms = clock.trim().split(':').collect::<Vec<_>>();
+    if !(2..=3).contains(&hms.len()) {
+        return None;
+    }
+    for (i, s) in hms.iter().enumerate() {
+        if s.len() != 2
+            || !s.bytes().all(|c| c.is_ascii_digit())
+            || s.parse::<u8>().ok()? > if i == 0 { 23 } else { 59 }
+        {
+            return None;
+        }
+    }
+    Some(format!(
+        "{d}T{}:{}:{}Z",
+        hms[0],
+        hms[1],
+        hms.get(2).unwrap_or(&"00")
+    ))
+}
+impl Editor {
+    fn new(id: u64, currency: &str) -> Self {
+        let (y, m, d) = date_picker::today_utc();
+        Self {
+            id,
+            currency: if currency == "USD" { "USD" } else { "EUR" },
+            historical: false,
+            day: date_picker::format_iso(y, m, d),
+            clock: TextEdit::new("00:00"),
+            amount: TextEdit::default(),
+            adjustment: TextEdit::default(),
+            discount: false,
+            requested: None,
+            due: None,
+            ticket: None,
+            live: false,
+            result: None,
+            error: None,
+        }
+    }
+    fn args(&self, wallet: &str) -> Option<Value> {
+        let cents = hundredths(&self.amount.text).filter(|n| *n > 0)?;
+        let bps = if self.adjustment.text.trim().is_empty() {
+            0
+        } else {
+            hundredths(&self.adjustment.text)?
+        };
+        if bps > 10000 || (self.discount && bps == 10000) {
+            return None;
+        }
+        let mut p = json!({"currency":self.currency,"minor":cents,"basis_points":if self.discount {-(bps as i64)}else{bps as i64}});
+        if self.historical {
+            p["as_of"] = json!(instant(&self.day, &self.clock.text)?);
+        }
+        Some(json!({"wallet":wallet,"price":p}))
+    }
+    fn current(&self, wallet: &str) -> Option<&Value> {
+        if self.requested.is_none() || self.args(wallet) != self.requested {
+            return None;
+        }
+        self.result.as_ref()
+    }
+}
+
+pub(super) fn dismiss_calendar(a: &mut App) {
+    if a.wallets
+        .detail
+        .date_picker
+        .as_ref()
+        .is_some_and(|p| p.key == CALENDAR)
+    {
+        a.wallets.detail.date_picker = None;
+    }
+}
+pub(super) fn back(a: &mut App) -> bool {
+    if a.wallets
+        .detail
+        .date_picker
+        .as_ref()
+        .is_some_and(|p| p.key == CALENDAR)
+    {
+        dismiss_calendar(a);
+        return true;
+    }
+    a.wallets
+        .detail
+        .draft
+        .as_mut()
+        .is_some_and(|f| f.fiat.take().is_some())
+}
+
+fn active(a: &mut App) -> Option<&mut Editor> {
+    if !quote::composing(a) {
+        return None;
+    }
+    a.wallets.detail.draft.as_mut()?.fiat.as_mut()
+}
+
+pub(super) fn open(a: &mut App, id: u64, tx: &mut Tx) {
+    if !quote::composing(a) {
+        return;
+    }
+    let currency = a.snapshot().map(|s| s.fiat_currency()).unwrap_or_default();
+    let Some(f) = &mut a.wallets.detail.draft else {
+        return;
+    };
+    if f.payment.max || f.fiat.is_some() {
+        return;
+    }
+    let Some(row) = f.payment.row(id) else {
+        return;
+    };
+    let mut ed = Editor::new(id, &currency);
+    if let Some(price) = &row.conversion {
+        ed.currency = if price["currency"] == "USD" {
+            "USD"
+        } else {
+            "EUR"
+        };
+        ed.amount = TextEdit::new(minor(price["minor"].as_u64().unwrap_or_default()));
+        let bps = price["basis_points"].as_i64().unwrap_or_default();
+        if bps != 0 {
+            ed.adjustment = TextEdit::new(minor(bps.unsigned_abs()));
+            ed.discount = bps < 0;
+        }
+        if let Some((date, time)) = price["as_of"].as_str().and_then(|v| v.split_once('T')) {
+            ed.historical = true;
+            ed.day = date.to_owned();
+            ed.clock = TextEdit::new(time.trim_end_matches('Z'));
+        }
+    }
+    f.quote = quote::Quote::default();
+    f.fiat = Some(ed);
+    f.error = None;
+    tx.focus("wd-fiat-value-field", false);
+    tx.scroll_into_view("wd-fiat");
+}
+
+fn accept(a: &mut App, id: u64) {
+    if !quote::composing(a) {
+        return;
+    }
+    let d = &mut a.wallets.detail;
+    let Some(f) = &mut d.draft else {
+        return;
+    };
+    let Some(price) = f
+        .fiat
+        .as_ref()
+        .filter(|ed| ed.id == id)
+        .and_then(|ed| ed.current(&d.wallet))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(n) = price["amount_sat"]
+        .as_u64()
+        .filter(|v| *v > 0 && *v <= bitcoin::Amount::MAX_MONEY.to_sat())
+    else {
+        return;
+    };
+    let btc = f.payment.btc;
+    if let Some(row) = f.payment.row(id) {
+        row.amount = TextEdit::new(if btc { intent::btc(n) } else { n.to_string() });
+        row.conversion = Some(price);
+        f.fiat = None;
+        dismiss_calendar(a);
+    }
+}
+
+fn lookup(a: &mut App, args: Value) {
+    let ticket = a.send_ticket(KIND, args, TAG);
+    if let Some(ed) = active(a) {
+        ed.ticket = Some(ticket);
+        ed.live = false;
+        ed.due = None;
+    }
+}
+
+pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
+    let wallet = &a.wallets.detail.wallet;
+    if !quote::composing(a) {
+        return false;
+    }
+    let Some(ed) = a
+        .wallets
+        .detail
+        .draft
+        .as_mut()
+        .and_then(|f| f.fiat.as_mut())
+    else {
+        return false;
+    };
+    let next = ed.args(wallet);
+    if next != ed.requested {
+        ed.due = next
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_millis(250));
+        ed.requested = next;
+        ed.result = None;
+        ed.ticket = None;
+        ed.live = false;
+        ed.error = None;
+        tx.wake_after(Duration::from_millis(260));
+        return true;
+    }
+    let Some(due) = ed.due else {
+        return false;
+    };
+    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+        tx.wake_after(wait);
+        return false;
+    }
+    if let Some(args) = ed.requested.clone() {
+        lookup(a, args);
+        return true;
+    }
+    false
+}
+
+fn refresh(a: &mut App) {
+    if offline(a) || a.busy.rate_refresh || a.busy.syncing || a.busy.processing {
+        return;
+    }
+    let wallet = a.wallets.detail.wallet.clone();
+    let Some(ed) = active(a) else {
+        return;
+    };
+    let Some(args) = ed.args(&wallet).filter(|_| !ed.historical && !ed.live) else {
+        return;
+    };
+    let pair = format!("BTC-{}", ed.currency);
+    ed.requested = Some(args);
+    ed.result = None;
+    ed.error = None;
+    ed.live = true;
+    ed.due = None;
+    // Do not share the amount, address, time or adjustment with a provider.
+    let ticket = a.send_ticket(LATEST, json!({"pair":pair}), TAG);
+    if let Some(ed) = active(a) {
+        ed.ticket = Some(ticket);
+    }
+}
+
+pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
+    let wallet = a.wallets.detail.wallet.clone();
+    let blocked = offline(a);
+    let Some(ed) = a
+        .wallets
+        .detail
+        .draft
+        .as_ref()
+        .and_then(|f| f.fiat.as_ref())
+    else {
+        return false;
+    };
+    if !ed.ticket.as_ref().is_some_and(|t| t.answers(a)) {
+        return false;
+    }
+    let Some(ed) = active(a) else {
+        return true;
+    };
+    ed.ticket = None;
+    let live = std::mem::take(&mut ed.live);
+    let Some(mut args) = ed
+        .args(&wallet)
+        .filter(|s| Some(s) == ed.requested.as_ref())
+    else {
+        return true;
+    };
+    if live {
+        let q = &r.data["latest"][0];
+        let pair = format!("BTC-{}", ed.currency);
+        if r.kind == LATEST
+            && r.error.is_none()
+            && !blocked
+            && !ed.historical
+            && q["samples"] == 1
+            && q["timestamp"].is_string()
+            && q["source"].is_string()
+            && q["source"] == r.data["source"]
+            && q["pair"] == pair
+            && r.data["pair"] == pair
+        {
+            args["price"]["sample"] = q["timestamp"].clone();
+            args["price"]["provider"] = q["source"].clone();
+            lookup(a, args);
+        } else {
+            ed.error = Some("connections:draft.spotFailed");
+        }
+        return true;
+    }
+    let v = &r.data["price"];
+    if r.kind == KIND
+        && r.error.is_none()
+        && r.data["wallet"] == wallet
+        && ["currency", "basis_points", "minor", "as_of"]
+            .iter()
+            .all(|k| v[*k] == args["price"][*k])
+        && ["rate", "adjusted", "timestamp", "source"]
+            .iter()
+            .all(|k| v[*k].is_string())
+        && v["amount_sat"]
+            .as_u64()
+            .is_some_and(|n| (1..=bitcoin::Amount::MAX_MONEY.to_sat()).contains(&n))
+        && r.data.get("psbt").is_none()
+        && r.data.get("review_id").is_none()
+    {
+        ed.result = Some(v.clone());
+    } else {
+        ed.error = Some(if r.error_detail["code"] == "draft_price_missing" {
+            "connections:draft.priceMissing"
+        } else {
+            "connections:draft.priceInvalid"
+        });
+    }
+    true
+}
+
+pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
+    if let Some(ed) = f.fiat.as_ref().filter(|ed| ed.historical) {
+        date_picker::mount(
+            a,
+            tk,
+            layer,
+            PICKER,
+            CALENDAR,
+            &t("connections:draft.rateDate"),
+            &ed.day,
+            false,
+            |a, date| {
+                if let Some(ed) = active(a) {
+                    ed.day = date;
+                }
+            },
+        );
+    }
+}
+fn input(
+    tk: &Tk,
+    key: &str,
+    label: &str,
+    value: &TextEdit,
+    placeholder: &str,
+    field: fn(&mut Editor) -> &mut TextEdit,
+) -> El {
+    ui::field_frame(tk, key).h(tk.r(2.48)).center_y().child(
+        rune::text_input(value, tk.tbase(550.).mono())
+            .key(format!("{key}-field"))
+            .single_line()
+            .px(tk.r(0.65))
+            .min_w(0.)
+            .grow(1.)
+            .label(t(label))
+            .placeholder(placeholder.to_owned(), tk.muted_fg)
+            .color(tk.fg)
+            .caret(tk.fg, tk.primary.alpha(0.3))
+            .on_edit_opt(move |a: &mut App| Some(field(active(a)?))),
+    )
+}
+
+pub(super) fn scene(f: &mut Form, wallet: &str) {
+    let mut ed = Editor::new(f.payment.payees[0].id, "EUR");
+    ed.historical = true;
+    ed.day = "2026-12-10".into();
+    ed.clock = TextEdit::new("14:30");
+    ed.amount = TextEdit::new("90");
+    ed.adjustment = TextEdit::new(decimal("1.25"));
+    ed.requested = ed.args(wallet);
+    ed.result = Some(json!({"minor":9000,"basis_points":125,"currency":"EUR",
+        "as_of":"2026-12-10T14:30:00Z","timestamp":"2026-12-10T14:30:00Z",
+        "rate":"80000.00","adjusted":"81000.00","source":"manual","amount_sat":111111}));
+    f.fiat = Some(ed);
+}
+
+pub(super) fn moment(v: &str) -> String {
+    match v.strip_suffix('Z') {
+        Some(utc) => utc.replace('T', " ") + " UTC",
+        None => v.to_owned(),
+    }
+}
+pub(super) fn annotation(tk: &Tk, price: &Value) -> El {
+    let code = price["currency"].as_str().unwrap_or_default();
+    let value = minor(price["minor"].as_u64().unwrap_or_default());
+    let rate = decimal(price["adjusted"].as_str().unwrap_or_default());
+    let when = moment(price["timestamp"].as_str().unwrap_or_default());
+    let bps = price["basis_points"].as_i64().unwrap_or_default();
+    let pct = if bps == 0 {
+        String::new()
+    } else {
+        format!(
+            " ({}{} %)",
+            if bps < 0 { "−" } else { "+" },
+            minor(bps.unsigned_abs())
+        )
+    };
+    ui::helper(
+        tk,
+        &format!("{value} {code}  ·  {rate} {code}/BTC{pct}  ·  {when}"),
+    )
+}
+
+pub(super) fn panel(a: &App, tk: &Tk, ed: &Editor) -> El {
+    let money = input(
+        tk,
+        "wd-fiat-value",
+        "connections:draft.fiatValue",
+        &ed.amount,
+        &minor(0),
+        |e| &mut e.amount,
+    );
+    let currencies = segmented(
+        tk,
+        ["EUR", "USD"]
+            .into_iter()
+            .map(|symbol| {
+                segment(
+                    tk,
+                    &format!("wd-{symbol}"),
+                    symbol.to_owned(),
+                    ed.currency == symbol,
+                )
+                .on_press(move |a: &mut App| {
+                    if let Some(ed) = active(a) {
+                        ed.currency = symbol;
+                    }
+                })
+            })
+            .collect(),
+    );
+    let mode = segmented(
+        tk,
+        [false, true]
+            .into_iter()
+            .map(|past| {
+                segment(
+                    tk,
+                    if past { "wd-fiat-then" } else { "wd-fiat-spot" },
+                    t(if past {
+                        "connections:draft.historical"
+                    } else {
+                        "connections:draft.spot"
+                    }),
+                    ed.historical == past,
+                )
+                .on_press(move |a: &mut App| {
+                    dismiss_calendar(a);
+                    if let Some(ed) = active(a) {
+                        ed.historical = past;
+                    }
+                })
+            })
+            .collect(),
+    );
+    let mut group = ui::card(tk)
+        .key("wd-fiat")
+        .padding(tk.r(0.85))
+        .gap(tk.r(0.75))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(tk.r(0.45))
+                .flex_wrap()
+                .child(ui::label(tk, &t("connections:draft.fiatValue")))
+                .child(mode),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.65))
+                .child(money.w(0.).grow(1.))
+                .child(currencies),
+        );
+    if ed.historical {
+        let date = ed.day.clone();
+        let label =
+            date_picker::format_display(&date, crate::i18n::lang()).unwrap_or_else(|| date.clone());
+        group = group.child(
+            row()
+                .key("wd-fiat-datetime")
+                .w_full()
+                .center_y()
+                .flex_wrap()
+                .gap(tk.r(0.6))
+                .child(
+                    button(
+                        tk,
+                        CALENDAR,
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::CLOCK),
+                        &label,
+                        true,
+                    )
+                    .label(format!("{} · {label}", t("connections:draft.rateDate")))
+                    .on_press(move |a: &mut App| {
+                        date_picker::toggle_open(a, PICKER, CALENDAR, &date)
+                    }),
+                )
+                .child(
+                    input(
+                        tk,
+                        "wd-fiat-time",
+                        "connections:draft.rateTime",
+                        &ed.clock,
+                        "12:00",
+                        |e| &mut e.clock,
+                    )
+                    .w(tk.r(7.5)),
+                )
+                .child(text("UTC").font(tk.tsm(500.)).color(tk.muted_fg)),
+        );
+    }
+    let sign = segmented(
+        tk,
+        [false, true]
+            .into_iter()
+            .map(|discount| {
+                segment(
+                    tk,
+                    if discount {
+                        "wd-discount"
+                    } else {
+                        "wd-premium"
+                    },
+                    t(if discount {
+                        "connections:draft.discount"
+                    } else {
+                        "connections:draft.premium"
+                    }),
+                    ed.discount == discount,
+                )
+                .on_press(move |a: &mut App| {
+                    if let Some(ed) = active(a) {
+                        ed.discount = discount;
+                    }
+                })
+            })
+            .collect(),
+    );
+    let adjustment = input(
+        tk,
+        "wd-fiat-bps",
+        "connections:draft.priceAdjustment",
+        &ed.adjustment,
+        "0",
+        |e| &mut e.adjustment,
+    );
+    group = group.child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.55))
+            .flex_wrap()
+            .child(sign)
+            .child(adjustment.w(tk.r(5.5)))
+            .child(text("%").font(tk.tsm(500.)).color(tk.muted_fg)),
+    );
+    let wallet = &a.wallets.detail.wallet;
+    let valid = ed.args(wallet).is_some();
+    let result = ed.current(wallet);
+    group = group.child(crate::wallets::workspace::divider(tk));
+    if let Some(p) = result {
+        let base = decimal(p["rate"].as_str().unwrap_or_default());
+        let source = p["source"].as_str().unwrap_or_default();
+        let ts = moment(p["timestamp"].as_str().unwrap_or_default());
+        let kind = if source == "manual" {
+            t("connections:draft.manualPrice")
+        } else if source == "custom" {
+            t("connections:draft.cache")
+        } else {
+            source.to_owned()
+        };
+        let raw = format!("{base} {}/BTC", ed.currency);
+        group = group
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.5))
+                    .flex_wrap()
+                    .justify_between()
+                    .child(ui::label(tk, &raw))
+                    .child(text(kind).font(tk.txs(500.)).color(tk.muted_fg)),
+            )
+            .child(ui::helper(tk, &ts));
+        if p["basis_points"] != 0 {
+            let price = decimal(p["adjusted"].as_str().unwrap_or_default());
+            group = group.child(ui::detail_row(
+                tk,
+                &t("connections:draft.effectivePrice"),
+                &format!("{price} {}/BTC", ed.currency),
+                ui::Val::Name,
+                None,
+            ));
+        }
+        let older = p["age_seconds"].as_u64().unwrap_or_default();
+        if (ed.historical && p["as_of"] != p["timestamp"]) || (!ed.historical && older > 900) {
+            group = group.child(
+                text(t(if ed.historical {
+                    "connections:draft.priorSample"
+                } else {
+                    "connections:draft.stalePrice"
+                }))
+                .color(tk.warn.text)
+                .font(tk.txs(500.))
+                .wrap()
+                .w_full(),
+            );
+        }
+        group = group.child(ui::helper(tk, &t("connections:draft.priceRounding")));
+    } else {
+        let status = if !valid && ed.amount.text.trim().is_empty() {
+            "connections:draft.priceHint"
+        } else if !valid {
+            "connections:draft.priceInvalid"
+        } else {
+            ed.error.unwrap_or("connections:draft.pricing")
+        };
+        group = group.child(ui::helper(tk, &t(status)));
+    }
+    let mut actions = row()
+        .key("wd-fiat-actions")
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .gap(tk.r(0.5));
+    if !ed.historical && !offline(a) {
+        let enabled =
+            valid && !ed.live && !a.busy.rate_refresh && !a.busy.syncing && !a.busy.processing;
+        let mut b = button(
+            tk,
+            "wd-price-live",
+            Variant::Outline,
+            Size::Xs,
+            Some(&I::REFRESH_CW),
+            &t("connections:draft.refreshSpot"),
+            enabled,
+        );
+        if enabled {
+            b = b.on_press(refresh);
+        }
+        actions = actions.child(b);
+    }
+    let id = ed.id;
+    let mut apply = button(
+        tk,
+        "wd-price-apply",
+        Variant::Default,
+        Size::Sm,
+        None,
+        &result.and_then(|v| v["amount_sat"].as_u64()).map_or_else(
+            || t("connections:draft.applyPrice"),
+            |n| format!("{} · {}", t("connections:draft.applyPrice"), sats(n)),
+        ),
+        result.is_some(),
+    );
+    if result.is_some() {
+        apply = apply.on_press(move |a: &mut App| accept(a, id));
+    }
+    group.child(
+        actions
+            .child(rune::el().grow(1.))
+            .child(
+                button(
+                    tk,
+                    "wd-price-cancel",
+                    Variant::Ghost,
+                    Size::Xs,
+                    None,
+                    &t("common:actions.cancel"),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    back(a);
+                }),
+            )
+            .child(apply),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::page::tests::{offline, payment};
+    use super::*;
+    use crate::app::tests::{answer, inject_ticket};
+
+    #[test]
+    fn exact_minor_units_and_past_utc_time() {
+        for (raw, expected) in [
+            ("0,01", 1),
+            ("01.10", 110),
+            ("12,5", 1250),
+            ("1", 100),
+            ("0", 0),
+        ] {
+            assert_eq!(hundredths(raw), Some(expected));
+        }
+        for raw in [
+            "",
+            ".2",
+            "1.000",
+            "1,002",
+            "1,000.00",
+            "0.",
+            "+1",
+            "-1",
+            "1e1",
+            "18446744073709551615",
+        ] {
+            assert!(hundredths(raw).is_none());
+        }
+        assert_eq!(
+            instant("29.02.2024", "18:02").as_deref(),
+            Some("2024-02-29T18:02:00Z")
+        );
+        assert_eq!(
+            instant("2024-02-29", "18:02:50").as_deref(),
+            Some("2024-02-29T18:02:50Z")
+        );
+        assert!(instant("2025-02-29", "18:02").is_none());
+        for v in ["1:2", "24:00", "12:60", "00:00:60", "20:55Z", "10:10+02:00"] {
+            assert!(instant("2024-12-24", v).is_none());
+        }
+        let mut ed = Editor::new(0, "EUR");
+        ed.amount = TextEdit::new("12,50");
+        ed.adjustment = TextEdit::new("100");
+        assert_eq!(ed.args("w").unwrap()["price"]["basis_points"], 10000);
+        ed.discount = true;
+        assert!(ed.args("w").is_none());
+        ed.adjustment = TextEdit::new("1,25");
+        assert_eq!(
+            ed.args("w").unwrap(),
+            json!({"wallet":"w","price":{"currency":"EUR","minor":1250,"basis_points":-125}})
+        );
+    }
+
+    fn invoice() -> Editor {
+        let mut ed = Editor::new(0, "EUR");
+        ed.historical = true;
+        ed.day = "2024-06-22".into();
+        ed.clock = TextEdit::new("13:00");
+        ed.amount = TextEdit::new("176");
+        ed.requested = ed.args("w");
+        ed
+    }
+
+    #[test]
+    fn conversion_only_applies_after_acceptance_to_the_same_recipient() {
+        for case in [
+            "matching",
+            "currency",
+            "changed",
+            "different_time",
+            "other_slot",
+            "psbt",
+            "canceled",
+            "wrong_wallet",
+            "zero",
+            "edited_after",
+        ] {
+            let mut a = payment();
+            super::super::scene(&mut a, 0);
+            let mut ed = invoice();
+            let (id, ticket) = inject_ticket(&mut a, KIND, TAG);
+            ed.ticket = Some(ticket);
+            let mut data = json!({"wallet":"w","price":{"minor":17600,"basis_points":0,"currency":"EUR","as_of":"2024-06-22T13:00:00Z",
+                 "timestamp":"2024-06-22T12:59:00Z","rate":"80000","adjusted":"80000","source":"manual","amount_sat":220000}});
+            match case {
+                "currency" => ed.currency = "USD",
+                "changed" => ed.adjustment = TextEdit::new("1"),
+                "different_time" => ed.clock = TextEdit::new("11:45"),
+                "psbt" => data["psbt"] = json!([1]),
+                "wrong_wallet" => data["wallet"] = json!("z"),
+                "zero" => data["price"]["amount_sat"] = json!(0),
+                _ => {}
+            }
+            a.wallets.detail.draft.as_mut().unwrap().fiat = Some(ed);
+            if case == "canceled" {
+                assert!(back(&mut a));
+            }
+            answer(&mut a, &id, KIND, data);
+            a.pump();
+            let f = a.wallets.detail.draft.as_mut().unwrap();
+            assert_eq!(f.payment.payees[0].amount.text, "125000");
+            if case == "edited_after" {
+                f.fiat.as_mut().unwrap().clock = TextEdit::new("11:50");
+            }
+            accept(&mut a, u64::from(case == "other_slot"));
+            let f = a.wallets.detail.draft.as_mut().unwrap();
+            assert!(f.review.is_none() && f.pending.is_none());
+            let expected = if case == "matching" {
+                "220000"
+            } else {
+                "125000"
+            };
+            assert_eq!(f.payment.payees[0].amount.text, expected, "{case}");
+            assert!(f.payment.switch(true));
+            let args = f.payment.fields("w").unwrap();
+            assert_eq!(args["amount_sat"], expected);
+            assert!(args.get("price").is_none() && !args.to_string().contains("EUR"));
+        }
+    }
+
+    #[test]
+    fn offline_and_historical_invoices_cannot_start_a_provider_fetch() {
+        let mut a = payment();
+        super::super::scene(&mut a, 0);
+        a.wallets.detail.draft.as_mut().unwrap().fiat = Some(invoice());
+        refresh(&mut a);
+        assert!(a.pending.is_empty());
+        offline(&mut a);
+        active(&mut a).unwrap().historical = false;
+        refresh(&mut a);
+        assert!(a.pending.is_empty());
+    }
+}

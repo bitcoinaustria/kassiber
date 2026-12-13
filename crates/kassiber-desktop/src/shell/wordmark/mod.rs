@@ -234,7 +234,7 @@ fn shape(frame: &Frame, cell: f32, color: Color) -> Shape {
 }
 
 /// The word in its clip: folded, only the K shows (the clip falls mid-gap after it); open, a
-/// point of slack keeps the clip off the R. Rain enters from above the box, so the clip trims it.
+/// point of slack keeps the clip off the last letter. Rain enters from above the box.
 fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool) -> El {
     let w = if folded {
         (grid::K_COLUMNS as f32 + 0.5) * cell
@@ -242,13 +242,28 @@ fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool) -> El {
         grid::COLUMNS as f32 * cell + 1.0
     };
     let (cw, ch) = (grid::COLUMNS as f32 * cell, grid::ROWS as f32 * cell);
+    let label = if cfg!(feature = "pro") && !folded {
+        format!("Kassiber {}", crate::i18n::t("chrome:proEdition"))
+    } else {
+        "Kassiber".to_owned()
+    };
     row()
         .w(w)
         .h(ch)
         .clip_rounded(0.0)
         .role("img")
-        .label("Kassiber")
+        .label(label)
         .child(canvas(shape(frame, cell, color)).size(cw, ch).a11y_hidden())
+}
+
+#[cfg(feature = "pro")]
+pub fn compact_pro(cell: f32, color: Color) -> El {
+    let width = grid::PRO_COLUMNS as f32 * cell;
+    canvas(shape(&grid::pro(), cell, color))
+        .size(width, grid::ROWS as f32 * cell)
+        .min_w(width)
+        .role("img")
+        .label(crate::i18n::t("chrome:proEdition"))
 }
 
 /// "ALPHA" in the wordmark's pixel language (an owner request: the pre-alpha tag reads as part of

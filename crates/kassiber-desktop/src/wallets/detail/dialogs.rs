@@ -87,6 +87,18 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         true,
         false,
     );
+    if crate::wallets::accounts::eligible(app, c) {
+        let l = t("connections:accounts.manage");
+        let anchor = c.id.clone();
+        p.item(
+            menu_item(tk, "wd-menu-accounts", &I::WALLET_CARDS, &l, false, true)
+                .on_press(move |a: &mut App| crate::wallets::accounts::manage(a, &anchor)),
+            "wd-menu-accounts",
+            l,
+            true,
+            false,
+        );
+    }
     if has_descriptor {
         let l = t("connections:detail.reveal.menuItem");
         p.item(

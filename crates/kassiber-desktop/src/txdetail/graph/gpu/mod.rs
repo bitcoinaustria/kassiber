@@ -18,7 +18,7 @@
 pub mod mesh;
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytemuck::{Pod, Zeroable};
@@ -73,17 +73,18 @@ pub fn compositor() -> GlassCompositor {
     GlassCompositor::default()
 }
 
+type CachedMeshes = (Weak<Scene>, Rc<SceneMeshes>);
 thread_local! {
-    static MESH_CACHE: std::cell::RefCell<Option<(usize, Rc<SceneMeshes>)>> = const { std::cell::RefCell::new(None) };
+    static MESH_CACHE: std::cell::RefCell<Option<CachedMeshes>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The meshes for a laid-out scene, kept while the same scene is drawn.
 pub fn meshes_for(scene: &Rc<Scene>) -> Rc<SceneMeshes> {
-    let id = Rc::as_ptr(scene) as usize;
+    let id = Rc::downgrade(scene);
     MESH_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((i, m)) = c.as_ref()
-            && *i == id
+            && i.ptr_eq(&id)
         {
             return m.clone();
         }
@@ -662,20 +663,11 @@ fn texture(
         .create_view(&Default::default())
 }
 
-/// What a target holds: (pose, highlight, theme, background, size, meshes).
-type Drawn = (
-    u32,
-    u32,
-    u32,
-    bool,
-    [u32; 4],
-    (u32, u32),
-    usize,
-    (u32, u32, i64),
-);
+/// The last frame for the meshes currently uploaded to this view.
+type Drawn = (u32, u32, u32, bool, [u32; 4], (u32, u32), (u32, u32, i64));
 
 struct ViewGpu {
-    meshes: usize,
+    meshes: Weak<SceneMeshes>,
     opaque: Option<Buffers>,
     glass: Option<Buffers>,
     sleeves: Option<Buffers>,
@@ -700,7 +692,7 @@ impl ViewGpu {
             })
         };
         ViewGpu {
-            meshes: 0,
+            meshes: Weak::new(),
             opaque: None,
             glass: None,
             sleeves: None,
@@ -823,8 +815,8 @@ impl ViewGpu {
         job: &Job,
         size: (u32, u32),
     ) {
-        let mid = Rc::as_ptr(&job.meshes) as usize;
-        if self.meshes != mid {
+        let mid = Rc::downgrade(&job.meshes);
+        if !self.meshes.ptr_eq(&mid) {
             self.opaque = upload(device, queue, &job.meshes.opaque);
             self.glass = upload(device, queue, &job.meshes.glass);
             self.sleeves = upload(device, queue, &job.meshes.sleeves);
@@ -854,7 +846,6 @@ impl ViewGpu {
             job.dark,
             bg,
             size,
-            mid,
             half,
         );
         if self.drawn == Some(key) {

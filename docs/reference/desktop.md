@@ -448,23 +448,67 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
-The Wallets & sources detail page for a wallet is the wallet's own record, not a
-scoped Overview. Under the header row (refresh and edit/rescan/remove), one
-panel holds its balance, a short fact list (UTXOs, transactions with their
-date span, last sync and backend) and its monthly booked balance from
+**Wallets & sources** shows the balance and trend across the book alongside
+transaction counts, the tax-free split where available and any coverage issues.
+**Add wallet** opens the same searchable connection catalog in both editions.
+Use the category filter next to search, or type to search across categories.
+Select a device or **Wallet export** to see its
+[available connection methods](kassiber-pro.md#add-a-wallet). Both editions
+can read public accounts and share [wallet configurations](kassiber-pro.md#offline-devices-and-recovery)
+from **Signers**. Only Pro can coordinate a payment.
+
+Open an on-chain wallet to work in that wallet.
+Select its name to switch wallets. The picker puts the current account and
+its siblings first, and filters by wallet or account name, type and network
+using the local snapshot. It omits
+balances when values are hidden. **All wallets** returns to the global list.
+The sidebar shows Overview, Transactions, Coins and Details. Supported Bitcoin
+descriptors also have Addresses and Signers. Both editions can inspect
+[signatures on observed payments](kassiber-pro.md#signers-and-history).
+The header shows sync status. The overview pairs the balance with its history
+and any available payment actions. Other wallet views keep a compact balance
+in the header. The overview keeps the four
+latest transactions available even after paging through older ones. Other
+sources keep their existing detail tabs.
+
+Choose **… → Group accounts** to [organize Bitcoin accounts](kassiber-pro.md#group-accounts-under-a-wallet).
+The wallet list counts a group once, even when expanded or filtered.
+The parent shows a combined UTXO balance and 25 transactions per page.
+Expand a payment observed across several accounts to open either side.
+Use **Manage accounts** to add another public account. Address derivation,
+signatures and any Pro payment always belong to one account.
+
+On **Signers**, compare the current signing policy and named keys with
+the local signature history. Each entry keeps the names recorded at the
+time of verification. Each entry counts verified keys. The **Signatures**
+heading on the transaction gives the account rule, such as **2 of 3 keys**.
+The small fraction on a payment row shows progress toward the required
+threshold. A partially signed or fully signed PSBT
+remains separate from evidence in a synced transaction. Open a spending
+row and expand the local check count under **Signatures** to see all
+checks for that transaction. **Verify locally and save** checks the
+witness stored in this account. The expanded entry includes a copyable
+**wtxid** for comparing the exact signed version. The time records when
+this book first verified each distinct proof. It cannot establish who
+operated a device, the time of signing or the order in which the keys
+signed. Pro also shows a saved proposal's own signer names, fingerprints
+and progress on the overview.
+
+The monthly booked balance comes from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
 months the wallet held nothing in show as zero, and the line stays in bitcoin
 for a range with an unpriced month). When the on-chain inventory and the books
-disagree, a card compares the two. One Status card sits under the panel: its
+disagree, a card compares the two. When the Status card shows coverage, its
 header names the source's mode and state, its first row says how far the
 source reaches with the actions that extend it, and every item that needs
 attention follows as a row of its own: no backend (Add backend replaces Sync
 now), the last sync error, a balance check, and transactions marked for
 review, failed or without a price (counted by the wallet-scoped
 `ui.transactions.dashboard` read the Transactions page uses, linking into
-that page filtered to the wallet). Pending transactions (no confirmation time
-yet) are not review items and block no report: they get one quiet row of
-their own. A balance check shows there only when the
+that page filtered to the wallet). The pending count appears beside recent
+transactions on the wallet overview and in its own row elsewhere. Pending
+transactions have no confirmation time yet and do not block a report.
+A balance check shows there only when the
 latest reported balance differs (or waits for the next sync), with its
 reported, booked and difference amounts, or as one quiet row when a stored
 balance (exchange API, holdings check, your own entry) matches; a derived
@@ -479,12 +523,11 @@ that never synced, and a full rescan of all wallets, still include it) shows
 an Archived row with Restore instead of the Behind state, and once it has
 synced instead of the no-backend row and Sync now (until then Refresh all still
 includes it), plus an amber row while it still holds bitcoin; the wallets list puts
-archived wallets that hold nothing last. The Details tab lists every balance check
+archived wallets that hold nothing last. Details lists every balance check
 with View history and Add balance, and the header's More menu has Add
 balance too ([balance checkpoints](balance-checkpoints.md)); the wallets list
 marks a wallet whose latest reported balance differs, and such a wallet is a
-Needs attention condition until a later read shows it matching. Tabs carry
-the rest. Transactions is
+Needs attention condition until a later read shows it matching. Transactions is
 a table of the wallet's transactions (date, type, description, amount, value,
 status) whose rows open in the docked transaction detail; its footer opens the
 full list on the Transactions page. Coins groups the unspent outputs by size
@@ -495,7 +538,7 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
-The Coins tab includes a read-only UTXOs table for chain-backed
+Coins includes a UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
 output inventory, and the table shows current unspent transaction outputs with
 outpoint, amount, confirmation state, receive/change branch/index when known,
@@ -503,9 +546,13 @@ address or safe label, and source freshness. It shows the rows returned by the
 daemon payload a page at a time, reports when that payload is capped, offers
 sorting by size, chain date, confirmations, or outpoint, and can open the UTXO's
 transaction in a configured/public explorer after the same privacy warning used
-by transaction detail explorer links. The table is
-inventory-only: there is no spend, PSBT, signing, broadcast, coin-selection, or
-freeze action.
+by transaction detail explorer links. Standard keeps the table read-only.
+On eligible Bitcoin wallets, [Pro](kassiber-pro.md#send) adds manual coin
+selection and optional BDK suggestions for reviewed transactions. The
+full-window editor supports individual recipients, CSV and TSV batches,
+exact BTC or sat amounts, spot and historical fiat conversion, fee rates
+and absolute fees. Its local preview reuses the transaction detail graph.
+The composer never requests additional graph data.
 Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
 Liquid sources show an unblind blocker unless Kassiber has descriptor material
 that can unblind outputs locally.
@@ -1286,9 +1333,30 @@ on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one
 A refusal, such as a payment ledger already booking the store's Lightning,
 stays in the dialog.
 
+### On-chain wallet overview
+
+Both desktop editions put **Overview**, **Transactions**, **UTXOs** and
+**Details** in the wallet sidebar. The overview shows the balance, its
+booked history and up to four recent transactions. A short history can
+start in the first hour with a single real point. It needs no second month.
+The chart uses the existing local balance report for this wallet, with
+monthly history, at most 93 daily buckets and at most 25 hourly buckets.
+Shorter views reuse these data until the wallet reloads. No provider is
+contacted. Missing market valuations leave the chart in Bitcoin units.
+
+Open **UTXOs** for the inventory and the size and age breakdown. On
+supported descriptors the overview shows the signing threshold and
+counts only. Open a transaction to review the signer names on recorded
+checks or **Signers** to manage the wallet's keys. Pro adds external
+signing, [fee estimates and acceleration](kassiber-pro.md#confirmation-estimates)
+where supported. The standard desktop remains watch-only.
+
 ### Connection detail: Status card
 
-The card sits under the balance panel, above an exchange's sync card. Its header
+On-chain wallets keep full source coverage and its controls in **Details**.
+The overview keeps the last sync in the header, links to scan warnings and
+still shows actionable errors and reconciliation issues. Other sources keep
+the card under the balance panel, above an exchange's sync card. Its header
 and first row are the source's coverage (`crates/kassiber-desktop/src/wallets/sources.rs`);
 the rows after it are the page's attention items (`wallets/detail/notices.rs`) and
 its balance check (`wallets/checks.rs`), each as one flat row in its tone with
@@ -1329,6 +1397,16 @@ day; a later date shows which days stay unattested. Scan-bound warnings appear a
 the gap from its date on; clearing it asks again.
 
 ### Add connection: key or file
+
+In both editions, choosing public signer setup from **Add connection**
+opens a full-window page for the policy, signers and address checks.
+Both editions can load a signed BSMS key per signer and export the public
+coordinator file during wallet review. Pro uses the same layout for
+**Create Transaction** and **Sign Transaction**. Review offers direct PSBT
+export. Signing keeps USB and external exchange visible together. Back
+steps through the current task without changing page history. Closing
+restores the wallet or list. See [wallet setup](kassiber-pro.md#add-a-wallet)
+and [external signing](kassiber-pro.md#exchange-with-another-wallet).
 
 Where a provider offers both an API and a CSV (the catalog pairs them:
 `file_source_id` in `crates/kassiber-desktop/src/wallets/add/meta.rs`; Binance today),

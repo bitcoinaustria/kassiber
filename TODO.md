@@ -6,6 +6,34 @@ working rules and verification live in [AGENTS.md](AGENTS.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). Remove completed tasks after preserving any
 lasting contract in its owning reference. Git history retains prior checkpoints.
 
+## Kassiber Pro
+
+- [ ] Add a local contact book for Bitcoin payments. Let users search by
+  name and choose a network-specific address for a single recipient or
+  a batch row. Support multiple addresses per contact, flag changed or
+  previously used addresses and reject network mismatches. Show the full
+  address alongside the name at review. Test that editing a contact leaves
+  existing drafts and signed transactions unchanged.
+- [ ] Extend the single saved [Pro draft](docs/reference/kassiber-pro.md)
+  with atomic input and change reservations. Test competing proposals,
+  restart, cancellation, reorgs and externally spent inputs before enabling
+  multiple outstanding drafts.
+- [ ] Verify cross-wallet files, PSBT v2, BSMS, animated BBQr, BC-UR and USB exchange with physical single-sig and multisig
+  devices on test funds. Check at least two account indices from each
+  device and match the receive and change paths after grouping and
+  restoration. Document models, firmware, network support, policy
+  registration, receive and change address display, BitBox02 and Trezor
+  BIP137 proofs, rejection and disconnect behavior. Review the signing and
+  broadcast path independently before recommending it for real funds.
+- [ ] Verify Trezor WebUSB BIP48 signing and address display on physical
+  devices, including rejection, interrupted signing and firmware limits
+  on large batches. The Rust client has an offline protocol replay test.
+- [ ] Evaluate native Rust support for KeepKey, OneKey, additional device
+  address display paths, encrypted BSMS and BIP322 proofs. Test wallet
+  recovery and fee replacement before adding those actions.
+- [ ] Revisit [Greenhold](https://github.com/benknab/greenhold) later for
+  private proofs of Bitcoin holdings and independent verification.
+
 ## Python removal
 
 Since the stack's B8 layer the Rust binary has production authority, and

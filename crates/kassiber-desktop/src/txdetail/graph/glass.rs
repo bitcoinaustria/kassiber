@@ -199,18 +199,19 @@ fn strand_points(l: &Line) -> Vec<[f64; 2]> {
     pts
 }
 
+type CachedLayout = (std::rc::Weak<Payload>, bool, std::rc::Rc<Scene>);
 thread_local! {
-    static CACHE: std::cell::RefCell<Option<(usize, bool, std::rc::Rc<Scene>)>> = const { std::cell::RefCell::new(None) };
+    static CACHE: std::cell::RefCell<Option<CachedLayout>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The layout for a payload, kept while the same payload is drawn (views re-run on every
-/// hover and drag step; the payload is shared by `Rc`, so its address identifies it).
+/// hover and drag step). A weak identity prevents a later allocation reusing a freed address.
 pub fn layout_cached(g: &std::rc::Rc<Payload>, hide: bool) -> std::rc::Rc<Scene> {
-    let id = std::rc::Rc::as_ptr(g) as usize;
+    let id = std::rc::Rc::downgrade(g);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((i, h, s)) = c.as_ref()
-            && *i == id
+            && i.ptr_eq(&id)
             && *h == hide
         {
             return s.clone();

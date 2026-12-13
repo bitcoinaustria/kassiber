@@ -95,6 +95,7 @@ fn textarea(
         .px(tk.r(0.75))
         .py(tk.r(0.5))
         .min_h(inner_min_h)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(name.to_owned())
         .on_edit(access)
@@ -113,6 +114,9 @@ fn textarea(
         });
     if let Some(p) = placeholder {
         f = f.placeholder(p.to_owned(), tk.muted_fg);
+    }
+    if key == "connection-address-list" {
+        f = f.replace_ranges(crate::ui::address::list_ranges(&edit.text));
     }
     let fill = if tk.dark {
         tk.input.alpha(tk.input.a * 0.3)
@@ -1136,10 +1140,11 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
                         .w(tk.r(8.0)),
                 )
                 .child(
-                    text(address.clone())
+                    crate::ui::address::text(address)
                         .font(tk.txs(400.0).mono())
                         .color(tk.fg)
-                        .truncate()
+                        .wrap()
+                        .w(0.)
                         .grow(1.0)
                         .min_w(0.0),
                 )
@@ -1168,6 +1173,110 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
     ))
 }
 
+fn open_wallet_file(a: &mut App, tx: &mut Tx) {
+    use crate::wallets::airgap::{self, Purpose};
+    let binding = |a: &App| (a.book_generation, st(a).form_gen, st(a).preview_gen);
+    let initial = binding(a);
+    tx.open_file(
+        rune::FileDialogOptions::default(),
+        move |a: &mut App, result, _: &mut Tx| {
+            if initial != binding(a)
+                || a.locked
+                || a.prefs.hide_sensitive()
+                || !a.ov.add_open
+                || st(a).step != super::Step::Setup
+                || super::submitting(a)
+                || matches!(result, Ok(None))
+            {
+                return;
+            }
+            let material = result
+                .ok()
+                .flatten()
+                .and_then(|path| airgap::read(&path, Purpose::Wallet))
+                .and_then(|b| String::from_utf8(b).ok())
+                .filter(|s| {
+                    !matches!(
+                        wallet_material::detect(s).kind,
+                        wallet_material::Kind::Empty | wallet_material::Kind::Unknown
+                    )
+                });
+            if let Some(material) = material {
+                stm(a).setup_error = None;
+                super::on_material_scanned(a, material);
+            } else {
+                stm(a).setup_error = Some(t("connections:pro.badWalletFile"));
+            }
+        },
+    );
+}
+
+fn account_choices(a: &mut App) {
+    if a.locked
+        || a.prefs.hide_sensitive()
+        || !a.ov.add_open
+        || super::submitting(a)
+        || st(a).step != super::Step::Setup
+        || selected(a).id != "descriptor"
+    {
+        return;
+    }
+    let raw = &st(a).form.wallet_material.text;
+    if raw.len() > 1024 * 1024 || wallet_material::private_fields(raw) {
+        return;
+    }
+    let Ok(data) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    let Some(rows) = data.as_array().or_else(|| data["descriptors"].as_array()) else {
+        return;
+    };
+    // Share only the fields needed to identify branches. Do not copy labels,
+    // wallet metadata, passphrases or other key stores into the request.
+    let rows = rows
+        .iter()
+        .map(|v| {
+            let mut row = serde_json::json!({});
+            for k in ["desc", "descriptor", "active", "internal"] {
+                if let Some(value) = v.get(k) {
+                    row[k] = value.clone()
+                }
+            }
+            row
+        })
+        .collect::<Vec<_>>();
+    let ticket = a.send_ticket(
+        crate::wallets::pro::CONFIG,
+        serde_json::json!({"action":"accounts","descriptors":rows}),
+        "wallets.add.accounts",
+    );
+    stm(a).setup_error = None;
+    stm(a).accounts_request = Some((a.book_generation, ticket));
+}
+fn choose_account(a: &mut App, index: usize, generation: u64) {
+    if !a.ov.add_open
+        || a.locked
+        || a.prefs.hide_sensitive()
+        || super::submitting(a)
+        || st(a).preview_gen != generation
+        || st(a).step != super::Step::Setup
+        || selected(a).id != "descriptor"
+    {
+        return;
+    }
+    let Some(row) = st(a).accounts.get(index) else {
+        return;
+    };
+    let Some(receive) = row["descriptor"].as_str() else {
+        return;
+    };
+    let mut material = receive.to_owned();
+    if let Some(change) = row["change_descriptor"].as_str() {
+        material.push('\n');
+        material.push_str(change);
+    }
+    super::on_material_scanned(a, material);
+}
 fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &st(app).form;
     let mut out = vec![
@@ -1211,6 +1320,22 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             )
             .on_press(move |a: &mut App| scanner::open(a, title.clone())),
         );
+    let scan_row = if !app.prefs.hide_sensitive() && selected(app).id == "descriptor" {
+        scan_row.flex_wrap().child(
+            button(
+                tk,
+                "load-wallet-export",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::FILE_INPUT),
+                &t("connections:draft.walletFile"),
+                true,
+            )
+            .on_press(open_wallet_file),
+        )
+    } else {
+        scan_row
+    };
     let mut wm = col()
         .w_full()
         .gap(tk.r(0.5))
@@ -1231,10 +1356,61 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 s.preview_addresses = None;
                 s.preview_error = None;
                 s.preview_pending = false;
+                s.accounts.clear();
+                s.accounts_request = None;
                 s.preview_gen += 1;
                 s.preview_req = None;
             }),
         ));
+    if !app.prefs.hide_sensitive()
+        && (f.wallet_material.text.contains("\"descriptors\"")
+            || (f.wallet_material.text.trim_start().starts_with('[')
+                && f.wallet_material.text.contains("\"desc\"")))
+        && selected(app).id == "descriptor"
+    {
+        let generation = st(app).preview_gen;
+        let label = t("connections:pro.chooseAccount");
+        let choices = if st(app).accounts.is_empty() {
+            button(
+                tk,
+                "choose-accounts",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::WALLET_CARDS),
+                &label,
+                st(app).accounts_request.is_none(),
+            )
+            .on_press(account_choices)
+        } else {
+            let placeholder = t("connections:pro.selectAccount");
+            let mut options = vec![(String::new(), placeholder.clone(), false)];
+            options.extend(st(app).accounts.iter().enumerate().map(|(index, account)| {
+                let description = format!(
+                    "{} · {}   {}",
+                    index + 1,
+                    account["kind"].as_str().unwrap_or_default(),
+                    account["origin"].as_str().unwrap_or_default()
+                );
+                (index.to_string(), description, true)
+            }));
+            native_select(
+                app,
+                tk,
+                layer,
+                "pick-public-account",
+                &placeholder,
+                options,
+                "",
+                true,
+                move |a, v| {
+                    if let Ok(index) = v.parse() {
+                        choose_account(a, index, generation)
+                    }
+                },
+            )
+        };
+        wm = wm.child(choices);
+    }
     if let Some(fb) = material_feedback(app, tk) {
         wm = wm.child(fb);
     }
@@ -1270,6 +1446,8 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 s.preview_addresses = None;
                 s.preview_error = None;
                 s.preview_pending = false;
+                s.accounts.clear();
+                s.accounts_request = None;
                 s.preview_gen += 1;
                 s.preview_req = None;
             },
@@ -1534,6 +1712,7 @@ fn address_list_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 
 /// `applyAddressInput`: scrub pasted key material out of the address list.
 fn apply_address_input(a: &mut App) {
+    crate::ui::address::normalize_list(&mut stm(a).form.address_list);
     let raw = stm(a).form.address_list.text.clone();
     let stripped = address_list::strip_key_material(&raw);
     let removed = stripped.private_keys + stripped.public_keys > 0;

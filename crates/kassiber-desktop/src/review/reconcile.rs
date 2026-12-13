@@ -779,6 +779,8 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     k.c.hover = Color::TRANSPARENT;
     k.ty.ui = tk.txs(400.0).mono();
     let area = TextArea::new(&rc.input)
+        .replace_ranges(crate::ui::address::list_ranges(&rc.input.text))
+        .on_change(|a: &mut App, _| crate::ui::address::normalize_list(&mut a.review.rc.input))
         .label(title.clone())
         .placeholder(t("review:reconcile.placeholder"))
         .rows(if side_by_side { 16 } else { 8 })
@@ -1235,6 +1237,11 @@ fn results_column(
             }
         );
         let copy_value = input.clone();
+        let input = if matches!(s(r, "type").as_str(), "address" | "silent_payment_address") {
+            crate::ui::address::grouped(&input)
+        } else {
+            input
+        };
         let input_cell = col()
             .p_cell(tk)
             .child(

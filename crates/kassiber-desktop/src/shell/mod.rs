@@ -1049,6 +1049,29 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
     let folded = nav_folded(app, cx);
+    let task = crate::wallets::focused(app);
+    let (body, bar) = if task {
+        (
+            page,
+            titlebar::wallet_task(app, tk, cx.chrome_insets(), layer),
+        )
+    } else {
+        (
+            page_body(app, cx, tk, page, layer, folded),
+            titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer),
+        )
+    };
+    frame(app, cx, tk, body, bar, layer)
+}
+
+fn page_body(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    page: El,
+    layer: &mut Vec<El>,
+    folded: bool,
+) -> El {
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk)
     } else if app.locked {
@@ -1148,6 +1171,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     }
     body = body.child(
         col()
+            .key("sh-page-column")
             .grow(1.0)
             .min_w(0.0)
             .h_full()
@@ -1162,6 +1186,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     {
         body = body.child(crate::assistant::right_panel(app, cx, tk));
     }
+    body
+}
+
+fn frame(app: &App, cx: &mut Cx<App>, tk: &Tk, body: El, bar: El, layer: &mut Vec<El>) -> El {
     // A press outside a non-modal popover (on anything that isn't a control) closes it; only
     // while one is open, so the window isn't a pressable group otherwise.
     let non_modal_open = matches!(
@@ -1178,14 +1206,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             s.shell.window_h = r[3];
         })
         .child(skip_link(app, tk, layer))
-        .child(titlebar::view(
-            app,
-            tk,
-            cx.chrome_insets(),
-            folded,
-            is_narrow,
-            layer,
-        ))
+        .child(bar)
         .child(body);
     // The mouse's Back and Forward buttons go back and forward anywhere (`crate::nav`). That
     // makes the root pressable: named "Close" while a press on it closes a popover, otherwise

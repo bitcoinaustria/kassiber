@@ -451,7 +451,16 @@ fn main() {
         } else {
             &[]
         },
-        ..AppSpec::new("Kassiber", persist::window::FALLBACK_SIZE, App::new, view)
+        ..AppSpec::new(
+            if cfg!(feature = "pro") {
+                "Kassiber Pro"
+            } else {
+                "Kassiber"
+            },
+            persist::window::FALLBACK_SIZE,
+            App::new,
+            view,
+        )
     })
     .font_smoothing(rune::FontSmoothing::Off)
     // The shell draws its own 40 pt title bar (WINDOW_TITLEBAR_HEIGHT_PX). Declaring it gives the

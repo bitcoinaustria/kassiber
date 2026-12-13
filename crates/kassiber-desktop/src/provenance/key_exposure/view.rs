@@ -595,10 +595,11 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
     let open = is_open(app, &id);
     let r = risk(a);
     let kind = s(a, "script_type").unwrap_or("");
-    let shown = s(a, "address")
-        .or_else(|| s(a, "script_pubkey"))
-        .unwrap_or("")
-        .to_owned();
+    let address = s(a, "address");
+    let raw = address.or_else(|| s(a, "script_pubkey")).unwrap_or("");
+    let shown = address
+        .map(crate::ui::address::grouped)
+        .unwrap_or_else(|| raw.to_owned());
     let small = tk.txs(400.0);
     let received = n(a, "receive_count");
     let counts = tr(
@@ -680,7 +681,9 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                 .min_w(0.0)
                 .gap(tk.r(0.125))
                 .child(address_text(
-                    middle(&shown, 18, 12),
+                    address
+                        .map(crate::ui::address::short)
+                        .unwrap_or_else(|| middle(&shown, 18, 12)),
                     tk.tsm(500.0).mono(),
                     tk.fg,
                     hide,
@@ -737,7 +740,7 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             } else {
                 "keyExposure:row.copyScript"
             }),
-            shown.clone(),
+            raw.to_owned(),
         ));
     let mut c = col().key(format!("ke-item-{i}")).w_full().role("listitem");
     if i > 0 {
@@ -924,7 +927,11 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             let value = if hide {
                 address_text(addr.to_owned(), tk.tsm(400.0).mono(), tk.fg, true, None)
             } else {
-                mono_wrap(tk, addr)
+                crate::ui::address::text(addr)
+                    .font(tk.tsm(400.).mono())
+                    .color(tk.fg)
+                    .wrap()
+                    .w_full()
             };
             body = body.child(fact(tk, t("keyExposure:row.address"), value));
         }

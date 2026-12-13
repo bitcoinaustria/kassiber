@@ -19,6 +19,7 @@ pub mod btcpay;
 pub mod camera;
 pub mod coinos;
 pub mod exchange;
+pub(super) mod hardware;
 pub mod ledger_preview;
 pub mod libs;
 pub mod meta;
@@ -279,6 +280,7 @@ pub struct State {
     pub ledger: ledger_preview::State,
     pub scanner: scanner::State,
     pub step: Step,
+    pub(super) method: Option<(&'static str, hardware::Method)>,
     pub form: Form,
     /// The source the form was built for.
     pub form_for: &'static str,
@@ -306,6 +308,8 @@ pub struct State {
     pub preview_error: Option<String>,
     pub preview_pending: bool,
     /// Bumped whenever wallet material / script type / form resets, dropping stale preview replies.
+    accounts: Vec<Value>,
+    accounts_request: Option<(u64, crate::app::Ticket)>,
     pub preview_gen: u64,
     pub preview_req: Option<(u64, Option<submit::Sent>)>,
     /// Key material removed from the address list: (private, public).
@@ -600,6 +604,8 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.preview_addresses = None;
     s.preview_error = None;
     s.preview_pending = false;
+    s.accounts.clear();
+    s.accounts_request = None;
     s.preview_gen += 1;
     s.preview_req = None;
     s.core_detection = None;
@@ -645,6 +651,8 @@ pub fn close(app: &mut App) {
     }
     app.ov.add_open = false;
     let s = stm(app);
+    s.accounts.clear();
+    s.accounts_request = None;
     s.select = None;
     s.date_picker = None;
     s.required_hint = None;
@@ -672,11 +680,17 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 /// The scanner's result (`onMaterialScanned`).
 pub fn on_material_scanned(app: &mut App, material: String) {
     let s = stm(app);
+    if libs::wallet_material::private_fields(&material) {
+        s.setup_error = Some(t("connections:pro.badWalletFile"));
+        return;
+    }
     s.form.wallet_material = TextEdit::new(&material);
     s.form.script_type.clear();
     s.preview_addresses = None;
     s.preview_error = None;
     s.preview_pending = false;
+    s.accounts.clear();
+    s.accounts_request = None;
     s.preview_gen += 1;
     s.preview_req = None;
     s.errors.remove("walletMaterial");
@@ -684,6 +698,11 @@ pub fn on_material_scanned(app: &mut App, material: String) {
 
 /// `canContinue`.
 fn can_continue(app: &App, src: &Source) -> bool {
+    if hardware::selected(app, src.id)
+        .is_some_and(|m| m != hardware::Method::Import || matches!(src.id, "jade" | "specter-diy"))
+    {
+        return true;
+    }
     let m = meta(src.id);
     !src.planned
         && (m.kind() != SetupKind::Planned || m.forward_to.is_some())
@@ -693,11 +712,23 @@ fn can_continue(app: &App, src: &Source) -> bool {
 /// Continue: advance to the setup step (the forward target's for brand sources) without
 /// submitting or showing validation errors on an untouched form.
 fn continue_to_setup(app: &mut App) {
-    let src = selected(app);
+    let Some(src) = picker::choice(app, &picker::visible(app)) else {
+        return;
+    };
+    if let Some(method) = hardware::selected(app, src.id)
+        && method != hardware::Method::Import
+    {
+        super::pro::from_catalog(app, src.id, method);
+        return;
+    }
     if !can_continue(app, src) {
         return;
     }
-    let target = meta(src.id).forward_to.and_then(source).unwrap_or(src);
+    let target = if matches!(src.id, "jade" | "specter-diy") {
+        source("descriptor").unwrap_or(src)
+    } else {
+        meta(src.id).forward_to.and_then(source).unwrap_or(src)
+    };
     app.ov.add_selected = Some(target.id);
     if st(app).form_for != target.id {
         reset_form(app, target);
@@ -729,31 +760,46 @@ pub fn choose_source_mode(app: &mut App, id: &'static str) {
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    let win_w = cx
+        .layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or(if app.shell.window_w > 0. {
+            app.shell.window_w
+        } else {
+            1440.
+        });
     let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
-    let width = max_w.min(win_w - tk.r(2.0));
-    let height = 740.0f32.min(crate::shell::dialog_max_h(tk, win_h));
+    let width = (if st(app).step == Step::Source {
+        max_w.min(860.)
+    } else {
+        max_w
+    })
+    .min(win_w - tk.r(2.0));
+    let height = (if st(app).step == Step::Source {
+        614.0f32
+    } else {
+        740.0f32
+    })
+    .min(crate::shell::dialog_max_h(tk, win_h));
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;
     let busy = submitting(app);
+    let shown = if setup_step {
+        vec![]
+    } else {
+        picker::visible(app)
+    };
+    let choice = picker::choice(app, &shown);
 
     // Header: `px-5 pt-5 pb-4 pr-12`, title `text-lg leading-none font-semibold`, `gap-2`.
     let title = if setup_step {
         tr("connections:add.setupTitle", &[("title", &src.title())])
     } else {
         t("connections:add.title")
-    };
-    let desc = if setup_step {
-        t("connections:add.setupDescription")
-    } else {
-        t("connections:add.description")
     };
     let header = col()
         .w_full()
@@ -768,13 +814,17 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.fg)
                 .role("heading"),
         )
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg));
+        .children(setup_step.then(|| {
+            text(t("connections:add.setupDescription"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+        }));
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
     let body_inner = if setup_step {
         setup::body(app, cx, tk, &mut popups)
     } else {
-        picker::body(app, cx, tk)
+        picker::body(app, cx, tk, &shown, choice, width, &mut popups)
     };
     let mut body = col()
         .w_full()
@@ -849,14 +899,14 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             b
         }
     } else {
-        let ready = can_continue(app, src);
+        let ready = choice.is_some_and(|s| can_continue(app, s));
         let b = button(
             tk,
             "add-continue",
             Variant::Default,
             Size::Sm,
             None,
-            &t(if !src.planned {
+            &t(if !choice.is_some_and(|s| s.planned) {
                 "connections:add.continue"
             } else {
                 "connections:add.plannedLabel"
@@ -1068,6 +1118,32 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag == "wallets.add.accounts" {
+        if st(app)
+            .accounts_request
+            .as_ref()
+            .is_some_and(|(book, t)| *book == app.book_generation && t.answers(app))
+        {
+            stm(app).accounts_request = None;
+            if app.ov.add_open
+                && !app.locked
+                && !app.prefs.hide_sensitive()
+                && st(app).step == Step::Setup
+                && selected(app).id == "descriptor"
+                && !submitting(app)
+            {
+                if let Some(rows) = r.data["accounts"]
+                    .as_array()
+                    .filter(|v| !v.is_empty() && v.len() <= 512)
+                {
+                    stm(app).accounts = rows.clone();
+                } else {
+                    stm(app).setup_error = Some(t("connections:pro.accountError"))
+                }
+            }
+        }
+        return;
+    }
     btcpay::on_reply(app, tag, r);
     coinos::on_reply(app, tag, r);
     exchange::on_reply(app, tag, r);
@@ -1373,6 +1449,90 @@ mod tests {
         assert_eq!(zone_name("CET-1CEST,M3.5.0,M10.5.0/3"), "");
         assert_eq!(zone_name("/usr/share/zoneinfo/Europe/Vienna"), "");
         assert_eq!(zone_name(""), "");
+    }
+
+    #[test]
+    fn search_continue_uses_the_visible_preview_and_never_opens_a_hidden_result() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        open(&mut a, None);
+        a.ov.add_search = TextEdit::new("no-such-wallet-321");
+        continue_to_setup(&mut a);
+        assert_eq!(st(&a).step, Step::Source);
+        assert!(a.ov.add_open);
+        a.ov.add_search = TextEdit::new("address-list");
+        continue_to_setup(&mut a);
+        assert_eq!(st(&a).step, Step::Setup);
+        assert_eq!(selected(&a).id, "address-list");
+    }
+
+    #[test]
+    fn the_catalog_keeps_the_standard_entry_point_and_hides_device_only_rows_when_masked() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        open(&mut a, None);
+        let devices = |a: &App| {
+            picker::visible(a)
+                .iter()
+                .filter(|s| matches!(s.id, "jade" | "specter-diy"))
+                .count()
+        };
+        assert_eq!(devices(&a), 2);
+        assert_eq!(selected(&a).id, "descriptor");
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert_eq!(devices(&a), 0);
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.locked = true;
+        assert_eq!(devices(&a), 0);
+        a.locked = false;
+        open_history(&mut a, None);
+        a.ov.add_search = TextEdit::new("USB");
+        assert_eq!(devices(&a), 0);
+    }
+
+    #[test]
+    fn each_usb_model_has_one_catalog_entry_and_only_continue_opens_policy() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        a.navigate("/connections");
+        open(&mut a, None);
+        let all = picker::visible(&a);
+        for model in super::super::usb::DEVICES.into_iter().flatten() {
+            assert_eq!(all.iter().filter(|s| s.id == model.source()).count(), 1);
+            a.ov.add_search = TextEdit::new(model.label());
+            let found = picker::choice(&a, &picker::visible(&a)).unwrap();
+            assert_eq!(found.id, model.source());
+            assert_eq!(
+                hardware::selected(&a, found.id),
+                Some(hardware::Method::Usb(model))
+            );
+        }
+        assert_eq!(hardware::selected(&a, "specter"), None);
+        assert!(!a.wallets.pro.open);
+        continue_to_setup(&mut a);
+        assert!(a.wallets.pro.open);
+        assert!(!a.ov.add_open);
+        assert!(!submitting(&a));
+    }
+
+    #[test]
+    fn device_import_choices_keep_the_original_setup_targets() {
+        for (id, target) in [
+            ("ledger", "ledger"),
+            ("trezor", "descriptor"),
+            ("coldcard", "descriptor"),
+            ("foundation-passport", "descriptor"),
+        ] {
+            let mut a = crate::app::tests::quiet_app();
+            a.locked = false;
+            open(&mut a, None);
+            a.ov.add_selected = Some(id);
+            a.wallets.add.method = Some((id, hardware::Method::Import));
+            continue_to_setup(&mut a);
+            assert!(!a.wallets.pro.open);
+            assert_eq!(st(&a).step, Step::Setup);
+            assert_eq!(selected(&a).id, target);
+        }
     }
 
     #[test]

@@ -265,6 +265,17 @@ pub fn signed_msat_sats(msat: i128) -> String {
     }
 }
 
+/// Localize an exact decimal without grouping or parsing it as a float.
+/// The editor retains every significant and trailing digit.
+#[cfg(feature = "pro")]
+pub fn decimal_input(s: &str) -> String {
+    use crate::i18n::Lang;
+    match crate::i18n::lang() {
+        Lang::De | Lang::DeDe => s.replace('.', ","),
+        Lang::En | Lang::DeCh => s.to_owned(),
+    }
+}
+
 /// Plain count in the UI locale (`en`): `1,234`.
 pub fn count(n: usize) -> String {
     count_in(n, crate::i18n::lang())

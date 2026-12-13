@@ -150,13 +150,23 @@ fn io_row(c: &Ctx, p: &Payload, n: &Node, side: Side, v: View) -> El {
         c.hide,
         p.transaction.as_ref().and_then(|t| t.block_height),
     );
-    let reference = crate::ui::sensitive(
-        model::detail_reference(n, c.hide),
-        tk.txs(500.0).mono(),
-        tk.fg,
-        c.hide,
-    )
-    .truncate();
+    let reference = if !c.hide
+        && let Some(value) = n.address.as_deref().filter(|v| !v.is_empty())
+    {
+        crate::ui::address::text(value)
+            .font(tk.txs(500.).mono())
+            .color(tk.fg)
+            .wrap()
+            .w_full()
+    } else {
+        crate::ui::sensitive(
+            model::detail_reference(n, c.hide),
+            tk.txs(500.0).mono(),
+            tk.fg,
+            c.hide,
+        )
+        .truncate()
+    };
     let mut meta_row = row().w_full().flex_wrap().gaps(2.0, tk.r(0.5));
     for (i, m) in meta.into_iter().enumerate() {
         let narrow = c.app.shell.window_w > 0.0 && c.app.shell.window_w < 640.0;

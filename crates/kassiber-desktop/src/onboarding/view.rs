@@ -267,7 +267,14 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     for (glyph, key) in [
         (&I::DATABASE, "localDatabase"),
         (&I::LOCK_KEYHOLE, "encrypted"),
-        (&I::EYE, "watchOnly"),
+        (
+            &I::EYE,
+            if cfg!(feature = "pro") {
+                "externalSigning"
+            } else {
+                "watchOnly"
+            },
+        ),
     ] {
         let s = t(&format!("onboarding:start.highlights.{key}.title"));
         highlights = highlights.child(

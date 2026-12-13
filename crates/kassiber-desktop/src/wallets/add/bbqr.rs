@@ -151,7 +151,7 @@ fn decode_base32(v: &str) -> Result<Vec<u8>, String> {
 }
 
 /// `decodeBbqrBytes`: the frames joined in index order, then decoded per the first's encoding.
-fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
+pub(in crate::wallets) fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
     let mut frames = Vec::with_capacity(parts.len());
     for p in parts {
         frames.push(parse_frame(p).ok_or("Could not decode malformed BBQR frames.")?);
@@ -165,8 +165,11 @@ fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
     let raw = match encoding {
         'H' => decode_hex(&payload)?,
         '2' => decode_base32(&payload)?,
-        'Z' => miniz_oxide::inflate::decompress_to_vec(&decode_base32(&payload)?)
-            .map_err(|_| "invalid stored block lengths".to_owned())?,
+        'Z' => miniz_oxide::inflate::decompress_to_vec_with_limit(
+            &decode_base32(&payload)?,
+            512 * 1024,
+        )
+        .map_err(|_| "invalid stored block lengths".to_owned())?,
         other => return Err(format!("BBQR encoding {other} is not supported.")),
     };
     Ok((file_type, raw))

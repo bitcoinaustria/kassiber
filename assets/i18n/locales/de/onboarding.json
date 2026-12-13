@@ -311,6 +311,9 @@
       "encrypted": {
         "title": "Standardmäßig verschlüsselt"
       },
+      "externalSigning": {
+        "title": "Nur externe Signaturen"
+      },
       "watchOnly": {
         "title": "Watch-only"
       }

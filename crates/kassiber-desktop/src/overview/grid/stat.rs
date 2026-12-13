@@ -51,6 +51,7 @@ pub struct Stat {
     figure: Figure,
     line: Option<Line>,
     spark: Option<(Vec<f64>, Color)>,
+    trend_height: Option<f32>,
     fade: f32,
     action: Option<(&'static str, String, crate::app::Handler)>,
     help: Option<String>,
@@ -77,6 +78,7 @@ impl Stat {
             },
             line: None,
             spark: None,
+            trend_height: None,
             fade: 1.0,
             action: None,
             help: None,
@@ -105,6 +107,73 @@ impl Stat {
         let mut s = Stat::new(key, glyph, label, "");
         s.loading = true;
         s
+    }
+
+    /// A larger figure for the primary balance, with its own trend.
+    pub fn primary(mut self, app: &App, tk: &Tk, width: f32) -> El {
+        let inner = width - 2. * frame::pad(tk);
+        self.trend_height = Some(tk.r(3.2));
+        let style = frame::figure(tk, if inner >= tk.r(25.) { 2.25 } else { 1.8 });
+        tile(app, tk, self, style, inner, false).w(width)
+    }
+
+    /// One secondary fact beside the primary balance. Mask the caption detail
+    /// and value independently, just as on the full tile.
+    pub fn compact(self, app: &App, tk: &Tk) -> El {
+        let hide = app.prefs.hide_sensitive();
+        let mut info = col().min_w(0.).grow(1.).child(
+            rune::text(self.label.clone())
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap(),
+        );
+        if let Some(l) = self.line {
+            info = info.child(
+                revealed_sensitive(
+                    l.text,
+                    l.cut,
+                    tk.txs(400.),
+                    l.ink.unwrap_or(tk.muted_fg),
+                    hide && l.sensitive,
+                )
+                .single_line()
+                .min_w(0.),
+            );
+        }
+        let style = tk.tbase(600.).features("'tnum' 1");
+        let value = match self.figure {
+            Figure::Text {
+                text,
+                ink,
+                sensitive: mask,
+            } => sensitive(text, style, ink.unwrap_or(tk.fg), hide && mask).wrap_anywhere(),
+            Figure::Custom { build, .. } => build(style),
+        };
+        let r = row()
+            .key(self.key)
+            .w_full()
+            .grow(1.)
+            .center_y()
+            .gap(tk.r(0.7))
+            .px(tk.r(0.6))
+            .py(tk.r(0.5))
+            .radius(tk.r(0.5))
+            .child(ic(
+                self.glyph,
+                tk.r(1.),
+                self.glyph_ink.unwrap_or(tk.muted_fg),
+            ))
+            .child(info)
+            .child(value.max_w(tk.r(10.)));
+        match self.action {
+            Some((role, label, action)) => r
+                .role(role)
+                .label(label)
+                .focusable(true)
+                .hover(tk.accent)
+                .on_press(move |a: &mut App| action(a)),
+            None => r.role("group").label(self.label),
+        }
     }
 
     /// Keeps `part` of the label whole in a narrow caption: the text before it is cut instead
@@ -484,7 +553,7 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
     c = c.child(body);
     if let Some((values, ink)) = s.spark {
         // "Hide all" drops the trend (it tells how the figure moved); "Hide amounts" blurs it.
-        let h = spark_h(tk);
+        let h = s.trend_height.unwrap_or_else(|| spark_h(tk));
         let line = if app.prefs.hide_shares() {
             el().w_full().h(h)
         } else {

@@ -33,6 +33,7 @@ use crate::model::{self, Snapshot};
 use crate::theme::Tk;
 use crate::ui::{ic, outline_button};
 
+pub(crate) use axes::nice_ticks;
 pub use data::{AFlow, Period};
 use data::{Event, Pt, Range, Win};
 pub use interact::{GestureKind, PlotGesture};
