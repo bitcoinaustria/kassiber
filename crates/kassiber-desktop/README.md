@@ -26,6 +26,27 @@ it matches other apps in the Dock; the other formats fill the canvas.
 
 ## Run it
 
+For an [offline Pro demo](../../docs/reference/kassiber-pro.md#try-the-offline-demos),
+run either command at the repository root. Both create isolated temporary
+books, build the paired binaries and block network requests in the app.
+
+```bash
+bash crates/kassiber-desktop/scripts/run.sh --pro --demo-signet --lang de  # Single-sig and 2-of-2, PSBT drafts, RBF and CPFP
+bash crates/kassiber-desktop/scripts/run.sh --pro --demo --lang de         # The full sample book and history
+```
+
+For the opt-in [Kassiber Pro experiment](../../docs/reference/kassiber-pro.md),
+use `scripts/run.sh --pro --data-root /path/to/copy/data`. This builds the
+paired desktop and daemon with external Bitcoin signing, PSBT exchange and
+explicit broadcast. Use test funds only. Both editions support public account
+import using Rust USB drivers and QR codes. Both can [group Bitcoin accounts](../../docs/reference/kassiber-pro.md#group-accounts-under-a-wallet)
+and inspect [local signature history](../../docs/reference/kassiber-pro.md#signers-and-history)
+from an outgoing transaction. All Linux desktop builds
+need libudev and libusb development files (Debian `libudev-dev` and
+`libusb-1.0-0-dev`), libclang and Linux headers for V4L2 capture (Debian
+`libclang-dev` and `linux-libc-dev`). USB permissions depend on the vendor's udev rules.
+The regular launcher and packaged builds stay watch-only.
+
 ```bash
 cargo build --release -p kassiber              # from the repository root: the daemon
 cp -a <a disposable book>/ /tmp/rune-try/       # see docs/reference/testing.md
@@ -44,7 +65,8 @@ connection tests, graph lookups) run when you press them, or under the narrowly 
 exceptions in [privacy and security](../../docs/reference/privacy-and-security.md).
 
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
-(`libfontconfig1-dev libwayland-dev`), and Vulkan at run time.
+(`libfontconfig1-dev libwayland-dev libxkbcommon-dev`), the USB and camera
+build dependencies above, and Vulkan, libusb 1.0 and libudev at run time.
 
 ## Checks
 

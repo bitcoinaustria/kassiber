@@ -49,6 +49,10 @@ name = "bdk_fixture"
 required-features = ["test-harness"]
 
 [[example]]
+name = "pro_demo"
+required-features = ["pro", "test-harness"]
+
+[[example]]
 name = "lwk_vectors"
 required-features = ["test-harness"]
 

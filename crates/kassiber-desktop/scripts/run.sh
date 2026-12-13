@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Build and open the desktop app against a Kassiber book.
 #
-#   crates/kassiber-desktop/scripts/run.sh --data-root /path/to/book/data [rune args…]
+#   crates/kassiber-desktop/scripts/run.sh [--pro] --data-root /path/to/book/data [rune args…]
+#   crates/kassiber-desktop/scripts/run.sh --pro --demo [--lang de]
+#   crates/kassiber-desktop/scripts/run.sh --pro --demo-signet [--lang de]
+# --pro builds the matching experimental desktop and daemon in target/pro.
+# --demo creates a fresh offline copy of the bundled book in a private directory.
+# --demo-signet creates a tiny offline book with spendable synthetic observations.
 #
 # Use a disposable copy of a book (see docs/reference/testing.md): the app runs the real
 # daemon, and its buttons (refresh, rate refresh, journal processing, book switching, note
@@ -15,16 +20,100 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
-if ! printf '%s\n' "$@" | grep -qx -- '--data-root'; then
-  echo "usage: $0 --data-root <book data root> [rune args…]" >&2
+pro=false
+if [[ ${1:-} == --pro ]]; then
+  pro=true
+  shift
+fi
+
+demo=
+if $pro && [[ ${1:-} == --demo || ${1:-} == --demo-signet ]]; then
+  demo=$1
+  shift
+  for arg in "$@"; do
+    case "$arg" in
+      --data-root|--data-root=*|--project|--project=*|--kassiber-bin|--kassiber-bin=*|--demo|--demo-signet|--scene|--scene=*|--route|--route=*)
+        echo "$demo selects its own book, route and paired daemon" >&2
+        exit 2 ;;
+    esac
+  done
+  export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+elif ! printf '%s\n' "$@" | grep -qx -- '--data-root' || printf '%s\n' "$@" | grep -Exq -- '--demo(-signet)?'; then
+  echo "usage: $0 [--pro] --data-root <book data root> [rune args…]" >&2
+  echo "       $0 --pro (--demo | --demo-signet) [--lang de]" >&2
   echo "  (pass a disposable copy: the daemon opens and can write that book)" >&2
   exit 2
 fi
 
-export KASSIBER_BIN="${KASSIBER_BIN:-$repo/target/release/kassiber}"
+cd "$here"
+cargo_cmd=(cargo)
+if ! cargo --version >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
+  cargo_cmd=(mise exec rust@1.99.1 -- cargo)
+elif ! command -v cargo >/dev/null 2>&1; then
+  echo "Install Rust with rustup (https://rustup.rs) and restart your terminal." >&2
+  exit 1
+fi
+
+desktop_build=(--release)
+profile=release
+if $pro; then
+  export CARGO_TARGET_DIR="$repo/target/pro"
+  profile=debug
+  desktop_build=(--locked --features pro)
+  "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber --locked --features pro
+  if [[ $demo == --demo-signet ]]; then
+    # Only the standalone fixture generator uses test helpers. The paired
+    # daemon above is always a normal Pro build.
+    "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber-wallets --locked \
+      --example pro_demo --features pro,test-harness
+  fi
+  export KASSIBER_BIN="$CARGO_TARGET_DIR/$profile/kassiber"
+else
+  export KASSIBER_BIN="${KASSIBER_BIN:-$repo/target/release/kassiber}"
+fi
 if [[ ! -x "$KASSIBER_BIN" ]]; then
   echo "kassiber binary not found at $KASSIBER_BIN; build it with: cargo build --release -p kassiber" >&2
   exit 1
+fi
+
+"${cargo_cmd[@]}" build "${desktop_build[@]}"
+target="${CARGO_TARGET_DIR:-$here/target}"
+
+if [[ -n $demo ]]; then
+  # Rustup and Cargo need the user's home for the build. Isolate both app
+  # processes afterwards, including macOS settings resolved relative to HOME.
+  umask 077
+  scratch="$(mktemp -d /tmp/kassiber-demo.XXXXXXXX)"
+  scratch="$(cd -P "$scratch" && pwd -P)"
+  export HOME="$scratch/home" USERPROFILE="$scratch/home"
+  export XDG_DATA_HOME="$scratch/share" XDG_CONFIG_HOME="$scratch/config" XDG_STATE_HOME="$scratch/state" XDG_CACHE_HOME="$scratch/cache"
+  export KASSIBER_NO_EGRESS=1 KASSIBER_DISABLE_UPDATE_CHECK=1 KASSIBER_STATE_ROOT="$scratch/state"
+  export KASSIBER_DEMO_ROOT="$scratch/books" KASSIBER_DESKTOP_SCRATCH_PREFS="$scratch/prefs"
+  unset KASSIBER_OFFLINE_PREFERENCE_FILE KASSIBER_AGENT_ACCESS_FILE KASSIBER_UPDATE_PREFERENCE_FILE
+  unset KASSIBER_UPDATE_CACHE_FILE KASSIBER_DEMO_DATA_ROOT KASSIBER_DATA_ROOT KASSIBER_DEV_DATA_ROOT
+  export KASSIBER_APPROVED_IMPORT_PROJECTS_FILE="$scratch/prefs/approved-projects.json"
+  export KASSIBER_WALLET_BACKEND_LOOKUP_FILE="$scratch/prefs/wallet-backend-lookup.json"
+  export KASSIBER_DESKTOP_PREFS_TOOLING=1 KASSIBER_DESKTOP_PREFS_FILE="$scratch/prefs/desktop-ui.json"
+  mkdir -p "$HOME" "$KASSIBER_DESKTOP_SCRATCH_PREFS"
+  echo "Offline demo: $scratch" >&2
+  if [[ $demo == --demo-signet ]]; then
+    "$target/$profile/examples/pro_demo" "$scratch/signet"
+    "$KASSIBER_BIN" --data-root "$scratch/signet" journals process >/dev/null
+    # This synthetic book has already completed setup. Keep its temporary
+    # identity out of the user's saved books, including on macOS.
+    cat > "$KASSIBER_DESKTOP_PREFS_FILE" <<'JSON'
+{"schemaVersion":1,"lastRoute":"/connections","ui":{
+  "identity":{"name":"Signet · Offline Demo","workspace":"Demo","profile":"Signet · Offline Demo",
+              "country":"Generic","encrypted":false,"fiatCurrency":"EUR"},
+  "assistantPanelOpen":false,"assistantClosedBar":"hidden"
+}}
+JSON
+    set -- --data-root "$scratch/signet" --scene route --route /connections/treasury "$@"
+  else
+    # Use the app's own demo session so it marks sample data as such and
+    # evaluates coverage at the end of the demo instead of today's date.
+    set -- --scene demo-route --route /connections "$@"
+  fi
 fi
 
 prefs="${KASSIBER_DESKTOP_SCRATCH_PREFS:-${XDG_RUNTIME_DIR:-/tmp}/kassiber-desktop-prefs}"
@@ -37,12 +126,4 @@ export KASSIBER_UPDATE_CACHE_FILE="${KASSIBER_UPDATE_CACHE_FILE:-$prefs/update-c
 # scratch preferences too, so a preview never writes into the default Kassiber state root.
 export KASSIBER_DESKTOP_PREFS_FILE="${KASSIBER_DESKTOP_PREFS_FILE:-$prefs/desktop-ui.json}"
 
-cargo_cmd=(cargo)
-if ! cargo --version >/dev/null 2>&1; then
-  cargo_cmd=(mise exec rust@1.99.1 -- cargo)
-fi
-
-cd "$here"
-"${cargo_cmd[@]}" build --release
-target="${CARGO_TARGET_DIR:-$here/target}"
-exec "$target/release/kassiber-desktop" "$@"
+exec "$target/$profile/kassiber-desktop" "$@"

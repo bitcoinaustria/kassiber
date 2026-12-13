@@ -66,8 +66,14 @@ Machine mode returns structured JSON and requests interaction instead of prompti
 ## Privacy
 
 Accounting state is stored locally. Wallet sync, release checks, and remote AI
-can contact external services when authorized. Kassiber is watch-only and does
-not sign or broadcast payments. To use a book on another device, move an
+can contact external services when authorized. Standard Kassiber is watch-only.
+Both editions can [import public accounts](docs/reference/kassiber-pro.md#add-a-wallet)
+from hardware wallets, name keys and [verify who signed a Bitcoin transaction](docs/reference/kassiber-pro.md#signers-and-history)
+using local observations. A name labels a key and cannot establish the operator's identity.
+The experimental [Pro desktop](docs/reference/kassiber-pro.md) supports
+external Bitcoin signers and explicit broadcast. Spending keys stay outside
+both builds. [Try Pro offline](docs/reference/kassiber-pro.md#try-the-offline-demos)
+with synthetic transactions and public test keys. To use a book on another device, move an
 encrypted backup archive; a file-sync tool can carry the archive, but never
 file-sync a live project directory while it is open.
 
