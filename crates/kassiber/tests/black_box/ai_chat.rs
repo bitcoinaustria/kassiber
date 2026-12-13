@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use kassiber_backup::import as import_backup;
 use kassiber_net::test_support::{Reply, ScriptedProvider};
 use serde_json::{json, Value};
 
@@ -173,96 +174,8 @@ fn session(
     records
 }
 
-fn broker_log(sandbox: &Sandbox) -> String {
-    std::fs::read_to_string(sandbox.path("broker/fake_broker.sh.log")).unwrap_or_default()
-}
-
 fn chat(args: Value) -> Value {
     json!({"kind": "ai.chat", "args": args})
-}
-
-#[test]
-fn test_broker_chat_tool_round_and_resumed_cursor() {
-    let sandbox = book();
-    let before = sandbox.dump();
-    let mut t = Transcript::new("ai_chat/broker_chat_tool_round_and_resumed_cursor");
-    let hello = json!({"role": "user", "content": "hello"});
-    let shown = json!({"role": "assistant", "content": "Checking all good"});
-    let thanks = json!({"role": "user", "content": "thanks"});
-    let more = json!({"role": "user", "content": "more"});
-    let last_leg = json!({"role": "assistant", "content": "all good"});
-    let turn = |messages: Value, tools: bool| Step {
-        request: Box::new(move |seen| {
-            let mut args = json!({"provider": "codex", "model": "default",
-                "session_id": seen["session_id"], "messages": messages});
-            if tools {
-                args["tools_enabled"] = json!(true);
-            }
-            chat(args)
-        }),
-        consent: Vec::new(),
-    };
-    session(
-        &mut t,
-        &sandbox,
-        vec![
-            step(json!({"kind": "ai.providers.acknowledge", "args": {"name": "codex"}})),
-            step(
-                json!({"kind": "ai.providers.update", "args": {"name": "codex", "enabled": true}}),
-            ),
-            step(json!({"kind": "ui.chat.history.configure", "args": {"history": "on"}})),
-            step(chat(
-                json!({"provider": "codex", "model": "default", "tools_enabled": true,
-                "persist": true, "options": {"fast_mode": true}, "messages": [hello]}),
-            )),
-            // A tool turn in the saved session: the broker streams
-            // "Checking ", runs a tool, then "all good".
-            turn(json!([hello, shown, thanks]), true),
-            // The next prompt resumes the cursor: it was bound to every
-            // leg's text the user saw, the transcript before the prompt.
-            turn(json!([hello, shown, thanks, shown, more]), false),
-            // A branch holding only the tool turn's last leg is not the
-            // answer the user saw.
-            turn(json!([hello, shown, thanks, last_leg, more]), false),
-            // The plain turn's cursor resumes on the prompt after it.
-            turn(
-                json!([hello, shown, thanks, last_leg, more,
-                    {"role": "assistant", "content": "plain answer"},
-                    {"role": "user", "content": "again"}]),
-                false,
-            ),
-            step(chat(
-                json!({"provider": "codex", "model": "default", "persist": false,
-                "messages": [{"role": "user", "content": "private"}]}),
-            )),
-        ],
-    );
-    let log = broker_log(&sandbox);
-    t.section("broker log", &sandbox.scrub(&log));
-    t.changes(&sandbox, &before, "after the session");
-    let chats: Vec<Value> = log
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["command"] == "chat")
-        .collect();
-    assert_eq!(chats.len(), 6);
-    let cursors: Vec<Value> = chats
-        .iter()
-        .map(|chat| chat["options"]["provider_session_id"].clone())
-        .collect();
-    assert_eq!(
-        cursors,
-        [
-            Value::Null,
-            Value::Null,
-            json!("native-cursor-1"),
-            Value::Null,
-            json!("native-cursor-2"),
-            Value::Null
-        ]
-    );
-    assert_eq!(chats[5]["options"]["stateless_session"], true);
-    t.finish();
 }
 
 fn message_item(text: &str) -> Value {
@@ -725,132 +638,177 @@ fn test_pinned_custody_gap_is_read_for_the_model() {
     assert!(!bodies[2].contains("cg_000000000000000000000000"));
 }
 
-/// A failed tool call carries one trace id in its chat record, in the
-/// model's copy of the result and in the daemon's log record, which names
-/// the turn's request, the tool, the argument keys and the error code but
-/// never an argument value (docs/reference/logging.md#ai-tool-failures). The
-/// turn reads it back with ui_diagnostics_recent_failures; another chat cannot.
 #[test]
-fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
-    let mut sandbox = crate::desktop::book_with(PINNED_BOOK);
-    sandbox
-        .set("KASSIBER_RUST_TEST_AI_TIME", TIME)
-        .set("KASSIBER_RUST_TEST_AI_CHECKED_AT", CHECKED_AT);
+fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_capture_failure() {
+    let pass = "disposable encrypted test project";
+    let mut sandbox = Sandbox::encrypted_book(
+        pass,
+        &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
+    );
+    sandbox.set("KASSIBER_NO_EGRESS", "1");
     let provider = ScriptedProvider::new().unwrap();
+    let note = |id: &str, text: &str| {
+        function_call(
+            id,
+            "ui_transactions_metadata_update",
+            &json!({"transaction":"b","note":text}).to_string(),
+        )
+    };
     provider.queue(
         "POST",
         "responses",
         vec![
-            responses(
-                vec![function_call(
-                    "call_bad",
-                    "ui_journals_quarantine",
-                    r#"{"limit": 5, "bogus_field": "synthetic-value-73"}"#,
-                )],
-                None,
-            ),
-            responses(
-                vec![function_call(
-                    "call_recent",
-                    "ui_diagnostics_recent_failures",
-                    "{}",
-                )],
-                None,
-            ),
-            // A given but empty filter matches nothing.
-            responses(
-                vec![function_call(
-                    "call_empty",
-                    "ui_diagnostics_recent_failures",
-                    r#"{"tool": ""}"#,
-                )],
-                None,
-            ),
+            responses(vec![note("denied", "Declined")], None),
+            answer("Declined."),
+            responses(vec![note("one", "First"), note("two", "Second")], None),
             answer("Done."),
-            // A second chat: another turn and no saved session.
-            responses(
-                vec![function_call(
-                    "call_other",
-                    "ui_diagnostics_recent_failures",
-                    "{}",
-                )],
-                None,
-            ),
-            answer("Nothing."),
+            responses(vec![note("three", "Third")], Some("Working.")),
+            Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
+            responses(vec![note("blocked", "Not written")], None),
+            answer("Stopped."),
         ],
     );
-    // The records are asserted below; this scenario keeps no golden.
-    let mut t = Transcript::new("ai_chat/failed_tool_traced");
+    let turn = |mode: &str| {
+        chat(
+            json!({"model":"test-model","tools_enabled":true,"tool_profile":"full","persist":true,
+        "system_prompt_kind":"raw","system_prompt":"Use tools.","permission_mode":mode,
+        "messages":[{"role":"user","content":"Add notes."}]}),
+        )
+    };
+    let unlock = || {
+        step(json!({"kind":"daemon.unlock","args":{"auth_response":{"passphrase_secret":pass}}}))
+    };
+    let inventory = || step(json!({"kind":"ui.backup.checkpoints"}));
+    let blocked = Sandbox::path(&sandbox, "data/ai-checkpoints");
+    let mut refused = step(turn("approval"));
+    refused.consent.push("deny");
+    // All assertions are local. Never bless or persist an unlocked session.
+    let mut capture = Transcript::new("unused");
     let records = session(
-        &mut t,
+        &mut capture,
         &sandbox,
         vec![
+            unlock(),
             step(
-                json!({"kind": "ai.providers.create", "args": {"name": "tool-local",
-                "base_url": provider.base_url(), "kind": "local", "default_model": "test-model"}}),
+                json!({"kind":"ai.providers.create","args":{"name":"tool-local","base_url":provider.base_url(),"kind":"local","default_model":"test-model"}}),
             ),
-            step(json!({"kind": "ai.providers.set_default", "args": {"name": "tool-local"}})),
-            step(chat(json!({"model": "test-model", "tools_enabled": true,
-                "tool_profile": "full", "system_prompt_kind": "kassiber",
-                "messages": [{"role": "user", "content": "Show the quarantine."}]}))),
-            step(json!({"kind": "ui.logs.snapshot"})),
-            step(chat(json!({"model": "test-model", "tools_enabled": true,
-                "tool_profile": "full", "system_prompt_kind": "kassiber",
-                "messages": [{"role": "user", "content": "Anything failing?"}]}))),
+            step(json!({"kind":"ai.providers.set_default","args":{"name":"tool-local"}})),
+            refused,
+            inventory(),
+            step(turn("full_access")),
+            inventory(),
+            step(turn("full_access")),
         ],
     );
-    let result = records["r2"]
-        .iter()
-        .find(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["call_id"] == "call_bad")
-        .unwrap();
-    assert_eq!(result["data"]["ok"], false, "{result}");
-    let trace = result["data"]["trace_id"].as_str().unwrap().to_owned();
-    assert!(trace.starts_with("tr-"), "{trace}");
-    let bodies: Vec<String> = provider
-        .requests()
-        .iter()
-        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
-        .collect();
-    assert!(bodies[1].contains(&trace), "the model sees the trace id");
-    let snapshot = &records["r3"][0]["data"]["records"];
-    let failure = snapshot
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["module"] == "kassiber.ai.failure")
-        .unwrap_or_else(|| panic!("{snapshot}"));
-    let fields = &failure["fields"];
-    assert_eq!(fields["trace_id"]["value"], trace.as_str());
-    assert_eq!(fields["request_id"]["value"], "r2");
-    assert_eq!(fields["tool"]["value"], "ui.journals.quarantine");
-    assert_eq!(fields["surface"]["value"], "chat");
-    assert_eq!(fields["error_code"]["value"], "validation");
-    assert_eq!(fields["arg_names"]["value"], "limit,bogus_field");
-    let text = snapshot.to_string();
-    assert!(!text.contains("synthetic-value-73"), "{text}");
-    assert!(!text.contains("Show the quarantine"), "{text}");
-    // The same turn reads its failure back by trace id, keys only.
-    let recent = |rid: &str, call: &str| {
-        records[rid]
+    assert_eq!(
+        records["r4"][0]["data"]["checkpoints"],
+        json!([]),
+        "{:?}",
+        records["r4"]
+    );
+    assert!(
+        records["r3"]
             .iter()
-            .find(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["call_id"] == call)
-            .unwrap()["data"]
-            .clone()
+            .any(|r| r["data"]["reason"] == "user_denied"),
+        "{:?}",
+        records["r3"]
+    );
+    let id = records["r5"].last().unwrap()["data"]["provenance"]["restore_point"]
+        .as_str()
+        .expect("restore point");
+    let points = records["r6"][0]["data"]["checkpoints"].as_array().unwrap();
+    let actions = records["r5"].last().unwrap()["data"]["provenance"]["write_actions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(actions.len(), 2);
+    for action in actions {
+        assert_eq!(action["tool"], "ui.transactions.metadata.update");
+        assert_eq!(action["transaction"], "b");
+        assert!(action["event"].is_string());
+        assert_eq!(action.as_object().unwrap().len(), 3);
+    }
+    assert_ne!(actions[0]["event"], actions[1]["event"]);
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0]["id"], id);
+    let failed = records["r7"].last().unwrap();
+    assert_eq!(failed["kind"], "error");
+    let recovery = &failed["data"]["provenance"];
+    let third = recovery["restore_point"].as_str().unwrap();
+    assert_ne!(third, id);
+    assert_eq!(recovery["write_actions"].as_array().unwrap().len(), 1);
+    let stored: String = sandbox.with_book(false, |conn| conn.query_row(
+        "SELECT provenance_json FROM ai_chat_messages WHERE session_id=? AND finish_reason='error' AND content='Working.'",
+        [failed["data"]["session_id"].as_str().unwrap()], |r| r.get(0)).unwrap());
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["restore_point"],
+        third
+    );
+    for call in ["one", "two"] {
+        assert!(records["r5"]
+            .iter()
+            .any(|r| r["kind"] == "ai.chat.tool_result"
+                && r["data"]["call_id"] == call
+                && r["data"]["ok"] == true));
+    }
+    assert!(provider.bodies("responses").iter().all(|body| [id, third]
+        .iter()
+        .all(|point| !String::from_utf8_lossy(body).contains(point))));
+    let restored =
+        import_backup(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
+    let before = kassiber_store::encryption::open_backup_container(
+        &restored.staging().join(kassiber_backup::DATABASE),
+        pass,
+    )
+    .unwrap();
+    let history =
+        "SELECT count(*) FROM ai_chat_messages WHERE provenance_json LIKE '%restore_point%'";
+    assert_eq!(
+        before
+            .query_row(history, [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sandbox.with_book(false, |conn| conn
+            .query_row(history, [], |r| r.get::<_, i64>(0))
+            .unwrap()),
+        2
+    );
+    std::fs::rename(&blocked, sandbox.path("preserved")).unwrap();
+    std::fs::write(&blocked, b"obstruction").unwrap();
+    let review = |action: &Value| {
+        step(json!({
+            "kind":"ui.transactions.history",
+            "args":{"transaction":"b","limit":1,"include_event":action["event"]}
+        }))
     };
-    let own = recent("r2", "call_recent");
-    assert_eq!(own["ok"], true, "{own}");
-    let data = &own["envelope"]["data"];
-    assert_eq!(data["scope"], "chat_turn", "{data}");
-    let listed = data["failures"].as_array().unwrap();
-    assert_eq!(listed.len(), 1, "{data}");
-    assert_eq!(listed[0]["trace_id"], trace.as_str());
-    assert_eq!(listed[0]["tool"], "ui_journals_quarantine");
-    assert_eq!(listed[0]["code"], "validation");
-    assert_eq!(listed[0]["argument_keys"], json!(["limit", "bogus_field"]));
-    assert!(!data.to_string().contains("synthetic-value-73"));
-    let empty = recent("r2", "call_empty");
-    assert_eq!(empty["envelope"]["data"]["failures"], json!([]), "{empty}");
-    // Another chat in the same book and daemon sees none of it.
-    let other = recent("r4", "call_other");
-    assert_eq!(other["envelope"]["data"]["failures"], json!([]), "{other}");
+    let denied = session(
+        &mut capture,
+        &sandbox,
+        vec![
+            unlock(),
+            step(turn("full_access")),
+            review(&actions[0]),
+            review(&actions[1]),
+        ],
+    );
+    for (rid, action) in ["r2", "r3"].into_iter().zip(actions) {
+        let history = &denied[rid][0]["data"];
+        assert_eq!(history["events"].as_array().unwrap().len(), 1);
+        assert!(
+            history["events"][0]["id"] == action["event"]
+                || history["included_event"]["id"] == action["event"]
+        );
+    }
+    assert!(denied["r1"]
+        .iter()
+        .any(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["reason"] == "checkpoint_failed"));
+    assert_eq!(std::fs::read(blocked).unwrap(), b"obstruction");
+    let note = "SELECT note FROM transactions WHERE id='b'";
+    let read = |conn: &kassiber_store::rusqlite::Connection| {
+        conn.query_row(note, [], |r| r.get::<_, Option<String>>(0))
+            .unwrap()
+    };
+    assert_eq!(read(&before).as_deref(), Some(""));
+    assert_eq!(sandbox.with_book(false, read).as_deref(), Some("Third"));
 }

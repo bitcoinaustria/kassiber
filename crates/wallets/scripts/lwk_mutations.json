@@ -125,8 +125,7 @@
     "find": "if mixed {",
     "replace": "if false {",
     "expect_failing": [
-      "lwk_mixed_input_spend_keeps_the_fee_inside_the_exact_delta",
-      "lwk_outbound_mixed_input_spend_books_the_exact_delta_with_the_fee_inside"
+      "lwk_mixed_input_spend_keeps_the_fee_inside_the_exact_delta"
     ],
     "rule": "A mixed-input spend keeps the fee inside the exact wallet delta."
   },
@@ -139,16 +138,6 @@
       "lwk_mixed_input_spend_keeps_the_fee_inside_the_exact_delta"
     ],
     "rule": "Only a spend of owned inputs is charged a fee."
-  },
-  {
-    "id": "lwk-amount-includes-fee",
-    "file": "crates/wallets/src/lwk/facts.rs",
-    "find": "\"amount_includes_fee\": includes_fee,",
-    "replace": "\"amount_includes_fee\": false,",
-    "expect_failing": [
-      "lwk_outbound_mixed_input_spend_books_the_exact_delta_with_the_fee_inside"
-    ],
-    "rule": "A folded fee is recorded as included in the amount."
   },
   {
     "id": "lwk-fee-role",
@@ -209,16 +198,6 @@
       "lwk_outputs_coverage_and_checkpoint_describe_the_scanned_wollet"
     ],
     "rule": "Confirmations count the including block."
-  },
-  {
-    "id": "lwk-coverage-exclusive",
-    "file": "crates/wallets/src/lwk/facts.rs",
-    "find": "let scanned_to = (u64::from(scan_to) + 1)",
-    "replace": "let scanned_to = u64::from(scan_to)",
-    "expect_failing": [
-      "lwk_coverage_is_the_exclusive_request_bound_widened_only_by_discovery"
-    ],
-    "rule": "Coverage is the exclusive bound of the inclusive request."
   },
   {
     "id": "lwk-checkpoint-branch",

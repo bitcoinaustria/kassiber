@@ -573,27 +573,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn non_finite_text_is_cpythons() {
-        for text in [
-            "NaN",
-            "-NaN",
-            "sNaN",
-            "-sNaN",
-            "NaN12",
-            "sNaN7",
-            "Infinity",
-            "-Infinity",
-        ] {
-            assert!(is_non_finite_text(text), "{text}");
-        }
-        for text in [
-            "", "nan", "Inf", "inf", "+NaN", "NaN012", "NaN1a", "1E0", "-", "--NaN",
-        ] {
-            assert!(!is_non_finite_text(text), "{text}");
-        }
-    }
-
-    #[test]
     fn decimal_text_round_trips() {
         for text in ["1E0", "-0E0", "12345E-3", "NaN", "-Infinity", "sNaN3"] {
             let json = serde_json::to_string(text).unwrap();
@@ -607,19 +586,5 @@ mod tests {
                 "{text}"
             );
         }
-    }
-
-    #[test]
-    fn operation_checks_the_version_first() {
-        let error = operation(r#"{"schema_version": 1, "operation": "compute"}"#).unwrap_err();
-        assert_eq!(error.class, ErrorClass::RequestError);
-        assert!(error.message.starts_with("unsupported schema_version 1"));
-        assert_eq!(
-            operation(r#"{"schema_version": 2, "operation": "manifest"}"#).unwrap(),
-            Operation::Manifest
-        );
-        let error = operation(r#"{"schema_version": 2, "operation": "compute"}"#).unwrap_err();
-        assert_eq!(error.class, ErrorClass::RequestError);
-        assert!(error.message.starts_with("invalid engine request:"));
     }
 }

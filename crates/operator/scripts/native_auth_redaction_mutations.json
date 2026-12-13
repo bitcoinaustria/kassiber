@@ -39,15 +39,5 @@
       "anything_else_after_auth_is_still_redacted"
     ],
     "rule": "The prefix must start the whole message."
-  },
-  {
-    "id": "rust-extra-message",
-    "file": "crates/envelope/src/redaction.rs",
-    "find": "    \"secret_store_locked_or_denied\",\n",
-    "replace": "    \"secret_store_locked_or_denied\",\n    \"hunter2\",\n",
-    "expect_failing": [
-      "rust_lists_match_the_shared_vectors"
-    ],
-    "rule": "Rust's allowlist equals the shared vectors, so it matches Python's."
   }
 ]

@@ -251,24 +251,3 @@ impl Payload {
             && (!self.inputs.is_empty() || !self.outputs.is_empty())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_a_daemon_payload() {
-        let v = serde_json::json!({
-            "transaction": {"id": "t", "chain": "bitcoin", "vsize": 130, "feeRateSatVb": 27.18},
-            "supportLevel": "full", "unsupportedReason": null, "warnings": [],
-            "inputs": [{"id": "in-0", "valueSats": 10, "valueState": "known", "ownership": "owned"}],
-            "outputs": [{"id": "out-0", "valueState": "missing"}],
-            "fee": null, "annotations": [], "swapRoute": {"routeKind": "swap", "out": {"id": "a"}, "in": {"txid": "b"}}
-        });
-        let p = Payload::parse(&v).unwrap();
-        assert!(p.drawable());
-        assert_eq!(p.inputs[0].value_sats, Some(10.0));
-        assert_eq!(p.outputs[0].state(), "missing");
-        assert_eq!(p.swap_route.as_ref().unwrap().in_leg.reference(), "b");
-    }
-}

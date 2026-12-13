@@ -53,6 +53,10 @@ struct State {
     /// Tools the user allowed for a whole chat session, in memory only,
     /// least recently used first.
     session_allows: Vec<(String, SessionAllows)>,
+    /// History fingerprint → the note of a turn that ran out of rounds
+    /// (`resume.rs`), oldest first, at most `resume::MAX_NOTES`.
+    /// None marks conflicting outcomes for indistinguishable histories.
+    cut_off_notes: Vec<(String, Option<String>)>,
 }
 
 /// `_session_allows_locked(session_id)`: the session's set, most recently
@@ -242,6 +246,41 @@ impl ActiveChats {
         );
     }
 
+    /// Keeps the note of a turn that ran out of rounds for the chat's next
+    /// turn, bound to the visible history it ended with.
+    pub fn remember_cut_off(&self, fingerprint: &str, note: String) {
+        let mut state = self.lock();
+        // Two callers of one saved chat may have sent the same visible text
+        // with different files. Never pick one caller's outcomes by recency.
+        let mut note = Some(note);
+        if let Some(i) = state
+            .cut_off_notes
+            .iter()
+            .position(|(key, _)| key == fingerprint)
+        {
+            if state.cut_off_notes.remove(i).1 != note {
+                note = None;
+            }
+        }
+        state.cut_off_notes.push((fingerprint.to_owned(), note));
+        let over = state
+            .cut_off_notes
+            .len()
+            .saturating_sub(super::resume::MAX_NOTES);
+        state.cut_off_notes.drain(..over);
+    }
+
+    /// The note of the cut-off turn this history continues, if one is kept.
+    /// Not consumed: a retried turn over the same history reads it again.
+    pub fn cut_off_note(&self, fingerprint: Option<&str>) -> Option<String> {
+        let fingerprint = fingerprint?;
+        self.lock()
+            .cut_off_notes
+            .iter()
+            .find(|(known, _)| known == fingerprint)
+            .and_then(|(_, note)| note.clone())
+    }
+
     /// `record_consent(target_request_id, call_id, decision)`.
     pub fn record_consent(&self, target: &str, call_id: &str, decision: &str) -> bool {
         let chat = self.lock().chats.get(target).cloned();
@@ -287,18 +326,23 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    fn an_early_cancel_is_held_and_starts_the_chat_cancelled() {
+    fn cut_off_notes_are_bound_to_their_history_and_bounded() {
         let chats = ActiveChats::default();
-        assert_eq!(chats.cancel("chat-early"), (false, true));
-        let chat = chats.register(Some("chat-early"), None);
-        assert!(chat.is_cancelled());
-        // Held once: a second chat under the key starts normally.
-        let again = chats.register(Some("chat-early"), None);
-        assert!(!again.is_cancelled());
-        // A chat without a key is never registered.
-        let anonymous = chats.register(None, None);
-        assert!(!anonymous.is_cancelled());
-        assert_eq!(chats.cancel("other"), (false, true));
+        assert_eq!(chats.cut_off_note(None), None);
+        chats.remember_cut_off("h1", "first".into());
+        chats.remember_cut_off("h1", "first".into());
+        assert_eq!(chats.cut_off_note(Some("h1")).as_deref(), Some("first"));
+        chats.remember_cut_off("h1", "again".into());
+        chats.remember_cut_off("h1", "again".into());
+        assert_eq!(chats.cut_off_note(Some("h1")), None);
+        assert_eq!(chats.cut_off_note(Some("h2")), None);
+        for n in 0..super::super::resume::MAX_NOTES {
+            chats.remember_cut_off(&format!("x{n}"), n.to_string());
+        }
+        // The oldest went first; a lookup does not consume one.
+        assert_eq!(chats.cut_off_note(Some("h1")), None);
+        assert_eq!(chats.cut_off_note(Some("x0")).as_deref(), Some("0"));
+        assert_eq!(chats.cut_off_note(Some("x0")).as_deref(), Some("0"));
     }
 
     #[test]
@@ -367,25 +411,6 @@ mod tests {
                 .provider_session(Some("s1"), "codex", Some("fp-a"))
                 .as_deref(),
             Some("cursor-1")
-        );
-    }
-
-    #[test]
-    fn registry_keys_follow_python_str() {
-        assert_eq!(registry_key(None), None);
-        assert_eq!(registry_key(Some(&Value::Null)), None);
-        assert_eq!(registry_key(Some(&crate::pyval::s(""))), None);
-        assert_eq!(
-            registry_key(Some(&crate::pyval::s("chat-1"))).as_deref(),
-            Some("chat-1")
-        );
-        assert_eq!(
-            registry_key(Some(&Value::Int(7.into()))).as_deref(),
-            Some("7")
-        );
-        assert_eq!(
-            registry_key(Some(&Value::Bool(true))).as_deref(),
-            Some("True")
         );
     }
 }

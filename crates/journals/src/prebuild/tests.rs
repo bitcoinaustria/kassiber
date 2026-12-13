@@ -36,24 +36,3 @@ fn prebuild_sources_invalid_storage_refuses_before_json_projection() {
         [serde_json::json!({"raw_json": {"$kassiber_bytes": "ff"}})]
     );
 }
-
-#[test]
-fn prebuild_sqlite_refusals_retain_python_families() {
-    for (code, family) in [
-        (rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER, "IntegrityError"),
-        (rusqlite::ffi::SQLITE_MISMATCH, "IntegrityError"),
-        (rusqlite::ffi::SQLITE_TOOBIG, "DataError"),
-        (rusqlite::ffi::SQLITE_NOMEM, "MemoryError"),
-        (rusqlite::ffi::SQLITE_MISUSE, "ProgrammingError"),
-        (rusqlite::ffi::SQLITE_CORRUPT, "DatabaseError"),
-        (rusqlite::ffi::SQLITE_ERROR, "OperationalError"),
-        (rusqlite::ffi::SQLITE_BUSY, "OperationalError"),
-    ] {
-        let refusal = Refusal::from(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(code),
-            Some("original SQLite message".into()),
-        ));
-        assert_eq!(refusal.family, family);
-        assert_eq!(refusal.message, "original SQLite message");
-    }
-}

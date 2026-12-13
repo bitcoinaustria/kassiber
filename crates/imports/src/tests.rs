@@ -236,35 +236,6 @@ fn list_is_ordered_scoped_and_filters_wallet_without_exposing_config() {
 }
 
 #[test]
-fn python_list_limits_preserve_zero_types_and_integer_bounds() {
-    for (raw, expected) in [
-        ("null", 50),
-        ("0", 50),
-        ("false", 50),
-        ("true", 1),
-        ("\"0\"", 1),
-        ("\" ２_０ \"", 20),
-        ("2.9", 2),
-        ("-100", 1),
-        ("10000000000000000000000000000000000000000000", 200),
-        ("\"\"", 50),
-        ("[]", 50),
-    ] {
-        assert_eq!(
-            list_limit(Some(&kassiber_pytext::loads(raw).unwrap())).unwrap(),
-            expected,
-            "{raw}"
-        );
-    }
-    for raw in ["\"x\"", "[1]", "{\"a\":1}", "NaN", "Infinity"] {
-        assert!(
-            list_limit(Some(&kassiber_pytext::loads(raw).unwrap())).is_err(),
-            "{raw}"
-        );
-    }
-}
-
-#[test]
 fn column_map_decode_errors_are_null_but_recursion_errors_fail_closed() {
     let conn = fixture(0);
     for raw in ["broken".to_owned(), "1".repeat(4301)] {

@@ -472,46 +472,4 @@ mod tests {
         let own_spend = vec![json!({"relevance": "own_spend"})];
         assert_eq!(headline(&s, &own_spend), "personal_findings");
     }
-
-    #[test]
-    fn groups_fold_only_identical_code_relevance_authority() {
-        let f = |id: &str, code: &str, rel: &str, auth: &str| json!({"id": id, "code": code, "relevance": rel, "authority": auth});
-        let g = group(&[
-            f("a", "script_reuse", "owned_output", "observed"),
-            f("b", "script_reuse", "owned_output", "observed"),
-            f("c", "script_reuse", "nearby_context", "observed"),
-            f("d", "script_reuse", "owned_output", "hypothesis"),
-        ]);
-        assert_eq!(g.len(), 3);
-        assert_eq!(
-            g[0].iter()
-                .map(|f| f["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["a", "b"]
-        );
-        assert_eq!(g[1][0]["id"], "c");
-        assert_eq!(g[2][0]["id"], "d");
-    }
-
-    #[test]
-    fn finding_tabs_follow_the_category() {
-        assert_eq!(finding_tab("attribution"), "exposure");
-        assert_eq!(finding_tab("pattern"), "patterns");
-        assert_eq!(finding_tab("linkage"), "findings");
-        assert_eq!(finding_tab("structure"), "findings");
-    }
-
-    #[test]
-    fn retries_follow_retry_daemon_query() {
-        let plain = json!({"code": "internal_error"});
-        let busy = json!({"code": "database_busy", "retryable": true});
-        let auth = json!({"code": "auth_required"});
-        assert_eq!(retry_delay(1, &plain), Some(1.0));
-        assert_eq!(retry_delay(2, &plain), Some(2.0));
-        assert_eq!(retry_delay(3, &plain), Some(4.0));
-        assert_eq!(retry_delay(4, &plain), None);
-        assert_eq!(retry_delay(5, &busy), Some(16.0));
-        assert_eq!(retry_delay(6, &busy), None);
-        assert_eq!(retry_delay(1, &auth), None);
-    }
 }

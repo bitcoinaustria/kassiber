@@ -29,8 +29,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The residual markers the custody engine interprets in leg and component
-/// `notes`, each with the source site that reads it
-/// (`tests/projection_coverage.rs` checks every site still names it).
+/// `notes`, each with the source site that reads it.
 pub const MARKERS: &[(&str, &str)] = &[
     (
         "reviewed_residual:retained_custody",
@@ -1445,8 +1444,8 @@ pub fn kept(name: &str, path: &[&str], value: &str) -> bool {
 
 /// Values the engine compares a field against (or writes and reads back),
 /// each with a source file that names it: the schema must keep every one,
-/// or a projected book computes differently and the export is refused.
-/// `tests/projection_coverage.rs` checks both.
+/// or a projected book computes differently and the export is refused
+/// (`engine_constants_survive_a_projection_as_written`).
 #[rustfmt::skip]
 pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
     ("transactions", &["pricing_quality"], &["coarse_fallback"],
@@ -1512,53 +1511,6 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
     ("gap_reviews", &["event_kind"], &["review_decision", "bridge_reopened"],
         "custody/src/gaps/mod.rs"),
 ];
-
-/// Every field name the input projection classifies: in any section, any
-/// document or nested object, and the ownership index's sections and match
-/// records. The interpreter coverage test checks the keys the custody
-/// interpreters read against it.
-pub fn field_names() -> BTreeSet<&'static str> {
-    fn walk(schema: Schema, out: &mut BTreeSet<&'static str>, seen: &mut BTreeSet<usize>) {
-        if !seen.insert(schema.as_ptr() as usize) {
-            return;
-        }
-        for (name, class) in schema {
-            out.insert(name);
-            nested(class, out, seen);
-        }
-    }
-    fn nested(class: &F, out: &mut BTreeSet<&'static str>, seen: &mut BTreeSet<usize>) {
-        match class {
-            F::Doc(schema) | F::Obj(schema) | F::IntOr(schema) | F::Or(_, schema) => {
-                walk(schema, out, seen)
-            }
-            F::List(class) | F::DocList(class) => nested(class, out, seen),
-            _ => {}
-        }
-    }
-    let mut out = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    for (name, schema) in SECTIONS {
-        out.extend(name.split('.'));
-        walk(schema, &mut out, &mut seen);
-    }
-    walk(OWNED_MATCH, &mut out, &mut seen);
-    out.extend(OWNED_SECTIONS);
-    // Scoped ownership entries: `{key: [chain, network, id], matches: [...]}`.
-    out.extend(["key", "matches"]);
-    out.extend([
-        "schema_version",
-        "operation",
-        "as_of",
-        "owned_index",
-        "ownership_warnings",
-        "anchors",
-        "components",
-        "gap_worklist",
-        "book_network",
-    ]);
-    out
-}
 
 /// One projection run: the pseudonymizer, every identifier and enum value
 /// it replaced (so the book's own outputs map the same way), and every value

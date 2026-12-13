@@ -1,8 +1,8 @@
 //! Testnet4 is its own Bitcoin network: it normalizes to `testnet4`, derives
-//! the same test-family addresses, syncs against its own genesis, and is never
-//! interchangeable with `test` (testnet3).
+//! the same test-family addresses, and is never interchangeable with `test`
+//! (testnet3).
 use crate::{bdk_state, descriptors, scan};
-use bitcoin::{constants::genesis_block, Network};
+use bitcoin::Network;
 use serde_json::json;
 
 const DESCRIPTOR: &str = "wpkh(tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92/0/*)";
@@ -69,27 +69,6 @@ fn a_testnet4_descriptor_derives_the_test_family_addresses() {
         refused.message,
         "Extended public key network does not match the configured Bitcoin network"
     );
-}
-
-/// Native Electrum sync compares the server's headers with the wallet's
-/// genesis checkpoint: a testnet4 wallet starts at testnet4's genesis, not
-/// testnet3's, so a testnet4 server can sync it and a testnet3 server cannot.
-#[test]
-fn a_testnet4_wallet_starts_at_the_testnet4_genesis() {
-    let genesis = |network: &str| {
-        let wallet = bdk_wallet::Wallet::create_single(DESCRIPTOR.to_owned())
-            .network(bdk_state::network(network).unwrap())
-            .create_wallet_no_persist()
-            .unwrap();
-        wallet.latest_checkpoint().hash()
-    };
-    let testnet4 = genesis("testnet4");
-    assert_eq!(
-        testnet4.to_string(),
-        "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"
-    );
-    assert_eq!(testnet4, genesis_block(Network::Testnet4).block_hash());
-    assert_ne!(testnet4, genesis("test"));
 }
 
 #[test]

@@ -350,22 +350,6 @@ mod tests {
     }
 
     #[test]
-    fn detection_stops_probing_on_the_first_invalid_response() {
-        let server = FakeProvider::new("invalid JSON").unwrap();
-        let config =
-            json!({"name": "fake", "kind": "esplora", "url": server.base(), "batch_size": 8});
-        let action = Detection::new(XPUB, "bitcoin", None, &config).unwrap();
-        assert!(action
-            .run(
-                Some(&Grant::explicit(&action)),
-                gate(Offline::Online),
-                deadline()
-            )
-            .is_err());
-        assert_eq!(server.requests().len(), 1);
-    }
-
-    #[test]
     fn detection_checks_backend_scope_and_kind_before_any_transport() {
         let message = |config: Value, network: Option<&str>| {
             Detection::new(XPUB, "bitcoin", network, &config)

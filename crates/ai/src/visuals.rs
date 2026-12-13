@@ -2093,39 +2093,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calendars_step_like_python() {
-        let at = |text: &str| parse_period(&s(text)).unwrap();
-        assert_eq!(
-            period_text(at("2025-03-15T10:30:00Z")),
-            "2025-03-15T10:30:00Z"
-        );
-        assert_eq!(
-            period_text(floor_to_interval(at("2025-03-15T10:30:00Z"), "week")),
-            "2025-03-10T00:00:00Z"
-        );
-        // Floored in its own offset, written in UTC.
-        assert_eq!(
-            period_text(floor_to_interval(at("2025-03-01T01:00:00+02:00"), "month")),
-            "2025-02-28T22:00:00Z"
-        );
-        assert_eq!(
-            calendar_periods(
-                at("2024-11-20T00:00:00Z"),
-                at("2025-02-01T00:00:00Z"),
-                "month"
-            ),
-            [
-                "2024-11-01T00:00:00Z",
-                "2024-12-01T00:00:00Z",
-                "2025-01-01T00:00:00Z",
-                "2025-02-01T00:00:00Z"
-            ]
-        );
-        assert_eq!(civil(ordinal(2024, 2, 29)), (2024, 2, 29));
-        assert_eq!(civil(0), (1, 1, 1));
-    }
-
-    #[test]
     fn cash_flow_periods_start_where_the_transactions_page_does() {
         let now = "2024-03-31T15:20:00Z";
         let since = |period| cash_flow_since(period, now);

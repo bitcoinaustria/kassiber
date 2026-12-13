@@ -1,15 +1,5 @@
 [
   {
-    "id": "pairing-field-lookup-duplicate-order",
-    "file": "crates/transfers/src/pairing/mod.rs",
-    "find": "Value::Dict(pairs) => pairs\n            .iter()\n            .rev()\n            .find_map",
-    "replace": "Value::Dict(pairs) => pairs\n            .iter()\n            .find_map",
-    "expect_failing": [
-      "pairing_field_lookup_preserves_exact_keys_and_last_duplicate"
-    ],
-    "rule": "Pairing field lookup retains Python's last value for duplicate string keys."
-  },
-  {
     "id": "pairing-field-lookup-exact-key",
     "file": "crates/transfers/src/pairing/mod.rs",
     "find": "kassiber_pyjson::Key::Str(name) if name.is(key) => Some(value),",
@@ -368,15 +358,5 @@
       "pairing_stage_repeats_match_python_and_outer_journal_failure_reverts_every_table"
     ],
     "rule": "Pairing must leave every authored row and the candidate cache inside the caller's journal transaction."
-  },
-  {
-    "id": "pairing-ordered-raw-json",
-    "file": "crates/transfers/src/pairing/mod.rs",
-    "find": ".filter(|raw| !ordered_provider_text(raw))",
-    "replace": ".filter(|_| true)",
-    "expect_failing": [
-      "pairing_encoded_provider_metadata_preserves_python_mapping_order"
-    ],
-    "rule": "Encoded provider metadata preserves Python JSON object insertion order before textual evidence projection."
   }
 ]

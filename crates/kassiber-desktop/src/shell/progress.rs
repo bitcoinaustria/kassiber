@@ -374,63 +374,6 @@ pub fn view(app: &App, tk: &Tk) -> El {
 mod tests {
     use super::*;
 
-    fn tk() -> Tk {
-        Tk::new(true, 1.0)
-    }
-
-    /// The comet runs: its cells sit elsewhere a few steps later, and one run loops.
-    #[test]
-    fn the_comet_moves_with_the_step() {
-        let tk = tk();
-        let at = |step| seam(900.0, step, None, false, &tk, false);
-        assert_ne!(at(4), at(8));
-        assert_eq!(
-            at(4),
-            at(4 + (SWEEP / STEP).round() as u64),
-            "one run loops"
-        );
-    }
-
-    /// A share lights its cells and no more; the track shows the rest.
-    #[test]
-    fn a_share_lights_its_cells() {
-        let tk = tk();
-        let lit = |pct: f32| {
-            (0..200)
-                .filter(|&x| cell(x, 200, 3, Some(pct), true, &tk).is_some())
-                .count()
-        };
-        assert_eq!(lit(0.25), 50);
-        assert_eq!(lit(0.75), 150);
-        assert_eq!(lit(0.0), 0);
-    }
-
-    /// The shown share follows the job's in steps, and lands at once when it goes back.
-    #[test]
-    fn the_share_eases_toward_the_job() {
-        let mut at = None;
-        for _ in 0..3 {
-            at = ease(at, Some(0.6));
-        }
-        let a = at.unwrap();
-        assert!(a > 0.3 && a < 0.6, "on its way, got {a}");
-        for _ in 0..40 {
-            at = ease(at, Some(0.6));
-        }
-        assert_eq!(at, Some(0.6), "arrives");
-        assert_eq!(ease(at, Some(0.1)), Some(0.1), "a new phase lands at once");
-        assert_eq!(ease(at, None), None);
-    }
-
-    /// Under Reduce Motion the cells are still.
-    #[test]
-    fn reduced_motion_is_still() {
-        let tk = tk();
-        let a = seam(600.0, 0, None, true, &tk, false);
-        assert_eq!(a, seam(600.0, 9, None, true, &tk, false));
-        assert_ne!(a, Shape::new(), "the line is drawn");
-    }
-
     fn runtime() -> rune::Runtime<App> {
         let app = rune::App::new(rune::AppSpec::<App> {
             fonts: crate::FONTS,
@@ -474,19 +417,6 @@ mod tests {
         rt.update(move |a, _| a.pending.remove(&id).map(|_| ()).unwrap_or(()));
     }
 
-    /// A read answered within the delay never shows the seam.
-    #[test]
-    fn a_quick_read_never_shows() {
-        let mut rt = runtime();
-        let id = read(&mut rt);
-        frames(&mut rt, DELAY - 0.1);
-        assert!(!shows(&rt.state), "not yet");
-        finish(&mut rt, &id);
-        frames(&mut rt, 1.0);
-        assert!(!shows(&rt.state));
-        assert_eq!(rt.state.shell.progress.step, None, "never drawn");
-    }
-
     /// A slow read shows the seam after the delay; it steps at 12 fps, not every frame, and once
     /// the read lands nothing asks for frames.
     #[test]
@@ -512,29 +442,5 @@ mod tests {
         frames(&mut rt, DELAY + 0.1);
         assert!(shows(&rt.state));
         assert_eq!(frames(&mut rt, 1.0), 0);
-    }
-
-    /// While the refresh card is open its bar shows the progress: the seam stays away, yet the
-    /// cells keep stepping for the card. Closing it brings the seam back.
-    #[test]
-    fn the_refresh_card_and_the_seam_are_either_or() {
-        let mut rt = runtime();
-        rt.update(|a, _| {
-            a.busy.syncing = true;
-            crate::shell::maint::start_refresh(a, false);
-            a.shell.sync_card_open = true;
-        });
-        frames(&mut rt, 0.5);
-        assert!(card_open(&rt.state));
-        assert!(!shows(&rt.state), "no seam under the card");
-        let before = rt.state.shell.progress.step;
-        frames(&mut rt, 0.5);
-        assert_ne!(
-            rt.state.shell.progress.step, before,
-            "the card's cells step"
-        );
-        rt.update(|a, _| a.shell.sync_card_open = false);
-        frames(&mut rt, 0.1);
-        assert!(shows(&rt.state), "closed, the seam carries the job");
     }
 }

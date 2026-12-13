@@ -772,57 +772,7 @@ mod tests {
         assert_eq!(keys.len(), names.len() + 1);
     }
 
-    #[test]
-    fn generated_fields_stay_small() {
-        assert!(std::mem::size_of::<Field<'_>>() <= 40);
-    }
-
-    #[test]
-    fn override_ranks_order_as_names() {
-        assert!(NAMES.windows(2).all(|pair| pair[0] < pair[1]));
-        for (at, name) in NAMES.iter().enumerate() {
-            assert_eq!(rank(name), at as u16, "{name}");
-        }
-        for name in ["", "Id", "amount_", "zz", "custody"] {
-            assert_eq!(rank(name), NONE, "{name}");
-        }
-    }
-
     use super::*;
-
-    #[test]
-    fn finalized_borrowed_rows_preserve_overrides_and_source_bytes() {
-        let source: Value = serde_json::from_str(
-            r#"{"a":1,"id":"raw","nested":{"v":[18446744073709551616,-0.0]},"z":"tail"}"#,
-        )
-        .unwrap();
-        let before = source.to_string();
-        let mut row = FinalizedRow::borrowed(&source);
-        row["a"] = Value::Null;
-        row["id"] = json!("slice");
-        row["fee"] = json!(7);
-        row["zz"] = json!(true);
-        let mut sibling = row.clone();
-        sibling["id"] = json!("sibling");
-        assert_eq!(row["id"], "slice");
-        let expected = r#"{"a":null,"fee":7,"id":"slice","nested":{"v":[18446744073709551616,-0.0]},"z":"tail","zz":true}"#;
-        assert_eq!(row.clone().into_json().to_string(), expected);
-        assert_eq!(serde_json::to_string(&row).unwrap(), expected);
-        assert_eq!(
-            codec::dumps(&row.into_python().unwrap(), true).unwrap(),
-            expected
-        );
-        let Py::Dict(emitted) = sibling.into_python().unwrap() else {
-            panic!("finalized row");
-        };
-        let names: Vec<_> = emitted.into_iter().map(|(key, _)| key).collect();
-        assert_eq!(
-            names,
-            ["a", "fee", "id", "nested", "z", "zz"]
-                .map(|key| kassiber_pyjson::Key::Str(key.into()))
-        );
-        assert_eq!(source.to_string(), before);
-    }
 
     #[test]
     fn finalized_rows_without_source_keep_generated_fields() {

@@ -229,12 +229,12 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
             row()
                 .gap(tk.r(0.5))
                 .center_y()
-                .child(text(label).font(tk.tsm(600.0)).color(tk.fg))
-                .child(
+                .child(text(label.clone()).font(tk.tsm(600.0)).color(tk.fg))
+                .children((label != method.id).then(|| {
                     text(method.id.clone())
                         .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+                        .color(tk.muted_fg)
+                })),
         );
     let holders: Vec<&Member> = g
         .wallets
@@ -332,16 +332,46 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     };
     let busy = !d.out.is_empty();
     let name = g.name();
+    let identity = format!("{} · {}", groups::server_label(app, &g.backend), g.store_id);
     let mut items: Vec<El> = Vec::new();
     let title;
     let footer = match d.kind {
         Kind::Methods => {
             title = tr("connections:storeMethods.title", &[("store", &name)]);
-            items.push(dialog_header(
-                tk,
-                &title,
-                &t("connections:storeMethods.desc"),
-            ));
+            items.push(dialog_header(tk, &title, &identity));
+            if let Some(sync) = &g.record_sync {
+                let mut facts = Vec::new();
+                if let Some(at) = &sync.last_success_at {
+                    facts.push(tr(
+                        "connections:groups.lastSync",
+                        &[("date", &super::add::btcpay::format_medium(at))],
+                    ));
+                }
+                for (key, n) in [
+                    ("invoices", sync.invoices_seen),
+                    ("payouts", sync.payouts_seen),
+                ] {
+                    if let Some(n) = n {
+                        facts.push(tc(&format!("connections:groups.{key}"), n as usize, &[]));
+                    }
+                }
+                if !facts.is_empty() {
+                    items.push(
+                        text(facts.join(" · "))
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .wrap(),
+                    );
+                }
+                if sync.failed {
+                    items.push(chip(
+                        tk,
+                        Tone::Warning,
+                        None,
+                        t("connections:groups.failed"),
+                    ));
+                }
+            }
             for m in g.all_methods() {
                 items.push(method_block(app, tk, &g, m, busy));
             }
@@ -378,7 +408,10 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             items.push(dialog_header(
                 tk,
                 &title,
-                &tc("connections:storeMethods.removeDesc", linked, &[]),
+                &format!(
+                    "{identity}\n{}",
+                    tc("connections:storeMethods.removeDesc", linked, &[])
+                ),
             ));
             let imported: Vec<String> = g
                 .wallets

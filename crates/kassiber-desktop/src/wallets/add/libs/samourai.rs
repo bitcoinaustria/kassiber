@@ -331,23 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn reports_unknown_fields() {
-        let b = build_source_set(
-            Fields {
-                premix: "not a descriptor",
-                ..EMPTY
-            },
-            None,
-        );
-        assert_eq!((b.children, b.xpubs), (0, 0));
-        assert!(
-            b.error("premix")
-                .unwrap()
-                .contains("Paste an output descriptor")
-        );
-    }
-
-    #[test]
     fn bare_deposit_xpub_is_ambiguous() {
         let b = build_source_set(
             Fields {

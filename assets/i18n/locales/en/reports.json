@@ -156,6 +156,7 @@
       "title": "No taxable rows",
       "detail": "No disposal or filing-field rows are currently included in the {{year}} package."
     },
+    "loanReturn": "Review the collateral return in Transactions. Check the linked payments and any outstanding difference.",
     "coreBlocked": {
       "title": "Not ready for reports",
       "detail": "Kassiber's report checks found something to resolve before filing.",

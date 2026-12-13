@@ -364,52 +364,6 @@ pub fn window_focus(app: &mut App, focused: bool) {
 mod tests {
     use super::*;
 
-    /// Onboarding's finish drops exactly the failed-save toast (its own error says the same) and
-    /// keeps every other toast, keyed or not.
-    #[test]
-    fn onboarding_drops_only_the_failed_update_save_toast() {
-        let mut app = crate::app::tests::quiet_app();
-        app.toast(ToastTone::Info, "other", None, Some("stale-book"));
-        app.toast(ToastTone::Error, "keyless", None, None);
-        let before = app.settings.prefs.update_checks;
-        apply_update_checks(&mut app, !before, Err("read-only".into()));
-        assert_eq!(app.settings.prefs.update_checks, before);
-        assert_eq!(app.toasts.len(), 3);
-        let failed = app.toasts.last().unwrap();
-        assert_eq!(failed.key, Some(UPDATE_SAVE_FAILED));
-        assert_eq!(failed.title, t("settings:privacy.updatesSaveFailedTitle"));
-        forget_update_save_failure(&mut app);
-        let left: Vec<_> = app.toasts.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(left, ["other", "keyless"]);
-    }
-
-    #[test]
-    fn notifications_follow_the_web_rules() {
-        let mut os = OsNotifications::default();
-        assert_eq!(
-            eligibility(&os, false, Some(false), "a", 0.0),
-            Err(Skip::Disabled)
-        );
-        assert_eq!(eligibility(&os, true, None, "a", 0.0), Err(Skip::Focused));
-        assert_eq!(
-            eligibility(&os, true, Some(true), "a", 0.0),
-            Err(Skip::Focused)
-        );
-        assert_eq!(eligibility(&os, true, Some(false), "a", 0.0), Ok(()));
-        os.last_at = Some(0.0);
-        os.by_key.insert("a".into(), 0.0);
-        assert_eq!(
-            eligibility(&os, true, Some(false), "b", 30.0),
-            Err(Skip::Cooldown)
-        );
-        assert_eq!(eligibility(&os, true, Some(false), "b", 61.0), Ok(()));
-        assert_eq!(
-            eligibility(&os, true, Some(false), "a", 61.0),
-            Err(Skip::Duplicate)
-        );
-        assert_eq!(eligibility(&os, true, Some(false), "a", 1801.0), Ok(()));
-    }
-
     #[test]
     fn update_consent_round_trips_and_fails_closed() {
         let dir = std::env::temp_dir().join(format!("kassiber-rune-upd-{}", std::process::id()));

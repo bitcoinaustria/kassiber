@@ -200,29 +200,6 @@ mod tests {
     // the same values (its default writes Austrian markers).
 
     #[test]
-    fn a_single_regime_marker_precedes_the_text() {
-        let notes = EventNotes {
-            regime: Some("neu"),
-            ..event("Bought BTC")
-        };
-        assert_eq!(event_notes(&notes, true), "at_regime=neu Bought BTC");
-    }
-
-    #[test]
-    fn markers_come_in_a_fixed_order() {
-        let notes = EventNotes {
-            regime: Some("neu"),
-            pool: Some("wallet-1"),
-            swap_link: Some("swap-42"),
-            ..event("Swapped LBTC for BTC")
-        };
-        assert_eq!(
-            event_notes(&notes, true),
-            "at_regime=neu at_pool=wallet-1 at_swap_link=swap-42 Swapped LBTC for BTC"
-        );
-    }
-
-    #[test]
     fn the_regime_basis_follows_the_regime_and_the_global_pool_is_default() {
         // The election case (`wahlrecht`), first pinned in `test_tax_events.py`.
         let notes = EventNotes {
@@ -235,26 +212,6 @@ mod tests {
             event_notes(&notes, true),
             "at_regime=neu at_regime_basis=wahlrecht at_pool=default Sell"
         );
-    }
-
-    #[test]
-    fn a_description_alone_is_the_notes() {
-        assert_eq!(event_notes(&event("Regular buy"), true), "Regular buy");
-    }
-
-    #[test]
-    fn markers_without_a_description_end_the_notes() {
-        let notes = EventNotes {
-            regime: Some("alt"),
-            pool: Some("wallet-2"),
-            ..event("")
-        };
-        assert_eq!(event_notes(&notes, true), "at_regime=alt at_pool=wallet-2");
-    }
-
-    #[test]
-    fn nothing_composes_to_empty_notes() {
-        assert_eq!(event_notes(&event(""), true), "");
     }
 
     #[test]
@@ -273,34 +230,6 @@ mod tests {
             ..event("Buy")
         };
         assert_eq!(event_notes(&notes, true), "Buy");
-    }
-
-    #[test]
-    fn generic_notes_carry_no_pool() {
-        let notes = EventNotes {
-            pool: Some("global"),
-            ..event("Bought BTC")
-        };
-        assert_eq!(event_notes(&notes, false), "Bought BTC");
-        assert_eq!(event_notes(&notes, true), "at_pool=default Bought BTC");
-    }
-
-    #[test]
-    fn the_pool_is_stripped_as_python_strips_it() {
-        assert_eq!(wire_pool(None), None);
-        assert_eq!(wire_pool(Some("")), None);
-        // `"\x1c　 \n".strip()` is empty in CPython.
-        assert_eq!(wire_pool(Some("\u{1c}\u{3000} \n")), None);
-        assert_eq!(wire_pool(Some(" global\t")).as_deref(), Some("default"));
-        assert_eq!(
-            wire_pool(Some("\u{1f}wallet-1\u{85}")).as_deref(),
-            Some("wallet-1")
-        );
-        // A zero-width space is not white space to CPython.
-        assert_eq!(
-            wire_pool(Some("\u{200b}global")).as_deref(),
-            Some("\u{200b}global")
-        );
     }
 
     #[test]

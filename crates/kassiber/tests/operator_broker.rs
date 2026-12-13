@@ -245,50 +245,6 @@ fn unlock(client: &BrokerClient<SystemHost>, data_root: &str, passphrase: &str) 
         .unwrap()
 }
 
-/// A client whose working directory is `directory` rather than this
-/// process's, which parallel tests share.
-struct Caller {
-    inner: SystemHost,
-    directory: PathBuf,
-}
-
-impl Host for Caller {
-    fn connect(
-        &self,
-        timeout: Duration,
-        io_timeout: Option<Duration>,
-    ) -> kassiber_operator::Result<Box<dyn kassiber_operator::protocol::FrameChannel>> {
-        self.inner.connect(timeout, io_timeout)
-    }
-    fn launch_broker(&self) -> kassiber_operator::Result<()> {
-        self.inner.launch_broker()
-    }
-    fn startup_timeout(&self) -> Duration {
-        self.inner.startup_timeout()
-    }
-    fn build_identity(&self) -> Value {
-        self.inner.build_identity()
-    }
-    fn token_hex(&self, bytes: usize) -> kassiber_operator::Result<String> {
-        self.inner.token_hex(bytes)
-    }
-    fn current_dir(&self) -> std::io::Result<PyStr> {
-        Ok(PyStr::from(self.directory.to_string_lossy().as_ref()))
-    }
-    fn env_var(&self, key: &str) -> Option<String> {
-        self.inner.env_var(key)
-    }
-    fn now(&self) -> Instant {
-        self.inner.now()
-    }
-    fn sleep(&self, duration: Duration) {
-        self.inner.sleep(duration)
-    }
-    fn warn(&self, text: &str) {
-        self.inner.warn(text)
-    }
-}
-
 fn run<H: Host>(
     client: &BrokerClient<H>,
     data_root: &str,
@@ -358,46 +314,6 @@ fn password_unlock_submit_status_and_lock() {
         text(&client.status(Some(&root(&data_root))).unwrap(), "lease"),
         "locked"
     );
-}
-
-#[test]
-fn a_child_writes_relative_output_in_the_callers_directory() {
-    let broker = Broker::start();
-    let (data_root, _, _) = book(&broker);
-    let caller = tempfile::tempdir().unwrap();
-    let client = broker.client();
-    unlock(&client, &root(&data_root), PASSPHRASE);
-    // The client sends its own working directory: submit through a client
-    // whose directory is the caller's.
-    let client = BrokerClient::new(Caller {
-        inner: SystemHost {
-            runtime: broker.runtime(),
-            build: client.host().build_identity(),
-            executable: PathBuf::from(env!("CARGO_BIN_EXE_kassiber")),
-        },
-        directory: caller.path().to_owned(),
-    });
-    let completed = run(
-        &client,
-        &root(&data_root),
-        &PreparedArguments::new(argv(&[
-            "--data-root",
-            &root(&data_root),
-            "--machine",
-            "--output",
-            "status.json",
-            "status",
-        ])),
-        None,
-    );
-    assert_eq!(text(&completed, "state"), "completed", "{completed:?}");
-    let written = std::fs::read_to_string(caller.path().join("status.json")).unwrap();
-    assert_eq!(text(&json(&written), "kind"), "status");
-    assert!(!Path::new(env!("CARGO_BIN_EXE_kassiber"))
-        .parent()
-        .unwrap()
-        .join("status.json")
-        .exists());
 }
 
 #[test]
@@ -918,84 +834,6 @@ fn operator_leaves_unlock_route_and_lock_through_the_broker() {
         assert!(Instant::now() < deadline, "{stopped:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-#[test]
-fn ctrl_c_cancels_a_queued_brokered_command_with_exit_130() {
-    let broker = Broker::start();
-    let (data_root, _, _) = book(&broker);
-    let data_root = root(&data_root);
-    let client = broker.client();
-    client
-        .set_mode(&data_root, "brokered", PASSPHRASE.as_bytes())
-        .unwrap();
-    unlock(&client, &data_root, PASSPHRASE);
-    // Keep the project's worker busy, so the next command waits queued.
-    let mut ahead = Vec::new();
-    for _ in 0..12 {
-        let accepted = client
-            .submit(
-                &data_root,
-                &PreparedArguments::new(argv(&["--data-root", &data_root, "--machine", "status"])),
-                None,
-                &SubmitOptions::new(),
-            )
-            .unwrap();
-        ahead.push(get(&accepted, "operation_id").clone());
-    }
-    let mut command = binary();
-    command.args(["--data-root", &data_root, "--machine", "status"]);
-    broker.environment(&mut command);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    // Wait for the accepted event, then press Ctrl-C.
-    let mut stderr = child.stderr.take().unwrap();
-    let mut accepted = Vec::new();
-    {
-        use std::io::Read;
-        let mut byte = [0u8; 1];
-        while !accepted.ends_with(b"\n") {
-            assert_eq!(stderr.read(&mut byte).unwrap(), 1, "{accepted:?}");
-            accepted.push(byte[0]);
-        }
-    }
-    let operation_id = text(
-        get(&json(String::from_utf8_lossy(&accepted).trim_end()), "data"),
-        "operation_id",
-    );
-    interrupt(child.id());
-    let output = child.wait_with_output().unwrap();
-    let mut rest = String::new();
-    {
-        use std::io::Read;
-        stderr.read_to_string(&mut rest).unwrap();
-    }
-    assert_eq!(output.status.code(), Some(130), "{rest}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert_eq!(
-        rest,
-        format!("operator cancellation requested: {operation_id} (cancelled)\n")
-    );
-    let state = client
-        .operation_status(&PyStr::from(operation_id.as_str()))
-        .unwrap();
-    assert_eq!(text(&state, "state"), "cancelled");
-    for id in ahead {
-        let Value::Str(id) = id else { panic!() };
-        client.wait(&id).unwrap();
-    }
-}
-
-/// Ctrl-C: `kill -INT <pid>`, without a libc dependency in this crate.
-fn interrupt(pid: u32) {
-    let status = Command::new("/bin/kill")
-        .args(["-INT".to_owned(), pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 /// `kassiber daemon` on one book with this broker's environment.

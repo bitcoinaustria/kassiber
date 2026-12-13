@@ -156,31 +156,6 @@ fn page(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
 
 // ---- Start (`StartChoicePanel`) -----------------------------------------------------------------
 
-/// "Try the demo": a fresh local copy of the bundled demo book, separate from the user's books.
-pub fn demo_button(app: &App, tk: &Tk, blocked: bool) -> El {
-    let busy = app.demo.busy();
-    let label = t(if busy {
-        "onboarding:start.tryDemo.titleOpening"
-    } else {
-        "onboarding:start.tryDemo.title"
-    });
-    let enabled = !busy && !blocked;
-    let mut demo = button(
-        tk,
-        "onb-demo",
-        Variant::Ghost,
-        Size::Lg,
-        Some(&I::FLASK_CONICAL),
-        &label,
-        enabled,
-    )
-    .help(t("onboarding:start.tryDemo.tooltip"));
-    if enabled {
-        demo = demo.on_press(crate::demo::start);
-    }
-    demo
-}
-
 fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let i = ink(tk);
     let ui = &app.onboarding;
@@ -233,7 +208,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .center_y()
         .child(create)
         .child(open)
-        .child(demo_button(app, tk, ui.importing));
+        .child(crate::demo::chooser(app, tk, layer, ui.importing, false));
     actions = actions.child(buttons);
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");

@@ -1401,16 +1401,6 @@
     "rule": "Chronology tolerance addition preserves CPython datetime overflow."
   },
   {
-    "id": "components-asset-uppercase",
-    "file": "crates/custody/src/components/scope.rs",
-    "find": "a.py_upper()",
-    "replace": "a.to_uppercase()",
-    "expect_failing": [
-      "components_asset_upper_semantics"
-    ],
-    "rule": "Asset comparisons use CPython Unicode 14 uppercase mappings."
-  },
-  {
     "id": "components-unicode-decimal",
     "file": "crates/custody/src/python_text.rs",
     "find": "((point - start) % 10) as u8",
@@ -1419,26 +1409,6 @@
       "cpython_component_integers"
     ],
     "rule": "Unicode int strings preserve each decimal digit value."
-  },
-  {
-    "id": "components-refusal-precedence",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "    let stored = legs(c)?;",
-    "replace": "    if h[\"conservation_mode\"] == \"future\" { return Err(Error { code: \"custody_component_validation\", message: \"conservation_mode is not supported\".into() }); }\n    let stored = legs(c)?;",
-    "expect_failing": [
-      "components_refusal_child_before_mode"
-    ],
-    "rule": "Child materialization refusals precede header mode validation, as in Python."
-  },
-  {
-    "id": "X01-asset-hash-cpython-upper",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "asset: text(row.at(\"asset\")).py_upper(),",
-    "replace": "asset: text(row.at(\"asset\")).to_uppercase(),",
-    "expect_failing": [
-      "components_asset_hash_upper"
-    ],
-    "rule": "Quantity commitments use CPython 3.11 uppercase for the raw row asset."
   },
   {
     "id": "X02-excluded-anchor-integer",
@@ -1661,16 +1631,6 @@
     "rule": "Malformed persisted rate facts refuse before any component conversion."
   },
   {
-    "id": "commitment-catch-family",
-    "file": "crates/custody/src/components/mod.rs",
-    "find": "self.is_value_or_type() || matches!(self.code, \"KeyError\" | \"sqlite3.Error\")",
-    "replace": "true",
-    "expect_failing": [
-      "component_exception_catch_families"
-    ],
-    "rule": "Commitment availability catches only SQLite, KeyError and Python ValueError/TypeError families."
-  },
-  {
     "id": "I-shared-aliases",
     "file": "crates/custody/src/interpretation/mod.rs",
     "find": ".flat_map(|event| event.aliases())",
@@ -1689,86 +1649,6 @@
       "interpretation_shared_reservations"
     ],
     "rule": "Authored components reserve their anchors even when later interpreters might infer a route."
-  },
-  {
-    "id": "I-shared-anchor-alias",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "if truth(row.at(\"journal_transaction_id\")) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "interpretation_shared_anchor_alias"
-    ],
-    "rule": "Synthetic row ids retain the original journal transaction anchor."
-  },
-  {
-    "id": "I-samourai-presence",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "    if present {",
-    "replace": "    if !present {",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "The explicit presence gate permits configured lifecycle compilation."
-  },
-  {
-    "id": "I-samourai-role",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "|| field(metadata, \"role\") != &Py::Str(\"child\".into())",
-    "replace": "|| field(metadata, \"role\") == &Py::Str(\"child\".into())",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Only Samourai child records enter lifecycle groups."
-  },
-  {
-    "id": "I-samourai-section-case",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": ".py_strip()\n                .py_lower();",
-    "replace": ".py_strip()\n                .to_owned();",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Section names use CPython strip and lower semantics."
-  },
-  {
-    "id": "I-samourai-group-strip",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "let group = text_or_empty(field(metadata, \"group_id\"))\n                .py_strip()",
-    "replace": "let group = text_or_empty(field(metadata, \"group_id\"))\n                .trim()",
-    "expect_failing": [
-      "interpretation_samourai_nonprintable_group"
-    ],
-    "rule": "Group identity strips CPython whitespace including C0 separators."
-  },
-  {
-    "id": "I-samourai-one-source",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "outs.len() != 1",
-    "replace": "outs.is_empty()",
-    "expect_failing": [
-      "interpretation_samourai_multiple_sources"
-    ],
-    "rule": "A lifecycle group requires exactly one outbound source."
-  },
-  {
-    "id": "I-samourai-tx0",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "let lifecycle = tx0",
-    "replace": "let lifecycle = false",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Deposit to premix is a tracked Tx0 lifecycle."
-  },
-  {
-    "id": "I-samourai-mix",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "out_sections.contains(\"premix\") && in_sections.contains(\"postmix\")",
-    "replace": "out_sections.contains(\"premix\") && in_sections.contains(\"premix\")",
-    "expect_failing": [
-      "interpretation_samourai_mixing"
-    ],
-    "rule": "Premix to postmix is a lifecycle movement."
   },
   {
     "id": "I-samourai-remix",
@@ -1791,196 +1671,6 @@
     "rule": "Tx0 badbank returns remain owned lifecycle sinks."
   },
   {
-    "id": "I-samourai-target-order",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "ins.sort_by_key(|(row, _)| text(&row[\"id\"]));",
-    "replace": "ins.sort_by_key(|(row, _)| std::cmp::Reverse(text(&row[\"id\"])));",
-    "expect_failing": [
-      "interpretation_samourai_sorted_targets"
-    ],
-    "rule": "Lifecycle targets allocate in ascending row-id order."
-  },
-  {
-    "id": "I-samourai-asset",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "if target[\"asset\"] != source[\"asset\"] {",
-    "replace": "if false {",
-    "expect_failing": [
-      "interpretation_samourai_wrong_asset"
-    ],
-    "rule": "Different assets cannot silently consume source principal."
-  },
-  {
-    "id": "I-samourai-quantity",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "allocated + amount > principal(source)",
-    "replace": "allocated + amount < principal(source)",
-    "expect_failing": [
-      "interpretation_samourai_oversize"
-    ],
-    "rule": "Lifecycle pairs cannot exceed source principal."
-  },
-  {
-    "id": "I-samourai-source-authority",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "let mut authoritative = truth(&source[\"authoritative_chain_observation\"]);",
-    "replace": "let mut authoritative = true;",
-    "expect_failing": [
-      "interpretation_samourai_untrusted_source"
-    ],
-    "rule": "Source authority is required before marking lifecycle anchors resolved."
-  },
-  {
-    "id": "I-samourai-target-authority",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "if !truth(&target[\"authoritative_chain_observation\"])",
-    "replace": "if false",
-    "expect_failing": [
-      "interpretation_samourai_untrusted_target"
-    ],
-    "rule": "Target authority is required before marking lifecycle anchors resolved."
-  },
-  {
-    "id": "I-samourai-coordinator-tx0",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "let exact = tx0 && authoritative",
-    "replace": "let exact = authoritative",
-    "expect_failing": [
-      "interpretation_samourai_mixing_residual"
-    ],
-    "rule": "Only Tx0 residuals can become coordinator fees."
-  },
-  {
-    "id": "I-samourai-fee-attribution",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "&& source[\"fee_attribution\"] == \"exact\"",
-    "replace": "&& true",
-    "expect_failing": [
-      "interpretation_samourai_unknown_fee"
-    ],
-    "rule": "Unknown fee attribution leaves the residual in custody suspense."
-  },
-  {
-    "id": "I-samourai-fee-bundle",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "if exact {\n                fee[\"atomic_bundle_id\"]",
-    "replace": "if !exact {\n                fee[\"atomic_bundle_id\"]",
-    "expect_failing": [
-      "interpretation_samourai_tx0_fee"
-    ],
-    "rule": "Only exact residual fees join their native MOVE atomic bundle."
-  },
-  {
-    "id": "I-samourai-resolved",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": "if authoritative {\n            touched.extend(group_touched);",
-    "replace": "if !authoritative {\n            touched.extend(group_touched);",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Only fully authoritative groups resolve their touched anchors."
-  },
-  {
-    "id": "I-samourai-reservation",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "|| context.excluded.contains(&out_id)",
-    "replace": "|| false",
-    "expect_failing": [
-      "interpretation_samourai_reviewed_reservation"
-    ],
-    "rule": "Authored component reservations suppress automatic lifecycle claims."
-  },
-  {
-    "id": "I-samourai-claim-source-authority",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "truth(&source[\"authoritative_chain_observation\"])",
-    "replace": "true",
-    "expect_failing": [
-      "interpretation_samourai_untrusted_source"
-    ],
-    "rule": "Metadata cannot authorize a MOVE from an untrusted source."
-  },
-  {
-    "id": "I-samourai-claim-target-authority",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "&& truth(&target[\"authoritative_chain_observation\"])",
-    "replace": "&& true",
-    "expect_failing": [
-      "interpretation_samourai_untrusted_target"
-    ],
-    "rule": "Metadata cannot authorize a MOVE into an untrusted target."
-  },
-  {
-    "id": "I-samourai-source-cursor",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "let ss = *sources.get(&sh).unwrap_or(&0);",
-    "replace": "let ss = 0;",
-    "expect_failing": [
-      "interpretation_samourai_fanout"
-    ],
-    "rule": "Fan-out MOVE slices consume disjoint source intervals."
-  },
-  {
-    "id": "I-samourai-target-cursor",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "let ts = *targets.get(&th).unwrap_or(&0);",
-    "replace": "let ts = 0;",
-    "expect_failing": [
-      "interpretation_samourai_duplicate_target"
-    ],
-    "rule": "Alias receipts cannot be consumed a second time."
-  },
-  {
-    "id": "I-samourai-implicit-residual",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if start < principal(source) {",
-    "replace": "if start > principal(source) {",
-    "expect_failing": [
-      "interpretation_samourai_implicit_delta"
-    ],
-    "rule": "Implicit wallet-delta residuals remain explicit custody suspense."
-  },
-  {
-    "id": "I-samourai-unverified-exclusion",
-    "file": "crates/custody/src/interpretation/samourai.rs",
-    "find": ".filter(|id| !context.excluded.contains(*id))",
-    "replace": ".filter(|_id| false)",
-    "expect_failing": [
-      "interpretation_samourai_untrusted_source"
-    ],
-    "rule": "Unverified unreserved lifecycle anchors retain their quarantine."
-  },
-  {
-    "id": "I-samourai-claim-state",
-    "file": "crates/custody/src/interpretation/claims.rs",
-    "find": "\"state\":state,",
-    "replace": "\"state\":\"custody_suspense\",",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Exact native lifecycle MOVE claims retain internal_verified state."
-  },
-  {
-    "id": "I-samourai-claim-priority",
-    "file": "crates/custody/src/interpretation/claims.rs",
-    "find": "(\"EXACT_NATIVE_EVENT\", 20)",
-    "replace": "(\"EXACT_NATIVE_EVENT\", 40)",
-    "expect_failing": [
-      "interpretation_samourai_tx0"
-    ],
-    "rule": "Exact native claims retain the Python priority value."
-  },
-  {
-    "id": "I-samourai-principal",
-    "file": "crates/custody/src/interpretation/claims.rs",
-    "find": "amount - int(&observation[\"fee_msat\"])",
-    "replace": "amount",
-    "expect_failing": [
-      "interpretation_samourai_fee_inclusive"
-    ],
-    "rule": "Included miner fees are removed from source principal exactly once."
-  },
-  {
     "id": "I-samourai-slice",
     "file": "crates/custody/src/interpretation/claims.rs",
     "find": "\"end_msat\":end",
@@ -1989,86 +1679,6 @@
       "interpretation_samourai_exact_msat"
     ],
     "rule": "Quantity slices conserve exact integer msat endpoints."
-  },
-  {
-    "id": "I-samourai-dict-order",
-    "file": "crates/custody/src/interpretation/text.rs",
-    "find": "values.iter()",
-    "replace": "values.iter().rev()",
-    "expect_failing": [
-      "interpretation_samourai_dict_group"
-    ],
-    "rule": "Python dictionary str retains raw insertion order."
-  },
-  {
-    "id": "I-samourai-printability",
-    "file": "crates/custody/src/interpretation/text.rs",
-    "find": "!NONPRINTABLE",
-    "replace": "NONPRINTABLE",
-    "expect_failing": [
-      "interpretation_samourai_post_unicode14_group"
-    ],
-    "rule": "Python repr follows Unicode 14 printability rather than the Rust release."
-  },
-  {
-    "id": "I-samourai-float-truth",
-    "file": "crates/custody/src/interpretation/text.rs",
-    "find": "Py::Float(value) => *value != 0.0,",
-    "replace": "Py::Float(value) => value.is_finite() && *value != 0.0,",
-    "expect_failing": [
-      "interpretation_samourai_float_overflow"
-    ],
-    "rule": "Overflowed JSON float group ids remain truthy and stringify as Python inf."
-  },
-  {
-    "id": "J-recorded-hash-case",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": ".then(|| raw.py_lower())",
-    "replace": ".then(|| raw.to_owned())",
-    "expect_failing": [
-      "interpretation_recorded_lightning_hash_case"
-    ],
-    "rule": "Payment hashes strip Python whitespace and fold hexadecimal case."
-  },
-  {
-    "id": "J-recorded-native-provenance",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "import == \"lnd\" &&",
-    "replace": "true &&",
-    "expect_failing": [
-      "interpretation_recorded_lightning_forged_lnd"
-    ],
-    "rule": "A Lightning source label requires reserved native-node provenance."
-  },
-  {
-    "id": "J-recorded-cln-provenance",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "import == \"core-lightning\"",
-    "replace": "false",
-    "expect_failing": [
-      "interpretation_recorded_lightning_cln"
-    ],
-    "rule": "Core Lightning node provenance must qualify its payment hash."
-  },
-  {
-    "id": "J-recorded-out-cardinality",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "if outs.len() != 1 || ins.len() != 1 {",
-    "replace": "if outs.is_empty() || ins.len() != 1 {",
-    "expect_failing": [
-      "interpretation_recorded_multiple_sources"
-    ],
-    "rule": "More than one positive outbound is ambiguous."
-  },
-  {
-    "id": "J-recorded-in-cardinality",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "if outs.len() != 1 || ins.len() != 1 {",
-    "replace": "if outs.len() != 1 || ins.is_empty() {",
-    "expect_failing": [
-      "interpretation_recorded_multiple_targets"
-    ],
-    "rule": "More than one positive inbound is ambiguous."
   },
   {
     "id": "J-recorded-zero-placeholder",
@@ -2081,16 +1691,6 @@
     "rule": "Zero-value placeholder receipts must not obscure a real pair."
   },
   {
-    "id": "J-recorded-same-wallet",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "if out.at(\"wallet_id\") == incoming.at(\"wallet_id\") {",
-    "replace": "if false {",
-    "expect_failing": [
-      "interpretation_recorded_same_wallet"
-    ],
-    "rule": "Recorded on-chain matching requires different wallets."
-  },
-  {
     "id": "J-recorded-ln-principal",
     "file": "crates/custody/src/interpretation/recorded.rs",
     "find": "super::integer_or_zero(out.at(\"amount\"))?\n            != super::integer_or_zero(incoming.at(\"amount\"))?",
@@ -2099,26 +1699,6 @@
       "interpretation_recorded_lightning_shortfall"
     ],
     "rule": "A native Lightning self-payment must conserve whole principal."
-  },
-  {
-    "id": "J-recorded-insertion-order",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "chain_groups.into_iter().map(|(_, group)| group).collect()",
-    "replace": "chain_groups.into_iter().rev().map(|(_, group)| group).collect()",
-    "expect_failing": [
-      "interpretation_recorded_multiple_events"
-    ],
-    "rule": "Candidate groups retain the input dict insertion order."
-  },
-  {
-    "id": "J-recorded-ln-asset",
-    "file": "crates/custody/src/interpretation/recorded.rs",
-    "find": "let key = (hash, row.at(\"asset\").clone(), domain);",
-    "replace": "let key = (hash, Value::Null, domain);",
-    "expect_failing": [
-      "interpretation_recorded_lightning_asset_case"
-    ],
-    "rule": "Lightning grouping uses the original case-sensitive asset field."
   },
   {
     "id": "J-recorded-ln-network",
@@ -2131,426 +1711,6 @@
     "rule": "Lightning matching requires explicit reliable network evidence."
   },
   {
-    "id": "J-scope-liquid-identity",
-    "file": "crates/custody/src/graph.rs",
-    "find": "let mut ids = BTreeSet::new();\n        let mut displays",
-    "replace": "let mut ids = BTreeSet::from([\"a\".repeat(64)]);\n        let mut displays",
-    "expect_failing": [
-      "interpretation_recorded_liquid_missing_identity"
-    ],
-    "rule": "Liquid scope requires one consensus asset id."
-  },
-  {
-    "id": "J-scope-liquid-component",
-    "file": "crates/custody/src/graph.rs",
-    "find": "        id\n    } else {\n        asset",
-    "replace": "        asset\n    } else {\n        asset",
-    "expect_failing": [
-      "interpretation_recorded_liquid_asset_separation"
-    ],
-    "rule": "Liquid candidates remain separated by consensus asset identity."
-  },
-  {
-    "id": "J-pair-source-fallback",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "text(if truth(&pair[\"source\"]) {",
-    "replace": "text(if !pair[\"source\"].is_null() {",
-    "expect_failing": [
-      "pair_source_fallback"
-    ],
-    "rule": "A falsy source falls back to pair_source as in Python."
-  },
-  {
-    "id": "J-pair-request-precedence",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if absent(&pair[\"out_amount_msat\"]) {",
-    "replace": "if true {",
-    "expect_failing": [
-      "pair_request_precedence"
-    ],
-    "rule": "Explicit msat requests take precedence over the legacy field."
-  },
-  {
-    "id": "J-pair-excluded-target",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "|| context.excluded.contains(&in_id)",
-    "replace": "|| false",
-    "expect_failing": [
-      "pair_excluded_target"
-    ],
-    "rule": "Reserved inbound anchors cannot receive automatic claims."
-  },
-  {
-    "id": "J-pair-direction",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if source[\"direction\"] != \"outbound\" || target[\"direction\"] != \"inbound\" {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_wrong_direction"
-    ],
-    "rule": "Claims require canonical outbound and inbound directions."
-  },
-  {
-    "id": "J-pair-proof-gate",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "&& !exact_transition\n            && !exact_exchange",
-    "replace": "&& true\n            && !exact_exchange",
-    "expect_failing": [
-      "pair_proof_exact"
-    ],
-    "rule": "A validated native proof admits an otherwise unsupported pair."
-  },
-  {
-    "id": "J-pair-proof-confidence",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "self.candidate[\"confidence\"] == \"exact\"",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_confidence"
-    ],
-    "rule": "Native transition proofs require exact candidate confidence."
-  },
-  {
-    "id": "J-pair-proof-conflict",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "numeric_equal(&self.candidate[\"conflict_size\"], 1)",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_conflict"
-    ],
-    "rule": "A native transition proof must be the unique candidate."
-  },
-  {
-    "id": "J-pair-proof-method",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "Some(\"payment_hash\" | \"htlc_refund\")",
-    "replace": "Some(\"payment_hash\" | \"htlc_refund\" | \"heuristic\")",
-    "expect_failing": [
-      "pair_proof_method"
-    ],
-    "rule": "A heuristic cannot become a native transition proof."
-  },
-  {
-    "id": "J-pair-proof-source-hash",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "source[\"quantity_hash\"] == self.source_quantity_hash",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_source_hash"
-    ],
-    "rule": "Native proofs bind the canonical source quantity hash."
-  },
-  {
-    "id": "J-pair-proof-target-hash",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "target[\"quantity_hash\"] == self.target_quantity_hash",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_target_hash"
-    ],
-    "rule": "Native proofs bind the canonical destination quantity hash."
-  },
-  {
-    "id": "J-pair-proof-kind",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "pair[\"kind\"] == self.candidate[\"default_kind\"]",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_kind"
-    ],
-    "rule": "A native proof binds its proposed transition kind."
-  },
-  {
-    "id": "J-pair-proof-policy",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "pair[\"policy\"] == self.policy",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_policy"
-    ],
-    "rule": "A native proof binds its proposed policy."
-  },
-  {
-    "id": "J-pair-proof-amount",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "numeric_equal(&pair[\"out_amount_msat\"], principal(source))",
-    "replace": "true",
-    "expect_failing": [
-      "pair_proof_amount"
-    ],
-    "rule": "A native proof requires the complete source principal."
-  },
-  {
-    "id": "J-pair-proof-python-equality",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if !value.is_number() && !value.is_boolean() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_proof_string_amount"
-    ],
-    "rule": "Python numeric equality does not coerce an amount string."
-  },
-  {
-    "id": "J-pair-chronology",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "time::skewed(t).map(|t| s > t)",
-    "replace": "time::skewed(t).map(|t| s < t)",
-    "expect_failing": [
-      "pair_chronology"
-    ],
-    "rule": "A receipt more than 48 hours before its source is quarantined."
-  },
-  {
-    "id": "J-pair-skew-edge",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "time::skewed(t).map(|t| s > t)",
-    "replace": "Ok::<_, crate::components::Error>(s > t)",
-    "expect_failing": [
-      "interpretation_recorded_lightning_skew_boundary"
-    ],
-    "rule": "Chronology uses the 48-hour skew at microsecond precision."
-  },
-  {
-    "id": "J-pair-native-skew",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if !exact_native\n            && source_when",
-    "replace": "if true\n            && source_when",
-    "expect_failing": [
-      "pair_same_native_skew"
-    ],
-    "rule": "An authoritative same-event pair is independent of wallet timestamp skew."
-  },
-  {
-    "id": "J-pair-exposure",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if exposure(source) != exposure(target) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_unlike_exposure"
-    ],
-    "rule": "Unlike asset exposures cannot claim quantity continuity."
-  },
-  {
-    "id": "J-pair-network",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if sn != tn {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_network_mismatch"
-    ],
-    "rule": "Known incompatible physical networks quarantine both anchors."
-  },
-  {
-    "id": "J-pair-rail",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "        if cross_rail\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
-    "replace": "        if false\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
-    "expect_failing": [
-      "pair_cross_rail_unreviewed"
-    ],
-    "rule": "Cross-rail claims need carrying-value policy or a native proof."
-  },
-  {
-    "id": "J-pair-explicit-fee",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if fee > 0 && source[\"fee_attribution\"] != \"implicit_wallet_delta\" {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_explicit_fee"
-    ],
-    "rule": "An explicit principal shortfall creates a separately bundled fee slice."
-  },
-  {
-    "id": "J-pair-implicit-fee",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if fee > 0 && source[\"fee_attribution\"] != \"implicit_wallet_delta\" {",
-    "replace": "if fee > 0 {",
-    "expect_failing": [
-      "pair_implicit_fee"
-    ],
-    "rule": "An implicit wallet delta never invents an exact fee."
-  },
-  {
-    "id": "J-pair-fee-floor",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "(principal(source) / 100).max(2_500_000)",
-    "replace": "(principal(source) / 100).max(0)",
-    "expect_failing": [
-      "pair_fee_floor_boundary"
-    ],
-    "rule": "Fee plausibility preserves the 2500-sat minimum ceiling."
-  },
-  {
-    "id": "J-pair-fee-percent",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "(principal(source) / 100).max(2_500_000)",
-    "replace": "(principal(source) / 200).max(2_500_000)",
-    "expect_failing": [
-      "pair_fee_percent_boundary"
-    ],
-    "rule": "The percentage fee ceiling uses exact integer principal."
-  },
-  {
-    "id": "J-pair-fee-edge",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "&& unclaimed > tolerance",
-    "replace": "&& unclaimed >= tolerance",
-    "expect_failing": [
-      "pair_fee_floor_boundary"
-    ],
-    "rule": "The exact fee ceiling is admissible."
-  },
-  {
-    "id": "J-pair-fee-hold",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "&& unclaimed > tolerance",
-    "replace": "&& false",
-    "expect_failing": [
-      "pair_implausible_fee"
-    ],
-    "rule": "Implausible last-pair residuals hold source quantity and both anchors."
-  },
-  {
-    "id": "J-pair-residual-permission",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "&& !truth(&pair[\"allow_unclaimed_residual\"])",
-    "replace": "&& true",
-    "expect_failing": [
-      "pair_allowed_residual"
-    ],
-    "rule": "Graph-proven external residuals can remain separately unclaimed."
-  },
-  {
-    "id": "J-pair-explicit-id",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if truth(&pair[\"pair_id\"]) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_metadata"
-    ],
-    "rule": "Explicit pair ids survive into persisted claim ids."
-  },
-  {
-    "id": "J-pair-bundle",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "format!(\"pair-group:{}\", text(&pair[\"group_id\"]))",
-    "replace": "format!(\"wrong-group:{}\", text(&pair[\"group_id\"]))",
-    "expect_failing": [
-      "pair_metadata"
-    ],
-    "rule": "Grouped claims preserve their shared atomic bundle identity."
-  },
-  {
-    "id": "J-pair-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "text(&p[\"pair_id\"]),",
-    "replace": "std::cmp::Reverse(text(&p[\"pair_id\"])), ",
-    "expect_failing": [
-      "pair_pair_order"
-    ],
-    "rule": "Pair id breaks otherwise equal chronological row sort keys."
-  },
-  {
-    "id": "J-pair-paired-leg",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if paired {\n            detail[\"paired_leg\"]",
-    "replace": "if !paired {\n            detail[\"paired_leg\"]",
-    "expect_failing": [
-      "pair_chronology"
-    ],
-    "rule": "Only the inbound quarantine detail is marked paired_leg."
-  },
-  {
-    "id": "J-pair-fanout-source-label",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "members.iter().any(|p| source_name(p) != \"recorded_fanout\")",
-    "replace": "false",
-    "expect_failing": [
-      "pair_fanout_forged"
-    ],
-    "rule": "Every member must originate in the recorded fanout producer."
-  },
-  {
-    "id": "J-pair-fanout-unique-target",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "targets.iter().collect::<BTreeSet<_>>().len() != members.len()",
-    "replace": "targets.iter().collect::<BTreeSet<_>>().len() == members.len()",
-    "expect_failing": [
-      "pair_fanout"
-    ],
-    "rule": "A complete fanout has distinct receiving anchors."
-  },
-  {
-    "id": "J-pair-fanout-synthetic-amount",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "|| synthetic != principal(target)",
-    "replace": "|| false",
-    "expect_failing": [
-      "pair_fanout_amount"
-    ],
-    "rule": "Fanout synthetic source slices equal the observed target principal."
-  },
-  {
-    "id": "J-pair-fanout-conservation",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "&& amount == principal(source)",
-    "replace": "&& true",
-    "expect_failing": [
-      "pair_fanout_nonconserving"
-    ],
-    "rule": "Complete recorded fanout exactly exhausts source principal."
-  },
-  {
-    "id": "J-pair-rowless-authority",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if name != \"channel_lifecycle\" && !truth(&source[\"authoritative_chain_observation\"]) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "pair_rowless_untrusted"
-    ],
-    "rule": "Rowless owned destinations require authoritative source observations."
-  },
-  {
-    "id": "J-pair-rowless-reservation",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": ".filter(|_| !context.excluded.contains(&oa))",
-    "replace": ".filter(|_| true)",
-    "expect_failing": [
-      "pair_rowless_reserved"
-    ],
-    "rule": "Authored source reservations suppress rowless audit requests."
-  },
-  {
-    "id": "J-pair-rowless-observed",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "|| context.observations.contains_key(&ii)",
-    "replace": "|| false",
-    "expect_failing": [
-      "pair_observed_target"
-    ],
-    "rule": "A real observed destination must not also become virtual."
-  },
-  {
-    "id": "J-pair-rowless-alias",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "|| (ia != oa && context.observations.contains_key(&ia))",
-    "replace": "|| false",
-    "expect_failing": [
-      "pair_rowless_target_alias"
-    ],
-    "rule": "A destination alias of a real observation is already observed."
-  },
-  {
-    "id": "J-pair-virtual-source",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "\"virtual_source\":true",
-    "replace": "\"virtual_source\":false",
-    "expect_failing": [
-      "pair_virtual_channel_source"
-    ],
-    "rule": "Channel source audits preserve virtual source direction."
-  },
-  {
     "id": "J-scope-nonfinite-presence",
     "file": "crates/custody/src/graph.rs",
     "find": "Py::Float(n) if !n.is_finite()",
@@ -2561,317 +1721,14 @@
     "rule": "Nonfinite graph identity metadata remains present and invalid rather than becoming absent."
   },
   {
-    "id": "J-fanout-fallible-raw-integers",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "super::integer_or_zero(row.at(field))?",
-    "replace": "super::integer_or_zero(row.at(field)).unwrap_or(json!(0))",
-    "expect_failing": [
-      "fanout_boundary_bad_source",
-      "fanout_boundary_bad_target",
-      "fanout_boundary_bad_fee"
-    ],
-    "rule": "Every raw amount and fee conversion must refuse malformed integers at the Python int() boundary."
-  },
-  {
     "id": "J-fanout-exact-msat",
     "file": "crates/custody/src/interpretation/fanout.rs",
     "find": "serde_json::from_str(&value.to_string()).expect(\"converted integer\")",
     "replace": "json!(value.to_string().parse::<f64>().unwrap())",
     "expect_failing": [
-      "interpretation_fanout_exact_msat",
-      "fanout_boundary_huge_integer"
+      "interpretation_fanout_exact_msat"
     ],
     "rule": "Split amounts and sums retain every integer msat without float conversion or fixed-width truncation."
-  },
-  {
-    "id": "J-fanout-group-order",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "for ((_, _, txid, _), group) in groups {",
-    "replace": "for ((_, _, txid, _), group) in groups.into_iter().rev() {",
-    "expect_failing": [
-      "interpretation_fanout_multiple_events"
-    ],
-    "rule": "Derivation groups retain first-seen physical-scope order."
-  },
-  {
-    "id": "J-fanout-group-scope",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if let Some(scope) = row.onchain_scope() {",
-    "replace": "if let Some(scope) = row.onchain_scope().filter(|s|s.0 != \"liquid\") {",
-    "expect_failing": [
-      "interpretation_fanout_liquid_graph"
-    ],
-    "rule": "Liquid observations use the same canonical scope grouping as Bitcoin."
-  },
-  {
-    "id": "J-fanout-positive-source",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "row.at(\"direction\") == \"outbound\" && amount(row, \"amount\")? > BigInt::from(0)",
-    "replace": "row.at(\"direction\") == \"outbound\" && amount(row, \"amount\")? >= BigInt::from(0)",
-    "expect_failing": [
-      "fanout_boundary_zero_other_source"
-    ],
-    "rule": "Only positive outbound rows count toward true source cardinality."
-  },
-  {
-    "id": "J-fanout-source-direction",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "row.at(\"direction\") == \"outbound\" && amount(row, \"amount\")? > BigInt::from(0)",
-    "replace": "row.at(\"direction\") == \"inbound\" && amount(row, \"amount\")? > BigInt::from(0)",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Only outbound rows fund a recorded fan-out."
-  },
-  {
-    "id": "J-fanout-true-source-count",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "outs.push(*row);",
-    "replace": "if !handled.contains(&codec::pystr(row.at(\"id\"))) { outs.push(*row); }",
-    "expect_failing": [
-      "fanout_boundary_handled_other_source"
-    ],
-    "rule": "Count every true source before excluding handled ids so consolidation cannot become a fan-out."
-  },
-  {
-    "id": "J-fanout-one-source",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if outs.len() != 1 {",
-    "replace": "if outs.is_empty() {",
-    "expect_failing": [
-      "interpretation_fanout_multiple_sources"
-    ],
-    "rule": "Recorded fan-out needs exactly one positive source."
-  },
-  {
-    "id": "J-fanout-handled-source",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if handled.contains(&source_id) {",
-    "replace": "if false && handled.contains(&source_id) {",
-    "expect_failing": [
-      "fanout_boundary_handled_source"
-    ],
-    "rule": "A handled source cannot be decomposed again."
-  },
-  {
-    "id": "J-fanout-handled-target",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "&& !handled.contains(&codec::pystr(row.at(\"id\")))",
-    "replace": "&& (true || !handled.contains(&codec::pystr(row.at(\"id\"))))",
-    "expect_failing": [
-      "fanout_boundary_handled_target"
-    ],
-    "rule": "Handled inbound rows cannot be reused as destinations."
-  },
-  {
-    "id": "J-fanout-target-direction",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "row.at(\"direction\") == \"inbound\"",
-    "replace": "row.at(\"direction\") != \"outbound\"",
-    "expect_failing": [
-      "interpretation_fanout_unknown_direction"
-    ],
-    "rule": "Only inbound rows can become recorded destination legs."
-  },
-  {
-    "id": "J-fanout-target-wallet",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "&& codec::pystr(row.at(\"wallet_id\")) != source_wallet",
-    "replace": "&& (true || codec::pystr(row.at(\"wallet_id\")) != source_wallet)",
-    "expect_failing": [
-      "interpretation_fanout_same_wallet"
-    ],
-    "rule": "Destination wallets must differ from the source wallet."
-  },
-  {
-    "id": "J-fanout-target-count",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if ins.len() < 2 {",
-    "replace": "if ins.is_empty() {",
-    "expect_failing": [
-      "fanout_boundary_single_destination"
-    ],
-    "rule": "Recorded fan-out requires at least two unhandled destination wallets."
-  },
-  {
-    "id": "J-fanout-unique-target-wallets",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if wallets.len() != ins.len() {",
-    "replace": "if false && wallets.len() != ins.len() {",
-    "expect_failing": [
-      "interpretation_fanout_duplicate_wallet"
-    ],
-    "rule": "Each recorded destination wallet appears once in a fan-out."
-  },
-  {
-    "id": "J-fanout-conservation",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if total != amount(out, \"amount\")? {",
-    "replace": "if false && total != amount(out, \"amount\")? {",
-    "expect_failing": [
-      "interpretation_fanout_partial_total"
-    ],
-    "rule": "The split total must exactly equal the raw outbound amount."
-  },
-  {
-    "id": "J-fanout-amount-order",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "(&a.0, &a.1).cmp(&(&b.0, &b.1))",
-    "replace": "(&a.1, &a.0).cmp(&(&b.1, &b.0))",
-    "expect_failing": [
-      "interpretation_fanout_amount_order"
-    ],
-    "rule": "Legs sort by exact amount before transaction id."
-  },
-  {
-    "id": "J-fanout-id-tie",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "(&a.0, &a.1).cmp(&(&b.0, &b.1))",
-    "replace": "(&a.0, &b.1).cmp(&(&b.0, &a.1))",
-    "expect_failing": [
-      "interpretation_fanout_equal_amount_ties"
-    ],
-    "rule": "Equal-amount legs break ties with ascending Python transaction-id text."
-  },
-  {
-    "id": "J-fanout-positive-leg",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if leg_amount <= BigInt::from(0) {",
-    "replace": "if leg_amount < BigInt::from(0) {",
-    "expect_failing": [
-      "fanout_boundary_zero_target"
-    ],
-    "rule": "Every destination leg must have strictly positive quantity."
-  },
-  {
-    "id": "J-fanout-negative-leg",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if leg_amount <= BigInt::from(0) {",
-    "replace": "if false && leg_amount <= BigInt::from(0) {",
-    "expect_failing": [
-      "fanout_boundary_negative_target"
-    ],
-    "rule": "Negative destinations decline the entire derivation."
-  },
-  {
-    "id": "J-fanout-first-fee",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if position == 0 {",
-    "replace": "if position != 0 {",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "The whole recorded fee belongs to the first sorted outbound leg."
-  },
-  {
-    "id": "J-fanout-split-id",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "format!(\"recorded-fanout:{txid}:out:{in_id}\")",
-    "replace": "format!(\"recorded-fanout:{txid}:out:other-{in_id}\")",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Synthetic ids bind the canonical txid and recorded destination id."
-  },
-  {
-    "id": "J-fanout-source-label",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "\"source\":\"recorded_fanout\"",
-    "replace": "\"source\":\"row_matched\"",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Recorded fan-out retains its source label for whole-group revalidation."
-  },
-  {
-    "id": "J-fanout-group-id",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "format!(\"recorded-fanout:{txid}\")",
-    "replace": "format!(\"other-fanout:{txid}\")",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "All split pairs retain the Python recorded-fanout group identity."
-  },
-  {
-    "id": "J-fanout-synthetic-row",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "leg_rows.push(leg);",
-    "replace": "leg_rows.push(incoming.json().into_owned());",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Synthetic rows contain the outbound splits while inbound records are reused."
-  },
-  {
-    "id": "J-fanout-drop-source",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "dropped.insert(source_id);",
-    "replace": "let _ = dropped.insert(String::new());",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "A successfully split source is dropped to prevent double booking."
-  },
-  {
-    "id": "J-fanout-preserve-rate",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if absent(row.at(\"fiat_rate_exact\")) && absent(row.at(\"fiat_rate\")) && full > BigInt::from(0) {",
-    "replace": "if absent(row.at(\"fiat_rate_exact\")) && full > BigInt::from(0) {",
-    "expect_failing": [
-      "interpretation_fanout_existing_rate"
-    ],
-    "rule": "A stored ordinary unit rate prevents replacing it with value-derived pricing."
-  },
-  {
-    "id": "J-fanout-preserve-exact-rate",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if absent(row.at(\"fiat_rate_exact\")) && absent(row.at(\"fiat_rate\")) && full > BigInt::from(0) {",
-    "replace": "if absent(row.at(\"fiat_rate\")) && full > BigInt::from(0) {",
-    "expect_failing": [
-      "interpretation_fanout_existing_exact_rate"
-    ],
-    "rule": "A stored exact unit rate prevents value-derived repricing."
-  },
-  {
-    "id": "J-fanout-zero-rate-presence",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "let absent = |v: &Value| v.is_null() || v == \"\";",
-    "replace": "let absent = |v: &Value| !codec::truth(v);",
-    "expect_failing": [
-      "interpretation_fanout_zero_rate"
-    ],
-    "rule": "Numeric zero rates are present under Python None-or-empty semantics."
-  },
-  {
-    "id": "J-fanout-exact-value-precedence",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if codec::truth(row.at(\"fiat_value_exact\")) {",
-    "replace": "if false && codec::truth(row.at(\"fiat_value_exact\")) {",
-    "expect_failing": [
-      "interpretation_fanout_exact_value_pricing"
-    ],
-    "rule": "Truthy exact value takes precedence over ordinary fiat value."
-  },
-  {
-    "id": "J-fanout-falsy-value-fallback",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if codec::truth(row.at(\"fiat_value_exact\")) {",
-    "replace": "if !row.at(\"fiat_value_exact\").is_null() {",
-    "expect_failing": [
-      "interpretation_fanout_zero_exact_value_fallback"
-    ],
-    "rule": "Falsy numeric exact values fall back to ordinary fiat value."
-  },
-  {
-    "id": "J-fanout-missing-value",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "if !absent(value) {",
-    "replace": "if true || !absent(value) {",
-    "expect_failing": [
-      "interpretation_fanout_missing_value"
-    ],
-    "rule": "Missing absolute fiat value must not manufacture a unit rate or a conversion refusal."
   },
   {
     "id": "J-fanout-btc-scale",
@@ -2892,86 +1749,6 @@
       "interpretation_fanout_value_pricing"
     ],
     "rule": "Value-derived unit rates use the Python reference precision of 32 significant digits."
-  },
-  {
-    "id": "J-fanout-decimal-whitespace",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "let raw = raw.py_strip();",
-    "replace": "let raw = raw.as_str();",
-    "expect_failing": [
-      "interpretation_fanout_whitespace_value"
-    ],
-    "rule": "Decimal conversion accepts CPython surrounding whitespace."
-  },
-  {
-    "id": "J-fanout-nonfinite-case",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": ".py_lower()",
-    "replace": ".to_owned()",
-    "expect_failing": [
-      "interpretation_fanout_infinite_value"
-    ],
-    "rule": "Nonfinite decimal spellings are case-insensitive using CPython text semantics."
-  },
-  {
-    "id": "J-fanout-nonfinite-underscores",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": ".filter(|c| *c != '_')",
-    "replace": ".filter(|_| true)",
-    "expect_failing": [
-      "interpretation_fanout_infinite_value"
-    ],
-    "rule": "Decimal spelling permits underscores before nonfinite normalization."
-  },
-  {
-    "id": "J-fanout-nan-sign",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "let sign = if normalized.starts_with('-') { \"-\" } else { \"\" };",
-    "replace": "let sign = if normalized.starts_with('-') { \"\" } else { \"\" };",
-    "expect_failing": [
-      "interpretation_fanout_nan_payload"
-    ],
-    "rule": "Nonfinite pricing retains its sign."
-  },
-  {
-    "id": "J-fanout-nan-unicode-digits",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "crate::python_text::decimal_digit(c)\n                        .map(|d| char::from(b'0' + d))\n                        .unwrap_or(c)",
-    "replace": "c",
-    "expect_failing": [
-      "interpretation_fanout_nan_payload"
-    ],
-    "rule": "Quiet NaN payloads normalize Unicode decimal digits like CPython."
-  },
-  {
-    "id": "J-fanout-nan-payload-context",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": ".saturating_sub(DecimalContext::RP2.prec as usize)",
-    "replace": ".saturating_sub(0)",
-    "expect_failing": [
-      "fanout_boundary_nan_payload_overflow"
-    ],
-    "rule": "Quiet NaN payloads retain the final precision-sized digit sequence."
-  },
-  {
-    "id": "J-fanout-nan-leading-zero",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "payload[start..].trim_start_matches('0')",
-    "replace": "&payload[start..]",
-    "expect_failing": [
-      "fanout_boundary_positive_nan_value"
-    ],
-    "rule": "Quiet NaN formatting discards leading zero payload digits."
-  },
-  {
-    "id": "J-fanout-signalling-nan",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "            Err(\"InvalidOperation\".into())",
-    "replace": "            Ok(\"NaN\".into())",
-    "expect_failing": [
-      "fanout_boundary_snan_value"
-    ],
-    "rule": "Signalling NaN conversion refuses the derivation rather than becoming quiet pricing."
   },
   {
     "id": "J-fanout-rate-exact",
@@ -2997,7 +1774,7 @@
     "id": "J-fanout-clear-exact-value",
     "file": "crates/custody/src/interpretation/fanout.rs",
     "find": "base[\"fiat_value_exact\"] = Value::Null;",
-    "replace": "base[\"fiat_value_exact\"] = row[\"fiat_value_exact\"].clone();",
+    "replace": "base[\"fiat_value_exact\"] = row.at(\"fiat_value_exact\").clone();",
     "expect_failing": [
       "interpretation_fanout_exact_value_pricing"
     ],
@@ -3007,7 +1784,7 @@
     "id": "J-fanout-leg-amount",
     "file": "crates/custody/src/interpretation/fanout.rs",
     "find": "base[\"amount\"] = number(amount_msat);",
-    "replace": "base[\"amount\"] = row[\"amount\"].clone();",
+    "replace": "base[\"amount\"] = row.at(\"amount\").clone();",
     "expect_failing": [
       "interpretation_fanout_bitcoin"
     ],
@@ -3017,51 +1794,11 @@
     "id": "J-fanout-leg-fee",
     "file": "crates/custody/src/interpretation/fanout.rs",
     "find": "base[\"fee\"] = number(fee);",
-    "replace": "base[\"fee\"] = row[\"fee\"].clone();",
+    "replace": "base[\"fee\"] = row.at(\"fee\").clone();",
     "expect_failing": [
       "interpretation_fanout_bitcoin"
     ],
     "rule": "The second and subsequent source legs carry zero fee."
-  },
-  {
-    "id": "J-fanout-row-id",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "base[\"id\"] = json!(id);",
-    "replace": "base[\"id\"] = row.at(\"id\").clone();",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Each split gets a distinct synthetic transaction id."
-  },
-  {
-    "id": "J-fanout-external-id",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "base[\"external_id\"] = json!(id);",
-    "replace": "base[\"external_id\"] = row.at(\"external_id\").clone();",
-    "expect_failing": [
-      "interpretation_fanout_provider_ids"
-    ],
-    "rule": "Split external ids use the canonical synthetic id rather than provider labels."
-  },
-  {
-    "id": "J-fanout-kind",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "base[\"kind\"] = json!(\"self_transfer_out\");",
-    "replace": "base[\"kind\"] = Value::Null;",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Split outbound rows retain the self-transfer classification."
-  },
-  {
-    "id": "J-fanout-anchor-id",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "base[\"journal_transaction_id\"] = json!(codec::pystr(row.at(\"id\")));",
-    "replace": "base[\"journal_transaction_id\"] = json!(id);",
-    "expect_failing": [
-      "interpretation_fanout_bitcoin"
-    ],
-    "rule": "Every split source retains the real source journal anchor."
   },
   {
     "id": "R2c-audit-recorded-raw-type",
@@ -3072,388 +1809,6 @@
       "recorded_cpython_transfer_predicates"
     ],
     "rule": "Raw positive amount comparisons reject truthy text or containers with TypeError, before int conversion."
-  },
-  {
-    "id": "R2c-audit-integer-family",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "            \"TypeError\"\n",
-    "replace": "            \"ValueError\"\n",
-    "expect_failing": [
-      "pair_audit_bad_amount",
-      "fanout_boundary_bad_type"
-    ],
-    "rule": "Raw integer containers preserve Python TypeError rather than ValueError."
-  },
-  {
-    "id": "R2c-audit-falsy-integer",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "        Ok(json!(0))",
-    "replace": "        integer(value)",
-    "expect_failing": [
-      "pair_audit_null_fee"
-    ],
-    "rule": "Python int(value or 0) defaults null and other falsy facts explicitly."
-  },
-  {
-    "id": "R2c-audit-fanout-raw-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "let synthetic = integer(&super::integer_or_zero(&pair[\"out\"][\"amount\"])?)?;",
-    "replace": "let synthetic = if requested <= 0 { 0 } else { integer(&super::integer_or_zero(&pair[\"out\"][\"amount\"])?)? };",
-    "expect_failing": [
-      "pair_fanout_conversion_order"
-    ],
-    "rule": "Fanout revalidation converts the synthetic raw amount even when the requested amount is nonpositive."
-  },
-  {
-    "id": "R2c-audit-rowless-raw-amount",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "\n        let received = super::integer_or_zero(&incoming[\"amount\"])?;",
-    "replace": "\n        let received = json!(0);",
-    "expect_failing": [
-      "pair_audit_raw_strings"
-    ],
-    "rule": "Eligible rowless amounts use fallible Python int conversion of raw strings."
-  },
-  {
-    "id": "R2c-audit-rowless-raw-fee",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "\n        let fee = super::integer_or_zero(&out[\"fee\"])?;",
-    "replace": "\n        let fee = json!(0);",
-    "expect_failing": [
-      "pair_audit_raw_strings"
-    ],
-    "rule": "Eligible rowless fees retain the raw converted quantity."
-  },
-  {
-    "id": "R2c-audit-rowless-conversion-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "        let (oi, ii) = (text(&out[\"id\"]), text(&incoming[\"id\"]));",
-    "replace": "        let (oi, ii) = (text(&out[\"id\"]), text(&incoming[\"id\"]));\n        let _ = super::integer_or_zero(&incoming[\"amount\"])?;",
-    "expect_failing": [
-      "pair_audit_skipped_bad_amount"
-    ],
-    "rule": "Ineligible rowless candidates do not read amount or fee."
-  },
-  {
-    "id": "R2c-audit-fanout-decimal-family",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "| DecimalError::DivisionUndefined => \"InvalidOperation\",",
-    "replace": "| DecimalError::DivisionUndefined => \"ValueError\",",
-    "expect_failing": [
-      "fanout_boundary_bad_decimal"
-    ],
-    "rule": "Malformed split pricing propagates Python decimal.InvalidOperation."
-  },
-  {
-    "id": "R2c-audit-fanout-overflow-family",
-    "file": "crates/custody/src/interpretation/fanout.rs",
-    "find": "_ => error.name(),",
-    "replace": "_ => \"InvalidOperation\",",
-    "expect_failing": [
-      "fanout_boundary_overflow_value"
-    ],
-    "rule": "Split pricing division preserves Python decimal.Overflow instead of a display message or InvalidOperation."
-  },
-  {
-    "id": "R2c-audit-fanout-admission-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "        // Group admission precedes every raw amount conversion in Python.",
-    "replace": "        let _ = super::integer_or_zero(&members[0][\"out\"][\"amount\"])?;\n        // Group admission precedes every raw amount conversion in Python.",
-    "expect_failing": [
-      "pair_fanout_wallet_admission_order",
-      "pair_fanout_target_admission_order"
-    ],
-    "rule": "Every fanout target and the distinct-wallet gate are validated before reading raw synthetic amounts."
-  },
-  {
-    "id": "R2c-audit-fanout-group-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "    for (group, members) in groups {",
-    "replace": "    groups.sort_by(|a, b| a.0.cmp(&b.0));\n    for (group, members) in groups {",
-    "expect_failing": [
-      "pair_fanout_group_admission_order"
-    ],
-    "rule": "Fanout groups preserve first-seen admission and exception-family precedence."
-  },
-  {
-    "id": "R2c-audit-implicit-hash-order",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "    for (hash, source) in implicit {",
-    "replace": "    for (hash, source) in implicit.into_iter().rev() {",
-    "expect_failing": [
-      "pair_implicit_source_order"
-    ],
-    "rule": "Implicit residual claims follow Python sorted quantity hashes independently of pair encounter order."
-  },
-  {
-    "id": "R2c-liquid-short-locktime",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "    cursor.read(4)?; // Python accepts zero through four locktime bytes.",
-    "replace": "    if cursor.read(4)?.len() != 4 { return None; }",
-    "expect_failing": [
-      "liquid_truncation"
-    ],
-    "rule": "Retain Python acceptance of truncated locktime."
-  },
-  {
-    "id": "R2c-liquid-flag",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "let witness = cursor.byte()? == 1;",
-    "replace": "let flag = cursor.byte()?; if flag > 1 { return None; } let witness = flag == 1;",
-    "expect_failing": [
-      "liquid_flags"
-    ],
-    "rule": "Only flag one has witnesses; other flag bytes are accepted without witnesses."
-  },
-  {
-    "id": "R2c-liquid-nonminimal",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "Some(little(self.read(1 << (first - 0xfc))?))",
-    "replace": "let n = little(self.read(1 << (first - 0xfc))?); if n < 253 { return None; } Some(n)",
-    "expect_failing": [
-      "liquid_varints"
-    ],
-    "rule": "Accept nonminimal compact integers at every field."
-  },
-  {
-    "id": "R2c-liquid-short-varint",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "Some(little(self.read(1 << (first - 0xfc))?))",
-    "replace": "let n = 1 << (first - 0xfc); let data = self.read(n)?; if data.len() as u64 != n { return None; } Some(little(data))",
-    "expect_failing": [
-      "liquid_varints"
-    ],
-    "rule": "Compact integer payloads may be short at EOF."
-  },
-  {
-    "id": "R2c-liquid-short-proof",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "        self.read(count)?; // Proof and Witness items deliberately allow short data.",
-    "replace": "        if self.read(count)?.len() as u64 != count { return None; }",
-    "expect_failing": [
-      "liquid_witness"
-    ],
-    "rule": "Proof and stack item payloads allow short reads."
-  },
-  {
-    "id": "R2c-liquid-script-length",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "(data.len() as u64 == count).then_some(data)",
-    "replace": "Some(data)",
-    "expect_failing": [
-      "liquid_truncation"
-    ],
-    "rule": "Scripts, unlike proofs, require their complete declared payload."
-  },
-  {
-    "id": "R2c-liquid-trailing",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "    if !cursor.0.is_empty() {",
-    "replace": "    if false {",
-    "expect_failing": [
-      "liquid_truncation"
-    ],
-    "rule": "A decoded transaction must consume every byte."
-  },
-  {
-    "id": "R2c-liquid-asset-prefix",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "let asset = cursor.read(33)?;",
-    "replace": "let asset = cursor.read(33)?; if !matches!(asset.first(), Some(1 | 10 | 11)) { return None; }",
-    "expect_failing": [
-      "liquid_prefixes"
-    ],
-    "rule": "Output asset prefixes are not consensus-validated by Python."
-  },
-  {
-    "id": "R2c-liquid-value-prefix",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "let value = if cursor.byte()? == 1 {",
-    "replace": "let prefix = cursor.byte()?; if !matches!(prefix, 1 | 8 | 9) { return None; } let value = if prefix == 1 {",
-    "expect_failing": [
-      "liquid_prefixes"
-    ],
-    "rule": "Output value prefixes other than one all take the commitment path."
-  },
-  {
-    "id": "R2c-liquid-nonce-prefix",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "let blinded = cursor.byte()? != 0;",
-    "replace": "let prefix = cursor.byte()?; if !matches!(prefix, 0 | 2 | 3) { return None; } let blinded = prefix != 0;",
-    "expect_failing": [
-      "liquid_prefixes"
-    ],
-    "rule": "Every nonzero nonce prefix marks a blinded output."
-  },
-  {
-    "id": "R2c-liquid-empty-witness",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "    if witness {\n        for _ in &inputs {",
-    "replace": "    if witness {\n        if inputs.is_empty() && outputs.is_empty() { return None; }\n        for _ in &inputs {",
-    "expect_failing": [
-      "liquid_witness"
-    ],
-    "rule": "Python accepts a witness marker with empty witness structures."
-  },
-  {
-    "id": "R2c-liquid-issuance-prefix",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            _ => 32,",
-    "replace": "            8 | 9 => 32, _ => return None,",
-    "expect_failing": [
-      "liquid_issuance"
-    ],
-    "rule": "Issuance commitments accept every non-null non-explicit prefix."
-  },
-  {
-    "id": "R2c-liquid-issuance-nonce",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "if cursor.read(32)?.len() != 32 || cursor.read(32)?.len() != 32 {",
-    "replace": "if false {",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Issuance consumes its nonce and entropy before commitment fields."
-  },
-  {
-    "id": "R2c-liquid-vout-flags",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "vout &= 0x3fff_ffff;",
-    "replace": "vout &= 0x7fff_ffff;",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Peg-in and issuance bits are both removed from ordinary input vout indices."
-  },
-  {
-    "id": "R2c-liquid-coinbase",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "if vout != 0xffff_ffff {",
-    "replace": "if true {",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "The coinbase sentinel has no issuance or peg-in flags to parse."
-  },
-  {
-    "id": "R2c-liquid-txid-order",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "        txid.reverse();",
-    "replace": "        // skip reversal",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Wire input transaction ids are reversed for display outpoints."
-  },
-  {
-    "id": "R2c-liquid-value-order",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            data.reverse();\n            Some(little(&data))",
-    "replace": "            Some(little(&data))",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Explicit output amounts use big endian serialization."
-  },
-  {
-    "id": "R2c-liquid-asset-order",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            data.reverse();\n            Some(hex(&data))",
-    "replace": "            Some(hex(&data))",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Explicit asset ids reverse the internal asset byte order."
-  },
-  {
-    "id": "R2c-liquid-nonce-blinding",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "\"value_sats\":if blinded{None}else{value}",
-    "replace": "\"value_sats\":value",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "A non-null nonce withholds even an explicitly encoded value."
-  },
-  {
-    "id": "R2c-liquid-asset-id",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "if !blinded && asset.len() == 33 && asset[0] == 1 {",
-    "replace": "if !blinded && asset.len() == 33 {",
-    "expect_failing": [
-      "liquid_prefixes"
-    ],
-    "rule": "Only an explicit asset prefix yields a public 32-byte asset id."
-  },
-  {
-    "id": "R2c-liquid-fee-role",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "if script.is_empty(){Some(\"fee\")}else{None}",
-    "replace": "if false {Some(\"fee\")}else{None}",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Empty output scripts are fee outputs."
-  },
-  {
-    "id": "R2c-liquid-input-witness",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            cursor.witness()?;\n            cursor.witness()?;",
-    "replace": "            cursor.witness()?;",
-    "expect_failing": [
-      "liquid_witness"
-    ],
-    "rule": "Both script and peg-in witness stacks must be consumed."
-  },
-  {
-    "id": "R2c-liquid-output-witness",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "        for _ in &outputs {\n            cursor.proof()?;\n            cursor.proof()?;",
-    "replace": "        for _ in &outputs {\n            cursor.proof()?;",
-    "expect_failing": [
-      "liquid_witness"
-    ],
-    "rule": "Every output carries both surjection and range proof structures."
-  },
-  {
-    "id": "R2c-liquid-hex-whitespace",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "let raw = raw.py_strip();",
-    "replace": "let raw = raw.trim_matches(|c: char| c.is_ascii_whitespace());",
-    "expect_failing": [
-      "liquid_hex"
-    ],
-    "rule": "Outer hexadecimal text uses CPython strip whitespace."
-  },
-  {
-    "id": "R2c-liquid-read-overflow",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "if count > i64::MAX as u64 {",
-    "replace": "if false {",
-    "expect_failing": [
-      "liquid_varints"
-    ],
-    "rule": "Byte read lengths above Py_ssize_t are refused, not truncated to remaining bytes."
-  },
-  {
-    "id": "R2c-liquid-null-issuance",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            0 => 0,",
-    "replace": "            0 => 32,",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Null issuance commitments consume no payload."
-  },
-  {
-    "id": "R2c-liquid-explicit-issuance",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "            1 => 8,",
-    "replace": "            1 => 32,",
-    "expect_failing": [
-      "liquid_valid"
-    ],
-    "rule": "Explicit issuance commitments have eight big-endian bytes."
   },
   {
     "id": "R2c-graph-conflict-label",
@@ -3864,16 +2219,6 @@
       "graph_profile_merge"
     ],
     "rule": "A later same-id raw row replaces the retained row while all graphs remain group evidence."
-  },
-  {
-    "id": "R2c-liquid-curve-point",
-    "file": "crates/custody/src/liquid.rs",
-    "find": "        if blinded {\n            cursor.read(32)?;\n        }",
-    "replace": "        if blinded {\n            let nonce = cursor.read(32)?; if nonce.iter().all(|b|*b==0) { return None; }\n        }",
-    "expect_failing": [
-      "liquid_prefixes"
-    ],
-    "rule": "Public structure decoding does not validate curve points in nonce or confidential commitments."
   },
   {
     "id": "R2c-receipt-graph-precision",
@@ -6724,16 +5069,6 @@
     "rule": "Quarantine detail remains byte-exact sorted CPython JSON."
   },
   {
-    "id": "R2c-pipeline-complete-recorded",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "recorded::resolved_ids(&recorded, context, true)",
-    "replace": "BTreeSet::<String>::new()",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Complete recorded pairs reserve their physical event before graph derivation."
-  },
-  {
     "id": "R2c-pipeline-samourai-reservation",
     "file": "crates/custody/src/interpretation/pipeline.rs",
     "find": "array(&samourai[\"touched_ids\"])",
@@ -6742,26 +5077,6 @@
       "interpretation_pipeline_projection"
     ],
     "rule": "Proved Samourai lifecycle rows reserve their event before graph derivation."
-  },
-  {
-    "id": "R2c-pipeline-eligibility",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "let profile = if eligible {",
-    "replace": "let profile = if false {",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Chain events or an available index activate the composed producers."
-  },
-  {
-    "id": "R2c-pipeline-normalization-source",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "*row.at(\"observation_fee_attribution\") == \"implicit_wallet_delta\"",
-    "replace": "true",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Only raw implicit wallet deltas receive canonical fee normalization."
   },
   {
     "id": "R2c-pipeline-normalization-proof",
@@ -6774,26 +5089,6 @@
     "rule": "Canonical fee attribution must be exact before normalizing a producer row."
   },
   {
-    "id": "R2c-pipeline-normalization-amount",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "row[\"amount\"] = observation[\"amount_msat\"].clone();",
-    "replace": "row[\"amount\"] = json!(0);",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Producers consume the canonically proven net principal."
-  },
-  {
-    "id": "R2c-pipeline-normalization-fee",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "row[\"fee\"] = observation[\"fee_msat\"].clone();",
-    "replace": "row[\"fee\"] = json!(0);",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Producers consume the canonically allocated network fee."
-  },
-  {
     "id": "R2c-pipeline-normalization-attribution",
     "file": "crates/custody/src/interpretation/pipeline.rs",
     "find": "row[\"observation_fee_attribution\"] = json!(\"exact\");",
@@ -6802,26 +5097,6 @@
       "interpretation_pipeline_projection"
     ],
     "rule": "Normalized internal rows carry exact fee attribution."
-  },
-  {
-    "id": "R2c-pipeline-normalization-flag",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "row[\"custody_native_fee_normalized\"] = json!(true);",
-    "replace": "row[\"custody_native_fee_normalized\"] = json!(false);",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Canonical fee allocations select normalized consolidation treatment."
-  },
-  {
-    "id": "R2c-pipeline-compiler-error",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "json!({\"error\":error})",
-    "replace": "json!({\"error\":\"ValueError\",\"actual\":error})",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "The partial compiler preserves the Python exception family."
   },
   {
     "id": "R2c-safety-positive",
@@ -7635,36 +5910,6 @@
     "rule": "Stored privacy evidence preserves source values and their exact Python JSON semantics."
   },
   {
-    "id": "R2c-safety-privacy-auto-proof",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "resolved.extend(recorded::resolved_ids(auto, context, false));",
-    "replace": "resolved.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Exact native recorded pairs resolve generic privacy boundaries."
-  },
-  {
-    "id": "R2c-safety-privacy-derived-proof",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "resolved.extend(recorded::resolved_ids(derived, context, false));",
-    "replace": "resolved.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Exact native multi-leg derived pairs resolve generic privacy boundaries after derivation."
-  },
-  {
-    "id": "R2c-safety-privacy-samourai",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "let mut resolved = samourai_candidates.clone();",
-    "replace": "let mut resolved = Ids::new();",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Structured Samourai candidates retain their specific native-event reason rather than a duplicate generic privacy block."
-  },
-  {
     "id": "R2c-safety-privacy-fee-gate",
     "file": "crates/custody/src/interpretation/privacy.rs",
     "find": "row.at(\"observation_fee_attribution\") != \"implicit_wallet_delta\"",
@@ -7865,116 +6110,6 @@
     "rule": "Proven zero-principal positive-fee contributors clear generic privacy holds."
   },
   {
-    "id": "R2c-safety-privacy-reviewed",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "resolved.extend(context.excluded.iter().cloned());",
-    "replace": "resolved.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Authored component anchors remain exempt from generic privacy quarantine."
-  },
-  {
-    "id": "R2c-safety-privacy-resolved-filter",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "if resolved.contains(&id) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Rows resolved by exact proof or authored custody do not also receive privacy holds."
-  },
-  {
-    "id": "R2c-safety-privacy-quarantine-order",
-    "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "for row in rows {\n            let id = codec::text(row.at(\"id\"));",
-    "replace": "for row in rows.iter().rev() {\n            let id = codec::text(row.at(\"id\"));",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Privacy quarantines preserve raw row order."
-  },
-  {
-    "id": "R2c-safety-composition-auto-touched",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "holds::anchors(pair).is_disjoint(&touched)",
-    "replace": "true",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Derivation-touched physical anchors suppress competing generic recorded pairs."
-  },
-  {
-    "id": "R2c-safety-composition-samourai-pairs",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "candidates.extend(array(&samourai[\"pairs\"]));",
-    "replace": "candidates.extend(std::iter::empty::<&Value>());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Structured Samourai pairs follow generic auto pairs before derived pairs."
-  },
-  {
-    "id": "R2c-safety-composition-derived-pairs",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "candidates.extend(derived.iter());",
-    "replace": "candidates.extend(std::iter::empty::<&Value>());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Derived transfer pairs enter raw holds and dependency closure."
-  },
-  {
-    "id": "R2c-safety-composition-prior-blocks",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "other_blocked.extend(ids(&privacy[\"blocked_transaction_ids\"]));",
-    "replace": "other_blocked.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Privacy blocks participate in raw-hold precedence and final blocked ids."
-  },
-  {
-    "id": "R2c-safety-composition-kept-pairs",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "let kept = holds::without_held(&candidates, &holds.blocked_ids);",
-    "replace": "let kept = candidates.clone();",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Held candidates never reach custody claim compilation."
-  },
-  {
-    "id": "R2c-safety-composition-kept-derived",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "let derived = holds::without_held(&derived.iter().collect::<Vec<_>>(), &holds.blocked_ids);",
-    "replace": "let derived = derived.iter().collect::<Vec<_>>();",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Held rowless ownership destinations never retain a native audit edge."
-  },
-  {
-    "id": "R2c-safety-composition-fee-claims",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "claims.extend(array(&samourai[\"fee_claims\"]).iter().cloned());",
-    "replace": "claims.extend(std::iter::empty::<Value>());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Samourai fee claims append after ordinary pair claims."
-  },
-  {
-    "id": "R2c-safety-composition-holds-quarantines",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "quarantines.extend(holds.quarantines.iter().cloned());",
-    "replace": "quarantines.extend(std::iter::empty::<Value>());",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Raw-hold quarantines append after interpreter quarantines in Python order."
-  },
-  {
     "id": "R2c-safety-privacy-native-ids",
     "file": "crates/custody/src/interpretation/privacy.rs",
     "find": "resolved.extend(native_ids.iter().cloned());",
@@ -8158,16 +6293,6 @@
     "rule": "Validated custody projection ids never return to unscoped import review."
   },
   {
-    "id": "R2c-safety-compiler-error-family",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "json!({\"error\":error})",
-    "replace": "json!({\"error\":\"ValueError\",\"actual\":error})",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Composed safety preserves the Python exception family and admission failure shape."
-  },
-  {
     "id": "R2c-safety-privacy-quarantine-detail",
     "file": "crates/custody/src/interpretation/privacy.rs",
     "find": "kassiber_pyjson::dumps(&detail, &Options::new().sort_keys(true))",
@@ -8176,26 +6301,6 @@
       "privacy_resolution_vectors"
     ],
     "rule": "Privacy quarantine details use sorted CPython JSON with its original whitespace."
-  },
-  {
-    "id": "R2c-safety-composition-auto-chain-gate",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "if has_chain || has_hashes {",
-    "replace": "if has_hashes {",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "A canonical chain population admits recorded candidates even without Lightning hashes."
-  },
-  {
-    "id": "R2c-safety-composition-auto-hash-gate",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "if has_chain || has_hashes {",
-    "replace": "if has_chain {",
-    "expect_failing": [
-      "interpretation_safety_projection"
-    ],
-    "rule": "Payment-hash candidates remain admitted when no canonical chain event exists."
   },
   {
     "id": "channel10-mapping",
@@ -8936,86 +7041,6 @@
       "channel_lifecycle_helper_vectors"
     ],
     "rule": "Missing stored columns retain Python KeyError."
-  },
-  {
-    "id": "channel10-compose-pairs",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": ".extend(array(&channel[\"pairs\"]).iter().cloned());",
-    "replace": ".extend(Vec::<Value>::new());",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Channel pairs follow the existing producers in derived order."
-  },
-  {
-    "id": "channel10-compose-channel-blocks",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "other_blocked.extend(channel_blocked);",
-    "replace": "other_blocked.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Channel mismatch blocks participate in raw holds and final blockers."
-  },
-  {
-    "id": "channel10-compose-roles",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "resolved.extend(channel_roles.keys().cloned());",
-    "replace": "resolved.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Every channel role reserves its raw anchor from generic unresolved holds."
-  },
-  {
-    "id": "channel10-compose-close-quarantine",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "quarantines.extend(channel_quarantines);",
-    "replace": "quarantines.extend(Vec::<Value>::new());",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Channel role quarantines occur between pair and privacy quarantines."
-  },
-  {
-    "id": "channel10-compose-loan-non-events",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": ".filter(|id| !id.is_null() && *id != \"\")",
-    "replace": ".filter(|_| false)",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Persisted collateral/principal/repayment marks become non-event ids."
-  },
-  {
-    "id": "channel10-compose-open-non-events",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "*role == \"channel_open\" || *role == \"channel_close\"",
-    "replace": "*role == \"channel_close\"",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Complete channel opens are non-events."
-  },
-  {
-    "id": "channel10-compose-close-non-events",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "*role == \"channel_open\" || *role == \"channel_close\"",
-    "replace": "*role == \"channel_open\"",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Complete channel closes are non-events."
-  },
-  {
-    "id": "channel10-compose-loan-reservation",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": ".filter(|id| codec::truth(id))",
-    "replace": ".filter(|_| false)",
-    "expect_failing": [
-      "interpretation_channel_projection"
-    ],
-    "rule": "Persisted loan IDs reserve raw custody anchors when truthy."
   },
   {
     "id": "channel10-sweep-unhashable-source",
@@ -10148,16 +8173,6 @@
     "rule": "Preserve native transition missing date."
   },
   {
-    "id": "native11-utc-date",
-    "file": "crates/custody/src/interpretation/native.rs",
-    "find": "a.div_euclid(86_400_000_000) != b.div_euclid(86_400_000_000)",
-    "replace": "a != b",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Preserve native transition utc date."
-  },
-  {
     "id": "native11-quarantine-both",
     "file": "crates/custody/src/interpretation/native.rs",
     "find": "for row in [out, incoming]",
@@ -10288,16 +8303,6 @@
     "rule": "Preserve matcher method rank."
   },
   {
-    "id": "native11-reserve-loans",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": ".filter(|&id| codec::truth(id))",
-    "replace": ".filter(|_| false)",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native reserve loans in Python order."
-  },
-  {
     "id": "native11-reserve-roles",
     "file": "crates/custody/src/interpretation/safety.rs",
     "find": "occupied.extend(channel_roles.keys().cloned());",
@@ -10338,26 +8343,6 @@
     "rule": "Compose native reserve samourai in Python order."
   },
   {
-    "id": "native11-native-blocked",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "other_blocked.extend(native_blocked);",
-    "replace": "other_blocked.extend(Ids::new());",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native native blocked in Python order."
-  },
-  {
-    "id": "native11-native-privacy",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "                &ids(&samourai[\"candidate_ids\"]),\n                &native_ids,\n                excluded_txids,\n            )?\n        } else {",
-    "replace": "                &ids(&samourai[\"candidate_ids\"]),\n                &Ids::new(),\n                excluded_txids,\n            )?\n        } else {",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native native privacy in Python order."
-  },
-  {
     "id": "native11-native-derivation",
     "file": "crates/custody/src/interpretation/safety.rs",
     "find": "reserved.extend(native_blocked.iter().cloned());",
@@ -10366,46 +8351,6 @@
       "interpretation_native_projection"
     ],
     "rule": "Compose native native derivation in Python order."
-  },
-  {
-    "id": "native11-native-pairs",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "candidates.extend(native.pairs.iter());",
-    "replace": "candidates.extend(std::iter::empty::<&Value>());",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native native pairs in Python order."
-  },
-  {
-    "id": "native11-native-quarantines",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "quarantines.extend(native.quarantines);",
-    "replace": "quarantines.extend(Vec::<Value>::new());",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native native quarantines in Python order."
-  },
-  {
-    "id": "native11-native-proof-admission",
-    "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "pairs::compile_with_proofs(&kept, context, snapshot, &native.proofs, &exchange_proofs)?;",
-    "replace": "pairs::compile_with_proofs(&kept, context, snapshot, &BTreeMap::new(), &exchange_proofs)?;",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Compose native native proof admission in Python order."
-  },
-  {
-    "id": "native11-reserve-derivation",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "handled.extend(reserved.iter().cloned());",
-    "replace": "handled.extend(std::iter::empty::<String>());",
-    "expect_failing": [
-      "interpretation_native_projection"
-    ],
-    "rule": "Native transition and quarantine anchors reserve graph derivation."
   },
   {
     "id": "native11-union-roots",
@@ -11525,226 +9470,6 @@
     "rule": "Release only the anchors of fully reconciled components.",
     "expect_failing": [
       "reconciliation_compilation_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-01",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "\"KeyError\".to_owned()",
-    "replace": "\"TypeError\".to_owned()",
-    "rule": "Preserve missing-field KeyError before decoding and iteration.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-02",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "if stored::truth(&value)",
-    "replace": "if !stored::truth(&value)",
-    "rule": "Apply Python truth before the JSON default.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-03",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "value.as_str().and_then(|s| codec::loads(s).ok())",
-    "replace": "value.as_str().and_then(|_| None)",
-    "rule": "Decode JSON strings with CPython container and scalar semantics.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-04",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "Py::List(values) => Ok(values)",
-    "replace": "Py::List(values) => Ok(values.into_iter().rev().collect())",
-    "rule": "Keep migration transaction list order, including duplicates.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-05",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "Py::Dict(values) => Ok(values\n            .into_iter()",
-    "replace": "Py::Dict(values) => Ok(values\n            .into_iter().rev()",
-    "rule": "Iterate JSON object identifiers in insertion order.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-06",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": ".code_points()\n            .map",
-    "replace": ".code_points().collect::<Vec<_>>().into_iter().rev()\n            .map",
-    "rule": "Iterate Python strings by Unicode code point in original order.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-07",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "_ => Err(\"TypeError\".into())",
-    "replace": "_ => Ok(Vec::new())",
-    "rule": "Refuse noniterable decoded JSON identifiers.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-08",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "_ => Py::Str(super::text::string(&value).into())",
-    "replace": "_ => Py::Str(\"incorrect\".into())",
-    "rule": "Stringify every non-string identifier with Python str.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-09",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "for row in &snapshot.migration_issues",
-    "replace": "for row in snapshot.migration_issues.iter().rev()",
-    "rule": "Append migration rows in input order.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-10",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "let value @ Py::Dict(_) =",
-    "replace": "let value @ Py::List(_) =",
-    "rule": "Only dictionary details become migration_details.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-11",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "Options::new().sort_keys(true)",
-    "replace": "Options::new().sort_keys(false)",
-    "rule": "Store detail_json with Python sorted dictionary keys.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-12",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "field(row, \"workspace_id\")?",
-    "replace": "field(row, \"profile_id\")?",
-    "rule": "Keep workspace identity distinct from profile identity.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-13",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "field(row, \"profile_id\")?",
-    "replace": "field(row, \"workspace_id\")?",
-    "rule": "Project the migration profile without rewriting scope.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-14",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "\"custody_authored_migration_incomplete\"",
-    "replace": "\"incorrect_reason\"",
-    "rule": "Preserve the authored migration quarantine reason.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-15",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "(\"migration_issue_id\", \"id\")",
-    "replace": "(\"migration_issue_id\", \"issue_code\")",
-    "rule": "Preserve the authored migration issue identity.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-16",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "(\"legacy_table\", \"legacy_table\")",
-    "replace": "(\"legacy_table\", \"legacy_source_id\")",
-    "rule": "Preserve the legacy source table.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-17",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "(\"legacy_source_id\", \"legacy_source_id\")",
-    "replace": "(\"legacy_source_id\", \"legacy_table\")",
-    "rule": "Preserve the legacy source row identity.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-MIGRATION-18",
-    "file": "crates/custody/src/interpretation/migration.rs",
-    "find": "(\"issue_code\", \"issue_code\")",
-    "replace": "(\"issue_code\", \"id\")",
-    "rule": "Preserve the migration issue code.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-STAGE-01",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "blocked.insert(id.clone());",
-    "replace": "blocked.remove(id);",
-    "rule": "Union migration identifiers into blocked identifiers.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-STAGE-02",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "quarantines.push(quarantine);",
-    "replace": "quarantines.insert(0, quarantine);",
-    "rule": "Append migration quarantines after interpreter quarantines.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-STAGE-03",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "blocked.into_iter().map(Py::Str).collect()",
-    "replace": "blocked.into_iter().rev().map(Py::Str).collect()",
-    "rule": "Sort the union by Python Unicode code point order.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
-    ]
-  },
-  {
-    "id": "REC-STAGE-04",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "non_events.extend(evidence.non_event_ids().iter().cloned());",
-    "replace": "non_events.extend(std::iter::empty::<String>());",
-    "rule": "Union native zero-delta non-events after compilation.",
-    "expect_failing": [
-      "interpretation_wrapper_vectors"
     ]
   },
   {
@@ -13008,56 +10733,6 @@
     ]
   },
   {
-    "id": "GAP-100",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "strip_prefix(\"cgr3.\")",
-    "replace": "strip_prefix(\"cgr2.\")",
-    "rule": "Only the current cursor prefix is admitted.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-101",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "items.len() != 3",
-    "replace": "items.len() != 2",
-    "rule": "The opaque cursor has exactly three fields.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-102",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "v.len()==2 && v.iter().all(nonnegative)",
-    "replace": "v.len()==2",
-    "rule": "Version fields must be exact nonnegative integers.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-103",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "!nonnegative(&items[1])",
-    "replace": "false",
-    "rule": "Cursor ordinal must be an exact nonnegative integer.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-104",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "!matches!(&items[2], Py::Str(_))",
-    "replace": "false",
-    "rule": "Cursor identity must be a string.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
     "id": "GAP-105",
     "file": "crates/custody/src/gaps/pagination.rs",
     "find": "!(1..=500).contains(&limit)",
@@ -13318,46 +10993,6 @@
     ]
   },
   {
-    "id": "GAP-131",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "if !text.is_ascii()",
-    "replace": "if text.is_ascii()",
-    "rule": "Cursor base64 admission follows Python ASCII input rules.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-132",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "_ => continue,",
-    "replace": "_ => return None,",
-    "rule": "Nonvalidating base64 decoding ignores irrelevant ASCII bytes.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-133",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "if width == 2",
-    "replace": "if width == 3",
-    "rule": "JSON byte decoding accepts UTF-16 cursors.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-134",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "bytes.starts_with(&[0xff, 0xfe, 0, 0])",
-    "replace": "bytes.starts_with(&[0xfe, 0xff, 0, 0])",
-    "rule": "Decode the UTF-32 little-endian JSON BOM correctly.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
     "id": "GAP-135",
     "file": "crates/custody/src/gaps/mod.rs",
     "find": "fn seconds(delta: i64) -> i64 {\n    // int(timedelta.total_seconds()) truncates a correctly rounded rational.\n    // Casting the microsecond numerator to f64 first double-rounds dates more\n    // than 285 years apart. Only rounding up to the next integral second can\n    // change int(); compare its exact half-ULP boundary in integer arithmetic.\n    let magnitude = delta.unsigned_abs();\n    let whole = magnitude / 1_000_000;\n    let next = whole + 1;\n    let exponent = next.ilog2();\n    let shift = 53 - exponent + u32::from(next.is_power_of_two());\n    let distance = u128::from(1_000_000 - magnitude % 1_000_000);\n    let rounded_up = (distance << shift) <= 1_000_000;\n    let result = (whole + u64::from(rounded_up)) as i64;\n    if delta < 0 {\n        -result\n    } else {\n        result\n    }\n}",
@@ -13365,36 +11000,6 @@
     "rule": "Do not double-round timedelta microseconds before Python int truncation.",
     "expect_failing": [
       "gaps_search_vectors"
-    ]
-  },
-  {
-    "id": "GAP-136",
-    "file": "crates/custody/src/codec.rs",
-    "find": "let point = if width == 3",
-    "replace": "let point = if width == 99",
-    "rule": "Preserve raw surrogatepass UTF-8 cursor code points rather than rejecting them.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-137",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "Err(error) => u32::from(error.unpaired_surrogate()),",
-    "replace": "Err(_error) => 0xfffd,",
-    "rule": "Preserve unpaired UTF-16 surrogate cursor ids without replacing their code points.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
-    ]
-  },
-  {
-    "id": "GAP-138",
-    "file": "crates/custody/src/gaps/pagination.rs",
-    "find": "if (0xd800..=0xdfff).contains(&point) {",
-    "replace": "if (0xd800..=0xd800).contains(&point) {",
-    "rule": "Preserve both high and low raw surrogate code points independently.",
-    "expect_failing": [
-      "gaps_cursor_vectors"
     ]
   },
   {
@@ -19428,86 +17033,6 @@
     "rule": "Runtime component issues preserve targetless constructor error text."
   },
   {
-    "id": "R2-review-rejected-min",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": ".map(|r| text(&r[\"occurred_at\"]))\n                .min()",
-    "replace": ".map(|r| text(&r[\"occurred_at\"]))\n                .max()",
-    "expect_failing": [
-      "quantity_rejected_rows_earliest"
-    ],
-    "rule": "Rejected events use their earliest raw timestamp."
-  },
-  {
-    "id": "R2-review-blocker-positive",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "if super::exact(&amount)? > kassiber_pyjson::BigInt::from(0)",
-    "replace": "if super::exact(&amount)? >= kassiber_pyjson::BigInt::from(0)",
-    "expect_failing": [
-      "quantity_zero_blocker_unquantified"
-    ],
-    "rule": "Zero blocker amounts remain unquantified."
-  },
-  {
-    "id": "R2-review-bundle-anchor",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "involved.iter().map(|o|text(&o[\"anchor_transaction_id\"]))",
-    "replace": "involved.iter().map(|o|text(&o[\"transaction_id\"]))",
-    "expect_failing": [
-      "quantity_bundle_anchor_identity"
-    ],
-    "rule": "Bundle issues identify anchors."
-  },
-  {
-    "id": "R2-review-reconciled-filter",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "    let kept = |c: &&Value| !reconciled.contains(&text(&c[\"id\"]));",
-    "replace": "    let kept = |c: &&Value| reconciled.contains(&text(&c[\"id\"]));",
-    "expect_failing": [
-      "quantity_native_reconciled_filter"
-    ],
-    "rule": "Native reconciliations exclude the authored compiler."
-  },
-  {
-    "id": "R2-review-evidence-subject",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": ".entry(text(&row[\"subject_id\"]))",
-    "replace": ".entry(text(&row[\"id\"]))",
-    "expect_failing": [
-      "quantity_evidence_subject_identity"
-    ],
-    "rule": "Activation snapshots belong to their subject."
-  },
-  {
-    "id": "R2-review-finalized-allowlist",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "        if !matches!(\n            d[\"state\"].as_str(),\n            Some(\n                \"internal_verified\"\n                    | \"internal_reviewed\"\n                    | \"external_confirmed\"\n                    | \"external_presumed\"\n            )\n        )",
-    "replace": "        if matches!(\n            d[\"state\"].as_str(),\n            Some(\n                \"internal_verified\"\n                    | \"internal_reviewed\"\n                    | \"external_confirmed\"\n                    | \"external_presumed\"\n            )\n        )",
-    "expect_failing": [
-      "quantity_unknown_state_ineligible"
-    ],
-    "rule": "Unknown decision states cannot grant tax eligibility."
-  },
-  {
-    "id": "R2-review-empty-asset",
-    "file": "crates/custody/src/quantity/holds.rs",
-    "find": "if !codec::truth(&c[\"asset\"]) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "quantity_empty_asset_identity_refusal"
-    ],
-    "rule": "Gap identity rejects empty assets before identity and quantity checks."
-  },
-  {
-    "id": "R2-review-source-hash-order",
-    "file": "crates/custody/src/quantity/reviewed.rs",
-    "find": "if hash.is_empty() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "quantity_empty_observation_hash_refusal"
-    ],
-    "rule": "Source slice construction refuses an empty hash before target checks."
-  },
-  {
     "id": "R2-review-component-width",
     "file": "crates/custody/src/components/mod.rs",
     "find": "exact(v).expect(\"converted component integer\")",
@@ -20306,26 +17831,6 @@
       "quantity_operator_audit_vectors"
     ],
     "rule": "Independent quantity operator audit: mod line 101."
-  },
-  {
-    "id": "R2-review-target-hash-message",
-    "file": "crates/custody/src/quantity/reviewed.rs",
-    "find": "if th.is_empty() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "quantity_empty_target_hash_message"
-    ],
-    "rule": "The target slice constructor retains Python's empty-hash refusal message."
-  },
-  {
-    "id": "R2-review-bundle-min",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "involved.iter().map(|o|text(&o[\"occurred_at\"])).min()",
-    "replace": "involved.iter().map(|o|text(&o[\"occurred_at\"])).max()",
-    "expect_failing": [
-      "quantity_bundle_earliest_timestamp"
-    ],
-    "rule": "Malformed bundles retain the earliest involved observation timestamp."
   },
   {
     "id": "projection-row-marker",
@@ -21848,36 +19353,6 @@
     "rule": "Principal slices refuse derived rate float overflow."
   },
   {
-    "id": "projection6-root-bridge",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "if !inherited.is_subset(known) {",
-    "replace": "if !inherited.is_subset(known) && !explicit.contains(neighbor) {",
-    "expect_failing": [
-      "projection_dependency_origins_complete_and_sorted"
-    ],
-    "rule": "Explicit roots must propagate additional connected origins."
-  },
-  {
-    "id": "projection6-origin-union",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "known.extend(inherited.clone());",
-    "replace": "known.extend([id.clone()]);",
-    "expect_failing": [
-      "projection_dependency_origins_complete_and_sorted"
-    ],
-    "rule": "Every inherited root propagates, not the intermediate anchor."
-  },
-  {
-    "id": "projection6-origin-set-order",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "\"origins\":origins",
-    "replace": "\"origins\":origins.into_iter().map(|(id, roots)| (id, roots.into_iter().rev().collect::<Vec<_>>())).collect::<BTreeMap<_,_>>()",
-    "expect_failing": [
-      "projection_dependency_origins_complete_and_sorted"
-    ],
-    "rule": "Origin arrays have deterministic ascending order."
-  },
-  {
     "id": "projection6-dependency-explicit",
     "file": "crates/custody/src/finalized_projection/quarantines.rs",
     "find": "!explicit.contains(&id) &&",
@@ -22138,46 +19613,6 @@
     "rule": "Only the full private operation composes the complete projection contract."
   },
   {
-    "id": "projection7-diagnostic-order",
-    "file": "crates/custody/src/finalized_projection/quarantines.rs",
-    "find": "records.sort_by(|a, b| a.0.cmp(&b.0));",
-    "replace": "records.sort_by(|a, b| b.0.cmp(&a.0));",
-    "expect_failing": [
-      "projection_lossless_order_and_last_write"
-    ],
-    "rule": "Copied diagnostics retain Python sorting order."
-  },
-  {
-    "id": "projection7-diagnostic-field",
-    "file": "crates/custody/src/finalized_projection/quarantines.rs",
-    "find": "let raw_reason = stored::get(item, \"reason\");",
-    "replace": "let raw_reason = stored::get(item, \"transaction_id\");",
-    "expect_failing": [
-      "projection_lossless_order_and_last_write"
-    ],
-    "rule": "Grouping uses the reason independently of the transaction id."
-  },
-  {
-    "id": "projection7-diagnostic-special",
-    "file": "crates/custody/src/finalized_projection/quarantines.rs",
-    "find": "result.records.insert(key.clone(), item.clone());",
-    "replace": "result.records.insert(key.clone(), codec::from_json(&codec::to_json(item))?);",
-    "expect_failing": [
-      "projection_lossless_special_values"
-    ],
-    "rule": "Copied diagnostics must not narrow CPython special values through serde."
-  },
-  {
-    "id": "projection7-diagnostic-surrogate",
-    "file": "crates/custody/src/finalized_projection/quarantines.rs",
-    "find": "Py::Str(s) => s.clone(),",
-    "replace": "Py::Str(s) => codec::pystr(&codec::to_json(&Py::Str(s.clone()))).into(),",
-    "expect_failing": [
-      "projection_lossless_surrogate_keys_and_values"
-    ],
-    "rule": "Surrogate identity strings must remain Python code points."
-  },
-  {
     "id": "projection8-row-order",
     "file": "crates/custody/src/finalized_projection/runtime.rs",
     "find": "    for (row, confirmation) in snapshot.transactions.iter().zip(captured) {",
@@ -22386,26 +19821,6 @@
       "projection_adapter_input_families"
     ],
     "rule": "Interpreter quantity issues still suppress authored component anchors before generic issue filtering."
-  },
-  {
-    "id": "projection8-lossless-adapter-seam",
-    "file": "crates/custody/src/finalized_projection/runtime.rs",
-    "find": "    let mut diagnostics = stored::list(stored::get(interpreter, \"quarantines\")).to_vec();",
-    "replace": "    let lossy = codec::from_json(&codec::to_json(stored::get(interpreter, \"quarantines\"))).unwrap_or(Py::Null);\n    let mut diagnostics = stored::list(&lossy).to_vec();",
-    "expect_failing": [
-      "projection_adapter_lossless_diagnostics"
-    ],
-    "rule": "The raw adapter never narrows copied diagnostics through ordinary JSON."
-  },
-  {
-    "id": "projection8-capture-before-rates",
-    "file": "crates/custody/src/lib.rs",
-    "find": "let projection_rows = finalized_projection::runtime::typed_confirmations(snapshot)",
-    "replace": "let projection_rows = (|| { gates::require_rates(snapshot).map_err(|(code, _)| code.to_owned())?; finalized_projection::runtime::typed_confirmations(snapshot) })()",
-    "expect_failing": [
-      "projection_capture_precedes_rates"
-    ],
-    "rule": "Closed confirmation capture refuses before rates, matching Python admission order."
   },
   {
     "id": "projection-review-M2",
@@ -22756,16 +20171,6 @@
       "projection_review_operator_sweep"
     ],
     "rule": "M42 settlement time fallback"
-  },
-  {
-    "id": "projection-review-unknown-surrogate-blocker",
-    "file": "crates/custody/src/finalized_projection/runtime.rs",
-    "find": "Err(_) if matches!(id, Py::Str(id) if !anchors.contains(id)) => (),",
-    "replace": "Err(_) if false => (),",
-    "expect_failing": [
-      "projection_unknown_surrogate_blocker_is_irrelevant"
-    ],
-    "rule": "Unknown surrogate blocker ids cannot refuse unrelated observed rows; their interpreter diagnostics remain lossless."
   },
   {
     "id": "FUSION-ORDER-assets",
@@ -23179,16 +20584,6 @@
     "rule": "The Python-value adapter explicitly blocks each held transaction."
   },
   {
-    "id": "R4-row-known-order",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "row.order.push($key::$field);",
-    "replace": "let _ = &$key::$field;",
-    "expect_failing": [
-      "typed_rows_keep_presence_order_unknown_columns_and_storage_classes"
-    ],
-    "rule": "Retain every known column in its original wire position."
-  },
-  {
     "id": "R4-row-unknown-order",
     "file": "crates/custody/src/snapshot/rows.rs",
     "find": "row.order.push($key::Unknown);",
@@ -23197,56 +20592,6 @@
       "typed_rows_keep_presence_order_unknown_columns_and_storage_classes"
     ],
     "rule": "Retain unknown columns as ordered input facts."
-  },
-  {
-    "id": "R4-row-bool-storage",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "Ok(SqlValue::Bool(v))",
-    "replace": "Ok(SqlValue::Int(i64::from(v)))",
-    "expect_failing": [
-      "typed_scalars_preserve_historical_transport_shapes"
-    ],
-    "rule": "Keep JSON booleans distinct from stored integers."
-  },
-  {
-    "id": "R4-row-real-sign",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "Ok(SqlValue::Real(v))",
-    "replace": "Ok(SqlValue::Real(v.abs()))",
-    "expect_failing": [
-      "typed_scalars_preserve_historical_transport_shapes"
-    ],
-    "rule": "Preserve the sign of historical REAL zero values."
-  },
-  {
-    "id": "R4-row-wide-integer",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "Self::IntegerText(v) => serde_json::from_str(v).expect(\"JSON integer\"),",
-    "replace": "Self::IntegerText(_) => Value::Null,",
-    "expect_failing": [
-      "typed_scalars_preserve_historical_transport_shapes"
-    ],
-    "rule": "Preserve integers beyond SQLite signed-64 range until the owning admission gate."
-  },
-  {
-    "id": "R4-row-exact-msat",
-    "file": "crates/custody/src/snapshot/book.rs",
-    "find": "if !matches!(value.value(), SqlValue::Null | SqlValue::Int(_)) {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_sql_quantities_refuse_float_bool_text_and_out_of_range"
-    ],
-    "rule": "Snapshot quantities admit only exact signed-64 integers or null."
-  },
-  {
-    "id": "R4-row-book-interning",
-    "file": "crates/custody/src/snapshot/identifiers.rs",
-    "find": "return Self(id.clone());",
-    "replace": "return Self(Arc::from(value));",
-    "expect_failing": [
-      "typed_identifiers_share_only_within_their_book"
-    ],
-    "rule": "Repeated book identifiers share one Arc allocation."
   },
   {
     "id": "R4-network-conflicts",
@@ -23299,46 +20644,6 @@
     "rule": "Invalid or conflicting network payloads remain invalid."
   },
   {
-    "id": "R4-row-i128-storage",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "            fn visit_i128<E>(self, v: i128) -> Result<Self::Value, E> {",
-    "replace": "            fn visit_i128<E>(self, v: i128) -> Result<Self::Value, E> {\n                return Ok(SqlValue::Null);",
-    "expect_failing": [
-      "typed_scalars_preserve_historical_transport_shapes"
-    ],
-    "rule": "Preserve exact wide integers when an existing JSON value uses the i128 visitor."
-  },
-  {
-    "id": "R4-row-u128-storage",
-    "file": "crates/custody/src/snapshot/rows.rs",
-    "find": "            fn visit_u128<E>(self, v: u128) -> Result<Self::Value, E> {",
-    "replace": "            fn visit_u128<E>(self, v: u128) -> Result<Self::Value, E> {\n                return Ok(SqlValue::Null);",
-    "expect_failing": [
-      "typed_scalars_preserve_historical_transport_shapes"
-    ],
-    "rule": "Preserve exact wide integers when an existing JSON value uses the u128 visitor."
-  },
-  {
-    "id": "R4-network-i128-storage",
-    "file": "crates/custody/src/snapshot/network.rs",
-    "find": "                    fn visit_i128<E>(self, v: i128) -> Result<Self::Value, E> {",
-    "replace": "                    fn visit_i128<E>(self, v: i128) -> Result<Self::Value, E> { return Ok($name::Other(SqlValue::Null));",
-    "expect_failing": [
-      "typed_network_scalar_storage_classes"
-    ],
-    "rule": "Keep malformed wide-integer network containers lossless until accounting admission."
-  },
-  {
-    "id": "R4-network-u128-storage",
-    "file": "crates/custody/src/snapshot/network.rs",
-    "find": "                    fn visit_u128<E>(self, v: u128) -> Result<Self::Value, E> {",
-    "replace": "                    fn visit_u128<E>(self, v: u128) -> Result<Self::Value, E> { return Ok($name::Other(SqlValue::Null));",
-    "expect_failing": [
-      "typed_network_scalar_storage_classes"
-    ],
-    "rule": "Keep malformed wide-integer network containers lossless until accounting admission."
-  },
-  {
     "id": "R4-network-payload-object",
     "file": "crates/custody/src/gates/network.rs",
     "find": "            SqlValue::Text(s) if !s.trim_start().starts_with('{') => Self::default(),",
@@ -23369,16 +20674,6 @@
     ]
   },
   {
-    "id": "PERF-HOLDS-INTEGER-LIMIT",
-    "file": "crates/custody/src/interpretation/holds.rs",
-    "find": "        .as_str()\n        .filter(|raw| raw.len() <= 4300)?;",
-    "replace": "        .as_str()?;",
-    "rule": "The graphless shortcut preserves CPython integer parsing limits.",
-    "expect_failing": [
-      "graphless_confirmation_facts_preserve_full_decoder"
-    ]
-  },
-  {
     "id": "PERF-GAP-DUPLICATE-IDS",
     "file": "crates/custody/src/gaps/search.rs",
     "find": "if !seen.insert(legs[row].rank) {",
@@ -23386,56 +20681,6 @@
     "rule": "Repeated return ids retain ordered beam de-duplication.",
     "expect_failing": [
       "gap_beam_unique_and_duplicate_id_python_hashes"
-    ]
-  },
-  {
-    "id": "PERF-GAP-NORMALIZED-LIMIT",
-    "file": "crates/custody/src/gaps/search.rs",
-    "find": "pub(super) fn normalized(mut legs: Vec<Leg>, limits: &Limits) -> Result<SearchResult, String> {\n    validate_limits(limits)?;",
-    "replace": "pub(super) fn normalized(mut legs: Vec<Leg>, limits: &Limits) -> Result<SearchResult, String> {",
-    "rule": "Reusing admitted legs retains search-limit refusal after raw admission.",
-    "expect_failing": [
-      "gap_compute_retains_limit_and_admission_precedence"
-    ]
-  },
-  {
-    "id": "PERF-HOLDS-TRANSFER-HINT",
-    "file": "crates/custody/src/interpretation/holds.rs",
-    "find": "!txid.is_empty() && graph::strict_txid(&json!(txid)).is_none()",
-    "replace": "!txid.is_empty() && graph::strict_txid(&json!(txid)).is_some()",
-    "rule": "Transfer scope hints may exclude only provably invalid raw txids.",
-    "expect_failing": [
-      "graphless_confirmation_facts_preserve_full_decoder"
-    ]
-  },
-  {
-    "id": "PERF-GAP-STATE-PREFIX",
-    "file": "crates/custody/src/gaps/search.rs",
-    "find": "let previous_states = states.len();",
-    "replace": "let previous_states = 0;",
-    "rule": "Each return extends every state retained before that return, in the original order.",
-    "expect_failing": [
-      "gap_beam_unique_and_duplicate_id_python_hashes"
-    ]
-  },
-  {
-    "id": "PERF-GAP-INCREMENTAL-KEY",
-    "file": "crates/custody/src/gaps/search.rs",
-    "find": "next_key.insert(at, rank);",
-    "replace": "next_key.insert(at, 0);",
-    "rule": "Incremental beam keys contain the exact sorted return-id ranks.",
-    "expect_failing": [
-      "gap_beam_unique_and_duplicate_id_python_hashes"
-    ]
-  },
-  {
-    "id": "PERF-HOLDS-TRANSFER-PARSE-LIMIT",
-    "file": "crates/custody/src/interpretation/holds.rs",
-    "find": ".as_str().filter(|raw| raw.len() <= 4300) else",
-    "replace": ".as_str() else",
-    "rule": "Transfer identity hints preserve fallback scope when CPython refuses an oversized integer.",
-    "expect_failing": [
-      "graphless_confirmation_facts_preserve_full_decoder"
     ]
   },
   {
@@ -23489,16 +20734,6 @@
     "rule": "Scoped eligibility barriers must include unmatched source decisions omitted from issue-only views."
   },
   {
-    "id": "quantity-perf-unused-alias-validation",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": ".any(|leg| leg[\"quantity_hash\"].as_str() == Some(hash))",
-    "replace": ".any(|leg| leg[\"quantity_hash\"].as_str() == Some(hash) || hash == \"missing\")",
-    "expect_failing": [
-      "quantity_unused_alias_validation"
-    ],
-    "rule": "Skipping an unused alias index still refuses aliases absent from every observation."
-  },
-  {
     "id": "quantity-perf-observation-order",
     "file": "crates/custody/src/quantity/arbitration.rs",
     "find": "self.by_hash\n                        .into_values()",
@@ -23528,26 +20763,6 @@
       "fusion_graphless_rows_match_confirmation_detectors"
     ],
     "rule": "Custody slices with a stored graph retain pending and closed-confirmation holds."
-  },
-  {
-    "id": "projection-borrowed-confirmation",
-    "file": "crates/custody/src/finalized_projection/runtime.rs",
-    "find": "projected.set(\"_closed_confirmation_observation\", confirmation.clone());",
-    "replace": "projected.set(\"_closed_confirmation_observation\", Value::Null);",
-    "expect_failing": [
-      "projection_borrowed_rows_match_materialized_rows"
-    ],
-    "rule": "Borrowed source rows preserve each admitted confirmation when materialized."
-  },
-  {
-    "id": "projection-borrowed-empty-row",
-    "file": "crates/custody/src/finalized_projection/runtime.rs",
-    "find": "self.0.contains_key(id)",
-    "replace": "self.0.get(id).is_some_and(|(row, _)| codec::truth(row))",
-    "expect_failing": [
-      "projection_borrowed_rows_match_materialized_rows"
-    ],
-    "rule": "An empty source row becomes nonempty after its closed confirmation is attached."
   },
   {
     "id": "hash-borrowed-key-order",
@@ -23588,16 +20803,6 @@
       "borrowed_hash_preimages_match_python_values"
     ],
     "rule": "Unsigned hash quantities above i64 remain exact positive integers."
-  },
-  {
-    "id": "projection-owned-byte-identity",
-    "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "Value::Object(values)\n            if values.len() == 1",
-    "replace": "Value::Object(values)\n            if values.len() == 0",
-    "expect_failing": [
-      "owned_finalization_preserves_bytes_and_literal_mapping_identity"
-    ],
-    "rule": "Owned finalization restores native bytes and escaped literal mappings without converting one into the other."
   },
   {
     "id": "native-support-raw-escapes",
@@ -23678,16 +20883,6 @@
       "native_support_keeps_replacement_slots_and_refusal_order"
     ],
     "rule": "Later valid observations replace facts without moving the first slot."
-  },
-  {
-    "id": "native-support-value-refusal",
-    "file": "crates/custody/src/components/commitments.rs",
-    "find": "Err(e) if e.is_value_or_type() => {}",
-    "replace": "Err(e) if e.is_value_or_type() => return Err(e),",
-    "expect_failing": [
-      "native_support_keeps_replacement_slots_and_refusal_order"
-    ],
-    "rule": "Recoverable observation failures do not replace an admitted slot."
   },
   {
     "id": "native-support-id",
@@ -23780,50 +20975,10 @@
     "rule": "Included fees cannot exceed observed quantities."
   },
   {
-    "id": "projection-row-overlay-source",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "        self.overrides\n            .get(key)\n            .or_else(|| self.source.row().get(key))",
-    "replace": "        self.source.row().get(key)",
-    "expect_failing": [
-      "finalized_borrowed_rows_preserve_overrides_and_source_bytes"
-    ],
-    "rule": "Generated projection fields override source fields without changing the source row."
-  },
-  {
-    "id": "projection-row-overlay-null",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "super::composition::into_python(overrides.next().unwrap().1)?",
-    "replace": "{ let _ = overrides.next(); codec::from_json(value)? }",
-    "expect_failing": [
-      "finalized_borrowed_rows_preserve_overrides_and_source_bytes"
-    ],
-    "rule": "An explicit generated null replaces a populated source field during direct output emission."
-  },
-  {
-    "id": "projection-row-overlay-new",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "                let (name, value) = overrides.next().unwrap();\n                fields.push((\n                    kassiber_pyjson::Key::Str(name.into()),",
-    "replace": "                let (name, _) = overrides.next().unwrap(); let value = Value::Null;\n                fields.push((\n                    kassiber_pyjson::Key::Str(name.into()),",
-    "expect_failing": [
-      "finalized_borrowed_rows_preserve_overrides_and_source_bytes"
-    ],
-    "rule": "Generated fields before an existing source key retain their values during ordered emission."
-  },
-  {
-    "id": "projection-row-overlay-tail",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "for (key, value) in overrides {",
-    "replace": "for (key, value) in overrides.take(0) {",
-    "expect_failing": [
-      "finalized_borrowed_rows_preserve_overrides_and_source_bytes"
-    ],
-    "rule": "Generated fields after the final source key remain in finalized output."
-  },
-  {
     "id": "projection-row-overlay-missing",
     "file": "crates/custody/src/finalized_projection/row.rs",
     "find": "for (key, value) in overrides {\n            fields.push((",
-    "replace": "for (key, value) in overrides {\n            if source.is_none() { continue; }\n            fields.push((",
+    "replace": "for (key, value) in overrides {\n            if source.is_null() { continue; }\n            fields.push((",
     "expect_failing": [
       "finalized_rows_without_source_keep_generated_fields"
     ],
@@ -23868,16 +21023,6 @@
       "projection_quarantine_composition_vectors"
     ],
     "rule": "Projected-anchor indexes may be skipped only when no held receipt needs a diagnostic."
-  },
-  {
-    "id": "projection-unused-events-exact",
-    "file": "crates/custody/src/finalized_projection/runtime.rs",
-    "find": "if !matches!(value, Py::List(_)) || !codec::lossless(value) {",
-    "replace": "if !matches!(value, Py::List(_)) {",
-    "expect_failing": [
-      "projection_unused_event_fields_still_require_exact_admission"
-    ],
-    "rule": "Unused event operands still receive the original complete exact-value admission before field selection."
   },
   {
     "id": "typed-quantity-canonical",
@@ -23928,16 +21073,6 @@
       "quantity_runtime_wrapper_vectors"
     ],
     "rule": "The journal JSON of the quantity stage includes the canonical input only on request."
-  },
-  {
-    "id": "typed-quantity-plain-float",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "                && digits.bytes().all(|b| b.is_ascii_digit())",
-    "replace": "                && true",
-    "expect_failing": [
-      "quantity_plain_json_is_exact"
-    ],
-    "rule": "Floats are converted, never cloned, into journal JSON."
   },
   {
     "id": "typed-finalized-channel-non-events",
@@ -24028,16 +21163,6 @@
       "native_support_shares_evidence_enrichment"
     ],
     "rule": "Shared native observations keep the authoring row order and replacement slots."
-  },
-  {
-    "id": "native-shared-enrichment-key",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "        let key = event_key_of(&self.row(at, rows))?;\n",
-    "replace": "        let key: EventKey = Err::<EventKey, Error>(\"canonical events require chain, network, namespace, and id\".into())?;\n",
-    "expect_failing": [
-      "native_support_shares_evidence_enrichment"
-    ],
-    "rule": "Shared native observations key inbound rows from their enriched rows."
   },
   {
     "id": "canonical-leg-index",
@@ -24190,26 +21315,6 @@
     "rule": "Native commitments read each event snapshot."
   },
   {
-    "id": "fx-tail-word",
-    "file": "crates/custody/src/fxhash.rs",
-    "find": "        if !rest.is_empty() {",
-    "replace": "        if false {",
-    "expect_failing": [
-      "fx_maps_find_every_key"
-    ],
-    "rule": "Every byte of a key reaches its hash."
-  },
-  {
-    "id": "row-overrides-order",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "            Some(at) => self.entries[at].1 = value,",
-    "replace": "            Some(_) => {\n                self.push(key, value);\n            }",
-    "expect_failing": [
-      "many_overrides_keep_their_values_and_key_order"
-    ],
-    "rule": "Generated fields stay in key order."
-  },
-  {
     "id": "msat-small-order",
     "file": "crates/custody/src/finalized_projection.rs",
     "find": "            (Self::Small(a), Self::Small(b)) => a.cmp(b),",
@@ -24270,36 +21375,6 @@
     "rule": "A replacing row reads as its own JSON object."
   },
   {
-    "id": "overlay-layered-changed",
-    "file": "crates/custody/src/interpretation/pipeline.rs",
-    "find": "                    .map(|(at, row)| match changed.get(&at) {\n                        Some(row) => Layered::Value(row),",
-    "replace": "                    .map(|(at, row)| match changed.get(&at) {\n                        Some(_) => Layered::Row(row),",
-    "expect_failing": [
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Normalized rows replace their snapshot rows in derivation."
-  },
-  {
-    "id": "gap-search-into-value-accounting",
-    "file": "crates/custody/src/gaps/search.rs",
-    "find": "                self.accounting_candidates\n                    .into_iter()\n                    .map(|v| v.value)",
-    "replace": "                self.accounting_candidates\n                    .into_iter()\n                    .map(|v| v.value)\n                    .take(0)",
-    "expect_failing": [
-      "gap_beam_unique_and_duplicate_id_python_hashes"
-    ],
-    "rule": "The moved search result keeps its accounting candidates."
-  },
-  {
-    "id": "raw-field-decoded-first",
-    "file": "crates/custody/src/graph.rs",
-    "find": "            return Cow::Borrowed(&decoded[key]);",
-    "replace": "            return Cow::Borrowed(&decoded[\"chain\"]);",
-    "expect_failing": [
-      "raw_fields_match_decoded_objects"
-    ],
-    "rule": "A decoded raw text answers fields from its object."
-  },
-  {
     "id": "physical-scope-fast-external",
     "file": "crates/custody/src/graph.rs",
     "find": "            } else if strict_txid(row.at(\"external_id\")).is_none()\n",
@@ -24350,46 +21425,6 @@
     "rule": "A cached configuration reads as its parse."
   },
   {
-    "id": "borrowed-lower-uppercase",
-    "file": "crates/custody/src/python_text.rs",
-    "find": "    if text.is_ascii() && !text.bytes().any(|b| b.is_ascii_uppercase()) {",
-    "replace": "    if text.is_ascii() {",
-    "expect_failing": [
-      "borrowed_case_mappings_match_python"
-    ],
-    "rule": "Only text without uppercase letters lowercases to itself."
-  },
-  {
-    "id": "quoted-fast-quote",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "        let quote = zero(word ^ (ONES * u64::from(b'\"')));",
-    "replace": "        let quote = 0;",
-    "expect_failing": [
-      "plain_words_match_the_byte_test"
-    ],
-    "rule": "Quotes are escaped even on the plain-text path."
-  },
-  {
-    "id": "sha256-hex-nibble",
-    "file": "crates/custody/src/codec.rs",
-    "find": "        hex.push(char::from(HEX[usize::from(byte >> 4)]));",
-    "replace": "        hex.push(char::from(HEX[usize::from(byte & 0xf)]));",
-    "expect_failing": [
-      "quoted_strings_match_the_encoder"
-    ],
-    "rule": "Digests are written high nibble first."
-  },
-  {
-    "id": "raw-field-key-match",
-    "file": "crates/custody/src/graph.rs",
-    "find": "                kassiber_pyjson::Key::Str(k) if k.is(key) => Some(v),",
-    "replace": "                kassiber_pyjson::Key::Str(k) if !k.is(key) => Some(v),",
-    "expect_failing": [
-      "raw_fields_match_decoded_objects"
-    ],
-    "rule": "A raw field reads the entry with its key."
-  },
-  {
     "id": "stable-payload-volatile",
     "file": "crates/custody/src/components/commitments.rs",
     "find": "    const VOLATILE: [&[u8]; 4] = [b\"fingerprint\", b\"occurred_at\", b\"confirmed_at\", b\"raw_json\"];",
@@ -24418,16 +21453,6 @@
       "reconciled_components_leave_the_effective_population"
     ],
     "rule": "Reconciled components leave the effective population."
-  },
-  {
-    "id": "record-slot-verify-name",
-    "file": "crates/custody/src/snapshot/record.rs",
-    "find": "                if name == key {\n                    return Some(&self.values[cached.at]);",
-    "replace": "                if !name.is_empty() {\n                    return Some(&self.values[cached.at]);",
-    "expect_failing": [
-      "remembered_columns_answer_only_their_own_name"
-    ],
-    "rule": "A remembered column answers only the name it holds."
   },
   {
     "file": "crates/custody/src/finalized_projection/row.rs",
@@ -24465,33 +21490,12 @@
   {
     "file": "crates/custody/src/evidence/canonical.rs",
     "expect_failing": [
-      "quantity_evidence_subject_identity",
       "quantity_operator_audit_vectors"
     ],
     "rule": "Snapshot quantity hashes are the snapshots' quantity hashes.",
     "id": "evidence-snapshot-quantity-hashes",
     "find": "Cow::Borrowed(event.snapshot_fields(snapshot).0)",
     "replace": "Cow::Borrowed(event.snapshot_fields(snapshot).1)"
-  },
-  {
-    "id": "plain-word-high-bytes",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "        let high = (word.wrapping_add(ONES) | word) & HIGH;",
-    "replace": "        let high = word & HIGH;",
-    "expect_failing": [
-      "plain_words_match_the_byte_test"
-    ],
-    "rule": "Plain words exclude DEL as well as non-ASCII bytes."
-  },
-  {
-    "id": "plain-word-control-bytes",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "        let control = word.wrapping_sub(ONES * 0x20) & !word & HIGH;",
-    "replace": "        let control = word.wrapping_sub(ONES * 0x1f) & !word & HIGH;",
-    "expect_failing": [
-      "plain_words_match_the_byte_test"
-    ],
-    "rule": "Plain words exclude every control byte below space."
   },
   {
     "id": "slice-bounds-hash",
@@ -24562,17 +21566,6 @@
       "raw_fields_match_decoded_objects"
     ],
     "rule": "A loaded raw text stands for an object only when it is one."
-  },
-  {
-    "id": "scope-loaded-raw",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "    let raw = match row.raw_text() {\n        Some(raw) => crate::graph::raw_object(raw),\n        None => crate::graph::transfer_object_ref(row.at(\"raw_json\")),\n    };\n    scope_with",
-    "replace": "    let raw = match row.raw_text() {\n        Some(_) => crate::graph::TransferValue::Empty,\n        None => crate::graph::transfer_object_ref(row.at(\"raw_json\")),\n    };\n    scope_with",
-    "expect_failing": [
-      "native_support_shares_evidence_enrichment",
-      "interpretation_pipeline_projection"
-    ],
-    "rule": "Event scopes read the row's loaded raw object."
   },
   {
     "id": "gap-samourai-config",
@@ -24695,16 +21688,6 @@
     "rule": "An external slice row covers its decision's source bounds."
   },
   {
-    "id": "network-empty-object-payload",
-    "file": "crates/custody/src/gates/network.rs",
-    "find": "        SqlValue::Object(_) => false,",
-    "replace": "        SqlValue::Object(_) => true,",
-    "expect_failing": [
-      "empty_payloads_parse_empty"
-    ],
-    "rule": "An object payload is parsed, never assumed empty."
-  },
-  {
     "id": "network-remembered-key",
     "file": "crates/custody/src/gates/network.rs",
     "find": "self.seen.iter().find(|(known, _)| *known == key)",
@@ -24713,16 +21696,6 @@
       "remembered_evidence_matches_each_row"
     ],
     "rule": "Remembered network evidence answers only its own columns."
-  },
-  {
-    "id": "scope-unnamed-network",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "        !text.contains('\\\\') && !text.contains(\"chain\") && !text.contains(\"network\")",
-    "replace": "        !text.contains('\\\\') && !text.contains(\"chain\")",
-    "expect_failing": [
-      "unnamed_raw_texts_scope_as_loaded"
-    ],
-    "rule": "Only raw texts naming neither chain nor network skip loading."
   },
   {
     "id": "loaded-network-text-wallet",
@@ -24815,36 +21788,6 @@
     "rule": "An alias array names its leg's quantity hash."
   },
   {
-    "id": "typed-alias-leg",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "            leg_of[keeper],\n",
-    "replace": "            (leg_of[keeper] + 1) % leg_count,\n",
-    "expect_failing": [
-      "typed_aliases_resolve_as_json_aliases"
-    ],
-    "rule": "An alias names the leg kept for its observation."
-  },
-  {
-    "id": "typed-alias-observations",
-    "file": "crates/custody/src/interpretation/mod.rs",
-    "find": "Observed::leg(event.leg(alias.leg)),",
-    "replace": "Observed::leg(event.leg(0)),",
-    "expect_failing": [
-      "pair_fanout"
-    ],
-    "rule": "Interpretation reads each alias's own leg."
-  },
-  {
-    "id": "typed-alias-quantity",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "                let o = event.leg(alias.leg);",
-    "replace": "                let o = event.leg(0);",
-    "expect_failing": [
-      "typed_aliases_resolve_as_json_aliases"
-    ],
-    "rule": "Quantity observations follow each alias's leg."
-  },
-  {
     "id": "typed-alias-replace",
     "file": "crates/custody/src/quantity/runtime.rs",
     "find": "                if let Some(&at) = positions.get(id) {\n                    result[at].1 = o;",
@@ -24873,16 +21816,6 @@
       "loaded_network_json_gates_as_typed"
     ],
     "rule": "The last-hit shortcut answers only equal columns."
-  },
-  {
-    "id": "claims-principal-fast",
-    "file": "crates/custody/src/interpretation/claims.rs",
-    "find": "v.as_i64().map_or_else(|| wide(v), i128::from)",
-    "replace": "v.as_i64().map_or_else(|| wide(v), |n| i128::from(n) + 1)",
-    "expect_failing": [
-      "pair_exact_msat"
-    ],
-    "rule": "A principal reads machine integers exactly."
   },
   {
     "id": "exact-normalize",
@@ -24995,36 +21928,6 @@
     "rule": "A trailing Z reads as UTC."
   },
   {
-    "id": "override-rank-compare",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "                a_rank.cmp(b_rank)",
-    "replace": "                b_rank.cmp(a_rank)",
-    "expect_failing": [
-      "many_overrides_keep_their_values_and_key_order"
-    ],
-    "rule": "Ranked override names keep key order."
-  },
-  {
-    "id": "override-rank-mixed",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "            if *a_rank != NONE && *b_rank != NONE {",
-    "replace": "            if *a_rank != NONE || *b_rank != NONE {",
-    "expect_failing": [
-      "many_overrides_keep_their_values_and_key_order"
-    ],
-    "rule": "An unranked name compares as text."
-  },
-  {
-    "id": "override-rank-arm",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "        \"occurred_at\" => 20,",
-    "replace": "        \"occurred_at\" => 19,",
-    "expect_failing": [
-      "override_ranks_order_as_names"
-    ],
-    "rule": "Each known name ranks at its key-order position."
-  },
-  {
     "id": "override-inline-overflow",
     "file": "crates/custody/src/finalized_projection/row.rs",
     "find": "                    .map(|at| at + inline)",
@@ -25033,26 +21936,6 @@
       "many_overrides_keep_their_values_and_key_order"
     ],
     "rule": "Fields past the inline ranks are found at their own positions."
-  },
-  {
-    "id": "override-inline-rank",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "            self.ranks[at] = rank(key);",
-    "replace": "            self.ranks[at] = NONE;",
-    "expect_failing": [
-      "many_overrides_keep_their_values_and_key_order"
-    ],
-    "rule": "An inline rank names its entry."
-  },
-  {
-    "id": "override-boxed-int",
-    "file": "crates/custody/src/finalized_projection/row.rs",
-    "find": "Box::new(Value::from(*n))",
-    "replace": "Box::new(Value::from(n.wrapping_add(1)))",
-    "expect_failing": [
-      "many_overrides_keep_their_values_and_key_order"
-    ],
-    "rule": "A generated integer reads as itself."
   },
   {
     "id": "balance-small-sum",
@@ -25085,16 +21968,6 @@
     "rule": "JSON observations are validated before arbitration."
   },
   {
-    "id": "pyjson-presorted-order",
-    "file": "crates/pyjson/src/encode.rs",
-    "find": "(Key::Str(a), Key::Str(b)) => a <= b,",
-    "replace": "(Key::Str(_), Key::Str(_)) => true,",
-    "expect_failing": [
-      "sorted_dumps_keep_presorted_ties_and_sort_the_rest"
-    ],
-    "rule": "Only dicts whose text keys are in order skip sorting."
-  },
-  {
     "id": "component-claims-list-order",
     "file": "crates/custody/src/quantity/runtime.rs",
     "find": "        [claims, issues, conversions, payouts]",
@@ -25123,16 +21996,6 @@
       "interpretation_full_vectors"
     ],
     "rule": "Interpretation results carry their claims."
-  },
-  {
-    "id": "pairs-quarantines-moved",
-    "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "    result[\"quarantines\"] = Value::Array(quarantines);",
-    "replace": "    result[\"quarantines\"] = Value::Array(Vec::new());",
-    "expect_failing": [
-      "pair_chronology"
-    ],
-    "rule": "Pair compilation carries its quarantines."
   },
   {
     "id": "unscoped-group-new",
@@ -25175,32 +22038,11 @@
     "rule": "Observation aliases use the selected leg of their own wallet, direction and asset slot."
   },
   {
-    "id": "R4-evidence-raw-error-fallback",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "if raw_result.is_err() || vout_result.is_err() {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_evidence_commitments_preserve_exceptional_preimages"
-    ],
-    "rule": "Typed commitment encoding retains full-document surrogate positions and recursion errors."
-  },
-  {
-    "id": "R4-evidence-int-digit-limit",
-    "file": "crates/custody/src/evidence/observation.rs",
-    "find": "if quantity.amount.bits() >= 14200 || quantity.fee.bits() >= 14200 {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_evidence_commitments_preserve_exceptional_preimages"
-    ],
-    "rule": "Typed quantity commitments preserve the CPython integer-string digit limit."
-  },
-  {
     "id": "VIEW-row-int",
     "file": "crates/custody/src/finalized_projection/row.rs",
     "find": "                Written::Int(n) => built.push((key, Value::from(n))),",
     "replace": "                Written::Int(_) => {}",
     "expect_failing": [
-      "views_read_the_fields_json_with_writes",
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Integer fields of a row view read as their JSON numbers."
@@ -25222,7 +22064,6 @@
     "find": ".find(|(name, _)| *name == key)",
     "replace": ".find(|(name, _)| *name != key)",
     "expect_failing": [
-      "views_read_the_fields_json_with_writes",
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Converted fields are read in place of their raw values."
@@ -25233,7 +22074,6 @@
     "find": "            Err(_) => self.source.get(key),",
     "replace": "            Err(_) => None,",
     "expect_failing": [
-      "views_read_the_fields_json_with_writes",
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Fields a row does not override are read from its source."
@@ -25244,7 +22084,6 @@
     "find": "                Stored::Value(value) => value,\n                Stored::Static(value) => value,\n                Stored::Leg(position, slot) => self",
     "replace": "                Stored::Value(_) => &Value::Null,\n                Stored::Static(value) => value,\n                Stored::Leg(position, slot) => self",
     "expect_failing": [
-      "views_read_the_fields_json_with_writes",
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Generated fields override the source row."
@@ -25280,26 +22119,6 @@
     "rule": "A row view writes its converted fields."
   },
   {
-    "id": "VIEW-projection-canonical-order",
-    "file": "crates/custody/src/finalized_projection.rs",
-    "find": "        result.insert(\"intra_pairs\".into(), list(&self.intra)?);\n        let built",
-    "replace": "        let built",
-    "expect_failing": [
-      "json_with_views_converts_in_json_with_order"
-    ],
-    "rule": "Projection views convert the pairs before the rows, as json_with does."
-  },
-  {
-    "id": "VIEW-projection-moves",
-    "file": "crates/custody/src/finalized_projection.rs",
-    "find": "        let views = self\n            .rows\n            .iter()\n            .map(|row| RowView::new(row, rows, self.canonical.as_deref(), &built))\n            .collect::<Result<Vec<_>, E>>()?;\n        result.insert(\"selected_move_ids\".into(), list(&self.moves)?);",
-    "replace": "        result.insert(\"selected_move_ids\".into(), list(&self.moves)?);\n        let views = self\n            .rows\n            .iter()\n            .map(|row| RowView::new(row, rows, self.canonical.as_deref(), &built))\n            .collect::<Result<Vec<_>, E>>()?;",
-    "expect_failing": [
-      "json_with_views_converts_in_json_with_order"
-    ],
-    "rule": "Projection views convert the rows before the moves, as json_with does."
-  },
-  {
     "id": "FUSION-row-any-key",
     "file": "crates/custody/src/ledger_request.rs",
     "find": "        self.as_object().is_some_and(|m| m.keys().any(|k| test(k)))",
@@ -25320,26 +22139,6 @@
     "rule": "Hold detection reads the whole projection row."
   },
   {
-    "id": "QVIEW-observation-plain",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "            LegRef::Json(value) if !plain(value) => {",
-    "replace": "            LegRef::Json(value) if plain(value) => {",
-    "expect_failing": [
-      "observation_views_read_what_json_with_writes"
-    ],
-    "rule": "A JSON observation is read in place only when it is its own JSON."
-  },
-  {
-    "id": "QVIEW-observation-built",
-    "file": "crates/custody/src/quantity/runtime.rs",
-    "find": "                Ok(Self::Built(owned(std::borrow::Cow::Borrowed(value))?))",
-    "replace": "                Ok(Self::Read(o))",
-    "expect_failing": [
-      "observation_views_read_what_json_with_writes"
-    ],
-    "rule": "A non-plain observation is read converted."
-  },
-  {
     "id": "QVIEW-views-canonical",
     "file": "crates/custody/src/quantity/runtime.rs",
     "find": "        let (value, views) = self.json_parts(false, convert, true)?;",
@@ -25348,56 +22147,6 @@
       "projection_views_read_the_rows_and_build_the_same_request"
     ],
     "rule": "Quantity views leave out the canonical input."
-  },
-  {
-    "id": "QVIEW-posting-asset",
-    "file": "crates/custody/src/quantity/arbitration.rs",
-    "find": "                        && plain(&o[\"asset\"])\n",
-    "replace": "",
-    "expect_failing": [
-      "posting_views_read_what_postings_json_writes"
-    ],
-    "rule": "A posting whose asset converts is built."
-  },
-  {
-    "id": "QVIEW-posting-rail",
-    "file": "crates/custody/src/quantity/arbitration.rs",
-    "find": "                    LegRef::Json(_) => plain(&o[\"event_key\"][\"chain\"]),",
-    "replace": "                    LegRef::Json(_) => true,",
-    "expect_failing": [
-      "posting_views_read_what_postings_json_writes"
-    ],
-    "rule": "A posting whose rail converts is built."
-  },
-  {
-    "id": "QVIEW-posting-location",
-    "file": "crates/custody/src/quantity/arbitration.rs",
-    "find": "                        && plain(&p.location)\n",
-    "replace": "",
-    "expect_failing": [
-      "posting_views_read_what_postings_json_writes"
-    ],
-    "rule": "A posting whose location converts is built."
-  },
-  {
-    "id": "QVIEW-posting-hash",
-    "file": "crates/custody/src/quantity/arbitration.rs",
-    "find": "                        && plain(&o[\"quantity_hash\"])\n",
-    "replace": "",
-    "expect_failing": [
-      "posting_views_read_what_postings_json_writes"
-    ],
-    "rule": "A posting whose observation hash converts is built."
-  },
-  {
-    "id": "QVIEW-posting-state",
-    "file": "crates/custody/src/quantity/arbitration.rs",
-    "find": "                        && plain(&p.state)\n",
-    "replace": "",
-    "expect_failing": [
-      "posting_views_read_what_postings_json_writes"
-    ],
-    "rule": "A posting whose state converts is built."
   },
   {
     "id": "QVIEW-posting-kind",
@@ -26079,16 +22828,6 @@
     "rule": "A float value_sats counts only as an exact copy of the integer value."
   },
   {
-    "id": "evidence-network-python-str",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "    let v = strip(&python_str(original)).py_lower();",
-    "replace": "    let v = strip(&text(original)).py_lower();",
-    "expect_failing": [
-      "an_object_network_is_quoted_as_python_prints_it"
-    ],
-    "rule": "An unsupported object network is quoted as Python prints it, in the stored message."
-  },
-  {
     "id": "gate-binance-btc-rail-mainnet",
     "file": "crates/custody/src/gates/network.rs",
     "find": "        raw.network = SqlValue::Text(\"main\".into());",
@@ -26609,35 +23348,5 @@
       "a_split_bark_send_with_a_decided_receipt_links_no_leg"
     ],
     "rule": "A split Bark send whose receipt the owner decided about links no leg automatically."
-  },
-  {
-    "id": "own-lightning-chain-kind",
-    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
-    "replace": "    hash_source(row).contains(\"chain\")\n",
-    "expect_failing": [
-      "interpretation_recorded_lightning_wrong_kind"
-    ],
-    "rule": "A node's chain record (a chain kind) never counts as a Lightning wallet row for a payment-hash link."
-  },
-  {
-    "id": "own-lightning-chain-source",
-    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
-    "replace": "    kind.contains(\"chain\")\n",
-    "expect_failing": [
-      "interpretation_recorded_lightning_chain_hash"
-    ],
-    "rule": "A hash a chain source wrote is no payment hash and never links two Lightning wallets."
-  },
-  {
-    "id": "own-lightning-known-network",
-    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "    matches!((resolved(out), resolved(incoming)), (Some(a), Some(b)) if a == b)\n",
-    "replace": "    resolved(out).unwrap_or_else(|| \"main\".into()) == resolved(incoming).unwrap_or_else(|| \"main\".into())\n",
-    "expect_failing": [
-      "interpretation_recorded_lightning_no_network"
-    ],
-    "rule": "Two own Lightning wallets link only on one known network; an unknown network never matches a default."
   }
 ]

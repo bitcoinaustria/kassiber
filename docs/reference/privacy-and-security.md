@@ -111,6 +111,11 @@ Mitigations, in order of effect:
 
 ## External requests (complete list)
 
+Collateral review uses the book's transactions and cached graph references
+locally. It never requests missing parents, watches an address or contacts a
+lending platform. The transaction detail panel's existing graph settings apply
+independently.
+
 All HTTP(S) requests send `User-Agent: kassiber/<version>`. This is not
 configurable.
 
@@ -140,7 +145,7 @@ configurable.
 | Desktop **Add connection** of an exchange API key with **Import history right after adding the connection** ticked: the submit press reads the history once to ask which assets to track (`ui.connections.exchange.preview`), then, after the answer, creates the connection and syncs it (Rust backend) | the chosen exchange's API | the same authenticated HTTPS reads as the exchange's **Sync now**, twice (the check, then the sync); none for Bitfinex, Bitcoin.de and Coinos, which are not asked | IP, the API key, request timing, and the account history read twice; the check writes nothing and its consent ends with it, and offline mode refuses it before any request |
 | Explicit BTCPay, Lightning, or other configured service sync; or background freshness after its matching source class is enabled in Settings | the configured service | its configured HTTP(S), RPC, or proxy transport | IP, request timing, and the service/account identifiers required by that integration |
 | Explicit BTCPay **Check key and stores** during setup, or CLI `btcpay inspect` / `btcpay setup` | the BTCPay server of that instance | Greenfield HTTP(S) GET through the instance's proxy setting | IP, request timing, the API key, and that Kassiber read the server version, the key's own permissions, the store list, each store's enabled payment methods, and the first receive addresses BTCPay previews for on-chain store wallets. Kassiber never requests payment-method configuration (derivation schemes, Lightning connection strings); preview addresses stay in memory for local wallet recognition. BTCPay wallet and payment-ledger syncs also read that store's invoices, payment requests, and payouts. `btcpay key-url` and the desktop key link make no request; the user's browser opens BTCPay |
-| `ai models`, `chat`, or **Check** / **Check all** in Settings → Assistant against a configured remote/TEE provider after setup/settings acknowledgement | your configured provider URL or CLI provider | OpenAI-compatible HTTP(S) (the Responses API or Chat Completions, per the provider's API format) or the configured local CLI's own transport | prompt/tool context (with full agent access, the attached images and PDF text or page images of the chat), model request metadata, IP/provider account context according to that provider. A Settings check sends no prompt; it starts that one provider's CLI (version, sign-in state, models) or lists an HTTP provider's models. An `auto` provider whose server has no `/responses` gets the same turn once at `/chat/completions` of the same base URL. The model picker and Settings do not auto-poll providers or run a timer; opening Settings reads only the daemon's cached results. Remote model discovery and checks fail closed until acknowledgement on both the desktop and the CLI (`kassiber ai providers update <name> --acknowledge`) |
+| `ai models`, `chat`, or **Check** / **Check all** in Settings → Assistant against a configured remote/TEE provider after setup/settings acknowledgement | your configured provider URL or CLI provider | OpenAI-compatible HTTP(S) (the Responses API or Chat Completions, per the provider's API format) or the configured local CLI's own transport | prompt/tool context (with full agent access, workbook excerpts and matches, attached images and PDF text or page images of the chat), model request metadata, IP/provider account context according to that provider. A Settings check sends no prompt; it starts that one provider's CLI (version, sign-in state, models) or lists an HTTP provider's models. An `auto` provider whose server has no `/responses` gets the same turn once at `/chat/completions` of the same base URL. The model picker and Settings do not auto-poll providers or run a timer; opening Settings reads only the daemon's cached results. Remote model discovery and checks fail closed until acknowledgement on both the desktop and the CLI (`kassiber ai providers update <name> --acknowledge`) |
 | Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form; onboarding's copy never tests), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
 | A CLI proxy provider (`kind: "cli_proxy"`, [CLI proxy providers](ai-cli-proxy.md)): **Test & discover** in its provider form, **Refresh models** on its Settings row, saving a new CLI proxy or one whose address or key changed (one listing as part of that save), `kassiber ai models` or `kassiber ai providers test`, and chats with it, after acknowledgement | the proxy's base URL you entered (no default address; typically loopback or a tailnet host) | `GET /v1/models` with the proxy's optional client key as `Authorization: Bearer`, then, for a chat or a test with a model, `/v1/responses` (Codex models) or `/v1/chat/completions` (every other known family), always with `store: false` | IP, the client key, request timing, the model list request, and, for chats, the prompt and tool context; the proxy forwards prompts to the upstream services of the subscriptions signed in to it (Anthropic, OpenAI, Google, …) under those accounts. Never on launch, display reads, Settings, idle or provider edits that keep the address and key; the management API and its key are never used. A chat reads each model's format from the list saved by the last of these explicit actions and contacts nothing to find it |
 | A Claude chat turn the user sends with **Fast** on (the `opus` alias, Claude Code 2.1.205 or later), in the desktop or with `kassiber chat --fast` | `api.anthropic.com`, Claude Code's own fast-mode availability check, in addition to the CLI's normal inference destination; the check does not follow `ANTHROPIC_BASE_URL`, so it leaves even when inference goes through a gateway | HTTPS from the Claude CLI process, through the CLI's configured HTTP proxy, with the CLI's credential | IP, request timing, the Claude account or key, and that fast mode was requested. Kassiber passes `fastMode: true` only on such a turn; status checks and model listing pass no fast setting, and every other turn passes `fastMode: false`, so none of them turns fast mode on in the CLI |
@@ -552,17 +557,34 @@ until that process stops. `kassiber status` reports the effective root.
   contain passphrases, verifier hashes, wrapped keys, descriptors, xpubs,
   backend tokens, accounting rows, or chat content. Project ids/names and
   last-opened timestamps are still local metadata: choose labels accordingly.
-- `<state-root>/demo/<stamp>-<hex>/` — disposable copies of the bundled
-  [demo book](demo.md), written only by an explicit **Try the demo** or
-  `kassiber projects demo`, outside the project catalog. Each carries its own
-  `config/offline-mode.json` and `config/agent-access.json`, seeded from the
-  user's and used only by the demo. The book has no sync backend, so creating
-  and opening it contacts nothing. **Leave demo** keeps the newest copy until
-  the next **Try the demo**, which carries its AI providers (rows, key
-  references, checks) into the new copy and then deletes it. Demo provider
-  keys the desktop keeps in the OS keychain use one namespace for the whole
-  `demo/` directory, never a real book's; a key stored in the row itself (CLI,
-  or no OS credential store) carries with its row.
+- `<state-root>/demo/<stamp>-<hex>/` holds disposable copies of the
+  [Private and Business demos](demo.md). Choosing an example or running
+  `kassiber projects demo` creates a copy outside the project catalog.
+  Each carries its own offline, agent-access and wallet-backend lookup files
+  seeded from the user's preferences. Missing files use the application
+  defaults (offline mode off, agent access off, wallet-backend lookup on).
+  Creation stops if a present file is a symlink, exceeds 64 KiB or cannot
+  be read safely. Neither example has a sync backend.
+  Business stores refer to sample domains without credentials. Opening
+  either book contacts nothing. Resetting or reopening an example carries
+  its AI provider rows, key references and checks into the new copy, then
+  deletes the previous generation of that example. During a desktop reset
+  the active copy remains until the replacement daemon is ready. The child
+  CLI receives its path in `KASSIBER_DEMO_KEEP_ROOT` and only accepts a
+  recognized generation of the same example under the demo base.
+  Until the desktop adopts a replacement, its empty reset marker gives
+  the surviving copy priority when carrying provider settings forward.
+  The desktop keeps provider edits out of the reset snapshot interval.
+  The empty `.kassiber-demo-v2.lock` in the base serializes creation,
+  cleanup and indexing across examples. The desktop sets
+  `KASSIBER_DEMO_HANDOFF=1` for the child CLI and holds its stdin pipe
+  open after receiving the result. Closing the pipe releases the lock
+  when the switch succeeds, fails or is abandoned. The lock file stays
+  there so older single-example CLIs
+  refuse the directory before reading providers or pruning either copy.
+  The keychain namespace
+  is separate per example and demo directory. Business retains the legacy
+  namespace. Keys stored inline carry with their provider rows.
 - `<state-root>/.state-root-migration.json` — owner-only migration marker. It is
   prepared inside the legacy root and travels with the atomic rename; its
   location under the native root proves cutover completed. It contains only a
@@ -573,7 +595,9 @@ until that process stops. `kassiber status` reports the effective root.
 - `<state-root>/projects/<project>/data/kassiber.sqlite3` — project SQLite DB.
   Contains the books/profiles in that project: descriptors, xpubs, addresses,
   transactions, metadata, rates cache, backend definitions/defaults, and any
-  stored backend credentials. Versioned BDK/LWK observer state and opaque LWK
+  stored backend credentials. The same database holds edit history, custody
+  reviews, journal entries and quarantines, filing records, evidence links
+  and attachment metadata. Versioned BDK/LWK observer state and opaque LWK
   values live only in this database; the bindings receive no path and may not
   create a side database, wallet file, cache, or state directory. These derived
   rows are excluded from diagnostics, audit packages, and AI/desktop payloads.
@@ -641,13 +665,20 @@ until that process stops. `kassiber status` reports the effective root.
   manifest for the project path layout. Not secret by itself, but it reveals
   where the rest of that project lives.
 - `<state-root>/projects/<project>/attachments/` — managed attachment store for
-  copied local files. URL attachments are stored as literal references in the
-  database and are not fetched. Attachment files are plaintext unless the user
-  protects the project directory with OS or volume encryption.
+  copied local files. Transaction files use
+  `<profile-id>/<attachment-id>-<sanitized-name>`. The name can reveal
+  information. The database holds the relative path, size, SHA-256 digest
+  and links. Reusing an attachment makes an independent copy so removal
+  cannot break another transaction. URL attachments remain literal references
+  in the database and are never fetched. Managed file contents are plaintext
+  unless the user protects the project directory with OS or volume encryption.
 - `<state-root>/projects/<project>/exports/` — generated reports and handoff
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
+- `<state-root>/projects/<project>/data/ai-checkpoints/` normally holds up to five
+  [encrypted restore points](#automatic-ai-restore-points). File names reveal
+  the creation time. File sizes and count are visible without unlocking.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -695,6 +726,53 @@ personal financial data:
 - The assistant sees masked IBANs, a counterparty only as a curated exchange
   name, and no remittance text or bank reference, in every tool result that
   can carry bank evidence. Accepting or rejecting a match is consent-gated.
+
+### Automatic AI restore points
+
+On an encrypted project the first approved mutating tool in a chat turn, or
+each approved MCP write, takes a local project snapshot before the action.
+This includes automatic approvals. A failed capture stops the write. A
+failed or no-op tool can still leave a point. Reads, rejected proposals,
+ordinary CLI commands and manual desktop edits do not trigger this mechanism.
+Unencrypted projects get no automatic copy.
+
+The writer reserves the database, makes a SQLCipher hot copy and streams
+it with managed attachments, `config/backends.env` and `config/settings.json`
+through in-process age encryption. Both layers use the database passphrase
+from capture time. No plaintext tar is created during capture. The archive
+excludes exports, earlier points, external originals, OS keychain values
+and files a chat has only staged. Automatic capture does no network I/O.
+An unsupported file, a member over 4 GiB or insufficient space can block
+the write. Budget space for five full copies plus a new archive and a
+temporary database while saving. An active chat holds a shared lock on its
+original point until the turn ends. Deletion and rotation require exclusive
+access. After publication Kassiber prunes the oldest unlocked copies. If all
+five points are in use, the next capture and its write stop.
+An interruption or failed cleanup after durable publication can leave one
+extra archive. Inventory includes its size and reports `retention_pending`.
+The next capture must clear any excess before publishing another point.
+
+The encrypted database copy and pending age archive share the reserved
+`ai-checkpoints/.capture/` directory. After an interruption the next inventory
+or capture removes those temporary files only after acquiring the project’s
+`.capture.lock`. The empty lock file stays in place. Settings and backend
+entries use the file opened for capture and the manifest reports the members
+actually written. A size change during streaming aborts publication.
+
+**Settings → Data & storage** lists sizes and lets you preview or delete a
+point. It also checks for conventional plaintext migration copies and
+retained restore folders by name. This is a local warning, not an exhaustive
+scan. Password rotation and chat deletion leave earlier copies intact.
+Incognito skips saving the conversation but a book change still creates a
+point. To retire an old password, account for copies on other disks and in
+OS backups too. Keep a separate encrypted backup before a long investigation.
+
+The [desktop restore](daemon.md#desktop-backup-and-restore) replaces every
+book in the project. Its private staging area can contain plaintext evidence.
+Current files, including exports, move to a retained `pre-restore-*` directory.
+That directory is outside the five-point limit. A restore cannot retract
+information already sent to a provider, undo network requests or recall
+files exported elsewhere.
 
 ### At-rest encryption — passphrase-gated SQLCipher (V4.1)
 
@@ -958,8 +1036,9 @@ OpenTelemetry collector only when `RUNE_PERF=1` or
   text reaches the system's notification store, the lock screen or mirrored
   devices, whatever **Hide amounts** is set to. A test scans every body and
   fails if any other module talks to the notification service.
-- **OS backups.** An encrypted book is ciphertext on disk, and Time Machine may
-  back it up. With **Keep unencrypted books out of Time Machine** (Settings →
+- **OS backups.** Time Machine may back up the encrypted database along with
+  readable attachments, configuration, exports and recovery copies. With
+  **Keep unencrypted books out of Time Machine** (Settings →
   Data, on by default) Kassiber sets the per-item exclusion attribute
   `com.apple.metadata:com_apple_backup_excludeItem` (what `tmutil
   addexclusion` writes; no administrator rights, no change to Time Machine
@@ -1230,7 +1309,8 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
 - **A chat's permission mode decides who approves its writes.** `approval`
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` approves every consented call, including
+  network still asks. `full_access` requires separate confirmation for workbook
+  wallet ownership and private links. It automatically approves ordinary calls including
   wallet sync, live-rate fetches, maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those
   requests in that chat, and each run is still recorded in the egress ledger.
@@ -1392,8 +1472,9 @@ Test recordings and goldens hold complete local accounting operands, so they
 are test fixtures, not product logs, diagnostics or AI projections. Only
 synthetic data is checked in or published to the test-data branch:
 
-- The recorded product sessions replayed by `scripts/replay-sessions.sh`
-  admit only synthetic secrets, the literals of the checked-in test sources
+- The recorded product sessions, whose nightly replay was retired in
+  December 2026, admitted only synthetic secrets, the literals of the
+  checked-in test sources
   ([plan 22](../plan/22-python-removal.md#session-replay)).
 - The custody recordings ([testing](testing.md#custody-recordings)) contain
   raw custody requests, including private component locations. Wallet
@@ -1597,3 +1678,26 @@ under the disposable worktree data root; they are not product disk logging or
 user diagnostic exports. See the
 [native durability checkpoints](rust-shell.md#mirror-durable-triggers-and-contributions-r5-partial)
 for the boundary and verification evidence.
+
+### Workbook privacy
+
+The [reader](imports.md#workbooks-as-evidence) works locally on a staged
+file. With full agent access a remote provider can see selected cells and
+book matches. Links are represented by references, classes and hosts.
+Recognized extended keys, descriptors, WIF keys and runs of at least twelve
+English BIP39 words in text or adjoining cells are masked. This includes
+phrases split across rows, columns or grids. Ordinary words can also match.
+Detected wallet material also blocks ledger previews and the chat
+paths for ledger imports and managed attachment copies. Checks use private
+temporary snapshots and apply to the bytes consumed by those paths.
+
+This detector cannot cover arbitrary encodings, layouts, languages, images
+or unparsed workbook parts. Never attach backups, seed phrases or spending
+keys. The original source and any pre-existing copies are unchanged.
+
+A [workbook link confirmation](ai.md#keys-in-a-workbook) stores the full
+selected HTTPS URL in the transaction's ordinary URL attachment, including
+any query or fragment. Treat copies and backups of that book accordingly.
+The model sees the reference and, where permitted, the host. No request
+goes to that host. Creating a watch-only wallet from a workbook also needs
+a fresh ownership confirmation and contacts no backend.

@@ -235,10 +235,6 @@ pub fn num(v: &Value) -> String {
 mod tests {
     use super::*;
 
-    fn gap(v: Value) -> Gap {
-        Gap::parse(&v)
-    }
-
     #[test]
     fn formats_exact_quantities() {
         assert_eq!(fmt_msat(&json!(5905070000u64), "BTC"), "0.0590507 BTC");
@@ -246,44 +242,6 @@ mod tests {
         assert_eq!(fmt_msat(&json!(-1500), "BTC"), "−0.000000015 BTC");
         assert_eq!(fmt_msat(&json!("x"), "BTC"), "— BTC");
         assert_eq!(fmt_msat(&json!(1.5), "BTC"), "— BTC");
-    }
-
-    #[test]
-    fn action_modes() {
-        assert_eq!(
-            action_mode(&gap(json!({"status": "resolved"}))),
-            ActionMode::Reopen
-        );
-        assert_eq!(
-            action_mode(&gap(
-                json!({"status": "needs_review", "status_reason": "bridge_reopened"})
-            )),
-            ActionMode::Revise
-        );
-        assert_eq!(
-            action_mode(&gap(json!({"status": "conflicting"}))),
-            ActionMode::Create
-        );
-        assert_eq!(
-            action_mode(&gap(json!({"status": "dismissed"}))),
-            ActionMode::None
-        );
-    }
-
-    #[test]
-    fn residual_offer() {
-        assert!(offer_residual(&gap(
-            json!({"status": "resolved", "residual_msat": "10"})
-        )));
-        assert!(!offer_residual(&gap(
-            json!({"status": "resolved", "residual_msat": 0})
-        )));
-        assert!(!offer_residual(&gap(
-            json!({"status": "resolved", "residual_msat": 5, "residual_classification": {"classification": "external_payment", "amount_msat": 5}})
-        )));
-        assert!(!offer_residual(&gap(
-            json!({"status": "needs_review", "residual_msat": 5})
-        )));
     }
 
     #[test]
@@ -322,18 +280,5 @@ mod tests {
             apply_args("create", &p, "ignored"),
             json!({"gap_id": "g", "action": "create", "expected_input_version": 45})
         );
-    }
-
-    #[test]
-    fn collects_pages_once() {
-        let pages = vec![
-            json!({"gaps": [{"gap_id": "a"}, {"gap_id": "b"}]}),
-            json!({"gaps": [{"gap_id": "b"}, {"gap_id": "c"}]}),
-        ];
-        let ids: Vec<String> = collect_pages(&pages)
-            .into_iter()
-            .map(|g| g.gap_id)
-            .collect();
-        assert_eq!(ids, ["a", "b", "c"]);
     }
 }

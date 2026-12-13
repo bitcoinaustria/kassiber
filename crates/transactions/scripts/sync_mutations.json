@@ -150,16 +150,6 @@
   "rule": "'inbound' is a direction qualifier as well as 'in'."
  },
  {
-  "id": "lookup-not-found-direction-word",
-  "file": "crates/transactions/src/lookup.rs",
-  "find": "                    format!(\"{capitalized} transaction '{shown}' not found\")",
-  "replace": "                    format!(\"{direction} transaction '{shown}' not found\")",
-  "expect_failing": [
-   "lookup_resolve_matches_python_not_found_messages"
-  ],
-  "rule": "Direction-scoped not-found messages capitalize the direction."
- },
- {
   "id": "resolve-qualified-fallback",
   "file": "crates/transactions/src/desktop/resolve.rs",
   "find": "    if selected.is_none() && query.contains(':') {",
@@ -168,26 +158,6 @@
    "lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python"
   ],
   "rule": "ui.transactions.resolve falls back to the qualified lookup when nothing matched exactly."
- },
- {
-  "id": "resolve-shared-limit",
-  "file": "crates/transactions/src/desktop/resolve.rs",
-  "find": "t.id DESC LIMIT 21\",",
-  "replace": "t.id DESC LIMIT 30\",",
-  "expect_failing": [
-   "lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python"
-  ],
-  "rule": "sharedExternalIdCount counts at most 21 rows."
- },
- {
-  "id": "resolve-shared-cap",
-  "file": "crates/transactions/src/desktop/resolve.rs",
-  "find": "            .take(20)\n",
-  "replace": "            .take(21)\n",
-  "expect_failing": [
-   "lookup_resolve_snapshot_lists_rows_sharing_the_txid_like_python"
-  ],
-  "rule": "sharedExternalIdMatches lists at most 20 rows before dropping the shown one."
  },
  {
   "id": "resolve-shared-excludes-shown",

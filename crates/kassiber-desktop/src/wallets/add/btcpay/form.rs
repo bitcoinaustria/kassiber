@@ -129,6 +129,7 @@ pub fn input(
     on_change: impl Fn(&mut App) + 'static,
 ) -> El {
     let mut field = text_input(edit, tk.tsm(400.0))
+        .color(tk.fg)
         .key(key.to_owned())
         .single_line()
         .px(tk.r(0.75))

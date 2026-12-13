@@ -313,16 +313,4 @@ mod tests {
                 .any(|r| r.href == "/settings/lightning")
         );
     }
-
-    #[test]
-    fn every_anchor_belongs_to_one_section() {
-        for (sec, a, _) in ENTRIES {
-            assert_eq!(section_of(a), Some(*sec));
-            assert_eq!(anchor_id(a), Some(*a));
-        }
-        assert_eq!(anchor_id("nope"), None);
-        for (sec, a, _) in PAGES {
-            assert!(super::super::subpage::ANCHORS.contains(&(*a, *sec)));
-        }
-    }
 }

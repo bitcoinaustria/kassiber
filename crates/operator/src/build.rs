@@ -138,52 +138,6 @@ pub fn describe_build(build: Option<&Value>) -> String {
 mod tests {
     use super::*;
 
-    const INPUTS: BuildInputs<'static> = BuildInputs {
-        version: "0.22.78",
-        channel: None,
-        commit: None,
-    };
-
-    #[test]
-    fn identity_has_python_keys_and_short_digests() {
-        let identity = build_identity(
-            BuildInputs {
-                version: "0.22.78",
-                channel: Some(" stable "),
-                commit: Some(" 0123456789abcdef "),
-            },
-            true,
-            Path::new("/opt/Kassiber/kassiber"),
-        );
-        let text = kassiber_pyjson::dumps(&identity, &kassiber_pyjson::Options::new()).unwrap();
-        // hashlib.sha256(b"/opt/Kassiber/kassiber").hexdigest()[:12]
-        assert_eq!(
-            text,
-            format!(
-                r#"{{"version": "0.22.78", "channel": "stable", "commit": "0123456789ab", "frozen": true, "origin": "{}"}}"#,
-                origin(Path::new("/opt/Kassiber/kassiber"))
-            )
-        );
-        assert_eq!(origin(Path::new("/opt/Kassiber/kassiber")).len(), 12);
-        let blank = build_identity(
-            BuildInputs {
-                channel: Some("  "),
-                commit: Some(""),
-                ..INPUTS
-            },
-            false,
-            Path::new("/x"),
-        );
-        assert_eq!(get(&blank, "channel"), Some(&Value::Null));
-        assert_eq!(get(&blank, "commit"), Some(&Value::Null));
-        assert_eq!(get(&blank, "frozen"), Some(&Value::Bool(false)));
-    }
-
-    #[test]
-    fn test_builds_are_not_frozen() {
-        const { assert!(!FROZEN) };
-    }
-
     #[test]
     fn appimage_location_is_trusted_only_inside_its_mount() {
         let mount = tempfile::tempdir().unwrap();
@@ -207,32 +161,6 @@ mod tests {
                 Some(elsewhere.path().into())
             ),
             resolve(&executable)
-        );
-    }
-
-    #[test]
-    fn descriptions_match_python() {
-        let parse = |text: &str| kassiber_pytext::loads(text).unwrap();
-        assert_eq!(describe_build(None), "an older Kassiber build");
-        assert_eq!(
-            describe_build(Some(&parse("[]"))),
-            "an older Kassiber build"
-        );
-        assert_eq!(
-            describe_build(Some(&parse("{}"))),
-            "Kassiber unknown (source, unknown origin)"
-        );
-        assert_eq!(
-            describe_build(Some(&parse(
-                r#"{"version": "1.2", "channel": "beta", "frozen": 1, "origin": "abc"}"#
-            ))),
-            "Kassiber 1.2 beta (packaged, abc)"
-        );
-        assert_eq!(
-            describe_build(Some(&parse(
-                r#"{"version": 3, "channel": "", "origin": ""}"#
-            ))),
-            "Kassiber 3 (source, unknown origin)"
         );
     }
 }

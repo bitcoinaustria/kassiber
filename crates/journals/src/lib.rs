@@ -5,6 +5,7 @@
 pub mod audit_package;
 pub mod boundary;
 pub mod cli;
+pub mod collateral;
 pub mod comparison;
 pub mod component_preview;
 pub mod engine;

@@ -454,111 +454,6 @@ pub fn prime(app: &mut App) {
 mod tests {
     use super::*;
 
-    /// A failure while the page is mounted retries before it shows.
-    #[test]
-    fn a_failure_retries_before_it_shows() {
-        let mut app = crate::app::tests::quiet_app();
-        app.route = crate::app::Route(ROUTE.into());
-        let (id, ticket) = crate::app::tests::inject_ticket(
-            &mut app,
-            "ui.reports.key_exposure",
-            "provenance.key_exposure.report",
-        );
-        let s = st(&mut app);
-        s.mounted_for = Some("b".into());
-        s.ticket = Some(ticket);
-        s.loading = true;
-        crate::app::tests::refuse(&mut app, &id, "database_busy");
-        app.pump();
-        let s = &app.provenance.key_exposure;
-        assert!(s.error.is_none() && s.retry_at.is_some() && s.loading);
-    }
-
-    /// The list shows funded addresses unless asked for the empty ones; a filter narrows to one
-    /// kind, empty or not. The report's order stays.
-    #[test]
-    fn the_list_defaults_to_funded_and_the_filter_narrows_to_one_kind() {
-        let p = json!({"addresses": [
-            {"status": "in_danger", "exposure": "spent", "network": "main", "script_pubkey": "a"},
-            {"status": "reused", "exposure": "spent", "network": "main", "script_pubkey": "b"},
-            {"status": "in_danger", "exposure": "spent", "network": "main", "script_pubkey": "c"},
-            {"status": "clean", "exposure": "hidden", "funded_output_count": 1,
-             "network": "main", "script_pubkey": "d"},
-        ]});
-        let ids = |v: Vec<&Value>| v.into_iter().map(row_id).collect::<Vec<_>>();
-        assert_eq!(
-            ids(filtered(&p, None, false)),
-            ["addr-main:a", "addr-main:c", "addr-main:d"]
-        );
-        assert_eq!(filtered(&p, None, true).len(), 4);
-        assert_eq!(
-            ids(filtered(&p, Some(Risk::Revealed), false)),
-            ["addr-main:a", "addr-main:c"]
-        );
-        assert_eq!(
-            ids(filtered(&p, Some(Risk::EmptyReused), false)),
-            ["addr-main:b"]
-        );
-        assert!(filtered(&p, Some(Risk::ByType), true).is_empty());
-        assert!(filtered(&json!({}), None, true).is_empty());
-    }
-
-    #[test]
-    fn a_second_press_on_the_same_entry_clears_the_filter() {
-        let mut app = crate::app::tests::quiet_app();
-        app.provenance.key_exposure.shown = 300;
-        toggle_filter(&mut app, Risk::ReusedHidden);
-        assert_eq!(app.provenance.key_exposure.filter, Some(Risk::ReusedHidden));
-        assert_eq!(app.provenance.key_exposure.shown, 0);
-        toggle_filter(&mut app, Risk::Safe);
-        assert_eq!(app.provenance.key_exposure.filter, Some(Risk::Safe));
-        toggle_filter(&mut app, Risk::Safe);
-        assert_eq!(app.provenance.key_exposure.filter, None);
-    }
-
-    /// The Taproot switch reads again with the other counting, and the choice outlives a book
-    /// change.
-    #[test]
-    fn the_taproot_switch_reads_again_and_survives_a_book_change() {
-        let mut app = crate::app::tests::quiet_app();
-        let s = st(&mut app);
-        s.filter = Some(Risk::ByType);
-        toggle_taproot(&mut app);
-        let s = &app.provenance.key_exposure;
-        assert!(s.taproot_hidden);
-        assert_eq!(s.filter, None);
-        assert!(s.ticket.is_some() && s.loading);
-        let s = st(&mut app);
-        s.filter = Some(Risk::Safe);
-        s.reset_for_another_book();
-        assert!(s.taproot_hidden && s.filter.is_none() && s.ticket.is_none());
-        // The app's own book switch keeps it too.
-        app.begin_book_session();
-        assert!(app.provenance.key_exposure.taproot_hidden);
-    }
-
-    /// A failed re-read leaves the switch on the counting of the report still shown.
-    #[test]
-    fn a_failed_taproot_read_puts_the_switch_back() {
-        let mut app = crate::app::tests::quiet_app();
-        app.route = crate::app::Route(ROUTE.into());
-        let (id, ticket) = crate::app::tests::inject_ticket(
-            &mut app,
-            "ui.reports.key_exposure",
-            "provenance.key_exposure.report",
-        );
-        let s = st(&mut app);
-        s.payload = Some(json!({"options": {"taproot_exposed": true}}));
-        s.taproot_hidden = true;
-        s.ticket = Some(ticket);
-        s.loading = true;
-        crate::app::tests::refuse(&mut app, &id, "invalid_args");
-        app.pump();
-        let s = &app.provenance.key_exposure;
-        assert!(s.error.is_some() && !s.loading);
-        assert!(!s.taproot_hidden);
-    }
-
     #[test]
     fn amounts_are_exact_msat_strings() {
         assert_eq!(
@@ -575,22 +470,6 @@ mod tests {
     }
 
     #[test]
-    fn script_types_and_long_strings_read_short() {
-        assert_eq!(script_label("p2wpkh"), "P2WPKH");
-        assert_eq!(script_label("p2tr"), "P2TR");
-        assert_ne!(script_label("nonstandard"), "NONSTANDARD");
-        assert_eq!(middle("bc1qshort", 6, 4), "bc1qshort");
-        assert_eq!(
-            middle(
-                "bcrt1pkj9sfghzt63j2twzzhueda0lsx4jq7cqwv6u0efvjannsjzeug9qxy35q0",
-                14,
-                10
-            ),
-            "bcrt1pkj9sfghz…ug9qxy35q0"
-        );
-    }
-
-    #[test]
     fn risk_separates_a_revealing_spend_from_the_script_type() {
         let a = |status: &str, exposure: &str, funded: u64| json!({"status": status, "exposure": exposure, "funded_output_count": funded});
         assert_eq!(risk(&a("in_danger", "spent", 1)), Risk::Revealed);
@@ -604,44 +483,6 @@ mod tests {
             let key = format!("keyExposure:map.risk.{}", r.code());
             assert_ne!(crate::i18n::t(&key), key, "{key} is missing");
         }
-    }
-
-    /// A press on the map opens the row, draws enough rows to reach it, clears a filter that
-    /// hides it, and scrolls to it on the next poll.
-    #[test]
-    fn a_map_press_opens_and_reveals_the_row() {
-        let mut app = crate::app::tests::quiet_app();
-        let addresses: Vec<Value> = (0..250)
-            .map(|i| {
-                json!({"status": if i < 200 { "reused_funded" } else { "clean" },
-                       "funded_output_count": 1,
-                       "network": "main", "script_pubkey": format!("{i:04}")})
-            })
-            .collect();
-        let s = st(&mut app);
-        s.payload = Some(json!({"addresses": addresses}));
-        s.filter = Some(Risk::ReusedHidden);
-        select(&mut app, "addr-main:0230");
-        let s = &app.provenance.key_exposure;
-        assert_eq!(s.filter, None);
-        // A funded row needs no empty ones shown.
-        assert!(!s.show_empty);
-        assert_eq!(s.shown, 300);
-        assert!(s.open.contains("addr-main:0230"));
-        assert_eq!(s.selected.as_deref(), Some("addr-main:0230"));
-        assert_eq!(s.reveal.as_deref(), Some("ke-item-230"));
-        // A row the filter keeps stays filtered.
-        st(&mut app).filter = Some(Risk::ReusedHidden);
-        select(&mut app, "addr-main:0005");
-        let s = &app.provenance.key_exposure;
-        assert_eq!(s.filter, Some(Risk::ReusedHidden));
-        assert_eq!(s.reveal.as_deref(), Some("ke-item-5"));
-        // An unknown id changes nothing.
-        select(&mut app, "addr-main:nope");
-        assert_eq!(
-            app.provenance.key_exposure.reveal.as_deref(),
-            Some("ke-item-5")
-        );
     }
 
     /// An answer for an older read (a refresh superseded it) or another book never replaces

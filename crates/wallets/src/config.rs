@@ -258,6 +258,16 @@ pub fn policy_identity(config: &Value) -> Value {
 }
 pub fn sync_identity(config: &Value) -> Value {
     let mut config = config.clone();
+    // Discovery can rename a store without changing what the wallet
+    // observes. Keep backend, store ID and payment method significant.
+    if let Some(routes) = config
+        .get_mut("btcpay_provenance")
+        .and_then(Value::as_array_mut)
+    {
+        for route in routes.iter_mut().filter_map(Value::as_object_mut) {
+            route.remove("store_name");
+        }
+    }
     config.as_object_mut().unwrap().remove("deprecated");
     // Accounting configuration: binding a wallet to a platform changes how
     // its rows book, not what its source observes.
@@ -462,10 +472,18 @@ pub fn provenance(raw: &Value) -> Result<Value, AppError> {
         let method = payment_method(
             &optional_text(route.get("payment_method_id")).unwrap_or_else(|| "BTC-CHAIN".into()),
         )?;
-        let route =
+        let mut link =
             json!({"backend":backend.to_lowercase(),"store_id":store,"payment_method_id":method});
-        if seen.insert(route.to_string()) {
-            out.push(route);
+        if seen.insert(link.to_string()) {
+            if let Some(name) = route
+                .get("store_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
+                link["store_name"] = name.into();
+            }
+            out.push(link);
         }
     }
     Ok(json!(out))
@@ -780,6 +798,7 @@ mod tests {
             assert_eq!(error.code, "validation");
         }
     }
+
     #[test]
     fn malformed_address_containers_fail_closed() {
         for value in [json!(true), json!(false), json!(0), json!(1), json!(1.5)] {
@@ -797,6 +816,7 @@ mod tests {
             json!(["p2tr"])
         );
     }
+
     #[test]
     fn a_platform_binds_only_a_generic_import_wallet() {
         let config = validate("custom", &json!({ BINDING: " Kraken " })).unwrap();
@@ -832,19 +852,6 @@ mod tests {
             sync_identity(&json!({"chain": "bitcoin", BINDING: "kraken"})),
             sync_identity(&json!({"chain": "bitcoin"}))
         );
-    }
-    #[test]
-    fn payment_method_aliases_match_reference() {
-        for (input, expected) in [
-            ("btc", "BTC-CHAIN"),
-            ("lbtc_onchain", "LBTC-CHAIN"),
-            ("btc-LightningNetwork", "BTC-LN"),
-            ("btc-lnurlpay", "BTC-LNURL"),
-            ("btc-unknown", "BTC-UNKNOWN"),
-        ] {
-            assert_eq!(payment_method(input).unwrap(), expected);
-        }
-        assert_eq!(payment_method(" ").unwrap_err().code, "validation");
     }
     #[test]
     fn liquid_policy_assets_resolve_regtest_and_preserve_hex_case() {

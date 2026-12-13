@@ -40,6 +40,7 @@ pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
 mod wasabi;
+pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pydecimal::{Context, Decimal, DecimalError, Rounding};
@@ -2097,7 +2098,26 @@ pub fn execute_with_ledger_map(
     column_map: Option<&ledger::ColumnMap>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    run(conn, request, column_map, None, identity)
+    execute_ledger_table(
+        conn,
+        request,
+        column_map,
+        &ledger::Table::default(),
+        identity,
+    )
+}
+/// [`execute_with_ledger_map`] reading the table the caller selected
+/// (`ledger::Table`): another sheet, a row of column labels below a title,
+/// a last row, and whether rows that are not entries are skipped. The run
+/// records the selection beside its column map.
+pub fn execute_ledger_table(
+    conn: &Connection,
+    request: Request,
+    column_map: Option<&ledger::ColumnMap>,
+    table: &ledger::Table,
+    identity: Option<&Identity>,
+) -> Result<Py, AppError> {
+    run(conn, request, column_map, table, None, identity)
 }
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
@@ -2108,7 +2128,14 @@ pub fn execute_wasabi_payload(
     payload: Py,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    let mut result = run(conn, request, None, Some(payload), identity)?;
+    let mut result = run(
+        conn,
+        request,
+        None,
+        &ledger::Table::default(),
+        Some(payload),
+        identity,
+    )?;
     kassiber_envelope::set(&mut result, "source", s("inline:wasabi_bundle"));
     if let Py::Dict(items) = &mut result {
         items.retain(|(key, _)| *key != kassiber_pyjson::Key::from("file"));
@@ -2256,6 +2283,7 @@ fn run(
     conn: &Connection,
     request: Request,
     column_map: Option<&ledger::ColumnMap>,
+    table: &ledger::Table,
     inline: Option<Py>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
@@ -2333,7 +2361,7 @@ fn run(
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
-        (ledger::load(&request.file, column_map)?, None)
+        (ledger::load_table(&request.file, column_map, table)?, None)
     } else if request.format == Format::BullWallet {
         (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
     } else if request.format == Format::CoinosV3 {
@@ -2511,7 +2539,7 @@ fn run(
             &rows,
             &records,
             &mut ids,
-            column_map,
+            ledger::table::stored_plan(column_map, table).as_deref(),
             None,
             parsed_file.as_ref(),
             &mut selected,
@@ -3422,7 +3450,7 @@ fn apply(
     rows: &[csv::Row],
     records: &[Record],
     ids: &mut Ids<'_>,
-    column_map: Option<&ledger::ColumnMap>,
+    column_map_json: Option<&str>,
     parsed: Option<&FileSnapshot>,
 ) -> Result<Py, AppError> {
     apply_records(
@@ -3433,7 +3461,7 @@ fn apply(
         rows,
         records,
         ids,
-        column_map,
+        column_map_json,
         None,
         parsed,
         &mut vec![],
@@ -3453,7 +3481,9 @@ fn apply_records(
     rows: &[csv::Row],
     records: &[Record],
     ids: &mut Ids<'_>,
-    column_map: Option<&ledger::ColumnMap>,
+    // What the run records about how a ledger file was read
+    // (`ledger::table::stored_plan`).
+    column_map_json: Option<&str>,
     api_source: Option<&str>,
     parsed: Option<&FileSnapshot>,
     // Out: the transaction each record is now (`Inserted::selected`).
@@ -3666,7 +3696,7 @@ fn apply_records(
             None => FileSnapshot::default(),
         };
         let run = RunCoverage::of(records, snapshot);
-        conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map.map(|map| config::stored_json(&map.raw)),ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
+        conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
         // Each row's place among the run's created rows is its source
         // position among same-time rows (`kassiber_store::transaction_order`).
         let created = !inserted_ids.is_empty();

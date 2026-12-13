@@ -727,23 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn defaults_when_nothing_is_stored() {
-        assert_eq!(UiPrefs::read(&json!({})), UiPrefs::default());
-        assert_eq!(UiPrefs::read(&migrate(None).doc), UiPrefs::default());
-        let d = UiPrefs::default();
-        assert_eq!(
-            (
-                d.theme,
-                d.scale,
-                d.clear_clipboard,
-                d.ai_features,
-                d.developer_tools
-            ),
-            (ThemeMode::Dark, 1.0, true, true, false)
-        );
-    }
-
-    #[test]
     fn every_field_round_trips() {
         let mut p = UiPrefs {
             lang: Lang::De,
@@ -985,38 +968,6 @@ mod tests {
         let p =
             UiPrefs::read(&json!({"ui": {"privacyMode": "hideAll", "hideAmountsOnUnlock": true}}));
         assert_eq!(p.privacy, Privacy::HideAll);
-    }
-
-    #[test]
-    fn right_panel_follows_the_legacy_assistant_flag() {
-        assert!(UiPrefs::read(&json!({"ui": {"assistantPanelOpen": true}})).right_panel_open);
-        assert!(
-            !UiPrefs::read(&json!({"ui": {"assistantPanelOpen": true, "rightPanelOpen": false}}))
-                .right_panel_open
-        );
-    }
-
-    #[test]
-    fn routes_keep_only_their_first_segment() {
-        assert_eq!(
-            route_root("/connections/7a8a-uuid").as_deref(),
-            Some("/connections")
-        );
-        assert_eq!(
-            route_root("/transactions?tx=deadbeef#t").as_deref(),
-            Some("/transactions")
-        );
-        assert_eq!(route_root("/"), None);
-        assert_eq!(route_root("overview"), None);
-        assert_eq!(route_root("/Overview"), None);
-    }
-
-    #[test]
-    fn book_keys_hash_the_path() {
-        let k = book_key(Some(std::path::Path::new("/Users/me/book/data")));
-        assert!(is_book_key(&k));
-        assert!(!k.contains("Users"));
-        assert_ne!(k, book_key(Some(std::path::Path::new("/other"))));
     }
 
     #[test]

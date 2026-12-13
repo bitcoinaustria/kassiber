@@ -276,6 +276,38 @@ pub fn analyze(
     mapping: Option<&ColumnMap>,
     sample_rows: usize,
 ) -> Result<Py, AppError> {
+    analyze_with(source_file, mapping, sample_rows, None)
+}
+
+/// What the layout heuristics add to an analysis ([`ledger::preview_table`]).
+const LAYOUT_FIELDS: [&str; 5] = [
+    "table",
+    "non_entry_rows_guess",
+    "tables_guess",
+    "tables_truncated",
+    "table_guess",
+];
+
+/// [`analyze`] of the table the caller selected (`ledger::Table`; the
+/// default selects nothing), with the workbook reader's layout heuristics:
+/// rows of the table that are not entries, and, where the header row was not
+/// recognized, the tables of every sheet and where to read instead. The
+/// assistant's analysis; the CLI and the desktop use [`analyze`].
+pub fn analyze_table(
+    source_file: &str,
+    mapping: Option<&ColumnMap>,
+    sample_rows: usize,
+    table: &ledger::Table,
+) -> Result<Py, AppError> {
+    analyze_with(source_file, mapping, sample_rows, Some(table))
+}
+
+fn analyze_with(
+    source_file: &str,
+    mapping: Option<&ColumnMap>,
+    sample_rows: usize,
+    table: Option<&ledger::Table>,
+) -> Result<Py, AppError> {
     let (path, size) = analyze_path(source_file)?;
     let shown = path.to_string_lossy().into_owned();
     let kind = file_kind(&shown);
@@ -328,7 +360,12 @@ pub fn analyze(
         )])));
     }
     let bound = sample_rows.min(MAX_SAMPLE_ROWS);
-    let preview = ledger::preview(&shown, mapping, bound)?;
+    let preview = match table {
+        Some(table) => ledger::preview_table(&shown, mapping, bound, table)?,
+        None => super::attachment::with_checked_table(&shown, |path| {
+            ledger::preview(path, mapping, bound)
+        })?,
+    };
     let headers: Vec<String> = match field(&preview, "headers") {
         Py::List(items) => items
             .iter()
@@ -375,7 +412,7 @@ pub fn analyze(
         sends_with_fee > 0,
     );
     let count = |key: &str| get(&preview, key).cloned().unwrap_or(Py::from(0));
-    Ok(dict([
+    let mut analysis = dict([
         ("source", source),
         ("route", s("generic_ledger")),
         ("supported", Py::Bool(true)),
@@ -412,7 +449,13 @@ pub fn analyze(
             Py::Bool(truthy(field(&preview, "header_is_preamble"))),
         ),
         ("next_step", step),
-    ]))
+    ]);
+    for key in LAYOUT_FIELDS {
+        if let Some(value) = get(&preview, key) {
+            kassiber_envelope::set(&mut analysis, key, value.clone());
+        }
+    }
+    Ok(analysis)
 }
 
 /// `_analyze_file_payload` for uploaded bytes: analyzed from a private

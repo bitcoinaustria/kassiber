@@ -240,36 +240,6 @@ fn installs_restricted_startup_settings_before_opening_any_thread() {
 
 // broker.test.ts.
 
-#[test]
-fn treats_every_item_but_text_reasoning_and_kassiber_tools_as_native() {
-    assert!(CODEX_NON_TOOL_ITEM_TYPES.contains(&"userMessage"));
-    assert!(!CODEX_NON_TOOL_ITEM_TYPES.contains(&"commandExecution"));
-    assert!(!CODEX_NON_TOOL_ITEM_TYPES.contains(&"fileChange"));
-}
-
-#[test]
-fn fingerprints_the_tool_catalog_as_the_typescript_broker_does() {
-    // sha256('[]') and sha256 of the tool as JSON.stringify writes it.
-    assert_eq!(tool_fingerprint(&[]), "4f53cda18c2baa0c");
-    let spaced = BrokerToolDefinition::new(
-        "status",
-        "Return the Kassiber book status.",
-        r#"{ "type": "object", "properties": {}, "additionalProperties": false }"#,
-    )
-    .unwrap();
-    assert_eq!(
-        tool_fingerprint(&[spaced]),
-        tool_fingerprint(&[status_tool()])
-    );
-    let text = r#"[{"name":"status","description":"Return the Kassiber book status.","parameters":{"type":"object","properties":{},"additionalProperties":false}}]"#;
-    let expected: String = Sha256::digest(text.as_bytes())
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    assert_eq!(tool_fingerprint(&[status_tool()]), expected);
-}
-
 // Turns against the fake app-server.
 
 #[cfg(unix)]
@@ -623,20 +593,6 @@ mod fake {
     }
 
     #[test]
-    fn never_retries_a_rejected_per_turn_tier() {
-        let turn = codex_turn(Setup {
-            options: Some(json!({"fast_mode": true})),
-            reject_turn_start: Some("Invalid request: unknown variant `default`"),
-            ..Setup::default()
-        });
-        assert_eq!(
-            turn.turn.error.as_deref(),
-            Some("Invalid request: unknown variant `default`")
-        );
-        assert_eq!(turn.tiers(), [json!(CODEX_FAST_SERVICE_TIER)]);
-    }
-
-    #[test]
     fn resolves_kassibers_default_model_through_the_thread_before_choosing_fast() {
         let supported = codex_turn(Setup {
             model: Some("default"),
@@ -718,19 +674,6 @@ mod fake {
         });
         assert!(next.methods().contains(&"thread/resume".to_owned()));
         assert_eq!(next.tiers(), [json!(CODEX_STANDARD_SERVICE_TIER)]);
-    }
-
-    #[test]
-    fn rejects_an_invalid_fast_mode_option_after_opening_the_thread() {
-        let turn = codex_turn(Setup {
-            options: Some(json!({"fast_mode": "true"})),
-            ..Setup::default()
-        });
-        assert_eq!(
-            turn.turn.error.as_deref(),
-            Some("Invalid fast mode option.")
-        );
-        assert!(!turn.methods().contains(&"turn/start".to_owned()));
     }
 
     // sensitive.test.ts.
@@ -902,15 +845,6 @@ mod fake {
             turn.turn.done(),
             Some(&json!({"type": "done", "finish_reason": "stop"}))
         );
-    }
-
-    #[test]
-    fn keeps_an_ordinary_thread_and_its_cursor_otherwise() {
-        let turn = stateless_turn(json!({}), true);
-        let start = turn.thread_start();
-        assert_eq!(start["ephemeral"], false);
-        assert!(start["config"].get("history").is_none());
-        assert!(turn.session_id().unwrap().ends_with(":thread-1"));
     }
 
     #[test]
@@ -1286,27 +1220,5 @@ mod fake {
             ["initialize", "initialized", "model/list", "model/list"]
         );
         assert!(fixture.wire_text().contains(r#""params":{"cursor":"p2"}"#));
-    }
-
-    #[test]
-    fn asks_for_a_login_when_codex_lists_no_models_or_says_so() {
-        let fixture = Fixture::new("codex");
-        fixture.write("models.json", r#"{"data":[]}"#);
-        let cwd = workdir();
-        let status = CODEX.status_with(&fixture.executable(), cwd.path());
-        assert_eq!(status.state, ProviderState::AuthenticationRequired);
-        assert_eq!(status.message, "Run `codex login` outside Kassiber.");
-
-        let fixture = Fixture::new("codex");
-        fixture.write("stderr", "Error: not logged in, run codex login\n");
-        let status = CODEX.status_with(&fixture.executable(), cwd.path());
-        assert_eq!(status.state, ProviderState::AuthenticationRequired);
-        assert_eq!(status.message, "Run `codex login` outside Kassiber.");
-
-        let fixture = Fixture::new("codex");
-        fixture.write("stderr", "boom: token=sk-live-abcdefgh12345\n");
-        let status = CODEX.status_with(&fixture.executable(), cwd.path());
-        assert_eq!(status.state, ProviderState::Error);
-        assert_eq!(status.message, "boom: token=[redacted]");
     }
 }

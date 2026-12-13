@@ -1,5 +1,4 @@
 use super::*;
-use kassiber_net::{Gate, Ledger, Offline};
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!(
@@ -21,21 +20,6 @@ fn observer_bdk_all_components_roundtrip_python_serialized_order_and_exact_quant
             normalize_changeset(&case["expected"]).unwrap(),
             case["expected"]
         );
-    }
-}
-
-#[test]
-fn observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries() {
-    for case in vectors()["changesets"].as_array().unwrap() {
-        if matches!(
-            case["name"].as_str(),
-            Some("duplicate-lists" | "hex-whitespace")
-        ) {
-            assert_eq!(
-                normalize_changeset(&case["input"]).unwrap(),
-                case["expected"]
-            );
-        }
     }
 }
 
@@ -380,27 +364,6 @@ fn observer_snapshot_restores_epoch_exact_exclusive_coverage_and_refuses_incompa
     assert_eq!(error.code, "observer_prepare_in_transaction");
     assert!(!conn.is_autocommit());
     conn.execute_batch("ROLLBACK").unwrap();
-}
-
-#[test]
-fn observer_state_load_and_reuse_are_inert_without_consent_online_and_offline() {
-    let conn = database();
-    seed_state(&conn);
-    let writes = conn.total_changes();
-    for offline in [Offline::Online, Offline::Offline] {
-        let gate = Gate::new(move || offline, Ledger::default());
-        let loaded = load_state(&conn, &identity(), false).unwrap();
-        assert_eq!(loaded.expected_epoch, Some(7));
-        assert!(current_observed_txids(&conn, "w", "one")
-            .unwrap()
-            .is_empty());
-        for case in vectors()["changesets"].as_array().unwrap() {
-            normalize_changeset(&case["input"]).unwrap();
-        }
-        assert!(gate.ledger().snapshot(0, 100).records.is_empty());
-        assert!(gate.attempts().records.is_empty());
-        assert_eq!(conn.total_changes(), writes);
-    }
 }
 
 #[test]

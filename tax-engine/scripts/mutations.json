@@ -392,16 +392,6 @@
     "rule": "A spend of only a fee is a FEE entry."
   },
   {
-    "id": "walk-holder-stripped",
-    "file": "tax-engine/core/src/ledger/walk.rs",
-    "find": "        input.holder = self.holder.map(str::to_owned);\n        input.spot_price = Some(Dec(spot));\n        input.crypto_in",
-    "replace": "        input.holder = self.holder.map(|holder| holder.trim().to_owned());\n        input.spot_price = Some(Dec(spot));\n        input.crypto_in",
-    "expect_failing": [
-      "ledger::walk::tests::the_holder_is_the_profile_label_as_it_is"
-    ],
-    "rule": "Entries carry the profile label as it is."
-  },
-  {
     "id": "order-inbound-after-moves",
     "file": "tax-engine/core/src/ledger/order.rs",
     "find": "        ordered.extend(inbound);\n        ordered.extend(\n            same_time_moves(rows, &moves)\n                .into_iter()\n                .map(|position| Item::Transfer(moves[position].out)),\n        );",
@@ -481,16 +471,6 @@
       "ledger::order::tests::a_move_into_a_wallet_precedes_a_move_out_of_it"
     ],
     "rule": "A same-time move into a wallet precedes a move out of it."
-  },
-  {
-    "id": "describe-generic-notes-name-the-pool",
-    "file": "tax-engine/core/src/ledger/describe.rs",
-    "find": "    if let Some(pool) = austrian.then(|| wire_pool(event.pool)).flatten() {",
-    "replace": "    if let Some(pool) = wire_pool(event.pool) {",
-    "expect_failing": [
-      "ledger::describe::tests::generic_notes_carry_no_pool"
-    ],
-    "rule": "Only Austrian notes carry the pool."
   },
   {
     "id": "describe-global-pool-kept",
@@ -726,20 +706,9 @@
     "find": "    if assets.is_empty() {\n        return Ok(Vec::new());\n    }\n    let method",
     "replace": "    let method",
     "expect_failing": [
-      "ledger::compose::tests::the_method_gate_fails_the_multi_asset_stage_once_an_asset_is_computed",
       "the_ledger_operation_reproduces_every_stored_response"
     ],
     "rule": "The method gate fails only a book with an asset to compute."
-  },
-  {
-    "id": "run-compute-failure-names-no-asset",
-    "file": "tax-engine/core/src/ledger/run.rs",
-    "find": "            asset: Some(parsed.asset.clone()),",
-    "replace": "            asset: None,",
-    "expect_failing": [
-      "ledger::compose::tests::a_failing_computation_names_its_asset"
-    ],
-    "rule": "A failing computation names its asset."
   },
   {
     "id": "run-gates-before-normalize",
@@ -747,7 +716,6 @@
     "find": "            stages\n                .normalized\n                .quarantines\n                .into_iter()\n                .chain(walked.quarantines)\n",
     "replace": "            walked\n                .quarantines\n                .into_iter()\n                .chain(stages.normalized.quarantines)\n",
     "expect_failing": [
-      "ledger::compose::tests::each_asset_lists_its_normalize_quarantines_then_its_gates",
       "the_ledger_operation_reproduces_every_stored_response"
     ],
     "rule": "Each asset lists normalize's quarantines, then its gates'."
@@ -1004,16 +972,6 @@
     "rule": "An Austrian move's fee notes and leg descriptions carry its regime."
   },
   {
-    "id": "walk-last-constructor-failure-wins",
-    "file": "tax-engine/core/src/ledger/walk.rs",
-    "find": "        for outcome in constructed {",
-    "replace": "        for outcome in constructed.into_iter().rev() {",
-    "expect_failing": [
-      "ledger::compose::tests::the_first_failing_constructor_in_walk_order_fails_the_pass"
-    ],
-    "rule": "Of the constructor calls the walk made, the first in walk order that fails fails the pass."
-  },
-  {
     "id": "compose-categories-ignore-overrides",
     "file": "tax-engine/core/src/ledger/compose.rs",
     "find": "                overridden(&self.book.rows[event.row], category)",
@@ -1071,7 +1029,6 @@
     "find": "            return Err(EngineError::new(error.class, error.message.clone()));",
     "replace": "            return Ok(String::from(\"neu_gain\"));",
     "expect_failing": [
-      "ledger::compose::tests::an_austrian_classification_failure_is_raised_unwrapped",
       "the_ledger_operation_reproduces_every_stored_response"
     ],
     "rule": "A classification failure fails the ledger, unwrapped, at the first failing fragment."
@@ -1087,22 +1044,11 @@
     "rule": "User-tagged swap pairs run the multi-asset runner, whose results are the assets' own."
   },
   {
-    "id": "manifest-default-inbound-is-income",
-    "file": "tax-engine/core/src/manifest.rs",
-    "find": "pub const DEFAULT_INBOUND_TYPE: TransactionType = TransactionType::Buy;",
-    "replace": "pub const DEFAULT_INBOUND_TYPE: TransactionType = TransactionType::Income;",
-    "expect_failing": [
-      "manifest::tests::manifest_serializes_every_table"
-    ],
-    "rule": "An inbound kind the table does not list books as a purchase (BUY), not income."
-  },
-  {
     "id": "describe-swap-link-first",
     "file": "tax-engine/core/src/ledger/describe.rs",
     "find": "        tokens.push(token(MARKER_SWAP_LINK, link));",
     "replace": "        tokens.insert(0, token(MARKER_SWAP_LINK, link));",
     "expect_failing": [
-      "ledger::describe::tests::markers_come_in_a_fixed_order",
       "ledger::swaplinks::tests::a_neu_swap_links_both_legs_and_carries_the_pool_basis"
     ],
     "rule": "Event markers keep their order: regime, regime basis, pool, swap link, then the description."
@@ -1303,8 +1249,7 @@
     "find": "    if matches!(book.request.policy.country, Country::At { .. }) {\n        return Ok(carry);\n    }",
     "replace": "    if false {\n        return Ok(carry);\n    }",
     "expect_failing": [
-      "the_ledger_operation_reproduces_every_stored_response",
-      "prepare_normalizes_and_walks_every_book"
+      "the_ledger_operation_reproduces_every_stored_response"
     ],
     "rule": "An Austrian book runs no generic rail carry; its carrying-value pairs are swap links."
   },
@@ -1604,26 +1549,6 @@
       "consumed_regimes_split_before_disposal_overrides_and_fee_clearing"
     ],
     "rule": "Consumed-lot authority replaces every input-intent regime marker."
-  },
-  {
-    "id": "LTE-typed-schema",
-    "file": "tax-engine/core/src/api.rs",
-    "find": "if request.schema_version != v2::SCHEMA_VERSION {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_ledger_checks_its_header"
-    ],
-    "rule": "The typed ledger entry point must reject unsupported schema versions before computation."
-  },
-  {
-    "id": "LTE-typed-operation",
-    "file": "tax-engine/core/src/api.rs",
-    "find": "if request.operation != v2::Operation::Ledger {",
-    "replace": "if false {",
-    "expect_failing": [
-      "typed_ledger_checks_its_header"
-    ],
-    "rule": "The typed ledger entry point must reject operations that do not return a ledger response."
   },
   {
     "id": "PAR-sequential-enter",

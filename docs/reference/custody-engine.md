@@ -2,7 +2,9 @@
 
 > **Historical.** This page records the Python-to-Rust port. Python was removed
 > under [plan 22](../plan/22-python-removal.md); the `kassiber/` paths and Python
-> tests it cites exist only at the `archive/python-backend` tag.
+> tests it cites exist only at the `archive/python-backend` tag. The December
+> 2026 test purge deleted some of the Rust witnesses named here, together with
+> the mutation entries only they killed; their table cells say "purged".
 
 R2 is a parity port, described in [plan 21](../plan/21-rust-backend.md).
 Python remains the production reference. Rust receives a versioned, local,
@@ -832,7 +834,7 @@ named witnesses reuse it.
 | --- | ---: | --- |
 | Retained catalog | 795 | Retained evidence, component, producer, graph and safety witnesses |
 | Lifecycle helpers and production | 86 | `channel_lifecycle_helper_vectors` |
-| Channel/loan composition | 8 | `interpretation_channel_projection` |
+| Channel/loan composition | 8 | purged |
 | Total | **889** | **All killed** |
 
 Every ported Python branch has a catalog witness or the following explicit
@@ -1057,8 +1059,8 @@ The 59-case native projection test includes four existing reservation witnesses.
 | Retained catalog | 889 | Existing evidence, component, producer, graph and safety tests |
 | HTLC proof helpers | 39 | `native_htlc_helper_vectors` |
 | Matcher and independent provider conflicts | 57 | `native_matcher_helper_vectors` |
-| Native production | 38 | `native_production_helper_vectors`, `interpretation_native_projection` |
-| Reservation/composition | 12 | `interpretation_native_projection` |
+| Native production | 38 | `native_production_helper_vectors` (one more witness purged) |
+| Reservation/composition | 12 | purged |
 | Total | **1,035** | **All killed** |
 
 Every ported Python branch is mutation-witnessed or has this explicit disposition:
@@ -1258,8 +1260,8 @@ build. The final catalog has **1,178 entries** and **322 named test filters**.
 | Closed chronology and stable source deduplication | 12 | `reconciliation_chronology_vectors`, `reconciliation_helper_vectors` |
 | Exact FIFO allocation | 6 | `reconciliation_fifo_vectors` |
 | Candidate reservations and selective anchor release | 3 | `reconciliation_compilation_vectors` |
-| Migration JSON, iteration, scope and quarantines | 18 | `interpretation_wrapper_vectors` |
-| Complete compilation and wrapper composition | 5 | `interpretation_wrapper_vectors`, `reconciliation_compilation_vectors` |
+| Migration JSON, iteration, scope and quarantines | 18 | purged |
+| Complete compilation and wrapper composition | 5 | `reconciliation_compilation_vectors` (one more witness purged) |
 | Implemented inventory and admission boundary | 5 | `interpretation_operation_vectors` |
 | **New / retained / total** | **143 / 1,035 / 1,178** | **All killed** |
 
@@ -1512,7 +1514,7 @@ unmutated baseline and fails its named test under mutation.
 | Scoring, conflicts, fingerprints and safe display | 33 | `gaps_search_vectors`, `gaps_fingerprint_vectors`, `gaps_snapshot_vectors` |
 | Stage composition, revisions and exact duration | 9 | `gaps_compute_vectors`, `gaps_review_revision_vectors`, `gaps_operation_vectors`, `gaps_search_vectors` |
 | Ignored advisory/accounting populations | 7 | `gaps_ignored_ids_vectors` |
-| Cursor codecs and seeded pagination | 20 | `gaps_cursor_vectors`, `gaps_seeded_pagination_vectors` |
+| Cursor codecs and seeded pagination | 20 | `gaps_seeded_pagination_vectors` (one more witness purged) |
 | **New total** | **137** | **All killed** |
 
 All 137 new ids and the 16 retained ids in edited boundary/helper files were
@@ -2806,9 +2808,8 @@ projection constructor preserve refusal order.
 
 `tests/custody_projection_quarantines.py` calls the unchanged original Python
 compiler. The Rust fixture witness is
-`projection_quarantine_composition_vectors`;
-`projection_dependency_origins_complete_and_sorted` independently asserts that
-the old source/target/other path's dependent names exactly `['source', 'target']`.
+`projection_quarantine_composition_vectors`. A second, purged witness asserted
+that the old source/target/other path's dependent names exactly `['source', 'target']`.
 The original `origin-repro.py`, retained under `target/r2f6-verify/`, prints the
 same result under Python hash seeds 1 and 2. No new Python reference bug was found.
 
@@ -2844,7 +2845,7 @@ frozen Rust witness, independently of the generated comparison.
 | New named witness | Recipes |
 | --- | ---: |
 | `projection_quarantine_composition_vectors` | 26 |
-| `projection_dependency_origins_complete_and_sorted` | 3 |
+| purged | 3 |
 | **Total** | **29** |
 
 All **2,209 final recipes** have audited named-test kills: the complete
@@ -2949,10 +2950,10 @@ not raw-book activity or whole-stage admission evidence.
 
 | New mutation | Named Rust witness |
 | --- | --- |
-| `projection7-diagnostic-order` | `projection_lossless_order_and_last_write` |
-| `projection7-diagnostic-field` | `projection_lossless_order_and_last_write` |
-| `projection7-diagnostic-special` | `projection_lossless_special_values` |
-| `projection7-diagnostic-surrogate` | `projection_lossless_surrogate_keys_and_values` |
+| `projection7-diagnostic-order` | purged |
+| `projection7-diagnostic-field` | purged |
+| `projection7-diagnostic-special` | purged |
+| `projection7-diagnostic-surrogate` | purged |
 
 The first surrogate-key mutant survived a single-record witness because the
 copied record still contained the original identifier. That attempt is not a
@@ -3220,13 +3221,10 @@ refusal when Python's own `json.dumps` of the snapshot refuses with the same
 boundaries.
 
 Confirmation provenance is captured once before rates/channel admission, in
-Python's order. `projection_capture_precedes_rates` pins a closed timestamp
-which overflows UTC conversion alongside malformed rates; both engines raise
-`OverflowError` first. Interpreter-blocked quantity issues still contribute
+Python's order: with a closed timestamp which overflows UTC conversion
+alongside malformed rates, both engines raise `OverflowError` first. Interpreter-blocked quantity issues still contribute
 component anchor suppression before they are excluded from generic issue
 explanations. A dedicated adapter witness preserves that distinction.
-`projection_adapter_lossless_diagnostics` independently retains surrogate ids,
-NaN and infinity through the actual adapter seam.
 
 | Final comparison | Result |
 | --- | --- |
@@ -3277,8 +3275,7 @@ No inherited kill was merely carried forward from the previous handoff.
 | --- | ---: |
 | `projection_adapter_input_families` | 18 |
 | `projection_raw_adapter_vectors` | 3 |
-| `projection_adapter_lossless_diagnostics` | 1 |
-| `projection_capture_precedes_rates` | 1 |
+| purged | 2 |
 | **Total** | **23** |
 
 The recipes cover raw-row order and field choice, original confirmation

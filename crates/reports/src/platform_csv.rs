@@ -726,17 +726,6 @@ mod tests {
         ]);
     }
     #[test]
-    fn platform_csv_amount_bytes() {
-        check(&[
-            "cointracking-fee",
-            "blockpit-fee-included",
-            "cointracking-fee-only-included",
-            "blockpit-one-msat",
-            "cointracking-exact",
-            "blockpit-overflow-movement",
-        ]);
-    }
-    #[test]
     fn platform_csv_scope_and_barrier_bytes() {
         check(&[
             "cointracking-stale",

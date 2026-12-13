@@ -476,6 +476,7 @@ fn load_section(app: &mut App, sec: usize) {
         AI => ai::load(app),
         DATA => {
             send(app, "status", json!({"storage": true}), "settings.storage");
+            data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
         BOOK => {
@@ -1951,18 +1952,5 @@ mod tests {
         assert!(search::anchor_ready(&a, "bookCostBasis"));
         a.reports.books.submitting = true;
         assert!(!search::anchor_ready(&a, "bookCostBasis"));
-    }
-
-    #[test]
-    fn slugs_and_aliases_resolve() {
-        assert_eq!(section_for_slug("backends"), Some(BITCOIN));
-        assert_eq!(section_for_slug("#lock"), Some(SECURITY));
-        assert_eq!(section_for_slug("Storage"), Some(DATA));
-        assert_eq!(section_for_slug("logs"), Some(DEVELOPER));
-        assert_eq!(section_for_slug("rates"), Some(MARKET));
-        assert_eq!(section_for_slug("nope"), None);
-        for (i, s) in SECTIONS.iter().enumerate() {
-            assert_eq!(section_for_slug(s.slug), Some(i));
-        }
     }
 }

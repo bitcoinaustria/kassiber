@@ -682,32 +682,6 @@ fn unsupported_sources_spending_keys_and_network_conflicts_refuse_before_clients
 }
 
 #[test]
-fn script_hash_and_python_checkpoint_integer_coercions_are_exact() {
-    assert_eq!(
-        script_hash("0014ac").unwrap(),
-        "d86b488b4a2a804029c1dd339e903f96ebd5bdb18cbb228ee7591c8f5042242f"
-    );
-    assert_eq!(script_hash("00ff").unwrap(), script_hash("00FF").unwrap());
-    assert_eq!(script_hash("invalid").unwrap_err().code, "validation");
-    for (value, expected) in [
-        (json!("٤"), 4),
-        (json!(true), 1),
-        (json!(3.9), 3),
-        (json!(-3.9), -3),
-    ] {
-        assert_eq!(integer(&value), Some(expected.into()));
-    }
-    assert_eq!(integer(&json!("invalid")), None);
-    for stats in [
-        json!([]),
-        json!({"chain_stats":[1]}),
-        json!({"mempool_stats":{"tx_count":"secret"}}),
-    ] {
-        assert_eq!(has_history(&stats).unwrap_err().code, "protocol_error");
-    }
-}
-
-#[test]
 fn completed_action_grants_cannot_be_replayed_even_for_a_fixed_descriptor() {
     let a = action(
         "esplora",

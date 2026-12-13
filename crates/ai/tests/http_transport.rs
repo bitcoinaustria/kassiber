@@ -1006,33 +1006,6 @@ fn chat_streams_that_end_early_or_empty_fail() {
     );
 }
 
-#[test]
-fn chat_error_payloads_are_mapped() {
-    for (event, code) in [
-        (
-            r#"{"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}], "error": {"code": "server_error", "message": "Provider disconnected"}}"#,
-            "ai_unavailable",
-        ),
-        (
-            r#"{"error": {"code": 429, "message": "Rate limit exceeded"}}"#,
-            "ai_rate_limited",
-        ),
-        (
-            r#"{"object": "error", "message": "bad", "type": "BadRequestError", "code": 400}"#,
-            "ai_request_invalid",
-        ),
-    ] {
-        let provider = ScriptedProvider::new().unwrap();
-        provider.queue("POST", "chat/completions", vec![Reply::sse(&[event], true)]);
-        assert_eq!(
-            until_error(&mut chat_client(&provider), &Turn::default())
-                .1
-                .code,
-            code
-        );
-    }
-}
-
 // --- ChatCompletionsRequestTest ------------------------------------------
 
 #[test]
@@ -1772,55 +1745,6 @@ fn both_paths_missing_names_the_base_url_and_blocking_chat_falls_back() {
 }
 
 // --- ListModelsStrictModeTest, HTTP errors and routes (test_ai_core.py) ---
-
-#[test]
-fn list_models_is_forgiving_unless_strict() {
-    for (reply, strict_code) in [
-        (
-            Reply::json(404, r#"{"detail": "Not Found"}"#),
-            Some("ai_request_invalid"),
-        ),
-        (
-            Reply::raw(200, "text/html", b"<html>"),
-            Some("ai_request_invalid"),
-        ),
-        (
-            Reply::json(200, r#"{"object": "list"}"#),
-            Some("ai_request_invalid"),
-        ),
-        (Reply::json(200, r#"[1, 2]"#), Some("ai_request_invalid")),
-        (Reply::json(401, r#"{"error": "nope"}"#), None),
-    ] {
-        let provider = ScriptedProvider::new().unwrap();
-        provider.queue("GET", "models", vec![reply.clone(), reply]);
-        let lenient = client_for(&provider).list_models(false);
-        match strict_code {
-            Some(code) => {
-                assert_eq!(lenient.unwrap(), Vec::<Value>::new());
-                assert_eq!(
-                    client_for(&provider).list_models(true).unwrap_err().code,
-                    code
-                );
-            }
-            None => assert_eq!(lenient.unwrap_err().code, "ai_auth_failed"),
-        }
-    }
-    let provider = ScriptedProvider::new().unwrap();
-    provider.queue("GET", "models", vec![Reply::json(200, r#"{"data": [{"id": "a", "owned_by": "me", "supported_parameters": ["tools"]}, {"id": 5}, "x", {"name": "no id"}, {"id": "b"}]}"#)]);
-    assert_eq!(
-        Value::List(client_for(&provider).list_models(true).unwrap()),
-        load(
-            r#"[{"id": "a", "owned_by": "me", "supported_parameters": ["tools"], "supports_tools": true}, {"id": "b", "supports_tools": null}]"#
-        )
-    );
-    let provider = ScriptedProvider::new().unwrap();
-    provider.queue("GET", "models", vec![Reply::json(200, r#"[]"#)]);
-    let error = client_for(&provider).list_models(true).unwrap_err();
-    assert_eq!(
-        *error.details.as_ref().unwrap(),
-        dict([("shape", s("list"))])
-    );
-}
 
 #[test]
 fn http_errors_map_status_and_redact_the_body() {

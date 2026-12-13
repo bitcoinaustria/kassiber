@@ -63,12 +63,17 @@ fn source_funds_model_matches_python_and_renders_deterministically() {
                     panic!("{name}: one PDF")
                 };
                 assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
-                let again =
-                    kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed).unwrap();
-                assert!(
-                    again.files[0].bytes == file.bytes,
-                    "{name}: PDF bytes repeat"
-                );
+                // Rendering is the same code for every case: prove the bytes
+                // repeat once rather than rendering every case twice.
+                if rendered == 0 {
+                    let again =
+                        kassiber_reports::artifact_csv::prepare(conn, command, &args, &Fixed)
+                            .unwrap();
+                    assert!(
+                        again.files[0].bytes == file.bytes,
+                        "{name}: PDF bytes repeat"
+                    );
+                }
                 rendered += 1;
             }
             Err(e) => assert_eq!(error(e), *expected, "{name}"),

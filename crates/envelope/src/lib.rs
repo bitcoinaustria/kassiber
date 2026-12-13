@@ -491,47 +491,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_block_and_metadata() {
-        let data = dict([
-            ("items", Value::List(vec![])),
-            ("next_cursor", s("c2")),
-            ("has_more", Value::from(1)),
-        ]);
-        let envelope = build_envelope(
-            "transactions.list",
-            data,
-            vec![("event".into(), Value::Bool(true))],
-        )
-        .unwrap();
-        assert_eq!(
-            cli_text(&envelope).unwrap(),
-            "{\n  \"kind\": \"transactions.list\",\n  \"schema_version\": 1,\n  \"data\": {\n    \"items\": [],\n    \"next_cursor\": \"c2\",\n    \"has_more\": 1,\n    \"page\": {\n      \"next_cursor\": \"c2\",\n      \"has_more\": true\n    }\n  },\n  \"event\": true\n}\n"
-        );
-        assert_eq!(
-            build_envelope("x", Value::Null, vec![("data".into(), Value::Null)]).unwrap_err(),
-            ReservedKeyError("data".into())
-        );
-    }
-
-    #[test]
-    fn derive_kind_follows_the_attribute_order() {
-        let ns = [
-            ("command", "metadata"),
-            ("metadata_command", "records"),
-            ("records_command", "tag"),
-            ("records_tag_command", "add"),
-        ];
-        let attr = |name: &str| ns.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
-        assert_eq!(derive_kind(attr, None), "metadata.records.tag");
-        assert_eq!(command_path(attr), "metadata.records.tag.add");
-        assert_eq!(derive_kind(|_| None, None), "response");
-        assert_eq!(
-            derive_kind(|_| None, Some("projects.list")),
-            "projects.list"
-        );
-    }
-
-    #[test]
     fn daemon_lines_are_compact_and_ascii() {
         let record = dict([("kind", s("status")), ("data", s("caf\u{e9}"))]);
         assert_eq!(

@@ -370,7 +370,10 @@ fn family_badge(tk: &Tk, fam: &str) -> El {
 pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
     let hide = app.prefs.hide_sensitive();
     let h = o.history.clone().unwrap_or(Value::Null);
-    let events = h["events"].as_array().cloned().unwrap_or_default();
+    let mut events = h["events"].as_array().cloned().unwrap_or_default();
+    if let Some(event) = h.get("included_event").filter(|e| e.is_object()) {
+        events.push(event.clone());
+    }
     let stale = h["stale"]["edit_count"].as_u64().unwrap_or(0) as usize;
     let open = o.history_open;
     // `<details kb-surface-inset>`: the summary (`p-3 justify-between gap-2`) names the panel
@@ -502,7 +505,15 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
     if o.history.is_none() {
         return shell.child(c.child(dashed(t("transactions:history.loading"))));
     }
-    if events.is_empty() {
+    if o.history_focus
+        .as_ref()
+        .is_some_and(|id| !events.iter().any(|e| e["id"] == *id))
+    {
+        c = c.child(dashed(t("transactions:history.editUnavailable")));
+        if events.is_empty() {
+            return shell.child(c);
+        }
+    } else if events.is_empty() {
         return shell.child(c.child(dashed(t("transactions:history.emptyTimeline"))));
     }
     let now = format::now_secs();

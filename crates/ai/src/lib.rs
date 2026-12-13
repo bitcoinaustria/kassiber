@@ -46,6 +46,7 @@ pub mod transport;
 pub mod undo;
 pub mod validate;
 pub mod visuals;
+pub mod workbook;
 
 use kassiber_envelope::AppError;
 

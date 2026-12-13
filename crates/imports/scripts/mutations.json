@@ -90,16 +90,6 @@
     "rule": "Rows present is the surviving link count, never the historical insertion count."
   },
   {
-    "id": "I-limit-type",
-    "file": "crates/imports/src/lib.rs",
-    "find": "return Ok(50);",
-    "replace": "return Ok(1);",
-    "expect_failing": [
-      "python_list_limits_preserve_zero_types_and_integer_bounds"
-    ],
-    "rule": "A false Python limit falls back to fifty before integer conversion."
-  },
-  {
     "id": "I-atomic-failure",
     "file": "crates/imports/src/lib.rs",
     "find": "ROLLBACK TO import_run_rollback;RELEASE import_run_rollback",

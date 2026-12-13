@@ -559,15 +559,68 @@ The preview addresses are only used in memory; the plan carries an opaque
 `kassiber btcpay setup --backend NAME --label LABEL --recommended` applies the
 suggested plan; `--route STORE[:METHOD]=ACTION[@WALLET]` overrides single
 payment methods and `--dry-run` shows the routes without writing. The desktop
-applies the same plan through `ui.connections.btcpay.create`. The core refuses
-plans that would import one store wallet twice or book one store's Lightning
-payments through two keys. For an on-chain store with a read-only key, create a
+applies the same plan through `ui.connections.btcpay.create`. Both check
+the current book for duplicate wallets and payment ledgers while holding
+the write lock. Repeating a wallet import for the same backend, store and
+payment method reuses the existing wallet. If a different route claims the
+same wallet fingerprint, the second import sees the first one's changes
+and refuses the duplicate.
+For an on-chain store with a read-only key, create a
 wallet-history key to import the wallet from BTCPay, or map the store to a
 wallet you already track.
 
 #### Multiple stores and keys
 
-- One key can cover many stores; discovery lists every store it can see.
+- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+  enter a new one and press **Check key and stores**. Each batch uses one
+  server and API key. Use **Change server** to start a fresh selection.
+  Changing a new server URL clears the pasted key. Saved instances show
+  the server host and backend name when both are available.
+  A single eligible store starts checked. When the key lists several stores,
+  check the ones to set up together. Search by name, store ID, wallet
+  or payment method. **Select matches** and **Clear matches** apply across all pages.
+  Checking a search result selects the whole store. For example, a search
+  for Lightning can also find stores with on-chain payments. Expand a row to
+  change individual payment methods.
+- **Review selected** lists the entire batch and shows the totals by import
+  method. Pending link removals stay visible in both views. **Edit selected stores together**
+  can link eligible new on-chain methods to a tracked wallet on the same
+  chain. Choose a wallet only if it receives those payments. This leaves
+  recognised wallets and existing links alone. The records-only option
+  keeps invoices and payouts for eligible new methods, including recognised
+  wallets, without adding a balance or pairing those methods. Expand a row
+  to review or adjust the result before saving.
+- The Save button counts checked stores even when a search hides them.
+  Unchecked stores keep their current setup. Choose
+  **Wallets & sources → Stores**, then **Manage** to unlink
+  an existing wallet. **Remove link** in setup can stop an invoice-only
+  route. **Leave unchanged** omits an existing wallet source or payment
+  ledger from the batch. Archive or delete those wallets in **Wallets &
+  sources**. If store names repeat in the list, new wallet labels include
+  the store ID. The core avoids names already taken in the book or reserved
+  by the same batch when generating a label. Explicit label conflicts still
+  stop setup.
+  Existing wallet links use the wallet ID when saved again, so renaming a
+  wallet cannot redirect its stores to another wallet with the old name.
+  Eligible on-chain wallets include Wasabi, Samourai and Ledger Live file
+  wallets on the matching chain. A saved store name updates the other
+  mappings of that same store and backend. A name change alone keeps
+  the wallet's sync checkpoint and UTXO inventory intact.
+- Saving loads invoice records for the active routes. If some stores cannot
+  supply payouts, the result flags the payout count as incomplete.
+  **Refresh wallets after
+  setup** also syncs the affected wallets, including other stores already
+  mapped to a shared wallet. If a checked store only keeps invoices for a
+  shared wallet, check which store imports its history or maps it to a
+  tracked wallet.
+- In **Wallets & sources**, each wallet appears once by default.
+  **Stores** groups stores by saved backend and store ID.
+  With multiple backends, **Filters → BTCPay server** narrows the list.
+  The filter contacts no server. When two servers return the same
+  wallet fingerprint, the core refuses a second wallet source even if the
+  store IDs and payment methods match. If an older book already has both
+  sources, `--recommended` leaves the conflicting source untouched and
+  applies eligible routes for other stores.
 - A second key for the same server (for example one per store owner, or a
   wallet-history key scoped to one store) is saved as another backend. The plan
   lists `sibling_backends` and flags stores already imported through another

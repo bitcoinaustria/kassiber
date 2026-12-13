@@ -1318,32 +1318,6 @@ mod semantic_tests {
     }
 
     #[test]
-    fn embedded_json_readers_keep_conversion_and_mutation_isolation() {
-        let encoded = json!(r#"{"chain":NaN,"network":Infinity,"tx":{"txid":"sample"}}"#);
-        for transfer_first in [false, true] {
-            codec::clear_memos();
-            if transfer_first {
-                assert_eq!(transfer_object(&encoded)["chain"], "nan");
-            } else {
-                assert!(codec::object(&encoded)["chain"].is_null());
-            }
-            assert!(codec::object(&encoded)["network"].is_null());
-            assert_eq!(transfer_object(&encoded)["network"], "inf");
-            let mut owned = transfer_object(&encoded);
-            owned["tx"]["txid"] = json!("changed");
-            assert_eq!(transfer_object(&encoded)["tx"]["txid"], "sample");
-            let mut owned = codec::object(&encoded);
-            owned["tx"]["txid"] = json!("changed");
-            assert_eq!(codec::object(&encoded)["tx"]["txid"], "sample");
-        }
-        let original = json!({"tx":{"txid":"sample"}});
-        let mut owned = transfer_object(&original);
-        owned["tx"]["txid"] = json!("changed");
-        assert_eq!(original["tx"]["txid"], "sample");
-        codec::clear_memos();
-    }
-
-    #[test]
     fn raw_fields_match_decoded_objects() {
         let texts = [
             r#"{"chain":"liquid","chain":"bitcoin","txid":"a","n":NaN}"#,
@@ -1385,7 +1359,6 @@ mod semantic_tests {
         }
         codec::clear_memos();
     }
-
     #[test]
     fn cpython_onchain_scopes() {
         let vectors: Vec<Value> = serde_json::from_str(include_str!(

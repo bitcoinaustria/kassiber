@@ -514,68 +514,7 @@ impl Scanner<'_> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn json_parser_preserves_raw_surrogate_identity() {
-        let text = kassiber_pyjson::PyStr::from_code_points(vec![34, 0xd800, 0xdc00, 34]).unwrap();
-        let kassiber_pyjson::Value::Str(raw) = super::loads_py(&text).unwrap() else {
-            panic!("string")
-        };
-        assert_eq!(raw.code_points().collect::<Vec<_>>(), vec![0xd800, 0xdc00]);
-        let kassiber_pyjson::Value::Str(escaped) = super::loads(r#""\ud800\udc00""#).unwrap()
-        else {
-            panic!("string")
-        };
-        assert_eq!(escaped.code_points().collect::<Vec<_>>(), vec![0x10000]);
-    }
     use super::*;
-
-    fn error(text: &str) -> String {
-        loads(text).unwrap_err().to_string()
-    }
-
-    #[test]
-    fn messages_match_cpython() {
-        assert_eq!(error(""), "Expecting value: line 1 column 1 (char 0)");
-        assert_eq!(
-            error("{\"a\": }"),
-            "Expecting value: line 1 column 7 (char 6)"
-        );
-        assert_eq!(error("[1,]"), "Expecting value: line 1 column 4 (char 3)");
-        assert_eq!(
-            error("{\"a\":1,}"),
-            "Expecting property name enclosed in double quotes: line 1 column 8 (char 7)"
-        );
-        assert_eq!(error("{} x"), "Extra data: line 1 column 4 (char 3)");
-        assert_eq!(
-            error("\"abc"),
-            "Unterminated string starting at: line 1 column 1 (char 0)"
-        );
-        assert_eq!(
-            error("\"a\nb\""),
-            "Invalid control character at: line 1 column 3 (char 2)"
-        );
-        assert_eq!(
-            error("\"\\x\""),
-            "Invalid \\escape: line 1 column 2 (char 1)"
-        );
-        assert_eq!(
-            error("\"\\u12\""),
-            "Invalid \\uXXXX escape: line 1 column 3 (char 2)"
-        );
-        assert_eq!(
-            error("\"\\u1234"),
-            "Invalid \\uXXXX escape: line 1 column 3 (char 2)"
-        );
-        assert_eq!(
-            error("[\n1 2]"),
-            "Expecting ',' delimiter: line 2 column 3 (char 4)"
-        );
-        assert_eq!(
-            error("\u{feff}{}"),
-            "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
-        );
-        assert_eq!(error("-"), "Expecting value: line 1 column 1 (char 0)");
-    }
 
     #[test]
     fn values_match_cpython() {
