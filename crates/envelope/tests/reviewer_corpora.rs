@@ -371,6 +371,7 @@ fn fourth_generator_corpus_floors_as_python() {
 }
 
 #[test]
+#[ignore = "nightly: extra seeds of the pinned corpus above (cargo test -- --ignored)"]
 fn fourth_generator_extra_seeds_leak_nothing() {
     let spec = spec("fourth");
     let seeds = spec["extra_seeds"].as_array().unwrap();
@@ -446,6 +447,7 @@ fn fifth_generator_corpus_floors_as_python() {
 }
 
 #[test]
+#[ignore = "nightly: extra seeds of the pinned corpus above (cargo test -- --ignored)"]
 fn fifth_generator_extra_seeds_leak_nothing() {
     let spec = spec("fifth");
     let seeds = spec["extra_seeds"].as_array().unwrap();
@@ -496,6 +498,7 @@ fn sixth_generator_corpus_floors_as_python() {
 }
 
 #[test]
+#[ignore = "nightly: extra seeds of the pinned corpus above (cargo test -- --ignored)"]
 fn sixth_generator_extra_seeds_leak_nothing() {
     let spec = spec("sixth");
     let seeds = spec["extra_seeds"].as_array().unwrap();

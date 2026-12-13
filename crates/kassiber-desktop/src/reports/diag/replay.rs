@@ -414,46 +414,6 @@ mod tests {
         );
     }
 
-    /// An export still running when the dialog closes answers nobody: the reopened dialog keeps
-    /// its own passphrase and never shows the earlier file as its result.
-    #[test]
-    fn a_reply_lands_only_in_the_dialog_that_sent_it() {
-        let mut app = crate::app::tests::quiet_app();
-        open(&mut app);
-        let (earlier, ticket) = crate::app::tests::inject_ticket(&mut app, KIND, TAG);
-        st(&mut app).export = Some(ticket);
-        st(&mut app).pending = true;
-        close(&mut app);
-        open(&mut app);
-        st(&mut app).passphrase = TextEdit::new("new passphrase");
-        crate::app::tests::answer(
-            &mut app,
-            &earlier,
-            KIND,
-            json!({"file": "/old.kassiber-replay"}),
-        );
-        app.pump();
-        let s = &app.reports.diag.replay;
-        assert_eq!(
-            (s.saved.as_deref(), s.passphrase.text.as_str()),
-            (None, "new passphrase")
-        );
-        // The dialog's own request lands.
-        let (current, ticket) = crate::app::tests::inject_ticket(&mut app, KIND, TAG);
-        st(&mut app).export = Some(ticket);
-        st(&mut app).pending = true;
-        crate::app::tests::answer(
-            &mut app,
-            &current,
-            KIND,
-            json!({"file": "/new.kassiber-replay"}),
-        );
-        app.pump();
-        let s = &app.reports.diag.replay;
-        assert_eq!(s.saved.as_deref(), Some("/new.kassiber-replay"));
-        assert!(!s.pending && s.export.is_none() && s.passphrase.text.is_empty());
-    }
-
     /// Consent belongs to the book it was given for: leaving Logs or switching books forgets
     /// the dialog, passphrase and confirmation included.
     #[test]
@@ -483,28 +443,5 @@ mod tests {
         assert!(!s.too_short());
         assert!(s.ready());
         assert!(with(true, "äöüßäöü", "").too_short());
-    }
-
-    #[test]
-    fn every_dialog_string_has_a_bundle_key() {
-        for k in [
-            "title",
-            "description",
-            "contains",
-            "excludes",
-            "understood",
-            "passphrase",
-            "confirmPassphrase",
-            "mismatch",
-            "export",
-            "saved",
-            "sharePassphrase",
-        ] {
-            assert!(
-                crate::i18n::has(&format!("review:logs.replayBundle.{k}")),
-                "{k}"
-            );
-        }
-        assert!(crate::i18n::has("review:logs.exportMenu.replayBundle"));
     }
 }

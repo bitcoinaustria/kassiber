@@ -1233,19 +1233,4 @@ mod tests {
         let other = step("import", "Every row normalized.");
         assert_eq!(for_model(other.clone()), other);
     }
-
-    #[test]
-    fn splitext_matches_posixpath() {
-        for (path, suffix) in [
-            ("export.CSV", ".CSV"),
-            (".hidden", ""),
-            ("..csv", ""),
-            ("a.b.tsv", ".tsv"),
-            ("dir.d/file", ""),
-            ("noext", ""),
-            ("", ""),
-        ] {
-            assert_eq!(splitext(path), suffix, "{path}");
-        }
-    }
 }

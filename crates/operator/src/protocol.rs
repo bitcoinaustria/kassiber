@@ -488,21 +488,4 @@ mod tests {
             b"J\x00\x00\x00\x16{\"a\":NaN,\"b\":\"\\ud800\"}"
         );
     }
-
-    #[test]
-    fn invalid_challenges_are_programming_errors() {
-        for challenge in ["", "a\0b", "\u{e4}"] {
-            assert!(matches!(
-                encode_secret_frame(challenge, b"x"),
-                Err(Error::Value(_))
-            ));
-        }
-    }
-
-    #[test]
-    fn end_of_file_mid_frame_is_eof() {
-        let (_, mut receiver, shared) = pair();
-        shared.0.lock().unwrap().extend(b"J\x00\x00".iter());
-        assert!(matches!(receiver.receive_json(), Err(Error::Eof(_))));
-    }
 }

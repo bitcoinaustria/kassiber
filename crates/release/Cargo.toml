@@ -44,10 +44,6 @@ update = ["dep:kassiber-net", "dep:kassiber-setup", "dep:kassiber-store"]
 # Already locked by kassiber-paths; only the libc re-export is used.
 nix = { version = "0.30", features = ["fs"] }
 
-[[test]]
-name = "vectors"
-required-features = ["update"]
-
 [[bin]]
 name = "kassiber-release"
 path = "src/bin/kassiber-release/main.rs"

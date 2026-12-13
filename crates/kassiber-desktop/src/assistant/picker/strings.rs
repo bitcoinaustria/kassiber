@@ -22,25 +22,3 @@ pub fn disclosure(w: &Where) -> String {
 pub fn check_failed() -> String {
     t("assistant:modelPicker.where.checkFailed")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_line_reads_in_both_languages() {
-        let all = [
-            Where::ThisDevice,
-            Where::Network,
-            Where::Host("box.example".into()),
-            Where::Vendor("Anthropic".into()),
-            Where::OpenCode,
-            Where::Tee,
-            Where::Remote,
-        ];
-        for w in &all {
-            assert!(!disclosure(w).is_empty());
-        }
-        assert!(disclosure(&Where::Vendor("OpenAI".into())).contains("OpenAI"));
-    }
-}

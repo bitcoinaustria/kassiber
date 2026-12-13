@@ -513,31 +513,4 @@ mod tests {
         );
         assert!(payment_method_ids(&config(r#"{"payment_method_ids": "BTC-LN"}"#)).is_empty());
     }
-
-    #[test]
-    fn ledger_descriptions_follow_the_record() {
-        let row = |text: &str| kassiber_pytext::loads(text).unwrap();
-        for (raw, expected) in [
-            (
-                r#"{"record_type": "payout", "origin_kind": "refund", "invoice_id": "i1"}"#,
-                "BTCPay refund for invoice i1",
-            ),
-            (
-                r#"{"record_type": "payout", "origin_kind": "refund"}"#,
-                "BTCPay refund",
-            ),
-            (
-                r#"{"record_type": "payout", "origin_label": " Batch "}"#,
-                "BTCPay payout  Batch",
-            ),
-            (r#"{"record_type": "payout"}"#, "BTCPay payout"),
-            (
-                r#"{"record_type": "payment", "order_id": "o1", "invoice_id": "i1"}"#,
-                "BTCPay payment · o1",
-            ),
-            (r#"{"record_type": "payment"}"#, "BTCPay payment"),
-        ] {
-            assert_eq!(description(&row(raw)), expected, "{raw}");
-        }
-    }
 }

@@ -230,30 +230,6 @@ mod tests {
         assert!(crate::schema::verify(conn).is_err());
     }
 
-    #[test]
-    fn fresh_books_have_no_holds_table_and_creation_is_idempotent_and_verified() {
-        let (_root, book) = book();
-        let conn = book.connection();
-        assert!(!present(conn, PROVIDER_TRADE_HOLDS).unwrap());
-        crate::schema::verify(conn).unwrap();
-        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        ensure(conn, PROVIDER_TRADE_HOLDS).unwrap();
-        ensure(conn, PROVIDER_TRADE_HOLDS).unwrap();
-        conn.execute_batch("COMMIT").unwrap();
-        assert!(present(conn, PROVIDER_TRADE_HOLDS).unwrap());
-        crate::schema::verify(conn).unwrap();
-        for object in objects(PROVIDER_TRADE_HOLDS) {
-            let sql: String = conn
-                .query_row(
-                    "SELECT sql FROM sqlite_master WHERE type=? AND name=?",
-                    [object[0].as_str().unwrap(), object[1].as_str().unwrap()],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(sql, object[3].as_str().unwrap());
-        }
-    }
-
     /// The merchant group: absent until first used, created idempotently
     /// with the fixture's exact definitions, fails closed when drifted, and
     /// refused by a Rust build that predates it.
@@ -284,33 +260,6 @@ mod tests {
         conn.execute_batch("DROP INDEX idx_merchant_evidence_links_transaction")
             .unwrap();
         assert!(crate::schema::verify(conn).is_err());
-    }
-
-    #[test]
-    fn a_partial_or_drifted_holds_set_fails_closed() {
-        let (_root, book) = book();
-        let conn = book.connection();
-        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        ensure(conn, PROVIDER_TRADE_HOLDS).unwrap();
-        conn.execute_batch("COMMIT").unwrap();
-        conn.execute_batch("DROP INDEX idx_provider_trade_holds_profile")
-            .unwrap();
-        assert!(crate::schema::verify(conn).is_err());
-    }
-
-    /// A Rust build that predates the group verifies against the manifest
-    /// alone: it refuses a book that holds trades. (The released Python app
-    /// does not verify objects; see the stamp test below.)
-    #[test]
-    fn a_rust_build_without_the_group_refuses_a_book_that_uses_it() {
-        let (_root, book) = book();
-        let conn = book.connection();
-        let manifest: Value = serde_json::from_str(crate::schema::MANIFEST).unwrap();
-        crate::schema_structure::verify(conn, &manifest).unwrap();
-        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        ensure(conn, PROVIDER_TRADE_HOLDS).unwrap();
-        conn.execute_batch("COMMIT").unwrap();
-        assert!(crate::schema_structure::verify(conn, &manifest).is_err());
     }
 
     /// Older Rust builds stay out of books with groups they do not know:

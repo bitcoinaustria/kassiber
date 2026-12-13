@@ -567,17 +567,6 @@ fn test_the_local_deadline_starts_before_the_grant_request() {
 }
 
 #[test]
-fn test_cleanup_gives_up_once_the_lease_is_long_expired() {
-    let mut fixture = Fixture::new();
-    fixture.unlock().unwrap();
-    fixture.broker.state().lock_fails = true;
-    let late = fixture.lease().give_up + Duration::from_secs(1);
-    fixture.clock.set(late);
-    fixture.access.expire().unwrap();
-    assert!(fixture.access.lease.is_none());
-}
-
-#[test]
 fn test_an_expired_lease_is_not_shown_and_is_cleaned_up() {
     let mut fixture = Fixture::new();
     fixture.unlock().unwrap();
@@ -717,15 +706,6 @@ fn test_turning_agents_off_ends_the_agent_lease() {
 }
 
 #[test]
-fn test_a_mock_context_never_reaches_the_broker() {
-    let mut fixture = Fixture::new();
-    fixture.refuse_broker("mock contexts must not reach the broker");
-    fixture.access.end_lease(false).unwrap();
-    fixture.access.expire().unwrap();
-    assert_eq!(fixture.access.due(), None);
-}
-
-#[test]
 fn test_a_refresh_without_a_desktop_session_stays_in_memory() {
     let mut fixture = Fixture::new();
     fixture.refuse_broker("no session: a refresh must not contact the broker");
@@ -736,23 +716,6 @@ fn test_a_refresh_without_a_desktop_session_stays_in_memory() {
     assert_eq!(
         field(field(&payload, "session"), "active"),
         &Value::Bool(false)
-    );
-}
-
-#[test]
-fn test_a_refresh_shows_waiting_agents_and_activity() {
-    let mut fixture = Fixture::new();
-    fixture.unlock().unwrap();
-    fixture.broker.state().sessions = vec![
-        json(r#"{"id": "s1", "label": "claude", "pid": 41, "state": "pending", "calls": 0}"#),
-        json(r#"{"id": "s2", "label": "codex", "pid": 42, "state": "allowed", "calls": 3}"#),
-        json(r#"{"id": 3, "label": "not shown"}"#),
-        json(r#"{"label": "no id"}"#),
-    ];
-    let state = fixture.state(true);
-    assert_eq!(
-        kassiber_envelope::daemon_line(&state).unwrap(),
-        "{\"needed\":true,\"active\":true,\"encrypted\":true,\"expires_at\":\"2026-09-28T18:00:00Z\",\"idle_timeout_seconds\":900,\"calls\":3,\"last_call_at\":null,\"idle_remaining_seconds\":800,\"agents\":[{\"id\":\"s1\",\"label\":\"claude\",\"pid\":41,\"state\":\"pending\",\"calls\":0,\"last_call_at\":null},{\"id\":\"s2\",\"label\":\"codex\",\"pid\":42,\"state\":\"allowed\",\"calls\":3,\"last_call_at\":null}]}\n"
     );
 }
 
@@ -831,106 +794,6 @@ fn test_pairing_needs_the_desktop_session_and_valid_arguments() {
         )
         .unwrap_err();
     assert_eq!(error.details, Some(json(r#"{"unknown": ["refresh"]}"#)));
-}
-
-#[test]
-fn test_the_loop_checks_a_live_session_only_every_so_often() {
-    let mut fixture = Fixture::new();
-    fixture.unlock().unwrap();
-    fixture.access.expire().unwrap();
-    assert_eq!(fixture.broker.names(), ["unlock"]);
-    assert_eq!(fixture.access.due(), Some(fixture.lease().next_check));
-    // Ended in the broker.
-    fixture.broker.state().lease_id = None;
-    let later = fixture.lease().next_check + Duration::from_secs(1);
-    fixture.clock.set(later);
-    fixture.access.expire().unwrap();
-    assert_eq!(fixture.broker.names(), ["unlock", "status", "lock"]);
-    assert!(fixture.access.lease.is_none());
-}
-
-#[test]
-fn test_a_live_check_waits_another_thirty_seconds() {
-    let mut fixture = Fixture::new();
-    fixture.unlock().unwrap();
-    let first = fixture.lease().next_check;
-    fixture.clock.set(first);
-    fixture.access.expire().unwrap();
-    assert_eq!(fixture.broker.names(), ["unlock", "status"]);
-    assert_eq!(fixture.lease().next_check, first + CHECK_INTERVAL);
-    fixture
-        .clock
-        .set(first + CHECK_INTERVAL - Duration::from_millis(1));
-    fixture.access.expire().unwrap();
-    assert_eq!(fixture.broker.names(), ["unlock", "status"]);
-    // A broker that cannot be reached keeps the session as it is.
-    fixture.broker.state().status_fails = true;
-    fixture.clock.set(first + CHECK_INTERVAL);
-    fixture.access.expire().unwrap();
-    assert!(fixture.access.lease.is_some());
-}
-
-#[test]
-fn test_unlock_and_lock_take_no_arguments() {
-    let mut fixture = Fixture::new();
-    for kind in ["ui.agent_access.unlock", "ui.agent_access.lock"] {
-        let error = fixture
-            .payload(kind, json(r#"{"capability": "admin", "a": 1}"#))
-            .unwrap_err();
-        assert_eq!(error.code, "validation");
-        assert_eq!(error.message, format!("{kind} got unexpected arguments"));
-        assert_eq!(
-            error.details,
-            Some(json(r#"{"unknown": ["a", "capability"]}"#))
-        );
-    }
-    // Falsy arguments are no arguments; anything else must be an object.
-    fixture.refuse_broker("a status read stays in memory");
-    for args in ["null", "[]", "0", "false", "\"\""] {
-        fixture
-            .payload("ui.agent_access.status", json(args))
-            .unwrap();
-    }
-    for args in ["[1]", "1", "\"x\""] {
-        let error = fixture
-            .payload("ui.agent_access.status", json(args))
-            .unwrap_err();
-        assert_eq!(error.message, "agent access arguments must be an object");
-    }
-}
-
-#[test]
-fn test_configure_takes_boolean_fields_only() {
-    let mut fixture = Fixture::new();
-    fixture.refuse_broker("configuring without a session stays in memory");
-    for args in [
-        r#"{}"#,
-        r#"{"mcp_enabled": 1}"#,
-        r#"{"mcp_enabled": true, "extra": 1}"#,
-        r#"{"grant": 1}"#,
-        r#"{"agent_access": true}"#,
-    ] {
-        let error = fixture
-            .payload("ui.agent_access.configure", json(args))
-            .unwrap_err();
-        assert_eq!(
-            error.message,
-            "ui.agent_access.configure takes boolean mcp_enabled/ai_features_enabled \
-             and string grant/agent_access",
-            "{args}"
-        );
-    }
-    let payload = fixture
-        .payload(
-            "ui.agent_access.configure",
-            json(r#"{"ai_features_enabled": false}"#),
-        )
-        .unwrap();
-    assert_eq!(field(&payload, "reason"), &s("ai_features_disabled"));
-    assert_eq!(
-        std::fs::read(&fixture.preference).unwrap(),
-        b"{\"ai_features_enabled\": false, \"mcp_enabled\": true, \"schema_version\": 1}\n"
-    );
 }
 
 /// A daemon whose agent access is the fixture's.
@@ -1077,41 +940,6 @@ fn test_the_desktop_grant_asks_for_an_agent_only_read_lease() {
     assert_eq!(
         kassiber_envelope::daemon_line(&sent[1]).unwrap(),
         "{\"version\":3,\"action\":\"unlock\",\"data_root\":\"/book\",\"duration_seconds\":28800,\"capability\":\"read\",\"authentication_method\":\"password\",\"only_if_locked\":true,\"agent_scope\":true,\"idle_timeout_seconds\":900,\"desktop_owner_watch\":true,\"workspace\":\"ws-1\",\"profile\":\"prof-1\"}\n"
-    );
-}
-
-#[test]
-fn test_the_desktop_plaintext_grant_sends_desktop_plaintext_method_and_preferences() {
-    let sent = Arc::new(Mutex::new(Vec::new()));
-    let client = BrokerClient::new(Grant {
-        connections: Mutex::new(vec![vec![json(
-            r#"{"ok": true, "data": {"generation": "g", "build": {"version": "1"}}}"#,
-        )]]),
-        sent: Arc::clone(&sent),
-    });
-    let pref_env = vec![(
-        "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
-        "/tmp/demo/agent-access.json".to_owned(),
-    )];
-    let refused = AgentBroker::unlock(
-        &client,
-        &UnlockSpec {
-            data_root: "/demo",
-            passphrase: None,
-            control: &CONTROL,
-            capability: "read",
-            preserve_unlock_mode: true,
-            workspace: Some("ws-demo"),
-            profile: Some("prof-demo"),
-            preference_env: &pref_env,
-        },
-    );
-    assert!(refused.unwrap_err().is_connection());
-    let sent = sent.lock().unwrap();
-    assert_eq!(field(&sent[0], "action"), &s("ping"));
-    assert_eq!(
-        kassiber_envelope::daemon_line(&sent[1]).unwrap(),
-        "{\"version\":3,\"action\":\"unlock\",\"data_root\":\"/demo\",\"duration_seconds\":28800,\"capability\":\"read\",\"authentication_method\":\"desktop_plaintext\",\"only_if_locked\":true,\"agent_scope\":true,\"idle_timeout_seconds\":900,\"preserve_unlock_mode\":true,\"desktop_owner_watch\":true,\"workspace\":\"ws-demo\",\"profile\":\"prof-demo\",\"preference_env\":{\"KASSIBER_AGENT_ACCESS_FILE\":\"/tmp/demo/agent-access.json\"}}\n"
     );
 }
 

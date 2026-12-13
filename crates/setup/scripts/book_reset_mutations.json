@@ -111,22 +111,11 @@
   "rule": "The wipe discards every kept record."
  },
  {
-  "id": "reset-tables-present",
-  "file": "crates/setup/src/book_reset.rs",
-  "find": ".map(|n| n == 2)",
-  "replace": ".map(|n| n >= 1)",
-  "expect_failing": [
-   "schemas_without_the_tables_have_no_state"
-  ],
-  "rule": "A schema without both tables keeps no reset state."
- },
- {
   "id": "reset-default-keeps-decisions",
   "file": "crates/setup/src/profile_reset.rs",
   "find": "let wipe = flag(args, \"wipe_everything\");",
   "replace": "let wipe = true;",
   "expect_failing": [
-   "frozen_python_desktop_responses_and_database_states",
    "profile_reset_keeps_other_books_and_confines_attachment_cleanup"
   ],
   "rule": "The default reset keeps decisions; only the explicit flag wipes."

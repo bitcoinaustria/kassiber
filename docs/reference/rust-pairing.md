@@ -241,9 +241,10 @@ The named killing tests are:
 - `pairing_cache_rechecks_occupancy_dismissal_expiry_guards_and_options`;
 - `pairing_auto_pair_rolls_back_late_failure_and_leaves_commit_to_caller`;
 - `pairing_stage_repeats_match_python_and_outer_journal_failure_reverts_every_table`;
-- `pairing_field_lookup_preserves_exact_keys_and_last_duplicate`;
-- `pairing_rule_fee_cap_rounds_the_integer_ratio_once`;
-- `pairing_encoded_provider_metadata_preserves_python_mapping_order`.
+- `pairing_rule_fee_cap_rounds_the_integer_ratio_once`.
+
+Two more, on exact field lookup and Python's mapping order, went in the
+December 2026 test purge.
 
 The projection probe compares unchanged Python desktop/AI transfer list,
 suggestions, review context and rule-list projections after Rust writes on 11

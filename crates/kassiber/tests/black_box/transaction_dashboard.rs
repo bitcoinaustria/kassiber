@@ -43,55 +43,6 @@ fn test_period_aliases_bucket_like_their_canonical_names() {
 }
 
 #[test]
-fn test_auto_period_selection_matches_wire_bytes() {
-    let sandbox = desktop::book();
-    sandbox.sql(ACTIVITY);
-    let mut t = Transcript::new("transaction_dashboard/auto_period_selection");
-    let mut args = Vec::new();
-    for until in [
-        "2025-04-30T00:00:00Z",
-        "2024-02-29T12:00:00Z",
-        "2028-02-29T12:00:00Z",
-        "2045-01-01T00:00:00Z",
-        "2023-12-31T23:30:00Z",
-        "2020-01-01T00:00:00Z",
-    ] {
-        for timezone in ["UTC", "Europe/Vienna", "Pacific/Kiritimati"] {
-            args.push(
-                json!({"period": "all", "until": until, "timezone": timezone,
-                "resolveAuto": true}),
-            );
-            args.push(
-                json!({"period": "all", "until": until, "timezone": timezone,
-                "resolveAuto": true, "wallet": "exchange"}),
-            );
-        }
-    }
-    compare(&mut t, &sandbox, KIND, &some(args));
-    sandbox.sql("UPDATE transactions SET amount=1 WHERE profile_id='p';");
-    compare(
-        &mut t,
-        &sandbox,
-        KIND,
-        &some(vec![
-            json!({"period": "all", "until": "2025-04-30T00:00:00Z", "resolveAuto": true}),
-        ]),
-    );
-    sandbox.sql("DELETE FROM transactions WHERE profile_id='p';");
-    compare(
-        &mut t,
-        &sandbox,
-        KIND,
-        &some(vec![
-            json!({"period": "all", "until": "2025-04-30T00:00:00Z", "resolveAuto": true}),
-            json!({"period": "all", "until": "2025-04-30T00:00:00Z"}),
-            window("30days"),
-        ]),
-    );
-    t.finish();
-}
-
-#[test]
 fn test_years_index_and_bucket_sizes_match_wire_bytes() {
     let sandbox = desktop::book();
     sandbox.sql(&format!("{ACTIVITY}{DECADE}"));

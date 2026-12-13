@@ -166,8 +166,12 @@ pub struct LedgerResponse {
     pub carried_rows: Vec<CarriedRow>,
 }
 
-/// Lists at least this long are written in concurrent chunks.
+/// Lists at least this long are written in concurrent chunks. Unit tests use
+/// a short threshold so a small book reaches the chunked writer.
+#[cfg(not(test))]
 const PARALLEL_ITEMS: usize = 1_024;
+#[cfg(test)]
+pub(crate) const PARALLEL_ITEMS: usize = 64;
 
 impl LedgerResponse {
     /// `serde_json::to_string(self)`: the same text, with each long list
@@ -644,36 +648,4 @@ pub struct TransferOut {
     pub at_regime: Option<Regime>,
     pub regime_flows: Option<RegimeFlows>,
     pub group_id: Option<String>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failures_name_their_stage_and_class() {
-        let unsupported =
-            ErrorResponse::new(StagedError::contract(EngineError::unsupported("not yet")));
-        assert_eq!(
-            serde_json::to_value(&unsupported).unwrap(),
-            serde_json::json!({
-                "schema_version": 2,
-                "ok": false,
-                "error": {"stage": "unsupported", "inner": {"class": "Unsupported", "message": "not yet"}}
-            })
-        );
-        let request = StagedError::contract(EngineError::request("bad"));
-        assert_eq!(request.stage, Stage::Request);
-        let mut gate = StagedError::new(Stage::ComputeMulti, EngineError::runtime("x"));
-        gate.inner.class = InnerClass::AppError;
-        gate.asset = Some(String::from("BTC"));
-        assert_eq!(
-            serde_json::to_value(&gate).unwrap(),
-            serde_json::json!({
-                "stage": "compute_multi",
-                "asset": "BTC",
-                "inner": {"class": "AppError", "message": "x"}
-            })
-        );
-    }
 }

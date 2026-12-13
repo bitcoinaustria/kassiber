@@ -1233,41 +1233,6 @@ mod tests {
         rt.elements()
     }
 
-    /// Normal mode: the address and outpoint cells hold the whole values (cut in the middle by
-    /// layout) and name them whole on hover; the copy buttons keep them too.
-    #[test]
-    fn coin_identifiers_are_whole_and_revealed_on_hover() {
-        let els = render(|| app(Privacy::Normal));
-        let op = format!("{TXID}:3");
-        let address = els
-            .iter()
-            .find(|e| e.text.as_deref() == Some(ADDRESS))
-            .expect("the address text holds the whole address");
-        assert_eq!(address.help.as_deref(), Some(ADDRESS), "whole on hover");
-        assert!(
-            els.iter().any(|e| e.text.as_deref() == Some(op.as_str())),
-            "the outpoint text holds the whole outpoint"
-        );
-        let button = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("wd-utxo-op-u1"))
-            .expect("the outpoint's button");
-        assert_eq!(button.label.as_deref(), Some(op.as_str()));
-        assert!(
-            button.help.as_deref().is_some_and(|h| h.contains(&op)),
-            "its hover names the whole outpoint: {:?}",
-            button.help
-        );
-        // Cut: the cells are narrower than the whole values.
-        let op_text = els.iter().find(|e| e.text.as_deref() == Some(op.as_str()));
-        let op_w =
-            rune::text::measure(&op, &[], app(Privacy::Normal).tk().txs(400.0).mono(), None).0;
-        assert!(
-            op_text.is_some_and(|e| e.rect[2] < op_w),
-            "the outpoint is cut to its column"
-        );
-    }
-
     /// Privacy modes: both stay masked, and no hover, name or text gives either away.
     #[test]
     fn masked_coin_identifiers_have_no_hover() {

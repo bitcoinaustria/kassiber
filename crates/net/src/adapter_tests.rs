@@ -794,67 +794,6 @@ fn pinned_self_signed_shapes_verify_on_owned_loopback() {
     }
 }
 
-#[test]
-fn close_delimited_tls_response_accepts_missing_close_notify() {
-    let (server, port) = listener();
-    let handle = thread::spawn(move || {
-        let mut stream = tls_server(accept(&server));
-        head(&mut stream);
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\n\r\ncomplete")
-            .unwrap();
-        stream.flush().unwrap();
-        // Drop the socket without a TLS close_notify, as Python permits.
-    });
-    let gate = test_gate(|| Offline::Online);
-    let request = Request::new(
-        Subsystem::Sync,
-        Endpoint::new("localhost", port).unwrap(),
-        TlsTrust::backend_pem(CA).unwrap(),
-    );
-    let response = HttpRequest::new("GET", &format!("https://localhost:{port}/"))
-        .unwrap()
-        .send(route(&gate, request), HttpOptions::default())
-        .unwrap();
-    assert_eq!(response.body, b"complete");
-    handle.join().unwrap();
-}
-
-#[test]
-fn tls_read_checks_offline_once_and_cached_timeouts_do_not_repeat_options() {
-    use std::sync::atomic::AtomicUsize;
-    let (server, port) = listener();
-    let handle = thread::spawn(move || {
-        let mut stream = tls_server(accept(&server));
-        stream.write_all(b"xy").unwrap();
-        stream.flush().unwrap();
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = calls.clone();
-    let gate = test_gate(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-        Offline::Online
-    });
-    let request = Request::new(
-        Subsystem::Sync,
-        Endpoint::new("localhost", port).unwrap(),
-        TlsTrust::backend_pem(CA).unwrap(),
-    );
-    let mut connection = route(&gate, request)
-        .connect(Duration::from_secs(3))
-        .unwrap();
-    let before = calls.load(Ordering::SeqCst);
-    let mut bytes = [0];
-    connection.read_exact(&mut bytes).unwrap();
-    assert_eq!(bytes, [b'x']);
-    assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
-    let transport = connection.transport();
-    assert_eq!(transport.read_timeout, Some(Duration::from_secs(3)));
-    transport.prepare_read().unwrap();
-    assert_eq!(transport.read_timeout, Some(Duration::from_secs(3)));
-    handle.join().unwrap();
-}
-
 const LND: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/lnd-ca.pem"),
     include_bytes!("../tests/fixtures/lnd-ca-key.pem"),

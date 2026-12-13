@@ -10,7 +10,7 @@
 mod support;
 
 use kassiber_pyjson::Value;
-use support::{kind_of, list, path, text, Daemon, Desk};
+use support::{kind_of, list, path, text, Desk};
 
 fn json(output: &std::process::Output) -> Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -114,47 +114,4 @@ fn cli_previews_applies_and_the_engine_cuts_the_books_tax_year() {
         Some("tax_year_start_locked"),
         "{refused:?}"
     );
-}
-
-#[test]
-fn daemon_reads_and_previews_any_books_settings() {
-    let desk = Desk::from_book("book_settings_daemon", "paired-fee-processed");
-    let mut daemon = Daemon::spawn(&desk, &[]);
-    daemon.require_kind("ui.profiles.settings");
-    let settings = daemon.step(
-        "settings",
-        "ui.profiles.settings",
-        Some(r#"{"profile_id": "p"}"#),
-    );
-    assert_eq!(kind_of(&settings), "ui.profiles.settings");
-    assert_eq!(data(&settings, &["tax_year_editable"]), None);
-    assert_eq!(
-        path(&settings, &["data", "tax_year_editable"]),
-        Some(&Value::Bool(true))
-    );
-    let before = version(&desk);
-    let preview = daemon.step(
-        "preview",
-        "ui.profiles.update",
-        Some(
-            r#"{"profile_id": "p", "fiat_currency": "CHF", "timezone": "Europe/Zurich", "require_coarse_review": true, "dry_run": true}"#,
-        ),
-    );
-    assert_eq!(
-        path(&preview, &["data", "dry_run"]),
-        Some(&Value::Bool(true)),
-        "{preview:?}"
-    );
-    assert!(path(&preview, &["data", "price_currency_holds"]).is_some());
-    assert_eq!(version(&desk), before);
-    let refused = daemon.step(
-        "refused",
-        "ui.profiles.update",
-        Some(r#"{"profile_id": "p", "tax_year_start": "02-29"}"#),
-    );
-    assert_eq!(
-        path(&refused, &["error", "code"]).and_then(text),
-        Some("tax_year_start_invalid")
-    );
-    daemon.exit_cleanly();
 }

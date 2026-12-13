@@ -409,17 +409,4 @@ mod tests {
             "year 10000 is out of range"
         );
     }
-
-    #[test]
-    fn repr_matches_python() {
-        assert_eq!(py_repr("default"), "'default'");
-        assert_eq!(py_repr("it's"), "\"it's\"");
-        assert_eq!(py_repr("a'b\"c"), "'a\\'b\"c'");
-        assert_eq!(
-            py_repr("a\\b\r\x0b\u{a0}é\u{200b}"),
-            "'a\\\\b\\r\\x0b\\xa0é\\u200b'"
-        );
-        assert_eq!(py_str_list(&[]), "[]");
-        assert_eq!(py_str_list(&["alt", "neu"]), "['alt', 'neu']");
-    }
 }

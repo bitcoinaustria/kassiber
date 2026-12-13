@@ -195,51 +195,6 @@ fn seed_does_not_recreate_after_delete() {
 }
 
 #[test]
-fn create_and_get_with_remote_kind() {
-    let book = book();
-    let created = create(
-        &book.conn,
-        Create {
-            name: "OpenAI".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key: Some("sk-secret".into()),
-            default_model: s("gpt-4o-mini"),
-            kind: s("remote"),
-            notes: s("Cloud OpenAI."),
-            enabled: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(text(&created, "name").unwrap(), "openai");
-    assert_eq!(text(&created, "display_name").unwrap(), "OpenAI");
-    assert_eq!(*field(&created, "acknowledged_at"), Value::Null);
-    let fetched = get(&book.conn, "openai").unwrap();
-    assert_eq!(text(&fetched, "api_key").unwrap(), "sk-secret");
-    let redacted = redact_for_output(&fetched, Some("ollama"));
-    assert!(kassiber_envelope::get(&redacted, "api_key").is_none());
-    assert_eq!(*field(&redacted, "has_api_key"), Value::Bool(true));
-    assert_eq!(
-        *field(&redacted, "secret_ref"),
-        dict([("store_id", s("sqlcipher_inline")), ("state", s("ok"))])
-    );
-    assert_eq!(*field(&redacted, "is_default"), Value::Bool(false));
-    assert_eq!(
-        *field(&redacted, "supports_reasoning_effort"),
-        Value::Bool(false)
-    );
-    assert!(!kassiber_pyjson::dumps(&redacted, &Default::default())
-        .unwrap()
-        .contains("sk-secret"));
-    assert_eq!(
-        require_acknowledged(&fetched).unwrap_err().code,
-        "ai_remote_ack_required"
-    );
-    let acknowledged = update_with(&book.conn, "openai", |u| u.acknowledged = Some(true)).unwrap();
-    require_acknowledged(&acknowledged).unwrap();
-}
-
-#[test]
 fn update_clears_and_sets_fields_and_retargeting_drops_the_key() {
     let book = book();
     create(

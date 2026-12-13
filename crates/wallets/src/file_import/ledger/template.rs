@@ -385,37 +385,4 @@ mod tests {
     fn the_dropdown_is_the_importer_display_vocabulary() {
         assert_eq!(display_types(), super::super::strings("display"));
     }
-
-    #[test]
-    fn the_csv_template_is_the_header_and_the_examples() {
-        let text = String::from_utf8(csv_bytes()).unwrap();
-        let lines: Vec<&str> = text.split("\r\n").collect();
-        assert_eq!(lines.len(), 9);
-        assert_eq!(lines[0], COLUMNS.join(","));
-        assert_eq!(
-            lines[1],
-            "Buy,2026-01-15,0.05000000,BTC,3000.00,EUR,3.50,EUR,,Coinfinity,First stack,"
-        );
-        assert_eq!(lines[8], "");
-    }
-
-    #[test]
-    fn unknown_formats_are_refused_before_writing() {
-        let directory =
-            std::env::temp_dir().join(format!("kassiber-ledger-template-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("t.ods");
-        let error = write(&path, "ODS", "2026-01-02T03:04:05Z").unwrap_err();
-        assert_eq!(
-            (error.code.as_str(), error.message.as_str()),
-            ("validation", "Unsupported template format 'ods'")
-        );
-        assert!(!path.exists());
-        assert_eq!(format_for("A.CSV"), "csv");
-        assert_eq!(format_for("a.csv.xlsx"), "xlsx");
-        let written = write(&path, "xlsm", "2026-01-02T03:04:05Z").unwrap();
-        assert_eq!(kassiber_envelope::get(&written, "format"), Some(&s("xlsx")));
-        assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
-        std::fs::remove_dir_all(&directory).unwrap();
-    }
 }

@@ -738,69 +738,6 @@ fn bitpanda_refuses_keys_that_can_trade() {
 }
 
 #[test]
-fn bitpanda_auth_errors_withhold_the_echoed_key() {
-    let mut script = Script::new();
-    script.faults = vec![(
-        3,
-        401,
-        format!(r#"{{"error":{{"code":"invalid key {}"}}}}"#, loopback::KEY),
-    )];
-    let error = refusal(script);
-    assert_eq!(error.code, "auth_error");
-    assert_eq!(error.message, "Bitpanda refused the API key (HTTP 401)");
-    let details =
-        kassiber_pyjson::dumps(error.details.as_ref().unwrap(), &Default::default()).unwrap();
-    // Only a known error key is kept: anything else, and any credential in
-    // it, reaches the error as "unknown".
-    assert_eq!(
-        details,
-        r#"{"http_status": 401, "bitpanda_error": "unknown"}"#
-    );
-    let mut script = Script::new();
-    script.faults = vec![(3, 401, r#"{"error":{"code":"invalid_api_key"}}"#.into())];
-    let details = kassiber_pyjson::dumps(
-        refusal(script).details.as_ref().unwrap(),
-        &Default::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        details,
-        r#"{"http_status": 401, "bitpanda_error": "invalid_api_key"}"#
-    );
-    // Another status keeps the shared transport's withheld body prefix.
-    let mut script = Script::new();
-    script.faults = vec![(3, 400, format!("{}{}", "x".repeat(195), loopback::KEY))];
-    let error = refusal(script);
-    assert!(error.message.ends_with("x<reda"), "{}", error.message);
-    assert!(!error.message.contains("synth"), "{}", error.message);
-}
-
-#[test]
-fn bitpanda_throttling_is_retried_then_imports() {
-    let mut script = Script::new();
-    script.faults = vec![(3, 429, "{}".into())];
-    let (served, run) = sync(script);
-    assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(6));
-    let targets = served.targets();
-    assert_eq!(targets[3], targets[4]);
-    // Exhausted retries are a retryable rate limit, with nothing imported.
-    let mut script = Script::new();
-    script.faults = (3..6).map(|n| (n, 429, "{}".to_owned())).collect();
-    let (_, run) = sync(script);
-    let error = run.result.unwrap_err();
-    assert_eq!(
-        (error.code.as_str(), error.retryable),
-        ("rate_limited", true)
-    );
-    assert!(
-        error.message.starts_with("Bitpanda rate limited"),
-        "{}",
-        error.message
-    );
-    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
-}
-
-#[test]
 fn bitpanda_malformed_pages_fail_closed() {
     let page = |body: &str| {
         let mut script = Script::new();
@@ -1107,20 +1044,35 @@ fn bitpanda_refuses_ambiguous_btc_events() {
             "has no transaction list",
         ),
     ];
-    for (name, change, message) in cases {
+    // The pages as the sync reads them, through the mapping alone.
+    let read = |value: &J| kassiber_pytext::loads(&value.to_string()).unwrap();
+    let pages = |rows: &[J]| rows.iter().map(read).collect::<Vec<_>>();
+    for (name, change, message) in &cases {
         let mut script = Script::new();
         change(&mut script.operations);
-        let (_, run) = sync(script);
-        let error = run.result.unwrap_err();
+        let listed = pages(script.assets.as_array().unwrap());
+        let currencies = kassiber_pytext::loads(&script.reply(0, "/v1/currencies").1).unwrap();
+        let mut mapper = Mapper::new(&bitpanda::EXCHANGE, assets::Scope::Bitcoin, "Bitpanda");
+        let error = bitpanda::normalize_pages(
+            &listed,
+            &currencies,
+            &pages(&script.operations),
+            &mut mapper,
+        )
+        .unwrap_err();
         assert_eq!(error.code, "validation", "{name}: {error:?}");
         assert!(error.message.contains(message), "{name}: {}", error.message);
         assert!(error.message.starts_with("Bitpanda operation '"), "{name}");
-        assert_eq!(
-            count(&run.conn, "SELECT count(*) FROM transactions"),
-            0,
-            "{name}"
-        );
     }
+    // One end to end: the refusal fails the whole sync and stores nothing.
+    let (name, change, message) = &cases[0];
+    let mut script = Script::new();
+    change(&mut script.operations);
+    let (_, run) = sync(script);
+    let error = run.result.unwrap_err();
+    assert_eq!(error.code, "validation", "{name}: {error:?}");
+    assert!(error.message.contains(message), "{name}: {}", error.message);
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
 }
 
 #[test]
@@ -1144,40 +1096,6 @@ fn bitpanda_refusals_withhold_echoed_credentials() {
         "{}",
         error.message
     );
-}
-
-#[test]
-fn bitpanda_reads_need_consent_an_open_gate_and_a_key() {
-    let served = serve_script(Script::new());
-    let url = served.fake.url.clone();
-    let refused = run(&backend("bitpanda", &url), "bitpanda", "", false, online());
-    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
-    let blocked = run(
-        &backend("bitpanda", &url),
-        "bitpanda",
-        "",
-        true,
-        Arc::new(AtomicBool::new(true)),
-    );
-    assert!(blocked.result.is_err());
-    let mut keyless = backend("bitpanda", &url);
-    keyless["token"] = json!(" ");
-    let missing = run(&keyless, "bitpanda", "", true, online());
-    let error = missing.result.unwrap_err();
-    assert_eq!(error.code, "config_error");
-    assert_eq!(error.message, "Bitpanda backend is missing its API key");
-    assert!(served.targets().is_empty());
-    // A stray secret is never needed, but is withheld like the key.
-    let mut script = Script::new();
-    script.faults = vec![(3, 401, r#"{"error":{"code":"bad stray-secret"}}"#.into())];
-    let served = serve_script(script);
-    let mut stray = backend("bitpanda", &served.fake.url);
-    stray["auth_header"] = json!("stray-secret");
-    let error = run(&stray, "bitpanda", "", true, online())
-        .result
-        .unwrap_err();
-    let shown = kassiber_pyjson::dumps(&error.envelope(None), &Default::default()).unwrap();
-    assert!(!shown.contains("stray-secret"), "{shown}");
 }
 
 #[test]

@@ -758,46 +758,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_loader_scoped_index_preserves_evidence_order_and_sorts_wallet_pairs() {
-        let a = match_facts(
-            &dict([("id", Value::from("a")), ("label", Value::from("A"))]),
-            "",
-            "bitcoin",
-            "main",
-            "inventory",
-        );
-        let b = match_facts(
-            &dict([("id", Value::from("b")), ("label", Value::from("B"))]),
-            "",
-            "bitcoin",
-            "main",
-            "inventory",
-        );
-        let mut index = Index::default();
-        for item in [&b, &a] {
-            index
-                .outpoint(&Value::from("tx"), &Value::from(0), item)
-                .unwrap();
-            index.txid(&Value::from("tx"), item);
-        }
-        let encoded = index.encode(&BTreeSet::from(["tx".into(), "tx:0".into()]));
-        let Value::List(outpoints) = get(&encoded, "by_scoped_outpoint") else {
-            panic!("outpoints")
-        };
-        assert_eq!(get(&outpoints[0], "matches"), &list(vec![b, a]));
-        let Value::List(txids) = get(&encoded, "txid_wallets_by_scope") else {
-            panic!("txids")
-        };
-        assert_eq!(
-            get(&txids[0], "matches"),
-            &list(vec![
-                list(vec![Value::from("a"), Value::from("A")]),
-                list(vec![Value::from("b"), Value::from("B")])
-            ])
-        );
-    }
-
-    #[test]
     fn native_loader_ownership_helpers_keep_scope_and_evidence_separate() {
         assert_eq!(address_key(&Value::from(" BC1QABC ")), "bc1qabc");
         assert_eq!(address_key(&Value::from(" Base58ABC ")), "Base58ABC");

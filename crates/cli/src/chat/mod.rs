@@ -2087,25 +2087,6 @@ mod tests {
     }
 
     #[test]
-    fn timeouts_are_validated_locally() {
-        assert_eq!(timeout_seconds(&Value::Float(7.0)).unwrap(), 7.0);
-        assert_eq!(timeout_seconds(&Value::Null).unwrap(), 120.0);
-        for bad in [0.0, 7200.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert_eq!(
-                timeout_seconds(&Value::Float(bad)).unwrap_err().code,
-                "validation"
-            );
-        }
-    }
-
-    #[test]
-    fn wire_names_map_to_display_names() {
-        let names = split_tool_names(&["ui_journals_process, status".into()]);
-        assert!(names.contains(&"ui.journals.process".to_owned()));
-        assert!(names.contains(&"status".to_owned()));
-    }
-
-    #[test]
     fn workbook_confirmation_cannot_be_scripted() {
         let mut options = args();
         options.yes = true;
@@ -2120,20 +2101,5 @@ mod tests {
             );
             assert_eq!(policy_decision(&options, tool, true), None);
         }
-    }
-
-    #[test]
-    fn texts_match_python() {
-        let document = kassiber_ai::catalog::catalog_document();
-        let constants = get(&document, "constants").unwrap();
-        assert_eq!(get(constants, "cli_repl_help"), Some(&s(REPL_HELP)));
-        assert_eq!(
-            get(constants, "copilot_incognito_notice"),
-            Some(&s(COPILOT_INCOGNITO_NOTICE))
-        );
-        assert_eq!(
-            get(constants, "cli_finish_notices"),
-            Some(&dict(FINISH_NOTICES.iter().map(|(k, v)| (*k, s(*v)))))
-        );
     }
 }

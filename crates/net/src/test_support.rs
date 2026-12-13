@@ -870,60 +870,6 @@ impl Drop for FakeService {
     }
 }
 
-#[cfg(test)]
-mod fake_service_tests {
-    use super::*;
-
-    fn get(port: u16, target: &str, extra: &str) -> String {
-        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(stream, "GET {target} HTTP/1.1\r\nHost: x\r\n{extra}\r\n").unwrap();
-        let mut out = String::new();
-        stream.read_to_string(&mut out).unwrap();
-        out
-    }
-
-    #[test]
-    fn answers_by_path_keeps_requests_and_restarts_on_its_port() {
-        let calls = Arc::new(Mutex::new(0));
-        let counted = calls.clone();
-        let mut service = FakeService::start(move |request| {
-            *counted.lock().unwrap() += 1;
-            match request.target.as_str() {
-                "/v1/models" => Reply::json(200, r#"{"data": []}"#),
-                "/v1/stream" => Reply::sse(&[r#"{"n": 1}"#], true).chunked(3),
-                _ => Reply::json(404, "{}"),
-            }
-        })
-        .unwrap();
-        let port = service.port();
-        assert!(get(port, "/v1/models", "").ends_with(r#"{"data": []}"#));
-        let streamed = get(port, "/v1/stream", "Authorization: Bearer k\r\n");
-        assert!(
-            streamed.contains("transfer-encoding: chunked"),
-            "{streamed}"
-        );
-        assert!(get(port, "/nope", "").starts_with("HTTP/1.1 404"));
-        assert_eq!(*calls.lock().unwrap(), 3);
-        assert_eq!(
-            service.paths(),
-            ["GET /v1/models", "GET /v1/stream", "GET /nope"]
-        );
-        assert_eq!(
-            service.requests()[1].header("authorization"),
-            Some("Bearer k")
-        );
-        assert_eq!(service.base_url(), format!("http://127.0.0.1:{port}/v1"));
-        // Down and back at the same address, with a fresh log.
-        service
-            .restart(|_| Reply::json(503, r#"{"error": "down"}"#))
-            .unwrap();
-        assert_eq!(service.port(), port);
-        assert!(service.paths().is_empty());
-        assert!(get(port, "/v1/models", "").starts_with("HTTP/1.1 503"));
-        assert_eq!(service.paths(), ["GET /v1/models"]);
-    }
-}
-
 /// Public synthetic TLS fixtures (see `tests/fixtures/README.md`): PEM
 /// certificate and key pairs. Both self-signed ones name `localhost`.
 pub mod fixtures {

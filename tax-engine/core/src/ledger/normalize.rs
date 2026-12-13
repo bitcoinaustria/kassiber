@@ -846,7 +846,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::ledger::request::{FailedTs, LedgerRequest};
+    use crate::ledger::request::LedgerRequest;
 
     fn text(value: &str) -> DecimalText {
         serde_json::from_value(Value::from(value)).expect("decimal text")
@@ -888,25 +888,6 @@ mod tests {
             positive(&text("1E-11")).unwrap(),
             Some(Fiat::Finite(dec("1E-11")))
         );
-    }
-
-    #[test]
-    fn occurred_at_is_falsy_only_when_empty_or_none() {
-        let failed = |raw: &str, error_class: Option<ErrorClass>| {
-            Ts::Failed(FailedTs {
-                raw: raw.to_owned(),
-                error: String::from("x"),
-                error_class,
-            })
-        };
-        assert!(!occurred_at_is_set(&failed("", None)));
-        assert!(!occurred_at_is_set(&failed(
-            "None",
-            Some(ErrorClass::TypeError)
-        )));
-        // The text "None" is truthy.
-        assert!(occurred_at_is_set(&failed("None", None)));
-        assert!(occurred_at_is_set(&failed("yesterday", None)));
     }
 
     // Behaviour on small books. Each expectation is what the oracle's

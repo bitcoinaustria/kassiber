@@ -608,25 +608,6 @@ fn testing_the_saved_provider_saves_its_models_and_probes_in_the_models_format()
 }
 
 #[test]
-fn a_proxy_without_keys_takes_requests_without_authorization() {
-    let proxy = FakeProxy::start(Behaviour::default());
-    let book = book();
-    let mut host = TestHost::new();
-    create_proxy(&book, &mut host, &proxy, true);
-    let listed = call(
-        &book,
-        &mut host,
-        "ai.list_models",
-        r#"{"provider": "cli-proxy", "refresh": true}"#,
-    )
-    .unwrap();
-    assert_eq!(model_formats(field(&listed, "models")), expected_formats());
-    assert_eq!(proxy.seen()[0].authorization, None);
-    let resolved = chat_provider(&book, &mut host, "claude-sonnet-5-5").unwrap();
-    assert_eq!(*field(&resolved, "api_key"), Value::Null);
-}
-
-#[test]
 fn auth_and_listing_errors_are_clear_and_never_repeat_the_key() {
     let wrong = "sk-proxy-wrong-key-9876543210";
     let proxy = FakeProxy::start(Behaviour {

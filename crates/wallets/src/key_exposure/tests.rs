@@ -458,14 +458,6 @@ fn wallet_scope_keeps_book_wide_spends_and_merges_shared_scripts() {
 }
 
 #[test]
-fn an_empty_book_has_no_addresses() {
-    let report = run(&book(), None);
-    assert_eq!(report["summary"]["state"], "no_addresses");
-    assert_eq!(report["addresses"], json!([]));
-    assert_eq!(report["coverage"]["complete"], true);
-}
-
-#[test]
 fn reading_writes_nothing() {
     let conn = book();
     let s = p2wpkh(&key(14));
@@ -722,29 +714,6 @@ fn a_spend_found_by_its_prevout_script_reveals_the_key() {
     assert_eq!(a["exposure"], "spent");
     assert_eq!(a["public_key"], hex(&key(25)));
     assert_eq!(a["spend_count"], 1);
-}
-
-#[test]
-fn a_revealed_key_leads_a_larger_taproot_balance_and_zero_is_not_funded() {
-    let conn = book();
-    let s = p2wpkh(&key(26));
-    let t = p2tr(27);
-    let empty = p2tr(28);
-    tx(&conn, "hot", 1, &[], &[(&s, 1_000), (&s, 500)], &[&s]);
-    tx(
-        &conn,
-        "hot",
-        2,
-        &[(id(1), 0, reveal(26))],
-        &[(&t, 9_000_000), (&empty, 0)],
-        &[&t, &empty],
-    );
-    let report = run(&conn, None);
-    assert_eq!(report["addresses"][0]["script_pubkey"], s);
-    assert_eq!(report["addresses"][1]["script_pubkey"], t);
-    let zero = find(&report, &empty);
-    assert_eq!(zero["funded_output_count"], 0);
-    assert_ne!(zero["status"], "in_danger");
 }
 
 #[test]

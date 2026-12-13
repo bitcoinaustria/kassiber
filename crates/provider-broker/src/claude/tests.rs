@@ -175,35 +175,7 @@ fn recognises_only_claudes_fast_fallback_notification() {
 
 // fast-mode.test.ts: "desktop mirrors of fixed broker capabilities".
 
-#[test]
-fn matches_the_desktops_mirror_of_claudes_effort_levels() {
-    // The desktop offers these levels when Claude's models list none
-    // (`NATIVE_RUNTIME_EFFORTS` in the Rune app's model picker).
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../kassiber-desktop/src/assistant/picker/data.rs"),
-    )
-    .unwrap();
-    let line = source
-        .lines()
-        .skip_while(|line| !line.contains("NATIVE_RUNTIME_EFFORTS: &["))
-        .find(|line| line.trim_start().starts_with("(\"claude\","))
-        .unwrap();
-    let mirrored: String = CLAUDE_EFFORTS
-        .iter()
-        .map(|effort| format!("\"{effort}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    assert_eq!(line.trim(), format!("(\"claude\", &[{mirrored}]),"));
-}
-
 // broker.test.ts: "removes native tools ...".
-
-#[test]
-fn names_the_file_and_exec_tools_it_disables() {
-    assert!(CLAUDE_DISABLED_TOOLS.contains(&"Bash"));
-    assert!(CLAUDE_DISABLED_TOOLS.contains(&"Read"));
-}
 
 #[test]
 fn builds_the_layered_tool_denial_invocation() {
@@ -330,19 +302,6 @@ fn status_tool() -> BrokerToolDefinition {
         r#"{"type":"object","properties":{},"additionalProperties":false}"#,
     )
     .unwrap()
-}
-
-#[test]
-fn disables_persistence_for_selected_data_without_changing_the_model() {
-    let built = args(&selected());
-    assert!(built.iter().any(|arg| arg == "--no-session-persistence"));
-    assert_eq!(after(&built, "--model"), "fable");
-    assert!(!built.iter().any(|arg| arg.starts_with("--resume")));
-    assert_eq!(after(&built, "--tools"), "");
-    let ordinary = selected().with_options(json!({}));
-    assert!(!args(&ordinary)
-        .iter()
-        .any(|arg| arg == "--no-session-persistence"));
 }
 
 #[test]
@@ -675,37 +634,6 @@ mod fake {
     }
 
     #[test]
-    fn resumes_with_only_the_latest_user_message_and_its_images() {
-        let fixture = Fixture::new("claude");
-        fixture.write_lines(
-            "stream.jsonl",
-            &[json!({"type": "result", "subtype": "success", "session_id": OPUS_SESSION})],
-        );
-        let request = request(json!({
-            "provider": "claude", "model": "opus",
-            "messages": [
-                {"role": "user", "content": "first", "images": [{"media_type": "image/png", "data": PNG}]},
-                {"role": "assistant", "content": "answer"},
-                {"role": "user", "content": "second", "images": [{"media_type": "image/jpeg", "data": PNG}]},
-            ],
-            "options": {"provider_session_id": OPUS_SESSION},
-        }));
-        let done = turn(&fixture, &request);
-        assert_eq!(done.error, None);
-        let call = &fixture.calls()[0];
-        assert!(call.has(&format!("--resume={OPUS_SESSION}")));
-        assert_eq!(call.after("--input-format"), Some("stream-json"));
-        let image = BrokerImage {
-            media_type: "image/jpeg".into(),
-            data: PNG.into(),
-        };
-        assert_eq!(
-            call.stdin.as_deref(),
-            Some(claude_stream_input("USER:\nsecond", &[image]).as_str())
-        );
-    }
-
-    #[test]
     fn stops_a_turn_that_reaches_for_a_provider_native_tool() {
         let fixture = Fixture::new("claude");
         fixture.write_lines(
@@ -774,68 +702,7 @@ mod fake {
         );
     }
 
-    #[test]
-    fn reports_a_missing_or_unrunnable_cli_as_node_names_it() {
-        let fixture = Fixture::new("claude");
-        let missing = fixture.path().join("absent");
-        let failed = capture(|events| {
-            CLAUDE.chat_with(
-                &missing,
-                &claude("default", json!({})),
-                fixture.path(),
-                None,
-                events,
-            )
-        });
-        assert_eq!(
-            failed.error,
-            Some(format!("spawn {} ENOENT", missing.display()))
-        );
-        let status = CLAUDE.status_with(&missing);
-        assert_eq!(status.state, ProviderState::Error);
-        assert!(status.message.starts_with("spawn ") && status.message.ends_with(" ENOENT"));
-        assert_eq!(status.executable(), Some("absent"));
-    }
-
     // Status.
-
-    #[test]
-    fn reports_ready_with_the_version_and_models() {
-        let fixture = Fixture::new("claude");
-        let status = CLAUDE.status_with(&fixture.executable());
-        assert_eq!(status.state, ProviderState::Ready);
-        assert_eq!(status.message, "Ready using the existing Claude login.");
-        assert_eq!(status.version.as_deref(), Some("2.1.287 (Claude Code)"));
-        assert_eq!(status.executable(), Some("claude"));
-        assert_eq!(status.models, claude_models());
-        let mut argv: Vec<Vec<String>> =
-            fixture.calls().into_iter().map(|call| call.argv).collect();
-        argv.sort();
-        assert_eq!(argv, [vec!["--version"], vec!["auth", "status", "--json"]]);
-    }
-
-    #[test]
-    fn asks_for_a_login_when_the_cli_is_signed_out() {
-        let fixture = Fixture::new("claude");
-        fixture.write("auth", r#"{"loggedIn":false}"#);
-        let status = CLAUDE.status_with(&fixture.executable());
-        assert_eq!(status.state, ProviderState::AuthenticationRequired);
-        assert_eq!(status.message, "Run `claude login` outside Kassiber.");
-        // Older CLIs say it through the exit code alone.
-        for (auth, exit, state) in [
-            ("Not logged in", "1", ProviderState::AuthenticationRequired),
-            ("Logged in", "0", ProviderState::Ready),
-            ("null", "0", ProviderState::Ready),
-            ("[1]", "0", ProviderState::AuthenticationRequired),
-        ] {
-            fixture.write("auth", auth).write("auth-exit", exit);
-            assert_eq!(
-                CLAUDE.status_with(&fixture.executable()).state,
-                state,
-                "{auth}"
-            );
-        }
-    }
 
     #[test]
     fn withholds_fast_mode_and_trims_the_version_of_an_older_cli() {

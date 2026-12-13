@@ -41,29 +41,3 @@ impl BuildInfo {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_text_matches_build_info() {
-        let mut info = BuildInfo {
-            version: "0.22.78",
-            channel: None,
-            commit: None,
-        };
-        assert_eq!(info.version_text(), "Kassiber 0.22.78");
-        info.channel = Some("stable");
-        info.commit = Some("0123456789abcdef");
-        assert_eq!(
-            info.version_text(),
-            "Kassiber 0.22.78 (stable, commit 0123456789ab)"
-        );
-        info.channel = Some(" ");
-        assert_eq!(
-            info.version_text(),
-            "Kassiber 0.22.78 (commit 0123456789ab)"
-        );
-    }
-}

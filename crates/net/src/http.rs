@@ -457,11 +457,6 @@ impl HttpRequest {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn encode(&self, route: &Route) -> Result<Vec<u8>, Error> {
-        self.encode_with(route, false)
-    }
-
     fn encode_with(&self, route: &Route, keep_alive: bool) -> Result<Vec<u8>, Error> {
         let forward = route.request.proxy.as_ref().filter(|proxy| {
             proxy.kind == ProxyKind::Http && route.request.tls == TlsTrust::Plaintext
@@ -1560,49 +1555,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn request_defaults_match_python_host_and_accept_encoding() {
-        use crate::{Consent, Gate, Ledger, Offline, Request, Subsystem};
-        for (url, host, port, expected) in [
-            (
-                "https://api.example.com/",
-                "api.example.com",
-                443,
-                "api.example.com",
-            ),
-            (
-                "http://api.example.com/",
-                "api.example.com",
-                80,
-                "api.example.com",
-            ),
-            (
-                "https://api.example.com:8443/",
-                "api.example.com",
-                8443,
-                "api.example.com:8443",
-            ),
-            ("https://[::1]/", "::1", 443, "[::1]"),
-        ] {
-            let tls = if url.starts_with("https:") {
-                TlsTrust::BundledRoots
-            } else {
-                TlsTrust::Plaintext
-            };
-            let req = Request::new(Subsystem::Sync, Endpoint::new(host, port).unwrap(), tls);
-            let proof = Consent::explicit_trigger(&req);
-            let route = Gate::new(|| Offline::Online, Ledger::default())
-                .authorize(req, Some(proof))
-                .unwrap();
-            let wire = HttpRequest::new("GET", url)
-                .unwrap()
-                .encode(&route)
-                .unwrap();
-            let wire = String::from_utf8(wire).unwrap();
-            assert!(wire.contains(&format!("Host: {expected}\r\n")));
-            assert!(wire.contains("Accept-Encoding: identity\r\n"));
-        }
-    }
     #[test]
     fn ragged_tls_eof_is_accepted_only_for_close_delimited_bodies() {
         struct Ragged(Cursor<Vec<u8>>);

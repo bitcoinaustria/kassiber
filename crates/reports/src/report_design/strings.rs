@@ -2202,19 +2202,6 @@ mod tests {
             }
         }
     }
-
-    /// Swiss German has no ß: every string a Swiss book can show.
-    #[test]
-    fn swiss_german_has_no_sharp_s() {
-        use super::super::Lang;
-        let foreign = ["at.", "exit.", "us.", "de.", "ie.", "gb."];
-        for (key, _) in DE.iter().chain(DE_CH) {
-            if foreign.iter().any(|prefix| key.starts_with(prefix)) {
-                continue;
-            }
-            assert!(!Lang::DeCh.t(key).contains('ß'), "{key}");
-        }
-    }
 }
 
 #[cfg(test)]

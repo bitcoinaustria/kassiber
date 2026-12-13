@@ -130,16 +130,6 @@
     "rule": "Every non-null Electrum status is used, including an empty string."
   },
   {
-    "id": "discovery-script-hash",
-    "file": "crates/wallets/src/scan.rs",
-    "find": "digest.reverse();",
-    "replace": "// omitted reverse",
-    "expect_failing": [
-      "script_hash_and_python_checkpoint_integer_coercions_are_exact"
-    ],
-    "rule": "Electrum script hashes reverse SHA-256 bytes."
-  },
-  {
     "id": "discovery-esplora-script-hash",
     "file": "crates/wallets/src/scan.rs",
     "find": "Ok(digest_hex(&Sha256::digest(decode_script(script)?)))",

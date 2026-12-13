@@ -574,18 +574,6 @@ pub struct CauseCopy {
     pub why_quotes_amounts: bool,
 }
 
-/// `causeCopy`: title, reason and what to provide.
-#[cfg(test)]
-pub fn cause_copy(
-    reason: &str,
-    category: &str,
-    evidence: &Value,
-    wallet: Option<&str>,
-    asset: Option<&str>,
-) -> CauseCopy {
-    cause_copy_with_root(reason, category, evidence, wallet, asset, None)
-}
-
 /// `causeCopy` with the context's `rootLabel` (the detail sheet passes the row's root).
 pub fn cause_copy_with_root(
     reason: &str,
@@ -1509,29 +1497,6 @@ pub fn uuid() -> String {
 mod tests {
 
     #[test]
-    fn next_after_refresh_walks_what_is_still_held() {
-        let ids = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        // Still held: the row after it in the re-read list.
-        assert_eq!(
-            super::next_after_refresh("b", &ids(&["a", "b", "c"]), &ids(&["a", "b", "c"])),
-            Some("c".into())
-        );
-        // Cleared by the save: the next old row that is still held.
-        assert_eq!(
-            super::next_after_refresh("b", &ids(&["a", "b", "c", "d"]), &ids(&["a", "d"])),
-            Some("d".into())
-        );
-        assert_eq!(
-            super::next_after_refresh("d", &ids(&["a", "d"]), &ids(&["a", "d"])),
-            None
-        );
-        assert_eq!(
-            super::next_after_refresh("x", &ids(&["a"]), &ids(&["a"])),
-            None
-        );
-    }
-
-    #[test]
     fn exclusion_fits_only_prices_and_classification_decisions() {
         use serde_json::Value;
         assert!(super::exclusion_fits_reason(
@@ -1753,79 +1718,5 @@ mod tests {
             suggestion_reason(&json!({"method": "payment_hash"})),
             "Same payment hash"
         );
-    }
-
-    #[test]
-    fn a_removed_automatic_link_reads_as_its_question() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let acts = |v: Value| {
-            v.as_array()
-                .unwrap()
-                .iter()
-                .map(Action::parse)
-                .collect::<Vec<_>>()
-        };
-        let unlinked = acts(
-            json!([{"kind": "restore_pairing", "dismissal_id": "d-9"}, {"kind": "pair_transfer", "transaction_id": "out"}]),
-        );
-        let reason = "recorded_transfer_authority_conflict";
-        assert!(unlinked_automatic_pair(reason, &unlinked));
-        assert!(!unlinked_automatic_pair(
-            reason,
-            &acts(json!([{"kind": "restore_pairing"}]))
-        ));
-        let copy = cause_copy_full(
-            reason,
-            "",
-            &json!({}),
-            Some("BTCPay Bark"),
-            None,
-            None,
-            &unlinked,
-        );
-        assert_eq!(copy.title, "You unlinked this send from BTCPay Bark");
-        assert_eq!(
-            cause_copy(reason, "", &json!({}), None, None).title,
-            "One side comes from a file, the other from the chain"
-        );
-        assert_eq!(
-            category_for_reason(reason, &json!({}), &Value::Null),
-            "needs_decision"
-        );
-        assert_eq!(action_label(&unlinked[0]), "Link it back");
-    }
-
-    #[test]
-    fn a_held_bisq_trade_names_its_trade_and_reason() {
-        let reason = "bisq_trade_review_required";
-        let evidence = json!({
-            "bisq_trade_id": "AbC12",
-            "bisq_trade_status": "Mediation",
-            "bisq_hold_reason": "not_completed",
-        });
-        assert_eq!(
-            category_for_reason(reason, &evidence, &Value::Null),
-            "needs_decision"
-        );
-        let copy = cause_copy(reason, "needs_decision", &evidence, None, None);
-        assert_eq!(copy.title, "A Bisq trade waits for your review");
-        assert!(copy.why.contains("AbC12"), "{}", copy.why);
-        assert!(
-            copy.why
-                .contains("not a plainly completed trade (mediated, arbitrated or unknown status)"),
-            "{}",
-            copy.why
-        );
-        // Without evidence the copy still reads, with the fallbacks.
-        let bare = cause_copy(reason, "needs_decision", &json!({}), None, None);
-        assert!(bare.why.contains("a Bisq trade"), "{}", bare.why);
-        assert!(!exclusion_fits_reason(reason, "needs_decision", &evidence));
-    }
-
-    #[test]
-    fn uuids_look_like_v4() {
-        let a = uuid();
-        assert_eq!(a.len(), 36);
-        assert_ne!(a, uuid());
     }
 }

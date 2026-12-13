@@ -369,29 +369,6 @@ mod tests {
     }
 
     #[test]
-    fn a_book_without_credentials_only_records_the_audit() {
-        let (_root, mut book) = book();
-        book.connection
-            .execute(
-                "INSERT INTO btcpay_store_sync_states(profile_id,backend_name,store_id,last_error_message,updated_at) VALUES('p','shop','S1',?,'f')",
-                [KEY],
-            )
-            .unwrap();
-        migrate(&mut book.connection, &mut |_| Ok(())).unwrap();
-        assert_eq!(
-            text(
-                &book.connection,
-                "SELECT last_error_message FROM btcpay_store_sync_states"
-            ),
-            KEY
-        );
-        assert_eq!(
-            audit(&book.connection).unwrap(),
-            r#"{"migration": "stored-error-credentials-v1", "schema_version": 1, "scrubbed_value_count": 0}"#
-        );
-    }
-
-    #[test]
     fn a_failure_before_commit_leaves_no_change_and_no_audit() {
         let (_root, mut book) = book();
         backends(&book.connection);

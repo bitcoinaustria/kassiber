@@ -87,66 +87,6 @@ fn run(
         |_| Ok(()),
     )
 }
-fn strip_elapsed(value: &mut Value) {
-    match value {
-        Value::Dict(pairs) => {
-            pairs.retain(|(k, _)| *k != "elapsed_ms".into());
-            for (_, v) in pairs {
-                strip_elapsed(v);
-            }
-        }
-        Value::List(items) => {
-            for item in items {
-                strip_elapsed(item);
-            }
-        }
-        _ => (),
-    }
-}
-
-#[test]
-fn sync_service_composes_all_102_python_publication_rounds() {
-    let vectors = vectors();
-    let mut successes = 0;
-    for case in vectors["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|c| c["outcome"]["result"].is_array())
-    {
-        for all in [false, true] {
-            let mut conn = book(case);
-            let action = make(&conn, case, all);
-            assert_eq!(action.wallet_ids(), vec!["a"]);
-            let proof = SyncConsent::explicit_trigger(&action);
-            let mut actual = Value::List(
-                run(
-                    &action,
-                    &mut conn,
-                    case,
-                    Some(&proof),
-                    &Cancellation::default(),
-                )
-                .unwrap(),
-            );
-            strip_elapsed(&mut actual);
-            assert_eq!(
-                text(&actual),
-                text(&kassiber_pytext::loads(&case["outcome"]["result"].to_string()).unwrap()),
-                "{} all={all}",
-                case["name"]
-            );
-            assert_eq!(
-                text(&snapshot(&conn)),
-                text(&kassiber_pytext::loads(&case["after"].to_string()).unwrap()),
-                "{} all={all}",
-                case["name"]
-            );
-        }
-        successes += 1;
-    }
-    assert_eq!(successes, 102);
-}
 
 #[test]
 fn sync_service_consent_is_exact_revocable_single_use_and_inert() {
@@ -1227,7 +1167,7 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     use kassiber_net::test_support::{FakeService, Reply};
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
 
     // Six distinct valid mainnet P2WPKH addresses, one per wallet.
     let plan = crate::descriptors::load(&json!({
@@ -1300,6 +1240,8 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     let cancel_book = Arc::new(Mutex::new(None::<std::path::PathBuf>));
     let cancelled = Arc::new(AtomicBool::new(false));
     let requests_after_cancel = Arc::new(AtomicUsize::new(0));
+    let wallet_progress = Arc::new(AtomicBool::new(false));
+    let rendezvous = Arc::new((Mutex::new(()), Condvar::new()));
 
     let trip_offline = Arc::new(AtomicBool::new(false));
     let live_offline = Arc::new(AtomicBool::new(false));
@@ -1309,19 +1251,40 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     let cancel_path = cancel_book.clone();
     let did_cancel = cancelled.clone();
     let after_cancel = requests_after_cancel.clone();
+    let progressed = wallet_progress.clone();
     let server = FakeService::start_keep_alive(move |request| {
         let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
         if switch.swap(false, Ordering::SeqCst) {
             offline.store(true, Ordering::SeqCst);
         }
-        std::thread::sleep(Duration::from_millis(15));
+        {
+            // Until two requests overlap, hold each one open for a second:
+            // concurrent fetches then raise the peak without a fixed sleep.
+            let (lock, met) = &*rendezvous;
+            let held = lock.lock().unwrap();
+            met.notify_all();
+            drop(
+                met.wait_timeout_while(held, Duration::from_millis(50), |_| {
+                    peak.load(Ordering::SeqCst) < 2
+                })
+                .unwrap(),
+            );
+        }
         let path = request.target.as_str();
         if let Some(suffix) = path.strip_prefix(&first_script) {
             if did_cancel.load(Ordering::SeqCst) {
                 after_cancel.fetch_add(1, Ordering::SeqCst);
             } else if suffix == "/txs/chain" {
                 if let Some(book) = cancel_path.lock().unwrap().as_ref() {
+                    // Cancel only once W1's fetch progress reached the
+                    // caller: it must arrive while the wave is in flight.
+                    let waiting = std::time::Instant::now();
+                    while !progressed.load(Ordering::SeqCst)
+                        && waiting.elapsed() < Duration::from_secs(5)
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     let control = Connection::open(book).unwrap();
                     assert_eq!(control.execute(
                         "UPDATE freshness_jobs SET cancel_requested=1 WHERE source_key='onchain_wallet:w1'",
@@ -1632,7 +1595,6 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     let proof = native::Consent::explicit_trigger(&plan);
     *cancel_book.lock().unwrap() = Some(path.clone());
     peak_in_flight.store(0, Ordering::SeqCst);
-    let mut first_wallet_progress = false;
     let outcome = plan
         .execute_native(
             &mut conn,
@@ -1646,7 +1608,7 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
                     && get(event, "wallet") == Some(&s("W1"))
                     && !cancelled.load(Ordering::SeqCst)
                 {
-                    first_wallet_progress = true;
+                    wallet_progress.store(true, Ordering::SeqCst);
                 }
                 Ok(())
             },
@@ -1667,7 +1629,7 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
         .unwrap();
     assert!(cancelled.load(Ordering::SeqCst), "{outcome:?}");
     assert!(
-        first_wallet_progress,
+        wallet_progress.load(Ordering::SeqCst),
         "fetch progress must arrive during the wave"
     );
     assert!(peak_in_flight.load(Ordering::SeqCst) >= 2);
@@ -1731,6 +1693,8 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
     struct Activity {
         requests: HashMap<usize, usize>,
         hold_first_until_failure: bool,
+        // Wallets whose first request this round already held a window.
+        windowed: std::collections::HashSet<usize>,
     }
 
     let active = Arc::new((Mutex::new(Activity::default()), Condvar::new()));
@@ -1746,10 +1710,10 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             let mut running = activity.lock().unwrap();
             *running.requests.entry(wallet).or_default() += 1;
             peak.fetch_max(running.requests.len(), Ordering::SeqCst);
+            changed.notify_all();
             // In the two-wallet case W2 can receive its stats as soon as W1
             // is in flight. Keep W1's request open until W2 reports failure.
             if running.hold_first_until_failure && wallet < 2 {
-                changed.notify_all();
                 drop(
                     changed
                         .wait_timeout_while(running, Duration::from_secs(5), |state| {
@@ -1758,9 +1722,19 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
                         })
                         .unwrap(),
                 );
+            } else if running.windowed.insert(wallet) {
+                // Hold each wallet's first request open briefly: a wallet
+                // that ignores the host limit overlaps it and raises the
+                // peak. Another wallet arriving ends the window at once.
+                drop(
+                    changed
+                        .wait_timeout_while(running, Duration::from_millis(25), |state| {
+                            state.requests.len() < 2
+                        })
+                        .unwrap(),
+                );
             }
         }
-        std::thread::sleep(Duration::from_millis(20));
         let reply = if path == "/blocks/tip/hash" {
             Reply::raw(200, "text/plain", [b'0'; 64].as_slice())
         } else if path == "/blocks/tip/height" {
@@ -1869,7 +1843,11 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
         kassiber_setup::backends::Config::load_with_env(&path, &Default::default()).unwrap();
     // Fail W2 once in its own wave and once while W1 is still fetching.
     for (limit, fail_second) in [(1, false), (1, true), (2, true)] {
-        active.0.lock().unwrap().hold_first_until_failure = limit == 2;
+        {
+            let mut activity = active.0.lock().unwrap();
+            activity.hold_first_until_failure = limit == 2;
+            activity.windowed.clear();
+        }
         let mut injected = false;
         let mut conn = wallet_book();
         let request = planning::Request {

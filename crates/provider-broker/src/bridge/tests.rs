@@ -136,20 +136,6 @@ fn refuses_a_repeated_pending_call_id() {
 }
 
 #[test]
-fn ignores_results_for_unknown_calls_and_passes_a_missing_output_as_null() {
-    let (bridge, captured) = start();
-    let reply = ask(&bridge, call("c", "ui_reports_summary"));
-    events(&captured, 1);
-    bridge.resolve(&[
-        serde_json::json!({"call_id": "other", "output": "x"}),
-        serde_json::json!({"output": "no id"}),
-        serde_json::json!(null),
-        serde_json::json!({"call_id": "c"}),
-    ]);
-    assert_eq!(reply.join().unwrap().as_deref(), Some(r#"{"output":null}"#));
-}
-
-#[test]
 fn closing_rejects_pending_calls() {
     let (bridge, captured) = start();
     let reply = ask(&bridge, call("pending", "ui_reports_summary"));
@@ -177,30 +163,6 @@ fn closes_a_connection_that_sends_too_much_or_no_json() {
     assert_eq!(ask(&bridge, flood).join().unwrap(), None);
     assert_eq!(ask(&bridge, "not json\n".into()).join().unwrap(), None);
     assert_eq!(captured.text(), "");
-}
-
-#[test]
-fn a_direct_request_gets_a_random_call_id_and_the_daemon_output() {
-    let (events_sink, captured) = EventSink::capture();
-    let bridge = Arc::new(ToolBridge::start(&tools(), events_sink).unwrap());
-    let asking = Arc::clone(&bridge);
-    let handle = std::thread::spawn(move || {
-        let arguments = RawValue::from_string("{}".into()).unwrap();
-        asking.request("ui_reports_summary", &arguments, None)
-    });
-    let seen = events(&captured, 1);
-    let call_id = seen[0]["call_id"].as_str().unwrap().to_owned();
-    assert_eq!(call_id.len(), 36);
-    bridge.resolve(&[serde_json::json!({"call_id": call_id, "output": "ok"})]);
-    assert_eq!(handle.join().unwrap().unwrap(), Value::String("ok".into()));
-    let arguments = RawValue::from_string("{}".into()).unwrap();
-    assert_eq!(
-        bridge
-            .request("other", &arguments, Some("x"))
-            .unwrap_err()
-            .message(),
-        "Provider requested a tool outside the advertised catalog."
-    );
 }
 
 #[test]

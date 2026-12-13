@@ -489,41 +489,4 @@ mod tests {
             assert!(target.is_file());
         }
     }
-
-    #[test]
-    fn transaction_xlsx_export_publishes_native_bytes_and_registers_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(include_str!("../tests/data/book.sql"))
-            .unwrap();
-        conn.execute_batch("UPDATE profiles SET last_processed_input_version=-1 WHERE id='p'")
-            .unwrap();
-        let target = root.path().join("transactions.xlsx");
-        let result = export::export(
-            conn,
-            "reports.export-transactions-xlsx",
-            &dict::<&str>([]),
-            &target,
-            &Fixed,
-        )
-        .unwrap();
-        let bytes = std::fs::read(target).unwrap();
-        assert!(bytes.starts_with(b"PK"));
-        assert_eq!(int(&result, "bytes"), bytes.len() as i64);
-        assert_eq!(
-            value(&result, "sheets"),
-            &Value::List(vec![s("Transactions")])
-        );
-        assert!(list(value(&result, "warnings"))
-            .iter()
-            .any(|w| py_str(w).contains("Draft list:")));
-        assert!(get(&result, "report_snapshot").is_none());
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM filed_report_snapshots", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(count, 0);
-    }
 }

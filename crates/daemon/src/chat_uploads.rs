@@ -493,33 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn strict_base64_follows_python() {
-        for (raw, want) in [
-            ("QQ==", Some(&b"A"[..])),
-            ("QUJD", Some(b"ABC")),
-            ("QUJD=", Some(b"ABC")),
-            ("QUJD==", Some(b"ABC")),
-            ("QUI=", Some(b"AB")),
-            ("QUJDRA==", Some(b"ABCD")),
-            ("QR==", Some(b"A")),
-            ("", Some(b"")),
-            ("QQ", None),
-            ("QQ=", None),
-            ("QQ===", None),
-            ("Q", None),
-            ("Q==", None),
-            ("QUI", None),
-            ("QUI==", None),
-            ("=", None),
-            ("Q Q==", None),
-            ("QQ==QQ==", None),
-            ("-_", None),
-        ] {
-            assert_eq!(b64decode_strict(raw).as_deref(), want, "{raw}");
-        }
-    }
-
-    #[test]
     fn filenames_keep_the_name_and_the_chat_types_only() {
         let name = |raw: &str| chat_attachment_filename(Some(&s(raw)));
         assert_eq!(name("C:\\Users\\me\\Kraken.CSV").unwrap(), "Kraken.CSV");

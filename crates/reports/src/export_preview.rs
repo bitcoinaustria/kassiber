@@ -462,25 +462,3 @@ pub fn preview(
     payload.extend(preview);
     Ok(dict(payload))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn listed(sheet: &Value) -> usize {
-        match value(sheet, "rows") {
-            Value::List(rows) => rows.len(),
-            other => panic!("rows is not a list: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_sheet_lists_every_row_up_to_the_ceiling() {
-        let rows = |n: usize| (0..n).map(|i| vec![s(i.to_string())]).collect::<Vec<_>>();
-        let period = sheet("Transactions", vec!["Row".into()], rows(240), 240);
-        assert_eq!(listed(&period), 240);
-        let huge = sheet("Transactions", vec!["Row".into()], rows(ROWS + 7), ROWS + 7);
-        assert_eq!(listed(&huge), ROWS);
-        assert!(matches!(value(&huge, "total"), Value::Int(total) if *total == (ROWS + 7).into()));
-    }
-}

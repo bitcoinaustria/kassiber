@@ -69,8 +69,7 @@ sign of `Amount BTC`.
 - **Files / location:** none committed (real Strike exports carry personal
   data). Behavior is pinned by the frozen import vectors
   (`crates/wallets/tests/vectors/python_strike_imports.json`, read by
-  `crates/wallets/src/file_import/tests.rs`) and the recorded CLI smoke
-  sessions that `scripts/replay-sessions.sh` replays.
+  `crates/wallets/src/file_import/tests.rs`).
 - **Row types covered:** buy, sell, send/receive, withdrawal, Lightning,
   on-chain, fiat-only skip.
 

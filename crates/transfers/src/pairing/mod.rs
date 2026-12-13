@@ -252,15 +252,4 @@ mod tests {
         assert_eq!(get(&row, "amount"), Some(&4.into()));
         assert_eq!(get(&Value::Null, "amount"), None);
     }
-
-    #[test]
-    fn pairing_encoded_provider_metadata_preserves_python_mapping_order() {
-        // Python accepts non-scalar provider text fields through str(). Their
-        // insertion order survives json.loads and is observable in suggestions.
-        let raw =
-            r#"{"provider":"boltz","swap_id":"ordered","flow":"chain","version":{"z":1,"a":2}}"#;
-        let row = dict([("raw_json", s(raw))]);
-        let evidence = provider::extract(&payload(&row)).unwrap().unwrap();
-        assert_eq!(evidence.version, "{'z': 1, 'a': 2}");
-    }
 }

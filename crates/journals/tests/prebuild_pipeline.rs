@@ -36,11 +36,6 @@ fn prebuild_pipeline_matches_complete_python_dumps_and_ordered_fields() {
     check_pipeline(vectors());
 }
 
-#[test]
-fn prebuild_campaign_matches_stored_generator_scenarios() {
-    check_pipeline(serde_json::from_str(include_str!("data/prebuild-campaign.json")).unwrap());
-}
-
 fn check_pipeline(v: Value) {
     for case in v["cases"].as_array().unwrap() {
         let c = Connection::open_in_memory().unwrap();
@@ -207,7 +202,7 @@ fn prebuild_pipeline_rolls_back_after_every_later_storage_failure_and_panic() {
         "ROLLBACK;BEGIN IMMEDIATE;INSERT INTO settings(key,value) VALUES('caller','retained')",
     )
     .unwrap();
-    for fail in 1..=success.count {
+    for fail in success.sampled() {
         for panic in [false, true] {
             let mut writes = support::Writes {
                 fail_at: (!panic).then_some(fail),

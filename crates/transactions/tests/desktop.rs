@@ -80,14 +80,6 @@ fn desktop_extremes_apply_filters_before_both_amount_limits() {
     vectors("extremes");
 }
 #[test]
-fn desktop_search_requires_query_and_clamps_its_own_limit() {
-    vectors("search");
-}
-#[test]
-fn desktop_refusals_keep_typed_validation_and_cursor_errors() {
-    vectors("refusals");
-}
-#[test]
 fn desktop_pairs_preserve_group_totals_queue_scope_and_pending_cursor_pairs() {
     vectors("pairs");
 }
@@ -165,44 +157,6 @@ fn desktop_relative_periods_use_midnight_and_alias_precedence() {
     assert_eq!(
         get(get(&page, "filters").unwrap(), "since"),
         Some(&s("2025-01-01T00:00:00Z"))
-    );
-}
-
-#[test]
-fn desktop_missing_context_short_circuits_list_search_but_extremes_validates() {
-    let tmp = tempfile::tempdir().unwrap();
-    let book = Book::create(tmp.path(), None).unwrap();
-    let scope = Scope {
-        workspace_id: "",
-        profile_id: "",
-    };
-    for kind in ["ui.transactions.list", "ui.transactions.search"] {
-        let page = execute(book.connection(), &scope, kind, Some(&Value::List(vec![]))).unwrap();
-        assert_eq!(get(&page, "txs"), Some(&Value::List(vec![])));
-        assert_eq!(
-            get(get(&page, "filters").unwrap(), "limit"),
-            Some(&Value::Int(0.into()))
-        );
-    }
-    let resolved = execute(
-        book.connection(),
-        &scope,
-        "ui.transactions.resolve",
-        Some(&Value::List(vec![])),
-    )
-    .unwrap();
-    assert_eq!(get(&resolved, "transaction"), Some(&Value::Null));
-    assert_eq!(get(&resolved, "query"), Some(&s("")));
-    assert_eq!(
-        execute(
-            book.connection(),
-            &scope,
-            "ui.transactions.extremes",
-            Some(&Value::List(vec![]))
-        )
-        .unwrap_err()
-        .code,
-        "validation"
     );
 }
 

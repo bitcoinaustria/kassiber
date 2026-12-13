@@ -274,39 +274,3 @@ pub(crate) fn format_timestamp(us: i64) -> Result<String> {
         secs % 60
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kassiber_envelope::get;
-    use kassiber_pyjson::Value;
-
-    #[test]
-    fn sql_instants_match_the_cpython_timestamp_vectors() {
-        let conn = Connection::open_in_memory().unwrap();
-        let _ = predicate(&conn, "stamp", ">=").unwrap();
-        let data =
-            kassiber_pytext::loads(include_str!("../../tests/data/metadata-vectors.json")).unwrap();
-        let Some(Value::List(times)) = get(&data, "timestamps") else {
-            panic!("missing timestamp vectors")
-        };
-        for row in times {
-            let raw = get(row, "input").and_then(crate::sql::string).unwrap();
-            let expected = if get(row, "code") == Some(&Value::Null) {
-                get(row, "value")
-                    .and_then(crate::sql::string)
-                    .filter(|s| !s.is_empty())
-            } else {
-                None
-            };
-            let actual: Option<i64> = conn
-                .query_row("SELECT kassiber_timestamp_us(?)", [raw], |r| r.get(0))
-                .unwrap();
-            assert_eq!(
-                actual.map(|us| format_timestamp(us).unwrap()).as_deref(),
-                expected,
-                "{row:?}"
-            );
-        }
-    }
-}

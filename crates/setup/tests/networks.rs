@@ -83,48 +83,6 @@ fn bound(f: &Fixture, environment: &str, instance: Option<&str>) -> Value {
     networks::bind(f.book.connection(), "profile-1", &args, &f.sources).unwrap()
 }
 #[test]
-fn network_reference_vectors_match_python() {
-    let v = data();
-    let Value::List(scenarios) = member(&v, "scenarios") else {
-        panic!()
-    };
-    for (index, scenario) in scenarios.iter().enumerate() {
-        let f = seed(index);
-        let Value::List(cases) = member(scenario, "cases") else {
-            panic!()
-        };
-        for case in cases {
-            let args = member(case, "args");
-            let result = match text(case, "operation").as_str() {
-                "inventory" => networks::inventory(f.book.connection(), "profile-1"),
-                "plan" => networks::plan(f.book.connection(), "profile-1", args),
-                "split-plan" => partition::plan(f.book.connection(), "profile-1", args),
-                _ => panic!(),
-            };
-            match result {
-                Ok(actual) => assert_eq!(
-                    canonical(&actual),
-                    canonical(member(case, "ok")),
-                    "{} {} {}",
-                    text(scenario, "scenario"),
-                    text(case, "operation"),
-                    canonical(args)
-                ),
-                Err(error) => {
-                    let expected = member(case, "error");
-                    assert_eq!(error.code, text(expected, "code"));
-                    assert_eq!(error.message, text(expected, "message"));
-                    assert_eq!(error.hint.as_deref(), Some(text(expected, "hint").as_str()));
-                    assert_eq!(
-                        canonical(&error.details.unwrap_or(Value::Null)),
-                        canonical(member(expected, "details"))
-                    );
-                }
-            }
-        }
-    }
-}
-#[test]
 fn network_evidence_matches_python_including_absence_and_contradictions() {
     let v = data();
     let Value::List(cases) = member(&v, "evidence") else {
@@ -449,33 +407,6 @@ fn partition_public_wallet_material_drops_credentials_and_private_keys() {
         assert!(get(&output, "token").is_none());
         assert_eq!(member(&output, "xpub"), &s("xpub-public"));
     }
-}
-#[test]
-fn partition_identity_types_match_python_without_coercing_numbers() {
-    let f = seed(0);
-    let conn = f.book.connection();
-    conn.execute("UPDATE wallets SET id='123' WHERE id='wallet-a'", [])
-        .unwrap();
-    let args = dict([
-        ("environment", s("main")),
-        ("wallet_ids", Value::List(vec![Value::Int(123.into())])),
-    ]);
-    assert_eq!(
-        partition::plan(conn, "profile-1", &args).unwrap_err().code,
-        "validation"
-    );
-    let args = dict([
-        ("environment", s("main")),
-        ("wallet_ids", dict([("123", Value::Bool(true))])),
-        ("declared_wallet_ids", dict([("123", Value::Bool(false))])),
-    ]);
-    assert_eq!(
-        member(
-            &partition::plan(conn, "profile-1", &args).unwrap(),
-            "can_apply"
-        ),
-        &Value::Bool(true)
-    );
 }
 #[test]
 fn partition_export_preserves_ids_encryption_attachments_and_source() {

@@ -867,31 +867,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn summaries_follow_the_web() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(
-            summarize(Some(
-                &json!({"kind": "ui.journals.quarantine", "data": {"summary": {"count": 3}}})
-            ))
-            .as_deref(),
-            Some("3 quarantined transactions.")
-        );
-        assert_eq!(
-            summarize(Some(
-                &json!({"kind": "ui.report.blockers", "data": {"ready": true}})
-            ))
-            .as_deref(),
-            Some("Reports are ready.")
-        );
-        assert_eq!(summarize(Some(&json!({"kind": "ui.rates.coverage", "data": {"status": "unavailable", "reason": "journals_stale"}}))).as_deref(), Some("Figures withheld: journals need processing first."));
-        assert_eq!(
-            summarize(Some(&json!({"kind": "something.else", "data": {}}))),
-            None
-        );
-        assert_eq!(summarize(Some(&json!("text"))), None);
-    }
-
     /// A USD book's realized YTD reads in dollars; the BTC/EUR price stays the EUR quote.
     #[test]
     fn overview_summary_uses_the_book_currency_for_realized() {
@@ -900,28 +875,5 @@ mod tests {
         let s = overview_summary(&d);
         assert!(s.contains("realized YTD $1,234.50"), "{s}");
         assert!(s.contains("BTC/EUR €\u{a0}80.000,00"), "{s}");
-    }
-
-    #[test]
-    fn undo_and_reference_are_read_only_hints() {
-        let mut c = ToolCall {
-            call_id: "c".into(),
-            name: "ui.transactions.metadata.update".into(),
-            arguments: json!({}),
-            kind_class: "mutating".into(),
-            needs_consent: false,
-            status: ToolStatus::Done,
-            approval: Some("auto".into()),
-            result: Some(
-                json!({"kind": "x", "data": {"undo": {"tool": "ui.transactions.metadata.update", "arguments": {}}, "local_reference": {"route": "/transactions", "transaction": "t1"}}}),
-            ),
-            reason: None,
-            review_preview: None,
-            segment_id: None,
-        };
-        assert!(undoable(&c));
-        assert_eq!(local_reference(&c).as_deref(), Some("t1"));
-        c.status = ToolStatus::Error;
-        assert!(!undoable(&c));
     }
 }

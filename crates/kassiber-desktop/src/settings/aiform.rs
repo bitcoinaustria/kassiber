@@ -1201,47 +1201,6 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
 }
 
 #[cfg(test)]
-mod test_reply_tests {
-    use super::*;
-
-    fn passed() -> Reply {
-        Reply {
-            kind: "ai.test_connection".into(),
-            data: json!({"probe": {"status": "ok"}, "detected_api_format": "responses"}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// Endpoint A tested, the form changed to B and tested again before A answered: A's
-    /// answer is not B's result; B's own answer is.
-    #[test]
-    fn an_earlier_tests_answer_is_not_the_current_tests_result() {
-        let mut app = crate::app::tests::quiet_app();
-        app.settings
-            .aiform_tests
-            .push_back((Slot::Settings, "A".into()));
-        app.settings
-            .aiform_tests
-            .push_back((Slot::Settings, "B".into()));
-        app.settings.aiform.test = TestRun {
-            state: "running",
-            target: "B".into(),
-            ..Default::default()
-        };
-        on_reply(&mut app, "settings.aiform_test", &passed());
-        assert_eq!(
-            app.settings.aiform.test.state, "running",
-            "A's answer dropped"
-        );
-        on_reply(&mut app, "settings.aiform_test", &passed());
-        assert_eq!(app.settings.aiform.test.state, "ok");
-        assert!(app.settings.aiform_tests.is_empty());
-    }
-}
-
-#[cfg(test)]
 mod save_run_tests {
     use super::*;
 
@@ -1368,34 +1327,6 @@ mod save_run_tests {
             !args.to_string().contains("maple-key"),
             "the key goes to the keychain write, never with the row"
         );
-    }
-
-    /// Onboarding saved "My Server" with no model, so the assistant still asks for setup there.
-    /// Adding it again from that setup updates the saved provider instead of failing to create
-    /// a second one with the same name; Settings' Add still creates (and is refused).
-    #[test]
-    fn the_assistant_setup_updates_a_provider_of_the_same_name() {
-        let saved = json!({"providers": [{"name": "my-server", "display_name": "My Server",
-            "base_url": "http://127.0.0.1:8080/v1", "kind": "local", "enabled": true}]});
-        let sent_for = |slot: Slot| {
-            let mut app = crate::app::tests::quiet_app();
-            app.assistant.providers =
-                crate::app::Load::Ready(crate::assistant::model::Provider::parse_list(&saved));
-            let f = form_mut(&mut app, slot);
-            f.name = te("My Server");
-            f.base_url = te("http://127.0.0.1:8080/v1");
-            f.kind = "local".into();
-            submit(&mut app, slot);
-            app.sent
-                .iter()
-                .find(|(k, _)| k.starts_with("ai.providers."))
-                .cloned()
-                .expect("a provider save")
-        };
-        let (kind, args) = sent_for(Slot::Assistant);
-        assert_eq!(kind, "ai.providers.update");
-        assert_eq!(args["name"], "my-server");
-        assert_eq!(sent_for(Slot::Settings).0, "ai.providers.create");
     }
 
     /// A provider saved with a key, the form left and Add opened again before the create

@@ -47,50 +47,6 @@ fn add(
 }
 
 #[test]
-fn file_layout_name_digest_size_and_permissions_match_python() {
-    let (tmp, book) = book();
-    let root = tmp.path().join("attachments");
-    let source = tmp.path().join(" .récéipt\t²\u{11f02}.txt ");
-    fs::write(&source, b"invoice\n").unwrap();
-    let row = add(
-        &book,
-        &root,
-        Some(source.to_str().unwrap().into()),
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        text(&row, "stored_relpath"),
-        format!("p/{}-récéipt_²_.txt", text(&row, "id"))
-    );
-    assert_eq!(get(&row, "size_bytes"), Some(&Value::Int(8.into())));
-    assert_eq!(
-        text(&row, "sha256"),
-        "3dc92b8f81254df44a02a330fa4c565c53cfe681a17cc42cb5bda34d7f6de5a4"
-    );
-    let managed = root.join(text(&row, "stored_relpath"));
-    assert_eq!(fs::read(&managed).unwrap(), b"invoice\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Compare files/dirs created under the same process umask.
-        let reference = tmp.path().join("reference");
-        fs::write(&reference, b"").unwrap();
-        let reference_dir = tmp.path().join("reference-dir");
-        fs::create_dir(&reference_dir).unwrap();
-        assert_eq!(
-            managed.metadata().unwrap().permissions().mode(),
-            reference.metadata().unwrap().permissions().mode()
-        );
-        assert_eq!(
-            root.join("p").metadata().unwrap().permissions().mode(),
-            reference_dir.metadata().unwrap().permissions().mode()
-        );
-    }
-}
-
-#[test]
 fn literal_urls_are_local_references_and_only_their_label_can_be_renamed() {
     let (tmp, book) = book();
     let root = tmp.path().join("attachments");

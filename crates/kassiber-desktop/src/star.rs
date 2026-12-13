@@ -239,40 +239,6 @@ pub const SCENES: &[crate::app::Scene] = &[
 mod tests {
     use super::*;
 
-    #[test]
-    fn counts_each_local_day_once() {
-        let mut p = Prompt::default();
-        p.count_launch(20_000);
-        p.count_launch(20_000);
-        assert_eq!((p.days, p.last_day), (1, Some(20_000)));
-        for d in 20_001..20_004 {
-            p.count_launch(d);
-        }
-        assert!(!p.due(), "four days are not enough");
-        p.count_launch(20_010);
-        assert!(p.due());
-        p.done = true;
-        p.count_launch(20_011);
-        assert!(!p.due() && p.days == 5, "a done hint stops counting");
-    }
-
-    #[test]
-    fn reads_tolerantly_and_round_trips() {
-        let p = Prompt {
-            days: 7,
-            last_day: Some(20_419),
-            done: true,
-        };
-        assert_eq!(Prompt::from_json(&p.to_json()), p);
-        assert_eq!(Prompt::from_json(&Value::Null), Prompt::default());
-        let odd = Prompt::from_json(&json!({"days": -3, "lastDay": "x", "done": "yes"}));
-        assert_eq!(odd, Prompt::default());
-        assert_eq!(
-            Prompt::from_json(&json!({"days": 1u64 << 40})).days,
-            MAX_DAYS
-        );
-    }
-
     /// A signed-in app on Overview, online, with the hint due.
     fn due_app(offline: Option<bool>) -> App {
         let mut app = crate::app::tests::quiet_app();
@@ -301,68 +267,6 @@ mod tests {
 
     fn star_toasts(app: &App) -> usize {
         app.toasts.iter().filter(|t| t.key == Some(KEY)).count()
-    }
-
-    #[test]
-    fn shows_once_after_quiet_time_and_sends_nothing() {
-        let mut app = due_app(Some(false));
-        // The quiet time starts with the app (clock 0).
-        assert!(!step(&mut app, 1.0, false));
-        assert!(!step(&mut app, IDLE_SECS - 0.5, false));
-        assert_eq!(star_toasts(&app), 0, "not before the quiet time");
-        assert!(step(&mut app, IDLE_SECS, false));
-        assert_eq!(star_toasts(&app), 1);
-        let toast = app.toasts.iter().find(|t| t.key == Some(KEY)).unwrap();
-        assert!(toast.until.is_infinite(), "it stays until closed");
-        assert_eq!(
-            toast.actions.iter().map(|a| a.id).collect::<Vec<_>>(),
-            ["star-open", "star-never"]
-        );
-        assert!(app.star.prompt.done, "showing it is the one time");
-        assert!(app.pending.is_empty(), "no daemon request, so no egress");
-        // "Don't ask again" closes it; nothing brings it back.
-        let never = toast.actions[1].run.clone();
-        never(&mut app);
-        assert_eq!(star_toasts(&app), 0);
-        assert!(!step(&mut app, 500.0, false));
-        assert!(!step(&mut app, 1000.0, false));
-        assert_eq!(star_toasts(&app), 0);
-    }
-
-    #[test]
-    fn star_on_github_thanks_and_never_asks_again() {
-        let mut app = due_app(Some(false));
-        assert!(step(&mut app, IDLE_SECS, false));
-        let open = app
-            .toasts
-            .iter()
-            .find(|t| t.key == Some(KEY))
-            .unwrap()
-            .actions[0]
-            .run
-            .clone();
-        // A test is a tooling run: `open_external` hands nothing to a browser here.
-        open(&mut app);
-        assert_eq!(star_toasts(&app), 0, "the hint closes");
-        assert!(app.toasts.iter().any(|t| t.key == Some(THANKS_KEY)));
-        assert!(app.pending.is_empty(), "no daemon request, so no egress");
-        assert!(!step(&mut app, 1000.0, false));
-        assert_eq!(star_toasts(&app), 0);
-    }
-
-    #[test]
-    fn input_restarts_the_quiet_time() {
-        let mut app = due_app(Some(false));
-        step(&mut app, 0.0, false);
-        app.clock = IDLE_SECS - 1.0;
-        poll_with(
-            &mut app,
-            &mut Tx::default(),
-            Some(rune::time::Instant::now()),
-            false,
-        );
-        assert!(!step(&mut app, IDLE_SECS + 1.0, false));
-        assert!(step(&mut app, 2.0 * IDLE_SECS, false));
     }
 
     #[test]

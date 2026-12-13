@@ -771,19 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn base64_and_signatures_match_python() {
-        assert_eq!(b64encode(b""), "");
-        assert_eq!(b64encode(b"A"), "QQ==");
-        assert_eq!(b64encode(b"AB"), "QUI=");
-        assert_eq!(b64encode(b"ABC"), "QUJD");
-        assert_eq!(media_type(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
-        assert_eq!(media_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(media_type(b"%PDF"), None);
-        assert_eq!(page_span(1, 1), "page 1");
-        assert_eq!(page_span(3, 12), "pages 1-3 of 12");
-    }
-
-    #[test]
     fn a_restricted_provider_is_told_extensions_only() {
         let state = dict([(
             "chat_files",

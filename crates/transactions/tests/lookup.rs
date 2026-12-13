@@ -3,7 +3,7 @@
 use kassiber_envelope::{dict, get, py_repr, s, AppError};
 use kassiber_pyjson::Value;
 use kassiber_store::Book;
-use kassiber_transactions::lookup::{find_transaction, resolve_transaction};
+use kassiber_transactions::lookup::find_transaction;
 
 fn vectors() -> Value {
     kassiber_pytext::loads(include_str!("data/lookup-vectors.json")).unwrap()
@@ -72,13 +72,6 @@ fn check(mode: &str, run: impl Fn(&Book, &Value, Option<&str>) -> Result<Option<
 fn lookup_find_matches_python_for_every_reference_and_direction() {
     check("find", |book, reference, direction| {
         find_transaction(book.connection(), "profile", reference, direction)
-    });
-}
-
-#[test]
-fn lookup_resolve_matches_python_not_found_messages() {
-    check("resolve", |book, reference, direction| {
-        resolve_transaction(book.connection(), "profile", reference, direction).map(Some)
     });
 }
 

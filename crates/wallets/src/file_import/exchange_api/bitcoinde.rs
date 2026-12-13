@@ -235,6 +235,8 @@ impl Api<'_, '_> {
         debug_assert!(!HOLDS_NONCE.get(), "a credit wait holds the nonce lock");
         #[cfg(test)]
         CREDIT_WAITS.with_borrow_mut(|waits| waits.push((wait, HOLDS_NONCE.get())));
+        // Tests check the recorded waits instead of sleeping through them.
+        #[cfg(not(test))]
         std::thread::sleep(Duration::from_secs(wait));
         Ok(())
     }
@@ -307,7 +309,7 @@ const UNEXPECTED: &str =
 
 /// A response body as JSON whose fractional numbers keep their written
 /// digits as text, so no amount passes through a float.
-fn exact_json(text: &str) -> Option<Py> {
+pub(super) fn exact_json(text: &str) -> Option<Py> {
     fn exact(value: &Json) -> Py {
         match value {
             Json::Number(n) if n.to_string().contains(['.', 'e', 'E']) => s(n.to_string()),
@@ -340,7 +342,7 @@ fn api_decimal(value: &Py) -> Option<Decimal> {
 }
 
 /// The statement rows and the BTC/EUR trades, to records.
-fn normalize(ledger: &[Py], trades: &[Py]) -> Result<Fetched, AppError> {
+pub(super) fn normalize(ledger: &[Py], trades: &[Py]) -> Result<Fetched, AppError> {
     let terms = trade_terms(trades)?;
     let (mut lines, mut booked) = (vec![], BTreeSet::new());
     for (index, row) in ledger.iter().enumerate() {

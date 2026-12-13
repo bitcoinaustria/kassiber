@@ -48,29 +48,12 @@ crates/reports/src/export.rs|csv_exports_follow_the_python_report_writer|assert!
 crates/wallets/src/coverage/tests.rs|a_fifo_in_place_of_the_remembered_file_never_blocks_a_read|assert!(std::process::Command::new("mkfifo")
 # Development tools that never ship: the mutation runner (git ls-files, cargo
 # test in its scratch tree, killing its own timed-out child), the repository
-# contract test's git ls-files, and the session recorder and replay (the real
-# product binary behind the shim, the replayed binary in its own user and
-# mount namespace, signals the recording forwarded).
-crates/repo-checks/tests/test_data_lock.rs|locked_files_are_ignored_and_not_tracked|let tracked = Command::new("git")
+# contract test's git ls-files.
 # The notarization workflow step under local git/gh mocks only; no network.
 crates/repo-checks/tests/macos_candidate_workflow.rs|run|let mut command = Command::new("/bin/bash");
 crates/mutation-check/src/runner.rs|worktree_files|let output = Command::new("git")
 crates/mutation-check/src/runner.rs|run_command|let _ = Command::new("kill").arg("-9").arg(id.to_string()).status();
 crates/mutation-check/src/runner.rs|cargo|let mut command = Command::new("cargo");
-crates/mutation-check/src/runner.rs|commands_time_out|let mut command = Command::new("sleep");
-crates/session-replay/src/bin/session-shim.rs|main|let mut command = Command::new(real);
-crates/session-replay/src/replay.rs|replay|let mut command = Command::new(&unshare);
-crates/session-replay/src/replay.rs|replay|let mut command = Command::new(binary);
-crates/session-replay/src/replay.rs|replay|let _ = Command::new("kill")
-# The descriptor hand-over test reads its pipes through bash; local only.
-crates/session-replay/tests/handover.rs|swapped_sources_and_targets_keep_their_contents|let mut command = Command::new("/bin/bash");
-crates/session-replay/tests/handover.rs|filled_pipes_do_not_leak_into_other_children|let output = Command::new("/bin/bash")
-# Coverage for replays: `llvm-profdata merge` (or $LLVM_PROFDATA) folds a
-# session's raw counters into one profile; local files only.
-crates/session-replay/src/bin/session-replay.rs|merge_profile|let _ = std::process::Command::new(tool)
-# A replay's last step inside its namespace: exec the replayed binary with
-# its recorded argv[0] (unshare cannot set it).
-crates/session-replay/src/bin/session-replay.rs|exec_as|let error = std::process::Command::new(program)
 # Black-box tests that run the product binary they were built with
 # (CARGO_BIN_EXE_kassiber) on a disposable data root, never the account's,
 # under the test no-egress guard (loopback fakes only) or a replayed tape. The desk's `sh`
@@ -153,6 +136,4 @@ crates/kassiber-desktop/src/osleaks/backup.rs|marks_are_set_on_existing_items_an
 crates/test-support/src/lib.rs|write_executable|let mut writer = Command::new("/bin/sh")
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new("/bin/sh").arg("-c").arg(":").status().unwrap();
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new(&script).output()
-crates/test-support/tests/write_executable.rs|rewriting_a_script_replaces_it_with_owner_only_permissions|let output = Command::new(&script).output().unwrap();
-crates/repo-checks/src/lib.rs|tracked_files|let output = Command::new("git")
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))

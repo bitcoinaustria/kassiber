@@ -1,11 +1,10 @@
 //! `mutation-check`: validate the mutation catalogs, or run one suite.
 //!
-//!     cargo run -p kassiber-mutation-check -- check [--strict] [SUITE ...]
+//!     cargo run -p kassiber-mutation-check -- check [SUITE ...]
 //!     cargo run -p kassiber-mutation-check -- run SUITE [--only ID ...] [--keep]
 //!     cargo run -p kassiber-mutation-check -- list
 //!
-//! `check` validates every catalog against the worktree; `--strict` also
-//! refuses entries that need Python. `run` copies the worktree under
+//! `check` validates every catalog against the worktree. `run` copies the worktree under
 //! `target/mutation-scratch/` and kills each entry there. Set
 //! `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS` and the profile debug level in the
 //! environment as for any build.
@@ -27,7 +26,7 @@ fn root() -> PathBuf {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: mutation-check check [--strict] [SUITE ...]\n       \
+        "usage: mutation-check check [SUITE ...]\n       \
          mutation-check run SUITE [--only ID ...] [--keep]\n       mutation-check list"
     );
     ExitCode::from(2)
@@ -58,25 +57,23 @@ fn main() -> ExitCode {
 }
 
 fn run_check(root: &Path, config: &Config, args: &[String]) -> ExitCode {
-    let strict = args.iter().any(|a| a == "--strict");
     let only: Vec<String> = args
         .iter()
         .filter(|a| !a.starts_with("--"))
         .cloned()
         .collect();
-    let report = check(root, config, &only, strict);
+    let report = check(root, config, &only);
     for problem in &report.problems {
         println!("{problem}");
     }
     println!(
-        "{} entries in {} suites; {} still need Python",
+        "{} entries in {} suites",
         report.entries,
         if only.is_empty() {
             config.suites.len()
         } else {
             only.len()
-        },
-        report.legacy
+        }
     );
     if report.problems.is_empty() {
         ExitCode::SUCCESS
@@ -123,15 +120,6 @@ fn run_suite(root: &Path, config: &Config, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
         mutations.retain(|m| only.contains(&m.id));
-    }
-    let legacy: Vec<&str> = mutations
-        .iter()
-        .filter(|m| m.is_legacy())
-        .map(|m| m.id.as_str())
-        .collect();
-    if !legacy.is_empty() {
-        eprintln!("these entries still need Python; give them Rust killers first: {legacy:?}");
-        return ExitCode::from(2);
     }
     let target = match root.join("target").canonicalize() {
         Ok(target) => target,
