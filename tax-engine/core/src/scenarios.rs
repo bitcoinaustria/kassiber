@@ -143,6 +143,9 @@ impl Variant {
             .method
             .ok_or_else(|| invalid("Choose a supported method."))?;
         let scope = p.pool_scope;
+        // The private replay copy carries the effective scope even when
+        // the user supplied only a schedule or a lot election.
+        self.pool = Some(scope);
         let at = matches!(p.country, request::Country::At { .. });
         let lot = |m| matches!(m, Method::Fifo | Method::Lifo | Method::Hifo | Method::Lofo);
         if method == Method::MovingAverageAt && !at
@@ -381,6 +384,7 @@ impl Variant {
             asset: parsed.asset.clone(),
             entries: Cow::Borrowed(&parsed.entries),
         })?;
+        crate::engine::check_us_global_scope(&prepared, country, scope)?;
         let basis: Vec<_> = prepared
             .lots
             .iter()

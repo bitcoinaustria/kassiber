@@ -473,7 +473,7 @@ const US_WALLET_SCOPE_FROM: i64 = 20_089;
 /// A US book on the global scope may not dispose of anything from 2025:
 /// the move to per-wallet identification (Rev. Proc. 2024-28) is not
 /// modelled, so it fails closed rather than carry universal lots across.
-fn check_us_global_scope(
+pub(crate) fn check_us_global_scope(
     prepared: &PreparedAsset,
     country: Country,
     scope: PoolScope,

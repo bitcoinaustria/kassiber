@@ -524,10 +524,13 @@ fn pass(
         .map(|(lot, &entry)| (entry, lot))
         .collect();
 
-    // Every visible entry by instant: acquisitions, moves, then disposals,
-    // each kind in entry order.
+    // A wallet move can fund a same-instant disposal. Global simulations
+    // instead follow PreparedAsset's order of disposals before move fees.
+    let global = scenario.is_some_and(|(_, v)| v.pool == Some(crate::model::PoolScope::Global));
     let rank = |kind: EntryKind| match kind {
         EntryKind::In => 0,
+        EntryKind::Intra if global => 2,
+        EntryKind::Out if global => 1,
         EntryKind::Intra => 1,
         EntryKind::Out => 2,
     };

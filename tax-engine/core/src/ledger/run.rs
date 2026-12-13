@@ -152,7 +152,7 @@ impl<'a> Book<'a> {
         Self::with_scenario(request, None)
     }
 
-    fn with_scenario(
+    pub(super) fn with_scenario(
         request: &'a LedgerRequest,
         scenario: Option<&'a crate::scenarios::Variant>,
     ) -> EngineResult<Self> {
@@ -762,6 +762,14 @@ pub(crate) fn compute(
         .map_err(|error| StagedError::new(Stage::ComputeMulti, error))?;
     let assets = match multi {
         Ok(outputs) => {
+            // Note-based swap pairs can reach this runner even when the
+            // request had no explicit pairs. It has no wallet-scoped pass.
+            if book.scenario.is_some() && policy.pool_scope != crate::model::PoolScope::Global {
+                return Err(StagedError::new(
+                    Stage::ComputeMulti,
+                    EngineError::value("Cannot compare wallet pools across Austrian swap links."),
+                ));
+            }
             // The adapter takes each asset's result from the hook's mapping
             // (`:1355-1371`). The runner returns one per asset, in order, so
             // no asset can be missing from it.

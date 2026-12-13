@@ -760,6 +760,90 @@ mod tests {
     }
 
     #[test]
+    fn replay_respects_global_order_and_country_boundaries() {
+        let q = 100_000_000_000;
+        let mut rows = vec![
+            row(
+                "low",
+                "A",
+                "inbound",
+                "2024-01-01",
+                q,
+                json!({"rate":"20000E0"}),
+            ),
+            row(
+                "high",
+                "A",
+                "inbound",
+                "2024-02-01",
+                q,
+                json!({"rate":"80000E0"}),
+            ),
+            row(
+                "sold",
+                "A",
+                "outbound",
+                "2024-03-01",
+                q,
+                json!({"rate":"100000E0"}),
+            ),
+        ];
+        rows.extend(legs(
+            "m",
+            "A",
+            "B",
+            "2024-03-01",
+            q / 2,
+            json!({"fee_msat":q/10}),
+        ));
+        let base = request(json!("fifo"), "FIFO", rows, vec![pair("m")]);
+        let schedule =
+            serde_json::from_value(json!({"name":"future","from_year":{"2027":"hifo"}})).unwrap();
+        let preview = crate::scenarios::replay(&base, &schedule).unwrap();
+        assert_eq!(
+            serde_json::to_value(preview.ledger.entries).unwrap(),
+            run(&base)["entries"]
+        );
+        let us = book_request(
+            json!({"kind":"us"}),
+            json!("fifo"),
+            "FIFO",
+            vec![
+                row("buy", "A", "inbound", "2024-01-01", q, json!({})),
+                row("sell", "A", "outbound", "2025-01-01", q, json!({})),
+            ],
+            vec![],
+        );
+        assert!(crate::scenarios::replay(&us, &schedule).is_err());
+        let at = austrian(
+            "moving_average_at",
+            vec![
+                row("buy", "A", "inbound", "2024-01-01", q, json!({})),
+                row(
+                    "swap-out",
+                    "A",
+                    "outbound",
+                    "2024-02-01",
+                    q,
+                    json!({"text":"at_swap_link=swap"}),
+                ),
+                row(
+                    "swap-in",
+                    "L",
+                    "inbound",
+                    "2024-02-01",
+                    q,
+                    json!({"asset":"LBTC","text":"at_swap_link=swap"}),
+                ),
+            ],
+            vec![],
+        );
+        let wallet = serde_json::from_value(json!({"name":"local","pool":"wallet"})).unwrap();
+        assert!(ledger(&at).is_ok());
+        assert!(crate::scenarios::replay(&at, &wallet).is_err());
+    }
+
+    #[test]
     fn variants_replay_identical_inputs_with_wallet_elections_and_calendar_rules() {
         let q = 100_000_000_000;
         let rows = vec![
