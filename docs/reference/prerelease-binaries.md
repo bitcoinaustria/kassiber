@@ -199,7 +199,8 @@ agent tooling) and package it around the sidecar the CLI leg built and smoked:
   checked by SHA-256; the script refuses to build an AppImage without an
   explicit runtime file, so appimagetool never fetches one itself. Nothing
   display- or GPU-related is bundled: the Wayland client, xkbcommon and the
-  Vulkan loader come from the host.
+  Vulkan loader come from the host. The desktop also links to the host’s
+  libudev and libusb 1.0 for USB account reads.
 - Windows (`windows-2022`, which has WiX v3 and NSIS; `windows-2025` lacks
   NSIS): `crates/kassiber-desktop/packaging/windows/build-installers.sh`
   writes the MSI and the NSIS setup. The MSI keeps the Tauri MSI's upgrade

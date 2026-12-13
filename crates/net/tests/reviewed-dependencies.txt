@@ -10,10 +10,10 @@ fancy-regex
 flate2 rust_backend
 kassiber-ai
 kassiber-cli test-probe
-kassiber-chain
+kassiber-chain pro
 kassiber-credentials
 kassiber-custody timing
-kassiber-daemon test-kinds
+kassiber-daemon test-kinds pro
 kassiber-envelope
 kassiber-net test-observer test-support
 kassiber-ownership
@@ -24,7 +24,7 @@ kassiber-pyjson
 kassiber-pytext
 kassiber-rates
 kassiber-release
-kassiber-runtime fake
+kassiber-runtime fake pro
 kassiber-secrets native-keyring test-hooks
 kassiber-store test-hooks test-version
 kassiber-tax-core
@@ -62,7 +62,7 @@ tauri-plugin-notification
 tauri-plugin-single-instance deep-link
 tauri-plugin-window-state
 tempfile
-tokio io-util process time
+tokio io-util process time rt
 typst
 typst-layout
 typst-pdf
@@ -82,7 +82,8 @@ toml_edit parse
 age
 tar
 uuid
-bitcoin
+bitcoin base64 secp-recovery
+qr_code
 # Existing locked pure hash algorithms; transfer UUIDv5 uses SHA-1, no transport.
 bitcoin_hashes
 miniscript
@@ -92,7 +93,7 @@ kassiber-setup
 kassiber-transactions test-harness
 kassiber-transfers test-harness
 kassiber-imports
-kassiber-wallets test-harness
+kassiber-wallets test-harness pro
 kassiber-workspace
 # Stored-journal reports: SQLite/Decimal/JSON only; no transport or process API.
 kassiber-reports
@@ -174,3 +175,13 @@ wgpu std wgsl
 bytemuck derive
 miniz_oxide
 dispatch2
+# Native USB account reads in both editions, signing in Pro only. No polling service, emulators or online PIN unlock.
+async-hwi bitbox coldcard jade rustls-no-provider ledger specter
+trezor-client bitcoin
+# Pro PSBT conversion. Both editions use UR transport, QR decoding and Linux camera.
+psbt-v2
+ur
+minicbor alloc
+image png jpeg
+quircs
+v4l

@@ -14,6 +14,8 @@ Requires:       glibc >= 2.35
 # The libraries the desktop app (crates/kassiber-desktop, Rune) loads, by soname so Fedora and
 # openSUSE resolve them alike: fontconfig (linked), and the display stack winit and wgpu open at
 # run time. Keep in step with crates/kassiber-desktop/packaging/linux/debian/control.in.
+Requires:       libusb-1.0.so.0()(64bit)
+Requires:       libudev.so.1()(64bit)
 Requires:       libfontconfig.so.1()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
 Requires:       libxkbcommon-x11.so.0()(64bit)

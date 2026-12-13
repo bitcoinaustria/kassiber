@@ -431,9 +431,9 @@ dependencies = [
 
 [[package]]
 name = "bdk_wallet"
-version = "3.2.1"
+version = "4.0.0-alpha.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a15477ebc2798b7715aa03051e08d715e1f71f6dbcfdf9c065d1c7f0194ed8d4"
+checksum = "fa0030ecfb4d246255069763c92a49d9ed82cd9222fbcf8b94b123658ea683ba"
 dependencies = [
  "bdk_chain",
  "bdk_tx",

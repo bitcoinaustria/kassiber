@@ -17,7 +17,11 @@ fn bdk_wallet_uses_pinned_pure_state_without_transport_or_file_store() {
         .unwrap();
     assert!(output.status.success());
     let tree = String::from_utf8(output.stdout).unwrap();
-    for required in ["bdk_wallet v3.2.1", "bdk_chain v0.23.4", "bdk_core v0.6.4"] {
+    for required in [
+        "bdk_wallet v4.0.0-alpha.0",
+        "bdk_chain v0.23.4",
+        "bdk_core v0.6.4",
+    ] {
         assert!(
             tree.lines()
                 .any(|line| line == required || line == format!("{required} (*)")),

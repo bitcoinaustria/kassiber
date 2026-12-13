@@ -83,7 +83,7 @@ third-party package or runtime requirement is added.
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
 | `getrandom` | `0.4.3` (exact) | OS randomness for Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
-| `bdk_wallet` | `=3.2.1` | Native in-memory watch-only wallet state and indexing, behavior pinned by the bdkpython-era goldens; standard library and descriptor parsing alone cannot reproduce BDK's update model. No BDK storage or connector features | MIT OR Apache-2.0 |
+| `bdk_wallet` | `=4.0.0-alpha.0` | In-memory wallet state, indexing and Pro PSBT construction. This release keeps only public descriptors in the wallet and removes its built-in signer. No BDK storage or connector features | MIT OR Apache-2.0 |
 | `bdk_chain` | `=0.23.4` | Native graph, chain checkpoints and changeset merging; fetched data comes through Kassiber's consent-bound clients | MIT OR Apache-2.0 |
 | `bdk_core` | `=0.6.4` | Exact BDK script requests, transaction updates and confirmation anchors; keeps the native observer's update contract pinned by the recorded goldens | MIT OR Apache-2.0 |
 | `ahash` | `0.8.12` (transitive) | BDK's pinned graph/index hash tables require this hasher; selected by the matching SDK rather than a new application API | MIT OR Apache-2.0 |
@@ -162,6 +162,14 @@ of the lockfile. The app embeds DM Sans and JetBrains Mono (SIL OFL 1.1,
 | `serde` / `serde_json` | `1` | The daemon's JSONL protocol and the app's preference files | MIT OR Apache-2.0 |
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
 | `miniz_oxide` | `0.8.9` (already locked) | Raw DEFLATE for BBQR wallet-material scans; the standard library has no inflater | MIT OR Zlib OR Apache-2.0 |
+| `qr_code` / `base64` via `bitcoin` | `=2.0.0` / `0.21.7` | Local wallet QR encoding and Pro PSBT exchange including Base64 files. No device discovery or network support. | MIT OR Apache-2.0 |
+| `psbt-v2` | `=0.4.0` | Pro BIP370 conversion for compatible wallet files | CC0-1.0 |
+| `ur` / `minicbor` | `=0.5.2` / `2.3.1` | Wallet BC-UR multipart transport and CBOR registry data | MIT / BlueOak-1.0.0 |
+| `image` / `quircs` | `0.25.10` / `=0.10.3` | Local PNG and JPEG input and QR decoding | MIT OR Apache-2.0 / MIT |
+| `v4l` | `=0.14.0` | Linux camera capture on explicit scan | MIT |
+| `async-hwi` | `=0.0.35` | Public account reads and Pro signing via hardware wallet protocols, HID and serial transports. Include the [license](crates/kassiber-desktop/packaging/licenses/ASYNC-HWI-LICENSE) with desktop distributions. | BSD-3-Clause |
+| `trezor-client` | `=0.1.6` | Trezor Bitcoin protocol and WebUSB transport, outside async-hwi's supported families | CC0-1.0 |
+| `bitcoin` / `tokio` | `0.32` / `1` | BIP32 account import, Pro PSBT exchange and asynchronous device runtime | CC0-1.0 / MIT |
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 The transitive tree for the shipped targets (macOS arm64, Linux x86-64 and

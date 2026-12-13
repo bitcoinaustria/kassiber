@@ -185,7 +185,8 @@ scripts/replay-sessions.sh --only test_cli_smoke
 
 Desktop app checks, from `crates/kassiber-desktop/` (see its
 [README](crates/kassiber-desktop/README.md); Linux builds need `pkg-config`,
-`libfontconfig1-dev` and `libwayland-dev`):
+`libfontconfig1-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libudev-dev`,
+`libusb-1.0-0-dev`, `libclang-dev` and `linux-libc-dev`):
 
 ```sh
 packaging/ci/rune-checks.sh --skip-scenes   # fmt, clippy with and without tooling, tests

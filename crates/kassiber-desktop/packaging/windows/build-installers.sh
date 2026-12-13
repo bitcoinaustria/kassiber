@@ -37,6 +37,7 @@ mkdir -p "$stage/binaries" "$stage/bin" "$stage/windows" "$output"
 # Absolute: makensis resolves OutFile from the script's directory, not the working one.
 output="$(cd "$output" && pwd)"
 cp "$rune_bin" "$stage/kassiber-ui.exe"
+cp "$here/../licenses/ASYNC-HWI-LICENSE" "$stage/ASYNC-HWI-LICENSE.txt"
 cp "$kassiber_bin" "$stage/binaries/kassiber-cli-x86_64-pc-windows-msvc.exe"
 cp "$build_info" "$stage/binaries/BUILD_INFO.json"
 # The PATH entry runs a native copy, so cmd.exe never reparses arguments.

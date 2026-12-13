@@ -9,6 +9,10 @@ corresponding repository is live and its candidate can be verified.
 This document records the packaging boundary and rollout order. `TODO.md`
 remains the execution backlog.
 
+Desktop deb and RPM packages require libudev and libusb 1.0. AppImage users
+also need these host libraries. Opening the catalog does not enumerate
+devices. USB permissions are needed only for an explicit device action.
+
 ## Frozen TLS trust
 
 The Linux CLI and AppImage sidecar (the Rust binary, previously a
