@@ -125,7 +125,12 @@ fn effect(change: &Value) -> Result<Value> {
     let mut income = None;
     let mut sums = [Decimal::zero(), Decimal::zero()];
     for (side, sum) in ["before", "after"].into_iter().zip(&mut sums) {
-        for leg in array(&change[side]) {
+        let legs = array(&change[side]);
+        let adjusted = legs.iter().any(|d| d["kind"] == "adjusted_disposal");
+        for leg in legs {
+            if adjusted && leg["kind"] == "disposal" {
+                continue;
+            }
             let receipt = leg["kind"] == "income";
             if *income.get_or_insert(receipt) != receipt {
                 return Ok(Value::Null);
@@ -158,6 +163,34 @@ mod tests {
         assert_eq!(array(&row["before"][1]["lots"]).len(), 25);
         assert_eq!(row["before"][1]["lots_truncated"], true);
         assert_eq!(array(&row["after"][0]["lots"]).len(), 75);
+    }
+
+    #[test]
+    fn adjusted_gain_replaces_the_sum_without_losing_any_matches() {
+        let legs = vec![
+            json!({"kind":"disposal","asset":"BTC","gain":"-3","lots":[{"lot":"a"}]}),
+            json!({"kind":"disposal","asset":"BTC","gain":"-2","lots":[{"lot":"b"}]}),
+        ];
+        let mut figures = Figures {
+            gain: Decimal::from(-5),
+            income: Decimal::zero(),
+            remaining: Decimal::zero(),
+            years: BTreeMap::from([(2024, Decimal::from(-5))]),
+            rows: BTreeMap::from([("sale".into(), legs.clone())]),
+        };
+        figures
+            .adjust(&scenarios::Adjustment {
+                row: "sale".into(),
+                year: 2024,
+                gain_delta: Decimal::from(5),
+                gain: Decimal::zero(),
+                basis: Decimal::from(20),
+                replacements: vec!["new".into()],
+            })
+            .unwrap();
+        assert_eq!(&figures.rows["sale"][..2], &legs);
+        let change = json!({"before":legs,"after":figures.rows["sale"]});
+        assert_eq!(effect(&change).unwrap()["delta"], "5");
     }
 
     #[test]

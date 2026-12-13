@@ -618,6 +618,7 @@ fn pass(
                 {
                     let unit_proceeds =
                         div(&entry.fiat_taxable_amount(), entry.crypto_balance_change())?;
+                    let expense = crate::outputs::sale_expenses(entry, country, &Decimal::from(1))?;
                     for part in holdings
                         .wallets
                         .get(&wallet)
@@ -629,6 +630,10 @@ fn pass(
                             country.is_long_term(&entry.ts, &entries[lots[part.lot].entry].ts)?;
                         let rate = if long { rates.long } else { rates.short };
                         let profit = sub(&unit_proceeds, &holdings.unit_cost[part.lot])?;
+                        let profit = match &expense {
+                            Some(fee) => sub(&profit, fee)?,
+                            None => profit,
+                        };
                         holdings
                             .marginal_cost
                             .insert(part.lot, mul(&profit, &Decimal::from(i64::from(rate)))?);

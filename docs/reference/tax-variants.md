@@ -8,7 +8,10 @@ It does not calculate tax due or determine filing eligibility.
 To start with one sale, select a tax year in **Reports** and
 click **How is this calculated?** on the realized gain or loss. The
 dialog explains one sale at a time. Use **Previous** and **Next** to
-step through sales in that tax year. The annual figure can include
+step through sales in that tax year. This includes withdrawals the
+engine classified as sales. It excludes gifts, donations and transactions
+marked non-taxable. Retry requests the same position in the year, reloading
+the book settings first if the snapshot changed. The annual figure can include
 other entries, such as income and fees.
 
 For lot methods, the highlighted rows show which acquisition portions
@@ -60,9 +63,10 @@ page has loaded. Expand **Changed entries** or **More options** to
 access **Lots and technical IDs** for the lot, wallet and row references.
 Hiding amounts also hides the list and references.
 **Save scenario** records a revision only after the comparison succeeds.
-**History** lists saved scenarios and recent profile changes. Choose
-**Replay** to check one revision independently of other saved rules.
-A revision needs its original policy and inputs. Switching between
+**History** lists saved scenarios ten at a time and recent profile changes.
+Choose **Compare with current book** to apply one saved rule to current
+inputs, even if another saved scenario is stale. Choose **Replay** to
+verify a historical result with its original policy and inputs. Switching between
 views keeps the simulation draft until you return to Reports or leave the page.
 Use the separate [book settings preview](tax.md#book-settings) to change
 a filing choice the registry supports.
@@ -83,6 +87,7 @@ kassiber profiles settings --compare '[{"name":"Book","pool":"global","method":"
 kassiber profiles configure --save-variant '{"name":"Wallet","pool":"wallet","method":"fifo"}' --dry-run
 kassiber profiles configure --save-variant '{"name":"Wallet","pool":"wallet","method":"fifo"}'
 kassiber profiles settings --compare saved
+kassiber profiles settings --compare saved:1
 kassiber profiles settings --compare revision:1
 ```
 
@@ -107,7 +112,7 @@ policy. The shared engine refuses incompatible combinations.
 | `groups` | Arrays of at least two wallet IDs in the wallet scope. Ungrouped wallets remain separate. IDs must be known, labels distinct and groups disjoint. Only the tax inventory is combined. |
 | `specific` | A sale row ID maps to an array of `{"lot":"acquisition-row-id","msat":1000}`. Each positive integer amount must be available at sale time. Include any fee units consumed with the sale. The sum must cover the whole sale. |
 | `from_year` | For example, `{"2024":"fifo","2025":"hifo"}` changes the order from each tax year's start. Unsold portions continue with their original dates and costs. |
-| `minimize_tax` | For example, `{"short":4000,"long":1500}` ranks each sale's lots by unit gain times the applicable assumed marginal rate in basis points (0–10000). It assumes losses receive the same rate. Exact picks take precedence. No future-price, allowance, loss-limit or multi-year optimization is implied. |
+| `minimize_tax` | For example, `{"short":4000,"long":1500}` ranks each sale's lots by unit gain after sale expenses times the applicable assumed marginal rate in basis points (0–10000). It assumes losses receive the same rate. Exact picks take precedence. No future-price, allowance, loss-limit or multi-year optimization is implied. |
 | `periodic_average` | `true` uses the full tax year's acquisitions and opening inventory, with a global pool. |
 | `matching_days` | 0–365. Match the same day first, then purchases in the following window, then pooled inventory. Dates follow the rules calendar, the configured generic calendar or UTC. Future matches only include recorded purchases. |
 | `disposal_order` | Austrian `taxable_first` or `tax_free_first` for Alt/Neu holdings. |
@@ -159,11 +164,15 @@ the baseline. `changed_count` covers all changed realized rows. The
 CLI's first 100 rows in ID order include the underlying lot choices where
 applicable. `truncated` indicates more rows. Changes in holding period,
 loss treatment or tax category can matter even with zero gross delta.
+When a sale has an `adjusted_disposal`, use its basis and gain for the
+entire sale. The other disposal legs show the original matches before
+adjustment and must not be added to that total.
 
 A saved revision records the policy, rules, input version, engine
 version, SHA-256 digests of the projection and comparison, timestamp
 and summary. Saving under the same name appends a revision. `saved`
-uses the latest per name for the same policy. Specific lots and
+uses the latest per name for the same policy. `saved:N` selects just
+revision N under that policy for current inputs. Specific lots and
 portfolio values are bound to their original inputs. `revision:N`
 always checks the recorded inputs and result. A mismatch refuses replay.
 Keep the original book backup and build for older inputs. A digest

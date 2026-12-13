@@ -141,6 +141,9 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
         )
     };
     assert_eq!(to_json(&revision().unwrap()), result);
+    dispatch(&conn,"ui.profiles.update",&from_json(&json!({"profile_id":"p",
+        "expected_input_version":result["input_version"],"expected_snapshot":result["snapshot_sha256"],
+        "save_variant":{"name":"Pick","specific":picks}})).unwrap(),&SystemSources).unwrap();
     let changed=dispatch(&conn,"ui.profiles.update",&from_json(&json!({"profile_id":"p","expected_input_version":result["input_version"],"expected_snapshot":"old","save_variant":chosen})).unwrap(),&SystemSources);
     assert_eq!(changed.unwrap_err().code, "stale_input");
     conn.execute(
@@ -149,6 +152,21 @@ fn same_snapshot_comparison_and_immutable_saved_variants() {
     )
     .unwrap();
     assert_eq!(revision().unwrap_err().code, "stale_input");
+    let compare = |selector: &str| {
+        dispatch(
+            &conn,
+            "ui.profiles.settings",
+            &dict([("profile_id", s("p")), ("compare", s(selector))]),
+            &SystemSources,
+        )
+    };
+    assert_eq!(compare("saved").unwrap_err().code, "stale_input");
+    assert_eq!(compare("saved:3").unwrap_err().code, "stale_input");
+    assert_eq!(
+        to_json(&compare("saved:1").unwrap()),
+        to_json(&read().unwrap())
+    );
+    assert_eq!(compare("saved:4").unwrap_err().code, "validation");
     assert_eq!(
         conn.query_row(
             "SELECT cost_basis_pool_scope FROM profiles WHERE id='p'",
@@ -307,10 +325,17 @@ fn sale_explanations_include_unchanged_sales_and_follow_the_report_calendar() {
         ("a1", "2024-01-01T00:00:00Z", "inbound", "buy"),
         ("a2", "2024-02-01T00:00:00Z", "inbound", "buy"),
         ("a3", "2024-06-30T15:00:00Z", "outbound", "sell"),
-        ("a4", "2025-01-31T15:00:00Z", "outbound", "sell"),
+        ("a4", "2025-01-31T15:00:00Z", "outbound", "withdrawal"),
+        ("a5", "2025-02-01T15:00:00Z", "inbound", "buy"),
+        ("a6", "2025-02-02T15:00:00Z", "outbound", "sell"),
     ] {
         insert_tx(&conn, id, "a", id, false, at, direction, BTC, 0, kind, "{}");
     }
+    conn.execute(
+        "UPDATE transactions SET taxability_override=0 WHERE id='a6'",
+        [],
+    )
+    .unwrap();
     run_journals(&conn);
     let read = |index| {
         to_json(

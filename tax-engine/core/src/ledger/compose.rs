@@ -145,6 +145,7 @@ struct Realized {
     gain_loss: Decimal,
     /// The fragments' expenses, when any has them.
     expenses: Option<Decimal>,
+    sale: bool,
     /// The event is a gift or donation.
     gift: bool,
     /// Why the event's value is not its price.
@@ -408,6 +409,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                         proceeds: num::zero(),
                         gain_loss: num::zero(),
                         expenses: None,
+                        sale: kind == TransactionType::Sell,
                         gift: matches!(kind, TransactionType::Gift | TransactionType::Donate),
                         valuation: entry.country.valuation,
                         fragments: Vec::new(),
@@ -453,6 +455,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                 };
                 Ok(EntryOut::Realized(RealizedOut {
                     entry_type: group.entry_type,
+                    is_sale: group.sale,
                     row: group.row,
                     wallet: group.wallet,
                     asset: group.asset,
@@ -928,6 +931,61 @@ mod tests {
             result.tax_summary[0].gain_loss.0,
             crate::decimal::Decimal::from(40000)
         );
+    }
+
+    #[test]
+    fn assumed_tax_ranks_net_gains_after_a_split_sale_fee() {
+        let q = 100_000_000_000;
+        let base = request(
+            json!("fifo"),
+            "FIFO",
+            vec![
+                row(
+                    "long",
+                    "A",
+                    "inbound",
+                    "2022-01-01",
+                    q + q / 5,
+                    json!({"rate":"50E0"}),
+                ),
+                row(
+                    "short",
+                    "A",
+                    "inbound",
+                    "2024-12-01",
+                    q,
+                    json!({"rate":"80E0"}),
+                ),
+                row(
+                    "sale",
+                    "A",
+                    "outbound",
+                    "2024-12-20",
+                    q,
+                    json!({"rate":"100E0","fee_msat":q/5}),
+                ),
+            ],
+            vec![],
+        );
+        let rules = serde_json::from_value(json!({"name":"net","fee_units":"disposal_before_sale",
+            "minimize_tax":{"long":1000,"short":4000}}))
+        .unwrap();
+        let plan = crate::scenarios::replay(&base, &rules).unwrap();
+        let sale = plan
+            .ledger
+            .entries
+            .iter()
+            .find_map(|e| match e {
+                EntryOut::Realized(d) if d.is_sale => Some(d),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(sale.cost_basis.0, crate::decimal::Decimal::from(80));
+        assert_eq!(
+            sale.expenses.as_ref().unwrap().0,
+            crate::decimal::Decimal::from(20)
+        );
+        assert!(sale.gain_loss.0.is_zero());
     }
 
     #[test]

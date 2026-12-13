@@ -27,13 +27,15 @@ pub(super) fn explain(
         .entries
         .iter()
         .filter_map(|e| match e {
-            EntryOut::Realized(d) if d.entry_type == EntryType::Disposal => Some(d.row.as_str()),
+            EntryOut::Realized(d) if d.entry_type == EntryType::Disposal && d.is_sale => {
+                Some(d.row.as_str())
+            }
             _ => None,
         })
         .collect();
     let mut sales = Vec::new();
     for row in &request.rows {
-        if row.kind == "sell"
+        if !row.taxability_off
             && ids.contains(row.id.as_str())
             && cut.year(row.ts.raw())? == Some(selection.sale_year)
         {
@@ -103,7 +105,11 @@ fn figures(
         let EntryOut::Realized(d) = entry else {
             continue;
         };
-        if d.entry_type != EntryType::Disposal || d.row != row.id || d.asset != row.asset {
+        if !d.is_sale
+            || d.entry_type != EntryType::Disposal
+            || d.row != row.id
+            || d.asset != row.asset
+        {
             continue;
         }
         for (sum, value) in total.iter_mut().zip([

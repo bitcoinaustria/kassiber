@@ -207,6 +207,14 @@ fn cli_and_daemon_share_saved_comparisons() {
         Some(&Value::Bool(false)),
         "{saved:?}"
     );
+    for selector in ["saved:1", "revision:1"] {
+        let single = json(&desk.run(&["profiles", "settings", "--compare", selector], b""));
+        assert_eq!(
+            path(&preview, &["data"]),
+            path(&single, &["data"]),
+            "{selector}: {single:?}"
+        );
+    }
     let mut daemon = Daemon::spawn(&desk, &[]);
     let compared = daemon.step(
         "compare",

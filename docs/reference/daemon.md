@@ -576,11 +576,15 @@ request this field.
 
 The update also accepts integer `max_rate_age_minutes` (1–1440).
 For [planning](tax-variants.md), send `profile_id` and `compare` to
-`ui.profiles.settings`. Pass a scenario array, `saved` or `revision:N`.
+`ui.profiles.settings`. Pass a scenario array, `saved`, `saved:N`
+for one rule against current inputs or `revision:N` for exact replay.
+Specific lots and portfolio values always require the original inputs.
 The desktop can also send `compare: {"sale_year":2024,"index":0}` with
 `expected_input_version` to explain one sale. The zero-based index
 selects a sale in projection order within the capital gains report's
-tax year. The `sale` object gives the count and, when available, the
+tax year. The count and index include only engine-classified sales whose
+taxability has not been turned off. Gifts and donations are excluded.
+The `sale` object gives the count and, when available, the
 active figures, alternative pool figures and per-sale gain difference.
 Each side includes up to 100 lot portions with a truncation flag.
 Remaining basis covers the entire projection. Subsequent reads pass
@@ -596,7 +600,10 @@ another window. Each variant includes its `offset` and full
 `activity.window` gives the block size. The optional projection adds
 `activity.events` keyed by projection row ID, covering the returned
 changes and up to 100 matched source portions per side of each change.
-Further portions set `lots_truncated` on the affected leg. Changes in
+An `adjusted_disposal` gives the sale-wide totals after adjustment. The
+original disposal legs remain available for lot inspection. Activity
+totals use the adjusted amount once. Further portions set `lots_truncated`
+on the affected leg. Changes in
 display limits never change the totals or the canonical ID-ordered digest.
 These lookups use the full projection even beyond the 250 technical
 references. Dates follow the report calendar. The optional clock names

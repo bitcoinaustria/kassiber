@@ -87,6 +87,10 @@ fn read_comparison(
     Ok(codec::from_json(&result?)?)
 }
 
+fn input_bound(rule: &Variant) -> bool {
+    !rule.specific.is_empty() || !rule.portfolio_values.is_empty()
+}
+
 fn compare(
     conn: &Connection,
     args: &Py,
@@ -149,7 +153,10 @@ fn compare(
     } else if save {
         vec![serde_json::from_str(&raw)
             .map_err(|_| invalid("Expected one variant object with a name and supported rules."))?]
-    } else if let Some(rev) = raw.strip_prefix("revision:") {
+    } else if let Some(rev) = raw
+        .strip_prefix("revision:")
+        .or_else(|| raw.strip_prefix("saved:"))
+    {
         let n = rev
             .parse::<u64>()
             .map_err(|_| invalid("Expected a revision number."))?;
@@ -157,9 +164,14 @@ fn compare(
             .iter()
             .find(|v| v["revision"] == n && v["policy"] == policy)
             .ok_or_else(|| invalid("Revision unavailable for this book policy."))?;
-        revision_check = Some(stored.clone());
-        vec![serde_json::from_value(stored["rules"].clone())
-            .map_err(|_| invalid("Invalid stored variant."))?]
+        let variant: Variant = serde_json::from_value(stored["rules"].clone())
+            .map_err(|_| invalid("Invalid stored variant."))?;
+        // A replay always checks the historical result. Reapplying one rule
+        // uses the same input restrictions as comparing all saved rules.
+        if raw.starts_with("revision:") || input_bound(&variant) {
+            revision_check = Some(stored.clone());
+        }
+        vec![variant]
     } else if raw == "saved" {
         let mut latest = BTreeMap::new();
         for v in &saved {
@@ -255,9 +267,7 @@ fn compare(
         let timeline = activity.then(|| activity::timeline(&request));
         for variant in &variants {
             let pinned = revision_check.as_ref().or_else(|| {
-                if raw_saved
-                    && (!variant.specific.is_empty() || !variant.portfolio_values.is_empty())
-                {
+                if raw_saved && input_bound(variant) {
                     saved
                         .iter()
                         .rev()
@@ -429,10 +439,14 @@ impl Figures {
             .rows
             .get_mut(&a.row)
             .ok_or_else(|| invalid("Missing disposal for adjusted basis."))?;
-        let asset = rows.first().map(|r| r["asset"].clone());
-        *rows = vec![
-            json!({"kind":"adjusted_disposal","asset":asset,"gain":amount(&a.gain)?,"basis":amount(&a.basis)?,"replacements":a.replacements}),
-        ];
+        // The adjustment is for the entire sale. Keep each original match
+        // and its holding period, including sales split across several legs.
+        let asset = rows
+            .iter()
+            .find(|r| r["kind"] == "disposal")
+            .ok_or_else(|| invalid("Missing disposal for adjusted basis."))?["asset"]
+            .clone();
+        rows.push(json!({"kind":"adjusted_disposal","asset":asset,"gain":amount(&a.gain)?,"basis":amount(&a.basis)?,"replacements":a.replacements}));
         Ok(())
     }
     fn summary(&self) -> Result<Value> {
