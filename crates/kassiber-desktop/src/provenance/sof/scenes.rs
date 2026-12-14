@@ -128,11 +128,20 @@ pub const SCENES: &[crate::app::Scene] = &[
             c.open.insert("sof-history-trace".into());
         });
     }),
+    ("provenance-sof-story-path", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| {
+            c.change_edition(super::Edition::PaymentPath);
+            c.open.insert("path-options".into());
+        });
+        super::prime(a);
+    }),
     ("provenance-sof-story-layout", |a| {
         story(a);
         super::forward(a);
         with(a, |c| {
-            c.summary_only = false;
+            c.change_edition(super::Edition::Technical);
             c.open.insert("report-options".into());
         });
     }),
@@ -241,14 +250,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-disclose-details", |a| {
         disclose(a, b_tx());
         with(a, |c| {
-            c.summary_only = false;
+            c.change_edition(super::Edition::Technical);
             c.open.insert("preview-details".into());
         });
     }),
     ("provenance-sof-disclose-options", |a| {
         disclose(a, b_tx());
         with(a, |c| {
-            c.summary_only = false;
+            c.change_edition(super::Edition::Technical);
             c.open.insert("report-options".into());
         });
     }),
@@ -260,7 +269,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .map(|r| model::s(r, "id").to_owned())
         });
         with(a, |c| {
-            c.summary_only = false;
+            c.change_edition(super::Edition::Technical);
             c.open.insert("report-options".into());
             if let Some(id) = id {
                 c.recipient = id;
@@ -270,7 +279,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-disclose-graphics", |a| {
         disclose(a, b_tx());
         with(a, |c| {
-            c.summary_only = false;
+            c.change_edition(super::Edition::Technical);
             c.open.insert("print-graphics".into());
         });
     }),

@@ -82,7 +82,13 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         return book.reports(command, &lightning_request(args));
     }
     if command == "reports.source-funds" {
-        return book.reports(command, &source_funds_report_request(args));
+        let mut payload = source_funds_report_request(args);
+        for key in ["recipe_file", "expected_review_fingerprint"] {
+            if let Some(v @ Value::Str(_)) = args.get(key) {
+                kassiber_envelope::set(&mut payload, key, v.clone());
+            }
+        }
+        return book.reports(command, &payload);
     }
     if command.starts_with("source-funds.") {
         if matches!(command, "source-funds.suggest" | "source-funds.assemble") {
@@ -112,6 +118,22 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
                         "max_depth",
                         "max_transactions",
                         "format",
+                    ]
+                    .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
+                ),
+            );
+        }
+        if command == "source-funds.review-context"
+            && matches!(args.get("attachment_id"), Some(Value::Str(_)))
+        {
+            return book.reports(
+                command,
+                &dict(
+                    [
+                        "workspace",
+                        "profile",
+                        "target_transaction",
+                        "attachment_id",
                     ]
                     .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
                 ),

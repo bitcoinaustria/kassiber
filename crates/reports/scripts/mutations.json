@@ -10925,8 +10925,8 @@
   {
     "id": "sof-save-reviewed-diagrams",
     "file": "crates/reports/src/source_funds_review.rs",
-    "find": "set(&mut recipe, \"include_diagrams\", Value::Bool(true))",
-    "replace": "set(&mut recipe, \"include_diagrams\", Value::Bool(false))",
+    "find": "super::source_funds_svg::attach(&mut report)?;",
+    "replace": "let _ = &mut report;",
     "expect_failing": [
       "source_funds_saves_pin_reports_diagrams_fingerprints_receipts_and_all_112_tables"
     ],

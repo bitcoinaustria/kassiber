@@ -1,5 +1,4 @@
-//! A second, wallet-level view of the disclosed graph. It never replaces
-//! the individual allocations. No geometry is used to calculate money.
+//! A single payment path at the selected disclosure level. Geometry never determines money.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -444,7 +443,124 @@ pub(super) fn overview(
     }
     Some(Section {
         page_break: true,
-        lead: t("sof.journey_guide").into(),
-        ..section("journey", t("sof.journey"), blocks)
+        lead: if legs.len() == 1 {
+            String::new()
+        } else {
+            t("sof.journey_guide").into()
+        },
+        ..section("journey", t("sof.path.title"), blocks)
     })
+}
+
+/// Only the frozen coarse route and already disclosed endpoint totals enter
+/// this diagram. No names, graph IDs, topology, or hidden weights are read.
+pub(super) fn compact(
+    route: &Value,
+    origin: (&str, String),
+    destination: (&str, String),
+    lang: Lang,
+    sats: bool,
+    detailed: bool,
+) -> Option<Vec<Block>> {
+    let kind = text(route, "route");
+    let parallel = match kind.as_str() {
+        "parallel" => true,
+        "ordinary" | "shared" => false,
+        _ => return None,
+    };
+    let t = |key: &str| lang.t(key);
+    let amounts = value(route, "amounts");
+    let weighted = parallel && detailed && truthy(amounts);
+    let mut width = if parallel { 0.5 } else { 1.0 };
+    let mut annotation = String::new();
+    if weighted {
+        let amount = |key| {
+            py_str(value(amounts, key))
+                .parse::<u64>()
+                .ok()
+                .filter(|v| *v > 0)
+        };
+        let shared = amount("shared_msat")?;
+        let ordinary = amount("ordinary_msat")?;
+        width = shared as f64 / shared.checked_add(ordinary)? as f64;
+    } else if parallel {
+        annotation = t("sof.path.schematic").into();
+    }
+    let display = |key| {
+        if weighted {
+            let amount = exact_quantity(value(amounts, key), sats, lang).display(lang);
+            format!("{amount} {}", if sats { "sats" } else { "BTC" })
+        } else {
+            String::new()
+        }
+    };
+    if weighted {
+        annotation = lang.tf("sof.path.before_fee", &[("fee", &display("fee_msat"))]);
+    }
+    let center = if parallel { 0.5 } else { 0.0 };
+    let mut nodes = vec![
+        Stop {
+            x: 0,
+            y: center,
+            height: 1.,
+            name: origin.0.into(),
+            reference: origin.1,
+            style: "source",
+        },
+        Stop {
+            x: 2,
+            y: center,
+            height: 1.,
+            name: destination.0.into(),
+            reference: destination.1,
+            style: "target",
+        },
+    ];
+    let mut bands = vec![];
+    let mut offset = -0.5;
+    for row in 0..if parallel { 2 } else { 1 } {
+        let (style, label, portion, caption) = if row == 1 {
+            (
+                "wallet",
+                t("sof.path.other"),
+                1. - width,
+                display("ordinary_msat"),
+            )
+        } else if kind == "ordinary" {
+            ("wallet", t("sof.transfer"), 1., String::new())
+        } else {
+            ("shared", t("sof.shared"), width, display("shared_msat"))
+        };
+        let y = row as f64;
+        let edge = center + (offset + portion / 2.) * 0.42;
+        nodes.push(Stop {
+            x: 1,
+            y,
+            height: portion,
+            name: label.into(),
+            reference: caption,
+            style,
+        });
+        for (x, start, end) in [(0, edge, y), (1, y, edge)] {
+            bands.push(Band {
+                x,
+                start,
+                end,
+                width: portion,
+                style,
+            });
+        }
+        offset += portion;
+    }
+    let mut blocks = vec![Block::Sankey(Sankey {
+        columns: 3,
+        rows: if parallel { 2 } else { 1 },
+        nodes,
+        bands,
+        legend: vec![],
+    })];
+    if !annotation.is_empty() {
+        blocks.push(note(annotation));
+    }
+    Some(blocks)
 }

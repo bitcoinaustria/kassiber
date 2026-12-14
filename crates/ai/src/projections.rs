@@ -34,13 +34,14 @@ const ARGUMENTLESS: [&str; 12] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 9] = [
+const SOURCE_FUNDS_READS: [&str; 10] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
     "ui.source_funds.sources.list",
     "ui.source_funds.links.list",
     "ui.source_funds.evidence.list",
+    "ui.source_funds.evidence.inspect",
     "ui.source_funds.coverage",
     "ui.source_funds.cases.list",
     "ui.source_funds.bank_lines.suggest",
@@ -59,6 +60,11 @@ const COMMERCIAL_READS: [&str; 5] = [
 // Evidence grades, attribution and the shared-transaction flag belong in
 // the report. Raw observation data and outpoint sets stay in the book.
 const SOURCE_FUNDS_REDACTED_KEYS: &[&str] = &[
+    "local_candidates",
+    "holder_review",
+    "holder_digests",
+    "local_reuse",
+    "original_filename",
     "source_url",
     "stored_relpath",
     "file",
@@ -182,8 +188,31 @@ pub fn redact_source_funds_for_ai(value: &Value) -> Value {
         matches!(key, Key::Str(name) if SOURCE_FUNDS_REDACTED_KEYS.iter().any(|drop| name.is(drop)))
             || evidence_key_is_sensitive(key)
     });
+    redact_attachment_labels(&mut result);
     project_source_funds_rounds(&mut result, &BTreeSet::new());
     result
+}
+
+fn redact_attachment_labels(row: &mut Value) {
+    match row {
+        Value::Dict(fields) => {
+            if fields
+                .iter()
+                .any(|(key, _)| key == &Key::from("attachment_type"))
+            {
+                fields.retain(|(key, _)| key != &Key::from("label"));
+            }
+            for (_, v) in fields {
+                redact_attachment_labels(v);
+            }
+        }
+        Value::List(items) => {
+            for item in items {
+                redact_attachment_labels(item);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The report and simplified flow repeat each round. Keep the amounts and

@@ -96,6 +96,20 @@ pub fn execute(
     args: &Value,
     sources: &dyn Sources,
 ) -> Result<Value> {
+    if command == "reports.source-funds" && truthy(value(args, "recipe_file")) {
+        let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+        let mut recipe = super::source_funds_review::read_recipe(value(args, "recipe_file"))?;
+        for key in ["target_transaction", "expected_review_fingerprint"] {
+            replace(&mut recipe, key, value(args, key).clone());
+        }
+        return super::source_funds_review::save_reviewed_case(
+            conn,
+            &profile,
+            &recipe,
+            label(args),
+            sources,
+        );
+    }
     if command.starts_with("ui.") {
         if !matches!(args, Value::Null | Value::Dict(_)) {
             return Err(AppError::new("validation", "daemon args must be an object")
@@ -124,6 +138,12 @@ pub fn execute(
                 sources,
             );
         }
+    }
+    if get(args, "statement").is_some() || truthy(value(args, "expected_review_fingerprint")) {
+        return Err(AppError::new(
+            "validation",
+            "Review the statement and supply its fingerprint and recipe before saving",
+        ));
     }
     crate::export::admitted(conn, || save_unreviewed(conn, command, args, sources))
 }

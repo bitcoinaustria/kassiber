@@ -345,7 +345,16 @@ fn python_catalog() -> Value {
                 panic!("omission choices")
             };
             choices.push(Value::Str("identifying_details".into()));
+            choices.push(Value::Str("intermediate_details".into()));
             arguments.push(grades.clone());
+            arguments.push(kassiber_pytext::loads(r#"{"name":"recipe_file","flags":["--recipe-file"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Reviewed JSON recipe for --save-case"}"#).unwrap());
+            arguments.push(kassiber_pytext::loads(r#"{"name":"expected_review_fingerprint","flags":["--expected-review-fingerprint"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Require the exact review-context fingerprint when saving a recipe"}"#).unwrap());
+        }
+        if get(command, "kind") == Some(&Value::Str("source-funds.review-context".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"attachment_id","flags":["--inspect-attachment"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Locally inspect a managed evidence file for this target"}"#).unwrap());
         }
     }
     // Rust-only leaves without a Python sibling are described by their own

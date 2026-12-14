@@ -74,6 +74,10 @@ fn trace(sweep: bool) -> source_funds::StructuralPair {
     let index = json!({"by_script":{(OWN):[{"wallet_id":"w","chain":"bitcoin","network":"main"}]}});
     let rounds = onchain::shared_transactions(&rows, &index).unwrap();
     assert_eq!(rounds.len(), 3);
+    assert_eq!(rounds[&b].network, "main");
+    assert_eq!((rounds[&b].input_count, rounds[&b].output_count), (2, 3));
+    assert_eq!((rounds[&b].inputs.len(), rounds[&b].outputs.len()), (1, 2));
+    assert_eq!(rounds[&c].input_count, 3);
     let resolved = source_funds::Resolved {
         rounds,
         fee_only: [b, d].into_iter().collect(),

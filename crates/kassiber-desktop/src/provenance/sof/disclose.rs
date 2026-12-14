@@ -6,6 +6,7 @@
 use rune::{Color, Cx, El, col, el, row, text};
 use serde_json::Value;
 
+use super::Edition;
 use super::kit::{self, amber};
 use super::model::{self, REVEAL_MODES};
 use super::target::{stage_header, toggle_open};
@@ -68,33 +69,33 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
     let c = app.provenance.sof.case.as_ref().expect("case");
     let report = super::report(app).cloned();
     let r = report.clone().unwrap_or(Value::Null);
+    let mut formats = row().w_full().flex_wrap().gap(tk.r(0.5));
+    for (key, edition) in [
+        ("sof-summary-only", Edition::Overview),
+        ("sof-path", Edition::PaymentPath),
+        ("sof-technical", Edition::Technical),
+    ] {
+        formats = formats.child(
+            crate::ui::chip(tk, key, &t(edition.label()), c.edition == edition)
+                .on_press(move |a: &mut App| case(a).change_edition(edition)),
+        );
+    }
     let choice = kit::bordered(tk)
         .px(tk.r(0.875))
         .py(tk.r(0.75))
         .gap(tk.r(0.5))
-        .child(kit::checkbox(
-            tk,
-            "sof-summary-only",
-            c.summary_only,
-            &t("sourceFunds:review.summaryOnly"),
-            |a| {
-                let c = case(a);
-                c.summary_only = !c.summary_only;
-                c.summary_target_id = false;
-                c.reviewed_fingerprint = None;
-            },
-        ))
+        .child(formats)
         .child(
-            text(t(if c.summary_only {
-                "sourceFunds:review.privateScope"
-            } else {
-                "sourceFunds:review.detailScope"
+            text(t(match c.edition {
+                Edition::Overview => "sourceFunds:review.privateScope",
+                Edition::PaymentPath => "sourceFunds:review.pathScope",
+                Edition::Technical => "sourceFunds:review.detailScope",
             }))
             .font(tk.tsm(400.0))
             .color(tk.muted_fg)
             .wrap(),
         );
-    if c.summary_only {
+    if c.edition.compact() {
         let mut view = col()
             .w_full()
             .gap(tk.r(1.0))
@@ -119,21 +120,95 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                     c.reviewed_fingerprint = None;
                 },
             ));
-            if c.summary_target_id && super::current(app) {
-                let preview = &r["disclosure_preview"];
-                view = if model::arr(preview, "txids").is_empty() {
-                    view.child(
-                        text(t("sourceFunds:review.noTargetId"))
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap(),
-                    )
+        }
+        let preview = &r["disclosure_preview"];
+        if c.edition == Edition::PaymentPath
+            && (r["path_amounts_available"] == true || c.path_amounts)
+        {
+            view = view.child(kit::checkbox(
+                tk,
+                "sof-path-amounts",
+                c.path_amounts,
+                &t("sourceFunds:review.pathAmounts"),
+                |a| {
+                    let c = case(a);
+                    c.path_amounts = !c.path_amounts;
+                    c.reviewed_fingerprint = None;
+                },
+            ));
+            if c.path_amounts && super::current(app) {
+                let amounts = &preview["payment_path"]["amounts"];
+                let caption = if amounts.is_object() {
+                    super::statement::path_values(amounts)
                 } else {
-                    view.child(txid_list(tk, preview))
+                    t("sourceFunds:review.noPathAmounts")
                 };
+                view = view.child(text(caption).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
             }
         }
-        return view;
+        if c.edition == Edition::PaymentPath && !model::arr(&r, "path_candidates").is_empty() {
+            view = view.child(details(
+                app,
+                tk,
+                "path-options",
+                &t("sourceFunds:review.pathOptions"),
+                || {
+                    let mut options = col().w_full().gap(tk.r(0.5));
+                    let nodes = model::arr(&r["graph"], "nodes");
+                    for candidate in model::arr(&r, "path_candidates") {
+                        let id = model::s(candidate, "transaction_id").to_owned();
+                        let Some(node) = nodes.iter().find(|n| model::s(n, "transaction_id") == id)
+                        else {
+                            continue;
+                        };
+                        let role = t(match model::s(candidate, "role") {
+                            "before" => "sourceFunds:review.pathBefore",
+                            "after" => "sourceFunds:review.pathAfter",
+                            _ => "sourceFunds:review.pathTransfer",
+                        });
+                        let label = format!(
+                            "{role} · {} · {} · {} {}",
+                            model::s(node, "wallet"),
+                            model::tx_date(node),
+                            model::amount_input(&node["amount_msat"]),
+                            model::s(node, "asset")
+                        );
+                        options = options.child(kit::checkbox(
+                            tk,
+                            &format!("sof-path-{id}"),
+                            c.reveal_overrides.contains_key(&id),
+                            &label,
+                            move |a| {
+                                let c = case(a);
+                                if c.reveal_overrides.remove(&id).is_none() {
+                                    c.reveal_overrides.insert(id.clone(), "show".into());
+                                }
+                                c.reviewed_fingerprint = None;
+                            },
+                        ));
+                    }
+                    options
+                },
+                true,
+            ));
+        }
+        if super::current(app) {
+            if c.summary_target_id
+                && c.purpose == "existing_transaction"
+                && model::s(&r["target"], "external_id").is_empty()
+            {
+                view = view.child(
+                    text(t("sourceFunds:review.noTargetId"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                );
+            }
+            if !model::arr(preview, "txids").is_empty() {
+                view = view.child(txid_list(tk, preview));
+            }
+        }
+        return view.child(super::statement::view(app, tk, layer));
     }
     let reveal_opts: Vec<(String, String, bool)> = REVEAL_MODES
         .iter()
@@ -376,45 +451,67 @@ fn summary_amounts(app: &App, tk: &Tk, r: &Value) -> El {
         ));
     }
     let breakdown = summary_breakdown(r);
-    if !breakdown.is_empty() {
-        body = body.child(
-            text(t("sourceFunds:review.evidence"))
-                .font(tk.tsm(600.0))
-                .color(tk.fg)
-                .wrap(),
-        );
-    }
     for grade in breakdown {
-        let amount = &grade["amount_msat"];
-        if model::msat(amount).is_some_and(|v| v > 0) {
-            let name = match model::s(grade, "grade") {
-                "owner_at_source" => t("sourceFunds:review.ownerAtSource"),
-                "owner_confirmed" => t("sourceFunds:review.ownerAllocation"),
-                "owner_declared_gap" => t("sourceFunds:journey.roles.owner_declared_gap"),
-                "proven" => t("sourceFunds:journey.roles.proven"),
-                _ => t("sourceFunds:review.untraced"),
-            };
-            body = body.child(entry(name, amount, asset));
+        let key = match model::s(grade, "grade") {
+            "owner_declared_gap" => "sourceFunds:journey.roles.owner_declared_gap",
+            "untraced" => "sourceFunds:review.untraced",
+            "owner_at_source" => "sourceFunds:review.ownerAtSource",
+            "owner_confirmed" => "sourceFunds:review.ownerAllocation",
+            _ => continue,
+        };
+        if model::msat(&grade["amount_msat"]).is_some_and(|v| v > 0) {
+            body = body.child(text(t(key)).font(tk.tsm(500.0)).color(tk.fg).wrap());
         }
     }
-    let summary = &r["disclosure_preview"]["evidence_summary"];
-    if let (Some(total), Some(linked)) = (
-        summary["purchases"].as_u64(),
-        summary["bank_linked"].as_u64(),
-    ) && total > 0
+    if breakdown.is_empty()
+        && r["disclosure_preview"]["evidence_summary"]["purchases"]
+            .as_u64()
+            .unwrap_or_default()
+            == 0
     {
-        body = body.child(line(
-            t("sourceFunds:review.bankPurchases"),
-            tr(
-                "sourceFunds:review.bankCount",
-                &[
-                    ("linked", &linked.to_string()),
-                    ("total", &total.to_string()),
-                ],
-            ),
-        ));
+        return body;
     }
-    body
+    body.child(details(
+        app,
+        tk,
+        "private-checks",
+        &t("sourceFunds:review.evidence"),
+        || {
+            let mut body = col().w_full().gap(tk.r(0.75));
+            for grade in breakdown {
+                let amount = &grade["amount_msat"];
+                if model::msat(amount).is_some_and(|v| v > 0) {
+                    let name = match model::s(grade, "grade") {
+                        "owner_at_source" => t("sourceFunds:review.ownerAtSource"),
+                        "owner_confirmed" => t("sourceFunds:review.ownerAllocation"),
+                        "owner_declared_gap" => t("sourceFunds:journey.roles.owner_declared_gap"),
+                        "proven" => t("sourceFunds:journey.roles.proven"),
+                        _ => t("sourceFunds:review.untraced"),
+                    };
+                    body = body.child(entry(name, amount, asset));
+                }
+            }
+            let summary = &r["disclosure_preview"]["evidence_summary"];
+            if let (Some(total), Some(linked)) = (
+                summary["purchases"].as_u64(),
+                summary["bank_linked"].as_u64(),
+            ) && total > 0
+            {
+                body = body.child(line(
+                    t("sourceFunds:review.bankPurchases"),
+                    tr(
+                        "sourceFunds:review.bankCount",
+                        &[
+                            ("linked", &linked.to_string()),
+                            ("total", &total.to_string()),
+                        ],
+                    ),
+                ));
+            }
+            body
+        },
+        true,
+    ))
 }
 
 /// `DisclosureSummary`.
@@ -1270,7 +1367,11 @@ pub fn export(app: &App, tk: &Tk) -> El {
         .child(stage_header(
             tk,
             &t("sourceFunds:journey.exportTitle"),
-            &t(if c.summary_only {
+            &t(if c.edition.compact() && c.statement.originals() {
+                "sourceFunds:proof.originalWarning"
+            } else if c.edition == Edition::PaymentPath {
+                "sourceFunds:review.pathScope"
+            } else if c.edition.compact() {
                 "sourceFunds:review.privateScope"
             } else {
                 "sourceFunds:journey.exportHint"
@@ -1388,7 +1489,7 @@ pub fn export(app: &App, tk: &Tk) -> El {
             );
         }
     }
-    if c.summary_only {
+    if c.edition.compact() && !c.statement.originals() {
         if let Some(report) = super::report(app) {
             let preview = &report["disclosure_preview"];
             if !model::arr(preview, "txids").is_empty() {
@@ -1400,7 +1501,7 @@ pub fn export(app: &App, tk: &Tk) -> El {
             "sof-export-pdf-card",
             None,
             &t("sourceFunds:workstation.sourceoffundsPdf"),
-            Some(t("sourceFunds:review.summaryOnly")),
+            Some(t(c.edition.label())),
             pdf,
         ));
     }
@@ -1443,6 +1544,22 @@ pub fn export(app: &App, tk: &Tk) -> El {
                 .wrap_anywhere(),
         );
     }
+    if c.edition.compact() {
+        if let Some(report) = super::report(app) {
+            let preview = &report["disclosure_preview"];
+            if !model::arr(preview, "txids").is_empty() {
+                zip = zip.child(txid_list(tk, preview));
+            }
+        }
+        return out.child(kit::card(
+            tk,
+            "sof-export-zip-card",
+            None,
+            &t("sourceFunds:workstation.evidenceBundle"),
+            Some(t(c.edition.label())),
+            zip,
+        ));
+    }
     let cards = vec![
         kit::card(
             tk,
@@ -1477,6 +1594,39 @@ pub fn export(app: &App, tk: &Tk) -> El {
 mod tests {
     use super::super::{Case, Draft, preview_args};
     use super::*;
+    #[test]
+    fn payment_path_is_an_independent_disclosure_choice() {
+        let mut c = Case::new(&Draft::default(), "tx");
+        c.summary_target_id = true;
+        c.change_edition(Edition::PaymentPath);
+        assert_eq!(
+            preview_args(&c)["report_options"]["diagram_detail"],
+            "summary"
+        );
+        c.path_amounts = true;
+        assert_eq!(
+            preview_args(&c)["report_options"]["diagram_detail"],
+            "detailed"
+        );
+        c.reveal_overrides.insert("spend".into(), "show".into());
+        c.statement.recipe = serde_json::json!({"documents":[{"release":"original"}],"purchases":[{"share":true}],"sale":{"share":true}});
+        let path = preview_args(&c);
+        assert_eq!(path["reveal_mode"], "labels_only");
+        assert_eq!(
+            path["report_options"]["omit_sections"],
+            serde_json::json!(["identifying_details", "intermediate_details"])
+        );
+        assert_eq!(path["report_options"]["reveal_overrides"]["spend"], "show");
+        c.change_edition(Edition::Technical);
+        assert!(c.reveal_overrides.is_empty());
+        assert!(preview_args(&c).get("statement").is_none());
+        c.change_edition(Edition::PaymentPath);
+        assert!(!c.path_amounts);
+        assert!(!c.statement.originals());
+        assert_eq!(c.statement.recipe["purchases"][0]["share"], false);
+        assert_eq!(c.statement.recipe["sale"]["share"], false);
+        assert_eq!(Case::new(&c.draft(), "tx").edition, Edition::Overview);
+    }
     #[test]
     fn summary_uses_the_frozen_split_without_adding_the_combined_grade() {
         let mut r = serde_json::json!({
@@ -1516,18 +1666,18 @@ mod tests {
         assert_eq!(preview_args(&c)["reveal_mode"], "labels_only");
         c.purpose = "existing_transaction".into();
         assert!(!Case::new(&c.draft(), "tx").summary_target_id);
-        c.summary_only = false;
+        c.change_edition(Edition::Technical);
         assert_eq!(preview_args(&c)["reveal_mode"], "labels_only");
         assert_ne!(preview_args(&c), limited);
         c.reveal_mode = "full".into();
         let restored = Case::new(&c.draft(), "tx");
-        assert!(restored.summary_only);
+        assert_eq!(restored.edition, Edition::Overview);
         assert_eq!(restored.reveal_mode, "labels_only");
     }
     #[test]
     fn layout_only_changes_the_reviewed_pdf_options() {
         let mut c = Case::new(&Draft::default(), "tx");
-        c.summary_only = false;
+        c.change_edition(Edition::Technical);
         assert_eq!(layout(&c), "compliance");
         c.mask_recipient = true;
         c.reveal_mode = "labels_only".into();

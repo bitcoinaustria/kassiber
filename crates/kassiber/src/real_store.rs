@@ -2952,6 +2952,22 @@ impl Book for RealBook {
         })
     }
     fn reports(&mut self, command: &str, args: &Value) -> Result<Value, AppError> {
+        let cli_inspect = command == "source-funds.review-context"
+            && kassiber_envelope::get(args, "attachment_id").is_some_and(kassiber_envelope::truthy);
+        if cli_inspect || command == kassiber_reports::source_funds_inspect::KIND {
+            let paths = context()?
+                .resolve(&ResolveOptions {
+                    data_root: Some(PathBuf::from(&self.data_root)),
+                    ..Default::default()
+                })
+                .map_err(error)?;
+            return kassiber_reports::source_funds_inspect::inspect(
+                self.conn()?,
+                &paths.attachments_root,
+                args,
+                cli_inspect,
+            );
+        }
         if command == kassiber_journals::audit_package::KIND {
             let paths = context()?
                 .resolve(&ResolveOptions {

@@ -329,10 +329,18 @@ pub fn build(
     let explicit = value(args, "reveal_mode");
     let options = disclosure::report_options(value(args, "report_options"))?;
     let limited = disclosure::summary_only(&options);
+    let path = disclosure::payment_path(&options);
+    let hidden = if limited {
+        super::source_funds_path::withheld(inputs, &options)
+    } else {
+        HashSet::new()
+    };
     let purpose = disclosure::report_purpose(value(args, "report_purpose"))?;
     let external = text(&target, "external_id");
     let show_target = explicit == &s("minimal")
         && purpose == "existing_transaction"
+        && !hidden.contains(&external.to_ascii_lowercase())
+        && (!path || super::source_funds_path::eligible(&target, &hidden))
         && external.len() == 64
         && external.bytes().all(|c| c.is_ascii_hexdigit())
         && text(value(&options, "reveal_overrides"), &text(&target, "id")) != "hide";
@@ -348,7 +356,13 @@ pub fn build(
                 .unwrap_or(&Value::Null)
         })?
     };
-    let overrides = value(&options, "reveal_overrides");
+    // Payment-path selections apply only to the separate list of references.
+    // Never pass them into the graph, round or outpoint disclosure machinery.
+    let overrides = if path {
+        &Value::Null
+    } else {
+        value(&options, "reveal_overrides")
+    };
     let target_amount = if matches!(value(args, "target_amount"), Value::Null)
         || value(args, "target_amount") == &s("")
     {
@@ -417,6 +431,7 @@ pub fn build(
     let mut unknown = BTreeMap::<String, (BigInt, String)>::new();
     let mut consumed = HashMap::<String, BigInt>::new();
     let mut selected_rounds = BTreeSet::new();
+    let mut regtest = false;
     let mut derived_history = false;
     let mut txids = BTreeSet::new();
     let mut explorers = BTreeMap::new();
@@ -468,6 +483,10 @@ pub fn build(
             continue;
         };
         let node_id = format!("tx:{id}");
+        if limited && !regtest {
+            regtest = kassiber_custody::source_funds::scope(&json(&tx))
+                .is_some_and(|(chain, network, _, _)| chain == "bitcoin" && network == "regtest");
+        }
         nodes.insert(
             node_id.clone(),
             disclosure::transaction_node(
@@ -879,7 +898,9 @@ pub fn build(
                     source_type,
                     grades::source_backing(
                         backed_by_bank,
-                        !source_attached.is_empty() || !attached.is_empty(),
+                        source_attached
+                            .iter()
+                            .any(super::source_funds_statement::file),
                     ),
                 ));
                 for attachment in source_attached {
@@ -1217,6 +1238,7 @@ pub fn build(
         &mode,
         overrides,
         &target_id,
+        !limited,
     );
     let mut points = BTreeSet::new();
     for round in &rounds {
@@ -1294,10 +1316,12 @@ pub fn build(
         let links = list(preview, "explorer_links")
             .into_iter()
             .filter(|v| {
-                show_target && super::source_funds_explorers::summary_url(v, &target_ref).is_some()
+                !regtest
+                    && show_target
+                    && super::source_funds_explorers::summary_url(v, &target_ref).is_some()
             })
             .collect();
-        let disclosure = dict([
+        let mut disclosure = dict([
             ("evidence_summary", compact_evidence),
             (
                 "target_is_platform",
@@ -1314,7 +1338,11 @@ pub fn build(
                 Value::List(
                     [
                         "names",
-                        "intermediate transfers",
+                        if path {
+                            "individual rounds and unselected transfers"
+                        } else {
+                            "intermediate transfers"
+                        },
                         "bank details",
                         "attachments",
                         "notes",
@@ -1325,6 +1353,19 @@ pub fn build(
                 ),
             ),
         ]);
+        if regtest {
+            replace(&mut disclosure, "regtest", Value::Bool(true));
+        }
+        if path {
+            super::source_funds_path::project(
+                conn,
+                inputs,
+                &mut report,
+                &mut disclosure,
+                &target,
+                &hidden,
+            )?;
+        }
         replace(&mut report, "disclosure_preview", disclosure);
     }
     if truthy(value(args, "include_diagrams")) {
@@ -1339,6 +1380,19 @@ pub fn execute(conn: &Connection, command: &str, args: &Value) -> Result<Value> 
             "not_implemented",
             "Source-funds case saving requires writer admission",
         ));
+    }
+    if command == "ui.source_funds.preview" && get(args, "statement").is_some() {
+        let context =
+            super::source_funds_review::execute(conn, "ui.source_funds.review_context", args)?;
+        let mut report = value(&context, "report").clone();
+        super::source_funds_svg::attach(&mut report)?;
+        return render(command, args, report);
+    }
+    if command == "reports.source-funds"
+        && (truthy(value(args, "recipe_file"))
+            || truthy(value(args, "expected_review_fingerprint")))
+    {
+        return Err(AppError::new("validation","Use source-funds review-context for a recipe preview, or supply --save-case with its fingerprint"));
     }
     let (workspace, profile, recipe) = prepare(conn, command, args)?;
     let report = build(conn, &workspace, &profile, &recipe, None)?;

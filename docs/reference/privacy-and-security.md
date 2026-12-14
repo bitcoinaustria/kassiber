@@ -86,12 +86,23 @@ before sharing. A recipient who opens an external link in a PDF viewer
 sends the transaction ID to the explorer through their browser, independently
 of Kassiber's desktop preferences.
 
-The desktop [Minimal source-of-funds PDF](source-of-funds-review.md#pdf-layouts)
+The desktop [source-of-funds overview](source-of-funds-review.md#pdf-layouts)
 omits all transaction IDs by default. If you include the target ID, only
 an existing link to the matching public explorer can appear with it.
-Custom server names stay out. Amounts and dates can still identify a
+The [payment path](source-of-funds-review.md#payment-path) can include
+individually selected ordinary transfers. The compact diagram groups
+shared transactions. Equal-width bands conceal the split unless the user
+selects branch amounts, which also reveals the last network fee. Exact
+amounts can help identify transactions even without IDs. Publishing both a preparation
+transaction and a later spend may link previously separate histories even
+when the shared rounds themselves are omitted. Each reference can reveal
+other public inputs and outputs. Neither compact layout includes custom
+server names. Amounts and dates can still identify a
 payment. The local case, machine response and diagrams can contain the
-underlying records. An evidence bundle requires a separate detailed review.
+underlying records. Selecting originals for a Minimal bundle shares their
+full contents and metadata. The PDF is the holder’s declaration. The project
+does not authenticate the document or its author. A modified program can
+produce a similar document, including the project link and file hashes.
 
 Every `wallets sync` against any of these sends your addresses (or
 scripthashes, or gap-limit-scanned descriptor scripts) to whoever
@@ -125,6 +136,16 @@ Mitigations, in order of effect:
 4. Prefer `address`-kind wallets over `descriptor`-kind wallets when
    you only care about a fixed set of addresses.
 5. Skip `rates sync` and use `rates set` for manual rate upserts.
+
+## Local source-of-funds evidence
+
+[Inspecting one managed record](source-of-funds-review.md#records-and-holder-statements)
+reads hash-checked bytes only on demand. The local MIME parser does not run
+HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
+with fixed arguments. No provider or mailbox is contacted. Inspection results
+are candidates. The reviewed assignments, file digests and holder statements
+are stored in the local case. An explicitly released original includes its
+entire contents. Sharing a file with chat follows separate provider settings.
 
 ## External requests (complete list)
 

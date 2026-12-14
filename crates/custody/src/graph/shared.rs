@@ -43,6 +43,10 @@ pub struct Leg {
 /// A shared transaction whose own part the book proves.
 #[derive(Clone, Debug)]
 pub struct Shared {
+    /// Full observed transaction dimensions, independent of wallet ownership.
+    pub input_count: usize,
+    pub output_count: usize,
+    pub network: String,
     /// Own inputs and outputs, ordered by outpoint.
     pub inputs: Vec<Leg>,
     pub outputs: Vec<Leg>,
@@ -420,6 +424,9 @@ fn judge_index<R: Row>(
                 return Ok(Err(Unjudged::RowMismatch));
             }
             Ok(Ok(Shared {
+                input_count: inputs.len(),
+                output_count: outputs.len(),
+                network: scope.1.clone(),
                 inputs: own_inputs,
                 outputs: own_outputs,
                 total_fee_msat: all_values.then_some(total),

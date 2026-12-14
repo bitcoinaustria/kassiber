@@ -35,6 +35,8 @@ kassiber-store = { path = "../store" }
 kassiber-transactions = { path = "../transactions" }
 kassiber-wallets = { path = "../wallets" }
 kassiber-xlsx = { path = "../xlsx" }
+# MIME transfer encodings, multipart mail and HTML-to-text without a browser.
+mail-parser = "1.0.5"
 serde_json = "1"
 # std has no SHA-256; saved exports bind the published artifact bytes.
 sha2 = "0.10"

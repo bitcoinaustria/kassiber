@@ -221,45 +221,8 @@ pub enum Block {
     Kpis(Vec<Kpi>),
     Table(Table),
     Chart(Chart),
-    Flow(Flow),
     Sankey(Sankey),
     Note { text: String, accent: bool },
-}
-
-/// A flow diagram: columns of boxes left to right and directed links
-/// between them. Only the PDF draws it; its data is in the report's tables.
-#[derive(Clone, Debug, Default)]
-pub struct Flow {
-    pub columns: Vec<FlowColumn>,
-    pub links: Vec<FlowLink>,
-    pub legend: Vec<Legend>,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowColumn {
-    pub title: String,
-    pub nodes: Vec<FlowNode>,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowNode {
-    pub id: String,
-    pub label: String,
-    pub detail: String,
-    pub amount: String,
-    /// `target`, `source`, `attested`, `hop`, `shared`, `privacy` or `omitted`.
-    pub style: &'static str,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowLink {
-    pub from: String,
-    pub to: String,
-    pub label: String,
-    /// `plain`, `swap`, `gap` or `privacy` (the last two are dashed).
-    pub style: &'static str,
-    /// Stroke width in points.
-    pub weight: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -996,7 +959,16 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                                     "value",
                                     s(f.display.clone().unwrap_or_else(|| f.value.display(lang))),
                                 ),
-                                ("tone", s(if f.accent { "accent" } else { "ink" })),
+                                (
+                                    "tone",
+                                    s(if f.accent {
+                                        "accent"
+                                    } else if f.key == "purchase_total" {
+                                        "total"
+                                    } else {
+                                        "ink"
+                                    }),
+                                ),
                             ])
                         })
                         .collect(),
@@ -1132,71 +1104,6 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
             ])
         }
         Block::Sankey(map) => map.data(),
-        Block::Flow(f) => obj([
-            ("t", s("flow")),
-            (
-                "columns",
-                Value::List(
-                    f.columns
-                        .iter()
-                        .map(|c| {
-                            obj([
-                                ("title", s(c.title.as_str())),
-                                (
-                                    "nodes",
-                                    Value::List(
-                                        c.nodes
-                                            .iter()
-                                            .map(|nd| {
-                                                obj([
-                                                    ("id", s(nd.id.as_str())),
-                                                    ("label", s(nd.label.as_str())),
-                                                    ("detail", s(nd.detail.as_str())),
-                                                    ("amount", s(nd.amount.as_str())),
-                                                    ("style", s(nd.style)),
-                                                ])
-                                            })
-                                            .collect(),
-                                    ),
-                                ),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "links",
-                Value::List(
-                    f.links
-                        .iter()
-                        .map(|l| {
-                            obj([
-                                ("from", s(l.from.as_str())),
-                                ("to", s(l.to.as_str())),
-                                ("label", s(l.label.as_str())),
-                                ("style", s(l.style)),
-                                ("weight", n(l.weight)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "legend",
-                Value::List(
-                    f.legend
-                        .iter()
-                        .map(|l| {
-                            obj([
-                                ("label", s(l.label.as_str())),
-                                ("mark", s(l.mark)),
-                                ("tone", s(l.tone)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]),
         Block::Note { text, accent } => obj([
             ("t", s("note")),
             ("text", s(text.as_str())),
@@ -1210,7 +1117,14 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
     let mut meta = obj([
         ("title", s(doc.title.as_str())),
         ("kicker", s(doc.kicker.as_str())),
-        ("running_title", s(format!("Kassiber  ·  {}", doc.title))),
+        (
+            "running_title",
+            s(if doc.kind == "source_funds" {
+                doc.title.clone()
+            } else {
+                format!("Kassiber  ·  {}", doc.title)
+            }),
+        ),
         ("book", s(doc.book.as_str())),
         ("period", s(doc.period.as_str())),
         (
@@ -1253,8 +1167,15 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             ),
         ),
     ]);
-    if doc.kind == "source_funds" && doc.privacy_mode {
-        kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
+    if doc.kind == "source_funds" {
+        kassiber_envelope::set(
+            &mut meta,
+            "software_credit",
+            s(lang.t("sof.software_credit")),
+        );
+        if doc.privacy_mode {
+            kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
+        }
     }
     // Only a preview country's report has the key, so every other PDF keeps
     // its bytes.
@@ -1532,7 +1453,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
                 Block::Note { text, .. } => {
                     facts.push((String::new(), Cell::Text(text.clone()), None))
                 }
-                Block::Chart(_) | Block::Flow(_) | Block::Sankey(_) => (),
+                Block::Chart(_) | Block::Sankey(_) => (),
             }
         }
         if facts.is_empty() {

@@ -1,8 +1,8 @@
 //! The source-of-funds bundle (`export_bundle` in Python's source-funds
 //! core): the saved case's PDF in the shared report design, the disclosed
 //! evidence files exactly as attached, and `manifest.json` with their
-//! SHA-256 hashes, in one ZIP. Evidence ships only when the case's reveal
-//! mode discloses it (`standard`, `full`).
+//! SHA-256 hashes, in one ZIP. Detailed cases use the reveal mode.
+//! Compact cases require an explicit list of originals.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,7 @@ pub const COMMANDS: [&str; 2] = [
 
 const REVEAL_MODES: [&str; 4] = ["labels_only", "minimal", "standard", "full"];
 
-const NOTE: &str = "This bundle contains the Kassiber source-of-funds report and the original evidence files attached to the disclosed sources. Verify each SHA-256 against the report's Disclosure Preview. Kassiber references originals; it does not transcribe or recompute them.";
+const NOTE: &str = "This is the holder’s declaration, generated with Kassiber. The project has not verified the contents. SHA-256 hashes allow comparison with the enclosed files. They do not authenticate the declaration or its author.";
 
 /// `re.sub(r"[^A-Za-z0-9._-]+", "_", text)`.
 fn collapse(text: &str) -> String {
@@ -94,7 +94,7 @@ fn suffix(path: &Path) -> String {
 
 /// `_resolve_stored_path`: the stored file inside the attachments root, or
 /// nothing for an empty, absolute or escaping path.
-fn stored(root: &Path, relative: &str) -> Option<PathBuf> {
+pub(super) fn stored(root: &Path, relative: &str) -> Option<PathBuf> {
     let relative = kassiber_pytext::strip(relative);
     if relative.is_empty() || Path::new(relative).is_absolute() {
         return None;
@@ -144,7 +144,9 @@ pub fn export(
         )
         .with_hint(format!("Choose one of: {}", REVEAL_MODES.join(", "))));
     }
-    let include_files = matches!(mode.as_str(), "standard" | "full");
+    let selective = source_funds_disclosure::summary_only(value(report, "report_options"))
+        && get(report, "holder_review").is_some();
+    let include_files = selective || matches!(mode.as_str(), "standard" | "full");
 
     let target = if target
         .extension()
@@ -230,12 +232,23 @@ pub fn export(
             ));
         }
         if let (Some((row, _)), Some(path)) = (info, path) {
-            let name = safe_name(
-                &label,
-                &text(row, "original_filename"),
-                &suffix(path),
-                &mut used,
-            );
+            let name = if selective {
+                let ext = suffix(path).to_ascii_lowercase();
+                let ext = match ext.trim_start_matches('.') {
+                    "eml" | "pdf" | "png" | "jpg" | "jpeg" | "txt" | "csv" | "xlsx" => {
+                        ext.trim_start_matches('.')
+                    }
+                    _ => "bin",
+                };
+                format!("Document-{:02}.{ext}", file_count + 1)
+            } else {
+                safe_name(
+                    &label,
+                    &text(row, "original_filename"),
+                    &suffix(path),
+                    &mut used,
+                )
+            };
             let bytes = std::fs::read(path).map_err(|_| {
                 evidence_error(
                     "A disclosed evidence file could not be read",
@@ -288,7 +301,7 @@ pub fn export(
         _ => value(args, "case").clone(),
     };
     let evidence_total = evidence.len();
-    let manifest = dict([
+    let mut manifest = dict([
         ("kind", s("kassiber.source_funds.bundle.manifest")),
         ("schema_version", Value::Int(1.into())),
         ("generated_at", value(&model, "generated_at").clone()),
@@ -307,6 +320,15 @@ pub fn export(
         ("evidence", Value::List(evidence)),
         ("note", s(NOTE)),
     ]);
+    if selective {
+        if let Value::Dict(fields) = &mut manifest {
+            fields.retain(|(k, _)| {
+                !["workspace", "profile", "case_id", "snapshot_hash"]
+                    .iter()
+                    .any(|key| k == &kassiber_pyjson::Key::from(*key))
+            });
+        }
+    }
     let manifest = kassiber_pyjson::dumps(
         &kassiber_envelope::json_ready(manifest),
         &kassiber_pyjson::Options {

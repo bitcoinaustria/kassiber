@@ -144,6 +144,7 @@ pub(crate) const PYTHON: &[&str] = &[
     "ui.source_funds.suggest",
     "ui.source_funds.assemble",
     "ui.source_funds.evidence.list",
+    "ui.source_funds.evidence.inspect",
     "ui.source_funds.export_pdf",
     "ui.source_funds.export_bundle",
     "ui.source_funds.coverage",

@@ -138,10 +138,10 @@
   {
     "id": "source-funds-flow-links",
     "file": "crates/reports/src/report_design/source_funds.rs",
-    "find": "        let links = list(flow, \"edges\")",
-    "replace": "        let links = list(flow, \"levels\")",
+    "find": "        let links = list(flow, \"edges\");",
+    "replace": "        let links = list(flow, \"levels\");",
     "expect_failing": ["source_funds_model_matches_python_and_renders_deterministically"],
-    "rule": "The diagram draws every edge of the simplified flow."
+    "rule": "The fallback table preserves every visible connection when a diagram would be misleading."
   },
   {
     "id": "design-formula-row",
@@ -194,10 +194,10 @@
   {
     "id": "bundle-reveal-withholds",
     "file": "crates/reports/src/source_funds_bundle.rs",
-    "find": "let include_files = matches!(mode.as_str(), \"standard\" | \"full\");",
+    "find": "let include_files = selective || matches!(mode.as_str(), \"standard\" | \"full\");",
     "replace": "let include_files = true;",
     "expect_failing": ["the_bundle_ships_disclosed_evidence_only_when_its_hash_matches"],
-    "rule": "Evidence files ship only in the standard and full reveal modes."
+    "rule": "Detailed cases ship evidence only in standard and full modes. Compact cases require an explicit selection."
   },
   {
     "id": "bundle-safe-name-unique",

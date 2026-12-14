@@ -25,6 +25,7 @@ pub mod model;
 pub mod page;
 mod questions;
 pub mod scenes;
+mod statement;
 pub mod target;
 pub mod trace;
 
@@ -261,6 +262,26 @@ pub struct GraphView {
     pub selected: Option<(bool, String)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edition {
+    Overview,
+    PaymentPath,
+    Technical,
+}
+
+impl Edition {
+    fn compact(self) -> bool {
+        self != Self::Technical
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "sourceFunds:review.summaryOnly",
+            Self::PaymentPath => "sourceFunds:review.paymentPath",
+            Self::Technical => "sourceFunds:review.technical",
+        }
+    }
+}
+
 /// One mounted case (`SourceFundsCase`): reset whenever the route's target or the book changes.
 pub struct Case {
     pub stage: Stage,
@@ -273,8 +294,9 @@ pub struct Case {
     pub diagram_detail: String,
     pub amount_precision: String,
     /// Full report choices stay local until the user opts in on this target.
-    pub summary_only: bool,
+    pub edition: Edition,
     pub summary_target_id: bool,
+    pub path_amounts: bool,
     pub mask_recipient: bool,
     pub omit_sections: Vec<String>,
     pub reveal_overrides: BTreeMap<String, String>,
@@ -307,6 +329,7 @@ pub struct Case {
     /// The trace stage's bank statements panel.
     pub bank: bank::Panel,
     questions: questions::Panel,
+    statement: statement::Panel,
 }
 
 impl Case {
@@ -340,8 +363,9 @@ impl Case {
             reveal_mode: "labels_only".into(),
             diagram_detail: or(&d.diagram_detail, "summary"),
             amount_precision: "btc".into(),
-            summary_only: true,
+            edition: Edition::Overview,
             summary_target_id: false,
+            path_amounts: false,
             mask_recipient: true,
             omit_sections: if d.diagram_detail == "detailed" {
                 vec![]
@@ -378,6 +402,7 @@ impl Case {
             last_target: String::new(),
             bank: bank::Panel::default(),
             questions: questions::Panel::default(),
+            statement: statement::Panel::default(),
         }
     }
 
@@ -392,6 +417,21 @@ impl Case {
             selected_recipient: self.recipient.clone(),
             current_step: self.stage.id().to_owned(),
         }
+    }
+
+    fn change_edition(&mut self, edition: Edition) {
+        if self.edition == edition {
+            return;
+        }
+        self.edition = edition;
+        self.reveal_mode = "labels_only".into();
+        self.reveal_overrides.clear();
+        self.mask_recipient = true;
+        self.summary_target_id = false;
+        self.path_amounts = false;
+        self.reviewed_fingerprint = None;
+        self.open.remove("path-options");
+        self.statement.clear_releases();
     }
 
     pub fn selected_target(&self) -> String {
@@ -552,16 +592,21 @@ pub fn preview_args(c: &Case) -> Value {
             a.insert("planned_note".into(), json!(c.planned_note.text));
         }
     }
-    if c.summary_only {
+    if c.edition.compact() {
         let show_id = c.summary_target_id && c.purpose == "existing_transaction";
         a.insert(
             "reveal_mode".into(),
             json!(if show_id { "minimal" } else { "labels_only" }),
         );
         a.insert("report_options".into(), json!({
-            "diagram_detail":"summary", "amount_precision":c.amount_precision,
-            "mask_recipient":true, "omit_sections":["identifying_details"], "reveal_overrides":{}
+            "diagram_detail":if c.edition == Edition::PaymentPath && c.path_amounts {"detailed"} else {"summary"}, "amount_precision":c.amount_precision,
+            "mask_recipient":true,
+            "omit_sections": if c.edition == Edition::PaymentPath { vec!["identifying_details","intermediate_details"] } else { vec!["identifying_details"] },
+            "reveal_overrides": if c.edition == Edition::PaymentPath { json!(c.reveal_overrides) } else { json!({}) }
         }));
+        if c.statement.recipe.is_object() {
+            a.insert("statement".into(), c.statement.recipe.clone());
+        }
         return Value::Object(a);
     }
     a.insert("reveal_mode".into(), json!(c.reveal_mode));
@@ -690,12 +735,21 @@ pub fn current(app: &App) -> bool {
         let limited = model::arr(&r["report_options"], "omit_sections")
             .iter()
             .any(|v| v == "identifying_details");
-        sof.case.as_ref().is_some_and(|c| c.summary_only == limited)
+        let path = model::arr(&r["report_options"], "omit_sections")
+            .iter()
+            .any(|v| v == "intermediate_details");
+        sof.case.as_ref().is_some_and(|c| {
+            c.edition.compact() == limited && (c.edition == Edition::PaymentPath) == path
+        })
     }) && !mutating(app)
         && !sof.preview.fetching()
         && !sof.preview.error()
         && !sof.resolved.error()
         && !scope_truncated(app)
+        && !sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.edition.compact() && c.statement.edit.is_some())
 }
 
 pub fn preview_ready(app: &App) -> bool {
@@ -938,8 +992,9 @@ fn step(app: &mut App) -> bool {
     {
         let c = app.provenance.sof.case.as_mut().expect("case");
         if !c.last_target.is_empty() {
-            c.summary_only = true;
+            c.edition = Edition::Overview;
             c.summary_target_id = false;
+            c.path_amounts = false;
             c.reveal_mode = "labels_only".into();
             c.reveal_overrides.clear();
             c.mask_recipient = true;
@@ -947,6 +1002,7 @@ fn step(app: &mut App) -> bool {
         }
         c.last_target = selected.clone();
         c.questions = questions::Panel::default();
+        c.statement = statement::Panel::default();
         c.assembled = None;
         c.source.to_transaction = selected.clone();
         c.manual.to_transaction = selected.clone();
@@ -1151,6 +1207,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let Some(sub) = tag.strip_prefix("provenance.sof.") else {
         return;
     };
+    if sub.starts_with("statement.") {
+        statement::reply(app, sub, r);
+        return;
+    }
     if sub.starts_with("questions.") {
         questions::reply(app, sub, r);
         return;
@@ -1877,13 +1937,12 @@ pub fn load_more(app: &mut App) {
 /// the PDF or bundle from that frozen snapshot.
 pub fn export(app: &mut App, bundle: bool) {
     if !can_export(app)
-        || bundle
-            && app
-                .provenance
-                .sof
-                .case
-                .as_ref()
-                .is_some_and(|c| c.summary_only)
+        || app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.edition.compact() && bundle != c.statement.originals())
     {
         return;
     }

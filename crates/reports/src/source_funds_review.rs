@@ -13,6 +13,7 @@ const RECIPE_KEYS: &[&str] = &[
     "max_depth",
     "recipient",
     "report_options",
+    "statement",
 ];
 
 pub fn handles(command: &str) -> bool {
@@ -47,11 +48,15 @@ fn recipe_options(recipe: &Value) -> Result<Value> {
     if fields.iter().any(|(key,_)| !matches!(key,kassiber_pyjson::Key::Str(raw) if raw.as_str().is_some_and(|s|RECIPE_KEYS.contains(&s)))) {
         return Err(validation("Unsupported source-funds review recipe"));
     }
-    for key in RECIPE_KEYS
-        .iter()
-        .copied()
-        .filter(|key| !["max_depth", "report_options", "evidence_grades"].contains(key))
-    {
+    for key in RECIPE_KEYS.iter().copied().filter(|key| {
+        ![
+            "max_depth",
+            "report_options",
+            "evidence_grades",
+            "statement",
+        ]
+        .contains(key)
+    }) {
         if !matches!(value(recipe, key), Value::Null | Value::Str(_)) {
             return Err(validation(format!(
                 "Source-funds recipe {key} must be text"
@@ -143,7 +148,7 @@ pub fn context(
         "target_transaction",
         value(&target, "id").clone(),
     );
-    let report = report::build(conn, workspace, &current, &options, None)?;
+    let mut report = report::build(conn, workspace, &current, &options, None)?;
     let msat: Decimal = super::source_funds_projection::integer(value(
         value(&report, "allocations"),
         "target_amount_msat",
@@ -185,6 +190,9 @@ pub fn context(
         ),
         ("report_options", value(&report, "report_options").clone()),
     ]);
+    if let Some(statement) = get(recipe, "statement") {
+        replace(&mut canonical, "statement", statement.clone());
+    }
     if truthy(value(recipe, "evidence_grades")) {
         replace(&mut canonical, "evidence_grades", Value::Bool(true));
     }
@@ -234,6 +242,20 @@ pub fn context(
     let mut evidence = rows(conn,&format!("SELECT id,transaction_id,attachment_type,label,original_filename,media_type,size_bytes,sha256,created_at FROM attachments WHERE profile_id=? AND ({predicate}) ORDER BY id LIMIT 201"),kassiber_store::rusqlite::params_from_iter(&params))?;
     truncated |= evidence.len() > 200;
     evidence.truncate(200);
+    let guided = truthy(value(recipe, "evidence_grades"))
+        || get(recipe, "statement").is_some()
+        || super::source_funds_disclosure::summary_only(value(&report, "report_options"));
+    let requirements = if guided {
+        Some(super::source_funds_statement::plan(
+            conn,
+            &current,
+            &mut report,
+            recipe,
+            &evidence,
+        )?)
+    } else {
+        None
+    };
     let mut needs: BTreeSet<_> = list(&report, "findings")
         .iter()
         .map(|r| text(r, "code"))
@@ -246,7 +268,18 @@ pub fn context(
     }) {
         needs.insert("documentary_origin_attested".into());
     }
-    if sources.iter().any(|r| list(r, "attachments").is_empty()) || evidence.is_empty() {
+    // The historical ungraded handoff asked whether anything was attached.
+    // Guided reviews distinguish documents from literal references.
+    let missing = if guided {
+        sources.iter().any(|r| {
+            !list(r, "attachments")
+                .iter()
+                .any(super::source_funds_statement::file)
+        }) || !evidence.iter().any(super::source_funds_statement::file)
+    } else {
+        sources.iter().any(|r| list(r, "attachments").is_empty()) || evidence.is_empty()
+    };
+    if missing {
         needs.insert("documentary_evidence_missing".into());
     }
     if let Some(row) = rows(conn,"SELECT t.*,w.config_json AS wallet_config_json,observation.authority_version AS observation_authority_version,observation.graph_hash AS observation_graph_hash,observation.quantity_hash AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN chain_observation_provenance observation ON observation.transaction_id=t.id WHERE t.profile_id=? AND t.id=? AND t.excluded=0",[&profile_id,&text(&target,"id")])?.first() {
@@ -289,8 +322,26 @@ pub fn context(
             Value::List(needs.into_iter().map(s).collect()),
         ),
     ]);
+    if let Some(requirements) = requirements {
+        replace(&mut packet, "requirements", requirements);
+    }
     let fingerprint = s(digest(&packet)?);
     replace(&mut packet, "review_fingerprint", fingerprint);
+    // A previous case is only a navigation hint. Bind its contents when the
+    // user explicitly chooses to compare it.
+    if guided {
+        let recent = rows(
+            conn,
+            "SELECT id,created_at FROM source_funds_cases
+             WHERE profile_id=? AND target_transaction_id=? AND json_valid(snapshot_json)
+               AND json_extract(snapshot_json,'$.disclosure_preview.evidence_summary') IS NOT NULL
+             ORDER BY created_at DESC,id DESC LIMIT 1",
+            [&profile_id, &text(&target, "id")],
+        )?;
+        if let Some(prior) = recent.first() {
+            replace(&mut packet, "previous_case", prior.clone());
+        }
+    }
     let eligible =
         super::source_funds_batch::eligible_ids(conn, &profile_id, &text(&target, "id"))?;
     let inspected: HashSet<_> = link_rows.iter().map(|r| text(r, "id")).collect();
@@ -473,7 +524,7 @@ pub fn execute(conn: &Connection, command: &str, args: &Value) -> Result<Value> 
     }
 }
 
-fn read_recipe(path: &Value) -> Result<Value> {
+pub(super) fn read_recipe(path: &Value) -> Result<Value> {
     use std::io::Read;
     if !truthy(path) {
         return Ok(dict::<&str>([]));
@@ -652,13 +703,6 @@ pub(super) fn save_reviewed_case(
                 "Source-funds review scope is truncated; narrow the investigation before saving",
             ));
         }
-        let mut recipe = value(&context, "recipe").clone();
-        kassiber_envelope::set(
-            &mut recipe,
-            "target_transaction",
-            value(value(&context, "target"), "transaction_id").clone(),
-        );
-        kassiber_envelope::set(&mut recipe, "include_diagrams", Value::Bool(true));
         let workspace = rows(
             conn,
             "SELECT * FROM workspaces WHERE id=?",
@@ -671,7 +715,8 @@ pub(super) fn save_reviewed_case(
             [text(&context, "profile_id")],
         )?
         .remove(0);
-        let report = super::source_funds_report::build(conn, &workspace, &current, &recipe, None)?;
+        let mut report = value(&context, "report").clone();
+        super::source_funds_svg::attach(&mut report)?;
         super::source_funds_cases::save_report(conn, &workspace, &current, report, label, sources)
     })
 }

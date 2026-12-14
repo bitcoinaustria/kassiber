@@ -192,6 +192,18 @@ fn frozen_residuals(definition: &mut Value) {
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
+    if matches!(
+        name.as_str(),
+        "source_funds_review_context" | "source_funds_cases_save"
+    ) {
+        assert_eq!(
+            field(field(properties, "statement"), "additionalProperties"),
+            &Value::Bool(false)
+        );
+        if let Value::Dict(fields) = properties {
+            fields.retain(|(k, _)| *k != Key::from("statement"));
+        }
+    }
     let properties = if name == "review_plan" {
         match at(properties, "operations")
             .and_then(|v| at(v, "items"))
@@ -392,9 +404,10 @@ fn rust_only_bank_statement_tools_follow_the_grant() {
         .iter()
         .filter(|tool| bank_statement_tool(tool.entry.name.as_str()))
         .collect();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     for tool in &tools {
-        let read = tool.entry.name.ends_with(".suggest");
+        let read = tool.entry.name.ends_with(".suggest")
+            || tool.entry.name == "ui.source_funds.evidence.inspect";
         assert_eq!(
             tool.required.as_str(),
             if read { "read" } else { "accounting_decisions" },

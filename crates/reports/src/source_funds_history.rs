@@ -475,6 +475,7 @@ impl History {
         mode: &str,
         overrides: &Value,
         target: &str,
+        include_dimensions: bool,
     ) -> Vec<Value> {
         if selected.is_empty() {
             return Vec::new();
@@ -500,6 +501,19 @@ impl History {
             let mut item = self.details[txid].clone();
             if visible.get(txid) == Some(&true) {
                 replace(&mut item, "txid", s(txid.as_str()));
+                if include_dimensions {
+                    replace(
+                        &mut item,
+                        "input_count",
+                        Value::Int(round.input_count.into()),
+                    );
+                    replace(
+                        &mut item,
+                        "output_count",
+                        Value::Int(round.output_count.into()),
+                    );
+                    replace(&mut item, "network", s(round.network.as_str()));
+                }
                 if mode == "full" {
                     for (key, points) in [
                         ("own_inputs", round.input_outpoints()),

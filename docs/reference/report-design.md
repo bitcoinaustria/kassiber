@@ -165,30 +165,42 @@ and gets landscape pages.
 ### Source of funds
 
 The source-of-funds PDF renders the saved case snapshot. The desktop starts
-with the [Minimal statement](source-of-funds-review.md#pdf-layouts). It uses
-an explicit set of aggregate fields for origins, destination, reconciliation
-and evidence coverage. It omits the detailed route and individual records.
-Only the selected target ID and its saved public explorer link can be added
-without moving to a detailed layout.
+with the [Overview](source-of-funds-review.md#pdf-layouts). It uses
+an explicit set of aggregate fields for origins, destination and reconciliation.
+The holder can select additional fields, document summaries, originals and
+the target ID with its saved public explorer link. All layouts name the
+holder’s declaration in the title, identify Kassiber as the software and
+explain the limits of the information. Shared PDF templates leave the author
+field empty.
 
-The compact layout opens with the pixel wordmark and a small print of
+All layouts open with the pixel wordmark and a small print of
 Kassiber's [dawn motif](desktop.md). The renderer draws the same fixed
 orange pixels for every book, clear of the figures. The
 transaction purpose, selected amount, receipt date and reference value
-follow where applicable. The disclosure setting stays in the export
-controls. Neither the first page nor continuation headers use a book
-caption. Numbered sections use spacing, with a single rule above the
-reconciliation total. A partial selection is labelled as such and omits the
-whole transaction's valuation. Source categories replace the opening
+follow where applicable. Numbered sections share the same orange markers
+and a single rule above the reconciliation total. A partial selection is
+labelled as such and omits the whole transaction's valuation.
+
+In the compact layout the disclosure setting stays in the export controls.
+Neither the first page nor continuation headers use a book caption.
+Source categories replace the opening
 gross row only when their integer amounts add up exactly to that row in
 the same asset. Otherwise sources and reconciliation stay separate.
-Payment history is graded by share of the selected amount. The statement
-distinguishes recorded transfers with a holder-attributed origin from
-routes that also require a holder's allocation along the way. The closing
-scope note identifies the holder's records as the basis of the summary and
-explains that individual documents are separate. The bank section
-counts purchases with linked entries. The reference value at receipt is
-distinct from purchase cost. Missing records remain visible in text.
+The compact statement describes gaps and holder attributions in words.
+Evidence percentages and bank counts remain in the private review. The
+reference value at receipt is distinct from purchase cost. Missing records
+remain visible in text when the holder includes that information.
+
+The [payment path](source-of-funds-review.md#payment-path) keeps that opening
+and starts the grouped transfers on a new sheet. A linked heading leads to
+the additional page. Selected TXIDs each have a caption and a copyable line.
+Each PDF contains at most one payment path. The compact path reads only
+the frozen route classification and disclosed totals. A pair of equal
+bands conceals the split. With explicit release, the final spend's input
+amounts set the proportions and the caption reports the final fee.
+An unresolved or unavailable path uses a text description. Both
+compact layouts total only the purchases selected for the recipient and
+group identical unknown funding notices.
 
 In the detailed layouts the opening statement
 shows the selected amount, its valuation if available, economic origins and the
@@ -202,30 +214,29 @@ The cover shows a single divided bar only when all displayed shares add
 up to the target in integer msat. It quotes a combined purchase cost only
 for whole imported purchases in one currency.
 
-The wallet overview uses bands proportional to the amounts on the saved
+The technical payment path uses bands proportional to the amounts on the saved
 edges. It groups directly connected internal movements and preserves shared
 allocations and declared gaps. A legend identifies the bands, with dotted
 lines for owner confirmations and dashes for declared gaps. Omitting flow
 links also hides the overview's transfer table. The overview requires a graded, single-asset graph with
 a unique destination and room for every branch (up to eight columns, four
 rows and fourteen visible transfers). Ambiguous groupings, deferred privacy
-boundaries, incomplete data and larger graphs use the transaction panels
-alone. The overview never changes allocations or combines fiat valuations.
+boundaries, incomplete data and larger graphs use the selected tables alone.
+With flow links enabled, the fallback table preserves each connection in
+the saved simplified flow by endpoint and amount. The diagram never
+changes allocations or combines fiat valuations.
 
-The diagram uses only the saved simplified flow. It arranges branches so a
-join follows its parents and repeats references across panels. Summary panels
-fit four columns and detailed panels fit three, with up to five nodes per
-column in each band. Extra rows and columns continue in further panels.
-Connections that cannot fit between adjacent boxes are listed by endpoint.
-Dashed outlines distinguish attestations and deferred privacy boundaries.
 Transaction table levels retain the saved distance from the target, independent
 of these visual positions. One table covers transaction and level details when
 both are selected. Values can overlap within a level and are never summed there.
 
-Findings, authored explanations and privacy notes keep the saved text. The
-PDF composes its local summary from saved fields in the report language.
-The scope and snapshot hash appear with the disclosure and limitations.
-The appendices use landscape pages. See the [layout choices](source-of-funds-review.md#pdf-layouts).
+The detailed statement links to selected sections by number and page.
+Continuation headers link back to the opening. The scope includes the
+target timestamp, transaction counts and snapshot hash. The appendices
+share landscape pages and repeat column headings when a table continues.
+The PDF translates recognized codes and standard privacy notices. Findings,
+authored explanations and unfamiliar wording keep the saved text. See the
+[layout choices](source-of-funds-review.md#pdf-layouts).
 
 ## Language
 
@@ -265,12 +276,13 @@ reads either book the same way.
   mode. It replaces the book caption with a generic label and removes the
   book fact, including in the shared model used for XLSX and CSV. The audit
   package has separate controls. Longer PDFs link to key sections from the
-  cover. PDF bookmarks cover the whole report. From page 2 the blue running
+  cover. PDF bookmarks cover the whole report. From page 2 the running
   title returns to the cover. Links work across page rotations.
 - **Colour.** PDF headings use near-black ink and Bitcoin orange
   (`#F7931A`) marks sections. The shared palette in `kassiber_pdf::palette`
-  keeps blue for navigation, violet for shared transfers, amber for
-  caveats and red for blockers. Labels, numbers, line weights and dashes
+  includes blue for navigation, amber for caveats and red for blockers.
+  Source-of-funds reports use underlined links, grey bands for transfers
+  and orange for shared transactions. Labels, numbers, line weights and dashes
   keep the information available in black and white.
 - **Tables and figures.** Pale grey PDF headers and fine horizontal rules
   guide the eye across amount columns. Detailed tables use a warm tint
@@ -291,7 +303,8 @@ reads either book the same way.
   rendered page for text past its edge (`Rendered::off_page`); only text
   wider than any page (a 400-character unbroken description) may still run
   off, never a figure. Running header from page 2:
-  *Kassiber · report title* left, *book · period* right. Footer on every page:
+  *Kassiber · report title* left, *book · period* right. For source of funds
+  the left link uses the declaration title alone and Minimal omits the book. Footer on every page:
   generation time and journal version where applicable on the left,
   page count on the right. Only the last page links to the public
   [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
@@ -466,14 +479,14 @@ keep byte parity with Python except where the new format changes them:
 | Summary | `pages`, `bytes`, `report_snapshot.content_sha256` | the new PDF's; `title` stays Python's (`Kassiber Summary Report`) while the PDF's own title follows the book's language |
 | Full report | `pages`, `bytes`, `report_snapshot.content_sha256` | the new PDF's; `title` stays Python's (`Kassiber PDF Report - <scope>`) |
 | Exit tax | `pages`, `bytes` | the new PDF's; Python registers no saved marker for it, and neither does Rust |
-| Source of funds | `pages`, `bytes`, `renderer` | the new PDF's; `renderer` is `typst`; no saved marker, as in Python |
+| Source of funds | `pages`, `bytes`, `renderer`, `title` | Typst renders a localized holder declaration. The export title follows the PDF. No saved marker. |
 | Full report XLSX | `bytes`, `sheets`, `rows` | the design's sheet names (then the appendix's); `rows` counts the design's table rows |
 | Austrian, exit-tax and year-handoff XLSX | `bytes`, `sheets` | the design's sheet names; every other key keeps Python's value |
 | Cross-check XLSX | `bytes` | the envelope names no sheets |
 | Full report CSV | `file`, `bytes`, `sections`, `rows`, `report_snapshot.content_sha256` | the ZIP's path (`.zip` instead of `.csv`), size and hash; `sections` lists the design's table ids and `rows` counts their rows; `title` and `wallet` stay Python's |
 | Austrian CSV bundle | `files`, `sheets`, `report_snapshot.content_sha256` | the design's files (`summary.csv`, one per table, `manifest.json`) and table ids; `form`, `tax_year`, `rows` and `summary_rows` stay Python's |
 | Transactions and capital-gains CSV | `bytes` | the new columns' file; `rows`, `title`, `wallet`, `warnings` and `range` stay Python's |
-| Source-of-funds bundle | `bytes` | the ZIP holds the new PDF, so its size and the manifest's `report_pdf.sha256` differ; members, evidence bytes and every other manifest value are Python's; member timestamps are fixed, so the ZIP repeats byte for byte |
+| Source-of-funds bundle | `bytes` | The ZIP includes the declaration PDF and updated hash. The manifest explains what hashes can establish. Minimal includes only selected originals with neutral names and omits book and case identifiers. |
 | Austrian E 1kv | `pages`, `bytes`, `report_snapshot.content_sha256`, `renderer` | the new PDF's; `renderer` is `typst` instead of `reportlab`; `title`, `sections` (Python's section ids, each still present in the new layout), `assumptions` and `transactions` stay Python's |
 
 ## Owner decisions (2026-11-04)

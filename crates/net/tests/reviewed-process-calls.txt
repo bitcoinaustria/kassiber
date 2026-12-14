@@ -137,3 +137,5 @@ crates/test-support/src/lib.rs|write_executable|let mut writer = Command::new("/
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new("/bin/sh").arg("-c").arg(":").status().unwrap();
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new(&script).output()
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
+# Explicit local evidence inspection only. Fixed Poppler/Tesseract argv, managed bytes over stdin.
+crates/reports/src/source_funds_inspect.rs|run|let mut child = Command::new(program)

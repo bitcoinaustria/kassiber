@@ -1698,6 +1698,7 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
     let report = kassiber_pytext::loads(r#"{
         "evidence_grades": {"breakdown": [{"grade":"owner_confirmed","amount_msat":100000000}]},
         "shared_transactions":[{"txid":"private", "own_outputs":["private:2"], "acquisition_msat":500000,
+            "input_count":5,"output_count":5,"network":"regtest",
             "classification":"income","evidence_grade":"proven","classification_grade":"owner_confirmed"}],
         "simplified_flow":{"shared_transactions":[{"txid":"private", "own_inputs":["private:1"],
             "acquisition_msat":500000, "future_field":"private:3"}]},
@@ -1740,6 +1741,11 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
         assert!(raw.contains("owner_at_source") && raw.contains("bank_linked"));
         assert_eq!(raw.matches("acquisition_msat").count(), 2);
         assert!(raw.contains("classification_grade") && raw.contains("ordinary"));
+        assert!(
+            !raw.contains("input_count")
+                && !raw.contains("output_count")
+                && !raw.contains("regtest")
+        );
         assert!(!raw.contains("private"));
     }
 

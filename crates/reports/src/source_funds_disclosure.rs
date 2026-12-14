@@ -70,6 +70,15 @@ pub(super) fn summary_only(options: &Value) -> bool {
         .any(|v| v == &s("identifying_details"))
 }
 
+// Keep the compact marker in both recipes. Readers predating the payment
+// path then fall back to the overview and discard all intermediate opt-ins.
+pub(super) fn payment_path(options: &Value) -> bool {
+    summary_only(options)
+        && artifact_csv::list(value(options, "omit_sections"))
+            .iter()
+            .any(|v| v == &s("intermediate_details"))
+}
+
 pub fn report_options(options: &Value) -> Result<Value> {
     let empty = dict::<&str>([]);
     let options = if truthy(options) { options } else { &empty };
@@ -122,6 +131,7 @@ pub fn report_options(options: &Value) -> Result<Value> {
             "flow_links",
             "graph_nodes",
             "identifying_details",
+            "intermediate_details",
         ]
         .contains(&candidate.as_str())
         {
@@ -129,12 +139,21 @@ pub fn report_options(options: &Value) -> Result<Value> {
         }
     }
     let restricted = omitted.contains("identifying_details");
+    let path = omitted.contains("intermediate_details");
+    if path && !restricted {
+        return Err(AppError::new(
+            "validation",
+            "Payment path requires both identifying_details and intermediate_details",
+        ));
+    }
     let mut overrides = dict::<String>([]);
     if let Value::Dict(fields) = value(options, "reveal_overrides") {
         for (key, decision) in fields {
             let key = py_str(&key_value(key));
             let decision = normalized(decision);
-            if !key.is_empty() && (decision == "hide" || !restricted && decision == "show") {
+            if !key.is_empty()
+                && (decision == "hide" || (!restricted || path) && decision == "show")
+            {
                 replace(&mut overrides, &key, s(decision));
             }
         }
