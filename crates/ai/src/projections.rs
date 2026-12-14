@@ -3,6 +3,7 @@
 //! key filters, the wallet UTXO and profile projections, the loan and
 //! capital-gains trims, and the AI-safe egress snapshot.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use fancy_regex::Regex;
@@ -33,13 +34,14 @@ const ARGUMENTLESS: [&str; 12] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 9] = [
+const SOURCE_FUNDS_READS: [&str; 10] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
     "ui.source_funds.sources.list",
     "ui.source_funds.links.list",
     "ui.source_funds.evidence.list",
+    "ui.source_funds.evidence.inspect",
     "ui.source_funds.coverage",
     "ui.source_funds.cases.list",
     "ui.source_funds.bank_lines.suggest",
@@ -55,8 +57,31 @@ const COMMERCIAL_READS: [&str; 5] = [
 ];
 
 /// `_SOURCE_FUNDS_AI_REDACTED_KEYS`.
-const SOURCE_FUNDS_REDACTED_KEYS: [&str; 5] =
-    ["source_url", "stored_relpath", "file", "dir", "path"];
+// Evidence grades, attribution and the shared-transaction flag belong in
+// the report. Raw observation data and outpoint sets stay in the book.
+const SOURCE_FUNDS_REDACTED_KEYS: &[&str] = &[
+    "local_candidates",
+    "holder_review",
+    "holder_digests",
+    "local_reuse",
+    "original_filename",
+    "source_url",
+    "stored_relpath",
+    "file",
+    "dir",
+    "path",
+    "raw_json",
+    "wallet_config_json",
+    "observer_owned_scripts",
+    "vin",
+    "vout",
+    "own_inputs",
+    "own_outputs",
+    "own_outpoints",
+    "peer_inputs",
+    "peer_outputs",
+    "peer_outpoints",
+];
 
 /// `_EVIDENCE_AI_REDACTED_KEYS`.
 const EVIDENCE_REDACTED_KEYS: [&str; 8] = [
@@ -159,10 +184,119 @@ pub fn redact_evidence_for_ai(value: &Value) -> Value {
 
 /// `_redact_source_funds_payload_for_ai(value)`.
 pub fn redact_source_funds_for_ai(value: &Value) -> Value {
-    filter_keys(value, &|key| {
+    let mut result = filter_keys(value, &|key| {
         matches!(key, Key::Str(name) if SOURCE_FUNDS_REDACTED_KEYS.iter().any(|drop| name.is(drop)))
             || evidence_key_is_sensitive(key)
-    })
+    });
+    redact_attachment_labels(&mut result);
+    project_source_funds_rounds(&mut result, &BTreeSet::new());
+    result
+}
+
+fn redact_attachment_labels(row: &mut Value) {
+    match row {
+        Value::Dict(fields) => {
+            if fields
+                .iter()
+                .any(|(key, _)| key == &Key::from("attachment_type"))
+            {
+                fields.retain(|(key, _)| key != &Key::from("label"));
+            }
+            for (_, v) in fields {
+                redact_attachment_labels(v);
+            }
+        }
+        Value::List(items) => {
+            for item in items {
+                redact_attachment_labels(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The report and simplified flow repeat each round. Keep the amounts and
+/// evidence grades in both, without carrying the disclosure intended for
+/// the report recipient into a chat. Graph labels can repeat the txid.
+fn project_source_funds_rounds(value: &mut Value, hidden: &BTreeSet<String>) {
+    match value {
+        Value::Dict(fields) => {
+            let mut ids = BTreeSet::new();
+            // A reveal override can hide one wallet's row while a second
+            // wallet still shows the same transaction in the graph.
+            if let Some(Value::List(nodes)) = fields
+                .iter()
+                .find(|(k, _)| *k == Key::from("graph"))
+                .and_then(|(_, graph)| get(graph, "nodes"))
+            {
+                for node in nodes {
+                    if get(node, "shared_transaction") == Some(&Value::Bool(true)) {
+                        if let Some(Value::Str(id)) = get(node, "external_id") {
+                            if let Some(id) = id.as_str().filter(|id| !id.is_empty()) {
+                                ids.insert(id.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, Value::List(rounds))) = fields
+                .iter_mut()
+                .find(|(k, _)| *k == Key::from("shared_transactions"))
+            {
+                for round in rounds {
+                    if let Some(Value::Str(txid)) = get(round, "txid") {
+                        if let Some(txid) = txid.as_str().filter(|id| !id.is_empty()) {
+                            ids.insert(txid.to_ascii_lowercase());
+                        }
+                    }
+                    *round = only(
+                        round,
+                        &[
+                            "classification",
+                            "evidence_grade",
+                            "classification_grade",
+                            "occurred_at",
+                            "own_in",
+                            "own_in_msat",
+                            "own_out",
+                            "own_out_msat",
+                            "network_fee",
+                            "network_fee_msat",
+                            "disposal",
+                            "disposal_msat",
+                            "acquisition",
+                            "acquisition_msat",
+                        ],
+                    );
+                }
+                // Rendered diagrams can include a shortened identifier.
+                pop(fields, "diagrams");
+            }
+            let hidden = if ids.is_empty() {
+                hidden
+            } else {
+                ids.extend(hidden.iter().cloned());
+                &ids
+            };
+            for (_, child) in fields {
+                project_source_funds_rounds(child, hidden);
+            }
+        }
+        Value::List(items) => {
+            for item in items {
+                project_source_funds_rounds(item, hidden);
+            }
+        }
+        Value::Str(id)
+            if !hidden.is_empty()
+                && id
+                    .as_str()
+                    .is_some_and(|id| hidden.contains(&id.to_ascii_lowercase())) =>
+        {
+            *value = s("<shared transaction>");
+        }
+        _ => {}
+    }
 }
 
 /// Keeps `keys` of a dict, in its own order; anything else becomes `{}`.
@@ -378,11 +512,70 @@ pub fn balance_trace_for_ai(payload: Value) -> Value {
     payload
 }
 
+/// Outpoint sets bind the owner's answer locally. Full-access providers
+/// need only the transaction id and the reviewed amounts. Restricted ones
+/// cannot plan, apply or inspect the owner's shared-transaction answers.
+fn shared_review_for_ai(payload: &mut Value, full_access: bool) {
+    match payload {
+        Value::Dict(fields) => {
+            let question = fields
+                .iter()
+                .any(|(key, _)| *key == Key::from("residual_msat"))
+                && fields
+                    .iter()
+                    .any(|(key, _)| *key == Key::from("own_inputs"));
+            if question {
+                for key in ["own_inputs", "own_outputs"] {
+                    pop(fields, key);
+                }
+                if !full_access {
+                    for key in ["txid", "group_key", "wallets", "stale_answer_id"] {
+                        pop(fields, key);
+                    }
+                }
+            }
+            if !full_access {
+                pop(fields, "shared_answers");
+                pop(fields, "resolved_gaps");
+                pop(fields, "gap_ids");
+                for (key, steps) in fields.iter_mut() {
+                    if *key == Key::from("next_steps") {
+                        if let Value::List(steps) = steps {
+                            steps.retain(|step| {
+                                let ops = get(step, "arguments").and_then(|v| get(v, "operations"));
+                                !matches!(ops, Some(Value::List(ops)) if ops.iter().any(|op|
+                                    get(op, "type") == Some(&s("shared_residual_classification"))))
+                            });
+                        }
+                    }
+                }
+                if pop(fields, "shared_transaction").is_some() {
+                    for (key, value) in fields.iter_mut() {
+                        if *key == Key::from("supported_operations") {
+                            *value = Value::List(Vec::new());
+                        }
+                    }
+                }
+            }
+            for (_, v) in fields {
+                shared_review_for_ai(v, full_access);
+            }
+        }
+        Value::List(items) => {
+            for v in items {
+                shared_review_for_ai(v, full_access);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `ui.journals.quarantine_explain` for the assistant. Custody-gap issues
 /// link a source and its returns across wallet history, so a restricted
 /// provider (whose custody-gap reads are refused) gets their type, state and
 /// amount without their details or the transactions they connect.
-pub fn quarantine_explain_for_ai(payload: Value, full_access: bool) -> Value {
+pub fn quarantine_explain_for_ai(mut payload: Value, full_access: bool) -> Value {
+    shared_review_for_ai(&mut payload, full_access);
     if full_access {
         return payload;
     }
@@ -1110,6 +1303,11 @@ pub fn read_for_ai(
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.journals.quarantine" => {
+            let mut payload = book.read(kind, arguments, "gui")?;
+            shared_review_for_ai(&mut payload, crate::executor::full_access(state));
+            Ok(payload)
+        }
         "ui.journals.quarantine_explain" => Ok(quarantine_explain_for_ai(
             book.read(kind, arguments, "gui")?,
             crate::executor::full_access(state),
@@ -1158,7 +1356,13 @@ pub fn read_for_ai(
         // native route applies the AI rules (redacted explanations, the
         // operation authority checks, plans that must reach the provider
         // unchanged, no acquisition-effect receipts).
-        "ui.review.cases" | "ui.review.request_input" | "ui.review.plan" | "ui.review.receipt" => {
+        "ui.review.cases" => {
+            let full_access = crate::executor::full_access(state);
+            let mut page = book.review(kind, arguments, full_access)?;
+            shared_review_for_ai(&mut page, full_access);
+            Ok(page)
+        }
+        "ui.review.request_input" | "ui.review.plan" | "ui.review.receipt" => {
             book.review(kind, arguments, crate::executor::full_access(state))
         }
         _ if kind.starts_with("ui.chain_analysis.") => {
@@ -1999,5 +2203,33 @@ mod tests {
             dumped(&partial_basis_for_ai("ui.reports.summary", book.clone())),
             dumped(&book)
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_review_tests {
+    use super::*;
+    #[test]
+    fn restrict_shared_questions_to_the_review_authority_and_keep_outpoints_private() {
+        let page=kassiber_pytext::loads(r#"{
+            "cases":[{"shared_transaction":{"txid":"shared"},"supported_operations":["shared_residual_classification"]}],
+            "shared_answers":[{"txid":"answered"}],
+            "resolved_gaps":[{"gap_id":"bridge"}],
+            "gap_ids":["bridge"],
+            "next_steps":[{"arguments":{"operations":[{"type":"shared_residual_classification","txids":["shared"]}]}},{"tool":"ui_review_cases"}],
+            "detail":{"txid":"shared","residual_msat":1,"own_inputs":["secret:1"],"own_outputs":["secret:2"]}
+        }"#).unwrap();
+        for full in [false, true] {
+            let mut projected = page.clone();
+            shared_review_for_ai(&mut projected, full);
+            let raw = dumps(&projected, &Options::new()).unwrap();
+            assert!(!raw.contains("secret"));
+            assert_eq!(raw.contains("shared_transaction"), full);
+            assert_eq!(raw.contains("answered"), full);
+            assert_eq!(raw.contains("bridge"), full);
+            assert_eq!(raw.contains("txid"), full);
+            assert!(raw.contains("ui_review_cases"));
+            assert!(raw.contains("residual_msat"));
+        }
     }
 }

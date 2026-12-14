@@ -134,6 +134,11 @@ fn component_effect(name: &str, arguments: &Value, action: &PyStr) -> Result<PyS
 pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr, AppError> {
     let name = tool.name.as_str();
     Ok(match name {
+        "ui.source_funds.evidence.inspect" => Text::default()
+            .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
+            .py(&stripped(arguments,"attachment_id").unwrap_or_default())
+            .push(" for transaction ")
+            .py(&stripped(arguments,"target_transaction").unwrap_or_default()).done(),
         "ui.review.plan" | "ui.review.apply" => {
             let artifact = if name == "ui.review.apply" {
                 get(arguments, "artifact")
@@ -149,6 +154,30 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             } else {
                 "Preview"
             };
+            if let Some(Value::List(ops)) = operations {
+                let count: usize = ops
+                    .iter()
+                    .filter(|op| {
+                        matches!(
+                            string(op, "type").and_then(PyStr::as_str),
+                            Some("shared_residual_classification" | "undo_shared_residual")
+                        )
+                    })
+                    .map(|op| list_len(get(op, "txids")))
+                    .sum();
+                if count > 0 {
+                    let changes = if ops.len() == 1 { "change" } else { "changes" };
+                    let transactions = if count == 1 {
+                        "transaction"
+                    } else {
+                        "transactions"
+                    };
+                    return Ok(text(&format!(
+                        "{verb} {} accounting {changes} covering {count} shared {transactions}",
+                        ops.len()
+                    )));
+                }
+            }
             text(&format!(
                 "{verb} {} reviewed accounting change(s)",
                 list_len(operations)

@@ -82,7 +82,30 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         return book.reports(command, &lightning_request(args));
     }
     if command == "reports.source-funds" {
-        return book.reports(command, &source_funds_report_request(args));
+        let mut payload = source_funds_report_request(args);
+        if args.text("recipe_file").is_some() {
+            // A default is not an instruction to override a reviewed option.
+            for key in [
+                "purpose",
+                "max_depth",
+                "diagram_detail",
+                "amount_precision",
+                "mask_recipient",
+                "omit_section",
+                "reveal_override",
+                "evidence_grades",
+            ] {
+                if !args.supplied(key) {
+                    kassiber_envelope::set(&mut payload, key, Value::Null);
+                }
+            }
+        }
+        for key in ["recipe_file", "expected_review_fingerprint"] {
+            if let Some(v @ Value::Str(_)) = args.get(key) {
+                kassiber_envelope::set(&mut payload, key, v.clone());
+            }
+        }
+        return book.reports(command, &payload);
     }
     if command.starts_with("source-funds.") {
         if matches!(command, "source-funds.suggest" | "source-funds.assemble") {
@@ -112,6 +135,22 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
                         "max_depth",
                         "max_transactions",
                         "format",
+                    ]
+                    .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
+                ),
+            );
+        }
+        if command == "source-funds.review-context"
+            && matches!(args.get("attachment_id"), Some(Value::Str(_)))
+        {
+            return book.reports(
+                command,
+                &dict(
+                    [
+                        "workspace",
+                        "profile",
+                        "target_transaction",
+                        "attachment_id",
                     ]
                     .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
                 ),
@@ -228,6 +267,7 @@ fn source_funds_report_request(args: &Namespace) -> Value {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ]
         .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
     )
@@ -908,6 +948,7 @@ mod tests {
             "Bank",
             "--reveal-mode",
             "full",
+            "--evidence-grades",
             "--max-depth",
             "12",
             "--diagram-detail",
@@ -957,9 +998,12 @@ mod tests {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ] {
             assert_eq!(get(payload, key), args.get(key));
         }
+        assert_eq!(get(payload, "evidence_grades"), Some(&Value::Bool(true)));
+        assert_eq!(get(payload, "max_depth"), Some(&Value::from(12)));
         let mut saving = argv.to_vec();
         saving.push("--save-case".into());
         let saving = crate::argparse::parse_args(
@@ -1349,6 +1393,51 @@ mod tests {
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.key-exposure"));
         assert!(COMMANDS.contains(&"reports.psbt-privacy"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.psbt-privacy"));
+    }
+
+    #[test]
+    fn reviewed_recipe_distinguishes_an_explicit_option_from_its_default() {
+        let mut argv = vec![
+            "reports",
+            "source-funds",
+            "--target-transaction",
+            "t",
+            "--recipe-file",
+            "r.json",
+            "--save-case",
+        ];
+        for supplied in [false, true] {
+            if supplied {
+                argv.extend(["--max-depth", "32", "--mask-recipient"]);
+            }
+            let args = crate::argparse::parse_args(
+                &argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            let result = execute(&mut SourceFundsCapture, "reports.source-funds", &args).unwrap();
+            let payload = get(&result, "args").unwrap();
+            assert_eq!(
+                get(payload, "max_depth"),
+                Some(&if supplied {
+                    Value::from(32)
+                } else {
+                    Value::Null
+                })
+            );
+            assert_eq!(
+                get(payload, "mask_recipient"),
+                Some(&if supplied {
+                    Value::Bool(true)
+                } else {
+                    Value::Null
+                })
+            );
+            assert_eq!(get(payload, "amount_precision"), Some(&Value::Null));
+        }
     }
 
     #[test]

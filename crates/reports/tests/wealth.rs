@@ -470,6 +470,11 @@ fn privacy_mode_redacts_wallets_and_txids_across_wealth_e1kv_and_handoff() {
     let mut w_doc = report_design::wealth(&w_model);
     w_doc.apply_privacy_mode();
     assert!(w_doc.privacy_mode);
+    assert!(!w_doc.book.contains("Privat"));
+    assert!(!w_doc.book.contains("Hauptbuch AT"));
+    assert!(!w_doc.sections.iter().flat_map(|s| &s.blocks).any(
+        |b| matches!(b, report_design::Block::Facts(facts) if facts.iter().any(|f| f.key == "book"))
+    ));
     let w_rendered = report_design::rendered_pdf(&w_doc).unwrap();
     assert!(
         w_rendered.off_page.is_empty(),

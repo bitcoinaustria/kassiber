@@ -380,7 +380,10 @@ Linux architectures fail closed.
 
 macOS requires a deny-by-default Seatbelt profile, an eight-second CPU limit
 and zero core and file size limits. Windows launches a fresh AppContainer
-with no capabilities and verifies the worker token. A job limits it to one
+with no capabilities and verifies the worker token. The parent creates a
+uniquely named Windows profile before launch and requests deletion when it
+releases the worker. A crash or cleanup failure can leave profile data on
+disk. Subsequent runs never reuse that profile. A job limits the worker to one
 process, 768 MiB and eight seconds of user CPU. Dynamic code and Win32k
 calls are disabled. Windows can still expose files readable by all app
 containers. An installation that denies launch to the container cannot

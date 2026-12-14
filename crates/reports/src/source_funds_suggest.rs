@@ -315,22 +315,9 @@ pub(super) struct Inputs<'a> {
 
 pub(super) fn load_inputs<'a>(conn: &'a Connection, profile: &Value) -> Result<Inputs<'a>> {
     let report = report::load_inputs(conn, profile)?;
-    let owned = rows(
-        conn,
-        "SELECT * FROM wallet_utxos WHERE profile_id=?",
-        [text(profile, "id")],
-    )?;
-    let structural = kassiber_custody::source_funds::structural_pair_details(
-        &report
-            .active
-            .iter()
-            .map(kassiber_custody::codec::to_json)
-            .collect::<Vec<_>>(),
-        &owned
-            .iter()
-            .map(kassiber_custody::codec::to_json)
-            .collect::<Vec<_>>(),
-    );
+    let structural = report
+        .history
+        .pairs(conn, &text(profile, "id"), &report.active)?;
     Ok(Inputs { report, structural })
 }
 
@@ -483,21 +470,7 @@ pub(super) fn run(
         let pairs = if let Some(inputs) = frozen {
             &inputs.structural
         } else {
-            let owned = rows(
-                conn,
-                "SELECT * FROM wallet_utxos WHERE profile_id=?",
-                [&profile_id],
-            )?;
-            loaded = kassiber_custody::source_funds::structural_pair_details(
-                &active
-                    .iter()
-                    .map(kassiber_custody::codec::to_json)
-                    .collect::<Vec<_>>(),
-                &owned
-                    .iter()
-                    .map(kassiber_custody::codec::to_json)
-                    .collect::<Vec<_>>(),
-            );
+            loaded = inputs.history.pairs(conn, &profile_id, active)?;
             &loaded
         };
         for pair in pairs {
@@ -510,7 +483,9 @@ pub(super) fn run(
             {
                 continue;
             }
-            let explanation = if pair.passthrough {
+            let explanation = if !pair.shared.is_empty() {
+                "This route passes through a shared transaction. Only the owner's inputs and outputs are included. Pooled amounts are attributed proportionally."
+            } else if pair.passthrough {
                 "This spend's observed inputs trace back to this transaction through intermediate transactions in the same wallet. Value is attributed across those hops in proportion to the amounts they carried, which conserves the total but does not identify which individual coins moved."
             } else {
                 "This spend's observed inputs include outputs created by this transaction in the same wallet."

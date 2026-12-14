@@ -1163,3 +1163,113 @@ fn a_named_address_decides_alike_in_the_bundle() {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+/// Both sides of a residual review must reproduce without disclosing
+/// outpoints or the owner's answer note.
+#[test]
+fn shared_transaction_and_answer_reproduce_in_the_bundle() {
+    use kassiber_transfers::shared_answers::{self, Answer};
+    const OWNED: &str = "0014751e76e8199196d454941c45d1b3a323f1433bd6";
+    const ADDRESS: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    let parent = "fa".repeat(32);
+    let peer = "eb".repeat(32);
+    let raw = serde_json::json!({
+        "txid": TXID, "privacy_boundary":"collaborative", "component":{"fee_attribution":"implicit_wallet_delta"},
+        "vin":[{"txid":parent,"vout":0,"prevout":{"scriptpubkey":OWNED,"value":1_000_000}}, {"txid":peer,"vout":1}],
+        "vout":[{"n":0,"scriptpubkey":OWNED,"value":999_700},{"n":1,"scriptpubkey":"0014ffffffffffffffffffffffffffffffffffffffff","value":999_700}]
+    }).to_string();
+    let observation = serde_json::json!({
+        "wallet_id":"wallet","external_id":TXID,"direction":"outbound","asset":"BTC",
+        "amount":300_000,"fee":0,"amount_includes_fee":false,"raw_json":raw,
+    });
+    let graph_hash = kassiber_custody::evidence::graph_hash(&observation["raw_json"])
+        .unwrap()
+        .0;
+    let quantity_hash = kassiber_custody::evidence::observed_hash(&observation)
+        .unwrap()
+        .0;
+    let mut extra=format!("DELETE FROM transactions;
+        UPDATE wallets SET kind='address',config_json='{{\"chain\":\"bitcoin\",\"network\":\"main\",\"addresses\":[\"{ADDRESS}\"]}}' WHERE id='wallet';");
+    extra.push_str(&coinbase_row(
+        "buy",
+        "wallet",
+        ("buy-book", false),
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        1_000_000_000,
+        0,
+        "buy",
+        "{}",
+    ));
+    extra.push_str(&coinbase_row(
+        "mix",
+        "wallet",
+        (TXID, true),
+        "2026-01-03T10:00:00Z",
+        "outbound",
+        300_000,
+        0,
+        "withdrawal",
+        &raw,
+    ));
+    extra.push_str(&format!("UPDATE transactions SET privacy_boundary='collaborative' WHERE id='mix';
+        INSERT INTO chain_observation_provenance VALUES('mix','w','p','wallet',1,'[\"obs-1\"]','[\"bitcoinrpc\"]','bitcoin','main','test-rev','{graph_hash}','{quantity_hash}','implicit_wallet_delta','2026-11-30T12:00:00Z','2026-11-30T12:00:00Z');"));
+    let (root, book) = book("plain-unchanged", &extra);
+    let conn = book.connection();
+    let holds = quarantine_reasons(conn);
+    assert!(
+        holds
+            .iter()
+            .any(|reason| reason.starts_with("shared_transaction_residual_unclassified:")),
+        "{holds:?}"
+    );
+    let check = || {
+        let bundle = export(conn);
+        assert_eq!(
+            bundle.manifest["stored_check"]["status"], "identical",
+            "{:#}",
+            bundle.manifest
+        );
+        let document = open(&bundle.sealed).to_string();
+        for secret in [TXID, &parent, &peer, "Private answer note"] {
+            assert!(!document.contains(secret));
+        }
+        assert_eq!(
+            kassiber_replay::verify(&bundle.sealed, PASSPHRASE, 3).unwrap()["status"],
+            "identical"
+        );
+    };
+    check();
+    let lock = kassiber_store::WriteLock::begin(conn, "answer").unwrap();
+    shared_answers::append(
+        &lock,
+        &kassiber_transfers::Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        },
+        &Answer {
+            txid: TXID.into(),
+            own_inputs: vec![format!("{parent}:0")],
+            own_outputs: vec![format!("{TXID}:0")],
+            residual_msat: 300_000,
+            classification: "service_fee".into(),
+            total_fee_msat: None,
+            payment_msat: Some(200_000),
+            note: Some("Private answer note".into()),
+        },
+        &kassiber_transfers::SystemSources,
+    )
+    .unwrap();
+    lock.commit().unwrap();
+    kassiber_journals::service::process(conn, None, None, &mut |_| {})
+        .unwrap()
+        .after_reply()
+        .unwrap();
+    assert!(
+        quarantine_reasons(conn).is_empty(),
+        "{:?}",
+        quarantine_reasons(conn)
+    );
+    check();
+    drop(book);
+    std::fs::remove_dir_all(root).unwrap();
+}

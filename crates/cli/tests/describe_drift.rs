@@ -326,6 +326,37 @@ fn python_catalog() -> Value {
         };
         arguments.push(assumed.clone());
     }
+    // The Rust-only graded report option follows the archived arguments.
+    let grades = kassiber_pytext::loads(&format!(
+        r#"{{"name":"evidence_grades","flags":["--evidence-grades"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::EVIDENCE_GRADES_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&Value::Str("reports.source-funds".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            let omit = arguments
+                .iter_mut()
+                .find(|arg| get(arg, "name") == Some(&Value::Str("omit_section".into())))
+                .unwrap();
+            let Value::List(choices) = field(omit, "choices") else {
+                panic!("omission choices")
+            };
+            choices.push(Value::Str("identifying_details".into()));
+            choices.push(Value::Str("intermediate_details".into()));
+            arguments.push(grades.clone());
+            arguments.push(kassiber_pytext::loads(r#"{"name":"recipe_file","flags":["--recipe-file"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Reviewed JSON recipe for --save-case"}"#).unwrap());
+            arguments.push(kassiber_pytext::loads(r#"{"name":"expected_review_fingerprint","flags":["--expected-review-fingerprint"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Require the exact review-context fingerprint when saving a recipe"}"#).unwrap());
+        }
+        if get(command, "kind") == Some(&Value::Str("source-funds.review-context".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"attachment_id","flags":["--inspect-attachment"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Locally inspect a managed evidence file for this target"}"#).unwrap());
+        }
+    }
     // Rust-only leaves without a Python sibling are described by their own
     // reviewed entry (`data/rust_only_describe.jsonl`), placed after the last
     // Python leaf of their command group, where the grammar appends them.

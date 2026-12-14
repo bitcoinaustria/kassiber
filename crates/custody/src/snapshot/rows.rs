@@ -309,7 +309,7 @@ row!(TxRow, TxKey, {
     bitcoin_network, chain_network, chain_instance_id,
 });
 row!(WalletRef, WalletKey, {
-    id, label, kind, config_json, wallet_config_json, wallet_account_id,
+    id, label, kind, config_json, wallet_config_json, wallet_account_id, observed_from, observed_through,
     account_code, account_label, config_text_mentions_samourai,
 }, legacy);
 // R4-8's existing fusion reader takes &Record. Only this small wallet boundary

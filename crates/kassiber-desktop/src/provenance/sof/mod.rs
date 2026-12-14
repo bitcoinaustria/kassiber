@@ -1,4 +1,4 @@
-//! Source of funds (`/source-of-funds`, dev-gated; `/proof-funds` redirects here):
+//! Source of funds (`/source-of-funds`; `/proof-funds` redirects here):
 //! routes/source-funds/** — the four-step case journey (choose funds, trace & resolve, review
 //! the report, export).
 //!
@@ -11,7 +11,7 @@
 //!
 //! Every read is local and scoped with the book's `expected_scope` from `ui.workspace.health`,
 //! as the web's `DaemonScopeContext` does. Writes run only from a press, except the web's
-//! auto-assembly: opening a target with no reviewed history runs `ui.source_funds.assemble`
+//! auto-assembly: opening an incomplete route runs `ui.source_funds.assemble`
 //! once per (profile, target, input version), which derives structural chain edges from local
 //! observations (no network). Explorer links on the disclosure list open the user's configured
 //! explorer only from a press (egress the user asks for). Exports write into the book's
@@ -23,7 +23,9 @@ pub mod graph;
 pub mod kit;
 pub mod model;
 pub mod page;
+mod questions;
 pub mod scenes;
+mod statement;
 pub mod target;
 pub mod trace;
 
@@ -38,6 +40,14 @@ use crate::i18n::{t, tc, tr};
 use model::{Filters, LinkForm, NO_ATTACHMENT};
 
 pub const ROUTE: &str = "/source-of-funds";
+
+/// A specific transaction opens directly on its evidence, with the whole amount.
+pub fn trace_target(app: &mut App, id: &str) {
+    app.navigate(&format!(
+        "{ROUTE}?tx={}&stage=trace",
+        crate::transactions::encode(id)
+    ));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -211,7 +221,7 @@ impl LinkEdit {
     }
 }
 
-/// The fields the web persists per book (`sourceFundsDrafts[draftKey]`).
+/// Per-book draft. Disclosure permissions only belong to the active review.
 #[derive(Clone, Debug, Default)]
 pub struct Draft {
     pub target: String,
@@ -219,7 +229,6 @@ pub struct Draft {
     pub report_purpose: String,
     pub planned_destination: String,
     pub planned_note: String,
-    pub reveal_mode: String,
     pub diagram_detail: String,
     pub selected_recipient: String,
     pub current_step: String,
@@ -253,6 +262,26 @@ pub struct GraphView {
     pub selected: Option<(bool, String)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edition {
+    Overview,
+    PaymentPath,
+    Technical,
+}
+
+impl Edition {
+    fn compact(self) -> bool {
+        self != Self::Technical
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "sourceFunds:review.summaryOnly",
+            Self::PaymentPath => "sourceFunds:review.paymentPath",
+            Self::Technical => "sourceFunds:review.technical",
+        }
+    }
+}
+
 /// One mounted case (`SourceFundsCase`): reset whenever the route's target or the book changes.
 pub struct Case {
     pub stage: Stage,
@@ -264,6 +293,10 @@ pub struct Case {
     pub reveal_mode: String,
     pub diagram_detail: String,
     pub amount_precision: String,
+    /// Full report choices stay local until the user opts in on this target.
+    pub edition: Edition,
+    pub summary_target_id: bool,
+    pub path_amounts: bool,
     pub mask_recipient: bool,
     pub omit_sections: Vec<String>,
     pub reveal_overrides: BTreeMap<String, String>,
@@ -295,6 +328,8 @@ pub struct Case {
     pub last_target: String,
     /// The trace stage's bank statements panel.
     pub bank: bank::Panel,
+    questions: questions::Panel,
+    statement: statement::Panel,
 }
 
 impl Case {
@@ -324,11 +359,22 @@ impl Case {
             amount: TextEdit::new(&d.target_amount),
             planned_destination: TextEdit::new(&d.planned_destination),
             planned_note: TextEdit::new(&d.planned_note),
-            reveal_mode: or(&d.reveal_mode, "standard"),
+            // A restored draft does not grant permission to reveal IDs.
+            reveal_mode: "labels_only".into(),
             diagram_detail: or(&d.diagram_detail, "summary"),
             amount_precision: "btc".into(),
-            mask_recipient: false,
-            omit_sections: vec![],
+            edition: Edition::Overview,
+            summary_target_id: false,
+            path_amounts: false,
+            mask_recipient: true,
+            omit_sections: if d.diagram_detail == "detailed" {
+                vec![]
+            } else {
+                disclose::COMPLIANCE_OMISSIONS
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect()
+            },
             reveal_overrides: BTreeMap::new(),
             recipient: d.selected_recipient.clone(),
             search: TextEdit::new(""),
@@ -355,6 +401,8 @@ impl Case {
             pages_loading: false,
             last_target: String::new(),
             bank: bank::Panel::default(),
+            questions: questions::Panel::default(),
+            statement: statement::Panel::default(),
         }
     }
 
@@ -365,11 +413,25 @@ impl Case {
             report_purpose: self.purpose.clone(),
             planned_destination: self.planned_destination.text.to_owned(),
             planned_note: self.planned_note.text.to_owned(),
-            reveal_mode: self.reveal_mode.clone(),
             diagram_detail: self.diagram_detail.clone(),
             selected_recipient: self.recipient.clone(),
             current_step: self.stage.id().to_owned(),
         }
+    }
+
+    fn change_edition(&mut self, edition: Edition) {
+        if self.edition == edition {
+            return;
+        }
+        self.edition = edition;
+        self.reveal_mode = "labels_only".into();
+        self.reveal_overrides.clear();
+        self.mask_recipient = true;
+        self.summary_target_id = false;
+        self.path_amounts = false;
+        self.reviewed_fingerprint = None;
+        self.open.remove("path-options");
+        self.statement.clear_releases();
     }
 
     pub fn selected_target(&self) -> String {
@@ -383,6 +445,8 @@ impl Case {
 
 #[derive(Default)]
 pub struct Sof {
+    /// Keep a pinned or edited sheet available on Back without covering the trace.
+    pub deferred_sheet: Option<u64>,
     /// `App::book_generation` the reads below were last checked against: a book refresh (an
     /// exclusion, reprocessed journals) marks them stale, so the investigation revalidates.
     pub generation: u64,
@@ -428,6 +492,8 @@ pub struct Sof {
     pub exports: std::collections::VecDeque<(bool, String, Value)>,
     /// The bank statements panel's reads.
     pub bank: bank::Reads,
+    /// Keep a submitted decision alive across navigation, so other screens refresh too.
+    review_apply: Option<(crate::app::Ticket, String)>,
 }
 
 // ---- Scope and requests -----------------------------------------------------------------------
@@ -510,6 +576,8 @@ fn percent_decode(s: &str) -> String {
 /// `previewArgs`.
 pub fn preview_args(c: &Case) -> Value {
     let mut a = Map::new();
+    a.insert("evidence_grades".into(), json!(true));
+    a.insert("max_depth".into(), json!(32));
     a.insert("target_transaction".into(), json!(c.selected_target()));
     if !c.amount.text.is_empty() {
         a.insert("target_amount".into(), json!(c.amount.text));
@@ -525,6 +593,23 @@ pub fn preview_args(c: &Case) -> Value {
         if !c.planned_note.text.is_empty() {
             a.insert("planned_note".into(), json!(c.planned_note.text));
         }
+    }
+    if c.edition.compact() {
+        let show_id = c.summary_target_id && c.purpose == "existing_transaction";
+        a.insert(
+            "reveal_mode".into(),
+            json!(if show_id { "minimal" } else { "labels_only" }),
+        );
+        a.insert("report_options".into(), json!({
+            "diagram_detail":if c.edition == Edition::PaymentPath && c.path_amounts {"detailed"} else {"summary"}, "amount_precision":c.amount_precision,
+            "mask_recipient":true,
+            "omit_sections": if c.edition == Edition::PaymentPath { vec!["identifying_details","intermediate_details"] } else { vec!["identifying_details"] },
+            "reveal_overrides": if c.edition == Edition::PaymentPath { json!(c.reveal_overrides) } else { json!({}) }
+        }));
+        if c.statement.recipe.is_object() {
+            a.insert("statement".into(), c.statement.recipe.clone());
+        }
+        return Value::Object(a);
     }
     a.insert("reveal_mode".into(), json!(c.reveal_mode));
     if !c.recipient.is_empty() {
@@ -648,11 +733,26 @@ fn scope_truncated(app: &App) -> bool {
 /// `current`: a report for the current recipe that is neither refreshing, failed nor truncated.
 pub fn current(app: &App) -> bool {
     let sof = &app.provenance.sof;
-    report(app).is_some()
+    report(app).is_some_and(|r| {
+        let limited = model::arr(&r["report_options"], "omit_sections")
+            .iter()
+            .any(|v| v == "identifying_details");
+        let path = model::arr(&r["report_options"], "omit_sections")
+            .iter()
+            .any(|v| v == "intermediate_details");
+        sof.case.as_ref().is_some_and(|c| {
+            c.edition.compact() == limited && (c.edition == Edition::PaymentPath) == path
+        })
+    }) && !mutating(app)
+        && !sof.preview.stale.contains(&sof.preview.current)
         && !sof.preview.fetching()
         && !sof.preview.error()
         && !sof.resolved.error()
         && !scope_truncated(app)
+        && !sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.edition.compact() && c.statement.edit.is_some())
 }
 
 pub fn preview_ready(app: &App) -> bool {
@@ -804,17 +904,28 @@ pub fn source_name(app: &App, id: &str) -> String {
 
 // ---- Mount, poll and replies ------------------------------------------------------------------
 
+fn direct_trace(app: &App) -> bool {
+    app.route.0.split(['?', '&']).any(|p| p == "stage=trace") && !initial_target(app).is_empty()
+}
+
 fn mount(app: &mut App) {
     let key = draft_key(app).unwrap_or_default();
     let initial = initial_target(app);
-    let d = app
-        .provenance
-        .sof
-        .drafts
-        .get(&key)
-        .cloned()
-        .unwrap_or_default();
-    app.provenance.sof.case = Some(Case::new(&d, &initial));
+    let case = if direct_trace(app) {
+        let mut case = Case::new(&Draft::default(), &initial);
+        case.stage = Stage::Trace;
+        case
+    } else {
+        let d = app
+            .provenance
+            .sof
+            .drafts
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        Case::new(&d, &initial)
+    };
+    app.provenance.sof.case = Some(case);
     app.provenance.sof.popup = None;
 }
 
@@ -831,6 +942,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 fn sync(app: &mut App) -> bool {
     let mut changed = false;
     if app.route.path() != ROUTE {
+        app.provenance.sof.deferred_sheet = None;
         if app.provenance.sof.mounted.take().is_some() {
             app.provenance.sof.case = None;
             app.provenance.sof.popup = None;
@@ -847,11 +959,7 @@ fn sync(app: &mut App) -> bool {
     let Some(Ok(_)) = &app.provenance.sof.scope else {
         return changed;
     };
-    let mount_key = format!(
-        "{}|{}",
-        draft_key(app).unwrap_or_default(),
-        initial_target(app)
-    );
+    let mount_key = format!("{}|{}", draft_key(app).unwrap_or_default(), app.route.0);
     if app.provenance.sof.mounted.as_deref() != Some(mount_key.as_str()) {
         app.provenance.sof.mounted = Some(mount_key);
         mount(app);
@@ -871,14 +979,15 @@ fn step(app: &mut App) -> bool {
         return false;
     };
     let before = app.pending.len();
-    // Persist under the canonical key only.
-    if let Some(k) = draft_key(app) {
+    // A transaction shortcut must not overwrite the book's planned-sale draft.
+    if !direct_trace(app)
+        && let Some(k) = draft_key(app)
+    {
         let d = c.draft();
         app.provenance.sof.drafts.insert(k, d);
     }
     let c = app.provenance.sof.case.as_ref().expect("case");
     let selected = c.selected_target();
-    let args = preview_args(c);
     let show_adv = c.show_advanced;
     let show_cov = c.show_coverage;
     let stage_now = stage(app);
@@ -893,13 +1002,25 @@ fn step(app: &mut App) -> bool {
         && !selected.is_empty()
     {
         let c = app.provenance.sof.case.as_mut().expect("case");
+        if !c.last_target.is_empty() {
+            c.edition = Edition::Overview;
+            c.summary_target_id = false;
+            c.path_amounts = false;
+            c.reveal_mode = "labels_only".into();
+            c.reveal_overrides.clear();
+            c.mask_recipient = true;
+            c.reviewed_fingerprint = None;
+        }
         c.last_target = selected.clone();
+        c.questions = questions::Panel::default();
+        c.statement = statement::Panel::default();
         c.assembled = None;
         c.source.to_transaction = selected.clone();
         c.manual.to_transaction = selected.clone();
     }
     // Transaction pages: a new filter key restarts from the first page.
     let c = app.provenance.sof.case.as_ref().expect("case");
+    let args = preview_args(c);
     let mut fl = c.filters.clone();
     fl.query = c.search.text.to_owned();
     let now_ms = (crate::format::now_secs() * 1000.0) as i64;
@@ -912,7 +1033,9 @@ fn step(app: &mut App) -> bool {
         c.next_cursor = None;
         c.pages_error = false;
         c.pages_loading = true;
-        if !send(app, "ui.transactions.list", targs, "provenance.sof.txs") {
+        if send(app, "ui.transactions.list", targs, "provenance.sof.txs") {
+            sent_from(app, "txs");
+        } else {
             app.provenance
                 .sof
                 .case
@@ -945,6 +1068,14 @@ fn step(app: &mut App) -> bool {
         "provenance.sof.preview",
         !selected.is_empty(),
     );
+    let sof = &mut app.provenance.sof;
+    if !sof.preview.fetching()
+        && (sof.preview.error() || sof.preview.success())
+        && let Some(c) = sof.case.as_mut()
+        && c.edition.compact()
+    {
+        c.statement.validated(sof.preview.success());
+    }
     let target_id = selected_tx_id(app);
     want(
         app,
@@ -993,6 +1124,9 @@ fn step(app: &mut App) -> bool {
         .as_ref()
         .is_some_and(|c| c.bank.open);
     bank::want_reads(app, bank_open && stage_now == Stage::Trace);
+    if stage_now == Stage::Trace {
+        questions::load(app);
+    }
     reconcile_link(app);
     auto_assemble(app);
     app.pending.len() != before
@@ -1033,6 +1167,9 @@ fn reconcile_link(app: &mut App) {
 }
 
 fn mutating(app: &App) -> bool {
+    if app.provenance.sof.review_apply.is_some() {
+        return true;
+    }
     let b = &app.provenance.sof.busy;
     [
         "assemble",
@@ -1062,8 +1199,8 @@ fn has_drafts(c: &Case) -> bool {
     model::has_unsaved_drafts(&c.link.form(), c.inspected.as_ref(), &d)
 }
 
-/// Chain evidence assembles itself: once per (profile, target, input version), only while the
-/// case has no reviewed history, never while a read/write is in flight or a draft is open.
+/// Resume a partial trace after a book decision opens another hop. An attested gap
+/// is a warning rather than a blocker and doesn't by itself trigger assembly.
 fn auto_assemble(app: &mut App) {
     let Some(ctx) = context(app) else { return };
     let target = model::s(&ctx["target"], "transaction_id").to_owned();
@@ -1072,12 +1209,11 @@ fn auto_assemble(app: &mut App) {
         &target,
         ctx["input_version"].as_i64(),
     );
-    let edges = model::arr(&ctx["report"]["graph"], "edges").len();
     let c = app.provenance.sof.case.as_ref().expect("case");
     let busy = app.provenance.sof.preview.fetching() || mutating(app) || has_drafts(c);
     if !model::should_auto_assemble(
         &target,
-        edges,
+        &ctx["report"],
         busy,
         &key,
         &app.provenance.sof.auto_assembled,
@@ -1092,6 +1228,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let Some(sub) = tag.strip_prefix("provenance.sof.") else {
         return;
     };
+    if sub.starts_with("statement.") {
+        statement::reply(app, sub, r);
+        return;
+    }
+    if sub.starts_with("questions.") {
+        questions::reply(app, sub, r);
+        return;
+    }
+    if sub == "txs" && !from_this_case(app, "txs") {
+        return;
+    }
     let generation = app.book_generation;
     let sof = &mut app.provenance.sof;
     match sub {
@@ -1265,7 +1412,7 @@ pub fn run_assembly(app: &mut App, notify: bool) {
         return;
     };
     let target = c.selected_target();
-    if target.is_empty() || app.provenance.sof.busy.contains("assemble") {
+    if target.is_empty() || mutating(app) {
         return;
     }
     if let Some(c) = app.provenance.sof.case.as_mut() {
@@ -1274,7 +1421,7 @@ pub fn run_assembly(app: &mut App, notify: bool) {
     if send(
         app,
         "ui.source_funds.assemble",
-        json!({"target_transaction": target}),
+        json!({"target_transaction": target, "max_passes":16}),
         if notify {
             "provenance.sof.assemble"
         } else {
@@ -1290,7 +1437,7 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
     let mine = from_this_case(app, "assemble");
     // The reviewed flow graph changed: every book read follows. The quiet assembly a case runs
     // when it opens refreshes only when it reviewed something, so opening a case is no refresh.
-    if r.error.is_none() && (notify || r.data["auto_reviewed"].as_u64().unwrap_or(0) > 0) {
+    if r.error.is_some() || notify || r.data["auto_reviewed"].as_u64().unwrap_or(0) > 0 {
         app.refresh_reads();
     }
     // Another case (or none) is on screen now: its summary and form are not this one's.
@@ -1299,6 +1446,7 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         return;
     }
     if r.error.is_some() {
+        invalidate(app);
         app.toast(
             ToastTone::Warning,
             &t("sourceFunds:toast.assemblyFailed"),
@@ -1798,7 +1946,9 @@ pub fn load_more(app: &mut App) {
         .as_mut()
         .expect("case")
         .pages_loading = true;
-    if !send(app, "ui.transactions.list", a, "provenance.sof.txs") {
+    if send(app, "ui.transactions.list", a, "provenance.sof.txs") {
+        sent_from(app, "txs");
+    } else {
         app.provenance
             .sof
             .case
@@ -1813,7 +1963,14 @@ pub fn load_more(app: &mut App) {
 /// `handleExport`: save the reviewed case (bound to the inspected fingerprint), then render
 /// the PDF or bundle from that frozen snapshot.
 pub fn export(app: &mut App, bundle: bool) {
-    if !exportable(app) || app.provenance.sof.preview.fetching() {
+    if !can_export(app)
+        || app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.edition.compact() && bundle != c.statement.originals())
+    {
         return;
     }
     if app
@@ -1901,7 +2058,7 @@ fn on_saved(app: &mut App, r: &Reply) {
     }
     let case = r.data["case"].clone();
     let id = case["id"].as_str().map(str::to_owned);
-    if !still_current(app, &recipe) || id.is_none() {
+    if !still_current(app, &recipe) || !can_export(app) || id.is_none() {
         end_export(app, &recipe);
         return;
     }

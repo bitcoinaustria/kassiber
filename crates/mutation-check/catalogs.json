@@ -244,7 +244,8 @@
     "crates/journals/scripts/prebuild_branch_mutations.json",
     "crates/journals/scripts/prebuild_mutations.json",
     "crates/journals/scripts/process_native_mutations.json",
-    "crates/journals/scripts/scalar_mutations.json"
+    "crates/journals/scripts/scalar_mutations.json",
+    "crates/journals/scripts/shared_transaction_mutations.json"
    ],
    "cargo": [
     "-p",

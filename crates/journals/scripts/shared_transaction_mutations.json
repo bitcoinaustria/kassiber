@@ -1,0 +1,132 @@
+[
+  {
+    "id": "shared-row-states-net",
+    "file": "crates/custody/src/graph/shared.rs",
+    "find": "        if !current || stated != *delta || (*delta == 0 && (amount != 0 || fee != 0)) {\n",
+    "replace": "        if !current {\n",
+    "expect_failing": [
+      "a_row_that_misstates_its_wallets_net_keeps_todays_hold"
+    ],
+    "rule": "A shared transaction is judged only while each wallet's row states its net exactly; a misstated row keeps today's hold."
+  },
+  {
+    "id": "shared-zero-row-non-event",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        for id in shared::zero_rows(rows, snapshot)? {\n",
+    "replace": "        for id in shared::zero_rows(&rows[..0], snapshot)? {\n",
+    "expect_failing": [
+      "a_free_remix_inside_one_wallet_moves_nothing"
+    ],
+    "rule": "A zero row of a wallet whose own legs cancel in a judged shared transaction is no event, without every outside input's value."
+  },
+  {
+    "id": "shared-answer-binds-outputs",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "                && answer.outputs == shared.output_outpoints()\n",
+    "replace": "",
+    "expect_failing": [
+      "an_answer_bound_to_other_outpoints_or_undone_reopens_the_question"
+    ],
+    "rule": "An answer applies only while the transaction's own outputs are the ones it answered."
+  },
+  {
+    "id": "shared-suggest-fee-within-total",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "                .filter(|fee| loss <= *fee)\n",
+    "replace": "                .filter(|_| true)\n",
+    "expect_failing": [
+      "every_input_valued_suggests_the_mining_fee_only_up_to_it"
+    ],
+    "rule": "The mining fee is suggested only when the whole fee is known and covers the residual."
+  },
+  {
+    "id": "shared-payment-part-first",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "            let cut = (start + payment).min(*end);\n",
+    "replace": "            let cut = *end;\n",
+    "expect_failing": [
+      "a_payment_answer_books_its_amount_as_a_disposal_and_the_rest_as_fee"
+    ],
+    "rule": "A payment answer books only its amount as a disposal; the rest of the residual is the network fee."
+  },
+  {
+    "id": "shared-receipt-judged",
+    "file": "crates/custody/src/interpretation/privacy.rs",
+    "find": "        let proven = judged.contains(&codec::text(row.at(\"id\")));\n",
+    "replace": "        let proven = false;\n",
+    "expect_failing": [
+      "a_gain_with_every_own_input_proven_is_a_receipt_the_owner_classifies"
+    ],
+    "rule": "A gain the book-wide judgement proves is classifiable without every outside input's previous output."
+  },
+  {
+    "id": "shared-projection-clears-privacy",
+    "file": "crates/custody/src/finalized_projection/composition.rs",
+    "find": "                row.set(\"privacy_boundary\", Value::Null);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_network_fee_answer_books_the_residual_and_carries_the_rest"
+    ],
+    "rule": "Rows of a shared transaction custody resolved reach the tax engine without its privacy hold."
+  },
+  {
+    "id": "shared-answered-privacy-resolved",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "            result.claims.extend(answered(answer, &residual));\n            result.privacy_resolved.extend(ids.iter().cloned());\n",
+    "replace": "            result.claims.extend(answered(answer, &residual));\n",
+    "expect_failing": [
+      "a_network_fee_answer_books_the_residual_and_carries_the_rest"
+    ],
+    "rule": "An answered shared transaction's rows are privacy-resolved for the tax engine."
+  },
+  {
+    "id": "shared-hold-reason",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "                .push(pairs::quarantine(row, &id, HOLD, &detail)?);\n",
+    "replace": "                .push(pairs::quarantine(row, &id, \"privacy_hop_unresolved\", &detail)?);\n",
+    "expect_failing": [
+      "an_own_loss_in_a_shared_transaction_is_one_question_per_transaction"
+    ],
+    "rule": "An own loss is held under its own reason with the question's detail."
+  },
+  {
+    "id": "shared-electrum-zero",
+    "file": "crates/custody/src/graph/shared.rs",
+    "find": "&& row.at(\"observation_fee_attribution\") == \"implicit_wallet_delta\"",
+    "replace": "&& row.at(\"observation_fee_attribution\") == \"exact\"",
+    "expect_failing": [
+      "an_electrum_free_remix_without_a_boundary_uses_the_observed_wallet_delta"
+    ],
+    "rule": "Electrum can attest a free remix by wallet delta even when its row has no privacy boundary."
+  },
+  {
+    "id": "shared-vin-consistency",
+    "file": "crates/custody/src/graph/shared.rs",
+    "find": "v.len() != inputs.len()",
+    "replace": "v.len() > inputs.len()",
+    "expect_failing": [
+      "inconsistent_input_sets_never_authorize_an_answer"
+    ],
+    "rule": "Every observation of the round must name the same set of spent outpoints."
+  },
+  {
+    "id": "shared-mining-fee-bound",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "total_fee.is_some_and(|total| network_fee > total)",
+    "replace": "total_fee.is_some_and(|total| network_fee > total + 1)",
+    "expect_failing": [
+      "service_fee_and_payment_splits_cannot_exceed_the_known_network_fee"
+    ],
+    "rule": "An answer cannot charge an owner more than the entire known mining fee."
+  },
+  {
+    "id": "shared-external-loss-hold",
+    "file": "crates/custody/src/interpretation/shared_transaction.rs",
+    "find": "(\"shared_residual_external_loss\", \"external\", json!(\"lost\"))",
+    "replace": "(\"shared_residual_external_loss\", \"external\", json!(\"payment\"))",
+    "expect_failing": [
+      "an_external_loss_answers_custody_and_preserves_the_tax_hold"
+    ],
+    "rule": "A reviewed custody loss must retain the non-sale tax hold."
+  }
+]

@@ -76,6 +76,34 @@ allows it): links then open only on an explorer the user added, and without
 one no explorer link is shown. The choice is a renderer preference, kept apart
 from the setup-derived fallback so a backend refresh cannot re-enable it.
 
+PDFs are portable. Their internal links stay inside the document. The
+final footer links to `https://github.com/bitcoinaustria/kassiber` with
+no book data or tracking parameters. Creating a PDF contacts no site. For
+source-of-funds exports a disclosed transaction ID may link to its matching
+HTTP(S) explorer URL in the frozen disclosure. The PDF renderer never looks
+up a new destination or contacts an explorer. Review the saved disclosure
+before sharing. A recipient who opens an external link in a PDF viewer
+sends the transaction ID to the explorer through their browser, independently
+of Kassiber's desktop preferences.
+
+The desktop [source-of-funds overview](source-of-funds-review.md#pdf-layouts)
+omits all transaction IDs by default. If you include the target ID, only
+an existing link to the matching public explorer can appear with it.
+The [payment path](source-of-funds-review.md#payment-path) can include
+individually selected ordinary transfers. The compact diagram groups
+shared transactions. Equal-width bands conceal the split unless the user
+selects branch amounts, which also reveals the last network fee. Exact
+amounts can help identify transactions even without IDs. Publishing both a preparation
+transaction and a later spend may link previously separate histories even
+when the shared rounds themselves are omitted. Each reference can reveal
+other public inputs and outputs. Neither compact layout includes custom
+server names. Amounts and dates can still identify a
+payment. The local case, machine response and diagrams can contain the
+underlying records. Selecting originals for a Minimal bundle shares their
+full contents and metadata. The PDF is the holder’s declaration. The project
+does not authenticate the document or its author. A modified program can
+produce a similar document, including the project link and file hashes.
+
 Every `wallets sync` against any of these sends your addresses (or
 scripthashes, or gap-limit-scanned descriptor scripts) to whoever
 operates that endpoint. They can link the queries to your IP and the
@@ -108,6 +136,18 @@ Mitigations, in order of effect:
 4. Prefer `address`-kind wallets over `descriptor`-kind wallets when
    you only care about a fixed set of addresses.
 5. Skip `rates sync` and use `rates set` for manual rate upserts.
+
+## Local source-of-funds evidence
+
+[Inspecting one managed record](source-of-funds-review.md#records-and-holder-statements)
+reads hash-checked bytes only on demand. The local MIME parser does not run
+HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
+with fixed arguments. No provider or mailbox is contacted. Inspection results
+are candidates. The in-app assistant asks once per document inspection, even
+with full access. A grant covers only that call. Automatic context reads skip
+this tool. The reviewed assignments, file digests and holder statements
+are stored in the local case. An explicitly released original includes its
+entire contents. Sharing a file with chat follows separate provider settings.
 
 ## External requests (complete list)
 
@@ -512,7 +552,9 @@ compilation and execution. Book access, secret handling, permission checks
 and writes remain in the parent. Linux x86-64 and ARM64 also require a
 kernel-enforced system call allowlist. macOS requires a deny-by-default
 Seatbelt profile. Windows requires a capability-free AppContainer, a
-single-process job and process mitigations. The host fails closed when
+single-process job and process mitigations. Each worker gets a fresh Windows
+profile. The parent requests its deletion on cleanup. A crash or failed
+deletion can leave local profile data behind. The host fails closed when
 required restrictions cannot be installed. These layers reduce the impact
 of interpreter bugs. They cannot establish that an extension is honest.
 
@@ -1207,6 +1249,26 @@ passphrase, and the file is always age-encrypted in memory before it is
 written; there is no plaintext variant. Its manifest is
 watermarked and lists what is inside, the versions and a SHA-256 per part.
 Export performs no network I/O.
+
+### Sharing a source-of-funds report
+
+[Source-of-funds review](source-of-funds-review.md) uses local wallet
+observations and exchange records. Tracing a route and saving a case make
+no network requests. Even a labels-only report can link wallets through
+their names, timing, amounts and the owner's explanations. Review the
+disclosure preview and any attachments before sharing a PDF or ZIP.
+
+A full report can identify which inputs and outputs of a shared transaction
+belong to the owner. Hiding a parent transaction also hides its outpoints
+in the round summary. A visible transaction ID still lets a reader look up
+the public transaction, including other participants' activity. A saved
+case retains its original disclosure choices.
+
+The assistant's source-of-funds summary includes round amounts, dates and
+classifications. It omits round IDs and outpoint lists. The separate
+custody review tools can show a full-access provider the transaction IDs
+needed to plan or undo an answer. See [agent access](ai.md#agent-access)
+before using a remote provider.
 
 ## Caveats
 

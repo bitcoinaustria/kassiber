@@ -101,6 +101,11 @@ reports `legacy_ledger_present` and export fails with
 data with `kassiber maintenance purge-legacy-ledger --confirm` if it is no
 longer needed.
 
+Shared transaction answers refer to Bitcoin outpoints across wallets.
+The split refuses a book with any answer history, including revisions
+that were later undone. Keep the book together or split a backup made
+before the first answer.
+
 The plan binds the book's tax calendar and maximum cached rate age to the
 same source snapshot as its rows. A change to either setting requires a new
 preview. Export copies both settings from the approved snapshot.

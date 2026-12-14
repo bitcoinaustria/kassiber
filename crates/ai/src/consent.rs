@@ -42,14 +42,16 @@ pub const ONCE_ONLY_CONSENT: [&str; 15] = [
 
 /// Whether a session grant for `tool` is never remembered.
 pub fn once_only(tool: &str) -> bool {
-    ONCE_ONLY_CONSENT.contains(&tool)
+    ONCE_ONLY_CONSENT.contains(&tool) || explicit_confirmation(tool)
 }
 
-/// These decisions assert ownership or retain a potentially private share link.
+/// Ownership, private share links and reading a managed document need a fresh decision.
 pub fn explicit_confirmation(tool: &str) -> bool {
     matches!(
         tool,
-        "ui.chat_files.wallets.apply" | "ui.chat_files.reference.apply"
+        "ui.chat_files.wallets.apply"
+            | "ui.chat_files.reference.apply"
+            | "ui.source_funds.evidence.inspect"
     )
 }
 
@@ -270,11 +272,14 @@ impl ConsentState {
 }
 
 #[test]
-fn workbook_confirmations_never_inherit_permission() {
+fn private_confirmations_never_inherit_permission() {
     for name in [
+        "ui.source_funds.evidence.inspect",
         "ui.chat_files.wallets.apply",
         "ui.chat_files.reference.apply",
     ] {
+        assert!(once_only(name));
+        assert!(crate::catalog::get_tool(name).unwrap().requires_consent());
         let state = ConsentState::default();
         state.allows().insert(name.into());
         for mode in PERMISSION_MODES {

@@ -237,6 +237,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("sourceFunds:journey.traceHint"),
             action,
         ));
+    if let Some(panel) = super::questions::view(app, tk) {
+        out = out.child(panel);
+    }
     if let Some(r) = &report
         && let Some(f) = flow_preview(app, cx, tk, "trace", &r["simplified_flow"], true)
     {
@@ -785,23 +788,59 @@ fn link_review(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             } else {
                 reject
             };
-            col()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(
-                    kit::bordered(tk)
-                        .padding(tk.r(0.75))
-                        .child(text(from).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere())
-                        .child(
-                            text(format!(
-                                "to {}",
-                                super::tx_name(app, model::s(&l, "to_transaction_id"))
-                            ))
+            let mut editor = col().w_full().gap(tk.r(0.75)).child(
+                kit::bordered(tk)
+                    .padding(tk.r(0.75))
+                    .child(text(from).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere())
+                    .child(
+                        text(format!(
+                            "to {}",
+                            super::tx_name(app, model::s(&l, "to_transaction_id"))
+                        ))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere(),
+                    ),
+            );
+            if !busy
+                && super::current(app)
+                && c.inspected.as_ref() == Some(&l)
+                && model::form_matches_link(&c.link.form(), &l)
+                && let Some(debit) =
+                    super::report(app).and_then(|r| model::change_correction(r, &l))
+            {
+                editor = editor
+                    .child(
+                        text(t("sourceFunds:linkReview.changeHint"))
                             .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap_anywhere(),
-                        ),
-                )
+                            .color(tk.fg)
+                            .wrap(),
+                    )
+                    .child(
+                        button(
+                            tk,
+                            "sof-rv-change",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
+                            &t("sourceFunds:linkReview.useDebit"),
+                            true,
+                        )
+                        .on_press(move |a: &mut App| {
+                            if super::current(a)
+                                && super::selected_link(a).as_ref() == Some(&l)
+                                && model::form_matches_link(&case(a).link.form(), &l)
+                                && super::report(a)
+                                    .and_then(|r| model::change_correction(r, &l))
+                                    .as_ref()
+                                    == Some(&debit)
+                            {
+                                case(a).link.from_allocation = rune::TextEdit::new(debit.clone());
+                            }
+                        }),
+                    );
+            }
+            editor
                 .child(kit::grid(tk, 2, tk.r(0.75), fields))
                 .child(kit::field(
                     tk,

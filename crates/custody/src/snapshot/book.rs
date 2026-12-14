@@ -109,6 +109,8 @@ macro_rules! book {
     (@required bark_sync_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     // Present only while a hashed row has a file import or BTCPay sync record.
     (@required payment_hash_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
+    // Present only while the book holds an owner's shared-transaction answer.
+    (@required shared_answers, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     (@required $field:ident, $value:ident) => { $value.ok_or_else(|| serde::de::Error::missing_field(stringify!($field)))? };
 }
 
@@ -203,6 +205,7 @@ book! {
     excluded_txids: Unported<Vec<String>>,
     bark_sync_provenance: Unported<Vec<Record>>,
     payment_hash_provenance: Unported<Vec<Record>>,
+    shared_answers: Unported<Vec<Record>>,
     gap_reviews: Unported<Vec<Record>>,
     pair_dismissals: Unported<Vec<Record>>,
     gap_worklist: TypedWorklist,
@@ -276,6 +279,11 @@ impl BookSnapshot {
                 .iter()
                 .any(|f| matches!(f, Field::payment_hash_provenance))
                 .then(|| (*self.payment_hash_provenance).clone()),
+            shared_answers: self
+                .order
+                .iter()
+                .any(|f| matches!(f, Field::shared_answers))
+                .then(|| (*self.shared_answers).clone()),
             gap_reviews: (*self.gap_reviews).clone(),
             pair_dismissals: (*self.pair_dismissals).clone(),
             rows: Default::default(),

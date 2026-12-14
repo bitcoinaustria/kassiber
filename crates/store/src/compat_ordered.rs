@@ -258,6 +258,8 @@ fn ensure_schema_compat(
     crate::semantics::coinbase_network_scope(conn, observer)?;
     crate::semantics::exchange_lightning_hash(conn, observer)?;
     crate::semantics::own_lightning_hash(conn, observer)?;
+    crate::semantics::residual_network_fee(conn, observer)?;
+    crate::semantics::shared_transactions(conn, observer)?;
     transaction_page_index(conn, observer)?;
     // Import-run coverage metadata (docs/reference/imports.md#import-runs):
     // additive and NULL for runs recorded before it.

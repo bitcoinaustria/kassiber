@@ -799,7 +799,9 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
     let txid = model::first(r, &["external_id", "externalId", "id"]).to_owned();
     let desc = {
         let d = model::first(r, &["counter", "description", "note"]);
-        if !d.is_empty() {
+        if r["pair"]["type"] == "transfer" {
+            crate::transactions::model::Row::parse(r).title()
+        } else if !d.is_empty() {
             d.to_owned()
         } else if !txid.is_empty() {
             txid.clone()
@@ -867,7 +869,11 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
         desc_name,
         model::s(r, "asset"),
         model::short_id(&txid),
-        model::tx_signed_amount(r),
+        if hidden {
+            "••••".to_owned()
+        } else {
+            model::tx_signed_amount(r)
+        },
         model::tx_wallet(r),
         t(&format!("sourceFunds:flow.{flow}")),
         model::tx_date(r)

@@ -463,6 +463,23 @@ fn next_steps(row: &Focus<'_>) -> Vec<Py> {
         seen.push((kind.clone(), target));
         let field = |key: &str| get(action, key).cloned().unwrap_or(Py::Null);
         match kind.as_str() {
+            "classify_shared_residual" => {
+                if let Some(txid) = get(item, "detail").and_then(|d| text(get(d, "txid"))) {
+                    let operation = dict([
+                        ("type", s("shared_residual_classification")),
+                        ("txids", Py::List(vec![s(txid)])),
+                    ]);
+                    steps.push(step(
+                        "ui_review_plan",
+                        dict([
+                            ("operations", Py::List(vec![operation])),
+                            ("expected_input_version", version.clone()),
+                        ]),
+                        &["operations[].classification", "operations[].reason"],
+                        "Ask the owner what the difference covered. For external_payment or service_fee, give the amount paid as an exact amount_msat string. The rest is the mining fee. A suggested network_fee always needs confirmation. An external_loss resolves custody and leaves a non_sale_disposal_kind tax hold. The owner must review the tax treatment outside Kassiber.",
+                    ));
+                }
+            }
             "set_price" if !priced => {
                 priced = true;
                 steps.push(price_step(txid, &version));

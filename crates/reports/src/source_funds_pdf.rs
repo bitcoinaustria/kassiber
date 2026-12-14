@@ -15,7 +15,7 @@ pub(super) fn snapshot_hash(snapshot: &Value) -> Result<String> {
 }
 
 /// `load_case_snapshot`: the saved case's snapshot, its stored hash checked.
-fn load_case(conn: &Connection, profile: &Value, case: &str) -> Result<Value> {
+pub(super) fn load_case(conn: &Connection, profile: &Value, case: &str) -> Result<Value> {
     let found = rows(
         conn,
         "SELECT snapshot_json,snapshot_hash FROM source_funds_cases WHERE profile_id=? AND id=?",
@@ -71,6 +71,24 @@ pub(super) fn admit(
     }
     let (_, profile) = kassiber_setup::references::scope(conn, args)?;
     let report = load_case(conn, &profile, &py_str(case))?;
+    let originals = truthy(value(value(&report, "disclosure_preview"), "attachments"))
+        && get(&report, "holder_review").is_some();
+    if originals && !bundle {
+        return Err(AppError::new(
+            "export_blocked",
+            "Selected originals require a ZIP bundle. Review a new PDF-only selection to omit them",
+        ));
+    }
+    if bundle
+        && !originals
+        && source_funds_disclosure::summary_only(value(&report, "report_options"))
+    {
+        return Err(
+            AppError::new("export_blocked", "Minimal disclosure is PDF only").with_hint(
+                "Export the summary PDF or review a separate case for the evidence bundle.",
+            ),
+        );
+    }
     if artifact_csv::list(value(&report, "source_mix"))
         .iter()
         .any(|row| matches!(value(row, "asset"), Value::Null))
@@ -110,11 +128,6 @@ pub(super) fn prepare(
     let document = report_design::source_funds(&model);
     let (bytes, pages) = report_design::pdf(&document)?;
     let report = value(&model, "report");
-    let context = value(report, "report_context");
-    let title = match text(context, "report_title") {
-        t if t.is_empty() || t == "None" => "Source of Funds Report".to_owned(),
-        t => t,
-    };
     let purpose = match get(value(report, "purpose"), "type") {
         Some(v) => v.clone(),
         None => s("existing_transaction"),
@@ -128,7 +141,7 @@ pub(super) fn prepare(
         }],
         metadata: dict([
             ("pages", Value::Int(pages.into())),
-            ("title", s(format!("Kassiber {title}"))),
+            ("title", s(document.title)),
             ("renderer", s("typst")),
             ("scope", s("source_funds")),
             ("format", s("pdf")),
