@@ -151,6 +151,29 @@ class RegtestDemoRealismTests(unittest.TestCase):
             dict(rows)[regtest_demo._parse_iso_to_ts("2026-11-03T00:00:00Z")],
         )
 
+    def test_closed_demo_loans_return_full_collateral(self) -> None:
+        balances: dict[str, Decimal] = {}
+        returned: set[str] = set()
+        for operation in sorted(self.scenario["operations"], key=lambda item: item.get("cycle", 0)):
+            kind = operation["kind"]
+            if kind not in {"loan_collateral_lock", "loan_collateral_release"}:
+                continue
+            loan = operation["loan_id"]
+            amount = Decimal(operation["amount_btc"])
+            if kind == "loan_collateral_release":
+                returned.add(loan)
+                amount = -amount
+            balances[loan] = balances.get(loan, Decimal(0)) + amount
+            self.assertGreaterEqual(balances[loan], Decimal(0), loan)
+
+        self.assertTrue(returned)
+        for loan in returned:
+            self.assertEqual(balances[loan], Decimal(0), loan)
+        self.assertEqual(
+            sum(balance > 0 for balance in balances.values()),
+            self.scenario["expected"]["open_collateral_locks"],
+        )
+
     def test_manifest_covers_realism_contract(self) -> None:
         stress = self.scenario["stress"]
         scheduled = [operation for operation in self.scenario["operations"] if operation.get("cycle")]

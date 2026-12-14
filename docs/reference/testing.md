@@ -1072,7 +1072,8 @@ the Core RPC backend, then verifies Kassiber behavior through the public CLI:
   the receiving wallet's contributed input must be subtracted from its receipt.
   Collaborative rows remain included in accounting and exercise native matching
 - Bitcoin-backed-loan marks for collateral lock/release and BTC principal
-  receive/repay, linked under one loan id
+  receive/repay, linked under one loan id. The closed loan returns its full
+  collateral principal, and a separate loan keeps an outstanding pledge.
 - real historical BTC/EUR pricing from Kassiber's bundled Kraken daily cache,
   with LBTC rows priced through Kassiber's LBTC-to-BTC rate-pair alias. Days
   after the bundled history ends (it stops at its last quarterly archive) use
