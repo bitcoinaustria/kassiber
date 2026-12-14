@@ -20,7 +20,7 @@ pub const OBSERVATION_WINDOW: &str = r#"
  ) THEN strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(w.config_json,'$.last_synced_at')) END AS observed_through,
  CASE WHEN json_valid(w.config_json) THEN
    CASE WHEN w.kind='silent-payment' AND coalesce(json_extract(w.config_json,'$.sp_full_history'),0)<>1
-             AND json_extract(w.config_json,'$.sp_scan_start_height') IS NOT NULL
+             AND coalesce(json_extract(w.config_json,'$.sp_scan_start_height'),0)<>0
         THEN 'height_required'
         ELSE coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(
           CASE WHEN w.kind='silent-payment' AND coalesce(json_extract(w.config_json,'$.sp_full_history'),0)<>1

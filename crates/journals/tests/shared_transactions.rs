@@ -1429,3 +1429,48 @@ fn a_known_book_input_with_no_losing_row_never_becomes_income() {
     ));
     assert!(entries(&conn).iter().all(|(id, _, _)| id != "maker"));
 }
+
+#[test]
+fn only_fixed_addresses_can_rule_out_known_scripts_before_the_scan_start() {
+    let conn = seed();
+    let raw = graph(
+        TX_MIX,
+        &[
+            (TX_FUND, 0, Some((SCRIPT_A, 1_000_000))),
+            (PEER, 0, Some((FOREIGN_SCRIPT, 1_000_000))),
+        ],
+        &[(SCRIPT_A, 1_000_500), (FOREIGN_SCRIPT, 999_000)],
+        true,
+    );
+    shared_row(
+        &conn,
+        "maker",
+        "w-a",
+        TX_MIX,
+        "2026-01-03T10:00:00Z",
+        "inbound",
+        500,
+        &raw,
+        true,
+    );
+    conn.execute(
+        "UPDATE transactions SET kind_override='income' WHERE id='maker'",
+        [],
+    )
+    .unwrap();
+    let classified = || {
+        run_journals(&conn);
+        entries(&conn)
+            .iter()
+            .any(|(id, kind, n)| id == "maker" && kind == "income" && *n == 500 * SAT)
+    };
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.birthday','2026-01-04') WHERE id='w-b'",[]).unwrap();
+    assert!(classified());
+    conn.execute("UPDATE wallets SET kind='descriptor' WHERE id='w-b'", [])
+        .unwrap();
+    assert!(!classified());
+    conn.execute("UPDATE wallets SET kind='silent-payment',config_json=json_set(json_remove(config_json,'$.birthday'),'$.sp_scan_start_height',1000) WHERE id='w-b'",[]).unwrap();
+    assert!(!classified());
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.sp_scan_start_height',0) WHERE id='w-b'",[]).unwrap();
+    assert!(classified());
+}

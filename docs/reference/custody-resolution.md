@@ -788,9 +788,12 @@ marker. The protocol name and the shape of the outputs cannot prove ownership.
   Exclusions match both provider identifiers and the physical Bitcoin txid.
   Existing reviewed custody components retain their own allocation rules.
 - For other Bitcoin wallets on that network, the recorded scan must cover
-  the event. An absent sync, a later scan start, a height-only lower bound
-  without comparable evidence, or a partial or blocking checkpoint keeps
-  the movement on hold. A missing row for a known nonzero wallet change
+  the event if an input could belong to them. An absent sync, a partial or
+  blocking checkpoint, or a later scan start keeps the movement on hold.
+  A fixed address list can rule out earlier inputs when every outside script
+  is known. A descriptor scan cannot make that inference. Scanning silent
+  payments from height zero covers the chain from genesis. A missing row
+  for a known nonzero wallet change
   also blocks classification, even if every input is known. Sync the missing
   history and rebuild the journals. Logical Samourai containers are separate
   from their observed child wallets.

@@ -201,6 +201,7 @@ pub fn shared_transactions(
 struct Coverage {
     wallet: String,
     network: String,
+    address_list: bool,
     window: Option<std::ops::RangeInclusive<i64>>,
 }
 
@@ -227,6 +228,7 @@ fn coverage(wallets: &[impl Fields]) -> Vec<Coverage> {
                 .flatten();
             Some(Coverage {
                 wallet: text(wallet.at("id")),
+                address_list: wallet.at("kind") == "address",
                 network: config_scope.1,
                 window: start.zip(through).map(|(a, b)| a..=b),
             })
@@ -377,6 +379,7 @@ fn judge_index<R: Row>(
             }
             let mut own_inputs = Vec::new();
             let mut foreign = 0usize;
+            let mut outside_scripts_known = true;
             let mut all_values = true;
             let mut total: i128 = 0;
             for (outpoint, merged) in &inputs {
@@ -421,7 +424,10 @@ fn judge_index<R: Row>(
                     None => all_values = false,
                 }
                 match owners.len() {
-                    0 => foreign += 1,
+                    0 => {
+                        foreign += 1;
+                        outside_scripts_known &= script.as_ref().is_some_and(|s| !s.is_empty());
+                    }
                     1 => {
                         let Some(msat) = value else {
                             return Ok(Err(Unjudged::OwnInputValueUnknown));
@@ -445,24 +451,33 @@ fn judge_index<R: Row>(
             {
                 return Ok(Err(Unjudged::NotShared));
             }
-            let event = members
-                .iter()
-                .filter_map(|&i| {
-                    let row = &rows[i];
-                    let time = if truth(row.at("confirmed_at")) {
-                        row.at("confirmed_at")
-                    } else {
-                        row.at("occurred_at")
-                    };
-                    crate::components::time::instant(time).ok().flatten()
+            // The address index includes the entire fixed list, even before
+            // its scan birthday. A missing prevout cannot use this shortcut.
+            // A descriptor's derived scripts are only a bounded sample.
+            if foreign > 0
+                && coverage.iter().any(|covered| {
+                    covered.network == scope.1
+                        && !members
+                            .iter()
+                            .any(|&i| rows[i].at("wallet_id") == &covered.wallet)
+                        && members.iter().any(|&i| {
+                            let row = &rows[i];
+                            let time = if truth(row.at("confirmed_at")) {
+                                row.at("confirmed_at")
+                            } else {
+                                row.at("occurred_at")
+                            };
+                            let event = crate::components::time::instant(time).ok().flatten();
+                            !matches!((event, &covered.window), (Some(at), Some(range))
+                            if at <= *range.end() && (at >= *range.start()
+                                || (covered.address_list && outside_scripts_known)))
+                        })
                 })
-                .max();
-            if coverage.iter().any(|covered| {
-                covered.network == scope.1
-                    && !members.iter().any(|&i| rows[i].at("wallet_id") == &covered.wallet)
-                    && !matches!((event, &covered.window), (Some(at), Some(range)) if range.contains(&at))
-            }) {
-                return Ok(Err(Unjudged::Hold(members.clone(), "complete_wallet_history")));
+            {
+                return Ok(Err(Unjudged::Hold(
+                    members.clone(),
+                    "complete_wallet_history",
+                )));
             }
             let mut own_outputs = Vec::new();
             for (n, merged) in &outputs {
