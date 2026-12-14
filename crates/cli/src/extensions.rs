@@ -77,7 +77,11 @@ pub fn execute(
                     registry::input(Path::new(path)).map_err(error)?
                 }
             };
-            payload!(extension.run(name, input).map_err(error)?)
+            let preview = match ns.text("draft_source_sha256") {
+                Some(source) => extension.run_with_draft_source(name, input, source),
+                None => extension.run(name, input),
+            };
+            payload!(preview.map_err(error)?)
         }
         _ => Err(error("Unknown extension command")),
     }

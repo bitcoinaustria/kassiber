@@ -604,7 +604,11 @@ user's one-time grant. Wallet file outputs require a separate
 module can repeat or misrepresent those values in its output. Treat the results
 and request hashes as sensitive. Saved previews and drafts are plaintext
 outside SQLCipher. Only an explicit ordinary import adds reviewed rows to the
-book. Uninstalling removes the package alone.
+book. Draft IDs default to the package digest. An explicit
+`--draft-source-sha256` reuses a previous source for duplicate detection.
+The worker never receives this option. It grants no access to the other
+package or its records. Uninstalling verifies the file digest and removes
+the package alone, without starting a worker.
 
 ## Local storage
 
