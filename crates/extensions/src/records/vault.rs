@@ -69,7 +69,7 @@ impl Archive {
         }
         let stored: Stored<Log> = serde_json::from_slice(bytes).map_err(|_| READ)?;
         if stored.format != V3
-            || stored.log.slots.len() > 100_000
+            || stored.log.slots.len() > MAX_SLOTS
             || Zeroizing::new(encode(&stored)?).as_slice() != bytes
         {
             return Err(READ);
@@ -121,7 +121,7 @@ impl Archive {
         if self.log.slots.is_empty() {
             self.log.head = self.genesis()?;
         }
-        if self.records.len() + self.erased.len() > 100_000 {
+        if self.records.len() + self.erased.len() > MAX_SLOTS {
             return Err(LIMIT);
         }
         let live = self
@@ -196,8 +196,8 @@ impl Archive {
         Ok(size)
     }
 
-    pub(super) fn check_append_capacity(&self) -> Result<()> {
-        if self.records.len() + self.erased.len() > 100_000
+    pub(super) fn check_capacity(&self) -> Result<()> {
+        if self.records.len() + self.erased.len() > MAX_SLOTS
             || Zeroizing::new(encode(self)?).len() > 32 * MIB
             || self.storage_bound()? > 96 * MIB
         {

@@ -1,7 +1,7 @@
 //! Closed financial exchange contracts for host-rendered documents and handoffs.
 //! All amounts in the exchange file are canonical integer strings.
 pub mod invoice;
-use kassiber_extension_sdk::{units, Failure};
+use kassiber_extension_sdk::{units, valid_identifier, Failure};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use time::{Date, Month};
@@ -13,11 +13,7 @@ pub fn require(ok: bool) -> Check<()> {
     ok.then_some(()).ok_or(Failure::InvalidInput)
 }
 pub fn key(s: &str) -> Check<()> {
-    require(
-        (1..=64).contains(&s.len())
-            && s.bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)),
-    )
+    require(valid_identifier(s))
 }
 pub fn date(s: &str) -> Check<Date> {
     require(

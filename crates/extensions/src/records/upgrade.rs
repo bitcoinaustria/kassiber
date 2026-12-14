@@ -84,20 +84,23 @@ impl Upgrade<'_> {
             }
         }
         schema::check(schema, &h.records)?;
+        // The validated source ID reserves exactly the 64 bytes needed for
+        // the new ID. Only mint it after approval, as for a first append.
+        h.predecessors.push(Origin {
+            history_id: h.history_id.clone(),
+            package: h.package,
+            revision,
+            schema_version: h.schema.version,
+        });
+        h.package = ext.digest.clone();
+        h.schema = schema.clone();
+        h.check_capacity()?;
         view["diff"] = json!({"copied":h.records.len(),"changed":0,"removed":0,"records_sha256":digest(&h.records)?});
         let token = digest(&("create.v1", &access, &view))?;
         match self.approval {
             None => view["approval"] = token.into(),
             Some(value) if value == token => {
-                h.predecessors.push(Origin {
-                    history_id: h.history_id,
-                    package: h.package,
-                    revision,
-                    schema_version: h.schema.version,
-                });
-                h.package = ext.digest.clone();
                 h.history_id = identity()?;
-                h.schema = schema.clone();
                 let encrypted = h.seal(secret)?;
                 let _lock = journal::lock_current(&source, &sealed)?;
                 journal::save(&destination, None, &encrypted)?;

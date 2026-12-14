@@ -260,7 +260,7 @@ manifest identifier grammar without dots.
 
 | Field kind | Wire value |
 | --- | --- |
-| `id` | ASCII identifier, 1–96 bytes |
+| `id` | 1–96 ASCII bytes. Start with a letter or digit, then use letters, digits, dots, underscores or hyphens. Invoice numbers and sale keys use this same grammar. |
 | `text` | Nonblank plain text up to 1,024 bytes |
 | `date` | Gregorian YYYY-MM-DD |
 | `flag`, `count` | JSON boolean or unsigned 32-bit integer respectively |
@@ -305,15 +305,17 @@ of all affected records. The CLI shows every record. Either approval binds
 the entire group. **End session** discards a pending review.
 
 Copy the encrypted file to back it up. Restore to a new path and use
-`ext recover --state COPY --passphrase-fd 3` to validate and export the
-**entire plaintext** archive to stdout without a guest. The format is
-`kassiber.extension.records.v2`. It includes the schema, current package,
+`kassiber --machine ext recover --state COPY --passphrase-fd 3` to validate
+the copy without a guest. The JSON response on stdout contains the
+**entire plaintext archive** in `data`. Keep it out of logs. The archive
+format is `kassiber.extension.records.v2`. It includes the schema, current package,
 history ID, predecessor hashes and ordered records with their original author.
 After erasure, `erased` lists the one-based positions of missing records.
 Each archive holds at most 100,000 lifetime slots, 32 MiB of logical JSON
 and 96 MiB of storage JSON inside the age envelope. Before offering append
-approval the host counts erased slots and reserves space for the largest
-possible encoding of each new key and nonce. The host validates the
+or copy approval the host counts erased slots and reserves space for the largest
+possible encoding of each new key and nonce. Upgrade checks include the new
+schema and predecessor metadata. The host validates the
 whole archive in memory. A worker request still has a 3 MiB limit, so prefer
 selected reads. Uninstall leaves the archive intact.
 
@@ -368,6 +370,18 @@ For the [invoice](../../crates/commerce/src/invoice.rs) and
 renders one selected key entirely in the host. Review the exact final text
 and destination before authorizing a new plaintext file. Guest-defined
 artifacts and arbitrary document templates cannot enter this flow.
+
+Preview with `kassiber --machine ext share --state FILE --record-key KEY --document invoice --destination NEW.html --passphrase-fd 3`.
+Check `data.document` and independently verify the outstanding amount and
+payment instructions against your own records. For the invoice export, repeat
+the command with both `--approval` followed by the value of `data.approval`
+and `--confirm-terms TERMS.json`. Enter the terms yourself in a private JSON
+file. For example, a balance of 5000 msat with agreed instructions could use
+`{"due_msat":"5000","payment_instructions":"Contact us privately to pay."}`.
+The amount is a string and the instructions must match exactly. A paid or
+voided invoice still requires a file with
+`{"due_msat":"0","payment_instructions":null}`. For `--document sale`,
+approve the preview with `--approval` alone. Omit the terms file on all previews.
 
 ### Legacy histories
 

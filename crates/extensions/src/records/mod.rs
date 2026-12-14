@@ -31,6 +31,7 @@ const BAD: &str = "Invalid record, duplicate identifier or missing parent";
 const READ: &str = "Cannot unlock this typed history or package changed";
 const STALE: &str = "History, grant, destination or proposal changed. Preview again";
 const LIMIT: &str = "Typed history exceeds its size limit";
+const MAX_SLOTS: usize = 100_000;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -263,7 +264,7 @@ impl Invocation<'_> {
                 data,
             });
             schema::check(schema, &h.records)?;
-            h.check_append_capacity()?;
+            h.check_capacity()?;
             h.records.pop()
         } else {
             None

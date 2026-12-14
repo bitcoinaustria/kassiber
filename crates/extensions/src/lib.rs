@@ -1,7 +1,9 @@
 //! Offline extension host. A module is inert until a caller selects one
 //! declared action with precisely the corresponding input scope.
 pub use kassiber_extension_sdk as sdk;
-use sdk::{Action, Input, Manifest, Reply, Request, Response, Scope, API};
+use sdk::{
+    valid_identifier as identifier, Action, Input, Manifest, Reply, Request, Response, Scope, API,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 mod engine;
@@ -48,13 +50,6 @@ pub struct Preview<'a> {
 
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn identifier(s: &str) -> bool {
-    (1..=96).contains(&s.len())
-        && s.as_bytes()[0].is_ascii_alphanumeric()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 fn plain(s: &str, max: usize) -> bool {

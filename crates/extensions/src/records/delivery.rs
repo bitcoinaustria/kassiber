@@ -58,8 +58,14 @@ fn safe_text(s: &str) -> bool {
     // Every dynamic string goes in an escaped text node. Refuse common
     // external references as well, even in a pasted payment instruction.
     crate::plain(s, 1024)
-        && !s.contains(['<', '>', ':', '/', '\\', '@'])
+        && !s.contains(['<', '>', '/', '\\', '@'])
         && s.split_whitespace().all(|word| {
+            // A trailing colon can end a label. A colon within a token
+            // could introduce a URI even without slashes.
+            let word = word.strip_suffix(':').unwrap_or(word);
+            if word.contains(':') {
+                return false;
+            }
             let word =
                 word.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '(' | ')' | '!' | '?'));
             if !word.contains('.') {
@@ -81,8 +87,12 @@ fn safe_text(s: &str) -> bool {
 #[test]
 fn invoice_text_accepts_decimals_but_not_references() {
     assert!(safe_text("Consulting version 1.2, release (2.1.0)."));
+    assert!(safe_text("Design: phase 1"));
     for text in [
         "example.org",
+        "example.org:",
+        "bitcoin:bc1qexample",
+        "javascript:alert(1)",
         "https://example.org",
         "127.0.0.1",
         "<a>",

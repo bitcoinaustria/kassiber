@@ -81,12 +81,22 @@ pub(crate) fn save(path: &Path, previous: Option<&[u8]>, sealed: &[u8]) -> Resul
         .write_all(sealed)
         .and_then(|_| staged.as_file().sync_all())
         .map_err(|_| WRITE)?;
-    if let Some(expected) = previous {
-        let _lock = lock_current(path, expected)?;
+    // Keep the replacement lock until the directory entry has been flushed.
+    let _lock = previous
+        .map(|expected| lock_current(path, expected))
+        .transpose()?;
+    if previous.is_some() {
         staged.persist(path).map_err(|_| WRITE)?;
     } else {
         staged.persist_noclobber(path).map_err(|_| STALE)?;
     }
+    // As with backup publication, Windows has no portable directory fsync.
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| {
+            "File published but durability uncertain. Check the destination before retrying"
+        })?;
     Ok(())
 }
 

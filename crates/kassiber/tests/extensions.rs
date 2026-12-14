@@ -368,20 +368,23 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         include_bytes!("../../extensions/tests/fixtures/confirm-terms.json"),
     )
     .unwrap();
-    let mut print = vec![
-        "ext",
-        "share",
-        "--state",
-        bills.to_str().unwrap(),
-        "--passphrase-fd",
-        "0",
-        "--document",
-        "invoice",
-        "--record-key",
-        "E7WY9QN3",
-        "--destination",
-        html.to_str().unwrap(),
-    ];
+    let invoice_args = |destination| {
+        vec![
+            "ext",
+            "share",
+            "--state",
+            bills.to_str().unwrap(),
+            "--passphrase-fd",
+            "0",
+            "--document",
+            "invoice",
+            "--record-key",
+            "E7WY9QN3",
+            "--destination",
+            destination,
+        ]
+    };
+    let mut print = invoice_args(html.to_str().unwrap());
     let doc = run(&print, true);
     assert!(!html.exists());
     let mut daemon = support::Daemon::spawn(&native, &[]);
@@ -434,6 +437,18 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         "receive",
         &format!("{FIXTURES}final.json"),
     );
+    // Even a fully paid invoice needs independent confirmation of zero due.
+    let paid = desk.base_path().join("paid.html");
+    let mut paid_args = invoice_args(paid.to_str().unwrap());
+    let reviewed = run(&paid_args, true);
+    assert_eq!(reviewed["terms"]["due_msat"], "0");
+    assert!(reviewed["terms"]["payment_instructions"].is_null());
+    paid_args.extend(["--approval", reviewed["approval"].as_str().unwrap()]);
+    run(&paid_args, false);
+    assert!(!paid.exists());
+    std::fs::write(&terms, br#"{"due_msat":"0","payment_instructions":null}"#).unwrap();
+    paid_args.extend(["--confirm-terms", terms.to_str().unwrap()]);
+    assert_eq!(run(&paid_args, true)["exported"], true);
     let path = desk.base_path().join("sale.json");
     let mut args = vec![
         "ext",

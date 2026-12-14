@@ -667,6 +667,11 @@ Old versions, snapshots, staged filesystem remnants, RAM and exports may
 retain recoverable data. Erasure has no effect on separate bookkeeping
 entries or copies. Keep plaintext recovery and confirmation files private.
 
+The host flushes staged histories and exports before publication. On Unix
+it also syncs the containing directory after publication. If that sync fails,
+the new file may already be visible. Check it before retrying. Windows lacks
+this directory sync step, so a power loss can undo a recent rename.
+
 A legacy [journal action](extensions.md#private-application-history) receives the
 entire selected history and optional command. Only the exact installed hash
 can open that history through the host. A separate descriptor supplies the
