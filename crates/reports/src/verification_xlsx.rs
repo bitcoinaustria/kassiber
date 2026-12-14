@@ -438,42 +438,38 @@ fn readme(
         operations: ops,
     })
 }
-/// The appendix in the shared design's palette: ink, grey, hairlines and
-/// red only for a failed check. Input cells keep a neutral fill because the
-/// README tells the reader to look for them.
+/// Preserve the editable input cue, formulas and conditional check rules.
 pub(super) fn shared_style(mut style: Style) -> Style {
-    const INK: &str = "#1F2328";
-    const MUTED: &str = "#5B6169";
+    use kassiber_pdf::palette::*;
     match style.bg_color.as_deref() {
-        // Headers: grey label over a rule, no fill.
         Some("#EFEFEF") => {
-            style.bg_color = None;
-            style.font_color = Some(MUTED.into());
+            style.bg_color = Some(HEADER.into());
+            style.font_color = Some(NAVY.into());
             style.bottom = 1;
         }
         // Inputs.
         Some("#FFFDEB") => style.bg_color = Some("#F3F4F6".into()),
-        // Formulas and passed checks read as plain ink.
-        Some("#EAF4FF") | Some("#C6EFCE") => {
-            style.bg_color = None;
-            if style.font_color.is_some() {
-                style.font_color = Some(INK.into());
-            }
+        Some("#EAF4FF") => style.bg_color = None,
+        Some("#C6EFCE") => {
+            style.bg_color = Some(TOTAL.into());
+            style.font_color = Some(TEAL.into());
         }
         // A failed check is a blocker: red text, no fill.
         Some("#FFC7CE") => {
             style.bg_color = None;
-            style.font_color = Some("#C8102E".into());
+            style.font_color = Some(ALERT.into());
         }
         // A coarse check is a caveat, not a blocker.
         Some("#FFEB9C") => {
-            style.bg_color = None;
-            style.font_color = Some(MUTED.into());
+            style.bg_color = Some(WARNING.into());
+            style.font_color = Some(AMBER.into());
         }
         _ => (),
     }
     if style.font_color.as_deref() == Some("#185FA5") {
-        style.font_color = Some(INK.into());
+        style.font_color = Some(BLUE.into());
+    } else if style.font_size == Some(14.) {
+        style.font_color = Some(NAVY.into());
     }
     style
 }

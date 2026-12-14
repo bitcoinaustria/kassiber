@@ -52,8 +52,8 @@
   {
     "id": "freshness-progress-esplora-stats",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "fetched(index + 1, total)?;",
-    "replace": "let _ = (index, total);",
+    "find": "fetched(checked_stats.min(total), total)?;",
+    "replace": "let _ = (checked_stats, total);",
     "expect_failing": [
       "test_native_freshness_full_book_execution_matches_python"
     ],
@@ -62,8 +62,8 @@
   {
     "id": "freshness-progress-esplora-history",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "fetched(histories.len(), changed)?;",
-    "replace": "let _ = changed;",
+    "find": "fetched(histories.len(), history_total)?;",
+    "replace": "let _ = history_total;",
     "expect_failing": [
       "test_native_freshness_full_book_execution_matches_python"
     ],
@@ -112,8 +112,8 @@
   {
     "id": "freshness-control-esplora-batches",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "discovery.run_with_pool(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    cancel,",
-    "replace": "discovery.run_with_pool(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    &crate::scan::Cancellation::default(),",
+    "find": "discovery.run_for_fetch(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    cancel,",
+    "replace": "discovery.run_for_fetch(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    &crate::scan::Cancellation::default(),",
     "expect_failing": [
       "test_native_freshness_controls_between_fetch_batches"
     ],

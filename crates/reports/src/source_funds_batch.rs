@@ -14,10 +14,6 @@ pub fn handles(command: &str) -> bool {
     )
 }
 
-fn active_rows(conn: &Connection, profile: &str) -> Result<Vec<Value>> {
-    rows(conn,"SELECT t.*, w.label AS wallet_label, w.kind AS wallet_kind,w.config_json AS wallet_config_json, observation.authority_version AS observation_authority_version,observation.graph_hash AS observation_graph_hash,observation.quantity_hash AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN chain_observation_provenance observation ON observation.transaction_id=t.id WHERE t.profile_id=? AND t.excluded=0 ORDER BY t.occurred_at ASC,t.created_at ASC,t.id ASC",[profile])
-}
-
 fn scoped(conn: &Connection, profile: &str, target: &str) -> Result<Vec<Value>> {
     let mut queue = VecDeque::from([target.to_owned()]);
     let mut visited = HashSet::new();
@@ -138,7 +134,7 @@ fn eligible(
     let active = if let Some(inputs) = frozen {
         &inputs.report.active
     } else {
-        loaded_active = active_rows(conn, profile)?;
+        loaded_active = source_funds_report::active_rows(conn, profile)?;
         &loaded_active
     };
     let by_id: HashMap<_, _> = active.iter().map(|row| (text(row, "id"), row)).collect();
@@ -168,7 +164,28 @@ fn eligible(
                 })
                 .collect()
         } else {
-            source_funds_assembly::derive(conn, profile, active)?
+            let current = rows(conn, "SELECT * FROM profiles WHERE id=?", [profile])?.remove(0);
+            let report =
+                source_funds_report::load_inputs_with_active(conn, &current, active.clone())?;
+            if !report.history.resolved.rounds.is_empty()
+                || active.iter().any(|r| {
+                    text(r, "asset") == "BTC" && truthy(value(r, "observation_authority_version"))
+                })
+            {
+                report
+                    .history
+                    .pairs(conn, profile, active)?
+                    .into_iter()
+                    .map(|p| source_funds_assembly::Pair {
+                        from: p.from,
+                        to: p.to,
+                        allocation: p.allocation.into(),
+                        gross: p.from_allocation.into(),
+                    })
+                    .collect()
+            } else {
+                source_funds_assembly::derive(conn, profile, active)?
+            }
         }
     } else {
         vec![]
@@ -193,19 +210,21 @@ fn eligible(
             if let Some((allocation, gross)) = custody.get(&(from, to, text(row, "link_type"))) {
                 *allocation == amount(row, "allocation_amount")?
                     && *gross == amount(row, "from_allocation_amount")?
-                    && asset(value(row, "asset")) == asset(value(to_tx, "asset"))
-                    && asset(value(row, "from_asset")) == asset(value(from_tx, "asset"))
             } else {
                 false
             }
         } else if let Some(pair) = structural.iter().find(|p| p.from == from && p.to == to) {
-            pair.allocation == amount(row, "allocation_amount")?
+            text(row, "link_type") == "self_transfer"
+                && pair.allocation == amount(row, "allocation_amount")?
                 && pair.gross == amount(row, "from_allocation_amount")?
                 && text(row, "confidence") == "exact"
         } else {
             false
         };
-        if deterministic && source_funds_links::validate(row, from_tx, &Value::Null, to_tx).is_ok()
+        if deterministic
+            && asset(value(row, "asset")) == asset(value(to_tx, "asset"))
+            && asset(value(row, "from_asset")) == asset(value(from_tx, "asset"))
+            && source_funds_links::validate(row, from_tx, &Value::Null, to_tx).is_ok()
         {
             result.push((*row).clone())
         }

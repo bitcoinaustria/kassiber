@@ -555,6 +555,36 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             ),
     );
 
+    let id = s(r, "id").to_owned();
+    if !id.is_empty() {
+        desc = desc.child(
+            crate::ui::button::button(
+                tk,
+                "txd-sof",
+                crate::ui::button::Variant::Outline,
+                crate::ui::button::Size::Xs,
+                Some(&I::BADGE_CHECK),
+                &t("sourceFunds:origin.open"),
+                true,
+            )
+            .on_press(move |a: &mut App| {
+                // A preview can give way to the route. Keep pinned tabs and edits.
+                if a.detail.tabs.len() == 1
+                    && !a.detail.tabs[0].pinned
+                    && a.detail.open.as_ref().is_some_and(|o| o.dirty().count == 0)
+                {
+                    super::close(a);
+                } else if sheet {
+                    if a.detail.open.as_ref().is_some_and(|o| o.dirty().count > 0) {
+                        super::pin(a);
+                    }
+                    a.provenance.sof.deferred_sheet = a.detail.open.as_ref().map(|o| o.serial);
+                }
+                crate::provenance::sof::trace_target(a, &id);
+            }),
+        );
+    }
+
     col()
         .key("txd-header")
         .w_full()

@@ -382,12 +382,7 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
 }
 
 /// Routes greyed out and inert without developer tools.
-pub const DEV_LOCKED: &[&str] = &[
-    "/activity",
-    "/custody-gaps",
-    "/exit-tax",
-    "/source-of-funds",
-];
+pub const DEV_LOCKED: &[&str] = &["/activity", "/custody-gaps", "/exit-tax"];
 /// Routes whose rows disappear without developer tools.
 pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
 

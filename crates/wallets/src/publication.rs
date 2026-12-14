@@ -141,6 +141,21 @@ fn python_json(value: &Value, compact: bool) -> Result<String> {
         .map_err(|_| AppError::new("internal_error", "Invalid publication JSON"))
 }
 
+fn invalidate_shared_history(conn: &Connection, profile: &str, incomplete: bool) -> Result<bool> {
+    let affected: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM profiles p WHERE p.id=?1 AND p.last_processed_at IS NOT NULL AND (
+           EXISTS(SELECT 1 FROM journal_quarantines q WHERE q.profile_id=p.id
+             AND q.reason='privacy_hop_unresolved' AND CASE WHEN json_valid(q.detail_json)
+             THEN json_extract(q.detail_json,'$.required_for')='complete_wallet_history' END)
+           OR (?2 AND EXISTS(SELECT 1 FROM transactions t LEFT JOIN chain_observation_provenance c ON c.transaction_id=t.id
+             WHERE t.profile_id=p.id AND t.excluded=0 AND (t.privacy_boundary IS NOT NULL OR (t.amount=0 AND c.fee_attribution='implicit_wallet_delta'))))
+         ))",params![profile,incomplete], |row|row.get(0)).map_err(database_error)?;
+    if affected {
+        invalidate_journals(conn, profile)?;
+    }
+    Ok(affected)
+}
+
 pub fn mark_synced(conn: &Connection, synced: &Synced<'_>) -> Result<()> {
     if conn.is_autocommit() {
         return Err(AppError::new(

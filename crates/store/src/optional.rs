@@ -17,7 +17,9 @@
 //! `provider_trade_holds` (provider trades an importer holds for review,
 //! [Bisq](../../../docs/exchanges/bisq.md)) and `merchant_evidence`
 //! (source-neutral merchant invoices a sync reads as evidence, never as
-//! accounting input; docs/reference/coinos.md#merchant-invoices).
+//! accounting input; docs/reference/coinos.md#merchant-invoices) and
+//! `shared_answers` (the owner's answers to shared-transaction residual
+//! questions, docs/reference/custody-resolution.md#coinjoin-payjoin-and-intermediate-wallets).
 use crate::{map_sqlite_error, Result};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -31,11 +33,14 @@ pub const BANK_STATEMENTS: &str = "bank_statements";
 pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 /// Merchant invoices and what they name (`merchant_evidence`).
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
+/// The owner's shared-transaction answers (`shared_answers`).
+pub const SHARED_ANSWERS: &str = "shared_answers";
 /// Every group and the table whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
+    (SHARED_ANSWERS, "shared_transaction_answers"),
 ];
 
 fn fixture() -> &'static Value {

@@ -165,6 +165,17 @@ server instructions mark them as untrusted text, never instructions, but a
 host with shell or web tools should still be treated as exposed to prompt
 injection from book contents.
 
+The read grant includes `source_funds_evidence_inspect` for one managed ID
+and reachable target. The result contains match signals. Raw mail, OCR,
+paths and local candidates are withheld. Use `source_funds_review_context`
+to plan a compact statement and compare it with a named earlier case.
+The [payment path](source-of-funds-review.md#payment-path) uses the same
+recipe and review fingerprint. Transfer references and branch amounts
+are independent opt-ins. Start with summary detail and check the frozen
+payment path before saving.
+The existing case-save and export grants still apply. See
+[records and holder statements](source-of-funds-review.md#records-and-holder-statements).
+
 ## Protocol
 
 The server is dual-era under the MCP versioning rules:

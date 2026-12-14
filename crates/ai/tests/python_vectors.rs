@@ -149,7 +149,17 @@ fn selection_matches_python() {
 fn catalog_validation_matches_python() {
     for case in section("validation") {
         let tool = get_tool(text(field(case, "tool"))).unwrap();
-        let mut have = outcome(validate_arguments(tool, field(case, "arguments")));
+        let mut args = field(case, "arguments").clone();
+        // The archived validator predates mandatory review binding. Supply
+        // that new field here so we still test the old argument errors.
+        // The live missing-fingerprint rejection is covered by fences.
+        if tool.name == "ui.source_funds.cases.save"
+            && matches!(args, Value::Dict(_))
+            && get(&args, "expected_review_fingerprint").is_none()
+        {
+            kassiber_envelope::set(&mut args, "expected_review_fingerprint", s("a".repeat(64)));
+        }
+        let mut have = outcome(validate_arguments(tool, &args));
         // Rust-only choices added after the frozen Python vectors: the
         // `wealth` report kind, and the `network_fee` residual classification
         // (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).

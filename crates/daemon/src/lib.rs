@@ -131,6 +131,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.bank_lines.suggest",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
+    "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
     "ui.connections.exchange.preview",

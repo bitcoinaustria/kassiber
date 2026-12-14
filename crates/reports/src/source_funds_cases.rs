@@ -2,6 +2,7 @@ use super::*;
 use kassiber_setup::Sources;
 use kassiber_store::rusqlite::params;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub struct FrozenCase<'a> {
     pub workspace_id: &'a str,
@@ -90,12 +91,109 @@ pub fn handles(command: &str, args: &Value) -> bool {
         || (command == "reports.source-funds" && truthy(value(args, "save_case")))
 }
 
+fn flag_text(item: &Value) -> Result<&str> {
+    if let Value::Str(raw) = item {
+        if let Some(text) = raw.as_str() {
+            return Ok(text);
+        }
+    }
+    Err(AppError::new(
+        "validation",
+        "Expected a text disclosure option",
+    ))
+}
+
+fn sections(list: &Value) -> Result<BTreeSet<&str>> {
+    let Value::List(items) = list else {
+        return Err(AppError::new(
+            "validation",
+            "Expected a list of omitted sections",
+        ));
+    };
+    items.iter().map(flag_text).collect()
+}
+
+fn check_recipe_flags(args: &Value, recipe: &Value) -> Result<()> {
+    for key in [
+        "target_amount",
+        "purpose",
+        "planned_destination",
+        "planned_note",
+        "reveal_mode",
+        "recipient",
+        "max_depth",
+        "evidence_grades",
+        "diagram_detail",
+        "amount_precision",
+        "mask_recipient",
+        "omit_section",
+        "reveal_override",
+    ] {
+        let supplied = value(args, key);
+        if *supplied == Value::Null {
+            continue;
+        }
+        let options = value(recipe, "report_options");
+        let matches = match key {
+            "purpose" => supplied == value(recipe, "report_purpose"),
+            "diagram_detail" | "amount_precision" | "mask_recipient" => {
+                supplied == value(options, key)
+            }
+            "omit_section" => sections(supplied)? == sections(value(options, "omit_sections"))?,
+            "reveal_override" => {
+                let reviewed = value(options, "reveal_overrides");
+                let (Value::List(items), Value::Dict(fields)) = (supplied, reviewed) else {
+                    return Err(AppError::new("validation", "Invalid reveal overrides"));
+                };
+                let mut ids = BTreeSet::new();
+                for item in items {
+                    let Some((id, decision)) = flag_text(item)?.split_once('=') else {
+                        return Err(AppError::new("validation", "Invalid reveal override"));
+                    };
+                    if id.is_empty()
+                        || !matches!(decision, "show" | "hide")
+                        || value(reviewed, id) != &s(decision)
+                    {
+                        return Err(AppError::new(
+                            "validation",
+                            "Reveal override differs from the reviewed recipe",
+                        ));
+                    }
+                    ids.insert(id);
+                }
+                ids.len() == fields.len()
+            }
+            _ => supplied == value(recipe, key),
+        };
+        if !matches {
+            return Err(AppError::new("validation",format!("--{} differs from the reviewed recipe. Review the revised recipe before saving.",key.replace('_',"-"))));
+        }
+    }
+    Ok(())
+}
+
 pub fn execute(
     conn: &Connection,
     command: &str,
     args: &Value,
     sources: &dyn Sources,
 ) -> Result<Value> {
+    if command == "reports.source-funds" && truthy(value(args, "recipe_file")) {
+        let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+        let mut recipe = super::source_funds_review::read_recipe(value(args, "recipe_file"))?;
+        check_recipe_flags(args, &recipe)?;
+        for key in ["target_transaction", "expected_review_fingerprint"] {
+            replace(&mut recipe, key, value(args, key).clone());
+        }
+        return super::source_funds_review::save_reviewed_case(
+            conn,
+            &profile,
+            &recipe,
+            Some(args),
+            label(args),
+            sources,
+        );
+    }
     if command.starts_with("ui.") {
         if !matches!(args, Value::Null | Value::Dict(_)) {
             return Err(AppError::new("validation", "daemon args must be an object")
@@ -120,10 +218,17 @@ pub fn execute(
                 conn,
                 &profile,
                 args,
+                None,
                 label(args),
                 sources,
             );
         }
+    }
+    if get(args, "statement").is_some() || truthy(value(args, "expected_review_fingerprint")) {
+        return Err(AppError::new(
+            "validation",
+            "Review the statement and supply its fingerprint and recipe before saving",
+        ));
     }
     crate::export::admitted(conn, || save_unreviewed(conn, command, args, sources))
 }

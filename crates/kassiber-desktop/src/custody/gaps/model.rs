@@ -129,7 +129,9 @@ pub fn action_mode(g: &Gap) -> ActionMode {
 /// `shouldOfferResidualClassification`.
 pub fn offer_residual(g: &Gap) -> bool {
     g.status == "resolved"
-        && g.residual_classification.is_none()
+        && g.residual_classification
+            .as_ref()
+            .is_none_or(|(class, _)| class == "suspense_continuation")
         && exact(&g.residual_msat).is_some_and(|m| m > 0)
 }
 

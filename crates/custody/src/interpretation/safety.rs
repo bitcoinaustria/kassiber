@@ -3,7 +3,8 @@
 use super::{
     amount_time, array, bark, btcpay_chain, channels, counterpart, exchange, exchange_lightning,
     holds::{self, Ids},
-    native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
+    native, pairs, pipeline, privacy, reconciliation, recorded, samourai, shared_transaction,
+    Context,
 };
 use crate::{codec, snapshot::Snapshot};
 use serde_json::{json, Value};
@@ -55,6 +56,14 @@ fn compose_impl(
         }
         let channel_blocked = blocked(&channel_quarantines);
         let samourai = samourai::compile(snapshot, context)?;
+        // Shared transactions judged across the book; Samourai sources keep
+        // their own lifecycle rule, apart from a mix's residual question.
+        let shared = shared_transaction::compile(
+            snapshot,
+            context,
+            &ids(&samourai["touched_ids"]),
+            &ids(&samourai["blocked_transaction_ids"]),
+        )?;
         let rows = pipeline::Rows::Snapshot(snapshot);
         let has_chain = context
             .canonical
@@ -114,6 +123,7 @@ fn compose_impl(
         let mut taken: Ids = Ids::new();
         if platforms || has_hashes {
             outright.extend(ids(&samourai["touched_ids"]));
+            outright.extend(shared.touched.iter().cloned());
             outright.extend(channel_roles.keys().cloned());
             outright.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
             outright.extend(loan_ids());
@@ -142,6 +152,7 @@ fn compose_impl(
         // their rows before an amount-and-time match could take one.
         let mut occupied = context.excluded.clone();
         occupied.extend(ids(&samourai["touched_ids"]));
+        occupied.extend(shared.touched.iter().cloned());
         occupied.extend(channel_roles.keys().cloned());
         occupied.extend(recorded::resolved_ids(&auto, context, true));
         occupied.extend(exchange_ids.iter().cloned());
@@ -222,6 +233,7 @@ fn compose_impl(
         claimed.extend(native_blocked.iter().cloned());
         claimed.extend(window.held.iter().cloned());
         claimed.extend(ids(&samourai["touched_ids"]));
+        claimed.extend(shared.touched.iter().cloned());
         claimed.extend(channel_roles.keys().cloned());
         claimed.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
         claimed.extend(loan_ids());
@@ -233,6 +245,7 @@ fn compose_impl(
         reserved.extend(native_blocked.iter().cloned());
         reserved.extend(exchange_ids.iter().cloned());
         reserved.extend(window.held.iter().cloned());
+        reserved.extend(shared.touched.iter().cloned());
         let mut prepared =
             pipeline::prepare_with_samourai(snapshot, context, rows, auto, &reserved, &samourai)?;
         prepared
@@ -248,6 +261,8 @@ fn compose_impl(
         // Unchanged snapshot rows are read from their records, which hold the
         // same fields and read faster.
         let excluded_txids = snapshot.excluded_txids.as_deref().unwrap_or_default();
+        let mut privacy_resolved = ids(&samourai["candidate_ids"]);
+        privacy_resolved.extend(shared.touched.iter().cloned());
         let privacy = if let Some(records) = rows.records() {
             privacy::compute(
                 records,
@@ -255,9 +270,10 @@ fn compose_impl(
                 derived,
                 context,
                 &wallets,
-                &ids(&samourai["candidate_ids"]),
+                &privacy_resolved,
                 &native_ids,
                 excluded_txids,
+                &shared.receipts,
             )?
         } else {
             privacy::compute(
@@ -266,14 +282,16 @@ fn compose_impl(
                 derived,
                 context,
                 &wallets,
-                &ids(&samourai["candidate_ids"]),
+                &privacy_resolved,
                 &native_ids,
                 excluded_txids,
+                &shared.receipts,
             )?
         };
         let derivation_blocked = blocked(&prepared.derivation_quarantines);
         let mut touched = derivation_blocked.clone();
         touched.extend(derived.iter().flat_map(holds::anchors));
+        touched.extend(shared.touched.iter().cloned());
         // Pairs are borrowed from their producers; each holds its rows.
         let mut candidates: Vec<&Value> = prepared
             .recorded
@@ -288,11 +306,13 @@ fn compose_impl(
         other_blocked.extend(native_blocked);
         other_blocked.extend(ids(&privacy["blocked_transaction_ids"]));
         other_blocked.extend(ids(&samourai["blocked_transaction_ids"]));
+        other_blocked.extend(shared.blocked.iter().cloned());
         other_blocked.extend(window.held.iter().cloned());
         let mut resolved = context.excluded.clone();
         resolved.extend(exchange_ids);
         resolved.extend(native_ids);
         resolved.extend(ids(&samourai["touched_ids"]));
+        resolved.extend(shared.touched.iter().cloned());
         resolved.extend(recorded::resolved_ids(&prepared.recorded, context, true));
         resolved.extend(channel_roles.keys().cloned());
         resolved.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
@@ -408,6 +428,7 @@ fn compose_impl(
             pairs::compile_with_proofs(&kept, context, snapshot, &native.proofs, &exchange_proofs)?;
         let mut claims = array(&compiled["claims"]).to_vec();
         claims.extend(array(&samourai["fee_claims"]).iter().cloned());
+        claims.extend(shared.claims.iter().cloned());
         let pair_blocked = ids(&compiled["blocked_transaction_ids"]);
         let transient: Ids = holds
             .transient_ids
@@ -423,6 +444,7 @@ fn compose_impl(
         quarantines.extend(channel_quarantines);
         quarantines.extend(array(&privacy["quarantines"]).iter().cloned());
         quarantines.extend(array(&samourai["quarantines"]).iter().cloned());
+        quarantines.extend(shared.quarantines.iter().cloned());
         quarantines.extend(native.quarantines);
         quarantines.extend(holds.quarantines.iter().cloned());
         quarantines.append(&mut window.quarantines);
@@ -438,6 +460,9 @@ fn compose_impl(
         }
         if !components.is_empty() {
             result["native_component_reconciliations"] = json!(native_reconciliations);
+        }
+        if !shared.privacy_resolved.is_empty() {
+            result["privacy_resolved_transaction_ids"] = json!(shared.privacy_resolved);
         }
         Ok::<_, String>(result)
     };

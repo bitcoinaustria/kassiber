@@ -2420,8 +2420,8 @@
   {
     "id": "R2c-arithmetic-row-before-index",
     "file": "crates/custody/src/graph.rs",
-    "find": "    let mut ids = BTreeSet::new();\n    for row in rows {",
-    "replace": "    let mut ids = BTreeSet::new();\n    if snapshot.owned_index.is_none() { return Ok(ids); }\n    for row in rows {",
+    "find": "    let mut ids = BTreeSet::new();\n    let mut unproven = BTreeSet::new();\n    for row in rows {",
+    "replace": "    let mut ids = BTreeSet::new();\n    if snapshot.owned_index.is_none() { return Ok(ids); }\n    let mut unproven = BTreeSet::new();\n    for row in rows {",
     "expect_failing": [
       "graph_arithmetic_native"
     ],
@@ -5932,8 +5932,8 @@
   {
     "id": "R2c-receipt-complete-inputs",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "        && complete_inputs(row.at(\"raw_json\"))",
-    "replace": "        && true",
+    "find": "net_receipt(row) && complete_inputs(row.at(\"raw_json\"))",
+    "replace": "net_receipt(row)",
     "expect_failing": [
       "a_receipt_needs_every_input_with_its_complete_previous_output"
     ],
@@ -6002,8 +6002,8 @@
   {
     "id": "R2c-receipt-excluded-sibling",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "\n        .chain(excluded_txids.iter().map(|txid| receipt_txid(&json!(txid))));",
-    "replace": ";",
+    "find": "excluded.contains(&key)\n            || excluded.contains(&receipt_txid(row.at(\"external_id\")))",
+    "replace": "false",
     "expect_failing": [
       "any_other_row_of_the_transaction_keeps_a_receipt_held"
     ],
@@ -6012,8 +6012,8 @@
   {
     "id": "R2c-receipt-authority",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "if codec::truth(&observation[\"authoritative_chain_observation\"])\n            && observation[\"fee_attribution\"] == \"implicit_wallet_delta\"",
-    "replace": "if true\n            && observation[\"fee_attribution\"] == \"implicit_wallet_delta\"",
+    "find": "if codec::truth(&observation[\"authoritative_chain_observation\"])\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
+    "replace": "if true\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
     "expect_failing": [
       "a_provable_receipt_without_an_acquisition_kind_says_it_can_be_classified"
     ],
@@ -6052,22 +6052,22 @@
   {
     "id": "R2c-receipt-loader-candidates",
     "file": "crates/custody/src/interpretation/mod.rs",
-    "find": ".filter(|row| privacy::may_be_receipt(*row))",
+    "find": ".filter(|row| privacy::may_be_shared(*row))",
     "replace": ".filter(|_| true)",
     "expect_failing": [
-      "excluded_receipt_txids_name_only_a_possible_receipts_transaction"
+      "excluded_txids_include_only_shared_transactions"
     ],
-    "rule": "The loader reports excluded txids only for a possible collaborative receipt's transaction."
+    "rule": "The loader reports excluded txids only for a possible shared transaction."
   },
   {
     "id": "R2c-receipt-loader-shared",
     "file": "crates/custody/src/interpretation/mod.rs",
-    "find": ".filter(|txid| receipts.contains(txid))",
-    "replace": ".filter(|_| true)",
+    "find": "receipts.intersection(&excluded).cloned().collect()",
+    "replace": "excluded.clone()",
     "expect_failing": [
-      "excluded_receipt_txids_name_only_a_possible_receipts_transaction"
+      "excluded_txids_include_only_shared_transactions"
     ],
-    "rule": "The loader reports only excluded txids a possible collaborative receipt shares."
+    "rule": "The loader reports only excluded txids an active shared row names."
   },
   {
     "id": "R2c-safety-privacy-fee-exact",
@@ -18551,6 +18551,16 @@
       "projection_fee_allocation_vectors"
     ],
     "rule": "A reviewed bundle fee is consumed by the first projected move only."
+  },
+  {
+    "id": "projection2-component-fee-additive",
+    "file": "crates/custody/src/finalized_projection/fees.rs",
+    "find": "&& !residual\n",
+    "replace": "&& (!residual || residual)\n",
+    "expect_failing": [
+      "reviewed_residual_network_fee_keeps_the_source_miner_fee"
+    ],
+    "rule": "A reviewed component's residual network fee adds to the source's observed miner fee."
   },
   {
     "id": "projection2-component-replacement",

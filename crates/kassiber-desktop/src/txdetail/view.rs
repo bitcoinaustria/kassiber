@@ -918,6 +918,12 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             .map(|[w, _]| w)
             .unwrap_or(app.shell.window_w),
     );
+    if sheet
+        && app.route.path() == crate::provenance::sof::ROUTE
+        && app.provenance.sof.deferred_sheet == Some(o.serial)
+    {
+        return None;
+    }
     let mut panel = col()
         .key("txd-panel")
         .role("complementary")

@@ -5,6 +5,7 @@ use artifact_csv::{list, File, Prepared, Section};
 use kassiber_xlsx::{Cell, Document, Operation, Sheet, Style};
 
 pub(super) fn styles() -> Vec<Style> {
+    use kassiber_pdf::palette;
     let text = Style {
         font_size: Some(11.0),
         valign: Some("top".into()),
@@ -15,12 +16,14 @@ pub(super) fn styles() -> Vec<Style> {
         Style {
             bold: true,
             font_size: Some(14.0),
+            font_color: Some(palette::NAVY.into()),
             valign: Some("vcenter".into()),
             ..Style::default()
         },
         Style {
             bold: true,
-            bg_color: Some("#EFEFEF".into()),
+            bg_color: Some(palette::HEADER.into()),
+            font_color: Some(palette::NAVY.into()),
             bottom: 1,
             ..text.clone()
         },
@@ -41,7 +44,7 @@ pub(super) fn styles() -> Vec<Style> {
             ..text.clone()
         },
         Style {
-            font_color: Some("#185FA5".into()),
+            font_color: Some(palette::BLUE.into()),
             underline: 1,
             ..text
         },
@@ -339,8 +342,7 @@ pub fn prepare(
             sheets: vec![sheet(&section)?],
             names: vec![],
         };
-        let bytes = kassiber_xlsx::render(&document)
-            .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+        let bytes = report_design::render_workbook(&document)?;
         // Match Python's metadata insertion order, not merely dictionary equality.
         let range = value(&metadata, "range").clone();
         let warnings = value(&metadata, "warnings").clone();
