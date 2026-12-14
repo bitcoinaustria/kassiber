@@ -139,7 +139,7 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
             if c.path_amounts && super::current(app) {
                 let amounts = &preview["payment_path"]["amounts"];
                 let caption = if amounts.is_object() {
-                    super::statement::path_values(amounts)
+                    super::statement::path_values(amounts, app.prefs.hide_sensitive())
                 } else {
                     t("sourceFunds:review.noPathAmounts")
                 };
@@ -170,7 +170,10 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                             "{role} · {} · {} · {} {}",
                             model::s(node, "wallet"),
                             model::tx_date(node),
-                            model::amount_input(&node["amount_msat"]),
+                            super::statement::number(
+                                &model::amount_input(&node["amount_msat"]),
+                                app.prefs.hide_sensitive()
+                            ),
                             model::s(node, "asset")
                         );
                         options = options.child(kit::checkbox(
@@ -415,7 +418,13 @@ fn summary_amounts(app: &App, tk: &Tk, r: &Value) -> El {
             ))
     };
     let entry = |name: String, amount: &Value, asset: &str| {
-        line(name, format!("{} {asset}", model::amount_input(amount)))
+        line(
+            name,
+            format!(
+                "{} {asset}",
+                super::statement::number(&model::amount_input(amount), hidden)
+            ),
+        )
     };
     let target = &r["target"];
     let asset = model::s(target, "asset");
@@ -1490,7 +1499,9 @@ pub fn export(app: &App, tk: &Tk) -> El {
         }
     }
     if c.edition.compact() && !c.statement.originals() {
-        if let Some(report) = super::report(app) {
+        if super::current(app)
+            && let Some(report) = super::report(app)
+        {
             let preview = &report["disclosure_preview"];
             if !model::arr(preview, "txids").is_empty() {
                 pdf = pdf.child(txid_list(tk, preview));
@@ -1545,7 +1556,9 @@ pub fn export(app: &App, tk: &Tk) -> El {
         );
     }
     if c.edition.compact() {
-        if let Some(report) = super::report(app) {
+        if super::current(app)
+            && let Some(report) = super::report(app)
+        {
             let preview = &report["disclosure_preview"];
             if !model::arr(preview, "txids").is_empty() {
                 zip = zip.child(txid_list(tk, preview));

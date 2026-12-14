@@ -869,7 +869,11 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
         desc_name,
         model::s(r, "asset"),
         model::short_id(&txid),
-        model::tx_signed_amount(r),
+        if hidden {
+            "••••".to_owned()
+        } else {
+            model::tx_signed_amount(r)
+        },
         model::tx_wallet(r),
         t(&format!("sourceFunds:flow.{flow}")),
         model::tx_date(r)

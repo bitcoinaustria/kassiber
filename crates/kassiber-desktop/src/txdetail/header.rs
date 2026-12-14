@@ -574,6 +574,11 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                     && a.detail.open.as_ref().is_some_and(|o| o.dirty().count == 0)
                 {
                     super::close(a);
+                } else if sheet {
+                    if a.detail.open.as_ref().is_some_and(|o| o.dirty().count > 0) {
+                        super::pin(a);
+                    }
+                    a.provenance.sof.deferred_sheet = a.detail.open.as_ref().map(|o| o.serial);
                 }
                 crate::provenance::sof::trace_target(a, &id);
             }),

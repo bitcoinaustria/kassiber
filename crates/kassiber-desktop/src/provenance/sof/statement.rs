@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 pub(super) struct Panel {
     pub recipe: Value,
     pub edit: Option<Edit>,
+    pending: Option<(Value, Edit)>,
+    invalid: bool,
     ticket: Option<Ticket>,
     inspected: Value,
     error: bool,
@@ -41,6 +43,17 @@ impl Panel {
             recipe,
             ..Self::default()
         };
+    }
+    // Until the server validates the submitted recipe, retain the exact
+    // form and the previous entries, including document release choices.
+    pub(super) fn validated(&mut self, ok: bool) {
+        if let Some((before, edit)) = self.pending.take()
+            && !ok
+        {
+            self.recipe = before;
+            self.edit = Some(edit);
+            self.invalid = true;
+        }
     }
     pub fn originals(&self) -> bool {
         arr(&self.recipe, "documents")
@@ -151,11 +164,14 @@ fn apply(a: &mut App) {
     let p = panel(a);
     let Some(e) = p.edit.take() else { return };
     let entry = e.entry();
-    if e.mode == "sale" {
+    let mode = e.mode;
+    p.invalid = false;
+    p.pending = Some((p.recipe.clone(), e));
+    if mode == "sale" {
         p.recipe["sale"] = entry;
         return;
     }
-    let key = if e.mode == "purchase" {
+    let key = if mode == "purchase" {
         "purchases"
     } else {
         "documents"
@@ -240,7 +256,10 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
     p.ticket = None;
     p.error = r.error.is_some();
     if tag == "statement.attach" {
-        super::invalidate(a);
+        if r.error.is_none() {
+            a.refresh_reads();
+            super::invalidate(a);
+        }
     } else if p
         .edit
         .as_ref()
@@ -275,20 +294,35 @@ fn input(tk: &Tk, key: &str, v: &TextEdit, access: kit::EditFn) -> El {
         kit::input(tk, &format!("proof-{key}"), v, &l, "", access, tk.r(2.25)),
     )
 }
-fn summary(v: &Value) -> String {
+pub(super) fn number(raw: &str, hidden: bool) -> String {
+    if hidden {
+        return "••••".into();
+    }
+    if crate::i18n::lang().is_german() {
+        raw.replace('.', ",")
+    } else {
+        raw.into()
+    }
+}
+fn date(raw: &str) -> String {
+    crate::format::Day::parse(raw)
+        .map(|d| d.numeric_ui())
+        .unwrap_or_else(|| raw.into())
+}
+fn summary(v: &Value, hidden: bool) -> String {
     if v["role"].is_string() {
         return format!("{} · {}", label(s(v, "role")), label(s(v, "release")));
     }
     let mut words = vec![
         if v["date"].is_string() {
-            format!("{} {}", label("sale"), s(v, "date"))
+            format!("{} {}", label("sale"), date(s(v, "date")))
         } else {
             label("purchase")
         },
-        format!("{} EUR", s(v, "eur")),
+        format!("{} EUR", number(s(v, "eur"), hidden)),
     ];
     for part in arr(v, "origins") {
-        words.push(part_label(part));
+        words.push(part_label(part, hidden));
     }
     if v["availability"].is_string()
         && (!arr(v, "origins").is_empty() || v["availability"] != "declared")
@@ -302,54 +336,73 @@ fn summary(v: &Value) -> String {
     }));
     words.join(" · ")
 }
-pub(super) fn path_values(amounts: &Value) -> String {
+pub(super) fn path_values(amounts: &Value, hidden: bool) -> String {
     use super::model::amount_input;
     crate::i18n::tr(
         "sourceFunds:review.pathValues",
         &[
-            ("shared", &amount_input(&amounts["shared_msat"])),
-            ("ordinary", &amount_input(&amounts["ordinary_msat"])),
-            ("fee", &amount_input(&amounts["fee_msat"])),
+            (
+                "shared",
+                &number(&amount_input(&amounts["shared_msat"]), hidden),
+            ),
+            (
+                "ordinary",
+                &number(&amount_input(&amounts["ordinary_msat"]), hidden),
+            ),
+            ("fee", &number(&amount_input(&amounts["fee_msat"]), hidden)),
         ],
     )
 }
 
-fn difference(v: &Value) -> String {
+fn difference(v: &Value, hidden: bool) -> String {
     match v {
         Value::Array(values) if !values.is_empty() => values
             .iter()
-            .map(difference)
+            .map(|v| difference(v, hidden))
             .collect::<Vec<_>>()
             .join(" / "),
         Value::String(id) => id.clone(),
         Value::Object(_) if v["references"].is_array() => {
             if v["amounts"].is_object() {
-                path_values(&v["amounts"])
+                path_values(&v["amounts"], hidden)
             } else {
                 t("sourceFunds:review.paymentPath")
             }
         }
         Value::Object(_) if v["net_eur"].is_string() => {
-            format!("{} · {} EUR", s(v, "date"), s(v, "net_eur"))
+            format!(
+                "{} · {} EUR",
+                date(s(v, "date")),
+                number(s(v, "net_eur"), hidden)
+            )
         }
         Value::Object(_) if v["role"].is_string() => {
-            format!("{} · {}", summary(v), s(v, "kind").to_uppercase())
+            format!("{} · {}", summary(v, hidden), s(v, "kind").to_uppercase())
         }
-        Value::Object(_) => std::iter::once(format!("{} · {} EUR", s(v, "date"), s(v, "eur")))
-            .chain(arr(v, "origins").iter().map(part_label))
-            .chain(std::iter::once(label(s(v, "availability"))))
-            .collect::<Vec<_>>()
-            .join(" · "),
+        Value::Object(_) => std::iter::once(format!(
+            "{} · {} EUR",
+            date(s(v, "date")),
+            number(s(v, "eur"), hidden)
+        ))
+        .chain(arr(v, "origins").iter().map(|v| part_label(v, hidden)))
+        .chain(std::iter::once(label(s(v, "availability"))))
+        .collect::<Vec<_>>()
+        .join(" · "),
         _ => label("none"),
     }
 }
-fn part_label(v: &Value) -> String {
+fn part_label(v: &Value, hidden: bool) -> String {
     let from = if v["from"].is_string() {
         format!(" ({})", label(s(v, "from")))
     } else {
         String::new()
     };
-    format!("{}{} {} EUR", label(s(v, "kind")), from, s(v, "eur"))
+    format!(
+        "{}{} {} EUR",
+        label(s(v, "kind")),
+        from,
+        number(s(v, "eur"), hidden)
+    )
 }
 fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Value) -> El {
     let mut out = col().w_full().gap(tk.r(0.65));
@@ -417,18 +470,19 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
                 && (e.role != "purchase" || e.subject != id)
             {
                 let id = id.to_owned();
-                out = out
-                    .child(line(tk, purchase_label(purchase)))
-                    .child(
-                        row().child(action(tk, "suggested", "selectPurchase").on_press(
-                            move |a: &mut App| {
-                                let e = edit(a);
-                                e.subject = id.clone();
-                                e.role = "purchase".into();
-                                e.release = "internal".into();
-                            },
-                        )),
-                    );
+                out =
+                    out.child(line(
+                        tk,
+                        purchase_label(purchase, app.prefs.hide_sensitive()),
+                    ))
+                    .child(row().child(
+                        action(tk, "suggested", "selectPurchase").on_press(move |a: &mut App| {
+                            let e = edit(a);
+                            e.subject = id.clone();
+                            e.role = "purchase".into();
+                            e.release = "internal".into();
+                        }),
+                    ));
             }
         }
         let mut roles = vec!["receipt", "transfer", "swap"];
@@ -452,7 +506,13 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
             let subjects = if matches!(e.role.as_str(), "purchase" | "funding") {
                 arr(&ctx["requirements"], "purchases")
                     .iter()
-                    .map(|v| (s(v, "source_id").into(), purchase_label(v), false))
+                    .map(|v| {
+                        (
+                            s(v, "source_id").into(),
+                            purchase_label(v, app.prefs.hide_sensitive()),
+                            false,
+                        )
+                    })
                     .collect()
             } else {
                 arr(&ctx["report"]["graph"], "nodes")
@@ -521,7 +581,7 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
                     row()
                         .center_y()
                         .gap(tk.r(0.5))
-                        .child(line(tk, part_label(v)))
+                        .child(line(tk, part_label(v, app.prefs.hide_sensitive())))
                         .child(action(tk, &format!("remove-part-{i}"), "remove").on_press(
                             move |a: &mut App| {
                                 edit(a).parts.remove(i);
@@ -584,16 +644,17 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
         actions.child(action(tk, "cancel", "cancel").on_press(|a: &mut App| {
             let p = panel(a);
             p.edit = None;
+            p.invalid = false;
             p.ticket = None;
             p.error = false;
             p.inspected = Value::Null;
         })),
     )
 }
-fn purchase_label(v: &Value) -> String {
-    let mut words = vec![label("purchase"), s(v, "date").to_string()];
+fn purchase_label(v: &Value, hidden: bool) -> String {
+    let mut words = vec![label("purchase"), date(s(v, "date"))];
     if v["eur"].is_string() {
-        words.push(format!("{} EUR", s(v, "eur")));
+        words.push(format!("{} EUR", number(s(v, "eur"), hidden)));
     }
     words.push(super::model::short_id(s(v, "source_id")));
     words.join(" · ")
@@ -611,6 +672,12 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if p.error {
         out = out.child(line(tk, label("failed")));
     }
+    if p.invalid {
+        out = out.child(line(tk, label("invalid")));
+    }
+    if p.pending.is_some() {
+        return out;
+    }
     if let Some(e) = &p.edit {
         return out.child(editor(app, tk, layer, e, p, ctx));
     }
@@ -622,7 +689,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             arr(&p.recipe, key)
         };
         for (i, v) in items.iter().enumerate() {
-            let mut desc = summary(v);
+            let mut desc = summary(v, app.prefs.hide_sensitive());
             if key == "documents"
                 && let Some(a) = arr(ctx, "evidence")
                     .iter()
@@ -710,7 +777,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))
-                .child(line(tk, purchase_label(v)).grow(1.0))
+                .child(line(tk, purchase_label(v, app.prefs.hide_sensitive())).grow(1.0))
                 .child(
                     action(tk, &format!("purchase-{i}"), "editPurchase").on_press(
                         move |a: &mut App| {
@@ -791,8 +858,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     format!(
                         "{} · {} → {}",
                         label(s(change, "field")),
-                        difference(&change["before"]),
-                        difference(&change["after"])
+                        difference(&change["before"], app.prefs.hide_sensitive()),
+                        difference(&change["after"], app.prefs.hide_sensitive())
                     ),
                 ));
             }
@@ -807,6 +874,30 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_entry_restores_the_form_and_the_previous_recipe() {
+        for mode in ["purchase", "document", "sale"] {
+            let mut editor = Edit::new(mode, "source");
+            editor.price = TextEdit::new("1000,00");
+            editor.amount = TextEdit::new("900");
+            editor.attachment = "record".into();
+            let before = json!({"previous_case":"earlier"});
+            let mut p = Panel {
+                pending: Some((before.clone(), editor)),
+                recipe: json!({"bad":true}),
+                ..Default::default()
+            };
+            p.validated(false);
+            assert_eq!(p.recipe, before);
+            assert!(p.invalid);
+            let restored = p.edit.unwrap();
+            assert_eq!(money(&restored.price), "1000.00");
+            assert_eq!(money(&restored.amount), "900");
+            assert_eq!(restored.attachment, "record");
+        }
+        assert!(!number("0.40012345", true).contains('4'));
+    }
 
     #[test]
     fn purchase_starts_private_and_hidden_origin_fields_are_omitted() {

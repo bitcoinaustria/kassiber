@@ -822,17 +822,25 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
     if hidden {
         out = out.child(line(tk, t("sourceFunds:origin.hidden")));
     } else {
-        let limit = if p.show_all { usize::MAX } else { 2 };
+        let limit = if p.show_all || p.edit.is_some() {
+            usize::MAX
+        } else {
+            2
+        };
         let remaining = limit.saturating_sub(cases.len());
         for case in cases.into_iter().take(limit) {
             if supports(case, "shared_residual_classification") {
                 out = out.child(shared(app, tk, p, case));
             } else {
                 let id = s(case, "transaction_id");
-                let title = tr(
-                    "sourceFunds:origin.gain",
-                    &[("amount", &sats(&case["receipt_msat"]))],
-                );
+                let title = if quantity(&case["receipt_msat"]).is_some_and(|n| n > 0) {
+                    tr(
+                        "sourceFunds:origin.gain",
+                        &[("amount", &sats(&case["receipt_msat"]))],
+                    )
+                } else {
+                    t("sourceFunds:origin.reviewReceipt")
+                };
                 let sub = [
                     s(case, "wallet").to_owned(),
                     gaps::fmt_date(case["occurred_at"].as_str()),

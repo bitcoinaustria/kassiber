@@ -214,7 +214,7 @@
     "privacyMode": "Minimal – datensparsam exportieren",
     "privacyModeDetail": "Ohne Buch- und Wallet-Namen oder Transaktions-IDs. Ausgenommen ist das Prüfpaket.",
     "identifiersIncluded": "Buch- und Wallet-Namen sowie Transaktions-IDs können enthalten sein.",
-    "privacyModeHint": "Zeigt die Verwahrungsart anstelle der Wallet-Namen. Beträge, Daten und Steuerangaben bleiben sichtbar. Das Prüfpaket hat eigene Freigaben.",
+    "privacyModeHint": "Zeigt die Verwahrungsart anstelle der Wallet-Namen. Beträge, Datumsangaben und Steuerangaben bleiben sichtbar. Das Prüfpaket hat eigene Freigaben.",
     "export": "Exportieren",
     "exportDraft": "Als Entwurf exportieren",
     "draftHint": "Erstellt einen Entwurf mit Wasserzeichen, ohne einen eingereichten Bericht zu speichern.",

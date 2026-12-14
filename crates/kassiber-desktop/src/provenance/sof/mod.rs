@@ -445,6 +445,8 @@ impl Case {
 
 #[derive(Default)]
 pub struct Sof {
+    /// Keep a pinned or edited sheet available on Back without covering the trace.
+    pub deferred_sheet: Option<u64>,
     /// `App::book_generation` the reads below were last checked against: a book refresh (an
     /// exclusion, reprocessed journals) marks them stale, so the investigation revalidates.
     pub generation: u64,
@@ -742,6 +744,7 @@ pub fn current(app: &App) -> bool {
             c.edition.compact() == limited && (c.edition == Edition::PaymentPath) == path
         })
     }) && !mutating(app)
+        && !sof.preview.stale.contains(&sof.preview.current)
         && !sof.preview.fetching()
         && !sof.preview.error()
         && !sof.resolved.error()
@@ -901,22 +904,27 @@ pub fn source_name(app: &App, id: &str) -> String {
 
 // ---- Mount, poll and replies ------------------------------------------------------------------
 
+fn direct_trace(app: &App) -> bool {
+    app.route.0.split(['?', '&']).any(|p| p == "stage=trace") && !initial_target(app).is_empty()
+}
+
 fn mount(app: &mut App) {
     let key = draft_key(app).unwrap_or_default();
     let initial = initial_target(app);
-    let d = app
-        .provenance
-        .sof
-        .drafts
-        .get(&key)
-        .cloned()
-        .unwrap_or_default();
-    let direct = !initial.is_empty() && app.route.0.split(['?', '&']).any(|p| p == "stage=trace");
-    let mut case = Case::new(&d, &initial);
-    if direct {
+    let case = if direct_trace(app) {
+        let mut case = Case::new(&Draft::default(), &initial);
         case.stage = Stage::Trace;
-        case.amount = TextEdit::new("");
-    }
+        case
+    } else {
+        let d = app
+            .provenance
+            .sof
+            .drafts
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        Case::new(&d, &initial)
+    };
     app.provenance.sof.case = Some(case);
     app.provenance.sof.popup = None;
 }
@@ -934,6 +942,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 fn sync(app: &mut App) -> bool {
     let mut changed = false;
     if app.route.path() != ROUTE {
+        app.provenance.sof.deferred_sheet = None;
         if app.provenance.sof.mounted.take().is_some() {
             app.provenance.sof.case = None;
             app.provenance.sof.popup = None;
@@ -970,8 +979,10 @@ fn step(app: &mut App) -> bool {
         return false;
     };
     let before = app.pending.len();
-    // Persist under the canonical key only.
-    if let Some(k) = draft_key(app) {
+    // A transaction shortcut must not overwrite the book's planned-sale draft.
+    if !direct_trace(app)
+        && let Some(k) = draft_key(app)
+    {
         let d = c.draft();
         app.provenance.sof.drafts.insert(k, d);
     }
@@ -1022,7 +1033,9 @@ fn step(app: &mut App) -> bool {
         c.next_cursor = None;
         c.pages_error = false;
         c.pages_loading = true;
-        if !send(app, "ui.transactions.list", targs, "provenance.sof.txs") {
+        if send(app, "ui.transactions.list", targs, "provenance.sof.txs") {
+            sent_from(app, "txs");
+        } else {
             app.provenance
                 .sof
                 .case
@@ -1055,6 +1068,14 @@ fn step(app: &mut App) -> bool {
         "provenance.sof.preview",
         !selected.is_empty(),
     );
+    let sof = &mut app.provenance.sof;
+    if !sof.preview.fetching()
+        && (sof.preview.error() || sof.preview.success())
+        && let Some(c) = sof.case.as_mut()
+        && c.edition.compact()
+    {
+        c.statement.validated(sof.preview.success());
+    }
     let target_id = selected_tx_id(app);
     want(
         app,
@@ -1213,6 +1234,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if sub.starts_with("questions.") {
         questions::reply(app, sub, r);
+        return;
+    }
+    if sub == "txs" && !from_this_case(app, "txs") {
         return;
     }
     let generation = app.book_generation;
@@ -1413,7 +1437,7 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
     let mine = from_this_case(app, "assemble");
     // The reviewed flow graph changed: every book read follows. The quiet assembly a case runs
     // when it opens refreshes only when it reviewed something, so opening a case is no refresh.
-    if r.error.is_none() && (notify || r.data["auto_reviewed"].as_u64().unwrap_or(0) > 0) {
+    if r.error.is_some() || notify || r.data["auto_reviewed"].as_u64().unwrap_or(0) > 0 {
         app.refresh_reads();
     }
     // Another case (or none) is on screen now: its summary and form are not this one's.
@@ -1422,6 +1446,7 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         return;
     }
     if r.error.is_some() {
+        invalidate(app);
         app.toast(
             ToastTone::Warning,
             &t("sourceFunds:toast.assemblyFailed"),
@@ -1921,7 +1946,9 @@ pub fn load_more(app: &mut App) {
         .as_mut()
         .expect("case")
         .pages_loading = true;
-    if !send(app, "ui.transactions.list", a, "provenance.sof.txs") {
+    if send(app, "ui.transactions.list", a, "provenance.sof.txs") {
+        sent_from(app, "txs");
+    } else {
         app.provenance
             .sof
             .case
@@ -2031,7 +2058,7 @@ fn on_saved(app: &mut App, r: &Reply) {
     }
     let case = r.data["case"].clone();
     let id = case["id"].as_str().map(str::to_owned);
-    if !still_current(app, &recipe) || id.is_none() {
+    if !still_current(app, &recipe) || !can_export(app) || id.is_none() {
         end_export(app, &recipe);
         return;
     }
