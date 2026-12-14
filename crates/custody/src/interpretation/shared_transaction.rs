@@ -215,7 +215,7 @@ pub(super) fn compile(
     for (txid, judged) in judged {
         let shared = match judged {
             Ok(shared) => shared,
-            Err(shared::Unjudged::Conflict(members)) => {
+            Err(shared::Unjudged::Hold(members, required_for)) => {
                 for at in members {
                     let row = &rows[at];
                     let id = codec::text(&row["id"]);
@@ -226,7 +226,7 @@ pub(super) fn compile(
                         row,
                         &id,
                         "privacy_hop_unresolved",
-                        &json!({"required_for": "consistent_chain_observations"}),
+                        &json!({"required_for": required_for}),
                     )?);
                     result.blocked.insert(id.clone());
                     result.touched.insert(id);

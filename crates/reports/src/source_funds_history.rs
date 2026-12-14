@@ -179,14 +179,6 @@ pub(super) fn load(conn: &Connection, profile: &str, active: &[Value]) -> Result
     .iter()
     .map(|r| text(r, "transaction_id"))
     .collect();
-    let excluded: HashSet<_> = rows(
-        conn,
-        "SELECT lower(external_id) AS txid FROM transactions WHERE profile_id=? AND excluded!=0",
-        [profile],
-    )?
-    .iter()
-    .map(|r| text(r, "txid"))
-    .collect();
     let entries = rows(
         conn,
         "SELECT transaction_id,entry_type,SUM(quantity) AS quantity
@@ -251,8 +243,14 @@ pub(super) fn load(conn: &Connection, profile: &str, active: &[Value]) -> Result
         }
         let raw = active.iter().map(to_json).collect::<Vec<_>>();
         let index = observed_index(&raw);
-        let rounds =
-            kassiber_custody::onchain::shared_transactions(&raw, &index).map_err(|_| {
+        let excluded: HashSet<_> = rows(conn,
+            "SELECT t.id,t.asset,t.external_id,t.external_id_kind,t.raw_json,t.payment_hash,w.kind AS wallet_kind,CASE WHEN json_valid(w.config_json) THEN json_object('chain',json_extract(w.config_json,'$.chain'),'network',json_extract(w.config_json,'$.network')) END AS config_json FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND (t.excluded IS NULL OR t.excluded<>0)", [profile])?
+            .iter().flat_map(|r| kassiber_custody::interpretation::observation_ids(&to_json(r))).collect();
+        let wallets = rows(conn,
+            &format!("SELECT w.id,w.kind,CASE WHEN json_valid(w.config_json) THEN json_object('chain',json_extract(w.config_json,'$.chain'),'network',json_extract(w.config_json,'$.network')) END AS config_json,{} FROM wallets w WHERE w.profile_id=?",kassiber_wallets::completeness::OBSERVATION_WINDOW),
+            [profile])?.iter().map(to_json).collect::<Vec<_>>();
+        let rounds = kassiber_custody::onchain::shared_transactions(&raw, &index, &wallets)
+            .map_err(|_| {
                 AppError::new(
                     "validation",
                     "Could not verify the shared transaction history",

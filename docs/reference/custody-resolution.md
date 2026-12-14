@@ -785,7 +785,15 @@ marker. The protocol name and the shape of the outputs cannot prove ownership.
   included in the net debit. A gain needs one inbound row. A wallet whose
   inputs and outputs cancel can have a zero row or no row. Ambiguous owners,
   rows without owned legs and excluded rows prevent automatic resolution.
+  Exclusions match both provider identifiers and the physical Bitcoin txid.
   Existing reviewed custody components retain their own allocation rules.
+- For other Bitcoin wallets on that network, the recorded scan must cover
+  the event. An absent sync, a later scan start, a height-only lower bound
+  without comparable evidence, or a partial or blocking checkpoint keeps
+  the movement on hold. A missing row for a known nonzero wallet change
+  also blocks classification, even if every input is known. Sync the missing
+  history and rebuild the journals. Logical Samourai containers are separate
+  from their observed child wallets.
 
 | Owner's net change | What happens in the journal |
 | --- | --- |
@@ -852,23 +860,18 @@ wallet before classifying. The [shared transaction rule](#shared-transactions-ac
 separates any verified movement from the gain. Use a custody component for
 remaining gaps.
 
-For a single receiving wallet the hold clears under these conditions.
+A single receiving wallet needs a current authoritative observation and
+an acquisition kind. `deposit` alone leaves the hold in place. There are two
+ways to establish the amount.
 
-- the row is inbound and carries a `privacy_boundary`;
-- its amount is the wallet's net delta (`implicit_wallet_delta`) under a
-  current authoritative chain observation, so the graph still matches what
-  native sync recorded;
-- its stored graph has every input's outpoint and complete previous output
-  (value and script), and no other row in the book (another wallet's row,
-  an import, a custody component's anchor, or an excluded row) has the same
-  txid, so the receiving wallet's delta is all of the owner's part in it;
-  or, instead of both, the book judges it a [shared
-  transaction](#shared-transactions-across-the-whole-book) in which this
-  wallet alone gained and no other wallet put anything in (Bitcoin Core
-  states previous outputs only for the wallet's own inputs, which is all
-  that judgement needs; an excluded row of the txid still keeps it held).
-- the kind is an acquisition kind. `deposit` says nothing about where the
-  value came from and keeps the hold.
+- A standalone receipt has a privacy boundary and a net wallet delta
+  (`implicit_wallet_delta`). Every input must have a complete previous output
+  with value and script. No other wallet, import, component anchor or
+  excluded observation may name the same transaction.
+- A [book-wide judgement](#shared-transactions-across-the-whole-book) can
+  prove the gain on a plain receiving row beside another wallet's free
+  remix. That row needs no local marker. Bitcoin Core may omit outside
+  previous outputs. Excluded observations still prevent automatic resolution.
 
 When everything but the classification holds, the hold's detail says
 `classifiable_receipt: true`, `review cases` lists `kind_override` first in

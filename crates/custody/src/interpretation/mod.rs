@@ -49,9 +49,21 @@ pub(crate) fn canonical_event_repr(event: &Value) -> String {
     text::event_repr(event)
 }
 
-/// The snapshot's `excluded_txids`: the transaction ids of the `excluded`
-/// rows (their `external_id`s) also named by active shared transactions,
-/// sorted and unique. Empty when there are none.
+/// A provider ID and the chain identity of the same excluded observation
+/// must both veto automatic resolution. Preserve the legacy external key.
+pub fn observation_ids(row: &Value) -> impl Iterator<Item = String> {
+    let external = privacy::receipt_txid(&row["external_id"]);
+    let physical = crate::graph::onchain_scope(row).map(|scope| scope.2);
+    std::iter::once(external)
+        .chain(physical)
+        .filter(|s| !s.is_empty())
+}
+
+pub fn has_shared_candidates(rows: &[crate::snapshot::Record]) -> bool {
+    rows.iter().any(privacy::may_be_shared)
+}
+
+/// Retain only exclusions that overlap an active shared transaction.
 pub fn excluded_receipt_txids<'a>(
     loaded: &[crate::snapshot::Record],
     excluded: impl IntoIterator<Item = &'a Value>,
@@ -59,7 +71,13 @@ pub fn excluded_receipt_txids<'a>(
     let receipts: BTreeSet<String> = loaded
         .iter()
         .filter(|row| privacy::may_be_shared(*row))
-        .map(|row| privacy::receipt_txid(crate::fields::Fields::at(row, "external_id")))
+        .flat_map(|row| {
+            std::iter::once(privacy::receipt_txid(crate::fields::Fields::at(
+                row,
+                "external_id",
+            )))
+            .chain(crate::graph::record_scope(row).map(|scope| scope.2))
+        })
         .filter(|txid| !txid.is_empty())
         .collect();
     if receipts.is_empty() {

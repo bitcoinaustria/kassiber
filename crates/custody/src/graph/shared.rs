@@ -17,7 +17,7 @@
 use super::ownership::{Index, PhysicalScope};
 use super::parse;
 use crate::codec::{self, text, truth};
-use crate::fields::Row;
+use crate::fields::{Fields, Row};
 use crate::python_text::PythonText;
 use crate::snapshot::Snapshot;
 use serde_json::{json, Value};
@@ -162,9 +162,8 @@ pub(crate) enum Unjudged {
     /// The graphs disagree, an own output has no value, or a leg is owned by
     /// several wallets.
     Evidence,
-    /// Positive disagreement between observations must also block less
-    /// specific interpreters from accepting this transaction.
-    Conflict(Vec<usize>),
+    /// Incomplete or conflicting observations must also block row-local fallback.
+    Hold(Vec<usize>, &'static str),
     /// The book's rows do not state each wallet's net movement.
     RowMismatch,
 }
@@ -179,6 +178,7 @@ pub(crate) fn judge<R: Row>(
         rows,
         snapshot.owned_index.as_ref(),
         snapshot.excluded_txids.as_deref().unwrap_or_default(),
+        &snapshot.wallets,
     )
 }
 
@@ -187,17 +187,58 @@ pub(crate) fn judge<R: Row>(
 pub fn shared_transactions(
     rows: &[Value],
     owned_index: &Value,
+    wallets: &[Value],
 ) -> Result<BTreeMap<String, Shared>, String> {
-    Ok(judge_index(rows, Some(owned_index), &[])?
+    Ok(judge_index(rows, Some(owned_index), &[], wallets)?
         .into_iter()
         .filter_map(|(id, result)| result.ok().map(|value| (id, value)))
         .collect())
+}
+
+/// A wallet participating in the transaction must state its own net below.
+/// For other Bitcoin wallets, an absent row only has meaning after a sync
+/// covering this event. Core normally omits outside prevouts entirely.
+struct Coverage {
+    wallet: String,
+    network: String,
+    window: Option<std::ops::RangeInclusive<i64>>,
+}
+
+fn coverage(wallets: &[impl Fields]) -> Vec<Coverage> {
+    wallets
+        .iter()
+        .filter_map(|wallet| {
+            if !matches!(
+                text(wallet.at("kind")).as_str(),
+                "address" | "descriptor" | "xpub" | "silent-payment"
+            ) {
+                return None;
+            }
+            let config = codec::object(wallet.at("config_json"));
+            let config_scope = super::ownership::normalized(&config["chain"], &config["network"]);
+            if config_scope.0 != "bitcoin" {
+                return None;
+            }
+            let through = crate::components::time::instant(wallet.at("observed_through"))
+                .ok()
+                .flatten();
+            let start = crate::components::time::instant(wallet.at("observed_from"))
+                .ok()
+                .flatten();
+            Some(Coverage {
+                wallet: text(wallet.at("id")),
+                network: config_scope.1,
+                window: start.zip(through).map(|(a, b)| a..=b),
+            })
+        })
+        .collect()
 }
 
 fn judge_index<R: Row>(
     rows: &[R],
     owned_index: Option<&Value>,
     excluded: &[String],
+    wallets: &[impl Fields],
 ) -> Result<BTreeMap<String, Result<Shared, Unjudged>>, String> {
     let mut result = BTreeMap::new();
     let index = Index(owned_index);
@@ -256,11 +297,19 @@ fn judge_index<R: Row>(
         parsed.insert(at, graph.clone());
         Ok(graph)
     };
+    let coverage = coverage(wallets);
     for (txid, (scope, members)) in groups {
+        if excluded
+            .iter()
+            .any(|id| id.trim().eq_ignore_ascii_case(&txid))
+        {
+            result.insert(
+                txid,
+                Err(Unjudged::Hold(members, "included_chain_observations")),
+            );
+            continue;
+        }
         if unscoped.contains(&txid)
-            || excluded
-                .iter()
-                .any(|id| id.trim().eq_ignore_ascii_case(&txid))
             || members
                 .iter()
                 .any(|&at| scoped[at].as_ref().is_none_or(|s| s.1 != scope.1))
@@ -278,7 +327,12 @@ fn judge_index<R: Row>(
             continue;
         }
         let judged = (|| -> Result<Result<Shared, Unjudged>, String> {
-            let conflict = || Ok(Err(Unjudged::Conflict(members.clone())));
+            let conflict = || {
+                Ok(Err(Unjudged::Hold(
+                    members.clone(),
+                    "consistent_chain_observations",
+                )))
+            };
             if graphs.iter().any(|g| truth(&g["evidence_conflicts"])) {
                 return conflict();
             }
@@ -381,8 +435,34 @@ fn judge_index<R: Row>(
                     _ => return Ok(Err(Unjudged::Evidence)),
                 }
             }
-            if own_inputs.is_empty() || foreign == 0 {
+            // A fully identified own spend without a receiving row belongs
+            // to ordinary transfer derivation, including rowless sweeps.
+            // Still check inbound candidates before any receipt fallback.
+            if foreign == 0
+                && !members
+                    .iter()
+                    .any(|&i| rows[i].at("direction") == "inbound")
+            {
                 return Ok(Err(Unjudged::NotShared));
+            }
+            let event = members
+                .iter()
+                .filter_map(|&i| {
+                    let row = &rows[i];
+                    let time = if truth(row.at("confirmed_at")) {
+                        row.at("confirmed_at")
+                    } else {
+                        row.at("occurred_at")
+                    };
+                    crate::components::time::instant(time).ok().flatten()
+                })
+                .max();
+            if coverage.iter().any(|covered| {
+                covered.network == scope.1
+                    && !members.iter().any(|&i| rows[i].at("wallet_id") == &covered.wallet)
+                    && !matches!((event, &covered.window), (Some(at), Some(range)) if range.contains(&at))
+            }) {
+                return Ok(Err(Unjudged::Hold(members.clone(), "complete_wallet_history")));
             }
             let mut own_outputs = Vec::new();
             for (n, merged) in &outputs {
@@ -419,6 +499,17 @@ fn judge_index<R: Row>(
             }
             for leg in &own_outputs {
                 *nets.entry(leg.wallet.clone()).or_default() += leg.msat;
+            }
+            if nets.iter().any(|(wallet, delta)| {
+                *delta != 0 && !members.iter().any(|&i| rows[i].at("wallet_id") == wallet)
+            }) {
+                return Ok(Err(Unjudged::Hold(
+                    members.clone(),
+                    "complete_wallet_history",
+                )));
+            }
+            if own_inputs.is_empty() || foreign == 0 {
+                return Ok(Err(Unjudged::NotShared));
             }
             if !rows_state_nets(rows, &members, &nets)? {
                 return Ok(Err(Unjudged::RowMismatch));

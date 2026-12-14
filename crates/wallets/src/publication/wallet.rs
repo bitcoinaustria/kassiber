@@ -925,6 +925,16 @@ fn publish(
             updated_at: &updated_at,
         },
     )?;
+    // A wallet with no matching transaction can still resolve a hold:
+    // a completed scan now covers the missing history. Conversely, a
+    // partial checkpoint must not leave a prior judgement current.
+    if !get(&result, "journal_invalidated").is_some_and(truthy) {
+        let incomplete = get(&result, "partial_success").is_some_and(truthy)
+            || get(&result, "blocking_reports").is_some_and(truthy);
+        if super::invalidate_shared_history(conn, request.profile_id, incomplete)? {
+            put(&mut result, "journal_invalidated", Value::Bool(true));
+        }
+    }
     stage("freshness_checkpoint")?;
     Ok(vec![result])
 }

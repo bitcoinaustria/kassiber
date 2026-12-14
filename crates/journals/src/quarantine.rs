@@ -205,6 +205,11 @@ fn reason(reason: &str) -> Info {
 
 /// `quarantine_catalog.reason_info`, resolving the quantity umbrella.
 fn reason_info(name: &str, detail: &Py) -> Info {
+    if name == "privacy_hop_unresolved"
+        && text_or_empty(get(detail, "required_for")) == "complete_wallet_history"
+    {
+        return info("missing_wallet_history", &["sync_wallet", "import_history"]);
+    }
     // A collaborative receipt (a Payjoin the owner received, say) that
     // custody found provable apart from its classification clears when the
     // owner classifies its net amount; see custody-resolution.md.

@@ -88,6 +88,9 @@ pub(crate) fn classified_receipt<R: Fields + ?Sized>(row: &R) -> bool {
 
 /// A row's transaction id as the receipt rule compares it.
 pub(crate) fn receipt_txid(value: &Value) -> String {
+    if value.is_null() {
+        return String::new();
+    }
     codec::pystr(value).py_strip().py_lower()
 }
 
@@ -158,15 +161,20 @@ fn receipts<R: Row>(
     excluded_txids: &[String],
     judged: &Ids,
 ) -> (Ids, Ids) {
+    if judged.is_empty() && !rows.iter().any(net_receipt) {
+        return (Ids::new(), Ids::new());
+    }
     let excluded: Ids = excluded_txids
         .iter()
         .map(|txid| receipt_txid(&json!(txid)))
         .collect();
     let mut rows_per_txid: BTreeMap<String, usize> = BTreeMap::new();
-    let known = rows
-        .iter()
-        .map(|row| receipt_txid(row.at("external_id")))
-        .chain(excluded_txids.iter().map(|txid| receipt_txid(&json!(txid))));
+    let identity = |row: &R| {
+        row.onchain_scope()
+            .map(|s| s.2)
+            .unwrap_or_else(|| receipt_txid(row.at("external_id")))
+    };
+    let known = rows.iter().map(identity);
     for key in known {
         if !key.is_empty() {
             *rows_per_txid.entry(key).or_default() += 1;
@@ -175,27 +183,22 @@ fn receipts<R: Row>(
     let (mut unclassified, mut classified) = (Ids::new(), Ids::new());
     for row in rows {
         let proven = judged.contains(&codec::text(row.at("id")));
-        if !(if proven {
-            net_receipt(row)
-        } else {
-            receipt_shape(row)
-        }) {
+        if !proven && !receipt_shape(row) {
             continue;
         }
-        let key = receipt_txid(row.at("external_id"));
-        let only = if proven {
-            !excluded.contains(&key)
-        } else {
-            rows_per_txid.get(&key) == Some(&1)
-        };
-        if key.is_empty() || !only {
+        let key = identity(row);
+        if key.is_empty()
+            || excluded.contains(&key)
+            || excluded.contains(&receipt_txid(row.at("external_id")))
+            || (!proven && rows_per_txid.get(&key) != Some(&1))
+        {
             continue;
         }
         let Some(observation) = context.observations.get(&anchor(row)) else {
             continue;
         };
         if codec::truth(&observation["authoritative_chain_observation"])
-            && observation["fee_attribution"] == "implicit_wallet_delta"
+            && (proven || observation["fee_attribution"] == "implicit_wallet_delta")
             && observation["direction"] == "inbound"
             && super::claims::principal(observation) > 0
         {
@@ -250,14 +253,19 @@ pub(super) fn compute<R: Row>(
         .iter()
         .any(|row| !row.at("privacy_boundary").is_null() && row.at("privacy_boundary") != "");
     let mut quarantines = Vec::new();
-    if has_boundaries {
+    if has_boundaries || !judged_receipts.is_empty() {
         for row in rows {
             let id = codec::text(row.at("id"));
-            if resolved.contains(&id) {
+            let needs_kind = judged_receipts.contains(&id) && classifiable.contains(&id);
+            if resolved.contains(&id) && !needs_kind {
                 continue;
             }
-            let Some(extra) = evidence(row) else {
-                continue;
+            let extra = match evidence(row) {
+                Some(extra) => extra,
+                None if needs_kind => {
+                    codec::from_json(&json!({"required_for":"classify_shared_receipt"}))?
+                }
+                None => continue,
             };
             let wallet = wallets
                 .get(&codec::text(row.at("wallet_id")))

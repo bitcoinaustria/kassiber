@@ -5992,8 +5992,8 @@
   {
     "id": "R2c-receipt-single-row",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "rows_per_txid.get(&key) == Some(&1)",
-    "replace": "true",
+    "find": "rows_per_txid.get(&key) != Some(&1)",
+    "replace": "false",
     "expect_failing": [
       "any_other_row_of_the_transaction_keeps_a_receipt_held"
     ],
@@ -6002,8 +6002,8 @@
   {
     "id": "R2c-receipt-excluded-sibling",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "\n        .chain(excluded_txids.iter().map(|txid| receipt_txid(&json!(txid))));",
-    "replace": ";",
+    "find": "excluded.contains(&key)\n            || excluded.contains(&receipt_txid(row.at(\"external_id\")))",
+    "replace": "false",
     "expect_failing": [
       "any_other_row_of_the_transaction_keeps_a_receipt_held"
     ],
@@ -6012,8 +6012,8 @@
   {
     "id": "R2c-receipt-authority",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "if codec::truth(&observation[\"authoritative_chain_observation\"])\n            && observation[\"fee_attribution\"] == \"implicit_wallet_delta\"",
-    "replace": "if true\n            && observation[\"fee_attribution\"] == \"implicit_wallet_delta\"",
+    "find": "if codec::truth(&observation[\"authoritative_chain_observation\"])\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
+    "replace": "if true\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
     "expect_failing": [
       "a_provable_receipt_without_an_acquisition_kind_says_it_can_be_classified"
     ],

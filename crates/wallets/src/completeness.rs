@@ -9,6 +9,25 @@ use kassiber_pyjson::{Key, Value};
 use kassiber_store::rusqlite::Connection;
 use std::collections::BTreeMap;
 
+/// Minimal observation window for shared-transaction judgement. Both the
+/// journal and provenance readers alias the wallet as w. Never project
+/// arbitrary configuration text into a custody snapshot.
+pub const OBSERVATION_WINDOW: &str = r#"
+ CASE WHEN json_valid(w.config_json) AND NOT EXISTS (
+   SELECT 1 FROM freshness_source_states f
+   WHERE f.profile_id=w.profile_id AND f.source_key='onchain_wallet:'||w.id
+     AND (f.blocking_reports<>0 OR f.status='partially_stale' OR f.state='partially_stale')
+ ) THEN strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(w.config_json,'$.last_synced_at')) END AS observed_through,
+ CASE WHEN json_valid(w.config_json) THEN
+   CASE WHEN w.kind='silent-payment' AND coalesce(json_extract(w.config_json,'$.sp_full_history'),0)<>1
+             AND json_extract(w.config_json,'$.sp_scan_start_height') IS NOT NULL
+        THEN 'height_required'
+        ELSE coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(
+          CASE WHEN w.kind='silent-payment' AND coalesce(json_extract(w.config_json,'$.sp_full_history'),0)<>1
+               THEN json_extract(w.config_json,'$.sp_scan_start_date') END,
+          json_extract(w.config_json,'$.birthday'),'0001-01-01')), 'invalid') END
+ END AS observed_from"#;
+
 const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 const DESCRIPTOR_KINDS: [&str; 4] = ["descriptor", "xpub", "silent-payment", "samourai"];
 const LIGHTNING_NODE_KINDS: [&str; 2] = ["coreln", "lnd"];

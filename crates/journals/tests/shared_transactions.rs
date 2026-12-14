@@ -34,7 +34,8 @@ fn seed() -> Connection {
             id,
             label,
             "address",
-            json!({"chain": "bitcoin", "network": "main", "addresses": [address]}),
+            json!({"chain": "bitcoin", "network": "main", "addresses": [address],
+                   "last_synced_at":"2026-02-01T00:00:00Z"}),
         );
     }
     let graph = json!({
@@ -601,6 +602,155 @@ fn a_gain_with_every_own_input_proven_is_a_receipt_the_owner_classifies() {
 }
 
 #[test]
+fn an_unobserved_wallet_or_excluded_provider_row_prevents_a_false_receipt() {
+    let conn = seed();
+    let raw = graph(
+        TX_MIX,
+        &[(TX_FUND, 0, Some((SCRIPT_A, 1_000_000))), (PEER, 0, None)],
+        &[(SCRIPT_A, 1_000_100), (FOREIGN_SCRIPT, 100)],
+        true,
+    );
+    shared_row(
+        &conn,
+        "maker",
+        "w-a",
+        TX_MIX,
+        "2026-01-03T10:00:00Z",
+        "inbound",
+        100,
+        &raw,
+        true,
+    );
+    conn.execute(
+        "UPDATE transactions SET kind_override='income' WHERE id='maker'",
+        [],
+    )
+    .unwrap();
+    let held = |required: &str| {
+        run_journals(&conn);
+        let holds = quarantines(&conn);
+        assert!(
+            holds.iter().any(|(id, reason, detail)| id == "maker"
+                && reason == "privacy_hop_unresolved"
+                && detail["required_for"] == required
+                && detail["classifiable_receipt"].is_null()),
+            "{holds:?}"
+        );
+        assert!(entries(&conn).iter().all(|(id, _, _)| id != "maker"));
+    };
+    for synced in [None, Some("2026-01-02T00:00:00Z")] {
+        conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.last_synced_at',?) WHERE id='w-b'",[synced]).unwrap();
+        held("complete_wallet_history");
+    }
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.last_synced_at','2026-01-04T00:00:00Z') WHERE id='w-b'",[]).unwrap();
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.birthday','2026-01-04') WHERE id='w-b'",[]).unwrap();
+    held("complete_wallet_history");
+    conn.execute(
+        "UPDATE wallets SET config_json=json_remove(config_json,'$.birthday') WHERE id='w-b'",
+        [],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,updated_at) VALUES('p','onchain_wallet:w-b','onchain_wallet','B','partially_stale','fixed')",[]).unwrap();
+    held("complete_wallet_history");
+    conn.execute(
+        "UPDATE freshness_source_states SET status='fresh',blocking_reports=1",
+        [],
+    )
+    .unwrap();
+    held("complete_wallet_history");
+    conn.execute("UPDATE freshness_source_states SET blocking_reports=0", [])
+        .unwrap();
+    insert_wallet(
+        &conn,
+        "parent",
+        "Samourai",
+        "samourai",
+        json!({"role":"parent"}),
+    );
+    run_journals(&conn);
+    assert!(entries(&conn)
+        .iter()
+        .any(|(id, kind, n)| id == "maker" && kind == "income" && *n == 100 * SAT));
+    insert_tx(
+        &conn,
+        "excluded",
+        "w-b",
+        "provider-payment-43",
+        false,
+        "2026-01-03T10:00:00Z",
+        "outbound",
+        200 * SAT,
+        0,
+        "withdrawal",
+        &raw,
+    );
+    conn.execute("UPDATE transactions SET excluded=1 WHERE id='excluded'", [])
+        .unwrap();
+    held("included_chain_observations");
+}
+
+#[test]
+fn a_plain_receiving_row_beside_a_free_remix_still_needs_classification() {
+    let conn = seed();
+    let raw = graph(
+        TX_MIX,
+        &[(TX_FUND, 0, Some((SCRIPT_A, 1_000_000))), (PEER, 0, None)],
+        &[
+            (SCRIPT_A, 1_000_000),
+            (SCRIPT_B, 500),
+            (FOREIGN_SCRIPT, 999_000),
+        ],
+        false,
+    );
+    shared_row(
+        &conn,
+        "remix",
+        "w-a",
+        TX_MIX,
+        "2026-01-03T10:00:00Z",
+        "outbound",
+        0,
+        &raw,
+        true,
+    );
+    conn.execute(
+        "UPDATE transactions SET privacy_boundary=NULL WHERE id='remix'",
+        [],
+    )
+    .unwrap();
+    shared_row(
+        &conn,
+        "plain",
+        "w-b",
+        TX_MIX,
+        "2026-01-03T10:00:00Z",
+        "inbound",
+        500,
+        &raw,
+        false,
+    );
+    run_journals(&conn);
+    let held = quarantines(&conn);
+    assert!(
+        held.iter().any(|(id, reason, detail)| id == "plain"
+            && reason == "privacy_hop_unresolved"
+            && detail["classifiable_receipt"] == true),
+        "{held:?}"
+    );
+    assert!(entries(&conn).iter().all(|(id, _, _)| id != "plain"));
+    conn.execute(
+        "UPDATE transactions SET kind_override='income' WHERE id='plain'",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert_eq!(quarantines(&conn), []);
+    assert!(entries(&conn)
+        .iter()
+        .any(|(id, kind, n)| id == "plain" && kind == "income" && *n == 500 * SAT));
+}
+
+#[test]
 fn every_input_valued_suggests_the_mining_fee_only_up_to_it() {
     // Electrum-style graphs state every previous output: the whole fee is
     // 1,000,000 + 1,000,000 - 999,700 - 999,700 = 600 sat.
@@ -693,7 +843,7 @@ fn a_row_that_misstates_its_wallets_net_keeps_todays_hold() {
             observed("w-a", "outbound", debit, &sender),
             observed("w-b", "inbound", 999_700, &receiver),
         ];
-        let judged = kassiber_custody::onchain::shared_transactions(&rows, &index).unwrap();
+        let judged = kassiber_custody::onchain::shared_transactions(&rows, &index, &[]).unwrap();
         assert_eq!(judged.contains_key(TX_MIX), expected, "{debit}");
     }
     // A's row states 999,000 sat, not its net of 1,000,000.
@@ -1243,4 +1393,39 @@ fn an_external_loss_answers_custody_and_preserves_the_tax_hold() {
     assert!(!entries(&conn)
         .iter()
         .any(|(id, kind, _)| { id == "mix-a" && (kind == "disposal" || kind.contains("fee")) }));
+}
+
+#[test]
+fn a_known_book_input_with_no_losing_row_never_becomes_income() {
+    let conn = seed();
+    let raw = graph(
+        TX_MIX,
+        &[
+            (TX_FUND, 0, Some((SCRIPT_A, 1_000_000))),
+            (PEER, 0, Some((SCRIPT_B, 200))),
+        ],
+        &[(SCRIPT_A, 1_000_100), (FOREIGN_SCRIPT, 100)],
+        true,
+    );
+    shared_row(
+        &conn,
+        "maker",
+        "w-a",
+        TX_MIX,
+        "2026-01-03T10:00:00Z",
+        "inbound",
+        100,
+        &raw,
+        true,
+    );
+    conn.execute(
+        "UPDATE transactions SET kind_override='income' WHERE id='maker'",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert!(quarantines(&conn).iter().any(
+        |(id, _, detail)| id == "maker" && detail["required_for"] == "complete_wallet_history"
+    ));
+    assert!(entries(&conn).iter().all(|(id, _, _)| id != "maker"));
 }
