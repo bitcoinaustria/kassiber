@@ -1,4 +1,4 @@
-//! No capabilities, persistent profile, or shared package SID. A process
+//! No capabilities or shared package SID. A process
 //! launched outside the AppContainer must never accept a worker request.
 use std::{
     io,
@@ -8,13 +8,37 @@ use std::{
 };
 use windows_sys::Win32::{
     Security::{
-        FreeSid, GetTokenInformation, Isolation::DeriveAppContainerSidFromAppContainerName,
+        FreeSid, GetTokenInformation,
+        Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
         TokenIsAppContainer, SECURITY_CAPABILITIES, TOKEN_QUERY,
     },
     System::{JobObjects::*, Threading::*},
 };
 
-pub(crate) struct Container(SECURITY_CAPABILITIES);
+/// Retained by the parent until it closes the worker process handle.
+pub(crate) struct Profile(Vec<u16>);
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        // SAFETY: this NUL-terminated name belongs to a profile we created.
+        // Never reuse it, even if Windows cannot remove it during cleanup.
+        let result = unsafe { DeleteAppContainerProfile(self.0.as_ptr()) };
+        #[cfg(test)]
+        if !std::thread::panicking() {
+            assert!(result >= 0, "DeleteAppContainerProfile failed: {result:#x}");
+        }
+        #[cfg(not(test))]
+        let _ = result;
+    }
+}
+
+pub(crate) struct Container {
+    pub(crate) profile: Profile,
+    caps: Capabilities,
+}
+
+struct Capabilities(SECURITY_CAPABILITIES);
+
 impl Container {
     pub(crate) fn new() -> io::Result<Self> {
         let mut random = [0u8; 16];
@@ -24,16 +48,33 @@ impl Container {
             u128::from_le_bytes(random)
         )));
         let mut caps = SECURITY_CAPABILITIES::default();
-        // SAFETY: name is a live NUL-terminated UTF-16 buffer. On success
-        // the SID is owned by this Container until after CreateProcessW.
-        if unsafe {
-            DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut caps.AppContainerSid)
-        } < 0
-            || caps.AppContainerSid.is_null()
-        {
+        // Deriving a SID alone does not provision the package for launch.
+        // SAFETY: the three strings are live NUL-terminated UTF-16 buffers,
+        // the capability count is zero and the SID output is writable.
+        let result = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                name.as_ptr(),
+                name.as_ptr(),
+                ptr::null(),
+                0,
+                &mut caps.AppContainerSid,
+            )
+        };
+        if result < 0 {
+            // Includes name collisions. Never adopt or delete another profile.
+            return Err(io::Error::other(format!(
+                "CreateAppContainerProfile failed: {result:#x}"
+            )));
+        }
+        let profile = Profile(name);
+        if caps.AppContainerSid.is_null() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        Ok(Self(caps))
+        Ok(Self {
+            profile,
+            caps: Capabilities(caps),
+        })
     }
     pub(crate) fn attach(&self, list: LPPROC_THREAD_ATTRIBUTE_LIST) -> io::Result<()> {
         // SAFETY: the initialized list has space for this attribute and
@@ -43,7 +84,7 @@ impl Container {
                 list,
                 0,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-                ptr::from_ref(&self.0).cast(),
+                ptr::from_ref(&self.caps.0).cast(),
                 size_of::<SECURITY_CAPABILITIES>(),
                 ptr::null_mut(),
                 ptr::null(),
@@ -55,9 +96,9 @@ impl Container {
         Ok(())
     }
 }
-impl Drop for Container {
+impl Drop for Capabilities {
     fn drop(&mut self) {
-        // SAFETY: DeriveAppContainerSidFromAppContainerName allocated this SID.
+        // SAFETY: CreateAppContainerProfile allocated this SID.
         unsafe {
             FreeSid(self.0.AppContainerSid);
         }

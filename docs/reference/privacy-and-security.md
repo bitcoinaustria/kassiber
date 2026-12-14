@@ -512,7 +512,9 @@ compilation and execution. Book access, secret handling, permission checks
 and writes remain in the parent. Linux x86-64 and ARM64 also require a
 kernel-enforced system call allowlist. macOS requires a deny-by-default
 Seatbelt profile. Windows requires a capability-free AppContainer, a
-single-process job and process mitigations. The host fails closed when
+single-process job and process mitigations. Each worker gets a fresh Windows
+profile. The parent requests its deletion on cleanup. A crash or failed
+deletion can leave local profile data behind. The host fails closed when
 required restrictions cannot be installed. These layers reduce the impact
 of interpreter bugs. They cannot establish that an extension is honest.
 
