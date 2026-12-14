@@ -107,7 +107,11 @@ third-party package or runtime requirement is added.
 | `crc32fast` / `simd-adler32` | locked transitive `1.5.3` / `0.3.10` | ZIP/compression checksums; updates required by the cached Zopfli dependency | MIT OR Apache-2.0 / MIT |
 | `roxmltree` | `0.21` (already locked through Typst) | Read-only parsing of ISO 20022 camt.053 bank statements with DTDs refused and a node limit; no entity resolver, no file or network access. The standard library has no XML parser | MIT OR Apache-2.0 |
 | `typst` / `typst-layout` / `typst-pdf` | `=0.15.1` (exact, default features off) | Layout and PDF output for the shared report design (plan 21). A sealed in-memory world: embedded templates and fonts, no package resolver, system font scan, file access or network; the standard library has no layout or PDF engine | Apache-2.0 |
-| Typst's transitive crates (`krilla`, `hayro-*`, `rustybuzz`/`ttf-parser`, `icu_*`, `image`, `tiny-skia`, `wasmi`/`wasmparser` and others; 216 locked packages) | locked transitive | Text shaping, Unicode segmentation, image decoding and PDF writing inside the engine; Kassiber exposes no plugin, image-file or font-file input | mostly MIT OR Apache-2.0; also Apache-2.0, MIT, Unicode-3.0 (`icu_*`, `zerovec`, `yoke`, `litemap`), BSD-2-Clause (`arrayref`, `kamadak-exif`, `mutate_once`), BSD-3-Clause (`tiny-skia`), Zlib (`slotmap`), Apache-2.0 WITH LLVM-exception (`wasmparser`, `ar_archive_writer`), 0BSD OR CC0-1.0 (`roman-numerals-rs`), Unlicense OR MIT (`csv`, `byteorder-lite`) |
+| `csv` | 1.4 (already locked) | The portfolio extension reads quoted, delimited records in memory. Rust std has no CSV parser. | Unlicense OR MIT |
+| `time` | 0.3 (already locked) | Calendar validation for the commerce guests and RFC 3339 parsing for the host. Rust std lacks these calendar and timestamp parsers. | MIT OR Apache-2.0 |
+| `chacha20poly1305` | 0.10.1 (already locked) | XChaCha20-Poly1305 authenticates each extension record under an independent random key. The standard library provides no authenticated cipher. The host reuses base64 for binary fields. | Apache-2.0 OR MIT |
+| `wasmi` and `wasmparser` | 1.1.0 and 0.239.0 (already locked) | Direct use for offline extension validation and fuel-limited interpretation. Rust has no standard WebAssembly runtime. The SDK and host reuse locked serde, serde_json, base64, sha2, time, num-bigint and tempfile. The desktop shares the SDK types and base64 codec, and the daemon reuses the isolated host. The examples use the existing csv, time and serde crates. The host reuses getrandom 0.4.3 for OS-generated history identifiers, record keys and Windows sandbox identities. The standard library lacks a stable secure random source. The host uses kassiber-backup for authenticated age encryption and zeroize to clear sensitive buffers. The host reuses kassiber-ipc and its locked libc bindings for isolated child launches and Linux seccomp. No new external packages. | MIT OR Apache-2.0 (wasmparser also Apache-2.0 WITH LLVM-exception) |
+| Typst's transitive crates (`krilla`, `hayro-*`, `rustybuzz`/`ttf-parser`, `icu_*`, `image`, `tiny-skia`, `wasmi`/`wasmparser` and others; 216 locked packages) | locked transitive | Text shaping, Unicode segmentation, image decoding and PDF writing inside the engine; Typst receives no plugin, image-file or font-file input | mostly MIT OR Apache-2.0; also Apache-2.0, MIT, Unicode-3.0 (`icu_*`, `zerovec`, `yoke`, `litemap`), BSD-2-Clause (`arrayref`, `kamadak-exif`, `mutate_once`), BSD-3-Clause (`tiny-skia`), Zlib (`slotmap`), Apache-2.0 WITH LLVM-exception (`wasmparser`, `ar_archive_writer`), 0BSD OR CC0-1.0 (`roman-numerals-rs`), Unlicense OR MIT (`csv`, `byteorder-lite`) |
 | `keyring-core` | `1.0.0` | Rust trait layer for desktop AI-provider storage and runtime CLI remembered unlock; no standard-library native credential API | MIT OR Apache-2.0 |
 | `apple-native-keyring-store` | `1.0.0` | macOS Keychain backend for AI provider API keys and opt-in database passphrase remember-unlock | MIT OR Apache-2.0 |
 | `windows-native-keyring-store` | `1.0.0` | Windows user-scope credential backend for AI provider API keys and Python-compatible CLI remembered unlock | MIT OR Apache-2.0 |
@@ -134,7 +138,7 @@ third-party package or runtime requirement is added.
 | `ed25519-dalek` / `ed25519` / `ssh-encoding` / `ssh-cipher` / `pem-rfc7468` / `base64ct` | locked transitive (`2.2.0` / `2.2.3` / `0.2.0` / `0.2.0` / `0.7.0` / `1.8.3`) | ssh-key's Ed25519 verifier (canonical-scalar checking, as OpenSSH 10.6 verifies) and its wire, cipher-name and PEM support; the lockfile also lists ssh-key's optional RSA/ECDSA crates, which are not compiled | BSD-3-Clause / Apache-2.0 OR MIT |
 | `zeroize` | `1` | Erases application-owned passphrase, fd input and key-literal buffers on drop, including error paths | MIT OR Apache-2.0 |
 | `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
-| `windows-sys` | `0.61` | Windows native ownership SID checks, stable AppData, and Python-compatible file identity; no standard-library owner/SID API | MIT OR Apache-2.0 |
+| `windows-sys` | `0.61` | Windows AppContainer launch, job limits and native ownership SID checks, stable AppData, and Python-compatible file identity; no standard-library owner/SID API | MIT OR Apache-2.0 |
 | `rpassword` | `7` | Restoring no-echo controlling-terminal passphrase prompt; the standard library has no portable terminal echo control | Apache-2.0 OR MIT |
 | `toml_edit` | `0.25`, parse only (dev only) | Parse Cargo dependency, feature, patch/replace and source policy in the network chokepoint regression scanner; the standard library has no TOML parser, and line matching missed valid Cargo syntax | MIT OR Apache-2.0 |
 | `tempfile` | `3` | Private partition staging and atomic publication of exports and machine preferences; disposable Rust unit-test books, metadata and ownership namespaces | MIT OR Apache-2.0 |
@@ -146,8 +150,8 @@ third-party package or runtime requirement is added.
 
 The desktop app is a native Rust UI built with [Rune](https://github.com/anomalyco/rune)
 (MIT, pinned by git revision). It is its own Cargo workspace with its own
-`Cargo.lock`, so none of the crates below enter the backend's dependency tree;
-the app talks to the bundled `kassiber` binary over the daemon's JSONL protocol.
+`Cargo.lock`, which keeps Rune and its graphics stack out of the backend's dependency tree.
+The app talks to the bundled `kassiber` binary over the daemon's JSONL protocol.
 Rune is built with `default-features = false` and only `accessibility`, `dbus`,
 `metal-backend`, `native-file-dialog`, `svg`, `wayland-csd-frame` and `x11`,
 which keeps its Ogg/WebM audio decoders (`symphonia`, `opuscule`, MPL-2.0) out
@@ -160,16 +164,17 @@ of the lockfile. The app embeds DM Sans and JetBrains Mono (SIL OFL 1.1,
 | `rune` / `rune-kit` / `rune-notify` | git `29f50f3` (exact) | Windowing, layout, text, GPU rendering, accessibility, widgets, file dialogs and OS notifications; Rune also patches its forks of `winit`, `sctk-adwaita`, `parley_engine`, `wgpu-hal`, `naga`, `accesskit_macos`, `accesskit_windows`, `accesskit_atspi_common` and `accesskit_unix` at the same revision | MIT |
 | `wgpu` / `bytemuck` | `~30.0.1`, locked at Rune's 30.0.1 (default features off) / `1.25` | The transaction graph's 3D glass view, drawn on the device Rune's compositor hands over | MIT OR Apache-2.0 / Zlib OR Apache-2.0 OR MIT |
 | `serde` / `serde_json` | `1` | The daemon's JSONL protocol and the app's preference files | MIT OR Apache-2.0 |
+| `base64` | `0.22` | The shared extension SDK encodes package and form bytes for the daemon | MIT OR Apache-2.0 |
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
 | `miniz_oxide` | `0.8.9` (already locked) | Raw DEFLATE for BBQR wallet-material scans; the standard library has no inflater | MIT OR Zlib OR Apache-2.0 |
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 The transitive tree for the shipped targets (macOS arm64, Linux x86-64 and
-arm64, Windows x86-64) is 413 packages, all under permissive licences:
+arm64, Windows x86-64) is 414 packages, all under permissive licences:
 
 | License expression | Packages |
 | --- | ---: |
-| MIT OR Apache-2.0 | 170 |
+| MIT OR Apache-2.0 | 171 |
 | MIT | 97 |
 | Apache-2.0 OR MIT | 47 |
 | Unicode-3.0 | 22 |
@@ -202,7 +207,7 @@ under MIT OR Apache-2.0 OR LGPL-2.1-or-later) is listed but never built; should
 it ever be, it is used under MIT OR Apache-2.0.
 
 <details>
-<summary>Every package compiled for the shipped targets (413, from <code>cargo metadata --filter-platform</code>)</summary>
+<summary>Every package compiled for the shipped targets (414, from <code>cargo metadata --filter-platform</code>)</summary>
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -239,6 +244,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `atspi-common` | 0.13.0 | Apache-2.0 OR MIT | crates.io |
 | `atspi-proxies` | 0.13.0 | Apache-2.0 OR MIT | crates.io |
 | `autocfg` | 1.5.1 | Apache-2.0 OR MIT | crates.io |
+| `base64` | 0.22.1 | MIT OR Apache-2.0 | crates.io |
 | `bit-set` | 0.10.0 | Apache-2.0 OR MIT | crates.io |
 | `bit-vec` | 0.9.1 | Apache-2.0 OR MIT | crates.io |
 | `bitflags` | 1.3.2 | MIT/Apache-2.0 | crates.io |

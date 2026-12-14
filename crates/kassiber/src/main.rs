@@ -52,6 +52,12 @@ fn main() -> ExitCode {
     // Arm the process-wide attempt observer before dispatch. Service clients
     // supply their own fresh offline preference reader and exact-action grant.
     let _gate = Gate::new(|| Offline::Unavailable, Ledger::process());
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new(kassiber_extensions::worker::FLAG)])
+    {
+        return kassiber_extensions::worker::serve();
+    }
     // Test builds only: a recorded session's SQLite seed (no-op otherwise).
     kassiber_store::seed_test_prng();
     // Test builds only: a recorded session's version, refused before any

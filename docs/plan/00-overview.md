@@ -27,14 +27,15 @@ lot/tax calculation path. It replaced RP2 under
 fixtures. Wallet buckets and personal tax journals are not double-entry books.
 The opt-in general ledger of
 plans 17/18 was removed on 2026-09-30 under [plan 19](19-extensions.md#removed);
-an organization that needs one would get it as an extension.
+the [invoicing and double-entry examples](../reference/bitcoin-business.md)
+run as independent local extensions.
 
 AI assistance extends through scoped local processing and explicitly approved
 remote disclosures under the existing daemon, secret, and consent contracts.
 
 Out of scope unless a future design says otherwise:
 
-- invoice issuance, payment initiation, RKSV, EBICS, and FinanzOnline transmission;
+- invoice issuance in core, payment initiation, RKSV, EBICS, and FinanzOnline transmission;
   reviewed VAT/tax supporting records do not imply an automatic filing engine
 - a general ledger, double-entry bookkeeping, or K1/K2 corporate-tax
   working papers in core
@@ -43,7 +44,7 @@ Out of scope unless a future design says otherwise:
 - broad altcoin product scope in core beyond
   [24-crypto-assets.md](24-crypto-assets.md) (other crypto assets from
   exchange syncs and provider exports, opt-in per wallet); third-party asset
-  extensions are proposed in [19-extensions.md](19-extensions.md)
+  previews run in the [offline extension SDK](../reference/extensions.md)
 
 ## Current Architecture
 
@@ -112,7 +113,7 @@ checklists and test counts are not current delivery evidence.
 | Source of funds | v1 landed | desktop review workstation, reviewed transaction-flow links, disclosure preview, immutable snapshots, and gated PDF export |
 | Custody lineage | Design/active | separate quantity from tax, reconcile complete policies automatically, and review durable missing-wallet bridges |
 | Local chain analysis | Audited / proposed expansion | share observed graph facts across transaction understanding and privacy; keep ownership hypotheses, observer knowledge and economic meaning separate |
-| Extensions | Proposed | bundled and installed extensions on one API; general ledger removed, device-sync removal decided; feature split and open decisions in [19-extensions.md](19-extensions.md) |
+| Extensions | SDK v1 | [Offline Wasm SDK](../reference/extensions.md), native forms and portfolio previews, typed encrypted histories with recovery, erasure and compatible upgrades in CLI and desktop, host-rendered invoices, reviewable crypto drafts and scoped wallet reports. See [plan 19](19-extensions.md) for remaining proposals. |
 | Packaging | Release-gated | bundled CLI runtime; public releases follow [local signing and notarization](../reference/macos-release.md) |
 
 ## Stack
@@ -160,8 +161,8 @@ chose and [04-desktop-ui.md](04-desktop-ui.md) planned; see
   specification (historical)
 - `18-general-accounting-pr-stack.md`: removed general-ledger delivery stack
   (historical)
-- `19-extensions.md`: proposed extension model, core/extension/removal
-  split, monorepo boundary checks, and asset-model prerequisites
+- `19-extensions.md`: Rust SDK and WebAssembly host, extension boundaries,
+  removals and historical proposals
 - `20-kassiber-tax-engine.md`: RP2 replacement by a Kassiber-owned Rust tax
   engine, parity requirements, country manifests, and phases
 - `21-rust-backend.md`: moving the whole backend to Rust and retiring Python:

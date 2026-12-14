@@ -1215,7 +1215,8 @@ impl App {
             self.encrypted = reply.data["database_encrypted"] == true;
         }
         self.on_reply(tag, &reply);
-        if reply.error.is_none() && tag != "app.revision" {
+        // Packages and page results live only in the open extension screen.
+        if reply.error.is_none() && tag != "app.revision" && !kind.starts_with("ui.extensions.") {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);

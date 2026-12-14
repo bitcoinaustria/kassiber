@@ -722,6 +722,14 @@ pub fn mask_durations(text: &str) -> String {
 /// `kassiber_daemon::RUST_ONLY_KINDS` (a daemon test checks they agree). A
 /// new Rust-only kind is listed there instead of re-recording.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.extensions.inspect",
+    "ui.extensions.run",
+    "ui.extensions.preview",
+    "ui.extensions.apply",
+    "ui.extensions.share",
+    "ui.extensions.upgrade",
+    "ui.extensions.erase",
+    "ui.extensions.recover",
     "ui.transfers.pair_options",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",

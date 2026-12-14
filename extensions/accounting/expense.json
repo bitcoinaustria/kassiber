@@ -1,0 +1,9 @@
+{
+  "id": "paper-7",
+  "date": "2026-12-05",
+  "currency": "EUR",
+  "lines": [
+    {"account": "expense.materials", "debit": "25.00"},
+    {"account": "liability.payable", "credit": "25.00"}
+  ]
+}

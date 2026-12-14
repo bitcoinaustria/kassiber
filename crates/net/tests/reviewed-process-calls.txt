@@ -156,3 +156,8 @@ crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_
 crates/test-support/tests/write_executable.rs|rewriting_a_script_replaces_it_with_owner_only_permissions|let output = Command::new(&script).output().unwrap();
 crates/repo-checks/src/lib.rs|tracked_files|let output = Command::new("git")
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
+# The current Kassiber image only, with empty environment and anonymous pipes.
+crates/extensions/src/worker.rs|isolated|let mut command = ChildCommand::new(&program);
+# Native confinement regression in a disposable copy of the IPC test harness.
+crates/ipc/src/sandbox.rs|native_worker_cannot_open_files_or_query_parent|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
+crates/ipc/src/sandbox.rs|private_file_denied_and_worker_pipes_survive|let mut command = ChildCommand::new(std::env::current_exe().unwrap());

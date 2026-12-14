@@ -2519,6 +2519,8 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extension-sdk",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-journals",
@@ -2545,6 +2547,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "kassiber-accounting"
+version = "0.1.0"
+dependencies = [
+ "kassiber-commerce",
+ "kassiber-extension-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2610,6 +2622,7 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-mcp",
@@ -2635,6 +2648,15 @@ name = "kassiber-clock-shim"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "kassiber-commerce"
+version = "0.1.0"
+dependencies = [
+ "kassiber-extension-sdk",
+ "serde",
+ "time",
 ]
 
 [[package]]
@@ -2669,6 +2691,7 @@ dependencies = [
  "kassiber-ai",
  "kassiber-backup",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-mcp",
  "kassiber-net",
@@ -2712,6 +2735,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-extension-sdk"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kassiber-extensions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "kassiber-backup",
+ "kassiber-commerce",
+ "kassiber-extension-sdk",
+ "kassiber-ipc",
+ "kassiber-wallets",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "wasmi",
+ "wasmparser",
+ "zeroize",
+]
+
+[[package]]
 name = "kassiber-imports"
 version = "0.1.0"
 dependencies = [
@@ -2723,9 +2778,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-invoicing"
+version = "0.1.0"
+dependencies = [
+ "kassiber-commerce",
+ "kassiber-extension-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kassiber-ipc"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde_json",
  "tempfile",
@@ -2848,6 +2914,15 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+]
+
+[[package]]
+name = "kassiber-portfolio-example"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "kassiber-extension-sdk",
+ "serde",
 ]
 
 [[package]]

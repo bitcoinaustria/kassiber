@@ -1,0 +1,274 @@
+{
+  "api": 1,
+  "id": "org.kassiber.invoicing",
+  "version": "2.0.0",
+  "publisher": "Kassiber examples",
+  "actions": [
+    {
+      "name": "issue",
+      "description": "Issue a line-item invoice payable in Bitcoin",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "receive",
+      "description": "Allocate a reviewed Bitcoin receipt",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "void",
+      "description": "Cancel an unpaid invoice",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "list",
+      "description": "Show invoices and aging through an optional reporting date",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Review just one invoice and its receipts",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    },
+    {
+      "name": "probe",
+      "description": "Check key-only upgrade fixtures",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    }
+  ],
+  "records": {
+    "version": 1,
+    "types": [
+      {
+        "action": "issue",
+        "unique": [
+          "number"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "number",
+            "kind": "id"
+          },
+          {
+            "name": "seller",
+            "kind": "text"
+          },
+          {
+            "name": "customer",
+            "kind": "text"
+          },
+          {
+            "name": "issued",
+            "kind": "date"
+          },
+          {
+            "name": "due",
+            "kind": "date"
+          },
+          {
+            "name": "currency",
+            "kind": "id"
+          },
+          {
+            "name": "lines",
+            "kind": {
+              "rows": {
+                "fields": [
+                  {
+                    "name": "description",
+                    "kind": "text"
+                  },
+                  {
+                    "name": "quantity",
+                    "kind": "count"
+                  },
+                  {
+                    "name": "unit_price",
+                    "kind": {
+                      "decimal": {
+                        "scale": 11
+                      }
+                    }
+                  },
+                  {
+                    "name": "vat_bps",
+                    "kind": "count"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "due_msat",
+            "kind": "msat"
+          },
+          {
+            "name": "payment_instructions",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "action": "receive",
+        "parent": "issue",
+        "unique": [
+          "reference"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "reference",
+            "kind": "id"
+          },
+          {
+            "name": "date",
+            "kind": "date"
+          },
+          {
+            "name": "msat",
+            "kind": "msat"
+          },
+          {
+            "name": "reviewed",
+            "kind": "flag"
+          }
+        ]
+      },
+      {
+        "action": "void",
+        "parent": "issue",
+        "unique": [
+          "key"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "date",
+            "kind": "date"
+          }
+        ]
+      }
+    ],
+    "reads": [
+      {
+        "action": "receive",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "issue.number",
+          "issue.issued",
+          "issue.due",
+          "issue.currency",
+          "issue.lines",
+          "issue.due_msat",
+          "receive.key",
+          "receive.reference",
+          "receive.date",
+          "receive.msat",
+          "receive.reviewed",
+          "void.key",
+          "void.date"
+        ]
+      },
+      {
+        "action": "void",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "issue.number",
+          "issue.issued",
+          "issue.due",
+          "issue.currency",
+          "issue.lines",
+          "issue.due_msat",
+          "receive.key",
+          "receive.reference",
+          "receive.date",
+          "receive.msat",
+          "receive.reviewed",
+          "void.key",
+          "void.date"
+        ]
+      },
+      {
+        "action": "status",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "issue.number",
+          "issue.issued",
+          "issue.due",
+          "issue.currency",
+          "issue.lines",
+          "issue.due_msat",
+          "receive.key",
+          "receive.reference",
+          "receive.date",
+          "receive.msat",
+          "receive.reviewed",
+          "void.key",
+          "void.date"
+        ]
+      },
+      {
+        "action": "list",
+        "all": true,
+        "fields": [
+          "issue.key",
+          "issue.number",
+          "issue.issued",
+          "issue.due",
+          "issue.currency",
+          "issue.lines",
+          "issue.due_msat",
+          "receive.key",
+          "receive.reference",
+          "receive.date",
+          "receive.msat",
+          "receive.reviewed",
+          "void.key",
+          "void.date"
+        ]
+      },
+      {
+        "action": "probe",
+        "all": true,
+        "fields": [
+          "issue.key",
+          "receive.key",
+          "void.key"
+        ]
+      }
+    ]
+  }
+}

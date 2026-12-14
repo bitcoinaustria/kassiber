@@ -1,0 +1,529 @@
+# Extension SDK v1
+
+A Kassiber extension is a local WebAssembly file. Authors can parse exchange
+exports and broker statements, model instruments, supply quotes, build custom
+reports, maintain private application histories and produce arbitrary export
+bytes. Try the [Bitcoin invoice to double-entry ledger walkthrough](bitcoin-business.md)
+for two independent applications. The [portfolio example](../../extensions/portfolio/)
+handles a token, fractional stock and an unpriced fund in one statement.
+Extensions run on explicit CLI calls or from [native desktop pages](#native-desktop-pages).
+They have no background jobs, network access, signing facilities, database
+connection, desktop APIs or assistant access.
+
+**Treat results as unreviewed third-party data.** A module can return convincing
+but wrong numbers or repeat any input it receives. Check the publisher and
+digest independently. Never build an untrusted source tree to try an extension.
+Cargo build scripts and native tests run with your own privileges. Only the
+compiled guest runs inside the WebAssembly interpreter.
+
+## Try the example
+
+From a trusted checkout, use the [pinned compiler](../../rust-toolchain.toml).
+Only authors need the additional Rust target. The CLI embeds the interpreter.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked -p kassiber
+cargo build --locked -p kassiber-portfolio-example --release --target wasm32-unknown-unknown
+k=target/debug/kassiber
+wasm=target/wasm32-unknown-unknown/release/kassiber_portfolio_example.wasm
+"$k" --machine ext validate --file "$wasm"
+"$k" --machine ext test --file "$wasm" --action statement --input extensions/portfolio/statement.csv
+```
+
+Look at `data.positions`. The two AAPL rows net to `0.875` shares worth
+`175.35` USD at the supplied quote. The fund has a null value. BONK keeps
+all `1000000000.00000000001` units. The host calculates quantities from the
+supplied movements alone. Include an opening movement if the file starts
+mid-history. Market values are in each quote's currency. There is no FX
+conversion, basis calculation, tax classification or estimate for missing data.
+
+## Native desktop pages
+
+Open **Settings → Extensions → Inspect package**. Pick the release Wasm file
+from the example above. Compare its SHA-256 with a digest you trust. Inspection
+checks the package without executing the handler. Select **Portfolio statement**,
+choose [statement.csv](../../extensions/portfolio/statement.csv) and press
+**Run locally**. The host calculates positions and shows them in the desktop.
+Only the selected bytes reach the guest. The filename stays in the picker UI.
+The package's other actions remain CLI-only.
+
+Packages are session-local. The desktop holds the exact bytes you inspected
+and sends them with the displayed digest on every run. Picking another page
+clears inputs and results. Leaving Extensions, clearing the session, locking
+or activating privacy mode discards the screen state. A running worker may
+finish after you leave. Its answer cannot populate a reopened page. Neither
+operation installs a package, opens a book or saves a draft.
+
+### Author a page
+
+Add a `page` to an action in [extension.json](../../crates/extensions/template/extension.json).
+Kassiber supplies navigation and execution controls. An action can use
+`tables`, `portfolio` or both. Use `input: "none"` for a page without user
+data, or `input: "file"` with no fields for a native file picker. With
+fields, the host encodes their answers as a single UTF-8 JSON object on
+the same file interface. Here is the converter in the generated project.
+
+```json
+{
+  "name": "convert",
+  "description": "Convert a Bitcoin amount to exact base units.",
+  "input": "file",
+  "outputs": ["tables"],
+  "page": {
+    "title": "Bitcoin units",
+    "fields": [
+      { "id": "label", "label": "Reference", "control": "text" },
+      { "id": "amount", "label": "Amount", "control": { "decimal": { "scale": 11 } } },
+      { "id": "unit", "label": "Unit", "control": { "choice": { "options": ["BTC", "sat"] } } },
+      { "id": "out", "label": "Outgoing", "control": "toggle" }
+    ]
+  }
+}
+```
+
+Use [`request.input.form()?`](../../crates/extension-sdk/src/ui.rs) in your
+[handler](../../crates/extensions/template/lib.rs). Match `Answer::Text`
+for text, decimals and choices, and `Answer::Toggle` for booleans. Use
+`Input::from_form` in native tests. To reproduce a desktop request with
+`ext test --action convert`, supply a file containing
+`{"label":"Coffee","amount":"0.001","unit":"sat","out":true}`. The example
+returns a table with `-1` msat. Your handler must still validate semantics,
+including unit-dependent precision. The host checks both CLI and desktop
+forms before invoking the handler.
+
+- Provide at most 16 fields with unique IDs. Every field is required.
+  Extra, missing or duplicate answers fail. Titles, labels and choice values
+  are nonblank plain text up to 80 UTF-8 bytes. Text answers allow 256 bytes.
+- Decimal strings use a dot and up to the declared scale (0–18). The SDK's
+  exact `units` limits apply. Choices list 2–16 distinct strings. Toggles
+  start off. There are no credential widgets, URL handlers or tool calls.
+- The desktop accepts packages up to 512 KiB and inputs up to 192 KiB so
+  both fit into one daemon message. A page may return up to 100 positions,
+  8 tables, 8 columns per table and 512 cells in total including headers.
+  Body cells allow 256 UTF-8 bytes. Oversized results fail as a whole.
+- Labels and results are untrusted plain text. Never enter secrets. Wallet,
+  history, artifact, append and crypto draft permissions are unavailable on
+  pages. Use a separate CLI action for these.
+
+## Install, run and remove
+
+Use a private local directory separate from the book. This shell example uses
+`jq` for JSON selection. For a third-party module, compare the hash from
+`validate` to an independently obtained digest before installing.
+
+```sh
+dir="$HOME/kassiber-modules"
+pin=$("$k" --machine ext validate --file "$wasm" | jq -er .data.sha256)
+"$k" ext install --file "$wasm" --sha256 "$pin" --directory "$dir"
+"$k" ext list --directory "$dir"
+"$k" --machine ext run --directory "$dir" --sha256 "$pin" --action template
+"$k" --machine ext run --directory "$dir" --sha256 "$pin" --action statement \
+  --input extensions/portfolio/statement.csv
+```
+
+Installation creates `<sha256>.wasm` without executing code or overwriting
+an existing file. The digest covers the exact module including its manifest.
+`list` lists filenames, without loading modules. Use `ext validate --file
+"$dir/$pin.wasm"` to inspect one. Every installed call checks the hash again
+on the same bytes it executes. A digest identifies bytes, it cannot establish
+publisher identity. There is no automatic trust, signature check, discovery,
+download or update. Install a new hash alongside an old one and select the
+old hash again to roll back. Each invocation grants access once.
+
+Only `ext report` opens a book. It requires an installed package, an action
+declaring `wallet`, explicit fields and all three selectors. On a disposable
+[demo book](demo.md), set `root` to its returned `data_root` and run
+
+```sh
+"$k" --data-root "$root" --machine ext report --directory "$dir" --sha256 "$pin" \
+  --action activity --fields asset,direction,excluded \
+  --workspace "Regtest Demo" --profile "Regtest Demo" --wallet "Cold Storage"
+```
+
+The observation window accepts the same `--start` and `--end` filters as
+`transactions list`. It refuses windows over 1,000 records to avoid silently
+truncating a report. The host checks that `--fields` matches the action's
+`wallet_fields` exactly, in any order, before requesting observations.
+Only those fields reach the worker. The activity example sees asset, direction
+and exclusion flag. It can infer row count and order. The selected records
+include excluded and unconfirmed observations. They do not establish tax
+facts or ownership. This read uses ordinary book unlock and broker read
+authorization. File-only commands bypass book selection, migration and broker
+routing. AI and MCP cannot select a module or pass a path. The desktop
+page protocol accepts bytes only.
+
+Remove one installed version with
+`"$k" ext uninstall --directory "$dir" --sha256 "$pin"`. This checks the
+hash before removing the file. Saved outputs and user-imported transactions
+remain independent. Use [import batch rollback](imports.md#import-runs-and-rolling-one-back)
+for an actual import.
+
+## Private application history
+
+Use `ext preview` to run a journal action on a selected history. Pass
+`--directory`, `--sha256`, `--state`, `--action` and `--passphrase-fd`.
+The descriptor carries only the extension passphrase, separate from the
+database unlock. A command may come from `--input FILE` or `--input -`
+for stdin with a separate passphrase descriptor. Omit `--output` and
+`--diagnostics-out` to avoid overwriting history. Both commands use stdout
+only. Command files, decoded artifacts and captured stdout are plaintext.
+
+For wallet and legacy journal actions declaring `artifact`, add `--allow-artifact`
+to each invocation, including the preview and apply of an append. The host
+rejects missing and unnecessary grants. This permits an opaque file in the
+reply. It cannot certify what that file contains. Even a table-only action
+could repeat every private field it received. Inspect outputs before sharing.
+
+An action declaring `append` requires input. It can start a missing history.
+Read the input, proposed result and existing event count. To proceed run
+`ext apply` with the same arguments and `--approval` set to the preview's
+`data.approval`. The host recomputes the SHA-256 approval digest over the
+format, absolute destination, previous ciphertext digest, module identity,
+request digest and preview. It reruns the module, rejects a mismatch, then
+appends the approved command. A view without `append`
+cannot commit. An applied response has `applied: true` and the new event
+count. All results remain advisory for the core book.
+
+The host encrypts the entire history with the backup service's age passphrase
+format in memory. It stages ciphertext beside the destination, creates a new
+file without clobbering, or locks an empty `.kassiber-history.lock` file,
+rechecks the prior bytes and atomically replaces the old file. Use a private
+local directory with reliable locking. Anyone who controls that directory
+can delete or restore an older copy. An approval digest confirms the preview
+contents, it does not authenticate a person or prevent rollback. Treat
+hashes as sensitive. The first apply sets the passphrase. Keep it safe.
+
+### Typed histories
+
+For new stateful apps, add a top-level `records` schema. The same Wasm ABI
+works with the [SDK types](../../crates/extension-sdk/src/records.rs).
+Here is a minimal manifest for tracking a deposit and its corrections.
+
+```json
+{
+  "api": 1, "id": "local.deposit", "version": "1", "publisher": "Local",
+  "actions": [
+    {"name":"deposit","input":"journal","description":"Record deposit","outputs":["append"]},
+    {"name":"adjust","input":"journal","description":"Record correction","outputs":["append"]},
+    {"name":"balance","input":"journal","description":"Review one deposit","outputs":["tables"]},
+    {"name":"probe","input":"journal","description":"Check synthetic keys","outputs":["tables"]}
+  ],
+  "records": {
+    "version": 1,
+    "types": [
+      {"action":"deposit","fields":[{"name":"key","kind":"id"},{"name":"amount","kind":"msat"},{"name":"memo","kind":"text"}]},
+      {"action":"adjust","parent":"deposit","fields":[{"name":"key","kind":"id"},{"name":"amount","kind":"msat"}]}
+    ],
+    "reads": [
+      {"action":"balance","fields":["deposit.amount","adjust.amount"]},
+      {"action":"probe","all":true,"fields":["deposit.key","adjust.key"]}
+    ]
+  }
+}
+```
+
+The host accepts only declared fields. All are required. Root records have a
+unique `key`. A child repeats its parent's key, and the parent must already
+exist. A type's optional `unique` list names additional ID fields, each
+independently unique within the type. The host checks these across the archive
+without granting the guest access to it. Names of types and fields use the
+manifest identifier grammar without dots.
+
+| Field kind | Wire value |
+| --- | --- |
+| `id` | ASCII identifier, 1–96 bytes |
+| `text` | Nonblank plain text up to 1,024 bytes |
+| `date` | Gregorian YYYY-MM-DD |
+| `flag`, `count` | JSON boolean or unsigned 32-bit integer respectively |
+| `msat` | Canonical signed integer string, up to 64 digits |
+| `{"decimal":{"scale":2}}` | Exact signed decimal string with at most that many fractional digits, scale 0–18 |
+| `{"rows":{"fields":[...]}}` | Up to 128 objects with required scalar fields. A grant shares the entire array. |
+
+For a `deposit` input such as `{"key":"d1","amount":"5000","memo":"private"}`,
+the worker gets only the new command. A `balance` request with input
+`{"key":"d1"}` and `--grant selected:deposit.amount,adjust.amount` gets just
+the amount fields of that deposit and its adjustments in commit order.
+A projection shares the action names, order and number of the matching rows.
+Unselected fields are absent. An append may request a selected projection
+using the key in its command. A read with `"all":true` needs the exact
+`all:` grant and receives the specified fields across the archive. A report's
+optional command is the entire supplied file. Use the manifest's field order.
+Each preview and apply needs its own grant. There are no standing permissions.
+
+Typed journal actions can declare only `tables` and `append`. The host records
+the validated command as canonical JSON and the authoring SHA-256. It shows
+`proposed`, `destination`, `history_id` and `disclosed_records` separately from
+the guest's `result`. The first approved append creates a random history ID.
+Approval also binds the original input bytes and grant. The same checks run
+in **Settings → Extensions**. Choose an action, create or open a history,
+choose the JSON input, review the scope and enter the history passphrase in
+Kassiber's masked field. Preview before approving. Never enter a passphrase in
+an extension form. Closing the page discards the review but cannot cancel a
+write already submitted.
+
+### Recovery, upgrades and sharing
+
+In **Settings → Extensions → Manage history**, open a typed history without
+loading a package. Choose invoice HTML, sale JSON, full recovery or erasure.
+Select a new file for any export. Review the exact customer document or sale
+as plain text. For an invoice, select an independently prepared
+[terms file](../../extensions/invoicing/confirm-terms.json) matching the
+remaining amount and payment instructions. Full recovery shows the schema,
+record counts and SHA-256 of the entire plaintext file before you save it.
+Desktop management reviews are limited to 512 KiB. Use the CLI for larger
+reviews. **Clear** discards a pending review.
+
+Copy the encrypted file to back it up. Restore to a new path and use
+`ext recover --state COPY --passphrase-fd 3` to validate and export the
+**entire plaintext** archive to stdout without a guest. The format is
+`kassiber.extension.records.v2`. It includes the schema, current package,
+history ID, predecessor hashes and ordered records with their original author.
+After erasure, `erased` lists the one-based positions of missing records.
+Each archive holds at most 100,000 lifetime slots, 32 MiB of logical JSON
+and 96 MiB of storage JSON inside the age envelope. The host validates the
+whole archive in memory. A worker request still has a 3 MiB limit, so prefer
+selected reads. Uninstall leaves the archive intact.
+
+**Erasure is irreversible in the selected file.** Run
+`ext erase --state FILE --record-key KEY --passphrase-fd 3` and inspect
+`data.affected` in private. Repeat with `--approval` and the returned
+`data.approval` to remove that root and all its children together. For example,
+removing an invoice also removes every receipt and void under its key.
+The daemon and CLI verify the source revision before replacing it. The
+extension never runs. The preview itself contains plaintext.
+
+The physical `kassiber.extension.records.v3` format uses a fresh random
+XChaCha20-Poly1305 key per slot inside the authenticated age envelope.
+Each slot authenticates the preceding digest. Erasure discards the selected
+keys and preserves the ciphertext chain. Slot positions, lengths and count
+remain visible to someone with the passphrase. Older typed v2 files convert
+on the next approved write. Backups, previous versions, independent copies,
+exports and filesystem remnants can still contain keys or plaintext.
+This operation does not securely wipe a device or reverse a ledger handoff.
+Uniqueness checks cover live records only. Never reuse an erased invoice
+number or sale key. Check retention requirements before erasing records.
+
+On desktop, inspect a candidate with a `probe` action, check its hash and
+choose **Upgrade history**. Select the original and a new destination.
+Preview the schemas, choose **Check compatibility**, review the copy summary
+and choose **Save encrypted copy**. For the CLI, install the candidate and run
+`ext upgrade --directory DIR --sha256 NEW --state OLD --destination COPY --passphrase-fd 3`.
+The reserved read action `probe` receives synthetic key-only events. It must
+declare `all: true` and only `type.key` fields. It is unavailable for ordinary
+reads. A successful probe demonstrates that the candidate accepts the fixture.
+It cannot certify the guest's business rules.
+
+1. Inspect both hashes, schemas and requested projections. To authorize the
+   candidate for a separate copy, repeat with `--access` and the returned
+   `data.access`. The host checks compatibility and displays a count and
+   digest of the unchanged records. No real record reaches the candidate.
+2. Check the diff. To create the copy, repeat with both `--access` and
+   `--approval` using the second result's `data.approval`. The source revision
+   and destination must still match. The new history uses the same passphrase,
+   a fresh ID and the candidate pin. Future reads still require explicit grants.
+
+The current upgrade path preserves existing fields, parents and uniqueness
+constraints. It allows new record types, stricter uniqueness and changed
+projections. Schema versions cannot decrease. Decline by stopping at either
+preview. No staging files are created during review. Keep the original module
+and archive for rollback. Changes made to separate copies do not synchronize.
+
+For the [invoice and sale contracts](bitcoin-business.md), `ext share`
+renders one selected key entirely in the host. Review the exact final text
+and destination before authorizing a new plaintext file. Guest-defined
+artifacts and arbitrary document templates cannot enter this flow.
+
+### Legacy histories
+
+Legacy append previews show the absolute destination and the exact proposed
+event, including its base64 input bytes. Each encrypted file belongs to a single module hash. **Back up the history
+and exact Wasm module together.** Neither book backups nor uninstall manage
+these files. A rebuilt module can have a different hash and cannot open the
+old history. For recovery with a trusted age implementation, the decrypted
+UTF-8 JSON has `format: "kassiber.extension.history.v1"`, `package` (SHA-256)
+and `events` (ordered action names and base64 data). Keep recovered plaintext
+private. There is no automatic migration.
+
+### Journal wire format
+
+Declare `"input":"journal"` and include `"append"` in the outputs of
+mutating actions only. The request input is
+`{"journal":{"history":[{"action":"add","data":"MQ=="}],"command":"Mg=="}}`.
+Typed histories contain the granted projection of earlier inputs. Legacy histories contain every approved input. The optional command is
+base64 or null. Use `Journal::replay` with a deterministic validator, then
+validate the proposed `journal.command(name)?` with the same function.
+Return a normal SDK response or a fixed failure. A successful response for
+an append action means the input is acceptable. No guest can supply a
+replacement history. Test the same handler with `Event::new` and synthetic
+history before compiling. See [invoicing](../../extensions/invoicing/src/lib.rs)
+and [accounting](../../extensions/accounting/src/lib.rs).
+
+The host never forwards events to another guest by itself. There is no combined wallet and journal permission.
+
+One command can supply 1 MiB. A serialized legacy history can contain up to 4,096
+events and 2 MiB including base64 overhead. Interpreter fuel, memory,
+request and reply budgets may bind earlier. Test real workloads and start
+a fresh history before reaching the limits. The accounting example still uses full legacy replay.
+
+## Produce a crypto draft
+
+The example's `transfers` action is for one account's fee-free deposits and
+withdrawals. Inspect the complete result before extracting a generic JSON file.
+
+```sh
+"$k" --machine --output preview.json ext test --file "$wasm" --action transfers \
+  --input extensions/portfolio/transfers.csv
+jq -e '.data.transactions' preview.json > reviewed.json
+```
+
+Verify every row against the original. Check the ticker identifies the same
+asset in your book and check fees and direction. A malicious module can
+misclassify an instrument. For a disposable book with a suitable wallet,
+the separate write is `"$k" --data-root "$root" --machine wallets import-json
+--workspace W --profile P --wallet WID --file reviewed.json`. Normal wallet
+scope, duplicate checks, journal processing and price review apply. Other
+crypto assets require [crypto scope](imports.md#assets-bitcoin-by-default-other-crypto-assets-by-choice).
+Never feed stocks, trades, fee-bearing movements or swaps into this draft path.
+The ordinary portfolio action keeps securities outside the book.
+
+The host accepts only crypto-class instruments with unique supported tickers,
+a single account, signed 64-bit magnitudes, positive `deposit` or negative
+`withdrawal` movements. It creates unpriced generic observations and omits the
+guest's event label, quote and all tax fields. The external ID is
+`ext:<extension>:<account>:<movement>` across versions. The description includes
+the extension ID, version, SHA-256 and instrument key. Only the explicit
+import persists those rows. Preview files are ordinary plaintext exports.
+
+## Write an extension
+
+Generate a fresh out-of-tree crate, with a path dependency on a trusted
+checkout. This command writes source and never invokes Cargo.
+
+```sh
+"$k" ext new --directory ../hello-kassiber --sdk crates/extension-sdk
+cargo test --manifest-path ../hello-kassiber/Cargo.toml
+cargo build --manifest-path ../hello-kassiber/Cargo.toml --release --target wasm32-unknown-unknown
+"$k" --machine ext test \
+  --file ../hello-kassiber/target/wasm32-unknown-unknown/release/hello_kassiber.wasm \
+  --action count --input extensions/portfolio/statement.csv
+```
+
+Edit `extension.json` and implement `fn handle(request: Request) -> Reply`.
+The [SDK](../../crates/extension-sdk/src/lib.rs) supplies the public types,
+`units` for exact decimal conversion, byte and artifact helpers, and
+`extension!("../extension.json", handle)` for the ABI. Call the handler
+directly in native tests with `Input::file(bytes)`, `Input::None`, or synthetic
+`Input::Wallet` rows. Build in release mode and distribute the single Wasm
+file plus its digest. Preserve the custom section when stripping symbols.
+Pin the SDK checkout and commit your own lockfile for reproducible builds.
+
+The [manifest schema](../../crates/extension-sdk/manifest.schema.json) supports
+editor validation. The host also enforces byte limits, unique action names
+and semantic checks. See the [example manifest](../../extensions/portfolio/extension.json).
+Use API 1, a stable globally distinctive ID, a version, a publisher and 1–64
+actions. IDs, versions, names, movement IDs, event labels, keys, symbols and
+account keys use 1–96 ASCII letters, digits, dots, underscores or hyphens
+and start with a letter or digit. Display text excludes control characters
+and directional overrides. Publisher and description limits are 128 and 512
+UTF-8 bytes. Unknown fields or capabilities fail validation.
+
+An action receives exactly one input scope and declares one or more outputs.
+Wallet actions must declare a nonempty array of unique `wallet_fields`.
+Choose from `occurred_at`, `asset`, `direction`, `amount_msat`, `fee_msat`
+and `excluded`. Only wallet actions accept this property. Unrequested fields
+are absent from the JSON and become `None` in the Rust SDK. Earlier development
+wallet manifests without a field list must be updated and rebuilt. The host
+refuses them instead of silently granting every field.
+
+| Scope | Data |
+| --- | --- |
+| `none` | No user data, useful for templates and static references |
+| `file` | Entire chosen file as standard padded base64, up to 2 MiB. No filename or other files |
+| `wallet` | A single selected observation window, ordered oldest first |
+| `journal` | A typed projection or entire legacy history, plus an optional command |
+
+| Output | Contract |
+| --- | --- |
+| `portfolio` | Up to 4,096 asset definitions and 10,000 signed movements. A quote is optional per asset |
+| `tables` | Up to 32 tables with a title, 1–64 columns and up to 10,000 rectangular rows of plain strings each |
+| `artifact` | A single standard base64 payload in `data.result.artifact`. The user chooses where to save it. Treat decoded files as untrusted |
+| `crypto_draft` | Requires `file` and `portfolio`. Requests host-generated `data.transactions` for review |
+| `append` | Requires `journal`. Allows the user to commit the exact input after a successful preview |
+
+Use a key such as a venue plus symbol, an ISIN or a chain plus contract.
+Host position IDs are `ext:<extension>:<key>`. Symbols may coincide across
+instruments. Classes are `crypto`, `stock`, `fund`, `bond`, `commodity`, `fiat`,
+`derivative` and `other`. Crypto uses 11 decimals, including BTC msat. Other
+instruments allow 0–18. Movements reference a declared key and carry a unique
+ID per account, an event name, an RFC 3339 timestamp and canonical nonzero signed
+integer units in a string, up to 64 digits. Quotes use a three-letter uppercase
+currency, a positive decimal string with at most 18 fractional digits and an
+RFC 3339 `as_of` at or after the last movement. Use one closing quote per
+instrument. Sum and valuation arithmetic use arbitrary-size integers.
+
+### Worker isolation
+
+The host starts a fresh copy of the running Kassiber binary for each validation
+and execution. It uses two anonymous pipes, a cleared environment, no inherited
+user descriptors and discarded stderr. The worker enters before book setup.
+It receives module bytes and, for execution, the selected request. The host
+checks the returned manifest, enforces permissions, validates results and
+performs any approved writes. A worker failure or 15-second deadline aborts
+the operation. Production has no in-process fallback.
+
+On little-endian 64-bit Linux x86-64 and ARM64, the worker requires seccomp
+and procfs. Before reading the module it disables core dumps, sets
+`no_new_privs`, caps CPU time at 8 seconds and virtual address space at
+768 MiB, and installs a system call allowlist. It can read stdin, write
+stdout, manage non-executable anonymous memory and use a few runtime
+primitives. File opens, sockets and child launches are denied. Unsupported
+Linux architectures fail closed.
+
+macOS requires a deny-by-default Seatbelt profile, an eight-second CPU limit
+and zero core and file size limits. Windows launches a fresh AppContainer
+with no capabilities and verifies the worker token. A job limits it to one
+process, 768 MiB and eight seconds of user CPU. Dynamic code and Win32k
+calls are disabled. Windows can still expose files readable by all app
+containers. An installation that denies launch to the container cannot
+run extensions. Missing platform restrictions abort the operation.
+Run the IPC isolation tests on the target OS before relying on a build.
+The interpreter and host validation remain part of the security boundary.
+
+### Language-neutral ABI
+
+The host accepts core Wasm32 modules up to 4 MiB, no imports, no start function,
+one exported `memory` and exactly one `kassiber.v1` custom section holding
+the UTF-8 manifest (64 KiB maximum). It uses Wasmi's strict module limits.
+Every invocation gets a fresh interpreter store, at most 32 MiB linear memory,
+one table of at most 16,384 elements and 100 million fuel units. There is no
+WASI, environment, clock, filesystem, socket or host function. Resource limits
+can reject a large workload before its nominal input limit.
+
+1. Export `kassiber_alloc(i32) -> i32`. The host calls it with the JSON byte
+   count and copies the request to the returned unsigned offset (3 MiB maximum).
+2. Export `kassiber_run() -> i64`. Read the request and return the unsigned
+   response offset in the high 32 bits and byte count in the low 32 bits.
+   Keep the buffer alive until the host copies it. The limit is 2 MiB.
+3. Use UTF-8 JSON. For example, a file with bytes 0 and 255 arrives as
+   `{"api":1,"action":"example","input":{"file":"AP8="}}`. Empty input scope
+   uses `"none"`, wallet input uses `{"wallet":[...]}`. A reply can be
+   `{"Ok":{"artifact":"AP8="}}` or `{"Err":"invalid_input"}`. Other errors
+   are `unsupported`, `precision` and `overflow`. The host suppresses trap
+   details and malformed guest replies. It adds the manifest, module hash,
+   request hash and advisory flag to successful previews.
+
+For both host and guest integration tests, build all three modules and run
+
+```sh
+cargo build --locked --release --target wasm32-unknown-unknown \
+  -p kassiber-portfolio-example -p kassiber-invoicing -p kassiber-accounting
+wasm=target/wasm32-unknown-unknown/release/kassiber_portfolio_example.wasm
+KASSIBER_EXTENSION_EXAMPLE="$PWD/$wasm" cargo test --locked -p kassiber \
+  --features test-harness --test extensions -- --include-ignored
+```
+
+The tests exercise the compiled guests, desktop inspection and execution,
+import deduplication, wallet report,
+encrypted history and limited handoff with a strict socket observer. The default workspace tests
+also exercise hand-built Wasm guests without needing the authoring target.

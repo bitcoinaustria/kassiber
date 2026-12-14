@@ -30,6 +30,10 @@ Do not use Kassiber as the sole basis for filings or financial decisions.
   Alt/Neu rules and E 1kv exports, plus preview rules for the United States,
   Germany, Switzerland, Spain, Ireland, the United Kingdom and Japan, labelled
   preview until a tax professional reviews each.
+- A local [WebAssembly extension SDK](docs/reference/extensions.md) for native
+  desktop forms, portfolio previews, CLI import drafts, reports and encrypted apps.
+  Open **Settings → Extensions** to inspect a package, or try the
+  [Bitcoin invoicing and double-entry workflow](docs/reference/bitcoin-business.md).
 - An optional AI assistant using local or explicitly authorized remote providers.
 
 ## Install

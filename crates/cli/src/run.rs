@@ -265,6 +265,33 @@ pub fn run(
         }
     };
     let globals = globals(&namespace);
+    // Never let an output envelope (even an error) replace encrypted history.
+    if matches!(
+        namespace.text("ext_command"),
+        Some("preview" | "apply" | "share" | "recover" | "upgrade" | "erase")
+    ) && (globals.output.is_some() || namespace.text("diagnostics_out").is_some())
+    {
+        let error = AppError::new(
+            "invalid_flag_combination",
+            "Private extension commands write to stdout only. Omit --output and --diagnostics-out.",
+        );
+        let mut sink = Sink {
+            output: None,
+            home: env.home.as_deref(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+        };
+        emit_error(
+            &mut sink,
+            if globals.machine {
+                Format::Json
+            } else {
+                Format::Table
+            },
+            &error,
+        );
+        return 1;
+    }
 
     // resolve_output_format: a bad combination is reported in table form.
     let format = if globals.machine {
@@ -449,6 +476,7 @@ pub fn run(
         && globals.selection.env_file.is_none()
         && !matches!(path.first(), Some(&"commands") | Some(&"verify-download"))
         && dotted != REPLAY_VERIFY
+        && !crate::extensions::direct(&dotted)
         && path[..] != ["backup", "import"]
         && !(path.first() == Some(&"operator")
             && matches!(
@@ -730,6 +758,8 @@ pub fn run(
                 })
             }
         }
+        command if crate::extensions::direct(command) => crate::extensions::execute(command, &namespace, stdin.as_mut())
+            .and_then(|payload| emit(&mut sink, format, command, payload)),
         "commands.describe" => describe_command(&namespace, &globals.selection)
             .and_then(|catalog| emit(&mut sink, format, &kind, catalog)),
         // Static catalogs on no-database paths: the runtime layout is
@@ -1076,6 +1106,9 @@ fn book_command(
                 ("attachments_root", s(p.attachments_root.as_str())),
                 ("env_file", s(p.env_file.as_str())),
             ]));
+        }
+        if operation == "ext.report" {
+            return emit(crate::extensions::report(book.as_mut(), namespace)?);
         }
         if operation == "transactions.list" {
             return emit(crate::transactions::execute(book.as_mut(), namespace)?);

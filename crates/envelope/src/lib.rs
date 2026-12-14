@@ -377,6 +377,7 @@ pub fn daemon_line(record: &Value) -> Result<String, TextError> {
 /// The namespace attributes that name a nested subcommand, in the order
 /// `derive_kind` joins them (`envelope.py` `_KIND_SUBCOMMAND_ATTRS`).
 pub const KIND_SUBCOMMAND_ATTRS: &[&str] = &[
+    "ext_command",
     "networks_command",
     "chain_analysis_command",
     "chain_analysis_action",

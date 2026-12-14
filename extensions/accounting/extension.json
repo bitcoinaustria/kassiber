@@ -1,0 +1,10 @@
+{
+  "api": 1, "id": "org.kassiber.accounting", "version": "1.0.0", "publisher": "Kassiber examples",
+  "actions": [
+    {"name":"import","description":"Book an invoice or its subsequent receipts or cancellation","input":"journal","outputs":["append","tables"]},
+    {"name":"post","description":"Post a balanced journal entry","input":"journal","outputs":["append","tables"]},
+    {"name":"reverse","description":"Reverse a manual entry with a dated counter-entry","input":"journal","outputs":["append","tables"]},
+    {"name":"journal","description":"Inspect double-entry postings through an optional date","input":"journal","outputs":["tables"]},
+    {"name":"statements","description":"Trial balance, income and balance sheet per currency through an optional date","input":"journal","outputs":["tables"]}
+  ]
+}

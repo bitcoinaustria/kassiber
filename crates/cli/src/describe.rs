@@ -14,6 +14,20 @@ use crate::spec::{parsers, ActionKind, Help, Nargs, ParserId};
 
 /// The leaves this binary implements, as dotted command paths.
 pub const IMPLEMENTED: &[&str] = &[
+    "ext.new",
+    "ext.validate",
+    "ext.install",
+    "ext.uninstall",
+    "ext.test",
+    "ext.list",
+    "ext.run",
+    "ext.preview",
+    "ext.apply",
+    "ext.recover",
+    "ext.share",
+    "ext.upgrade",
+    "ext.erase",
+    "ext.report",
     "update",
     "verify-download",
     "health",
@@ -391,6 +405,19 @@ const NO_DATABASE_PREFIXES: &[&str] = &[
 
 /// `_NO_BOOTSTRAP_DATABASE_PATHS`.
 const NO_DATABASE_PATHS: &[&str] = &[
+    "ext.new",
+    "ext.validate",
+    "ext.install",
+    "ext.uninstall",
+    "ext.test",
+    "ext.list",
+    "ext.run",
+    "ext.preview",
+    "ext.apply",
+    "ext.recover",
+    "ext.share",
+    "ext.upgrade",
+    "ext.erase",
     "backends.kinds",
     "chat",
     "daemon",

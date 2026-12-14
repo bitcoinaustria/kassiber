@@ -44,6 +44,20 @@ fn tables_match_python() {
     // Rust-only commands (docs/reference/rust-shell.md#rust-only-commands)
     // carry their siblings' capability; Python has no entry for them.
     let rust_only = [
+        ("ext.new", "wallets.ledger-template"),
+        ("ext.install", "wallets.ledger-template"),
+        ("ext.uninstall", "imports.rollback"),
+        ("ext.validate", "commands.describe"),
+        ("ext.test", "commands.describe"),
+        ("ext.list", "commands.describe"),
+        ("ext.run", "commands.describe"),
+        ("ext.preview", "commands.describe"),
+        ("ext.apply", "wallets.ledger-template"),
+        ("ext.recover", "commands.describe"),
+        ("ext.share", "wallets.ledger-template"),
+        ("ext.upgrade", "wallets.ledger-template"),
+        ("ext.erase", "imports.rollback"),
+        ("ext.report", "transactions.list"),
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),
@@ -124,6 +138,14 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
+        ("ui.extensions.run", "ui.wallets.ledger_preview"),
+        ("ui.extensions.preview", "ui.wallets.ledger_preview"),
+        ("ui.extensions.apply", "ui.attachments.add"),
+        ("ui.extensions.share", "ui.attachments.add"),
+        ("ui.extensions.upgrade", "ui.attachments.add"),
+        ("ui.extensions.erase", "ui.imports.rollback"),
+        ("ui.extensions.recover", "ui.backup.export"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",

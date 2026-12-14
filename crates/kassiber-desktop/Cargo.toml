@@ -19,6 +19,7 @@ default = ["tooling"]
 tooling = ["rune/tooling"]
 
 [dependencies]
+kassiber-extension-sdk = { path = "../extension-sdk" }
 # Rune without its defaults, then only what the app uses: AccessKit adapters (`accessibility`), the
 # Linux D-Bus services (`dbus`: the desktop's light/dark preference; `native-file-dialog` needs it
 # too), the Metal renderer Mac apps draw with by default (`metal-backend`), SVG logos (`svg`),

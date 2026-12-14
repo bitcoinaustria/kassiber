@@ -3,8 +3,14 @@
 
 use crate::spec::*;
 
+macro_rules! ext_parser {
+    ($name:literal, $actions:expr, $options:expr, $indices:expr) => {
+        Parser { prog: concat!("kassiber ext ", $name), description: None, actions: $actions, options: $options, mutex_groups: &[], sections: &[Section { title: "options", description: None, actions: $indices }], defaults: &[] }
+    };
+}
+
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 430] = [
+pub(crate) static PARSERS: [Parser; 445] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -22,7 +28,7 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--diagnostics-out"], dest: Some("diagnostics_out"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("On error, write a public-safe diagnostics report to PATH, or use 'auto' for exports/diagnostics"), metavar: Some("PATH|auto"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--db-passphrase-fd"], dest: Some("db_passphrase_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read the SQLCipher database passphrase from this open file descriptor and close it after use; required for headless automation against an encrypted database."), metavar: Some("FD"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--operator-auth-fd"], dest: Some("operator_auth_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read fresh broker admin authentication from this fd"), metavar: Some("FD"), choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0), ("--version", 1), ("--project", 2), ("--data-root", 3), ("--env-file", 4), ("--format", 5), ("--machine", 6), ("--non-interactive", 7), ("--output", 8), ("--debug", 9), ("--diagnostics-out", 10), ("--db-passphrase-fd", 11), ("--operator-auth-fd", 12)],
         mutex_groups: &[],
@@ -6546,4 +6552,81 @@ pub(crate) static PARSERS: [Parser; 430] = [
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
+    Parser {
+        prog: "kassiber ext",
+        description: Some("Build and run unreviewed WebAssembly extensions locally. Review private changes and exports before approval."),
+        actions: &[
+            EXT_HELP,
+            Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("ext_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers {
+                names: &[("new",431), ("validate",432), ("test",433), ("install",434), ("list",435), ("uninstall",436), ("run",437), ("report",440), ("preview",438), ("apply",439), ("recover",441), ("share",442), ("upgrade",443), ("erase",444)],
+                choice_help: &[
+                    ext_help("new", "Create a standalone Rust extension project"),
+                    ext_help("validate", "Inspect a module, its permissions and SHA-256 without running it"),
+                    ext_help("test", "Try a local module without installing it or opening a book"),
+                    ext_help("install", "Install a pinned module without enabling or executing it"),
+                    ext_help("list", "List installed package hashes"),
+                    ext_help("uninstall", "Remove only the specified installed package"),
+                    ext_help("run", "Run one installed action with optional local input"),
+                    ext_help("report", "Share one wallet's observation fields with an installed action"),
+                    ext_help("recover", "Inspect all typed records without loading a package"),
+                    ext_help("share", "Preview or approve a host-rendered invoice or sale export"),
+                    ext_help("upgrade", "Test and approve a compatible package for a new history"),
+                    ext_help("erase", "Preview or approve irreversible erasure of a record and its children"),
+                    ext_help("preview", "Preview a command or query in a private extension history"),
+                    ext_help("apply", "Approve one exact append to a private extension history"),
+                ],
+            }) },
+        ],
+        options: &[("-h",0),("--help",0)], mutex_groups: &[],
+        sections: &[Section {title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}], defaults:&[],
+    },
+    ext_parser!("new", &[EXT_HELP, EXT_DIR, ext_option(&["--sdk"],"sdk","Path to crates/extension-sdk in a trusted checkout",true)], &[("-h",0),("--help",0),("--directory",1),("--sdk",2)], &[0,1,2]),
+    ext_parser!("validate", &[EXT_HELP, EXT_FILE], &[("-h",0),("--help",0),("--file",1)], &[0,1]),
+    ext_parser!("test", &[EXT_HELP, EXT_FILE, EXT_ACTION, EXT_INPUT], &[("-h",0),("--help",0),("--file",1),("--action",2),("--input",3)], &[0,1,2,3]),
+    ext_parser!("install", &[EXT_HELP, EXT_DIR, EXT_FILE, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--file",2),("--sha256",3)], &[0,1,2,3]),
+    ext_parser!("list", &[EXT_HELP, EXT_DIR], &[("-h",0),("--help",0),("--directory",1)], &[0,1]),
+    ext_parser!("uninstall", &[EXT_HELP, EXT_DIR, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--sha256",2)], &[0,1,2]),
+    ext_parser!("run", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_INPUT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4)], &[0,1,2,3,4]),
+    ext_parser!("preview", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--allow-artifact",7),("--grant",8)], &[0,1,2,3,4,5,6,7,8]),
+    ext_parser!("apply", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, ext_option(&["--approval"],"approval","Approval digest from ext preview",true), EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--approval",7),("--allow-artifact",8),("--grant",9)], &[0,1,2,3,4,5,6,7,8,9]),
+    ext_parser!("report", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION,
+        ext_option(&["--workspace"], "workspace", "Workspace containing the book",true),
+        ext_option(&["--profile"], "profile", "Book to read",true),
+        ext_option(&["--wallet"], "wallet", "Share only the approved fields for this wallet",true),
+        ext_option(&["--start"], "start", "Start of observation window",false),
+        ext_option(&["--end"], "end", "End of observation window",false),
+        ext_option(&["--fields"],"fields","Exact comma-separated wallet fields declared by this action",true), EXT_ARTIFACT],
+        &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--workspace",4),("--profile",5),("--wallet",6),("--start",7),("--end",8),("--fields",9),("--allow-artifact",10)], &[0,1,2,3,4,5,6,7,8,9,10]),
+    ext_parser!("recover", &[EXT_HELP, EXT_STATE, EXT_FD], &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2)], &[0,1,2]),
+    ext_parser!("share", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL,
+        ext_option(&["--document"],"document","invoice or sale",true),
+        ext_option(&["--record-key"],"record_key","Opaque record identifier",true),
+        ext_option(&["--confirm-terms"],"confirm_terms","Independent invoice payment terms JSON file",false)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--document",5),("--record-key",6),("--confirm-terms",7)], &[0,1,2,3,4,5,6,7]),
+    ext_parser!("upgrade", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL, EXT_DIR, EXT_PIN,
+        ext_option(&["--access"],"access","Authorize adopting the exact candidate and schema for this revision",false)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--directory",5),("--sha256",6),("--access",7)], &[0,1,2,3,4,5,6,7]),
+    ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
 ];
+
+const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
+const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);
+const EXT_GRANT: Action = ext_option(&["--grant"],"grant","One-time selected: or all: record field projection",false);
+const EXT_HELP: Action = Action { kind: ActionKind::Help, option_strings: &["-h","--help"],dest:Some("help"),nargs:Nargs::Zero,constant:Lit::None,default:Lit::Suppress,value_type:ValueType::Str,required:false,help:Help::Text("show this help message and exit"),metavar:None,choices:None,subparsers:None };
+const EXT_ARTIFACT: Action = Action { kind:ActionKind::StoreTrue,option_strings:&["--allow-artifact"], dest:Some("allow_artifact"),nargs:Nargs::Zero,constant:Lit::Bool(true),default:Lit::Bool(false),value_type:ValueType::Str,required:false,help:Help::Text("Allow this action to return a file that may contain private input"),metavar:None,choices:None,subparsers:None };
+const EXT_FILE: Action = ext_option(&["--file"],"file","Local .wasm module",true);
+const EXT_DIR: Action = ext_option(&["--directory"],"directory","Local extension directory",true);
+const EXT_PIN: Action = ext_option(&["--sha256"],"sha256","Exact lowercase SHA-256 of the package",true);
+const EXT_ACTION: Action = ext_option(&["--action"],"action","Declared action name",true);
+const EXT_INPUT: Action = ext_option(&["--input"],"input","Give the extension the entire contents of this file (up to 2 MiB)",false);
+const EXT_COMMAND: Action = ext_option(&["--input"],"input","Command file or - for stdin (up to 1 MiB)",false);
+const EXT_STATE: Action = ext_option(&["--state"],"state","Path to the encrypted extension history",true);
+const EXT_FD: Action = Action {value_type:ValueType::Int, ..ext_option(&["--passphrase-fd"],"passphrase_fd","Read the separate extension passphrase from this descriptor",true)};
+
+const fn ext_option(flags: &'static [&'static str], dest: &'static str, help: &'static str, required: bool) -> Action {
+    Action { kind: ActionKind::Store,option_strings:flags,dest:Some(dest),nargs:Nargs::Single,constant:Lit::None,default:Lit::None,value_type:ValueType::Str,required,help:Help::Text(help),metavar:None,choices:None,subparsers:None }
+}
+const fn ext_help(name: &'static str, help: &'static str) -> ChoiceHelp {
+    ChoiceHelp { dest:name,metavar:name,help:Help::Text(help) }
+}

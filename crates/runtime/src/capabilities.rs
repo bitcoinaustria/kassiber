@@ -30,6 +30,7 @@ impl Capability {
 }
 
 const CLI_READ_PATHS: &str = "
+    ext.validate ext.test ext.list ext.run ext.report ext.preview ext.recover
     chain-analysis.watches.preview chain-analysis.watches.list chain-analysis.watches.inbox
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview
@@ -72,6 +73,7 @@ const CLI_READ_PATHS: &str = "
 ";
 
 const CLI_OPERATOR_PATHS: &str = "
+    ext.new ext.install ext.apply ext.share ext.upgrade
     chain-analysis.watches.create chain-analysis.watches.configure chain-analysis.watches.delete chain-analysis.watches.acknowledge chain-analysis.watches.evaluate
     chain-analysis.sources.authorize chain-analysis.sources.revoke chain-analysis.sources.run
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
@@ -140,6 +142,7 @@ const CLI_ACCOUNTING_DECISION_PATHS: &str = "
 ";
 
 const CLI_ADMIN_PATHS: &str = "
+    ext.uninstall ext.erase
     daemon init projects.create projects.demo chats.delete chats.clear chats.config mcp.enable
     operator.unlock operator.lock operator.stop operator.mode operator.operation.cancel
     operator.touch-id.enroll operator.touch-id.forget
@@ -163,6 +166,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.chain_analysis.datasets.list ui.chain_analysis.datasets.get ui.chain_analysis.datasets.preview ui.chain_analysis.datasets.preview.start
     ui.chain_analysis.ai_context
     ui.chain_analysis.query ui.chain_analysis.entropy ui.chain_analysis.cases.list ui.chain_analysis.cases.get ui.chain_analysis.cases.compare ui.chain_analysis.labels.list ui.chain_analysis.acquire.plan
+    ui.extensions.inspect ui.extensions.run ui.extensions.preview
     status ui.logs.snapshot ui.agent_access.status ui.egress.snapshot ui.network.offline ui.overview.snapshot
     ui.workspace.overview.snapshot ui.transactions.list
     ui.transactions.dashboard ui.transactions.extremes ui.transactions.resolve
@@ -210,6 +214,7 @@ const DAEMON_READ_KINDS: &str = "
 ";
 
 const DAEMON_OPERATOR_KINDS: &str = "
+    ui.extensions.apply ui.extensions.share ui.extensions.upgrade
     ui.chain_analysis.watches.create ui.chain_analysis.watches.configure ui.chain_analysis.watches.delete ui.chain_analysis.watches.acknowledge ui.chain_analysis.watches.evaluate
     ui.chain_analysis.sources.authorize ui.chain_analysis.sources.revoke ui.chain_analysis.sources.run
     ui.chain_analysis.datasets.import ui.chain_analysis.datasets.import.start ui.chain_analysis.datasets.revoke ui.chain_analysis.datasets.discard ui.chain_analysis.datasets.discard.start
@@ -280,6 +285,7 @@ const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "
 ";
 
 const DAEMON_ADMIN_KINDS: &str = "
+    ui.extensions.erase ui.extensions.recover
     ui.backends.delete ui.backends.certificate.trust
     ui.workspace.delete ui.profiles.reset_data ui.projects.create
     ui.projects.select ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel

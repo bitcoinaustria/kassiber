@@ -485,6 +485,74 @@ that storage protocol, the preference reader stays fresh. Trust selection and
 redirect behavior are documented in that reference; no failed TLS/proxy route
 falls back to a different route or weaker trust.
 
+## Offline WebAssembly extensions
+
+The [extension host](extensions.md) runs only on explicit CLI or desktop actions.
+Validation and installation execute no guest code. The interpreter supplies no
+imports, WASI, filesystem, clock, credentials, subprocess or networking. There
+is no startup scan, automatic update check, AI or MCP dispatch. CLI installation
+stores only the module bytes in the selected directory.
+Hash checks detect changes but do not authenticate publishers. A fresh
+[worker process](extensions.md#worker-isolation) handles Wasm parsing,
+compilation and execution. Book access, secret handling, permission checks
+and writes remain in the parent. Linux x86-64 and ARM64 also require a
+kernel-enforced system call allowlist. macOS requires a deny-by-default
+Seatbelt profile. Windows requires a capability-free AppContainer, a
+single-process job and process mitigations. The host fails closed when
+required restrictions cannot be installed. These layers reduce the impact
+of interpreter bugs. They cannot establish that an extension is honest.
+
+In **Settings → Extensions**, the native picker reads one package into memory.
+The [page protocol](daemon.md#extension-pages) accepts module and input bytes.
+Each run checks the displayed hash. Read-only pages receive either no input,
+the chosen file or form answers. Typed record actions also support a native
+history picker and masked passphrase. The daemon alone opens the selected
+history and writes an explicitly approved append. No desktop action grants
+a guest arbitrary writes, wallet data or direct history access. The host renders text and controls locally.
+Extension labels can still ask misleading questions. Never supply secrets
+or select private key files. Neither package nor result enters the shared
+desktop read cache. Leaving the screen or enabling privacy mode drops its
+session. This does not guarantee erasure of every memory copy.
+
+A file action receives every byte of the file the user supplies. A wallet
+action receives only explicitly granted fields from one requested window.
+The host requires an exact match between the action's field list and the
+user's one-time grant. Wallet and legacy journal file outputs require a separate
+`--allow-artifact` on every invocation. The
+module can repeat or misrepresent those values in its output. Treat the results
+and request hashes as sensitive. Saved previews and drafts are plaintext
+outside SQLCipher. Only an explicit ordinary import adds reviewed rows to the
+book. Uninstalling removes the package alone.
+
+A [typed history](extensions.md#typed-histories) discloses only the chosen
+command and one explicitly granted projection per run. All-record reports
+are broader than a single key. Rows disclose order, count and action names.
+Plain text can reveal private inputs and guest results can mislead. The
+host renders customer invoices and sale handoffs directly from approved
+records without executing a module. Exports and recovery expose plaintext.
+Compatible upgrades run a synthetic probe and create an independently
+pinned copy only after two decisions. No grants carry over. Old archives
+and backups remain readable with their passphrase.
+
+Typed history writes encrypt each record under a separate random key
+inside the age envelope. After a private preview, erasing a key group
+removes the decryption keys of the root and all its children from the
+selected file. Encrypted bytes and their positions remain in the chain.
+Old versions, snapshots, staged filesystem remnants, RAM and exports may
+retain recoverable data. Erasure has no effect on separate bookkeeping
+entries or copies. Keep plaintext recovery and confirmation files private.
+
+A legacy [journal action](extensions.md#private-application-history) receives the
+entire selected history and optional command. Only the exact installed hash
+can open that history through the host. A separate descriptor supplies the
+passphrase to the host. Only an explicit preview-bound apply can append
+input. The host writes age ciphertext and an empty coordination file outside
+the book. Use private directories and back these files and packages up
+separately. A local attacker can roll back a file. Output and input files
+may reveal sensitive data even when the history is encrypted. The example
+invoice handoff omits party names and payment instructions, but dates,
+amounts and repeated keys may be linkable. Nothing is sent automatically.
+
 ## Local storage
 
 Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to

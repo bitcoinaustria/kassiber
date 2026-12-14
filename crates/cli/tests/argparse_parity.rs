@@ -92,6 +92,11 @@ fn cli_proxy_kind(got: String, expected: String) -> (String, String) {
 /// text, whitespace collapsed, the rest of the usage, help or error must
 /// still match Python's.
 fn rust_only(got: String, expected: String) -> (String, String) {
+    // "ext" is also part of "context" and "next-actions", so compare the
+    // exact extra choice instead of looking for its name as a substring.
+    let got = got
+        .replace(",diagnostics,ext,ai}", ",diagnostics,ai}")
+        .replace(", 'diagnostics', 'ext', 'ai')", ", 'diagnostics', 'ai')");
     let (got, expected) = rust_only_flag(got, expected);
     let names: Vec<&str> = kassiber_cli::spec::RUST_ONLY_LEAVES
         .iter()

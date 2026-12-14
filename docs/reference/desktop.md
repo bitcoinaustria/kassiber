@@ -31,6 +31,19 @@ surface. See [../quickstart.md](../quickstart.md) for the end-to-end
 workflows and [machine-output.md](machine-output.md) for the JSON envelope
 contract the shell consumes through the daemon.
 
+**Settings → Extensions** runs [native extension pages](extensions.md#native-desktop-pages).
+Inspect a local Wasm package, verify its digest and choose a page. A form
+shares only the displayed form values, one selected file or no input. The
+page cannot open the book or initiate network access. The extension supplies
+its own labels and results, which remain in their original language.
+Typed record actions use a separate history picker and masked passphrase.
+Review the selected fields, exact record and destination before appending.
+Choose **Manage history** to export an invoice or sale, recover the full
+plaintext archive or erase a record and its children. Review the exact
+destination and confirm invoice terms separately. For **Upgrade history**,
+inspect a candidate with a synthetic probe and review both the permissions
+and the proposed copy. The original file stays independent.
+
 The desktop UI is bilingual — English and Austrian German (informal `du`) —
 through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
 language is the app preference `lang` (the single source of truth, kept in the

@@ -19,6 +19,7 @@ pub mod describe;
 mod diagnostics;
 mod document_review;
 mod documents;
+mod extensions;
 pub mod help;
 mod rates;
 
