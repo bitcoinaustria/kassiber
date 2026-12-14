@@ -1032,3 +1032,151 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
     assert_ne!(found[0]["credential_ref"], json!(reference("test")));
     assert_eq!(server.requests().len(), 10);
 }
+
+#[test]
+fn core_batch_call_packs_read_only_rpcs_preserves_order_and_isolates_item_errors() {
+    let calls_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen = calls_seen.clone();
+    let server = kassiber_net::test_support::HandledProvider::start(move |request| {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        seen.lock().unwrap().push(payload.clone());
+        let batch = payload.as_array().expect("JSON-RPC batch array");
+        // Reply out of order, with a per-item -5 error on the middle slot.
+        let mut replies = Vec::with_capacity(batch.len());
+        for (idx, item) in batch.iter().enumerate().rev() {
+            let id = item["id"].clone();
+            let entry = if idx == 1 {
+                json!({"id": id, "result": null, "error": {"code": -5, "message": "Invalid or non-wallet transaction id"}})
+            } else {
+                json!({"id": id, "result": {"method": item["method"], "slot": idx}, "error": null})
+            };
+            replies.push(entry);
+        }
+        (200, Value::Array(replies).to_string())
+    })
+    .unwrap();
+    let config = backend(server.base(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let online_gate = gate(Offline::Online);
+    let client = CoreClient::new(config.clone(), online_gate.clone(), "fixture");
+
+    // Non-replay-safe or disallowed methods refuse before any transport.
+    let refused = client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["aa"])),
+                ("importdescriptors", json!([[]])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, "validation");
+    assert!(calls_seen.lock().unwrap().is_empty());
+
+    // Offline gate refuses before any transport.
+    let offline_client = CoreClient::new(config, gate(Offline::Offline), "fixture");
+    let offline_err = offline_client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["aa"])),
+                ("getblockheader", json!(["bb"])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap_err();
+    assert_eq!(offline_err.code, "network_egress_disabled");
+    assert!(calls_seen.lock().unwrap().is_empty());
+
+    // Three read-only calls pack into one HTTP POST; out-of-order replies and
+    // per-item RPC errors are matched back to their original slots.
+    let results = client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["tx0", true, true])),
+                ("gettransaction", json!(["tx1", true, true])),
+                ("getblockheader", json!(["blk0"])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(calls_seen.lock().unwrap().len(), 1);
+    assert_eq!(results.len(), 3);
+    assert_eq!(
+        results[0].as_ref().unwrap(),
+        &json!({"method": "gettransaction", "slot": 0})
+    );
+    assert!(results[1].as_ref().unwrap_err().message.contains("(-5)"));
+    assert_eq!(
+        results[2].as_ref().unwrap(),
+        &json!({"method": "getblockheader", "slot": 2})
+    );
+}
+
+#[test]
+fn core_batch_call_bisects_oversized_responses() {
+    let seen_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+    let seen = seen_sizes.clone();
+    let pad = "x".repeat(200);
+    let server = kassiber_net::test_support::HandledProvider::start(move |request| {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        if let Some(batch) = payload.as_array() {
+            seen.lock().unwrap().push(batch.len());
+            let replies: Vec<Value> = batch
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item["id"],
+                        "result": {"tx": item["params"][0], "pad": pad},
+                        "error": null
+                    })
+                })
+                .collect();
+            (200, Value::Array(replies).to_string())
+        } else {
+            seen.lock().unwrap().push(1);
+            (
+                200,
+                json!({
+                    "id": payload["id"],
+                    "result": {"tx": payload["params"][0], "pad": pad},
+                    "error": null
+                })
+                .to_string(),
+            )
+        }
+    })
+    .unwrap();
+    let config = backend(server.base(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let client = CoreClient::new(config, gate(Offline::Online), "fixture");
+
+    // Combined 2-item batch body (~500 bytes) exceeds the 300-byte cap and
+    // hits `kassiber_net::Error::ResponseTooLarge`; batching must bisect into
+    // two singleton calls and return both results in order.
+    let results = client
+        .batch_call_checked_with_cap(
+            &[
+                ("gettransaction", json!(["tx0", true, true])),
+                ("gettransaction", json!(["tx1", true, true])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            300,
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(*seen_sizes.lock().unwrap(), vec![2, 1, 1]);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].as_ref().unwrap()["tx"], "tx0");
+    assert_eq!(results[1].as_ref().unwrap()["tx"], "tx1");
+}

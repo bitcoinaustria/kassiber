@@ -803,18 +803,28 @@ mod tests {
         }
     }
 }
+const PUBLIC_HOST_IN_FLIGHT: usize = 8;
+const PRIVATE_HOST_IN_FLIGHT: usize = 32;
+
 #[derive(Default)]
 struct LimiterState {
     active: usize,
     cooldown_until: Option<Instant>,
 }
-#[derive(Default)]
 struct Limiter {
+    limit: usize,
     state: Mutex<LimiterState>,
     wake: Condvar,
 }
 struct Slot(Arc<Limiter>);
 impl Limiter {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit: limit.max(1),
+            state: Mutex::default(),
+            wake: Condvar::new(),
+        }
+    }
     fn note_cooldown(&self, duration: Duration) {
         if duration.is_zero() {
             return;
@@ -849,7 +859,7 @@ impl Limiter {
                     .0;
                 continue;
             }
-            if state.active < 8 {
+            if state.active < self.limit {
                 state.active += 1;
                 return Ok(Slot(self.clone()));
             }
@@ -872,6 +882,32 @@ impl Drop for Slot {
         self.0.wake.notify_one();
     }
 }
+fn private_host(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| private_host(&v4.to_string()))
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
+        }
+        Err(_) => {
+            !host.is_empty()
+                && (!host.contains('.')
+                    || [".localhost", ".local", ".lan", ".home.arpa", ".internal"]
+                        .iter()
+                        .any(|suffix| host.ends_with(suffix)))
+        }
+    }
+}
 fn host_limiter(url: &str) -> Result<Arc<Limiter>> {
     static HOSTS: OnceLock<Mutex<HashMap<String, Arc<Limiter>>>> = OnceLock::new();
     let parsed = HttpUrl::parse(url).map_err(|_| app("Invalid backend URL"))?;
@@ -880,12 +916,17 @@ fn host_limiter(url: &str) -> Result<Arc<Limiter>> {
         .unwrap_or("")
         .trim_end_matches('.')
         .to_ascii_lowercase();
+    let limit = if private_host(&host) {
+        PRIVATE_HOST_IN_FLIGHT
+    } else {
+        PUBLIC_HOST_IN_FLIGHT
+    };
     Ok(HOSTS
         .get_or_init(Default::default)
         .lock()
         .unwrap()
         .entry(host)
-        .or_default()
+        .or_insert_with(|| Arc::new(Limiter::new(limit)))
         .clone())
 }
 
@@ -933,6 +974,36 @@ mod exchange_tests {
             .unwrap();
         assert!(Arc::ptr_eq(&base, &child));
         assert!(!Arc::ptr_eq(&base, &other));
+    }
+
+    #[test]
+    fn host_limiter_raises_in_flight_cap_only_for_private_hosts() {
+        for url in [
+            "http://127.0.0.1:3002",
+            "http://[::1]:3002",
+            "http://192.168.1.20:3002",
+            "http://10.0.0.5:3002",
+            "http://100.64.0.1:3002",
+            "http://umbrel.local:3002",
+            "http://mempool:3002",
+        ] {
+            assert_eq!(
+                host_limiter(url).unwrap().limit,
+                PRIVATE_HOST_IN_FLIGHT,
+                "{url}"
+            );
+        }
+        for url in [
+            "https://mempool.space/api",
+            "https://blockstream.info/api",
+            "https://node.example/api",
+        ] {
+            assert_eq!(
+                host_limiter(url).unwrap().limit,
+                PUBLIC_HOST_IN_FLIGHT,
+                "{url}"
+            );
+        }
     }
 
     /// One exchange read carrying `KEY` and `SIGNATURE` headers from a
