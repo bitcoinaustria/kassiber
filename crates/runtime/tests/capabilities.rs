@@ -183,6 +183,10 @@ fn tables_match_python() {
             "ui.documents.import_report",
         ),
         ("ui.documents.statement_imports", "ui.documents.list"),
+        (
+            "ui.source_funds.evidence.inspect",
+            "ui.source_funds.evidence.list",
+        ),
         ("ui.documents.rollback_statement", "ui.imports.rollback"),
         (
             "ui.source_funds.bank_lines.list",

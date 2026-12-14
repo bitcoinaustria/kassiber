@@ -63,7 +63,7 @@ fn rust_only(entry: &str) -> bool {
         || entry == "ui.wallets.spend_cost"
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
-        || bank_statement_tool(entry)
+        || source_funds_evidence_tool(entry)
 }
 
 fn rust_only_names() -> Vec<String> {
@@ -393,18 +393,19 @@ fn refusals_name_what_the_call_needs() {
     assert_eq!(seen, expected.len());
 }
 
-/// The bank-statement tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
+/// The bank-statement and evidence inspection tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
 /// absent from Python's vectors; compared separately below.
-fn bank_statement_tool(entry: &str) -> bool {
-    entry.starts_with("ui.source_funds.bank_lines.")
+fn source_funds_evidence_tool(entry: &str) -> bool {
+    (entry.starts_with("ui.source_funds.bank_lines.")
+        || entry == "ui.source_funds.evidence.inspect")
         && kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
 }
 
 #[test]
-fn rust_only_bank_statement_tools_follow_the_grant() {
+fn rust_only_source_funds_evidence_tools_follow_the_grant() {
     let tools: Vec<_> = mcp_tools()
         .iter()
-        .filter(|tool| bank_statement_tool(tool.entry.name.as_str()))
+        .filter(|tool| source_funds_evidence_tool(tool.entry.name.as_str()))
         .collect();
     assert_eq!(tools.len(), 4);
     for tool in &tools {
