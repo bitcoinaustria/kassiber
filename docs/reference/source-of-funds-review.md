@@ -565,6 +565,16 @@ supersession, target frontier and 500-row ceiling. Its preview savepoint
 rolls back every temporary edit before returning the preview, including on
 failure. Suggestions remain heuristic provenance requiring review; they grant
 no ownership or tax authority. Evidence files and backends are not opened.
+An older reviewed `utxo_spend` link may include change returned to the
+same wallet. When the current evidence reproduces the original gross and
+net exactly, `stale_structural_lineage` offers the corrected debit as
+`suggested_from_allocation_amount_msat`. Open the link, fill in the
+amount without change, check the debit and accept it. Filling the form
+alone saves nothing. CLI users can review the link with `source-funds
+links review` and `--from-amount` in BTC. A changed net, uncertain change
+or stale journal requires a fresh investigation. The export stays blocked
+until the reviewed amounts agree with the current evidence.
+
 Persisted suggestions and assembly run natively through CLI and daemon.
 Assembly loads inputs once, then commits each suggestion pass and each review
 pass separately, retaining completed stages if a later stage fails. The CLI and desktop request up to sixteen passes.

@@ -427,6 +427,8 @@ pub struct StructuralPair {
     pub to: String,
     pub allocation: i128,
     pub from_allocation: i128,
+    /// Previous gross when this spend returned attested change to the same wallet.
+    pub gross_before_change: Option<i128>,
     pub passthrough: bool,
     pub shared: Vec<String>,
 }
@@ -583,13 +585,16 @@ fn derive(
             }
         }
         let shares = weighted(&weights, amount(row));
-        for (((parent, (j, _)), share), gross) in parents.into_iter().zip(shares).zip(gross_parts) {
+        for (((parent, (j, original)), share), gross) in
+            parents.into_iter().zip(shares).zip(gross_parts)
+        {
             if share > 0 {
                 pairs.push(StructuralPair {
                     from: parent,
                     to: codec::text(&row["id"]),
                     allocation: share,
                     from_allocation: gross,
+                    gross_before_change: (gross < original).then_some(original),
                     passthrough,
                     shared: via.remove(&j).unwrap_or_default().into_iter().collect(),
                 });

@@ -307,6 +307,8 @@
     "amountConfidence": "{{amount}} · {{confidence}}"
   },
   "linkReview": {
+    "changeHint": "Der bisherige Quellbetrag enthält Wechselgeld, das in dieser Wallet geblieben ist. Übernimm den tatsächlichen Abgang ins Formular und prüfe ihn vor dem Annehmen.",
+    "useDebit": "Quellbetrag ohne Wechselgeld einsetzen",
     "title": "Verknüpfung prüfen",
     "description": "Annehmen, ablehnen, zuteilen und Nachweise anhängen.",
     "empty": "Wähle eine Verknüpfung zur Prüfung.",

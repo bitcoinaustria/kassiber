@@ -307,6 +307,8 @@
     "amountConfidence": "{{amount}} · {{confidence}}"
   },
   "linkReview": {
+    "changeHint": "The previous source amount includes change returned to this wallet. Fill in the actual debit and review it before accepting.",
+    "useDebit": "Fill in amount without change",
     "title": "Link Review",
     "description": "Accept, reject, allocate, and attach evidence.",
     "empty": "Select a link to review.",

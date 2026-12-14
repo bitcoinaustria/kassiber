@@ -456,6 +456,20 @@ pub fn link_form_from(link: &Value) -> LinkForm {
     }
 }
 
+/// A change correction belongs only to the amounts that were inspected.
+pub fn change_correction(report: &Value, link: &Value) -> Option<String> {
+    let finding = arr(&report["explain_gates"], "blockers").iter().find(|f| {
+        f["code"] == "stale_structural_lineage"
+            && f["ref"] == link["id"]
+            && f["expected_allocation_amount_msat"] == link["allocation_amount_msat"]
+            && f["expected_from_allocation_amount_msat"] == link["from_allocation_amount_msat"]
+    })?;
+    let amount = &finding["suggested_from_allocation_amount_msat"];
+    let debit = amount.as_i64()?;
+    (debit > 0 && debit < link["from_allocation_amount_msat"].as_i64()?)
+        .then(|| amount_input(amount))
+}
+
 /// `linkReviewPayload`: only what the reviewer deliberately changed, bound to the inspected
 /// amounts; a rejection never carries an allocation.
 pub fn link_review_payload(link: &Value, form: &LinkForm, state: &str) -> Value {
@@ -914,6 +928,34 @@ mod tests {
             link_form_from(&link(json!({}))).allocation_amount,
             "0.00000001234"
         );
+    }
+
+    #[test]
+    fn change_correction_is_an_explicit_edit_of_the_inspected_link() {
+        let l = link(
+            json!({"method":"utxo_spend", "state":"reviewed","from_allocation_amount_msat":5500}),
+        );
+        let report = json!({"explain_gates":{"blockers":[{"code":"stale_structural_lineage","ref":"link-1",
+            "expected_allocation_amount_msat":1234,"expected_from_allocation_amount_msat":5500,
+            "suggested_from_allocation_amount_msat":2345}]}});
+        let mut form = link_form_from(&l);
+        assert!(
+            link_review_payload(&l, &form, "reviewed")
+                .get("from_allocation_amount")
+                .is_none()
+        );
+        form.from_allocation_amount = change_correction(&report, &l).unwrap();
+        let payload = link_review_payload(&l, &form, "reviewed");
+        assert_eq!(payload["from_allocation_amount"], "0.00000002345");
+        assert_eq!(payload["expected_from_allocation_amount_msat"], 5500);
+        assert!(
+            change_correction(
+                &report,
+                &link(json!({"id":"other","from_allocation_amount_msat":5500}))
+            )
+            .is_none()
+        );
+        assert!(change_correction(&report, &link(json!({}))).is_none());
     }
 
     #[test]

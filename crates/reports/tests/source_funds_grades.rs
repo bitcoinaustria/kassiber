@@ -759,3 +759,97 @@ fn payment_path_deduplicates_hashes_and_withholds_every_alias_of_shared_transact
     )
     .is_err());
 }
+
+#[test]
+fn an_old_review_including_change_needs_a_deliberate_source_amount_edit() {
+    use kassiber_custody::evidence;
+    use kassiber_store::rusqlite::params;
+    use serde_json::json;
+    let (_root, book) = open(
+        r#"
+        UPDATE wallets SET kind='address',config_json='{"chain":"bitcoin","network":"main"}' WHERE id='cold';
+        UPDATE source_funds_links SET allocation_amount=2600000000, method='utxo_spend' WHERE id='l-ct';
+    "#,
+    );
+    let conn = book.connection();
+    let own = "00141111111111111111111111111111111111111111";
+    let other = "00142222222222222222222222222222222222222222";
+    let parent = "1".repeat(64);
+    for (id, txid, direction, amount, fee, vin, vout) in [
+        (
+            "c",
+            parent.clone(),
+            "inbound",
+            2_692_060_000i64,
+            0,
+            json!([{"txid":"f".repeat(64),"vout":0}]),
+            json!([{"scriptpubkey":own,"value":2_692_060}]),
+        ),
+        (
+            "t",
+            "2".repeat(64),
+            "outbound",
+            2_600_000_000,
+            2_200_000,
+            json!([{"txid":parent,"vout":0,"prevout":{"scriptpubkey":own,"value":2_692_060}}]),
+            json!([{"scriptpubkey":other,"value":2_600_000},{"scriptpubkey":own,"value":89_860}]),
+        ),
+    ] {
+        let raw =
+            json!({"txid":txid,"vin":vin,"vout":vout,"observer_owned_scripts":[own]}).to_string();
+        let row = json!({"wallet_id":"cold","direction":direction,"amount":amount,"amount_includes_fee":false,"fee":fee,"asset":"BTC","external_id":txid,"raw_json":raw});
+        conn.execute("UPDATE transactions SET external_id=?, external_id_kind='txid',raw_json=?,amount=?,amount_includes_fee=0 WHERE id=?",params![txid,raw,amount,id]).unwrap();
+        conn.execute(r#"INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES(?,'ws','p','cold',1,'["obs-1"]','["bitcoinrpc"]','bitcoin','main','test-rev',?,?,'exact','fixed','fixed')"#,params![id,evidence::graph_hash(&row["raw_json"]).unwrap().0,evidence::observed_hash(&row).unwrap().0]).unwrap();
+    }
+    let before = report(conn, true);
+    let finding = &before["explain_gates"]["blockers"][0];
+    assert_eq!(finding["code"], "stale_structural_lineage", "{finding}");
+    assert_eq!(finding["ref"], "l-ct");
+    assert_eq!(
+        finding["next_step"]["action"], "open_link_review",
+        "{finding}"
+    );
+    assert_eq!(
+        finding["suggested_from_allocation_amount_msat"],
+        2_602_200_000i64
+    );
+    let review = dict([
+        ("link", s("l-ct")),
+        ("state", s("reviewed")),
+        ("from_allocation_amount", s("0.026022")),
+        (
+            "expected_allocation_amount_msat",
+            Value::Int(2_600_000_000i64.into()),
+        ),
+        (
+            "expected_from_allocation_amount_msat",
+            Value::Int(2_692_060_000i64.into()),
+        ),
+    ]);
+    conn.execute(
+        "UPDATE source_funds_links SET from_allocation_amount=2692059000 WHERE id='l-ct'",
+        [],
+    )
+    .unwrap();
+    assert!(report(conn, true)["explain_gates"]["blockers"][0]
+        .get("suggested_from_allocation_amount_msat")
+        .is_none());
+    assert_eq!(
+        kassiber_reports::execute(conn, "source-funds.links.review", &review)
+            .unwrap_err()
+            .code,
+        "source_funds_link_stale"
+    );
+    conn.execute(
+        "UPDATE source_funds_links SET from_allocation_amount=2692060000 WHERE id='l-ct'",
+        [],
+    )
+    .unwrap();
+    kassiber_reports::execute(conn, "source-funds.links.review", &review).unwrap();
+    let after = report(conn, true);
+    assert_eq!(
+        after["explain_gates"]["exportable"], true,
+        "{}",
+        after["explain_gates"]
+    );
+}

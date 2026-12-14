@@ -722,7 +722,12 @@ review a link by sending only what the user actually asked to change, and pass
 the inspected values as `expected_allocation_amount_msat` /
 `expected_from_allocation_amount_msat` so an approval cannot land on amounts that
 moved. Omitting an allocation keeps the stored one, and a rejection may not
-carry an allocation edit. `bulk_review.eligible_link_ids` is the only batch
+carry an allocation edit. If a `stale_structural_lineage` blocker includes
+`suggested_from_allocation_amount_msat`, explain that the previous gross
+included returned change. Only after explicit approval, convert the suggested
+debit exactly to BTC for `from_allocation_amount`, use both expected amounts
+and reload the review. Never silently replace a reviewed link.
+`bulk_review.eligible_link_ids` is the only batch
 eligibility verdict; pass it as `link_ids` to bind an apply to what you read.
 CLI equivalents are `source-funds review-context --target-transaction <id>` and
 `source-funds request-input --target-transaction <id> --action <action>

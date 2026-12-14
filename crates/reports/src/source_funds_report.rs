@@ -325,6 +325,7 @@ pub fn build(
     }
     let active: HashMap<_, _> = inputs.active.iter().map(|r| (text(r, "id"), r)).collect();
     let mut structural = None;
+    let mut change_reviews = HashMap::new();
     let recipient = recipient(conn, &profile_id, value(args, "recipient"))?;
     let explicit = value(args, "reveal_mode");
     let options = disclosure::report_options(value(args, "report_options"))?;
@@ -618,23 +619,46 @@ pub fn build(
                             .history
                             .pairs(conn, &profile_id, &inputs.active)?
                             .into_iter()
-                            .map(|p| ((p.from, p.to), (p.allocation, p.from_allocation, p.shared)))
+                            .map(|p| {
+                                (
+                                    (p.from, p.to),
+                                    (
+                                        p.allocation,
+                                        p.from_allocation,
+                                        p.shared,
+                                        p.gross_before_change,
+                                    ),
+                                )
+                            })
                             .collect::<BTreeMap<_, _>>(),
                     );
                 }
-                let valid = if let Some((a, b, via)) = structural
+                let valid = if let Some((a, b, via, previous)) = structural
                     .as_ref()
                     .unwrap()
                     .get(&(parent_id.clone(), id.clone()))
                 {
                     through.clone_from(via);
-                    active.get(&parent_id).is_some_and(|parent| {
+                    let matches_pair = active.get(&parent_id).is_some_and(|parent| {
                         asset(value(link, "from_asset")) == asset(value(parent, "asset"))
-                    }) && asset(value(link, "asset")) == asset(value(&tx, "asset"))
+                    }) && asset(value(link, "asset"))
+                        == asset(value(&tx, "asset"))
                         && text(link, "link_type") == "self_transfer"
                         && BigInt::from(*a) == n(value(link, "allocation_amount"))?
-                        && BigInt::from(*b) == n(value(link, "from_allocation_amount"))?
-                        && text(link, "confidence") == "exact"
+                        && text(link, "confidence") == "exact";
+                    let gross = n(value(link, "from_allocation_amount"))?;
+                    // Only offer the exact pre-change allocation. Keep the link
+                    // blocked until the reviewer explicitly adopts the new debit.
+                    if matches_pair
+                        && inputs.current
+                        && *b > 0
+                        && asset(value(link, "asset")) == "BTC"
+                        && asset(value(link, "from_asset")) == "BTC"
+                        && previous.is_some_and(|old| BigInt::from(old) == gross)
+                    {
+                        change_reviews.insert(link_id.clone(), (*a, gross.clone(), *b));
+                    }
+                    matches_pair && BigInt::from(*b) == gross
                 } else {
                     false
                 };
@@ -1166,7 +1190,22 @@ pub fn build(
     let hints =
         kassiber_pytext::loads(include_str!("source_funds_hints.json")).expect("finding hints");
     for item in &mut findings {
-        let hint = value(&hints, &text(item, "code")).clone();
+        let code = text(item, "code");
+        let mut hint = value(&hints, &code).clone();
+        if let Some((net, old, debit)) = change_reviews
+            .get(&text(item, "ref"))
+            .filter(|_| code == "stale_structural_lineage")
+        {
+            replace(item, "expected_allocation_amount_msat", q(*net));
+            replace(item, "expected_from_allocation_amount_msat", q(old.clone()));
+            replace(item, "suggested_from_allocation_amount_msat", q(*debit));
+            replace(&mut hint, "action", s("open_link_review"));
+            replace(
+                &mut hint,
+                "headline",
+                s("Review the source amount excluding change returned to this wallet"),
+            );
+        }
         replace(item, "next_step", hint);
     }
     let blockers: Vec<_> = findings
