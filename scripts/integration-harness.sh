@@ -241,7 +241,7 @@ password = os.environ["KASSIBER_REGTEST_RPC_PASSWORD"]
 debug = os.environ.get("KASSIBER_REGTEST_PROBE_DEBUG") == "1"
 payload = json.dumps({"jsonrpc": "1.0", "id": "probe", "method": "getblockchaininfo", "params": []}).encode()
 req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-req.add_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
+req.add_unredirected_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
 try:
     with request.urlopen(req, timeout=3) as response:
         body = json.loads(response.read().decode())
@@ -1260,6 +1260,21 @@ run_coinjoin_story_suite() {
 # shares a node with another lane. KASSIBER_COINJOIN_STORY_OUT keeps the
 # books; KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap runs fewer lanes.
 run_coinjoin_story() {
+  if [ -n "${KASSIBER_REGTEST_CORE_URL:-}" ]; then
+    py -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+from tests.integration.coinjoin_chain import check_core_url
+check_core_url(os.environ["KASSIBER_REGTEST_CORE_URL"])' "$ROOT" || return 1
+  fi
+  # Check before Compose can reset the selected project. The test checks
+  # again before building the chain in case the directory changed meanwhile.
+  if [ -n "${KASSIBER_COINJOIN_STORY_OUT:-}" ]; then
+    py -c 'from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+if out.exists() and (not out.is_dir() or any(out.iterdir())):
+    sys.exit("Coinjoin story output must be an empty directory")' "$KASSIBER_COINJOIN_STORY_OUT" || return 1
+  fi
   # Concurrent runs in the same checkout must never reset each other's volumes.
   if [ -z "${KASSIBER_REGTEST_COMPOSE_PROJECT:-}" ]; then
     local suffix

@@ -31,7 +31,7 @@ def _lanes() -> list[str]:
     unknown = sorted(set(selected) - set(chain.LANES))
     if unknown:
         raise ValueError(f"Unknown KASSIBER_COINJOIN_STORY_LANES: {unknown}")
-    return selected or list(chain.LANES)
+    return list(dict.fromkeys(selected or chain.LANES))
 
 
 @skip_unless_integration
@@ -53,6 +53,8 @@ class CoinjoinStoryTest(unittest.TestCase):
         kept = os.environ.get("KASSIBER_COINJOIN_STORY_OUT")
         cls.out = Path(kept) if kept else Path(tempfile.mkdtemp(prefix="kassiber-coinjoin-story-"))
         cls.keep = bool(kept)
+        if not cls.keep:
+            cls.addClassCleanup(shutil.rmtree, cls.out)
         cls.out.mkdir(parents=True, exist_ok=True)
         if any(cls.out.iterdir()):
             raise ValueError(f"Coinjoin story output {cls.out} must be empty")
@@ -71,8 +73,6 @@ class CoinjoinStoryTest(unittest.TestCase):
                 json.dumps(story.today_table(cls.results), indent=1, sort_keys=True))
         if cls.keep:
             print(f"\ncoinjoin story books kept under {cls.out}")
-        else:
-            shutil.rmtree(cls.out, ignore_errors=True)
 
     def run_lane(self, name: str) -> None:
         if name not in self.scenario["lanes"]:
@@ -80,6 +80,11 @@ class CoinjoinStoryTest(unittest.TestCase):
         for backend in story.BACKENDS:
             with self.subTest(backend=backend):
                 root = self.out / backend / name / "data"
+                # If sync or evaluation raises, retain a failure without logging
+                # exception text, URLs or wallet data in the summary.
+                self.results[f"{name}/{backend}"] = {
+                    "lane": name, "backend": backend, "failures": ["execution failed"],
+                }
                 result = story.run_lane(root, self.scenario["lanes"][name], backend,
                                         core=self.core, electrum_url=self.electrum_url)
                 result["failures"] = story.evaluate(name, backend, result["measured"])

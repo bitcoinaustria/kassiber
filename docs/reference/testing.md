@@ -721,9 +721,14 @@ KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap ./scripts/integration-harness.sh coi
 The lane starts the regtest Compose stack under its own project
 (`kassiber-coinjoin-story-<random suffix per run>` unless
 `KASSIBER_REGTEST_COMPOSE_PROJECT` names one) and tears it down afterwards.
+**Use only a disposable Compose project.** Startup removes existing
+containers and volumes for that project with `down -v --remove-orphans`.
+Never reuse the name of a running demo or a project with data you need.
 `tests/integration/coinjoin_chain.py` builds one chain on Bitcoin Core with
-the node's clock moved block by block (`setmocktime`, ten seconds apart),
-so no two steps share a timestamp. Every owner transaction states its
+the node's clock moved block by block (`setmocktime`, ten seconds apart).
+The builder returns the node to wall time even on failure. Use a dedicated
+regtest node. A supplied Core RPC URL requires HTTPS outside loopback.
+Every owner transaction states its
 outputs and fee, so every expected amount is arithmetic over that module's
 constants; the other participants' coins come from the miner wallet, never
 from a wallet of the book. Exchange A pays out 1,500,000 sats and exchange B
@@ -760,12 +765,14 @@ each grade must sum to the deposit. The owner-declared gap stays visible.
 The shared round list includes the balanced remix and reconciles every
 owner input, output and classified difference. The disclosure checks cover
 other participants’ identifiers, hidden parent outpoints and all four
-reveal modes. `today.json` lists deviations. A passing run produces `{}`.
+reveal modes. `today.json` lists deviations, including a failed backend run
+when the live test could not collect measurements. A passing run produces `{}`.
 `tests/integration/test_coinjoin_story_table.py` checks the targets and
 arithmetic without a node.
 
-Use an empty output directory. Setup refuses a nonempty one before contacting
-the node. Each book is kept right after its sync as `synced` beside `data`.
+Use an empty output directory. The harness checks it before starting
+Compose. The test checks it again before building the chain.
+Each book is kept right after its sync as `synced` beside `data`.
 A replay preserves that snapshot so the output can serve as the next input. Later
 work replays everything after the sync on copies of those, without Docker
 and with `KASSIBER_NO_EGRESS=1`:

@@ -193,6 +193,43 @@ class Names:
         return found[0]
 
 
+def own_outpoints_match(report: dict, lane: dict) -> bool:
+    """Check both projections against the coins built on Core, including the free remix."""
+    steps = lane["steps"]
+    expected = {
+        "whirlpool": ["mix1", "mix2", "remix"], "wasabi": ["round"],
+        "joinmarket_maker": ["coinjoin"], "joinmarket_taker": ["coinjoin"],
+        "payjoin_sent": ["payjoin"], "payjoin_received": ["payjoin"],
+    }.get(lane["name"], [])
+    rounds = report.get("shared_transactions", [])
+    if sorted(row.get("txid", "") for row in rounds) != sorted(steps[k]["txid"] for k in expected):
+        return False
+    points = set()
+    for row in rounds:
+        txid = row["txid"]
+        step = next(k for k in expected if steps[k]["txid"] == txid)
+        outputs = {f"{txid}:{out['vout']}" for out in steps[step]["outputs"]
+                   if out["address"] not in lane["peers"]["addresses"]}
+        if sorted(row["own_outputs"]) != sorted(outputs):
+            return False
+        if lane["name"] == "whirlpool":
+            parent, index = {"mix1": ("tx0", 2), "mix2": ("tx0", 3), "remix": ("mix1", 2)}[step]
+            if row["own_inputs"] != [f"{steps[parent]['txid']}:{index}"]:
+                return False
+        else:
+            keys = "A" if lane["name"] in ("joinmarket_maker", "payjoin_received") else "AB"
+            payouts = [lane["payouts"][key] for key in keys]
+            # Older retained scenarios did not persist Core's random change position.
+            if sorted(p.split(":")[0] for p in row["own_inputs"]) != sorted(p["txid"] for p in payouts):
+                return False
+            for payout in payouts:
+                if "vout" in payout and f"{payout['txid']}:{payout['vout']}" not in row["own_inputs"]:
+                    return False
+        points.update(outputs)
+        points.update(row["own_inputs"])
+    return sorted(report["disclosure_preview"].get("own_outpoints", [])) == sorted(points)
+
+
 def held(book: Book, names: Names) -> list[str]:
     return sorted(f"{names.label(item['transaction_id'])}: {item.get('reason')}"
                   for item in book("journals", "quarantined"))
@@ -445,11 +482,15 @@ def run_lane(root: Path, lane: dict, backend: str, *, core: dict | None = None,
     def disclosed(mode: str, *extra: str) -> dict:
         return book("reports", "source-funds", "--target-transaction", target, "--evidence-grades",
                     "--reveal-mode", mode, *extra)
+    standard = disclosed("standard")
+    measured["standard.private"] = (standard["reveal_mode"] == "standard"
+                                    and not standard["disclosure_preview"].get("own_outpoints")
+                                    and all(not row.get("own_inputs") and not row.get("own_outputs")
+                                            for row in standard.get("shared_transactions", []))
+                                    and not peer_references(standard, lane))
     full = disclosed("full")
     measured["full.peer_references"] = peer_references(full, lane)
-    measured["full.outpoints"] = sorted(full["disclosure_preview"].get("own_outpoints", [])) == sorted({
-        point for row in full.get("shared_transactions", [])
-        for side in ("own_inputs", "own_outputs") for point in row[side]})
+    measured["full.outpoints"] = own_outpoints_match(full, lane)
     for mode in ("minimal", "labels_only"):
         hidden = disclosed(mode)
         refs = {step["txid"] for step in (*lane["steps"].values(), *lane["payouts"].values())}
@@ -580,6 +621,7 @@ def targets(name: str) -> dict[str, Any]:
             **{wallet: _msat(sats) for wallet, sats in spec.get("left", {}).items()},
         }.items())),
         "sof.purchases_rooted_automatically": ["A", "B"],
+        "standard.private": True,
         "full.peer_references": [],
         "full.outpoints": True,
         "minimal.hidden": True,
@@ -627,6 +669,9 @@ def today_table(results: dict) -> dict[str, dict[str, Any]]:
     table: dict[str, dict[str, Any]] = {}
     for result in results.values():
         name, backend = result["lane"], result["backend"]
+        if "measured" not in result:
+            table.setdefault(name, {}).setdefault("execution", {})[backend] = "failed"
+            continue
         for check, target in targets(name).items():
             actual = result["measured"].get(check)
             if actual != target:
@@ -642,14 +687,24 @@ def run_story(out: Path, scenario: dict, *, core: dict | None = None, electrum_u
               lanes: list[str] | None = None, backends: list[str] | None = None,
               replay_from: Path | None = None) -> dict:
     results = {}
-    for name in lanes or list(scenario["lanes"]):
-        for backend in backends or list(BACKENDS):
+    for name in dict.fromkeys(lanes or scenario["lanes"]):
+        selected = backends or BACKENDS
+        if replay_from and not backends:
+            selected = [b for b in BACKENDS if (replay_from / b / name / "synced").is_dir()]
+            if not selected:
+                # A retained replay may contain a subset of the scenario.
+                if lanes:
+                    raise ValueError(f"No synced books for {name}")
+                continue
+        for backend in dict.fromkeys(selected):
             root = out / backend / name / "data"
             synced = replay_from / backend / name / "synced" if replay_from else None
             result = run_lane(root, scenario["lanes"][name], backend, core=core, electrum_url=electrum_url,
                               synced=synced)
             result["failures"] = evaluate(name, backend, result["measured"])
             results[f"{name}/{backend}"] = result
+    if not results:
+        raise ValueError("No matching synced books for replay")
     (out / "summary.json").write_text(json.dumps(results, indent=1, sort_keys=True))
     (out / "today.json").write_text(json.dumps(today_table(results), indent=1, sort_keys=True))
     return results
@@ -668,6 +723,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lane", action="append", choices=chain.LANES)
     parser.add_argument("--backend", action="append", choices=BACKENDS)
     args = parser.parse_args(argv)
+    if args.lane:
+        args.lane = list(dict.fromkeys(args.lane))
     if args.out.exists() and any(args.out.iterdir()):
         parser.error(f"--out {args.out} is not empty")
     args.out.mkdir(parents=True, exist_ok=True)

@@ -20,12 +20,14 @@ Core over its JSON-RPC port. It never opens a Kassiber book; see
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import time
 import uuid
 from decimal import Decimal
 from typing import Any
 from urllib import error, request
+from urllib.parse import urlsplit
 
 SAT = Decimal("0.00000001")
 PAYOUT_A = 1_500_000
@@ -53,10 +55,25 @@ LANES = (
 )
 
 
+def check_core_url(url: str) -> None:
+    parts = urlsplit(url)
+    if not parts.hostname or parts.username is not None or parts.query or parts.fragment:
+        raise ValueError("Invalid Core RPC endpoint")
+    if parts.scheme == "https":
+        return
+    try:
+        local = ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        local = parts.hostname == "localhost"
+    if parts.scheme != "http" or not local:
+        raise ValueError("Core RPC requires HTTPS outside loopback")
+
+
 class Rpc:
     """A minimal Bitcoin Core JSON-RPC client."""
 
     def __init__(self, url: str, user: str, password: str, timeout: float = 300):
+        check_core_url(url)
         self.url = url.rstrip("/")
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
         self.timeout = timeout
@@ -65,8 +82,8 @@ class Rpc:
         endpoint = self.url + (f"/wallet/{wallet}" if wallet else "")
         body = json.dumps({"jsonrpc": "1.0", "id": "coinjoin-story", "method": method,
                            "params": params or []}).encode()
-        req = request.Request(endpoint, data=body, headers={"Content-Type": "application/json",
-                                                            "Authorization": self.auth})
+        req = request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
+        req.add_unredirected_header("Authorization", self.auth)
         try:
             with request.urlopen(req, timeout=self.timeout) as response:
                 decoded = json.loads(response.read())
@@ -93,7 +110,9 @@ class Chain:
         self.wallets: set[str] = set()
         tip = rpc("getblockheader", [rpc("getbestblockhash")])
         self.clock = max(int(tip["time"]), int(time.time()) - STORY_START)
-        rpc("setmocktime", [self.clock])
+
+    def start(self) -> None:
+        self.rpc("setmocktime", [self.clock])
         self.miner = self.wallet("miner")
         self.miner_address = self.address("miner")
         self.mine(110)
@@ -238,6 +257,8 @@ class Lane:
         self.payout = _payouts(self.chain, name)
         coins = self.chain.coins(name)
         by_txid = {coin["txid"]: coin for coin in coins}
+        for payout in self.payout.values():
+            payout["vout"] = by_txid[payout["txid"]]["vout"]
         return [by_txid[self.payout["A"]["txid"]], by_txid[self.payout["B"]["txid"]]]
 
     def deposit(self, cold: str) -> None:
@@ -475,6 +496,15 @@ def build(rpc: Rpc, lanes: list[str] | tuple[str, ...] = LANES, tag: str | None 
     if unknown:
         raise ValueError(f"Unknown coinjoin story lanes: {unknown}")
     chain = Chain(rpc, tag)
+    try:
+        chain.start()
+        return _build(chain, lanes)
+    finally:
+        rpc("setmocktime", [0])
+
+
+def _build(chain: Chain, lanes: list[str] | tuple[str, ...]) -> dict:
+    rpc = chain.rpc
     for exchange in ("exchange-a", "exchange-b"):
         rpc("sendtoaddress", [chain.address(exchange), "5"], chain.miner)
     chain.mine()
@@ -485,6 +515,4 @@ def build(rpc: Rpc, lanes: list[str] | tuple[str, ...] = LANES, tag: str | None 
         scenario["lanes"][name] = lane.describe()
     scenario["height"] = rpc("getblockcount")
     scenario["clock"] = chain.clock
-    if chain.clock < time.time():
-        rpc("setmocktime", [0])
     return scenario

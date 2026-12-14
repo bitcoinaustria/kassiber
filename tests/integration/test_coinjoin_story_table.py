@@ -8,6 +8,28 @@ from tests.integration import coinjoin_story as story
 
 
 class CoinjoinStoryTableTest(unittest.TestCase):
+    def test_core_transport_and_clock_cleanup(self):
+        for endpoint in ("http://127.0.0.1:18443", "http://[::1]:18443", "https://node.example"):
+            chain.Rpc(endpoint, "", "")
+        with self.assertRaises(ValueError):
+            chain.Rpc("http://node.example", "", "")
+        calls = []
+
+        def rpc(method, args=None):
+            calls.append((method, args))
+            if method == "createwallet":
+                raise RuntimeError("wallet setup failed")
+            return {"chain": "regtest", "time": 0}
+
+        with self.assertRaisesRegex(RuntimeError, "wallet setup failed"):
+            chain.build(rpc)
+        self.assertEqual(calls[-1], ("setmocktime", [0]))
+
+    def test_execution_error_is_not_a_passing_run(self):
+        results = {"plain/bitcoinrpc": {"lane": "plain", "backend": "bitcoinrpc", "failures": ["execution failed"]},
+                   "plain/electrum": {"lane": "plain", "backend": "electrum", "measured": story.targets("plain")}}
+        self.assertEqual(story.today_table(results), {"plain": {"execution": {"bitcoinrpc": "failed"}}})
+
     def test_both_backends_must_meet_every_target(self):
         self.assertEqual(set(story.LANE_SPECS), set(chain.LANES))
         for name in chain.LANES:
