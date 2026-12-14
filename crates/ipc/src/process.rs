@@ -56,6 +56,9 @@ pub struct ChildCommand {
     pub(crate) stdout: Stdio,
     pub(crate) stderr: Stdio,
     pub(crate) inherit: Vec<Inheritable>,
+    stdio_only: bool,
+    #[cfg(windows)]
+    pub(crate) sandboxed: bool,
     pub(crate) detach: bool,
 }
 
@@ -72,6 +75,9 @@ impl ChildCommand {
             stdout: Stdio::Inherit,
             stderr: Stdio::Inherit,
             inherit: Vec::new(),
+            stdio_only: false,
+            #[cfg(windows)]
+            sandboxed: false,
             detach: false,
         }
     }
@@ -162,9 +168,26 @@ impl ChildCommand {
         environment
     }
 
+    /// Launch the pipe-only extension worker in a capability-free Windows AppContainer.
+    #[cfg(windows)]
+    pub fn app_container(&mut self) -> &mut Self {
+        self.sandboxed = true;
+        self.stdio_only()
+    }
+
     /// Start the child.
     pub fn spawn(&mut self) -> io::Result<Child> {
+        if self.stdio_only && !self.inherit.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         imp::spawn(self)
+    }
+
+    /// Also exclude descriptors passed to the parent by its caller without
+    /// CLOEXEC. Windows already supplies an explicit handle list.
+    pub fn stdio_only(&mut self) -> &mut Self {
+        self.stdio_only = true;
+        self
     }
 }
 
@@ -318,12 +341,40 @@ mod imp {
             .stdout(stdio(command.stdout))
             .stderr(stdio(command.stderr));
         let inherit = command.inherit.clone();
+        let mut exclude = Vec::new();
+        if command.stdio_only {
+            // Snapshot before fork. Rust opens new descriptors with CLOEXEC.
+            let directory = if cfg!(target_os = "linux") {
+                "/proc/self/fd"
+            } else {
+                "/dev/fd"
+            };
+            for entry in std::fs::read_dir(directory)? {
+                let fd = entry?
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                if fd > 2 {
+                    exclude.push(fd);
+                }
+            }
+        }
         let detach = command.detach;
         // SAFETY: the closure runs between fork and exec and calls only
         // fcntl(2) and setsid(2), which are async-signal-safe; it allocates
         // nothing (the vector was moved in before fork).
         unsafe {
             child.pre_exec(move || {
+                for fd in &exclude {
+                    if libc::fcntl(*fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1 {
+                        let error = io::Error::last_os_error();
+                        // The enumeration directory itself is already gone.
+                        if error.raw_os_error() != Some(libc::EBADF) {
+                            return Err(error);
+                        }
+                    }
+                }
                 for fd in &inherit {
                     let flags = libc::fcntl(*fd, libc::F_GETFD);
                     if flags == -1
@@ -424,6 +475,22 @@ mod tests {
     fn only_listed_descriptors_cross_exec() {
         assert!(descriptor_open_in_child(true));
         assert!(!descriptor_open_in_child(false));
+    }
+
+    #[test]
+    fn stdio_only_excludes_even_a_callers_inheritable_descriptor() {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let file = tempfile::tempfile().unwrap();
+        // SAFETY: F_DUPFD creates a fresh descriptor owned by this test,
+        // intentionally without CLOEXEC. It refers to an empty temp file.
+        let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 64) };
+        assert!(fd >= 64);
+        // SAFETY: the successful duplication transferred unique ownership.
+        let _owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mut command = shell(&format!("[ ! -e /dev/fd/{fd} ]"));
+        command.stdio_only().env_clear();
+        assert!(command.spawn().unwrap().wait().unwrap().success());
+        assert!(command.inherit(fd).spawn().is_err());
     }
 
     #[test]

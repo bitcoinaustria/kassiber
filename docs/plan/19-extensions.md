@@ -1,13 +1,25 @@
 # Extensions
 
-Status: proposed 2026-09-29. On 2026-09-30 the owner decided the
-contribution policy and the removal of the general ledger and device sync.
-Both removals are implemented; everything else is a proposal. Tasks move to
-[TODO.md](../../TODO.md) as each step is accepted; see
-[open decisions](#open-decisions). The code tiers, the repository layout and
-the test setup below assume a Python core, which
-[plan 22](22-python-removal.md) removed; they need redesigning for the Rust
-backend before any step is accepted.
+Status 2026-12-13. The [Rust SDK and offline WebAssembly host](../reference/extensions.md)
+implement CLI actions. The contribution policy and removals below
+remain in force. The earlier Python design is historical.
+
+## Implemented Rust model
+
+The `kassiber-extension-sdk` crate defines the guest contract, and
+`kassiber-extensions` validates and runs packages in a dedicated worker
+with a fresh Wasmi store. The parent checks manifests, enforces grants and
+validates responses. The CLI supplies the selected file or explicitly selected fields from the transaction reader. An explicit package hash and
+command select an installed action once. No user code is linked into core.
+Authors build applications in their own repositories.
+
+Extension assets have namespaced keys and exact integer quantities. The
+[book contract](24-crypto-assets.md) still applies. Stocks and other securities
+stay in the preview. Only a separate generic import can write a reviewed crypto
+draft. No extension changes custody, ownership, pricing authority or tax policy.
+
+The remainder records the original proposal and its rationale. The Rust API
+reference supersedes the Python packaging, language, sandbox and lifecycle sketches.
 
 ## Direction
 
@@ -21,7 +33,7 @@ Extensions must not weaken the product guarantees: no egress before consent,
 fail-closed custody, redacted agent projections, watch-only operation, and one
 accounting decision shared by the CLI, desktop and AI.
 
-## Current state
+## Historical baseline
 
 Audit at `a5f8aa41`, rechecked against `cea200b8` for BTCPay, offline mode
 and the transaction graph:
@@ -408,7 +420,7 @@ use exact base units.
    Only then announce extension support.
 7. Move Austria.
 
-## Open decisions
+## Original design questions (resolved for the CLI by the Rust model)
 
 - The language, packaging and test setup of bundled and installed extensions
   now that the backend is Rust only ([plan 22](22-python-removal.md)).

@@ -1,0 +1,187 @@
+//! CLI transport only. The extension host owns validation and execution.
+use crate::argparse::Namespace;
+use kassiber_envelope::{dict, get, s, AppError};
+use kassiber_extensions::{
+    registry,
+    sdk::{Input, Observation, Scope},
+};
+use kassiber_pyjson::Value;
+use kassiber_runtime::store::Book;
+use kassiber_transactions::listing::Options;
+use std::path::Path;
+
+pub fn direct(command: &str) -> bool {
+    command.starts_with("ext.") && !crate::describe::needs_database(command)
+}
+
+fn error(message: &'static str) -> AppError {
+    AppError::new("extension_error", message)
+}
+
+fn argument<'a>(ns: &'a Namespace, key: &str) -> Result<&'a str, AppError> {
+    ns.text(key)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| error("Expected a non-empty extension argument"))
+}
+
+macro_rules! payload {
+    ($value:expr) => {{
+        let text = serde_json::to_string(&$value).map_err(|_| error("Cannot serialize preview"))?;
+        kassiber_pytext::loads(&text).map_err(|_| error("Cannot encode preview"))
+    }};
+}
+
+pub fn execute(
+    command: &str,
+    ns: &Namespace,
+    _stdin: &mut dyn std::io::Read,
+) -> Result<Value, AppError> {
+    let dir = || argument(ns, "directory").map(Path::new);
+    let file = || argument(ns, "file").map(Path::new);
+    let pin = || argument(ns, "sha256");
+    match command {
+        "ext.new" => {
+            registry::scaffold(dir()?, Path::new(argument(ns, "sdk")?)).map_err(error)?;
+            Ok(dict([("created", Value::Bool(true))]))
+        }
+        "ext.list" => Ok(dict([(
+            "installed",
+            Value::List(
+                registry::list(dir()?)
+                    .map_err(error)?
+                    .iter()
+                    .map(|p| s(p.as_str()))
+                    .collect(),
+            ),
+        )])),
+        "ext.uninstall" => {
+            registry::uninstall(dir()?, pin()?).map_err(error)?;
+            Ok(dict([("removed", s(pin()?))]))
+        }
+        "ext.validate" => payload!(registry::inspect(file()?).map_err(error)?.inspect()),
+        "ext.install" => payload!(registry::install(dir()?, file()?, pin()?)
+            .map_err(error)?
+            .inspect()),
+        "ext.run" | "ext.test" => {
+            let extension = if command == "ext.test" {
+                registry::inspect(file()?)
+            } else {
+                registry::load(dir()?, pin()?)
+            }
+            .map_err(error)?;
+            let name = argument(ns, "action")?;
+            let input = match ns.text("input") {
+                None => Input::None,
+                Some(path) => {
+                    extension.action(name, Scope::File).map_err(error)?;
+                    registry::input(Path::new(path)).map_err(error)?
+                }
+            };
+            payload!(extension.run(name, input).map_err(error)?)
+        }
+        _ => Err(error("Unknown extension command")),
+    }
+}
+
+pub fn report(book: &mut dyn Book, ns: &Namespace) -> Result<Value, AppError> {
+    let extension = registry::load(
+        Path::new(argument(ns, "directory")?),
+        argument(ns, "sha256")?,
+    )
+    .map_err(error)?;
+    let name = argument(ns, "action")?;
+    let grant = extension
+        .authorize_wallet(name, argument(ns, "fields")?, ns.flag("allow_artifact"))
+        .map_err(error)?;
+    for key in ["workspace", "profile", "wallet"] {
+        argument(ns, key)?;
+    }
+    let page = book.transactions(
+        ns.get("workspace"),
+        ns.get("profile"),
+        &Options {
+            wallet: Some(argument(ns, "wallet")?.into()),
+            limit: Some(1000),
+            start: ns.text("start").map(str::to_owned),
+            end: ns.text("end").map(str::to_owned),
+            order: Some("asc".into()),
+            ..Options::default()
+        },
+    )?;
+    if get(&page, "has_more") != Some(&Value::Bool(false)) {
+        return Err(error(
+            "More than 1000 observations, narrow --start and --end",
+        ));
+    }
+    let Some(Value::List(rows)) = get(&page, "records") else {
+        return Err(error("Missing wallet data"));
+    };
+    let observations = rows.iter().map(project).collect::<Result<Vec<_>, _>>()?;
+    payload!(grant.run(observations).map_err(error)?)
+}
+
+fn project(row: &Value) -> Result<Observation, AppError> {
+    let invalid = || error("Unsupported wallet observation");
+    let text = |key| match get(row, key) {
+        Some(Value::Str(v)) => v.as_str().map(str::to_owned).ok_or_else(invalid),
+        _ => Err(invalid()),
+    };
+    let integer = |key| match get(row, key) {
+        Some(Value::Int(v)) => Ok(v.to_string()),
+        _ => Err(invalid()),
+    };
+    let Some(Value::Bool(excluded)) = get(row, "excluded") else {
+        return Err(invalid());
+    };
+    Ok(Observation {
+        occurred_at: Some(text("occurred_at")?),
+        asset: Some(text("asset")?),
+        direction: Some(text("direction")?),
+        amount_msat: Some(integer("amount_msat")?),
+        fee_msat: Some(integer("fee_msat")?),
+        excluded: Some(*excluded),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wallet_fields_are_an_exact_allowlist() {
+        let row = kassiber_pytext::loads(
+            r#"{
+            "occurred_at":"2026-03-01T10:00:00Z","asset":"BTC","direction":"inbound",
+            "amount_msat":9007199254740993,"amount":90071.99,"fee_msat":7,"excluded":true,
+            "external_id":"private","note":"private","wallet":"private","raw_json":"private",
+            "tags":["private"],"pricing_external_ref":"private","description":"private"
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(project(&row).unwrap()).unwrap(),
+            serde_json::json!({
+                "occurred_at":"2026-03-01T10:00:00Z","asset":"BTC","direction":"inbound",
+                "amount_msat":"9007199254740993","fee_msat":"7","excluded":true
+            })
+        );
+    }
+    #[test]
+    fn only_a_wallet_report_uses_a_book_and_no_extension_is_an_agent_tool() {
+        let leaves = crate::describe::leaves()
+            .into_iter()
+            .map(|l| l.dotted())
+            .filter(|name| name.starts_with("ext."))
+            .collect::<Vec<_>>();
+        assert!(leaves.iter().any(|name| name == "ext.prompt"));
+        assert!(leaves.iter().any(|name| name == "ext.report"));
+        for name in leaves {
+            assert_eq!(direct(&name), name != "ext.report");
+            assert!(kassiber_ai::get_tool(&name).is_none());
+            assert!(
+                kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(name.as_str()))
+                    .is_none()
+            );
+            assert!(kassiber_runtime::capabilities::daemon_capability(&name).is_none());
+        }
+    }
+}

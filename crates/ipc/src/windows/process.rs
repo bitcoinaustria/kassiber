@@ -285,15 +285,20 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     }
     let _restore = Restore(&marked);
 
+    let container = command
+        .sandboxed
+        .then(crate::sandbox::windows::Container::new)
+        .transpose()?;
+    let count = if container.is_some() { 2 } else { 1 };
     let mut size = 0usize;
     // SAFETY: the size query writes only `size`.
     unsafe {
-        InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+        InitializeProcThreadAttributeList(ptr::null_mut(), count, 0, &mut size);
     }
     let mut storage = vec![0usize; size.div_ceil(size_of::<usize>()).max(1)];
     let list: LPPROC_THREAD_ATTRIBUTE_LIST = storage.as_mut_ptr().cast();
     // SAFETY: `storage` holds at least `size` aligned bytes.
-    if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
+    if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) } == 0 {
         return Err(last_error("InitializeProcThreadAttributeList failed"));
     }
     struct List(LPPROC_THREAD_ATTRIBUTE_LIST);
@@ -304,6 +309,9 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
         }
     }
     let _list = List(list);
+    if let Some(sandbox) = &container {
+        sandbox.attach(list)?;
+    }
     // SAFETY: `handles` outlives CreateProcessW below.
     if unsafe {
         UpdateProcThreadAttribute(
@@ -334,8 +342,21 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     let mut command_line = list2cmdline(&arguments);
     command_line.push(0);
     let environment = environment_block(command);
+    // The isolated worker reuses the running image with a cleared environment.
+    // Pass that absolute path directly instead of searching for argv[0].
+    let image = if command.sandboxed {
+        if !std::path::Path::new(&command.program).is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Some(wide(&command.program))
+    } else {
+        None
+    };
     let directory = command.cwd.as_ref().map(|cwd| wide(cwd.as_os_str()));
     let mut flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    if command.sandboxed {
+        flags |= windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    }
     if command.detach {
         flags |= DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     }
@@ -345,7 +366,7 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     // by this function; the handle list holds only open handles.
     let created = unsafe {
         CreateProcessW(
-            ptr::null(),
+            image.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
             command_line.as_mut_ptr(),
             ptr::null(),
             ptr::null(),

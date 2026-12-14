@@ -499,6 +499,33 @@ that storage protocol, the preference reader stays fresh. Trust selection and
 redirect behavior are documented in that reference; no failed TLS/proxy route
 falls back to a different route or weaker trust.
 
+## Offline WebAssembly extensions
+
+The [extension host](extensions.md) runs only on explicit CLI actions.
+Validation and installation execute no guest code. The interpreter supplies no
+imports, WASI, filesystem, clock, credentials, subprocess or networking. There
+is no startup scan, automatic update check, AI or MCP dispatch. CLI installation
+stores only the module bytes in the selected directory.
+Hash checks detect changes but do not authenticate publishers. A fresh
+[worker process](extensions.md#worker-isolation) handles Wasm parsing,
+compilation and execution. Book access, secret handling, permission checks
+and writes remain in the parent. Linux x86-64 and ARM64 also require a
+kernel-enforced system call allowlist. macOS requires a deny-by-default
+Seatbelt profile. Windows requires a capability-free AppContainer, a
+single-process job and process mitigations. The host fails closed when
+required restrictions cannot be installed. These layers reduce the impact
+of interpreter bugs. They cannot establish that an extension is honest.
+
+A file action receives every byte of the file the user supplies. A wallet
+action receives only explicitly granted fields from one requested window.
+The host requires an exact match between the action's field list and the
+user's one-time grant. Wallet file outputs require a separate
+`--allow-artifact` on every invocation. The
+module can repeat or misrepresent those values in its output. Treat the results
+and request hashes as sensitive. Saved previews and drafts are plaintext
+outside SQLCipher. Only an explicit ordinary import adds reviewed rows to the
+book. Uninstalling removes the package alone.
+
 ## Local storage
 
 Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to

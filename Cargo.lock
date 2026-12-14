@@ -2519,6 +2519,8 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extension-sdk",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-journals",
@@ -2610,6 +2612,7 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-mcp",
@@ -2705,6 +2708,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-extension-sdk"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kassiber-extensions"
+version = "0.1.0"
+dependencies = [
+ "kassiber-extension-sdk",
+ "kassiber-ipc",
+ "kassiber-wallets",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "wasmi",
+ "wasmparser",
+]
+
+[[package]]
 name = "kassiber-imports"
 version = "0.1.0"
 dependencies = [
@@ -2719,6 +2748,7 @@ dependencies = [
 name = "kassiber-ipc"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde_json",
  "tempfile",

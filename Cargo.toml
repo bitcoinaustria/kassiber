@@ -16,6 +16,8 @@ members = [
   "crates/daemon",
   "crates/diagnostics",
   "crates/envelope",
+  "crates/extension-sdk",
+  "crates/extensions",
   "crates/kassiber",
   "crates/imports",
   "crates/journals",

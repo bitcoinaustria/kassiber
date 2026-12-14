@@ -18305,6 +18305,7 @@ name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
+| `ext` commands | [WebAssembly SDK](extensions.md) with file actions and explicit wallet reports | `crates/kassiber/tests/extensions.rs`, `crates/extensions/src/tests.rs`, `crates/runtime/tests/capabilities.rs` |
 | `wallets sync-bitpanda --backend B [--wallet W]` runs the [Bitpanda](bitpanda.md) API sync; Python refuses it as an invalid choice (usage error, exit 2) | Bitpanda is Rust only | `exchange_api/tests/bitpanda_api.rs`, `tests/test_rust_bitpanda_api.py`, `tests/test_python_rust_only_bitpanda.py` |
 | `wallets` usage and invalid-choice errors list `sync-bitpanda` after `sync-binance`; `commands describe` adds the leaf (described as `sync-binance` is, capability `operator`) | the CLI must not hide a command it serves | `crates/runtime/tests/capabilities.rs`, `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
 | `wallets import-binance-history --wallet W --file F` imports Binance's Transaction History CSV ([imports](imports.md#binance-transaction-history-csv)); `wallets` usage lists it after `import-river`, and `commands describe` describes it as `import-river` is (capability `operator`) | the export is read only by the Rust exchange contract | `crates/wallets/src/file_import/tests/binance_history.rs`, `crates/runtime/tests/capabilities.rs` |
