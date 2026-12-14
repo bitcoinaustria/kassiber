@@ -205,8 +205,11 @@ instrument. Sum and valuation arithmetic use arbitrary-size integers.
 ### Worker isolation
 
 The host starts a fresh copy of the running Kassiber binary for each validation
-and execution. It uses two anonymous pipes, a cleared environment, no inherited
-user descriptors and discarded stderr. The worker enters before book setup.
+and execution. It uses two anonymous pipes, no inherited user descriptors
+and discarded stderr. The parent clears the environment. On Windows it
+passes only system, profile, application data and temporary directory
+variables for AppContainer startup. Wasm cannot read them. The worker
+enters before book setup.
 It receives module bytes and, for execution, the selected request. The host
 checks the returned manifest, enforces permissions, validates results and
 performs any approved writes. A worker failure or 15-second deadline aborts

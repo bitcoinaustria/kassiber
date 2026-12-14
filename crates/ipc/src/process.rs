@@ -172,6 +172,24 @@ impl ChildCommand {
     #[cfg(windows)]
     pub fn app_container(&mut self) -> &mut Self {
         self.sandboxed = true;
+        // Windows resolves the package profile and redirects its application
+        // data and temporary directories during CreateProcessW. Do not copy
+        // PATH, the parent's application settings, or provider credentials.
+        self.env_clear();
+        for key in [
+            "SystemRoot",
+            "SystemDrive",
+            "WINDIR",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                self.env(key, value);
+            }
+        }
         self.stdio_only()
     }
 
