@@ -944,7 +944,12 @@ impl Acquisition {
                 let mut active_indices = Vec::new();
                 let mut active_params = Vec::new();
                 for (idx, (script, hash)) in scripts.iter().zip(&hashes).enumerate() {
-                    if !script["status"].is_null() {
+                    let has_history = script["history"].as_array().is_some_and(|h| !h.is_empty())
+                        || entries
+                            .get(hash)
+                            .and_then(Value::as_object)
+                            .is_some_and(|m| !m.is_empty());
+                    if !script["status"].is_null() || has_history {
                         active_indices.push(idx);
                         active_params.push(json!([hash]));
                     }
@@ -1442,6 +1447,68 @@ mod tests {
                 "network_egress_disabled"
             );
         }
+    }
+
+    #[test]
+    fn electrum_null_status_with_raced_history_still_queries_listunspent() {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(7_500),
+                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
+            }],
+        };
+        let id = tx.compute_txid().to_string();
+        let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+        let response =
+            |req_id: u64, result: Value| format!("{}\n", json!({"id": req_id, "result": result}));
+        // Prior checkpoint had a non-null status so `get_history` runs even
+        // though `scripthash.subscribe` returned `null`; a mempool receipt then
+        // arrives before `get_history`. Acquisition must still query
+        // `listunspent` so history and UTXO inventory stay consistent.
+        let hash = script_hash("51").unwrap();
+        let checkpoint = json!({
+            "electrum_scripthash_statuses": { hash: "old-status" }
+        });
+        let server = FakeElectrum::sessions(vec![vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (1, response(2, json!({"height": 5, "hex": "00".repeat(80)}))),
+            (1, response(3, Value::Null)),
+            (1, response(4, json!([{"tx_hash": id, "height": 0}]))),
+            (1, response(5, json!(raw_tx))),
+            (1, response(6, json!({"height": 5, "hex": "00".repeat(80)}))),
+            (
+                1,
+                response(
+                    7,
+                    json!([{"tx_hash": id, "tx_pos": 0, "value": 7_500, "height": 0}]),
+                ),
+            ),
+        ]])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind": "electrum", "url": server.url()}),
+            &targets(),
+            "fixture",
+            &checkpoint,
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let actual = run(&a).unwrap();
+        assert!(
+            server
+                .requests()
+                .iter()
+                .any(|r| r.contains("blockchain.scripthash.listunspent")),
+            "{:?}",
+            server.requests()
+        );
+        assert_eq!(actual["scripts"][0]["utxos"][0]["tx_hash"], id);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["value"], 7_500);
     }
 }
 
