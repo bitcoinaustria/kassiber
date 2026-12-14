@@ -4,6 +4,7 @@
 
 ### Added
 
+- Run local WebAssembly extensions from the CLI for file processing, portfolio previews, import drafts, and scoped wallet reports. Build extensions with the Rust SDK ([#1032](https://github.com/bitcoinaustria/kassiber/pull/1032)).
 - Connect an existing Bitcoin node or install and manage Bitcoin Core 32.1 from desktop setup ([#1035](https://github.com/bitcoinaustria/kassiber/pull/1035)).
 - Trace deposits through CoinJoin and Payjoin and export a minimal source-of-funds statement with optional payment-path detail ([#1008](https://github.com/bitcoinaustria/kassiber/pull/1008)).
 - Compare book-wide and per-wallet cost basis without changing the active tax profile. Journals now apply a configurable cached-rate age limit, which defaults to 24 hours and may require affected journals to be rebuilt ([#1029](https://github.com/bitcoinaustria/kassiber/pull/1029)).
