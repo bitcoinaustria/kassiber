@@ -1120,3 +1120,63 @@ fn core_batch_call_packs_read_only_rpcs_preserves_order_and_isolates_item_errors
         &json!({"method": "getblockheader", "slot": 2})
     );
 }
+
+#[test]
+fn core_batch_call_bisects_oversized_responses() {
+    let seen_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+    let seen = seen_sizes.clone();
+    let pad = "x".repeat(200);
+    let server = kassiber_net::test_support::HandledProvider::start(move |request| {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        if let Some(batch) = payload.as_array() {
+            seen.lock().unwrap().push(batch.len());
+            let replies: Vec<Value> = batch
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item["id"],
+                        "result": {"tx": item["params"][0], "pad": pad},
+                        "error": null
+                    })
+                })
+                .collect();
+            (200, Value::Array(replies).to_string())
+        } else {
+            seen.lock().unwrap().push(1);
+            (
+                200,
+                json!({
+                    "id": payload["id"],
+                    "result": {"tx": payload["params"][0], "pad": pad},
+                    "error": null
+                })
+                .to_string(),
+            )
+        }
+    })
+    .unwrap();
+    let config = backend(server.base(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let client = CoreClient::new(config, gate(Offline::Online), "fixture");
+
+    // Combined 2-item batch body (~500 bytes) exceeds the 300-byte cap and
+    // hits `kassiber_net::Error::ResponseTooLarge`; batching must bisect into
+    // two singleton calls and return both results in order.
+    let results = client
+        .batch_call_checked_with_cap(
+            &[
+                ("gettransaction", json!(["tx0", true, true])),
+                ("gettransaction", json!(["tx1", true, true])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            300,
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(*seen_sizes.lock().unwrap(), vec![2, 1, 1]);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].as_ref().unwrap()["tx"], "tx0");
+    assert_eq!(results[1].as_ref().unwrap()["tx"], "tx1");
+}

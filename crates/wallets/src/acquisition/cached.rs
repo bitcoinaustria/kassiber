@@ -380,6 +380,42 @@ impl Acquisition {
                     let after = client.get_json_checked(&path, Some(consent), deadline, &|| {
                         control.check(deadline)
                     })?;
+                    let need_chain =
+                        !fetch_chain && after["chain_stats"]["tx_count"].as_u64() != Some(0);
+                    let need_mempool =
+                        !fetch_mempool && after["mempool_stats"]["tx_count"].as_u64() != Some(0);
+                    let (history, after) = if need_chain || need_mempool {
+                        let extra = esplora_history_parts(
+                            &client,
+                            &path,
+                            self.max_pages,
+                            need_chain,
+                            need_mempool,
+                            consent,
+                            deadline,
+                            control,
+                        )?;
+                        let mut merged = history;
+                        let mut seen: BTreeSet<String> = merged
+                            .iter()
+                            .filter_map(|tx| tx["txid"].as_str().map(str::to_owned))
+                            .collect();
+                        for tx in extra {
+                            if tx["txid"]
+                                .as_str()
+                                .is_none_or(|id| seen.insert(id.to_owned()))
+                            {
+                                merged.push(tx);
+                            }
+                        }
+                        let after =
+                            client.get_json_checked(&path, Some(consent), deadline, &|| {
+                                control.check(deadline)
+                            })?;
+                        (merged, after)
+                    } else {
+                        (history, after)
+                    };
                     Ok((script_index, hash.clone(), history, after))
                 },
             )?;
@@ -1509,6 +1545,79 @@ mod tests {
         );
         assert_eq!(actual["scripts"][0]["utxos"][0]["tx_hash"], id);
         assert_eq!(actual["scripts"][0]["utxos"][0]["value"], 7_500);
+    }
+
+    #[test]
+    fn esplora_mempool_tx_confirmed_before_history_fetches_chain_section() {
+        let txid = "aa".repeat(32);
+        let tip = "bb".repeat(32);
+        let hash = esplora_query_hash("51").unwrap();
+        let before_stats = json!({
+            "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0}
+        });
+        let confirmed_stats = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 9_000}],
+            "status": {"confirmed": true, "block_height": 12, "block_time": 1_700_000_000}
+        });
+        // Discovery observed the tx in the mempool (`chain_stats.tx_count == 0`),
+        // then it confirmed before history ran: `/txs/mempool` is now empty and
+        // `after` reports `chain_stats.tx_count == 1`. Acquisition must fetch
+        // `/txs/chain` so the tx and its UTXO stay consistent.
+        let server = FakeProvider::replies(vec![
+            (200, "12".into()),
+            (200, tip.clone()),
+            (200, "[]".into()),                  // /txs/mempool (now empty)
+            (200, confirmed_stats.to_string()),  // after #1 (chain_stats flipped 0 -> 1)
+            (200, json!([tx.clone()]).to_string()), // /txs/chain retry
+            (200, confirmed_stats.to_string()),  // after #2
+            (200, "12".into()),                  // depth tip height
+            (
+                200,
+                json!([{"txid": txid, "vout": 0, "value": 9_000, "status": {"confirmed": true, "block_height": 12}}])
+                    .to_string(),
+            ),
+        ])
+        .unwrap();
+        let backend = json!({"kind": "esplora", "name": "fixture", "url": server.base()});
+        let a = Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            esplora_tip_hash: Some(Some(tip)),
+            esplora_stats: HashMap::from([(hash, before_stats)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(actual["transactions"][&txid], tx);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["txid"], txid);
+        assert!(server.requests().iter().any(|r| r.contains("/txs/chain")));
     }
 }
 

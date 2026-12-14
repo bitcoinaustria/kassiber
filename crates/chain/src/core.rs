@@ -74,6 +74,11 @@ fn is_replay_safe(method: &str) -> bool {
     .contains(&method)
 }
 
+fn is_response_too_large(error: &AppError) -> bool {
+    error.code == "protocol_error"
+        && error.message == kassiber_net::Error::ResponseTooLarge.to_string()
+}
+
 fn is_rpc_item_error(error: &AppError) -> bool {
     error
         .details
@@ -273,13 +278,14 @@ impl CoreClient {
         let chunk_size = backend.batch_size().clamp(1, 100);
         let mut results = Vec::with_capacity(requests.len());
         for chunk in requests.chunks(chunk_size) {
-            self.batch_chunk(
+            self.batch_chunk_with_cap(
                 chunk,
                 wallet,
                 &url,
                 &auth,
                 consent,
                 deadline,
+                CORE_HISTORY_LIMIT,
                 check,
                 &mut results,
             )?;
@@ -287,8 +293,40 @@ impl CoreClient {
         Ok(results)
     }
 
+    #[cfg(test)]
+    pub(crate) fn batch_call_checked_with_cap(
+        &self,
+        requests: &[(&str, Value)],
+        wallet: Option<&str>,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        cap: usize,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<Result<Value>>> {
+        let backend = &self.http.backend;
+        let url = wallet
+            .filter(|w| !w.is_empty())
+            .map(|w| config::append_path(&backend.url, &format!("wallet/{}", segment(w))))
+            .transpose()?
+            .unwrap_or_else(|| backend.url.clone());
+        let auth = self.cached_auth()?;
+        let mut results = Vec::with_capacity(requests.len());
+        self.batch_chunk_with_cap(
+            requests,
+            wallet,
+            &url,
+            &auth,
+            consent,
+            deadline,
+            cap,
+            check,
+            &mut results,
+        )?;
+        Ok(results)
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn batch_chunk(
+    fn batch_chunk_with_cap(
         &self,
         chunk: &[(&str, Value)],
         wallet: Option<&str>,
@@ -296,6 +334,7 @@ impl CoreClient {
         auth: &str,
         consent: Option<&Consent>,
         deadline: Instant,
+        cap: usize,
         check: &dyn Fn() -> Result<()>,
         results: &mut Vec<Result<Value>>,
     ) -> Result<()> {
@@ -344,15 +383,19 @@ impl CoreClient {
                     .map(|r| r.body(payload_bytes.clone()).retry_read_only_rpc())
                     .map_err(|e| e.app_error())
             },
-            CORE_HISTORY_LIMIT,
+            cap,
             check,
         ) {
             Ok(response) => response,
-            Err(error) if error.code == "response_too_large" && chunk.len() > 1 => {
+            Err(error) if is_response_too_large(&error) && chunk.len() > 1 => {
                 let mid = chunk.len() / 2;
                 let (left, right) = chunk.split_at(mid);
-                self.batch_chunk(left, wallet, url, auth, consent, deadline, check, results)?;
-                self.batch_chunk(right, wallet, url, auth, consent, deadline, check, results)?;
+                self.batch_chunk_with_cap(
+                    left, wallet, url, auth, consent, deadline, cap, check, results,
+                )?;
+                self.batch_chunk_with_cap(
+                    right, wallet, url, auth, consent, deadline, cap, check, results,
+                )?;
                 return Ok(());
             }
             Err(error) => return Err(error),
