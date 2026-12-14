@@ -32,8 +32,14 @@ fn btcpay(hits: Arc<Mutex<Vec<String>>>) -> HandledProvider {
                 200,
                 json!([{"id": "bark", "name": "Bark shop"}, {"id": "down", "name": "Barkd down"}]),
             ),
-            "/api/v1/stores/bark/payment-methods?onlyEnabled=true"
-            | "/api/v1/stores/down/payment-methods?onlyEnabled=true" => {
+            "/api/v1/stores/bark/payment-methods?onlyEnabled=true" => (
+                200,
+                json!([
+                    {"paymentMethodId": "BTC-LN", "enabled": true},
+                    {"paymentMethodId": "BTC-LNURL", "enabled": true}
+                ]),
+            ),
+            "/api/v1/stores/down/payment-methods?onlyEnabled=true" => {
                 (200, json!([{"paymentMethodId": "BTC-LN", "enabled": true}]))
             }
             "/api/v1/stores/bark/payment-methods/BTC-ARK/wallet" => (
@@ -175,6 +181,27 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     save_backend(root, server.base());
     assert!(hits.lock().unwrap().is_empty(), "configuring asks nothing");
 
+    for action in ["wallet_source", "payment_ledger"] {
+        let response = daemon_setup(
+            root,
+            json!({
+                "mode": "account",
+                "label": "Shop",
+                "backend": "shop",
+                "sync_provenance": false,
+                "routes": [
+                    {"store_id": "bark", "payment_method_id": "BTC-ARK", "action": action},
+                    {"store_id": "bark", "payment_method_id": "BTC-LNURL", "action": "payment_ledger"},
+                ],
+            }),
+        );
+        assert_eq!(response["error"]["code"], "conflict", "{response}");
+        assert_eq!(
+            response["error"]["details"]["reason"], "bark_lightning_route_conflict",
+            "{response}"
+        );
+    }
+
     let plan = kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
     let bark = method(&plan, "bark", "BTC-ARK");
     assert_eq!(bark["enabled"], false);
@@ -184,11 +211,20 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
         bark["recommendation"]["reason"], "import_bark_wallet_history",
         "{bark}"
     );
-    // barkd down: offered with its error, kept as a ledger that switches to
-    // the Bark wallet once it answers.
+    for id in ["BTC-LN", "BTC-LNURL"] {
+        let lightning = method(&plan, "bark", id);
+        assert_eq!(
+            lightning["recommendation"]["action"], "provenance_only",
+            "{lightning}"
+        );
+        assert_eq!(lightning["actions"]["payment_ledger"]["available"], true);
+    }
+    // Keep booking the listed Lightning rail during the outage. A Bark
+    // ledger remains available if the operator chooses it explicitly.
     let down = method(&plan, "down", "BTC-ARK");
     assert_eq!(down["wallet_history_error"], "unavailable", "{down}");
-    assert_eq!(down["recommendation"]["action"], "payment_ledger", "{down}");
+    assert_eq!(down["recommendation"]["action"], "skip", "{down}");
+    assert_eq!(down["actions"]["payment_ledger"]["available"], true);
     assert_eq!(
         down["actions"]["wallet_source"]["reason"], "bark_wallet_history_unavailable",
         "{down}"
@@ -203,8 +239,7 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
             "shop",
             "--label",
             "Shop",
-            "--route",
-            "bark:BTC-ARK=wallet_source",
+            "--recommended",
             "--no-sync",
         ],
         None,
@@ -217,6 +252,23 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     );
     assert_eq!(sources[0]["config"]["store_id"], "bark", "{applied}");
     assert_eq!(sources[0]["config"]["network"], "regtest", "{applied}");
+    let ledgers = applied["payment_ledgers"].as_array().unwrap();
+    assert_eq!(ledgers.len(), 1, "{applied}");
+    assert_eq!(ledgers[0]["config"]["store_id"], "down", "{applied}");
+    assert_eq!(
+        ledgers[0]["config"]["payment_method_id"], "BTC-LN",
+        "{applied}"
+    );
+    let account_routes = applied["account_routes"].as_array().unwrap();
+    assert_eq!(account_routes.len(), 2, "{applied}");
+    for id in ["BTC-LN", "BTC-LNURL"] {
+        assert!(
+            account_routes
+                .iter()
+                .any(|route| route["store_id"] == "bark" && route["payment_method_id"] == id),
+            "{applied}"
+        );
+    }
     let asked = hits.lock().unwrap().clone();
     for store in ["bark", "down"] {
         let wallet = format!("/api/v1/stores/{store}/payment-methods/BTC-ARK/wallet");
@@ -260,6 +312,10 @@ fn a_store_with_a_lightning_ledger_requires_review_before_adding_bark() {
     );
     assert_eq!(
         method(&plan, "down", "BTC-ARK")["recommendation"]["action"],
+        "skip"
+    );
+    assert_eq!(
+        method(&plan, "down", "BTC-LN")["recommendation"]["action"],
         "payment_ledger"
     );
     for action in ["wallet_source", "payment_ledger"] {

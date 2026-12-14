@@ -36,6 +36,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "disabled" => "This payment method is disabled in BTCPay.",
         "lightning_settles_elsewhere" => "A Lightning node is already connected to this book, so Kassiber keeps these invoices as provenance and links them by payment hash. Choose the payment ledger if that node is not this store's.",
         "lightning_payment_ledger" => "Kassiber cannot watch this store's Lightning node or wallet directly, so it books BTCPay's settled payments and completed payouts as the balance.",
+        "lightning_bark_provenance" => "Kassiber can import this store's Bark wallet. Keep its Lightning invoices for reconciliation.",
         "plugin_payment_ledger" => "Plugin payment method: Kassiber books BTCPay's settled payments and completed payouts as the balance.",
         "plugin_rail" => "Plugin payment method in an unknown currency; invoices are kept as provenance.",
         "import_bark_wallet_history" => "Import the store's whole Bark wallet from BTCPay: payments, sends, refreshes and their fees.",
@@ -62,6 +63,15 @@ pub fn reason(code: &str) -> Option<&'static str> {
 
 fn reason_value(code: Option<&str>) -> Value {
     code.and_then(reason).map_or(Value::Null, s)
+}
+
+fn recommendation(action: &str, wallet: Value, why: &str) -> Value {
+    dict([
+        ("action", s(action)),
+        ("wallet", wallet),
+        ("reason", s(why)),
+        ("reason_text", reason_value(Some(why))),
+    ])
 }
 
 pub(crate) fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
@@ -776,31 +786,25 @@ fn lock_configured(actions: &mut Value, own: &[Value], other: &[Value]) {
     }
 }
 
-/// Bark history can adopt rows from an existing Lightning ledger, even an
-/// archived one. Setting up a new Bark balance needs a separate review.
-fn bark_ledger_conflict<'a>(
-    existing: &'a [Value],
-    proposed: &Value,
-    backend: &str,
-    action: &str,
-) -> Option<&'a Value> {
+fn adds_bark_balance(existing: &[Value], proposed: &Value, backend: &str, action: &str) -> bool {
     if field(proposed, "payment_method_id") != &s(methods::BARK_PAYMENT_METHOD_ID)
         || !["wallet_source", "payment_ledger"].contains(&action)
     {
-        return None;
+        return false;
     }
     let store = field(proposed, "store_id");
-    let reuses_bark = existing.iter().any(|route| {
+    !existing.iter().any(|route| {
         field(route, "store_id") == store
             && field(route, "backend") == &s(backend)
             && field(route, "payment_method_id") == &s(methods::BARK_PAYMENT_METHOD_ID)
             && field(route, "action") == &s(action)
             && !truthy(field(route, "deprecated"))
-    });
-    if reuses_bark {
-        return None;
-    }
-    existing.iter().find(|route| {
+    })
+}
+
+/// Bark history can adopt rows from a Lightning ledger, even an archived one.
+fn lightning_ledger_for_store<'a>(routes: &'a [Value], store: &Value) -> Option<&'a Value> {
+    routes.iter().find(|route| {
         field(route, "store_id") == store
             && field(route, "action") == &s("payment_ledger")
             && methods::ledger_group(&text(field(route, "payment_method_id"))).as_deref()
@@ -933,6 +937,7 @@ pub fn plan(
     // A ledger or Bark source takes the server's on-chain network (see the routes).
     let ambiguous_store = ambiguous_network(&s("bitcoin"), &detected_network(&public));
     let mut planned: Vec<String> = Vec::new();
+    let mut bark_history_stores = std::collections::BTreeSet::new();
     for index in order {
         let method = &mut methods_list[index];
         let store_id = text(field(method, "store_id"));
@@ -1032,9 +1037,10 @@ pub fn plan(
                 || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
-        if bark_method {
+        if bark_method && lightning_ledger_for_store(&existing, field(method, "store_id")).is_some()
+        {
             for action in ["wallet_source", "payment_ledger"] {
-                if bark_ledger_conflict(&existing, method, &backend_key, action).is_some() {
+                if adds_bark_balance(&existing, method, &backend_key, action) {
                     set(
                         &mut actions,
                         action,
@@ -1090,6 +1096,9 @@ pub fn plan(
             (action, why) = ("skip", "network_mismatch");
         } else if bark_method && field(method, "wallet_history_available") == &Value::Bool(true) {
             (action, why) = ("wallet_source", "import_bark_wallet_history");
+        } else if bark_method && !truthy(field(method, "enabled")) {
+            // An unlisted wallet with barkd down has no Ark checkout to book.
+            (action, why) = ("skip", "bark_wallet_history_unavailable");
         } else if bark_method {
             (action, why) = ("payment_ledger", "bark_payment_ledger");
         } else if rail != RAIL_ONCHAIN || !truthy(field(method, "sync_supported")) {
@@ -1142,19 +1151,31 @@ pub fn plan(
                 planned.push(f.clone());
             }
         }
+        if bark_method
+            && !truthy(field(method, "enabled"))
+            && action == "wallet_source"
+            && truthy(field(field(field(method, "actions"), action), "available"))
+        {
+            bark_history_stores.insert(store_id);
+        }
         set(
             method,
             "recommendation",
-            dict([
-                ("action", s(action)),
-                ("wallet", wallet),
-                ("reason", if why.is_empty() { Value::Null } else { s(why) }),
-                (
-                    "reason_text",
-                    reason_value((!why.is_empty()).then_some(why)),
-                ),
-            ]),
+            recommendation(action, wallet, why),
         );
+    }
+    // Keep an explicit ledger choice for a store that settles some Lightning
+    // elsewhere. The default must not ask two routes to book the same payments.
+    for method in &mut methods_list {
+        if field(field(method, "recommendation"), "reason") == &s("lightning_payment_ledger")
+            && bark_history_stores.contains(&text(field(method, "store_id")))
+        {
+            set(
+                method,
+                "recommendation",
+                recommendation("provenance_only", Value::Null, "lightning_bark_provenance"),
+            );
+        }
     }
     set(&mut public, "payment_methods", Value::List(methods_list));
     let own_existing: Vec<&Value> = existing
@@ -1437,22 +1458,31 @@ pub fn validate_routes(
     for route in routes {
         let action = text(field(route, "action"));
         let store = field(route, "store_id");
-        if let Some(ledger) = bark_ledger_conflict(&existing, route, &backend_key, &action) {
-            let code = "bark_ledger_review_required";
-            let wallet = field(ledger, "wallet");
-            return Err(conflict(
-                format!(
-                    "Store {} already has a Lightning payment ledger ('{}')",
-                    text(store),
-                    text(wallet)
-                ),
-                reason(code).unwrap_or_default(),
-                vec![
-                    ("reason", s(code)),
-                    ("existing_wallet", wallet.clone()),
-                    ("existing_backend", field(ledger, "backend").clone()),
-                ],
-            ));
+        if adds_bark_balance(&existing, route, &backend_key, &action) {
+            if let Some(ledger) = lightning_ledger_for_store(&existing, store) {
+                let code = "bark_ledger_review_required";
+                let wallet = field(ledger, "wallet");
+                return Err(conflict(
+                    format!(
+                        "Store {} already has a Lightning payment ledger ('{}')",
+                        text(store),
+                        text(wallet)
+                    ),
+                    reason(code).unwrap_or_default(),
+                    vec![
+                        ("reason", s(code)),
+                        ("existing_wallet", wallet.clone()),
+                        ("existing_backend", field(ledger, "backend").clone()),
+                    ],
+                ));
+            }
+            if lightning_ledger_for_store(routes, store).is_some() {
+                return Err(conflict(
+                    format!("Setup for store {} selects both Bark and Lightning balances", text(store)),
+                    "Choose one balance source. If a separate wallet settles some Lightning payments, sync Bark before adding that Lightning ledger.",
+                    vec![("reason", s("bark_lightning_route_conflict"))],
+                ));
+            }
         }
         for found in existing.iter().filter(|e| {
             !truthy(field(e, "deprecated"))
