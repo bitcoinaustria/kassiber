@@ -54,3 +54,20 @@ fn forms_reject_ambiguous_types_and_multiple_documents() {
     }
     assert!(Input::None.form().is_err());
 }
+
+#[test]
+fn typed_history_manifest_and_field_grant_round_trip() {
+    let source = include_str!("../../extensions/tests/fixtures/history.json");
+    let m: Manifest = serde_json::from_str(source).unwrap();
+    assert_eq!(
+        json!(m),
+        serde_json::from_str::<serde_json::Value>(source).unwrap()
+    );
+    let schema = m.records.unwrap();
+    let grant = schema.read("status").unwrap().grant();
+    assert!(grant.starts_with("selected:issue.key,"));
+    assert!(grant.contains("receive.msat"));
+    assert!(!grant.contains("customer"));
+    assert!(schema.read("list").unwrap().grant().starts_with("all:"));
+    assert!(schema.read("issue").is_none());
+}

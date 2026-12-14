@@ -173,6 +173,59 @@ fn scaffold_keeps_existing_files_and_matches_the_manifest_contract() {
 }
 
 #[test]
+fn journal_requires_declared_scope_approval_and_exact_history() {
+    use journal::{execute, Source};
+    let manifest = MANIFEST
+        .replace("none", "journal")
+        .replace("portfolio", "append");
+    assert!(Extension::validate(&module(
+        &MANIFEST.replace("portfolio", "append"),
+        b"",
+        &[0x42, 0]
+    ))
+    .is_err());
+    let app = guest(&manifest, json!({}));
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("private.age");
+    let other = home.path().join("different.age");
+    let key = "disposable passphrase";
+    let call = |path: &std::path::Path, bytes: &[u8], pass: &str, token: Option<&str>| {
+        execute(
+            &app,
+            "demo",
+            path,
+            Some(Source::Stream(&mut &bytes[..])),
+            pass,
+            token,
+            false,
+        )
+    };
+    assert!(call(
+        &home.path().join(".Kassiber-History.LOCK"),
+        b"first",
+        key,
+        None
+    )
+    .is_err());
+    let token = call(&file, b"first", key, None).unwrap().approval.unwrap();
+    assert!(call(&other, b"first", key, Some(&token)).is_err());
+    assert!(call(&file, b"second", key, Some(&token)).is_err());
+    assert!(call(&file, b"first", "", Some(&token)).is_err());
+    assert!(!file.exists() && !other.exists());
+    assert!(call(&file, b"first", key, Some(&token)).unwrap().applied);
+    let sealed = std::fs::read(&file).unwrap();
+    assert!(call(&file, b"first", key, Some(&token)).is_err());
+    assert!(call(&file, b"first", "incorrect", None).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), sealed);
+    let mut broken = sealed;
+    *broken.last_mut().unwrap() ^= 1;
+    std::fs::write(&file, &broken).unwrap();
+    assert!(call(&file, b"first", key, None).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), broken);
+    assert!(call(&other, &vec![0; MIB + 1], key, None).is_err());
+}
+
+#[test]
 fn grant_matches_exact_fields_and_omits_everything_else_on_the_wire() {
     let manifest = MANIFEST.replace(
         "\"none\"",
@@ -238,6 +291,22 @@ fn private_artifacts_require_a_separate_grant_on_every_call() {
     let grant = ext.authorize_wallet("demo", "asset", true).unwrap();
     assert!(grant.run(vec![]).unwrap().result.artifact.is_some());
     assert!(ext.authorize_wallet("demo", "asset", false).is_err());
+    let app = guest(
+        &MANIFEST
+            .replace("none", "journal")
+            .replace("portfolio", "artifact"),
+        json!({}),
+    );
+    assert!(app
+        .run("demo", Input::Journal(sdk::Journal::default()))
+        .is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("no-state");
+    let err = journal::execute(&app, "demo", &state, None, "test", None, false)
+        .err()
+        .unwrap();
+    assert!(err.contains("--allow-artifact"));
+    assert!(!state.exists());
 }
 
 #[test]

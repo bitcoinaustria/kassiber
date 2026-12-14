@@ -7,6 +7,9 @@ mod support;
 #[path = "../../extensions/tests/fixtures/wasm.rs"]
 mod wasm;
 
+const HISTORY: &str = include_str!("../../extensions/tests/fixtures/history.json");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../extensions/tests/fixtures/");
+
 fn page_module() -> Vec<u8> {
     wasm::reply(&json!({
         "api":1, "id":"test.pages", "publisher":"Test", "version":"1",
@@ -142,6 +145,324 @@ fn extension_lifecycle_with_a_disposable_book() {
         invoke(&["ext", "list", "--directory", dir])["installed"],
         json!([])
     );
+}
+
+#[test]
+fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
+    let mut desk = support::Desk::with_seed("extension-apps", None);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk.env
+        .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
+    desk.root = desk.base_path().join("no-book");
+    let modules = desk.base_path().join("modules");
+    let dir = modules.to_str().unwrap();
+    let run = |args: &[&str], ok: bool| {
+        let output = desk.run(args, b"disposable history secret\n");
+        assert_eq!(output.status.success(), ok, "{output:?}");
+        let mut reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if !ok {
+            assert_eq!(reply["error"]["code"], "extension_error", "{reply}");
+        }
+        reply["data"].take()
+    };
+    let wasm = desk.base_path().join("history.wasm");
+    std::fs::write(&wasm, wasm::reply(HISTORY, json!({}))).unwrap();
+    let install = |path: &std::path::Path| {
+        let file = path.to_str().unwrap();
+        let data = run(&["ext", "validate", "--file", file], true);
+        let pin = data["sha256"].as_str().unwrap();
+        run(
+            &[
+                "ext",
+                "install",
+                "--directory",
+                dir,
+                "--file",
+                file,
+                "--sha256",
+                pin,
+            ],
+            true,
+        );
+        pin.to_owned()
+    };
+    let invoice = install(&wasm);
+    let bills = desk.base_path().join("bills.age");
+    let manifest: kassiber_extension_sdk::Manifest = serde_json::from_str(HISTORY).unwrap();
+    let schema = manifest.records.unwrap();
+    let command = |pin: &str,
+                   state: &std::path::Path,
+                   action: &str,
+                   file: &str,
+                   approval: Option<&str>,
+                   ok: bool| {
+        let verb = if approval.is_some() {
+            "apply"
+        } else {
+            "preview"
+        };
+        let mut args = vec![
+            "ext",
+            verb,
+            "--directory",
+            dir,
+            "--sha256",
+            pin,
+            "--state",
+            state.to_str().unwrap(),
+            "--passphrase-fd",
+            "0",
+            "--action",
+            action,
+        ];
+        let grant = schema.read(action).map(|p| p.grant());
+        if let Some(g) = grant.as_deref().filter(|_| pin == invoice) {
+            args.extend(["--grant", g]);
+        }
+        if !file.is_empty() {
+            args.extend(["--input", file]);
+        }
+        if let Some(token) = approval {
+            args.extend(["--approval", token]);
+        }
+        run(&args, ok)
+    };
+    let append = |pin: &str, state: &std::path::Path, action: &str, file: &str| {
+        let preview = command(pin, state, action, file, None, true);
+        let token = preview["approval"].as_str().unwrap();
+        assert_eq!(preview["applied"], false);
+        if !state.exists() {
+            command(pin, state, action, file, Some("incorrect"), false);
+            assert!(!state.exists());
+        }
+        let applied = command(pin, state, action, file, Some(token), true);
+        assert_eq!(applied["applied"], true);
+        assert_eq!(applied["result"], preview["result"]);
+        applied
+    };
+    let issue = &*format!("{FIXTURES}issue.json");
+    let partial = &*format!("{FIXTURES}partial.json");
+    let select = &*format!("{FIXTURES}select.json");
+    let preview = command(&invoice, &bills, "issue", issue, None, true);
+    assert_eq!(
+        preview["proposed"]["data"]["customer"],
+        "Orchard Books, Graz"
+    );
+    assert_eq!(preview["disclosed_records"], 0);
+    command(
+        &invoice,
+        &bills,
+        "issue",
+        issue,
+        preview["approval"].as_str(),
+        true,
+    );
+    let first = command(&invoice, &bills, "status", select, None, true);
+    let mut other: Value = serde_json::from_slice(&std::fs::read(issue).unwrap()).unwrap();
+    other["key"] = json!("other");
+    other["number"] = json!("other-number");
+    other["customer"] = json!("Unrelated customer");
+    let other_path = desk.base_path().join("other.json");
+    std::fs::write(&other_path, other.to_string()).unwrap();
+    append(&invoice, &bills, "issue", other_path.to_str().unwrap());
+    let after = command(&invoice, &bills, "status", select, None, true);
+    assert_eq!(first["request_sha256"], after["request_sha256"]);
+    assert_eq!(after["disclosed_records"], 1);
+    let html = desk.base_path().join("invoice.html");
+    let terms = desk.base_path().join("terms.json");
+    std::fs::write(
+        &terms,
+        include_bytes!("../../extensions/tests/fixtures/confirm-terms.json"),
+    )
+    .unwrap();
+    let mut print = vec![
+        "ext",
+        "share",
+        "--state",
+        bills.to_str().unwrap(),
+        "--passphrase-fd",
+        "0",
+        "--document",
+        "invoice",
+        "--record-key",
+        "E7WY9QN3",
+        "--destination",
+        html.to_str().unwrap(),
+    ];
+    let doc = run(&print, true);
+    assert!(!html.exists());
+    print.extend(["--approval", doc["approval"].as_str().unwrap()]);
+    run(&print, false);
+    print.extend(["--confirm-terms", terms.to_str().unwrap()]);
+    run(&print, true);
+    let bytes = std::fs::read_to_string(&html).unwrap();
+    assert_eq!(doc["document"], bytes);
+    assert!(bytes.contains("Orchard Books") && !bytes.contains("Unrelated customer"));
+    let sealed = std::fs::read(&bills).unwrap();
+    assert!(sealed.starts_with(b"age-encryption.org/v1"));
+    let preview = command(&invoice, &bills, "receive", partial, None, true);
+    let token = preview["approval"].as_str().unwrap();
+    command(
+        &invoice,
+        &bills,
+        "receive",
+        &format!("{FIXTURES}final.json"),
+        Some(token),
+        false,
+    );
+    assert_eq!(std::fs::read(&bills).unwrap(), sealed);
+    let applied = command(&invoice, &bills, "receive", partial, Some(token), true);
+    assert_eq!(applied["applied"], true);
+    command(&invoice, &bills, "receive", partial, Some(token), false);
+    append(
+        &invoice,
+        &bills,
+        "receive",
+        &format!("{FIXTURES}final.json"),
+    );
+    let path = desk.base_path().join("sale.json");
+    let mut args = vec![
+        "ext",
+        "share",
+        "--state",
+        bills.to_str().unwrap(),
+        "--passphrase-fd",
+        "0",
+        "--document",
+        "sale",
+        "--record-key",
+        "E7WY9QN3",
+        "--destination",
+        path.to_str().unwrap(),
+    ];
+    let proposal = run(&args, true);
+    assert!(!path.exists());
+    args.extend(["--approval", proposal["approval"].as_str().unwrap()]);
+    assert_eq!(run(&args, true)["exported"], true);
+    let sale = std::fs::read(&path).unwrap();
+    assert_eq!(proposal["document"].as_str().unwrap().as_bytes(), sale);
+    let recovered = run(
+        &[
+            "ext",
+            "recover",
+            "--state",
+            bills.to_str().unwrap(),
+            "--passphrase-fd",
+            "0",
+        ],
+        true,
+    );
+    assert_eq!(recovered["records"][0]["author"], invoice);
+    assert_eq!(recovered["records"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sale).unwrap(),
+        json!({
+            "schema":"kassiber.sale.v1","key":"E7WY9QN3","issued":"2026-12-01",
+            "currency":"EUR","net_units":"100000","vat_units":"20000","due_msat":"1200000000",
+            "receipts":[{"date":"2026-12-03","msat":"300000000"},{"date":"2026-12-04","msat":"900000000"}],"voided":null
+        })
+    );
+
+    // Same code and self-declared ID, different custom section and hash.
+    let mut candidate = std::fs::read(&wasm).unwrap();
+    candidate.extend([0, 2, 1, b'x']);
+    let new_file = desk.base_path().join("candidate.wasm");
+    std::fs::write(&new_file, candidate).unwrap();
+    let candidate_pin = install(&new_file);
+    let new_pin = candidate_pin.as_str();
+    command(new_pin, &bills, "issue", issue, None, false);
+    let upgraded = desk.base_path().join("upgraded.age");
+    let mut upgrade = vec![
+        "ext",
+        "upgrade",
+        "--state",
+        bills.to_str().unwrap(),
+        "--passphrase-fd",
+        "0",
+        "--directory",
+        dir,
+        "--sha256",
+        new_pin,
+        "--destination",
+        upgraded.to_str().unwrap(),
+    ];
+    let inspection = run(&upgrade, true);
+    upgrade.extend(["--access", inspection["access"].as_str().unwrap()]);
+    let stage = run(&upgrade, true);
+    assert_eq!(stage["diff"]["copied"], 4);
+    assert!(!upgraded.exists());
+    upgrade.extend(["--approval", stage["approval"].as_str().unwrap()]);
+    let committed = run(&upgrade, true);
+    assert_ne!(committed["new_history_id"], recovered["history_id"]);
+    assert!(upgraded.exists());
+    // Erase the upgraded copy only. Its parent and receipts must disappear
+    // together, without changing the original, the sale or the other key.
+    let original = std::fs::read(&bills).unwrap();
+    let erase = [
+        "ext",
+        "erase",
+        "--state",
+        upgraded.to_str().unwrap(),
+        "--passphrase-fd",
+        "0",
+        "--record-key",
+        "E7WY9QN3",
+    ];
+    let preview = run(&erase, true);
+    assert_eq!(preview["count"], 3);
+    let mut commit = erase.to_vec();
+    commit.extend(["--approval", preview["approval"].as_str().unwrap()]);
+    let done = run(&commit, true);
+    assert_eq!(done["erased"], true);
+    assert!(done.get("affected").is_none());
+    assert_eq!(std::fs::read(&bills).unwrap(), original);
+    let restored = run(
+        &[
+            "ext",
+            "recover",
+            "--state",
+            upgraded.to_str().unwrap(),
+            "--passphrase-fd",
+            "0",
+        ],
+        true,
+    );
+    assert!(!restored.to_string().contains("Orchard Books"));
+    assert_eq!(restored["erased"], json!([1, 3, 4]));
+    assert!(!desk.root.exists());
+}
+
+#[test]
+fn an_error_cannot_overwrite_private_history_with_output_or_diagnostics() {
+    let desk = support::Desk::with_seed("extension-outputs", None);
+    let history = desk.base_path().join("business.age");
+    std::fs::write(&history, b"preserve").unwrap();
+    let path = history.to_str().unwrap();
+    for flag in ["--output", "--diagnostics-out"] {
+        let output = desk.run(
+            &[
+                flag,
+                path,
+                "ext",
+                "preview",
+                "--directory",
+                ".",
+                "--sha256",
+                "bad",
+                "--state",
+                path,
+                "--action",
+                "list",
+                "--passphrase-fd",
+                "0",
+            ],
+            b"",
+        );
+        assert!(!output.status.success());
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["error"]["code"], "invalid_flag_combination");
+        assert_eq!(std::fs::read(&history).unwrap(), b"preserve");
+    }
 }
 
 #[test]

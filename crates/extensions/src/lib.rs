@@ -6,7 +6,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 mod engine;
 pub mod grants;
+pub mod journal;
 mod portfolio;
+pub mod records;
 pub mod registry;
 pub mod ui;
 pub mod worker;
@@ -63,9 +65,7 @@ fn plain(s: &str, max: usize) -> bool {
 }
 
 fn validate_manifest(manifest: &Manifest) -> Result<()> {
-    if manifest.records.is_some() || manifest.actions.iter().any(|a| a.input == Scope::Journal) {
-        return Err(INVALID);
-    }
+    records::validate_manifest(manifest)?;
     if manifest.api != API
         || !identifier(&manifest.id)
         || !identifier(&manifest.version)

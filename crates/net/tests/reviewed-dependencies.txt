@@ -5,6 +5,7 @@ apple-native-keyring-store keychain
 base64
 bip39
 block2
+chacha20poly1305 alloc
 core-foundation
 dirs
 fancy-regex
@@ -178,6 +179,7 @@ dispatch2
 
 # Offline WebAssembly extensions. No WASI or host imports.
 kassiber-extension-sdk
+kassiber-commerce
 kassiber-extensions
 wasmi
 wasmparser

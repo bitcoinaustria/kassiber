@@ -9,14 +9,58 @@ remain in force. The earlier Python design is historical.
 The `kassiber-extension-sdk` crate defines the guest contract, and
 `kassiber-extensions` validates and runs packages in a dedicated worker
 with a fresh Wasmi store. The parent checks manifests, enforces grants and
-validates responses. The CLI supplies the selected file or explicitly selected fields from the transaction reader. An explicit package hash and
+validates responses. The CLI supplies the selected file, module-bound history
+or explicitly selected fields from the transaction reader. An explicit package hash and
 command select an installed action once. No user code is linked into core.
 Authors build applications in their own repositories.
+Individual apps own their data models. The host owns encryption and storage.
 
 Extension assets have namespaced keys and exact integer quantities. The
 [book contract](24-crypto-assets.md) still applies. Stocks and other securities
 stay in the preview. Only a separate generic import can write a reviewed crypto
 draft. No extension changes custody, ownership, pricing authority or tax policy.
+
+## Private business apps
+
+The [typed history contract](../reference/extensions.md#typed-histories)
+is available to SDK v1 guests. The host checks versioned records, exact
+amounts, references and uniqueness before execution. The CLI requires a one-time field grant and explicit approval for each append. The host assigns
+each encrypted history a random identity and records the authoring hash
+on each append. Legacy journals keep their original full-history reader.
+
+An app can request selected fields for one key or declare a separate read-only
+action for fields across a history.
+Customer documents and bookkeeping handoffs run entirely in the host. A
+module cannot provide invoice HTML, payment codes or external resources.
+Only the user supplies terms and separately confirms them for export.
+Business records remain separate from wallet, custody and tax facts.
+
+The CLI supports guest-free recovery and two-stage compatible upgrades.
+Only synthetic keys reach the candidate during review. The host checks
+the records itself, preserves original author hashes and creates a separate
+copy after approval. Typed storage uses a separate encryption key per record.
+Approved erasure drops the keys for a root and its children from the current
+file while retaining the ciphertext chain. Older copies can still be read.
+There are no field transformations, standing grants, managed snapshots,
+network permissions or AI execution.
+
+### Tests before relying on this for a business
+
+- Vary unrelated customer and wallet data. The selected invoice's worker
+  input and rendered bytes must stay identical. Verify that guest text
+  cannot supply consent controls, external resources or a payment QR code.
+- Give a different binary the same manifest ID. Verify it receives no real
+  records before permission. Reject a migration, interrupt it, or change the
+  source after preview. The original must remain readable and unchanged,
+  with no new active history or inherited grants.
+- Restore a backup without executing the original package. Inspect and
+  export records, including their schema and provenance. Test recovery
+  beyond v1's 4,096-event and 2 MiB limits and compare any incremental
+  results with a complete replay. Document what remains in older backups
+  after deleting customer data.
+- Verify that the CLI and desktop agree on the exact event to append.
+  Changing the command, package, history or destination invalidates approval.
+  Neither appending nor exporting may change the core book.
 
 The remainder records the original proposal and its rationale. The Rust API
 reference supersedes the Python packaging, language, sandbox and lifecycle sketches.

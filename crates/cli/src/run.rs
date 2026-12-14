@@ -265,6 +265,34 @@ pub fn run(
         }
     };
     let globals = globals(&namespace);
+    // Never let an output envelope (even an error) replace encrypted history.
+    if matches!(
+        namespace.text("ext_command"),
+        Some("preview" | "apply" | "share" | "recover" | "upgrade" | "erase")
+    ) && (globals.output.is_some() || namespace.text("diagnostics_out").is_some())
+    {
+        let error = AppError::new(
+            "invalid_flag_combination",
+            "Private extension commands write to stdout only. Omit --output and --diagnostics-out.",
+        );
+        let mut sink = Sink {
+            output: None,
+            home: env.home.as_deref(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+        };
+        emit_error(
+            &mut sink,
+            if globals.machine {
+                Format::Json
+            } else {
+                Format::Table
+            },
+            &error,
+        );
+        return 1;
+    }
+
     // resolve_output_format: a bad combination is reported in table form.
     let format = if globals.machine {
         match globals.format.as_deref() {
