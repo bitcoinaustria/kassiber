@@ -1024,6 +1024,8 @@ const WALLET: Schema = &[
     ("config_json", F::Doc(CONFIG)),
     ("config_text_mentions_samourai", F::Bool),
     ("wallet_account_id", F::Row),
+    ("observed_from", F::Time),
+    ("observed_through", F::Time),
     ("account_code", F::Enum(ACCOUNT_CODES)),
     ("account_label", F::Text),
 ];
