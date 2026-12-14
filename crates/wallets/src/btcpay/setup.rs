@@ -41,6 +41,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "plugin_rail" => "Plugin payment method in an unknown currency; invoices are kept as provenance.",
         "import_bark_wallet_history" => "Import the store's whole Bark wallet from BTCPay: payments, sends, refreshes and their fees.",
         "bark_payment_ledger" => "Kassiber books BTCPay's settled Bark payments and completed payouts as the balance. Once the Bark plugin serves wallet history (0.10 or later) to a key that can view the wallet, the next sync switches to the whole Bark wallet and keeps the payments already booked.",
+        "bark_payment_ledger_with_lightning" => "This ledger books BTCPay's Ark payments and payouts. Other Bark wallet activity requires wallet history (plugin 0.10 or later and wallet access). If the store also has a Lightning ledger, switching to wallet history requires a conversion review.",
         "bark_wallet_history_unavailable" => "This store's Bark plugin does not serve wallet history: it needs plugin 0.10 or later, and Bark set up for the store.",
         "bark_ledger_review_required" => "This store already has a Lightning payment ledger. Review the conversion before importing Bark wallet history.",
         "not_ledger_rail" => "Only Lightning and Bitcoin plugin payment methods can be booked from BTCPay's payments.",
@@ -950,6 +951,13 @@ pub fn plan(
     });
     // A ledger or Bark source takes the server's on-chain network (see the routes).
     let ambiguous_store = ambiguous_network(&s("bitcoin"), &detected_network(&public));
+    let lightning_checkout_stores: std::collections::BTreeSet<_> = methods_list
+        .iter()
+        .filter(|method| {
+            field(method, "ledger_group") == &s("lightning") && truthy(field(method, "enabled"))
+        })
+        .map(|method| text(field(method, "store_id")))
+        .collect();
     let mut planned: Vec<String> = Vec::new();
     let mut bark_history_stores = std::collections::BTreeSet::new();
     for index in order {
@@ -1051,10 +1059,9 @@ pub fn plan(
                 || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
-        if bark_method
-            && adds_bark_wallet_source(&existing, method, &backend_key)
-            && lightning_ledger_for_store(&existing, field(method, "store_id")).is_some()
-        {
+        let has_lightning_ledger = bark_method
+            && lightning_ledger_for_store(&existing, field(method, "store_id")).is_some();
+        if has_lightning_ledger && adds_bark_wallet_source(&existing, method, &backend_key) {
             set(
                 &mut actions,
                 "wallet_source",
@@ -1112,7 +1119,12 @@ pub fn plan(
             // An unlisted wallet with barkd down has no Ark checkout to book.
             (action, why) = ("skip", "bark_wallet_history_unavailable");
         } else if bark_method {
-            (action, why) = ("payment_ledger", "bark_payment_ledger");
+            let reason = if has_lightning_ledger || lightning_checkout_stores.contains(&store_id) {
+                "bark_payment_ledger_with_lightning"
+            } else {
+                "bark_payment_ledger"
+            };
+            (action, why) = ("payment_ledger", reason);
         } else if rail != RAIL_ONCHAIN || !truthy(field(method, "sync_supported")) {
             (action, why) = if truthy(field(method, "ledger_group")) {
                 ("payment_ledger", "plugin_payment_ledger")

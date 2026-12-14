@@ -274,8 +274,17 @@ fn inspect_store(
         result.methods.push(method);
     }
     if bark_supported && field(&capabilities, "wallet_history") != &Value::Bool(false) {
-        if let Some(method) = unlisted_bark_wallet(reads, &store_py, &result.methods)? {
-            result.methods.push(method);
+        match unlisted_bark_wallet(reads, &store_py, &result.methods) {
+            Ok(Some(method)) => result.methods.push(method),
+            Ok(None) => {}
+            Err(error) if error.code == "protocol_error" => {
+                result.warnings.push(warning(
+                    "bark_wallet_probe_failed",
+                    format!("BTCPay returned an unreadable Bark wallet response for store '{store_id}'. Wallet history availability could not be determined."),
+                    vec![("store_id", s(store_id.as_str()))],
+                ));
+            }
+            Err(error) => return Err(error),
         }
     }
     bark_network(&mut result.methods);
@@ -583,7 +592,7 @@ mod tests {
         supported: &'static str,
         stores: &'static [(&'static str, &'static str, u16)],
         right_consent: bool,
-    ) -> (Option<Vec<Value>>, Vec<String>) {
+    ) -> (Option<Inspection>, Vec<String>) {
         let hits = Arc::new(Mutex::new(Vec::new()));
         let recorded = hits.clone();
         let server = HandledProvider::start(move |request| {
@@ -610,8 +619,13 @@ mod tests {
                 (200, format!("[{}]", ids.join(",")))
             } else if let Some((_, methods, _)) = store("payment-methods?onlyEnabled=true") {
                 (200, (*methods).to_owned())
-            } else if let Some((_, _, wallet)) = store("payment-methods/BTC-ARK/wallet") {
-                (*wallet, r#"{"balance":"0.01"}"#.to_owned())
+            } else if let Some((id, _, wallet)) = store("payment-methods/BTC-ARK/wallet") {
+                let body = if *id == "malformed" {
+                    "<html>invalid response</html>"
+                } else {
+                    r#"{"balance":"0.01"}"#
+                };
+                (*wallet, body.to_owned())
             } else {
                 (400, "{}".into())
             };
@@ -646,17 +660,14 @@ mod tests {
                 panic!("{error:?}");
             }
         }
-        let methods = result.ok().map(|inspection| {
-            let Value::List(methods) = field(&inspection.public, "payment_methods").clone() else {
-                panic!("missing payment methods");
-            };
-            methods
-        });
         let hits = hits.lock().unwrap().clone();
-        (methods, hits)
+        (result.ok(), hits)
     }
 
-    fn bark_methods(methods: &[Value]) -> Vec<(String, Value, Value, Value)> {
+    fn bark_methods(inspection: &Inspection) -> Vec<(String, Value, Value, Value)> {
+        let Value::List(methods) = field(&inspection.public, "payment_methods") else {
+            panic!("missing payment methods");
+        };
         methods
             .iter()
             .filter(|method| field(method, "payment_method_id") == &s("BTC-ARK"))
@@ -669,6 +680,37 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_malformed_bark_probe_warns_without_losing_other_stores() {
+        let stores: &[(&str, &str, u16)] =
+            &[("malformed", LIGHTNING, 200), ("bark", LIGHTNING, 200)];
+        let (inspection, _) = inspect_fixture(r#"["BTC-LN","BTC-ARK"]"#, stores, true);
+        let inspection = inspection.unwrap();
+        assert_eq!(
+            bark_methods(&inspection),
+            vec![(
+                "bark".into(),
+                Value::Bool(false),
+                Value::Bool(true),
+                Value::Null
+            )]
+        );
+        let Value::List(warnings) = field(&inspection.public, "warnings") else {
+            panic!("missing inspection warnings");
+        };
+        assert!(warnings.iter().any(|warning| {
+            field(warning, "code") == &s("bark_wallet_probe_failed")
+                && field(warning, "store_id") == &s("malformed")
+        }));
+        let Value::List(methods) = field(&inspection.public, "payment_methods") else {
+            panic!("missing payment methods");
+        };
+        assert!(methods.iter().any(|method| {
+            field(method, "store_id") == &s("malformed")
+                && field(method, "payment_method_id") == &s("BTC-LN")
+        }));
     }
 
     #[test]

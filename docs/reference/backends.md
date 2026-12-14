@@ -693,6 +693,8 @@ inspection checks for the store's Bark wallet if the key can view it. When
 history is available, recommended setup imports the full wallet so later
 sweeps can be reconciled with the receiving wallet. The recommended plan
 keeps Lightning invoices as provenance whether Ark checkout is on or off.
+An unreadable response from an unlisted wallet leaves its history availability
+unknown and adds a warning for that store. Setup can still use the other results.
 With Ark checkout on and no wallet history, the recommended plan books Ark
 and Lightning through their own payment ledgers when both methods are enabled
 and Lightning is not already tracked. Setup refuses to add a Bark history
@@ -708,7 +710,10 @@ source. Its Bark payment ledger continues to book Ark payments until that
 review and reports `lightning_ledger_review_required` on sync.
 
 For Bark or Lightning balance routes without address evidence, an unbound
-book can use mainnet or regtest declared on the connection. Setup refuses a
+book can use mainnet or regtest supplied with inline setup, or regtest from
+a saved connection. Saved mainnet values can come from older setup defaults,
+so those values leave the route's network implicit unless there is address
+evidence or the route names its network. Setup refuses a
 testnet3, testnet4 or signet balance route because BTCPay cannot tell those
 networks apart. A bound book keeps its network when a route omits it.
 

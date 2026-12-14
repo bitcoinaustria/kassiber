@@ -321,6 +321,13 @@ fn a_store_with_ark_checkout_on_books_both_rails_during_an_outage() {
     init_book(root);
     save_backend(root, server.base());
 
+    let plan = kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
+    let bark = method(&plan, "down", "BTC-ARK");
+    assert_eq!(
+        bark["recommendation"]["reason"], "bark_payment_ledger_with_lightning",
+        "{bark}"
+    );
+
     let applied = kassiber(
         root,
         &[
@@ -464,4 +471,69 @@ fn inline_setup_refuses_an_ambiguous_network_before_saving_the_backend() {
     let response = daemon_setup(root, args);
     let source = &response["data"]["wallet_sources"][0];
     assert_eq!(source["config"]["network"], "regtest", "{response}");
+}
+
+#[test]
+fn omitted_and_legacy_main_networks_are_not_copied_into_balance_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, _) = btcpay(Arc::new(Mutex::new(Vec::new())), false);
+    init_book(root);
+    let mut args = json!({
+        "mode": "account",
+        "label": "Shop",
+        "backend_label": "shop",
+        "server_url": server.base(),
+        "api_key": KEY,
+        "sync_provenance": false,
+        "routes": [{"store_id": "bark", "payment_method_id": "BTC-ARK", "action": "wallet_source"}],
+    });
+    let response = daemon_setup(root, args.clone());
+    assert!(response["error"].is_null(), "{response}");
+    assert_eq!(response["data"]["backend"]["network"], "", "{response}");
+    assert!(
+        response["data"]["routes"][0]["network"].is_null(),
+        "{response}"
+    );
+    // The wallet still gets the same effective default as before. Setup
+    // leaves the route and backend declaration unspecified.
+    assert_eq!(
+        response["data"]["wallet_sources"][0]["config"]["network"],
+        "main"
+    );
+
+    // Older inline setup stored its mainnet default as the backend's network.
+    kassiber(
+        root,
+        &["backends", "update", "shop", "--network", "main"],
+        None,
+    );
+    let dry_run = kassiber(
+        root,
+        &[
+            "btcpay",
+            "setup",
+            "--backend",
+            "shop",
+            "--label",
+            "Shop",
+            "--route",
+            "down:BTC-LN=payment_ledger",
+            "--dry-run",
+        ],
+        None,
+    );
+    assert!(dry_run["routes"][0]["network"].is_null(), "{dry_run}");
+    for key in ["backend_label", "server_url", "api_key"] {
+        args.as_object_mut().unwrap().remove(key);
+    }
+    args["backend"] = json!("shop");
+    args["routes"][0] =
+        json!({"store_id": "down", "payment_method_id": "BTC-LN", "action": "payment_ledger"});
+    let response = daemon_setup(root, args);
+    assert!(response["error"].is_null(), "{response}");
+    assert!(
+        response["data"]["routes"][0]["network"].is_null(),
+        "{response}"
+    );
 }
