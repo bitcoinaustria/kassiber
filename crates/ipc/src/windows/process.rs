@@ -343,7 +343,7 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     let mut command_line = list2cmdline(&arguments);
     command_line.push(0);
     let environment = environment_block(command);
-    // The isolated worker reuses the running image with a cleared environment.
+    // The isolated worker reuses the running image without inheriting PATH.
     // Pass that absolute path directly instead of searching for argv[0].
     let image = if command.sandboxed {
         if !std::path::Path::new(&command.program).is_absolute() {
