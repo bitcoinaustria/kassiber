@@ -183,7 +183,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.source_funds.preview ui.source_funds.review_context ui.source_funds.request_input ui.source_funds.cases.list
     ui.source_funds.sources.list ui.source_funds.links.list
     ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest
-    ui.source_funds.evidence.list ui.source_funds.coverage
+    ui.source_funds.evidence.list ui.source_funds.evidence.inspect ui.source_funds.coverage
     ui.source_funds.recipients.list ui.btcpay.provenance.list
     ui.btcpay.provenance.links ui.transactions.commercial_context
     ui.documents.list ui.journals.snapshot ui.journals.events.list ui.journals.verify

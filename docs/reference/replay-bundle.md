@@ -132,7 +132,7 @@ rows, chat content, attachments and metadata records are never loaded.
 
 Every snapshot section (profile, wallets, transactions, anchors, rate rows,
 custody component headers, legs, allocations, economic terms and
-commitments, gap reviews, pair dismissals, evidence snapshots, migration
+commitments, gap reviews, shared transaction answers, pair dismissals, evidence snapshots, migration
 issues, quarantine records, receipt sources, Lightning channel records, loan
 legs, the book-network binding, observations and references, the gap
 worklist) and every document held in one (`raw_json`, evidence payloads,
@@ -204,6 +204,11 @@ Stale and conflicting reviews stay as projected.
 
 ### What the outputs keep
 
+For active shared transaction answers (`shared_answers`), replay pseudonymizes
+the answer ID, transaction ID, owned outpoints and note. It preserves the
+classification and exact residual and payment amounts so custody can check
+the answer against the projected observations.
+
 Outputs are generated the same way. Every output table has a closed column
 schema ([`outputs.rs`](../../crates/replay/src/outputs.rs)), and the entry
 `calculation` is decoded into its own closed schema (fragments, sources,
@@ -216,7 +221,9 @@ the same keyed mapping as the inputs. The calculation's pricing provenance
 copies the transaction's fields, so it keeps the input schema's values and
 otherwise the pseudonyms the inputs got; custody-gap hold locations
 (`gap-capacity-hold:<digest>`, `gap-hold:<gap>:<digest>`) keep their shape
-with the digest mapped. Row keys and context are rebuilt from the projected
+with the digest mapped. Shared residual holds and answer locations also
+pseudonymize the transaction or answer ID and the digest. Their slice
+offsets must be canonical unsigned integers. Row keys and context are rebuilt from the projected
 columns. Whole-value pseudonyms (`id-…`, `label-…`) keep 128 keyed bits.
 
 - Stored outputs (`parts.stored`) go through the same projection. A stored

@@ -22,6 +22,7 @@ use crate::spec::{parsers, Action, ActionKind, Lit, Nargs, Parser, ParserId, Val
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Namespace {
     values: Vec<(String, Value)>,
+    supplied: HashSet<&'static str>,
     /// `_UNRECOGNIZED_ARGS_ATTR`: arguments a subparser left over.
     unrecognized: Option<Vec<String>>,
 }
@@ -44,6 +45,10 @@ impl Namespace {
 
     pub fn flag(&self, name: &str) -> bool {
         matches!(self.get(name), Some(Value::Bool(true)))
+    }
+
+    pub fn supplied(&self, name: &str) -> bool {
+        self.supplied.contains(name)
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -540,6 +545,9 @@ impl Run<'_> {
             }
         }
         let dest = action.dest.unwrap_or("");
+        if option_string.is_some() {
+            namespace.supplied.insert(dest);
+        }
         match action.kind {
             ActionKind::Store => namespace.set(dest, values),
             ActionKind::StoreConst | ActionKind::StoreTrue | ActionKind::StoreFalse => {
@@ -609,6 +617,7 @@ impl Run<'_> {
         };
         let mut child_namespace = Namespace::default();
         let leftover = parse_known_args(child, rest.to_vec(), &mut child_namespace, self.cx)?;
+        namespace.supplied.extend(child_namespace.supplied);
         for (key, value) in child_namespace.values {
             namespace.set(&key, value);
         }

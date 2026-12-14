@@ -8975,8 +8975,8 @@
   {
     "id": "sof-traversal-profile",
     "file": "crates/reports/src/source_funds_traversal.rs",
-    "find": "WHERE profile_id=? AND to_transaction_id=?",
-    "replace": "WHERE profile_id!=? AND to_transaction_id=?",
+    "find": "SELECT * FROM source_funds_links WHERE profile_id=? AND to_transaction_id=?",
+    "replace": "SELECT * FROM source_funds_links WHERE profile_id!=? AND to_transaction_id=?",
     "expect_failing": [
       "source_funds_traversal_pins_dependency_order_cycles_caps_scope_and_all_tables"
     ],
@@ -9945,8 +9945,8 @@
   {
     "id": "sof-batch-validation",
     "file": "crates/reports/src/source_funds_batch.rs",
-    "find": "deterministic && source_funds_links::validate(row, from_tx, &Value::Null, to_tx).is_ok()",
-    "replace": "deterministic",
+    "find": "&& source_funds_links::validate(row, from_tx, &Value::Null, to_tx).is_ok()",
+    "replace": "&& true",
     "expect_failing": [
       "source_funds_batch_pins_eligibility_envelopes_and_all_112_tables"
     ],
@@ -9964,7 +9964,7 @@
   },
   {
     "id": "sof-batch-excluded-parent",
-    "file": "crates/reports/src/source_funds_batch.rs",
+    "file": "crates/reports/src/source_funds_report.rs",
     "find": "WHERE t.profile_id=? AND t.excluded=0 ORDER BY",
     "replace": "WHERE t.profile_id=? AND t.excluded IN (0,1) ORDER BY",
     "expect_failing": [
@@ -10215,7 +10215,7 @@
   {
     "id": "sof-projection-recipient-mask",
     "file": "crates/reports/src/source_funds_disclosure.rs",
-    "find": "Value::Bool(truthy(value(options, \"mask_recipient\")))",
+    "find": "Value::Bool(restricted || truthy(value(options, \"mask_recipient\")))",
     "replace": "Value::Bool(false)",
     "expect_failing": [
       "source_funds_projection_preserves_full_bytes_disclosure_flow_and_all_tables"
@@ -10365,8 +10365,8 @@
   {
     "id": "sof-projection-source-provenance",
     "file": "crates/reports/src/source_funds_projection.rs",
-    "find": "\"attested_source\".into(),",
-    "replace": "\"chain_sync\".into(),",
+    "find": "\"attested_source\".into()",
+    "replace": "\"chain_sync\".into()",
     "expect_failing": [
       "source_funds_projection_preserves_full_bytes_disclosure_flow_and_all_tables"
     ],
@@ -10375,8 +10375,8 @@
   {
     "id": "sof-projection-fee-match",
     "file": "crates/reports/src/source_funds_projection.rs",
-    "find": "|| consumed != zero_integer(node, \"fee_msat\")?",
-    "replace": "|| consumed == zero_integer(node, \"fee_msat\")?",
+    "find": "if consumed != fee {",
+    "replace": "if consumed == fee {",
     "expect_failing": [
       "source_funds_projection_preserves_full_bytes_disclosure_flow_and_all_tables"
     ],
@@ -10385,8 +10385,8 @@
   {
     "id": "sof-projection-fee-total",
     "file": "crates/reports/src/source_funds_projection.rs",
-    "find": "if hops == 0 || total != *difference {",
-    "replace": "if hops == 0 || total == *difference {",
+    "find": "|| total != *difference",
+    "replace": "|| total == *difference",
     "expect_failing": [
       "source_funds_projection_preserves_full_bytes_disclosure_flow_and_all_tables"
     ],
@@ -10405,8 +10405,8 @@
   {
     "id": "sof-producer-freshness",
     "file": "crates/reports/src/source_funds_report.rs",
-    "find": "if current {",
-    "replace": "if true {",
+    "find": "    if current {",
+    "replace": "    if true {",
     "expect_failing": [
       "source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables"
     ],
@@ -10555,8 +10555,8 @@
   {
     "id": "sof-producer-wallet-memo",
     "file": "crates/custody/src/source_funds.rs",
-    "find": "wallet.to_owned(),",
-    "replace": "String::new(),",
+    "find": "let key = |txid: &str| {\n            (\n                wallet.to_owned(),",
+    "replace": "let key = |txid: &str| {\n            (\n                String::new(),",
     "expect_failing": [
       "source_funds_structural_lineage_preserves_ancestors_authority_and_all_tables"
     ],
@@ -10925,8 +10925,8 @@
   {
     "id": "sof-save-reviewed-diagrams",
     "file": "crates/reports/src/source_funds_review.rs",
-    "find": "set(&mut recipe, \"include_diagrams\", Value::Bool(true))",
-    "replace": "set(&mut recipe, \"include_diagrams\", Value::Bool(false))",
+    "find": "super::source_funds_svg::attach(&mut report)?;",
+    "replace": "let _ = &mut report;",
     "expect_failing": [
       "source_funds_saves_pin_reports_diagrams_fingerprints_receipts_and_all_112_tables"
     ],
@@ -10985,8 +10985,8 @@
   {
     "id": "sof-review-canonical-depth",
     "file": "crates/reports/src/source_funds_review.rs",
-    "find": ".unwrap_or(Value::Int(8.into())),",
-    "replace": ".unwrap_or(Value::Int(7.into())),",
+    "find": "report::default_depth(recipe).into()",
+    "replace": "7.into()",
     "expect_failing": [
       "source_funds_review_mutation_witnesses"
     ],
@@ -11565,8 +11565,8 @@
   {
     "id": "sof-suggest-structural-passthrough",
     "file": "crates/reports/src/source_funds_suggest.rs",
-    "find": "let explanation = if pair.passthrough {",
-    "replace": "let explanation = if !pair.passthrough {",
+    "find": "} else if pair.passthrough {",
+    "replace": "} else if !pair.passthrough {",
     "expect_failing": [
       "source_funds_suggest_mutation_witnesses"
     ],
@@ -12516,5 +12516,138 @@
       "summary_rate_skips_prices_in_another_currency"
     ],
     "rule": "The summary's latest transaction rate skips prices in another currency."
+  },
+  {
+    "id": "sof-purchase-import-required",
+    "file": "crates/reports/src/source_funds_history.rs",
+    "find": "&& imported.contains(&id)",
+    "replace": "&& true",
+    "expect_failing": [
+      "exchange_purchase_needs_the_import_and_the_entire_reconciled_pool"
+    ],
+    "rule": "An exchange purchase must belong to a matching hash-identified import."
+  },
+  {
+    "id": "sof-grade-bridge-declared",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "if evidence_kind == \"custody_gap_review\" {\n        return Grade::OwnerDeclaredGap;",
+    "replace": "if evidence_kind == \"custody_gap_review\" {\n        return Grade::OwnerConfirmed;",
+    "expect_failing": [
+      "a_classified_bridge_residual_continues_and_the_bridge_is_a_declared_gap",
+      "grades_fail_closed_to_the_weaker_evidence"
+    ],
+    "rule": "A gap bridge is graded as an owner-declared gap, never as proof."
+  },
+  {
+    "id": "sof-grade-unknown-evidence",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "        _ => Grade::OwnerDeclaredGap,\n    }\n}\n\n/// The grade of one stored",
+    "replace": "        _ => Grade::OwnerConfirmed,\n    }\n}\n\n/// The grade of one stored",
+    "expect_failing": [
+      "grades_fail_closed_to_the_weaker_evidence"
+    ],
+    "rule": "Unplaceable component evidence falls to the weakest hop grade."
+  },
+  {
+    "id": "sof-grade-utxo-proven",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "\"utxo_spend\" => Grade::Proven,",
+    "replace": "\"utxo_spend\" => Grade::OwnerConfirmed,",
+    "expect_failing": [
+      "grades_fail_closed_to_the_weaker_evidence"
+    ],
+    "rule": "Only verified same-wallet spends and native custody count as proven."
+  },
+  {
+    "id": "sof-grade-weakest-path",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "(a, b) => a.max(b),",
+    "replace": "(a, b) => a.min(b),",
+    "expect_failing": [
+      "a_classified_bridge_residual_continues_and_the_bridge_is_a_declared_gap"
+    ],
+    "rule": "A route takes the weakest grade of its hops."
+  },
+  {
+    "id": "sof-grade-opt-in",
+    "file": "crates/reports/src/source_funds_report.rs",
+    "find": "let grades_on = limited || truthy(value(args, \"evidence_grades\"));",
+    "replace": "let grades_on = true;",
+    "expect_failing": [
+      "without_the_opt_in_the_report_shape_carries_no_grades"
+    ],
+    "rule": "Detailed reports keep grades opt-in. The minimal statement always includes evidence coverage."
+  },
+  {
+    "id": "sof-continuation-booked-total",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "if &moves + &booked.fee + &booked.external != gross || route_moves < *demand {",
+    "replace": "if route_moves < *demand {",
+    "expect_failing": [
+      "an_unbooked_remainder_still_blocks_as_ambiguous",
+      "continuation_requires_every_millisatoshi_booked"
+    ],
+    "rule": "A partial continuation needs every millisatoshi of the row booked."
+  },
+  {
+    "id": "sof-continuation-quarantine",
+    "file": "crates/reports/src/source_funds_grades.rs",
+    "find": "booked.quarantined",
+    "replace": "false",
+    "expect_failing": [
+      "a_quarantined_row_or_stale_journal_does_not_continue"
+    ],
+    "rule": "A quarantined row never continues partially."
+  },
+  {
+    "id": "sof-continuation-current",
+    "file": "crates/reports/src/source_funds_report.rs",
+    "find": "        && n(value(profile, \"journal_input_version\"))?\n            == n(value(profile, \"last_processed_input_version\"))?\n",
+    "replace": "",
+    "expect_failing": [
+      "a_quarantined_row_or_stale_journal_does_not_continue"
+    ],
+    "rule": "Partial continuation reads only current journals."
+  },
+  {
+    "id": "sof-continuation-custody-route",
+    "file": "crates/reports/src/source_funds_report.rs",
+    "find": "|| route\n            .iter()\n            .any(|(_, method)| method != \"custody_component\")",
+    "replace": "",
+    "expect_failing": [
+      "a_quarantined_row_or_stale_journal_does_not_continue"
+    ],
+    "rule": "Only demand that arrived through verified custody links can continue partially."
+  },
+  {
+    "id": "sof-explanation-remainder",
+    "file": "crates/reports/src/source_funds_projection.rs",
+    "find": "total += integer(value(row, \"remainder_msat\"))?;",
+    "replace": "",
+    "expect_failing": [
+      "a_classified_bridge_residual_continues_and_the_bridge_is_a_declared_gap",
+      "disposals_and_moves_to_other_wallets_are_named_in_the_route_difference"
+    ],
+    "rule": "Booked continuation remainders are part of the explained route difference."
+  },
+  {
+    "id": "sof-explanation-booked-kind",
+    "file": "crates/reports/src/source_funds_projection.rs",
+    "find": "            s(if other.iter().all(|v| *v == zero) {\n                \"network_fees\"",
+    "replace": "            s(if true {\n                \"network_fees\"",
+    "expect_failing": [
+      "disposals_and_moves_to_other_wallets_are_named_in_the_route_difference"
+    ],
+    "rule": "Disposals and own-wallet moves are never reported as network fees."
+  },
+  {
+    "id": "sof-pdf-grades-section",
+    "file": "crates/reports/src/report_design/source_funds.rs",
+    "find": "if truthy(grades) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_case_saved_with_grades_prints_them_in_the_pdf"
+    ],
+    "rule": "A case saved with evidence grades prints them in the PDF."
   }
 ]

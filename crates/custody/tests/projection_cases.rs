@@ -63,6 +63,58 @@ fn projection_fee_allocation_vectors() {
     check("fees");
 }
 
+/// A reviewed gap bridge whose residual the owner classified as network
+/// fees: `main` sends 2,499,000 sat plus a 1,000 sat miner fee, `cold`
+/// receives 2,497,000 sat, and the 2,000 sat residual is a reviewed fee slice
+/// of the source principal. The move books both fees (3,000 sat), so the
+/// debit is fully accounted: bridged + miner fee + residual = 2,500,000 sat.
+/// The same holds for a pair whose shortfall the owner attested as fees.
+#[test]
+fn reviewed_residual_network_fee_keeps_the_source_miner_fee() {
+    for (bundle, claim) in [
+        (Some("component:bridge"), None),
+        (None, Some("pair:bridge:move")),
+    ] {
+        let decision = |start: u64, end: u64, fee: bool| {
+            let mut d = serde_json::json!({
+                "source":{"observation_hash":"main","start_msat":start,"end_msat":end},
+            });
+            if let Some(b) = bundle {
+                d["atomic_bundle_id"] = serde_json::json!(b);
+            }
+            if let Some(c) = claim {
+                d["selected_claim_id"] = serde_json::json!(c);
+            }
+            if fee {
+                d["destination_kind"] = serde_json::json!("fee");
+                d["reason"] = serde_json::json!("reviewed_network_fee");
+            } else {
+                d["component_id"] = serde_json::json!("bridge");
+                d["reason"] = serde_json::json!("reviewed_custody_component");
+            }
+            d
+        };
+        let case = serde_json::json!({
+            "op":"fees",
+            "observations":{"main":{"quantity_hash":"main","fee_msat":1_000_000}},
+            "decisions":[
+                decision(0, 2_497_000_000, false),
+                decision(2_497_000_000, 2_499_000_000, true),
+            ],
+            "actions":[
+                {"decision":0,"kind":"move"},
+                {"decision":1,"kind":"reviewed"},
+                {"decision":0,"kind":"raw"},
+            ],
+        });
+        assert_eq!(
+            finalized_projection::primitive(&case),
+            serde_json::json!({"expected":[3_000_000, null, 0]}),
+            "{bundle:?} {claim:?}"
+        );
+    }
+}
+
 fn check_composition(op: &str) {
     let cases: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/custody_projection_composition.json"

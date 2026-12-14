@@ -1446,6 +1446,11 @@ registers them; exit-tax preserves its reference no-registration boundary.
   [shared report design](docs/reference/report-design.md) and move the full
   report, Austrian E 1kv, exit-tax and source-of-funds PDFs onto it (the
   fixed-pitch writer is gone).
+- [x] Start desktop report exports with minimal disclosure. Offer a
+  [compact source-of-funds PDF](docs/reference/source-of-funds-review.md#pdf-layouts)
+  with an optional target ID and keep the project link in the final footer.
+  Distinguish documented transfers from owner-attributed origins and show
+  linked purchases separately in the preview and statement.
 - [x] Roll out the [report design](docs/reference/report-design.md#rollout)
   one report per commit: XLSX, CSV, the source-of-funds bundle and native
   registration of every report export. The audit package renders no report
@@ -1927,6 +1932,13 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [x] Include the sending wallet's own network fee alongside the classified
+  residual of a missing-wallet bridge. The gap story checks both the exact
+  debit and the empty sending wallet.
+- [x] Trace a verified exchange withdrawal back to an unambiguous pool of
+  journaled, import-backed BTC purchases. The report names each exchange
+  record separately and leaves uncertain origins open for review.
+
 - [ ] Exchange fiat lost in the finalized tax projection: a custody slice
   keeps the row's `fiat_rate` and clears `fiat_value`/`fiat_value_exact`
   (`crates/custody/src/finalized_projection/principal.rs`), and the tax
@@ -2351,33 +2363,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   stored ids for every create that supplies them (frozen book fixtures name
   explicit ids).
 
-- [ ] Resolve outbound collaborative rows without excluding them. A received
-  Payjoin now clears through its acquisition kind
-  ([a Payjoin you received](docs/reference/custody-resolution.md#a-payjoin-you-received)),
-  but its outbound counterparts stay `privacy_hop_unresolved` and every later
-  spend of the wallet waits behind `custody_basis_barrier`: a collaborative
-  payment whose fee the outside party paid (the wallet's net delta is the
-  payment) and a CoinJoin in which the wallet pays only a fee share (the
-  delta is that share). No review path exists: `kind_override` is inbound
-  only, and a custody component refuses a source without an owned
-  destination (`missing_owned_destination`) or a fee-only source. Proposed
-  operation: an owner attestation on the held row, `external_payment` or
-  `fee_share`, accepted under the same conditions as the receipt (current
-  authoritative observation, `implicit_wallet_delta`, no other row of the
-  txid) and booked as a disposal or a fee of the net delta at market value.
-  Risks: an output to an unconnected own wallet must not become a disposal
-  without the owner saying so, and a fee share must not absorb a payment.
-  Callers: `review_operations`, `review_cases` (`supported_operations`), the
-  quarantine catalog's actions, the AI review tools and their catalog
-  description, and the desktop Review card. Done when the regtest probes
-  P2 and P3 of the 2026-11-21 Clams comparison book on review without an
-  exclusion.
-- [ ] Teach the assistant's static texts the received-Payjoin path. The
-  `kind_override` bullet in `crates/ai/skill_references/journal-processing.md`
-  and the AI tool catalog's `kind` description still say "non-quarantined";
-  the review case's `supported_operations` and the `classify` action already
-  lead to it. The MCP registry golden pins the catalog, so the wording
-  changes with a golden update.
+- [x] Resolve shared transactions from wallet evidence, ask about losses
+  and receipts, and support reviewed batch answers and undo. Carry the
+  owner's principal through resolved rounds in the report. Cover both
+  ends of the sale deposit and the missing-wallet bridge in the
+  [Core and Electrum story](docs/reference/testing.md#coinjoin-proof-of-funds-story).
+- [x] Describe received Payjoin and shared-transaction review in the
+  assistant references and tool catalog.
 - [ ] Bump calculation semantics to 11 for settled replaced spends. Journals
   an older build processed keep a stale `conflicting_spend` quarantine for a
   transaction a confirmed spend replaced until the next input change or
@@ -2829,7 +2821,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   existing BTCPay provenance/document APIs; transaction detail already shows
   suggested payments/payouts with confirm/reject review. Scale reviewed
   suggestion resolution without duplicating balances.
-- [ ] Improve dense source-of-funds graph presentation after real-user feedback.
+- [x] Paginate dense source-of-funds PDF diagrams, cross-reference the
+  evidence and reconcile the target without overlapping level valuations.
+- [x] Apply a shared PDF and workbook palette, link PDF sections and evidence,
+  and show proportional wallet flows on compact graded source-of-funds routes.
+- [ ] Improve the interactive source-of-funds graph after real-user feedback.
   Preserve the existing editor and reviewed evidence workflow.
 - [ ] Add optional configured-backend observations to source-of-funds review
   with an explicit public-backend privacy warning. Keep observations weak

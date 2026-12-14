@@ -719,8 +719,8 @@ fn read(
     let Some(kind) = entry.daemon_kind.as_deref() else {
         return Ok(tool_result_denied("tool_not_allowed", None));
     };
-    if entry.egresses && !consented(runtime.state, &call.call_id) {
-        // Auto-reads skip egressing tools, and the chat loop asks first:
+    if entry.requires_consent() && !consented(runtime.state, &call.call_id) {
+        // Auto-reads skip consented tools, and the chat loop asks first:
         // reaching here without a bound consent is a request nobody made.
         return Ok(tool_result_denied("consent_required", None));
     }
@@ -1041,7 +1041,8 @@ pub fn run_auto_reads_pinned(
             continue;
         };
         // Auto-reads run without consent, so they never leave the machine.
-        if entry.egresses || !advertised.iter().any(|name| name.is(entry.provider_name())) {
+        if entry.requires_consent() || !advertised.iter().any(|name| name.is(entry.provider_name()))
+        {
             continue;
         }
         let arguments = crate::redact::redact_tool_arguments(&read.arguments);

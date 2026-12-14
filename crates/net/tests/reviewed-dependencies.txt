@@ -33,6 +33,7 @@ kassiber-tax-countries
 kassiber-test-support xlsx
 keyring-core
 libc
+mail-parser
 nix user fs feature resource signal
 num-bigint
 num-integer

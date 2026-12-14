@@ -57,11 +57,14 @@ fn component_status(c: &Connection, scope: &Scope<'_>, id: &str) -> (bool, Strin
     let Ok(component) = cr::get_component(c, scope, id, false) else {
         return (false, "component_missing".into(), String::new());
     };
-    let native = get(&component, "native_support_status")
+    materialized_status(&component)
+}
+fn materialized_status(component: &Value) -> (bool, String, String) {
+    let native = get(component, "native_support_status")
         .map(|v| text(v, "status"))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unverified".into());
-    if text(&component, "effective_state") != "active" {
+    if text(component, "effective_state") != "active" {
         return (
             false,
             if native == "contradicted" {
@@ -73,7 +76,7 @@ fn component_status(c: &Connection, scope: &Scope<'_>, id: &str) -> (bool, Strin
             native,
         );
     }
-    let evidence = value(&component, "evidence_status");
+    let evidence = value(component, "evidence_status");
     if !get(&evidence, "valid").is_some_and(truthy) {
         return (
             false,
@@ -164,6 +167,82 @@ fn correction(review: &Value) -> Value {
         ("strategy", s("create_revision_then_activate")),
     ])
 }
+/// Resolving a gap removes it from discovery even when the owner still
+/// needs to classify a residual. Show recent effective bridges on the first
+/// review page, sharing one live custody snapshot across the whole batch.
+pub(super) fn recent_resolved(c: &Connection, scope: &Scope<'_>) -> Result<Vec<Value>> {
+    let mut reviews: Vec<_> = latest(c, scope)?
+        .into_values()
+        .filter(|r| text(r, "action") == "resolved")
+        .collect();
+    if reviews.is_empty() {
+        return Ok(Vec::new());
+    }
+    reviews.sort_by_cached_key(|r| std::cmp::Reverse((text(r, "created_at"), text(r, "id"))));
+    let snapshot = super::component_store::snapshot(c, scope)?;
+    let mut gaps = Vec::new();
+    for review in reviews.into_iter().take(100) {
+        let headers = rows(
+            c,
+            "SELECT * FROM custody_components WHERE profile_id=? AND id=? AND state='active'",
+            [scope.profile_id, &text(&review, "component_id")],
+        )?;
+        let Some(header) = headers.first() else {
+            continue;
+        };
+        let component = cr::materialize_read(c, &snapshot, header)?;
+        let (usable, _, native) = materialized_status(&component);
+        if !usable {
+            continue;
+        }
+        let stored = parse_json(&text(&review, "snapshot_json"))?;
+        if value(&stored, "gap_id") != value(&review, "gap_id") {
+            continue;
+        }
+        // Historical snapshots can include local evidence and correction
+        // metadata. Keep the case page to the fields used for decisions.
+        let mut gap = project(
+            &stored,
+            &[
+                "gap_id",
+                "asset",
+                "source_wallet_label",
+                "destination_wallet_labels",
+                "source_total_msat",
+                "source_fee_msat",
+                "source_debit_msat",
+                "return_total_msat",
+                "retained_msat",
+                "residual_msat",
+                "excess_msat",
+                "started_at",
+                "ended_at",
+                "confidence",
+                "reason_codes",
+            ],
+        );
+        set(&mut gap, "status", s("resolved"));
+        set(&mut gap, "native_support_status", s(native));
+        if let Some(classification @ Value::Dict(_)) = get(&stored, "residual_classification") {
+            set(
+                &mut gap,
+                "residual_classification",
+                project(
+                    classification,
+                    &[
+                        "classification",
+                        "custody_state",
+                        "country_tax_meaning",
+                        "amount_msat",
+                    ],
+                ),
+            );
+        }
+        gaps.push(gap);
+    }
+    Ok(gaps)
+}
+
 fn historical(c: &Connection, scope: &Scope<'_>, review: &Value) -> Option<Value> {
     let mut snapshot = parse_json(&text(review, "snapshot_json"))
         .ok()

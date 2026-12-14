@@ -277,3 +277,19 @@ fn publication_every_write_failure_restores_encrypted_book_state_across_restart(
     }
     std::fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn an_empty_scan_reopens_current_journals_waiting_for_wallet_history() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema(&conn);
+    conn.execute(
+        "UPDATE profiles SET last_processed_at='current' WHERE id='p'",
+        [],
+    )
+    .unwrap();
+    assert!(!invalidate_shared_history(&conn, "p", false).unwrap());
+    conn.execute(r#"INSERT OR REPLACE INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at)
+        SELECT id,workspace_id,profile_id,'privacy_hop_unresolved','{"required_for":"complete_wallet_history"}','fixed' FROM transactions WHERE profile_id='p' LIMIT 1"#,[]).unwrap();
+    assert!(invalidate_shared_history(&conn, "p", false).unwrap());
+    assert!(!invalidate_shared_history(&conn, "p", false).unwrap());
+}

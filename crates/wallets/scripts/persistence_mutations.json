@@ -1033,7 +1033,7 @@
   {
     "id": "overlap-inventory-evidence",
     "file": "crates/wallets/src/source_overlap.rs",
-    "find": "        sources.extend(self.inventory.iter().cloned());",
+    "find": "        sources.extend(self.profile.inventory.iter().cloned());",
     "replace": "",
     "expect_failing": [
       "source_overlap::tests::inventory_and_address_lists_are_evidence"

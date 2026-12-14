@@ -178,6 +178,9 @@ fn reason(reason: &str) -> Info {
         "owned_fanout_unresolved" | "transfer_fee_implausible" => {
             info("needs_decision", &["pair_transfer", "connect_wallet"])
         }
+        "shared_transaction_residual_unclassified" => {
+            info("needs_decision", &["classify_shared_residual"])
+        }
         "privacy_hop_unresolved" => info("needs_decision", &["connect_wallet", "attach_evidence"]),
         "native_transition_amount_mismatch" => info("needs_decision", &["attach_evidence"]),
         // A decision kept by "Reset book data" names a transaction that did
@@ -202,12 +205,21 @@ fn reason(reason: &str) -> Info {
 
 /// `quarantine_catalog.reason_info`, resolving the quantity umbrella.
 fn reason_info(name: &str, detail: &Py) -> Info {
+    if name == "privacy_hop_unresolved"
+        && text_or_empty(get(detail, "required_for")) == "complete_wallet_history"
+    {
+        return info("missing_wallet_history", &["sync_wallet", "import_history"]);
+    }
     // A collaborative receipt (a Payjoin the owner received, say) that
     // custody found provable apart from its classification clears when the
     // owner classifies its net amount; see custody-resolution.md.
     if name == "privacy_hop_unresolved"
         && matches!(get(detail, "classifiable_receipt"), Some(Py::Bool(true)))
     {
+        if matches!(get(detail, "receipt_msat"), Some(Py::Int(_))) {
+            // A shared receipt's own movement has already been resolved.
+            return info("needs_decision", &["classify"]);
+        }
         return info(
             "needs_decision",
             &["classify", "connect_wallet", "attach_evidence"],
@@ -2154,6 +2166,14 @@ mod tests {
 
     #[test]
     fn a_held_collaborative_receipt_leads_with_classifying_it() {
+        let receipt = dict([
+            ("classifiable_receipt", Py::Bool(true)),
+            ("receipt_msat", Py::Int(500_000.into())),
+        ]);
+        assert_eq!(
+            reason_info("privacy_hop_unresolved", &receipt).actions,
+            ["classify"]
+        );
         let held = |classifiable: Option<bool>| {
             let mut detail = vec![("direction", s("inbound"))];
             if let Some(flag) = classifiable {

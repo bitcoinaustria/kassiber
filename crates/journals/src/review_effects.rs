@@ -450,6 +450,102 @@ fn attested_fees(conn: &Connection, scope: &Scope<'_>, operations: &Value) -> Re
     Ok(out)
 }
 
+/// Commit each named question to the artifact, including its owned outpoints
+/// via a digest. The review card can show exact terms without disclosing
+/// outpoints or accepting amounts from the proposed operation as facts.
+fn shared_terms(
+    state: &JournalState<'_>,
+    conn: &Connection,
+    scope: &Scope<'_>,
+    operations: &Value,
+) -> Result<Vec<Value>> {
+    let Value::List(ops) = operations else {
+        return Ok(Vec::new());
+    };
+    let mut ids = BTreeSet::new();
+    for op in ops {
+        if matches!(
+            get(op, "type"),
+            Some(Value::Str(kind)) if kind.is("shared_residual_classification") || kind.is("undo_shared_residual")
+        ) {
+            if let Some(Value::List(txids)) = get(op, "txids") {
+                ids.extend(txids.iter().map(kassiber_envelope::py_str));
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut terms = BTreeMap::new();
+    for row in &state.quarantines {
+        if row.reason != "shared_transaction_residual_unclassified" {
+            continue;
+        }
+        let detail = kassiber_pytext::loads(&row.detail_json)
+            .map_err(|_| AppError::new("internal_error", "Invalid shared transaction question"))?;
+        let Some(Value::Str(id)) = get(&detail, "txid") else {
+            continue;
+        };
+        let Some(id) = id.as_str().filter(|id| ids.contains(*id)) else {
+            continue;
+        };
+        let mut question = dict(
+            [
+                "txid",
+                "own_in_msat",
+                "own_out_msat",
+                "residual_msat",
+                "total_fee_msat",
+            ]
+            .map(|key| (key, get(&detail, key).cloned().unwrap_or(Value::Null))),
+        );
+        set(
+            &mut question,
+            "evidence_digest",
+            s(review_operations::digest(&detail)?),
+        );
+        terms.insert(id.to_owned(), question);
+    }
+    for record in kassiber_transfers::shared_answers::active(conn, scope.profile_id)? {
+        let Some(txid) = record["txid"].as_str().filter(|id| ids.contains(*id)) else {
+            continue;
+        };
+        let row = terms
+            .entry(txid.to_owned())
+            .or_insert_with(|| dict([("txid", s(txid))]));
+        let answer = json(&record)?;
+        let mut fields = dict(
+            [
+                "revision",
+                "classification",
+                "payment_msat",
+                "residual_msat",
+            ]
+            .map(|key| (key, get(&answer, key).cloned().unwrap_or(Value::Null))),
+        );
+        let fee = kassiber_custody::interpretation::shared_transaction::validate_split(
+            record["classification"].as_str().unwrap_or_default(),
+            i128::from(record["residual_msat"].as_i64().unwrap_or_default()),
+            record["payment_msat"].as_i64().map(i128::from),
+            None,
+        );
+        if let Ok(fee) = fee {
+            set(&mut fields, "network_fee_msat", Value::Int(fee.into()));
+        }
+        let outpoints = dict(
+            ["own_inputs_json", "own_outputs_json"]
+                .map(|key| (key, get(&answer, key).cloned().unwrap_or(Value::Null))),
+        );
+        set(
+            &mut fields,
+            "evidence_digest",
+            s(review_operations::digest(&outpoints)?),
+        );
+        set(row, "answer", fields);
+    }
+    Ok(terms.into_values().collect())
+}
+
 /// Include live policy-bound acquisition totals only when the batch classifies
 /// an inbound. Everything a plan commits to except the per-year tax figures,
 /// which need the state stored (see [`effects`]).
@@ -476,6 +572,10 @@ pub fn effects_without_tax(
         }
     }
     let attested = attested_fees(conn, scope, operations)?;
+    let shared = shared_terms(state, conn, scope, operations)?;
+    if !shared.is_empty() {
+        set(&mut effects, "shared_transactions", Value::List(shared));
+    }
     if !attested.is_empty() {
         set(&mut effects, "attested_fees", Value::List(attested));
     }

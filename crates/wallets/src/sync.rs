@@ -220,6 +220,27 @@ impl Sync {
             .map(|(_, error)| error)
     }
 
+    /// Extract already-prepared `Fetch` actions so `freshness::Native` can
+    /// reuse them instead of rebuilding `Fetch::new` per wallet a second time.
+    pub(crate) fn take_prepared_fetches(
+        &mut self,
+    ) -> std::collections::HashMap<(String, String, bool), Fetch> {
+        let profile_id = or_text(field(&self.profile, "id"));
+        let mut out = std::collections::HashMap::new();
+        for wallet in &mut self.selected {
+            let taken = match &mut wallet.fetch {
+                Ok(slot @ Some(_)) => slot.take(),
+                _ => None,
+            };
+            if let Some(fetch) = taken {
+                let wallet_id = or_text(field(&wallet.row, "id"));
+                let force_full = fetch.force_full();
+                out.insert((profile_id.clone(), wallet_id, force_full), fetch);
+            }
+        }
+        out
+    }
+
     fn build(
         conn: &Connection,
         request: &Request<'_>,
@@ -240,6 +261,7 @@ impl Sync {
         .ok_or_else(|| AppError::new("not_found", "Profile not found"))?;
         let mut wallets = Vec::new();
         let mut refused = Vec::new();
+        let mut shared_overlap: Option<Arc<crate::source_overlap::ProfileOverlap>> = None;
         let rows = selected(
             conn,
             request.profile_id,
@@ -293,14 +315,28 @@ impl Sync {
                     wallet::require_supported(&row)?;
                     let resolved = backend(conn, &backend_name);
                     match resolved {
-                        Ok(resolved) => {
-                            let fetch = Fetch::new(
+                        Ok(resolved) => 'resolve: {
+                            let overlap = match &shared_overlap {
+                                Some(shared) => Arc::clone(shared),
+                                None => match crate::source_overlap::ProfileOverlap::capture(
+                                    conn,
+                                    request.profile_id,
+                                ) {
+                                    Ok(captured) => {
+                                        shared_overlap = Some(Arc::clone(&captured));
+                                        captured
+                                    }
+                                    Err(e) => break 'resolve (Some(resolved), Err(e)),
+                                },
+                            };
+                            let fetch = Fetch::new_with_overlap(
                                 conn,
                                 request.profile_id,
                                 &or_text(field(&row, "id")),
                                 &resolved,
                                 request.force_full,
                                 request.version,
+                                Some(overlap),
                             )
                             .map(Some);
                             if let Err(e) = &fetch {
@@ -619,9 +655,11 @@ impl Sync {
                 }
             }
             let lanes: Vec<_> = runnable.iter().map(|(_, lane)| lane.clone()).collect();
-            for wave in crate::fetch::parallel_waves(&lanes) {
+            for (wave_idx, wave) in crate::fetch::parallel_waves(&lanes).into_iter().enumerate() {
                 cancel.check(deadline)?;
-                self.validate(conn, backend, None)?;
+                if wave_idx > 0 {
+                    self.validate(conn, backend, None)?;
+                }
                 let mut ready = Vec::with_capacity(wave.len());
                 for position in wave {
                     let index = runnable[position].0;
@@ -638,20 +676,24 @@ impl Sync {
                         Err(err) => results[index] = Some(Err(err)),
                     }
                 }
+                let wave_pool = Arc::new(kassiber_net::HttpPool::new());
                 let wave_results: Vec<(usize, Result<Option<Json>>)> =
                     std::thread::scope(|threads| {
                         let handles: Vec<_> = ready
                             .into_iter()
                             .map(|(index, action, grant)| {
+                                let wave_pool = wave_pool.clone();
                                 let handle = threads.spawn(move || {
                                     action
-                                        .run(
+                                        .run_with_pool_and_progress(
                                             gate,
                                             action.scope(),
                                             Some(grant),
                                             deadline,
                                             cancel,
                                             start_time,
+                                            Some(wave_pool),
+                                            &mut |_| Ok(()),
                                         )
                                         .map(Some)
                                 });

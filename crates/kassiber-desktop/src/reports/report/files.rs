@@ -1017,7 +1017,7 @@ fn wealth_options(
             tk,
             "rep-wealth-breakdown",
             t("reports:files.wealth.includeWallets"),
-            t(if ui.privacy_mode && ui.wealth.include_wallets {
+            t(if !ui.include_identifiers && ui.wealth.include_wallets {
                 "reports:files.wealth.includeWalletsPrivate"
             } else {
                 "reports:files.wealth.includeWalletsDetail"
@@ -1526,8 +1526,12 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
     let head = lc::card_head(tk, title.clone(), Some(t("reports:files.noSecrets")), None)
         .help(t("reports:files.exclusions"));
     let privacy_label = t("reports:files.privacyMode");
-    let privacy_detail = t("reports:files.privacyModeDetail");
-    let on = ui.privacy_mode;
+    let on = !ui.include_identifiers;
+    let privacy_detail = t(if on {
+        "reports:files.privacyModeDetail"
+    } else {
+        "reports:files.identifiersIncluded"
+    });
     let privacy_bar = row()
         .key("rep-privacy-bar")
         .w_full()
@@ -1587,7 +1591,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             crate::ui::switch(tk, "rep-privacy-mode", on, &privacy_label)
                 .description(privacy_detail)
                 .on_press(|a: &mut App| {
-                    a.reports.report.privacy_mode = !a.reports.report.privacy_mode
+                    a.reports.report.include_identifiers = !a.reports.report.include_identifiers
                 }),
         );
     let mut card = card(tk, "rep-files")

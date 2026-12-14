@@ -36,11 +36,15 @@ const RECEIPT_KINDS: [&str; 9] = [
 /// Core's fallback states a net delta without every previous output; such a
 /// row stays held. Row-local only.
 fn receipt_shape<R: Fields + ?Sized>(row: &R) -> bool {
+    net_receipt(row) && complete_inputs(row.at("raw_json"))
+}
+
+/// An inbound net delta behind a privacy boundary, apart from its graph.
+fn net_receipt<R: Fields + ?Sized>(row: &R) -> bool {
     let lower = |key: &str| codec::pystr(row.at(key)).py_strip().py_lower();
     !row.at("privacy_boundary").is_null()
         && lower("direction") == "inbound"
         && lower("observation_fee_attribution") == "implicit_wallet_delta"
-        && complete_inputs(row.at("raw_json"))
 }
 
 /// Every input of the stored graph has its outpoint, previous output value
@@ -64,7 +68,7 @@ fn complete_inputs(raw: &Value) -> bool {
 }
 
 /// The owner's acquisition kind on the row (`kind_override`).
-fn acquisition_kind<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn acquisition_kind<R: Fields + ?Sized>(row: &R) -> bool {
     !row.at("kind_override").is_null()
         && RECEIPT_KINDS.contains(
             &codec::pystr(row.at("kind_override"))
@@ -84,14 +88,15 @@ pub(crate) fn classified_receipt<R: Fields + ?Sized>(row: &R) -> bool {
 
 /// A row's transaction id as the receipt rule compares it.
 pub(crate) fn receipt_txid(value: &Value) -> String {
+    if value.is_null() {
+        return String::new();
+    }
     codec::pystr(value).py_strip().py_lower()
 }
 
-/// Whether the loader must report excluded rows of this row's transaction:
-/// it could be a collaborative receipt.
-pub(crate) fn may_be_receipt<R: Fields + ?Sized>(row: &R) -> bool {
-    !row.at("privacy_boundary").is_null()
-        && codec::pystr(row.at("direction")).py_strip().py_lower() == "inbound"
+/// A shared transaction may have excluded rows on either side.
+pub(crate) fn may_be_shared<R: Fields + ?Sized>(row: &R) -> bool {
+    !row.at("privacy_boundary").is_null() || crate::graph::shared::boundary(row)
 }
 
 fn boolish(value: &Py) -> bool {
@@ -146,12 +151,30 @@ fn evidence<R: Fields + ?Sized>(row: &R) -> Option<Py> {
 /// an excluded row: `excluded_txids`), so none of the owner's value in it is
 /// unaccounted for. The owner's acquisition kind supplies only the commercial
 /// meaning the graph cannot; until then the hold says it can be classified.
-fn receipts<R: Row>(rows: &[R], context: &Context, excluded_txids: &[String]) -> (Ids, Ids) {
-    let mut rows_per_txid: BTreeMap<String, usize> = BTreeMap::new();
-    let known = rows
+/// A row the book-wide judgement proved (`judged`: the wallet's own inputs
+/// and outputs across the book, see `shared_transaction.rs`) needs neither
+/// every outside input's previous output nor to be its transaction's only
+/// row; an excluded row of its transaction still keeps it held.
+fn receipts<R: Row>(
+    rows: &[R],
+    context: &Context,
+    excluded_txids: &[String],
+    judged: &Ids,
+) -> (Ids, Ids) {
+    if judged.is_empty() && !rows.iter().any(net_receipt) {
+        return (Ids::new(), Ids::new());
+    }
+    let excluded: Ids = excluded_txids
         .iter()
-        .map(|row| receipt_txid(row.at("external_id")))
-        .chain(excluded_txids.iter().map(|txid| receipt_txid(&json!(txid))));
+        .map(|txid| receipt_txid(&json!(txid)))
+        .collect();
+    let mut rows_per_txid: BTreeMap<String, usize> = BTreeMap::new();
+    let identity = |row: &R| {
+        row.onchain_scope()
+            .map(|s| s.2)
+            .unwrap_or_else(|| receipt_txid(row.at("external_id")))
+    };
+    let known = rows.iter().map(identity);
     for key in known {
         if !key.is_empty() {
             *rows_per_txid.entry(key).or_default() += 1;
@@ -159,18 +182,23 @@ fn receipts<R: Row>(rows: &[R], context: &Context, excluded_txids: &[String]) ->
     }
     let (mut unclassified, mut classified) = (Ids::new(), Ids::new());
     for row in rows {
-        if !receipt_shape(row) {
+        let proven = judged.contains(&codec::text(row.at("id")));
+        if !proven && !receipt_shape(row) {
             continue;
         }
-        let key = receipt_txid(row.at("external_id"));
-        if key.is_empty() || rows_per_txid.get(&key) != Some(&1) {
+        let key = identity(row);
+        if key.is_empty()
+            || excluded.contains(&key)
+            || excluded.contains(&receipt_txid(row.at("external_id")))
+            || (!proven && rows_per_txid.get(&key) != Some(&1))
+        {
             continue;
         }
         let Some(observation) = context.observations.get(&anchor(row)) else {
             continue;
         };
         if codec::truth(&observation["authoritative_chain_observation"])
-            && observation["fee_attribution"] == "implicit_wallet_delta"
+            && (proven || observation["fee_attribution"] == "implicit_wallet_delta")
             && observation["direction"] == "inbound"
             && super::claims::principal(observation) > 0
         {
@@ -195,6 +223,7 @@ pub(super) fn compute<R: Row>(
     samourai_candidates: &Ids,
     native_ids: &Ids,
     excluded_txids: &[String],
+    judged_receipts: &Ids,
 ) -> Result<Value, String> {
     let mut resolved = samourai_candidates.clone();
     resolved.extend(recorded::resolved_ids(auto, context, false));
@@ -216,7 +245,7 @@ pub(super) fn compute<R: Row>(
             }
         }
     }
-    let (classifiable, classified) = receipts(rows, context, excluded_txids);
+    let (classifiable, classified) = receipts(rows, context, excluded_txids, judged_receipts);
     resolved.extend(classified);
     resolved.extend(context.excluded.iter().cloned());
     resolved.extend(native_ids.iter().cloned());
@@ -224,14 +253,19 @@ pub(super) fn compute<R: Row>(
         .iter()
         .any(|row| !row.at("privacy_boundary").is_null() && row.at("privacy_boundary") != "");
     let mut quarantines = Vec::new();
-    if has_boundaries {
+    if has_boundaries || !judged_receipts.is_empty() {
         for row in rows {
             let id = codec::text(row.at("id"));
-            if resolved.contains(&id) {
+            let needs_kind = judged_receipts.contains(&id) && classifiable.contains(&id);
+            if resolved.contains(&id) && !needs_kind {
                 continue;
             }
-            let Some(extra) = evidence(row) else {
-                continue;
+            let extra = match evidence(row) {
+                Some(extra) => extra,
+                None if needs_kind => {
+                    codec::from_json(&json!({"required_for":"classify_shared_receipt"}))?
+                }
+                None => continue,
             };
             let wallet = wallets
                 .get(&codec::text(row.at("wallet_id")))
@@ -320,6 +354,7 @@ mod tests {
             &Ids::new(),
             &Ids::new(),
             excluded_txids,
+            &Ids::new(),
         )
         .unwrap();
         super::super::array(&result["quarantines"])
@@ -435,22 +470,33 @@ mod tests {
     }
 
     #[test]
-    fn excluded_receipt_txids_name_only_a_possible_receipts_transaction() {
+    fn excluded_txids_include_only_shared_transactions() {
         let record =
             |row: Value| -> crate::snapshot::Record { row.as_object().cloned().unwrap().into() };
         let receipt = record(receipt_row(receipt_graph()));
         let mut outbound = receipt_row(receipt_graph());
         outbound["direction"] = json!("outbound");
         outbound["external_id"] = json!("2".repeat(64));
+        let mut plain = outbound.clone();
+        plain["external_id"] = json!("3".repeat(64));
+        plain["privacy_boundary"] = Value::Null;
+        let mut remix = plain.clone();
+        remix["amount"] = json!(0);
+        remix["fee"] = json!(0);
+        remix["external_id"] = json!("4".repeat(64));
         let excluded = [
             json!(RECEIPT_TXID.to_uppercase()),
             json!(RECEIPT_TXID),
             json!("2".repeat(64)),
             json!("3".repeat(64)),
+            json!("4".repeat(64)),
         ];
         assert_eq!(
-            super::super::excluded_receipt_txids(&[receipt, record(outbound)], &excluded),
-            [RECEIPT_TXID]
+            super::super::excluded_receipt_txids(
+                &[receipt, record(outbound), record(plain), record(remix)],
+                &excluded
+            ),
+            [RECEIPT_TXID.to_owned(), "2".repeat(64), "4".repeat(64)]
         );
     }
 
@@ -481,6 +527,7 @@ mod tests {
                 &ids("candidates"),
                 &ids("native_ids"),
                 &[],
+                &Ids::new(),
             )
             .unwrap();
             assert_eq!(result, vector["expected"], "{}", vector["case"]);
