@@ -9,7 +9,7 @@
 - Compare book-wide and per-wallet cost basis without changing the active tax profile. Journals now apply a configurable cached-rate age limit, which defaults to 24 hours and may require affected journals to be rebuilt ([#1029](https://github.com/bitcoinaustria/kassiber/pull/1029)).
 - Review Bitcoin collateral in transaction details and match partial returns to the right loan ([#1028](https://github.com/bitcoinaustria/kassiber/pull/1028)).
 - Import selected BTCPay stores in bulk, manage their wallets from the Wallets list, and try separate offline Private and Business demos ([#1023](https://github.com/bitcoinaustria/kassiber/pull/1023)).
-- Create encrypted restore points before assistant writes, resume paused answers, and review and reconcile staged Excel workbooks locally ([#1026](https://github.com/bitcoinaustria/kassiber/pull/1026)).
+- Automatically save a restore point before the first assistant write in each turn in an encrypted project. Resume paused answers and review and reconcile staged Excel workbooks locally ([#1026](https://github.com/bitcoinaustria/kassiber/pull/1026)).
 - Add a book set to an existing data folder from desktop setup ([#1020](https://github.com/bitcoinaustria/kassiber/pull/1020)).
 - Choose a public Bitcoin server during setup while keeping servers already configured in the folder ([#1018](https://github.com/bitcoinaustria/kassiber/pull/1018)).
 - Choose no tax residence for informational gains reports. Exit-tax estimates are unavailable for these books ([#1021](https://github.com/bitcoinaustria/kassiber/pull/1021)).
