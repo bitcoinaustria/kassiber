@@ -63,7 +63,8 @@ routing. AI and MCP cannot select a module or pass a path.
 
 Remove one installed version with
 `"$k" ext uninstall --directory "$dir" --sha256 "$pin"`. This checks the
-hash before removing the file. Saved outputs and user-imported transactions
+hash before removing the file. It works even when the worker is unavailable
+or the installed package uses an unsupported ABI. Saved outputs and user-imported transactions
 remain independent. Use [import batch rollback](imports.md#import-runs-and-rolling-one-back)
 for an actual import.
 
@@ -285,9 +286,21 @@ The host accepts only crypto-class instruments with unique supported tickers,
 a single account, signed 64-bit magnitudes, positive `deposit` or negative
 `withdrawal` movements. It creates unpriced generic observations and omits the
 guest's event label, quote and all tax fields. The external ID is
-`ext:<extension>:<account>:<movement>` across versions. The description includes
-the extension ID, version, SHA-256 and instrument key. Only the explicit
+`ext:<source-sha256>:<extension>:<account>:<movement>`. The source defaults to
+the current package SHA-256, so unrelated packages cannot claim the same
+source by copying a manifest ID. The description includes the current
+extension ID, version, SHA-256 and instrument key. Only the explicit
 import persists those rows. Preview files are ordinary plaintext exports.
+
+**When upgrading**, compare the old and new drafts before importing. A
+different build gets a separate source by default and can duplicate previous
+imports. If you have verified that the provider, account and movement IDs
+still refer to the same observations, pass `--draft-source-sha256 ORIGINAL`
+to `ext run` or `ext test` on every subsequent draft. Use the original
+package's lowercase digest, even after several upgrades. This option changes
+only the draft IDs. The host still checks the current package against its
+own pin. It cannot verify the relationship between the two packages. Incorrect
+reuse can cause distinct movements to be treated as duplicates.
 
 ## Write an extension
 
@@ -314,7 +327,27 @@ The [SDK](../../crates/extension-sdk/src/lib.rs) supplies the public types,
 directly in native tests with `Input::file(bytes)`, `Input::None`, or synthetic
 `Input::Wallet` rows. Build in release mode and distribute the single Wasm
 file plus its digest. Preserve the custom section when stripping symbols.
-Pin the SDK checkout and commit your own lockfile for reproducible builds.
+
+### SDK versions and portable projects
+
+The manifest's `api` selects the wire contract. The host accepts API 1 and
+rejects unknown versions. The manifest's `version` identifies your extension.
+Cargo checks the exact Rust SDK version used by the scaffolding CLI.
+
+`ext new` writes an absolute SDK path for local development. Before sharing
+the source, put a trusted Kassiber checkout at a pinned Git revision inside
+your project, for example as a submodule named `vendor/kassiber`. Keep the
+generated version requirement and replace the absolute path in your
+`Cargo.toml` with a path relative to that file.
+
+```toml
+[dependencies]
+kassiber-extension-sdk = { path = "vendor/kassiber/crates/extension-sdk", version = "=1.0.0" }
+```
+
+Commit the checkout reference and your project's `Cargo.lock`. Verify
+`cargo test --locked` in a fresh checkout with the submodule initialized.
+The lockfile alone cannot pin the contents of a local path dependency.
 
 The [manifest schema](../../crates/extension-sdk/manifest.schema.json) supports
 editor validation. The host also enforces byte limits, unique action names

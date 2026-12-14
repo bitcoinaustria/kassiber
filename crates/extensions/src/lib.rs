@@ -157,6 +157,32 @@ impl Extension {
     }
 
     fn run_authorized(&self, name: &str, input: Input) -> Result<Preview<'_>> {
+        self.evaluate(name, input, &self.digest)
+    }
+
+    /// Only the operator can opt into a previous package's draft IDs.
+    /// The source pin never changes the loaded code or reaches the worker.
+    pub fn run_with_draft_source(
+        &self,
+        name: &str,
+        input: Input,
+        source: &str,
+    ) -> Result<Preview<'_>> {
+        if !registry::valid_pin(source) {
+            return Err("Expected the original draft package's lowercase SHA-256");
+        }
+        if !matches!(input, Input::File(_))
+            || !self
+                .action(name, Scope::File)?
+                .outputs
+                .contains(&sdk::Output::CryptoDraft)
+        {
+            return Err("A draft source requires a crypto draft file action");
+        }
+        self.evaluate(name, input, source)
+    }
+
+    fn evaluate(&self, name: &str, input: Input, draft_source: &str) -> Result<Preview<'_>> {
         let action = self.action(name, input.scope())?;
         ui::validate_input(action, &input)?;
         let bytes = serde_json::to_vec(&Request {
@@ -181,7 +207,7 @@ impl Extension {
         let transactions = action
             .outputs
             .contains(&sdk::Output::CryptoDraft)
-            .then(|| portfolio::draft(&self.manifest, &self.digest, &result))
+            .then(|| portfolio::draft(&self.manifest, &self.digest, draft_source, &result))
             .transpose()?;
         Ok(Preview {
             extension: self.inspect(),

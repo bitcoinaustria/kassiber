@@ -138,6 +138,13 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        // Node status reads cached state. Location, startup and session controls
+        // require the same operator permission as changing offline mode.
+        ("ui.node.status", "ui.network.offline"),
+        ("ui.node.location", "ui.network.offline.set"),
+        ("ui.node.login", "ui.network.offline.set"),
+        ("ui.node.start", "ui.network.offline.set"),
+        ("ui.node.stop", "ui.network.offline.set"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",

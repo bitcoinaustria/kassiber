@@ -36,12 +36,15 @@ pub fn inspect(path: &Path) -> Result<Extension> {
     Extension::validate(&read(path, MAX_MODULE)?)
 }
 
-fn pinned_path(dir: &Path, pin: &str) -> Result<PathBuf> {
-    if pin.len() != 64
-        || !pin
+pub(super) fn valid_pin(pin: &str) -> bool {
+    pin.len() == 64
+        && pin
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    {
+}
+
+fn pinned_path(dir: &Path, pin: &str) -> Result<PathBuf> {
+    if !valid_pin(pin) {
         return Err(PIN);
     }
     Ok(dir.join(format!("{pin}.wasm")))
@@ -54,12 +57,18 @@ fn directory(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn load(dir: &Path, pin: &str) -> Result<Extension> {
+fn pinned_bytes(dir: &Path, pin: &str) -> Result<(PathBuf, Vec<u8>)> {
     directory(dir)?;
-    let bytes = read(&pinned_path(dir, pin)?, MAX_MODULE)?;
+    let path = pinned_path(dir, pin)?;
+    let bytes = read(&path, MAX_MODULE)?;
     if sha256(&bytes) != pin {
         return Err(PIN);
     }
+    Ok((path, bytes))
+}
+
+pub fn load(dir: &Path, pin: &str) -> Result<Extension> {
+    let (_, bytes) = pinned_bytes(dir, pin)?;
     Extension::validate(&bytes)
 }
 
@@ -111,8 +120,8 @@ pub fn list(dir: &Path) -> Result<Vec<String>> {
 }
 
 pub fn uninstall(dir: &Path, pin: &str) -> Result<()> {
-    load(dir, pin)?;
-    fs::remove_file(pinned_path(dir, pin)?).map_err(|_| "Cannot remove extension")
+    let (path, _) = pinned_bytes(dir, pin)?;
+    fs::remove_file(path).map_err(|_| "Cannot remove extension")
 }
 
 /// Write a standalone Cargo project without executing build tools or
@@ -127,6 +136,7 @@ pub fn scaffold(dir: &Path, sdk: &Path) -> Result<()> {
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or(IO)?;
     let literal = serde_json::to_string(path).map_err(|_| IO)?;
+    let version = super::sdk::SDK_VERSION;
     let cargo = format!(
         r#"[workspace]
 
@@ -139,7 +149,7 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kassiber-extension-sdk = {{ path = {literal} }}
+kassiber-extension-sdk = {{ path = {literal}, version = "={version}" }}
 "#
     );
     fs::create_dir(dir).map_err(|_| WRITE)?;

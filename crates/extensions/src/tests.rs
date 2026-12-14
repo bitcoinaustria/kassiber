@@ -90,8 +90,17 @@ fn draft_is_explicit_and_never_blends_stocks_or_accounts() {
     let ext = guest(&manifest, data.clone());
     let rows = ext.run("demo", input()).unwrap().transactions.unwrap();
     assert_eq!(rows[0].amount, "0.00000000001");
-    assert_eq!(rows[0].id, "ext:example:bank:c");
+    assert_eq!(
+        rows[0].id,
+        format!("ext:{}:example:bank:c", ext.inspect().sha256)
+    );
     assert!(rows[0].description.contains(ext.inspect().sha256));
+    assert!(ext
+        .run_with_draft_source("demo", input(), "example")
+        .is_err());
+    assert!(ext
+        .run_with_draft_source("demo", Input::Wallet(vec![]), ext.inspect().sha256)
+        .is_err());
     for (key, value) in [("class", "stock"), ("symbol", "EUR"), ("symbol", "SAT")] {
         let mut bad = data.clone();
         bad["assets"][0][key] = json!(value);
@@ -151,6 +160,12 @@ fn immutable_installation_tamper_and_removal() {
     assert!(registry::load(&dir, &pin).is_err());
     assert!(registry::uninstall(&dir, &pin).is_err());
     std::fs::write(&installed, &bytes).unwrap();
+    registry::uninstall(&dir, &pin).unwrap();
+    // A package can outlive the host version that supported its ABI.
+    let obsolete = module(&MANIFEST.replace("api\":1", "api\":2"), b"", &[0x00]);
+    let pin = sha256(&obsolete);
+    std::fs::write(dir.join(format!("{pin}.wasm")), obsolete).unwrap();
+    assert!(registry::load(&dir, &pin).is_err());
     registry::uninstall(&dir, &pin).unwrap();
     assert!(registry::list(&dir).unwrap().is_empty());
 }

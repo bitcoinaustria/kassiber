@@ -52,11 +52,19 @@ fn main() -> ExitCode {
     // Arm the process-wide attempt observer before dispatch. Service clients
     // supply their own fresh offline preference reader and exact-action grant.
     let _gate = Gate::new(|| Offline::Unavailable, Ledger::process());
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new(kassiber_extensions::worker::FLAG)])
-    {
-        return kassiber_extensions::worker::serve();
+    // Both worker entry points run before SQLite and book initialization.
+    let mut args = std::env::args_os().skip(1);
+    if let (Some(flag), None) = (args.next(), args.next()) {
+        if flag == kassiber_extensions::worker::FLAG {
+            return kassiber_extensions::worker::serve();
+        }
+        if flag == "--node-session" || flag == "--node-login" {
+            return if kassiber_node::serve(flag == "--node-login") {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
     }
     // Test builds only: a recorded session's SQLite seed (no-op otherwise).
     kassiber_store::seed_test_prng();

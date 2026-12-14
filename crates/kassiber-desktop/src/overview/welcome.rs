@@ -41,7 +41,14 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
     // Only what needs doing is shown (ready, or a sync running, shows just the last sync): a
     // quiet line in the tone's ink with its icon, a link or button to the fix.
     let attention = !r.connect_source && !matches!(r.tone, ToneKind::Good | ToneKind::Neutral);
-    if r.connect_source {
+    if r.connect_source && crate::onboarding::node::has_next_action(app) {
+        left = left.child(
+            text(t("onboarding:node.firstWallet"))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .truncate(),
+        );
+    } else if r.connect_source {
         left = left.child(
             text(r_detail)
                 .font(if narrow { tk.txs(400.0) } else { tk.tsm(400.0) })
@@ -102,11 +109,17 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
 
     use crate::ui::button::{Size, Variant, button as btn, icon_button};
     let aria = t("overview:welcome.addConnectionAria");
+    // The node banner owns the next action while it is visible.
+    let variant = if crate::onboarding::node::has_next_action(app) {
+        Variant::Outline
+    } else {
+        Variant::Default
+    };
     let button = if narrow {
         icon_button(
             tk,
             "add-connection",
-            Variant::Default,
+            variant,
             tk.r(2.0),
             &I::PLUS,
             tk.r(1.0),
@@ -116,7 +129,7 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
         btn(
             tk,
             "add-connection",
-            Variant::Default,
+            variant,
             Size::Sm,
             Some(&I::PLUS),
             &t("overview:welcome.addConnection"),

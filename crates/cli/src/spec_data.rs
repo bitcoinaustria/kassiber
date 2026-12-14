@@ -6592,11 +6592,11 @@ pub(crate) static PARSERS: [Parser; 445] = [
     },
     ext_parser!("new", &[EXT_HELP, EXT_DIR, ext_option(&["--sdk"],"sdk","Path to crates/extension-sdk in a trusted checkout",true)], &[("-h",0),("--help",0),("--directory",1),("--sdk",2)], &[0,1,2]),
     ext_parser!("validate", &[EXT_HELP, EXT_FILE], &[("-h",0),("--help",0),("--file",1)], &[0,1]),
-    ext_parser!("test", &[EXT_HELP, EXT_FILE, EXT_ACTION, EXT_INPUT], &[("-h",0),("--help",0),("--file",1),("--action",2),("--input",3)], &[0,1,2,3]),
+    ext_parser!("test", &[EXT_HELP, EXT_FILE, EXT_ACTION, EXT_INPUT, EXT_DRAFT_SOURCE], &[("-h",0),("--help",0),("--file",1),("--action",2),("--input",3),("--draft-source-sha256",4)], &[0,1,2,3,4]),
     ext_parser!("install", &[EXT_HELP, EXT_DIR, EXT_FILE, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--file",2),("--sha256",3)], &[0,1,2,3]),
     ext_parser!("list", &[EXT_HELP, EXT_DIR], &[("-h",0),("--help",0),("--directory",1)], &[0,1]),
     ext_parser!("uninstall", &[EXT_HELP, EXT_DIR, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--sha256",2)], &[0,1,2]),
-    ext_parser!("run", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_INPUT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4)], &[0,1,2,3,4]),
+    ext_parser!("run", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_INPUT, EXT_DRAFT_SOURCE], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--draft-source-sha256",5)], &[0,1,2,3,4,5]),
     ext_parser!("preview", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--allow-artifact",7),("--grant",8)], &[0,1,2,3,4,5,6,7,8]),
     ext_parser!("apply", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, ext_option(&["--approval"],"approval","Approval digest from ext preview",true), EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--approval",7),("--allow-artifact",8),("--grant",9)], &[0,1,2,3,4,5,6,7,8,9]),
     ext_parser!("report", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION,
@@ -6630,6 +6630,7 @@ const EXT_DIR: Action = ext_option(&["--directory"],"directory","Local extension
 const EXT_PIN: Action = ext_option(&["--sha256"],"sha256","Exact lowercase SHA-256 of the package",true);
 const EXT_ACTION: Action = ext_option(&["--action"],"action","Declared action name",true);
 const EXT_INPUT: Action = ext_option(&["--input"],"input","Give the extension the entire contents of this file (up to 2 MiB)",false);
+const EXT_DRAFT_SOURCE: Action = ext_option(&["--draft-source-sha256"],"draft_source_sha256","Reuse the original package SHA-256 for draft IDs only after verifying source continuity",false);
 const EXT_COMMAND: Action = ext_option(&["--input"],"input","Command file or - for stdin (up to 1 MiB)",false);
 const EXT_STATE: Action = ext_option(&["--state"],"state","Path to the encrypted extension history",true);
 const EXT_FD: Action = Action {value_type:ValueType::Int, ..ext_option(&["--passphrase-fd"],"passphrase_fd","Read the separate extension passphrase from this descriptor",true)};
