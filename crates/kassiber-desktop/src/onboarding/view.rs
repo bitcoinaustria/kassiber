@@ -3,8 +3,8 @@
 //! `AiFields`) and the opened-folder panel (`ImportProjectPanel`).
 
 use rune::{Color, Cx, El, TextStyle, col, el, row, text};
-use rune_kit::Placement;
 use rune_kit::TextInput;
+use rune_kit::{Placement, ScrollBar, ScrollBarStyle};
 use serde_json::Value;
 
 use super::fields::{self as f, Choice, Text, ink, opt};
@@ -26,6 +26,9 @@ const MD: f32 = 768.0;
 const LG: f32 = 1024.0;
 
 fn win(app: &App) -> (f32, f32) {
+    if let Some([w, h]) = rune::memo::layout_size("sh-root") {
+        return (w, h);
+    }
     let w = if app.shell.window_w > 0.0 {
         app.shell.window_w
     } else {
@@ -471,19 +474,21 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let header = col()
         .w_full()
         .px(if sm { tk.r(1.5) } else { tk.r(1.25) })
-        .pt(tk.r(1.25))
-        .pb(tk.r(1.0))
-        .child(f::stepper(tk, &labels, &summaries, ui.step, !sm));
+        .py(tk.r(0.75))
+        .child(f::stepper(tk, &labels, &summaries, ui, !sm));
     let mut body = col()
         .w_full()
         .gap(tk.r(1.0))
         .px(if sm { tk.r(1.5) } else { tk.r(1.25) })
-        .py(tk.r(1.5))
+        .py(tk.r(1.0))
         .fill(tk.background.alpha(0.3))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.7))
         .border_layout();
     if let Some(e) = &ui.finish_error {
         body = body.child(f::error_banner(tk, e));
+    }
+    if ui.node.setup && !matches!(ui.step, 1 | 4) {
+        body = body.child(super::node::summary(app, tk));
     }
     body = body.child(match ui.step {
         0 => essentials(app, tk, layer),
@@ -492,68 +497,148 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         3 => security_step(app, tk),
         _ => review_step(app, tk),
     });
-    // Real glass over the dawn light: fairly opaque, so the limb shows only as a soft band.
-    let card = crate::art::glass(
-        tk,
-        col().key("onb-card").w_full().radius(tk.r(1.0)),
-        "#101010",
-        0.74,
-    )
-    .clip_rounded(tk.r(1.0))
-    .child(header)
-    .child(body);
     let brand = row()
         .w_full()
         .gap(tk.r(0.75))
         .center()
-        .pb(tk.r(1.5))
+        .h(tk.r(3.75))
         .child(crate::shell::wordmark::wordmark(2.0, tk.fg, false))
         .child(
             text(t("onboarding:frame.setup"))
                 .font(tk.tbase(400.0))
                 .color(i.ink3),
         );
-    let inner = col()
-        .key("onb-setup")
+    let compact = panel_h < tk.r(42.);
+    let height = (panel_h - tk.r(if compact { 1.5 } else { 5.25 })).min(tk.r(50.));
+    let pane = col()
+        .key(format!(
+            "onb-pane-{}-{}-{}",
+            ui.step,
+            ui.node.setup,
+            ui.form.backend_mode == Some(BackendMode::Custom)
+        ))
         .w_full()
-        .max_w(tk.r(48.0))
-        .min_h(panel_h)
-        .justify_center()
-        .px(if sm { tk.r(1.5) } else { tk.r(0.75) })
-        .py(if sm { tk.r(2.5) } else { tk.r(1.5) })
-        .child(brand)
-        .child(card);
-    // A step opens at its top: the pane is keyed by the step.
-    col()
-        .key(format!("onb-pane-{}", ui.step))
-        .w_full()
-        .h(panel_h)
-        .items_center()
+        .min_h(0.)
+        .shrink()
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(inner)
+        .child(body)
+        .scroll_bar_styled(
+            ScrollBarStyle::neutral(tk.dark)
+                .always_visible()
+                .inside()
+                .thumb(tk.fg.alpha(0.35)),
+        );
+    let card = crate::art::glass(
+        tk,
+        col()
+            .key("onb-card")
+            .w_full()
+            .max_h(height)
+            .radius(tk.r(1.)),
+        "#101010",
+        0.74,
+    )
+    .clip_rounded(tk.r(1.))
+    .child(header)
+    .child(pane)
+    .child(actions(app, tk));
+    let mut inner = col().key("onb-setup").w_full().max_w(tk.r(48.)).px(if sm {
+        tk.r(1.5)
+    } else {
+        tk.r(0.75)
+    });
+    if !compact {
+        inner = inner.child(brand);
+    }
+    col().w_full().h(panel_h).center().child(inner.child(card))
 }
 
 fn form_body(children: Vec<El>, tk: &Tk) -> El {
-    let mut c = col().w_full().gap(tk.r(1.5));
+    let mut c = col().w_full().gap(tk.r(1.0));
     for ch in children {
         c = c.child(ch);
     }
     c
 }
 
-fn actions(app: &App, tk: &Tk, label: Option<String>, busy_label: Option<String>) -> El {
+fn actions(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
-    let can = ui.form.step_complete(ui.step) && !ui.submitting;
+    let form = &ui.form;
+    let can = form.step_complete(ui.step) && !ui.submitting;
+    let later =
+        ui.step == 2 && !form.keeps_assistant() && !form.ai_off && form.ai_choice().is_none();
+    let label = t(match ui.step {
+        3 if ui.submitting => "chrome:lock.unlocking",
+        3 if form.folder == Folder::Locked => "chrome:lock.unlock",
+        _ if ui.submitting => "onboarding:review.creatingBooks",
+        4 => "onboarding:review.createLocalBooks",
+        _ if ui.editing_review && form.review_complete() => "onboarding:frame.return",
+        _ if later => "onboarding:frame.later",
+        _ => "common:actions.continue",
+    });
+    let note = match ui.step {
+        0 if !form.identity_complete() => t("onboarding:frame.name"),
+        0 if !can => t("onboarding:frame.days"),
+        0 => t("onboarding:frame.books"),
+        1 | 4 if ui.node.setup && ui.node.unknown && can => t("onboarding:node.checkLater"),
+        1 | 4 if ui.node.setup && ui.node.unknown => t("onboarding:node.checkStatus"),
+        1 if ui.node.setup && ui.node.status["stage"] == "checking_tor" => {
+            t("onboarding:node.checkTor")
+        }
+        1 if ui.node.setup && can && super::node::running(&ui.node) => {
+            t("onboarding:node.continue")
+        }
+        1 if ui.node.setup && can => t("onboarding:node.finishPending"),
+        1 if ui.node.setup => t("onboarding:frame.start"),
+        1 if form.backend_mode.is_none() => t("onboarding:frame.choose"),
+        1 if !can && !form.proxy_complete() => t("onboarding:connections.proxyHint"),
+        1 if !can && !form.ca_complete() => t("onboarding:connections.caHint"),
+        1 if !can && form.backend_name.text.trim().is_empty() => t("onboarding:frame.serverName"),
+        1 if !can && form.effective_backend_url().trim().is_empty() => {
+            t(if form.backend_kind == BackendKind::Electrum {
+                "onboarding:frame.hostPort"
+            } else {
+                "onboarding:frame.address"
+            })
+        }
+        1 if !can => t("onboarding:frame.endpoint"),
+        1 if form.backend_mode == Some(BackendMode::Skip) && !form.keeps_assistant() => {
+            t("onboarding:ai.offlineNote")
+        }
+        1 if form.folder.has_books() && form.backend_mode != Some(BackendMode::Custom) => {
+            String::new()
+        }
+        1 => t("onboarding:frame.setupConnects"),
+        2 if !can => t("onboarding:frame.provider"),
+        2 if later => t("onboarding:frame.optional"),
+        3 if form.folder.keeps_storage() => String::new(),
+        3 if !can && form.db_mode == DbMode::Sqlcipher => {
+            m::passphrase_issue(&form.passphrase.text, &form.confirm.text)
+                .map(|p| p.hint())
+                .unwrap_or_else(|| t("onboarding:frame.recovery"))
+        }
+        3 if !can => t("onboarding:security.plaintextAckDescription"),
+        4 if ui.node.setup && !super::node::running(&ui.node) => t("onboarding:node.finishPending"),
+        4 => t("onboarding:frame.review"),
+        _ => String::new(),
+    };
+    let back = t(if ui.step == 0 && super::node::in_progress(ui) {
+        "onboarding:steps.sync"
+    } else if ui.step == 1 && ui.node.setup && !super::node::in_progress(ui) {
+        "onboarding:node.back"
+    } else {
+        "common:actions.back"
+    });
     f::step_actions(
         tk,
-        Some(super::go_back),
-        label,
-        busy_label,
         ui.submitting,
-        !can,
-        super::submit,
+        can,
+        &label,
+        &note,
+        &back,
+        super::node::footer(ui, tk),
     )
 }
 
@@ -576,7 +661,10 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }),
         |a| &mut a.onboarding.form.workspace,
     );
-    ws.description = Some(t("onboarding:essentials.booksNameDescription"));
+    ws.description = Some(tr(
+        "onboarding:essentials.booksNameDescription",
+        &[("profile", &form.profile)],
+    ));
     if form.name_taken() {
         ws.hint = Some(t("onboarding:essentials.booksNameTaken"));
         ws.touched = true;
@@ -714,7 +802,6 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         vec![
             ws.build(tk),
             f::section(tk, &t("onboarding:essentials.taxHeading"), vec![tax]),
-            actions(app, tk, None, None),
         ],
         tk,
     );
@@ -725,34 +812,23 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 fn sync_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let offline = form.backend_mode == Some(BackendMode::Skip);
+    let connection = connections(app, tk, layer);
+    if app.onboarding.node.setup || form.backend_mode == Some(BackendMode::Custom) {
+        let node = &app.onboarding.node;
+        let title = if node.setup
+            && (node.status["installed"] == true
+                || super::node::active(node.status["stage"].as_str().unwrap_or("")))
+        {
+            "onboarding:node.local"
+        } else if node.setup {
+            "onboarding:node.title"
+        } else {
+            "onboarding:connections.custom.title"
+        };
+        return f::step_page(tk, &t(title), None, connection);
+    }
     let updates = form.update_checks && !offline;
     let i = ink(tk);
-    let status = if updates {
-        row()
-            .flex_wrap()
-            .gaps(tk.r(0.25), tk.r(0.5))
-            .center_y()
-            .child(f::network_status(
-                tk,
-                Reach::Internet,
-                &f::reach_label(Reach::Internet, "updates"),
-            ))
-            .child(
-                text("api.github.com")
-                    .font(tk.t2xs(400.0).mono())
-                    .color(i.ink2),
-            )
-    } else {
-        f::network_status(
-            tk,
-            Reach::None,
-            &t(if offline {
-                "onboarding:network.offOffline"
-            } else {
-                "onboarding:network.none"
-            }),
-        )
-    };
     let sw = crate::settings::controls::switch(
         tk,
         "allow-update-checks",
@@ -769,7 +845,7 @@ fn sync_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         f::row_title(tk, &t("onboarding:sync.updateChecks")),
         Some(desc),
-        Some(status),
+        None,
         Some(sw),
         offline,
     );
@@ -781,11 +857,7 @@ fn sync_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("onboarding:sync.existingFolder"),
         ));
     }
-    parts.extend([
-        connections(app, tk, layer),
-        f::section(tk, &t("onboarding:sync.updateChecksHeading"), vec![row_el]),
-        actions(app, tk, None, None),
-    ]);
+    parts.extend([connection, f::group(tk, vec![row_el])]);
     let content = form_body(parts, tk);
     f::step_page(tk, &t("onboarding:sync.title"), None, content)
 }
@@ -846,34 +918,22 @@ fn public_servers(
 fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
+    if ui.node.setup {
+        return super::node::panel(app, tk, false, false);
+    }
     let defaults: Vec<BackendRow> = ui.defaults.clone().unwrap_or_default();
     let liquid: Vec<&BackendRow> = defaults.iter().filter(|b| b.liquid_opt_in).collect();
     let built_in = form.built_in_rows(&defaults);
     let shown: Vec<&BackendRow> = built_in.iter().collect();
     let custom = form.backend_mode == Some(BackendMode::Custom);
     let electrum = custom && form.backend_kind == BackendKind::Electrum;
-    let electrum_url = m::electrum_url(
-        &form.backend_host.text,
-        &form.backend_port.text,
-        form.use_ssl,
-    );
-    let custom_endpoint = if !custom {
-        String::new()
-    } else if electrum {
-        if form.backend_host.text.trim().is_empty() {
-            String::new()
-        } else {
-            electrum_url.clone()
-        }
-    } else {
-        form.backend_url.text.trim().to_owned()
-    };
-    let onion = custom && m::is_onion(&form.effective_backend_url());
-    let hint = if custom {
-        m::endpoint_hint(form.backend_kind, &form.effective_backend_url())
-    } else {
-        None
-    };
+    let endpoint = form.custom_endpoint();
+    let onion = custom && m::is_onion(&endpoint);
+    let hint = m::endpoint_hint(form.backend_kind, &endpoint);
+    let advanced = ui.advanced_connection
+        || form.use_proxy
+        || onion
+        || (electrum && (!form.use_ssl || form.custom_ca));
 
     // Built-in servers: Bitcoin Austria's pair or one public server in its place, then the
     // optional Liquid servers.
@@ -910,10 +970,18 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             key: "onb-sync-default",
             active,
             glyph: Some(&I::EARTH),
-            title: t("onboarding:connections.default.title"),
-            description: t("onboarding:connections.default.tradeoff"),
+            title: t(if kept {
+                "onboarding:stepper.summary.keptBackends"
+            } else {
+                "onboarding:connections.default.title"
+            }),
+            description: t(if kept {
+                "onboarding:review.sync.valueKept"
+            } else {
+                "onboarding:connections.default.tradeoff"
+            }),
             detail: None,
-            network: Some(m::Network {
+            network: (!kept).then(|| m::Network {
                 reach: Reach::Internet,
                 label: f::reach_label(Reach::Internet, "sync"),
                 // Open, the card lists its servers itself.
@@ -924,6 +992,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             on_press: |a| {
                 let f = &mut a.onboarding.form;
                 f.backend_mode = Some(BackendMode::Default);
+                f.core_ref = None;
                 f.backend_kind = BackendKind::Electrum;
                 m::set_text(&mut f.backend_name, m::DEFAULT_BACKEND_NAME);
                 m::set_text(&mut f.backend_url, m::DEFAULT_BACKEND_URL);
@@ -938,27 +1007,95 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 
     // Your own server.
     let mut cc: Vec<El> = vec![];
+    let mut test_row = None;
     if custom {
-        let kinds: Vec<f::Opt> = BackendKind::ALL
-            .iter()
-            .map(|k| opt(k.id(), k.label()))
-            .collect();
-        cc.push(f::select(
-            app,
-            tk,
-            layer,
-            "onb-backend-kind",
-            &t("onboarding:connections.protocolLabel"),
-            form.backend_kind.id(),
-            kinds,
-            None,
-            |a: &mut App, v: &str| {
-                if let Some(k) = BackendKind::from_id(v) {
-                    a.onboarding.form.backend_kind = k;
-                }
-                super::reset_test(a);
-            },
-        ));
+        cc.push(super::node::detect(app, tk));
+        let protocol = t("onboarding:connections.protocolLabel");
+        if win(app).0 >= tk.r(40.) {
+            let options = BackendKind::ALL
+                .into_iter()
+                .map(|kind| {
+                    let option = crate::ui::segment(
+                        tk,
+                        &format!("onb-protocol-{}", kind.id()),
+                        kind.label().into(),
+                        form.backend_kind == kind,
+                    );
+                    let option = if form.backend_kind == kind {
+                        option
+                            .fill(tk.fg.alpha(if tk.dark { 0.17 } else { 0.12 }))
+                            .border(1., tk.fg.alpha(0.35))
+                            .gap(tk.r(0.3))
+                            .child(ic(&I::CHECK, tk.r(0.8), tk.fg))
+                    } else {
+                        option
+                    };
+                    option
+                        .grow(1.)
+                        .on_press(move |a: &mut App| super::choose_protocol(a, kind))
+                })
+                .collect();
+            cc.push(
+                col()
+                    .w_full()
+                    .gap(tk.r(0.5))
+                    .child(f::label(tk, &protocol))
+                    .child(
+                        crate::ui::segmented(tk, options)
+                            .key("onb-backend-kind")
+                            .label(protocol)
+                            .w_full(),
+                    ),
+            );
+        } else {
+            let kinds = BackendKind::ALL
+                .iter()
+                .map(|k| opt(k.id(), k.label()))
+                .collect();
+            cc.push(f::select(
+                app,
+                tk,
+                layer,
+                "onb-backend-kind",
+                &protocol,
+                form.backend_kind.id(),
+                kinds,
+                None,
+                |a: &mut App, v: &str| {
+                    if let Some(k) = BackendKind::from_id(v) {
+                        super::choose_protocol(a, k);
+                    }
+                },
+            ));
+        }
+        let expand = || {
+            let locked = form.use_proxy || onion || (electrum && (!form.use_ssl || form.custom_ca));
+            let label = t(if electrum {
+                "onboarding:connections.advanced"
+            } else {
+                "onboarding:connections.proxyOptions"
+            });
+            if locked {
+                return f::label(tk, &label);
+            }
+            row().child(
+                button(
+                    tk,
+                    "onb-advanced",
+                    Variant::Ghost,
+                    Size::Sm,
+                    Some(if advanced {
+                        &I::CHEVRON_DOWN
+                    } else {
+                        &I::CHEVRON_RIGHT
+                    }),
+                    &label,
+                    true,
+                )
+                .expanded(advanced)
+                .on_press(|a: &mut App| a.onboarding.advanced_connection ^= true),
+            )
+        };
         cc.push(
             Text::new(
                 "backendName",
@@ -977,7 +1114,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 t("onboarding:connections.hostPlaceholder"),
                 |a| &mut a.onboarding.form.backend_host,
             );
-            host.hint = hint.map(str::to_owned);
+            host.hint = hint.map(t);
             host.touched = touched(app, "backendHost");
             host.on_change = Some(super::reset_test);
             let port_ph = if form.use_ssl {
@@ -996,7 +1133,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             port.hint = if form.backend_host.text.trim().is_empty() {
                 None
             } else {
-                hint.map(str::to_owned)
+                hint.map(t)
             };
             port.touched = touched(app, "backendPort");
             port.on_change = Some(super::reset_test);
@@ -1006,66 +1143,75 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .gap(tk.r(0.75))
                     .items_start()
                     .child(col().grow(1.0).min_w(0.0).child(host.build(tk)))
-                    .child(col().w(130.0).child(port.build(tk))),
+                    .child(col().w(130.0).child(port.build(tk)))
+                    .key("onb-electrum-host"),
             );
-            cc.push(f::check_row(
-                tk,
-                "backend-use-ssl",
-                form.use_ssl,
-                &t("onboarding:connections.useSsl"),
-                f::check_desc(tk, &t("onboarding:connections.useSslDescription")),
-                |a| {
-                    let f = &mut a.onboarding.form;
-                    let ssl = !f.use_ssl;
-                    f.use_ssl = ssl;
-                    if !ssl {
-                        f.trust_ssl = false;
-                        m::set_text(&mut f.certificate, "");
-                    }
-                    if f.backend_port.text == m::DEFAULT_ELECTRUM_SSL_PORT
-                        || f.backend_port.text == m::DEFAULT_ELECTRUM_TCP_PORT
-                    {
-                        m::set_text(
-                            &mut f.backend_port,
-                            if ssl {
-                                m::DEFAULT_ELECTRUM_SSL_PORT
-                            } else {
-                                m::DEFAULT_ELECTRUM_TCP_PORT
+            cc.push(expand().key("onb-advanced-row"));
+            if advanced {
+                cc.push(
+                    f::check_row(
+                        tk,
+                        "backend-use-ssl",
+                        form.use_ssl,
+                        &t("onboarding:connections.useSsl"),
+                        f::check_desc(tk, &t("onboarding:connections.useSslDescription")),
+                        |a| {
+                            let f = &mut a.onboarding.form;
+                            let ssl = !f.use_ssl;
+                            f.use_ssl = ssl;
+                            if !ssl {
+                                f.custom_ca = false;
+                                m::set_text(&mut f.certificate, "");
+                            }
+                            if f.backend_port.text == m::DEFAULT_ELECTRUM_SSL_PORT
+                                || f.backend_port.text == m::DEFAULT_ELECTRUM_TCP_PORT
+                            {
+                                m::set_text(
+                                    &mut f.backend_port,
+                                    if ssl {
+                                        m::DEFAULT_ELECTRUM_SSL_PORT
+                                    } else {
+                                        m::DEFAULT_ELECTRUM_TCP_PORT
+                                    },
+                                );
+                            }
+                            super::reset_test(a);
+                        },
+                    )
+                    .key("onb-ssl-row"),
+                );
+                if form.use_ssl {
+                    cc.push(
+                        f::check_row(
+                            tk,
+                            "backend-ca",
+                            form.custom_ca,
+                            &t("onboarding:connections.certificate"),
+                            f::check_desc(tk, &t("onboarding:connections.certificateSystemStore")),
+                            |a| {
+                                a.onboarding.form.custom_ca ^= true;
+                                if !a.onboarding.form.custom_ca {
+                                    m::set_text(&mut a.onboarding.form.certificate, "");
+                                }
+                                super::reset_test(a);
                             },
+                        )
+                        .key("onb-ca-row"),
+                    );
+                    if form.custom_ca {
+                        let mut cert = Text::new(
+                            "backendCertificate",
+                            t("onboarding:connections.caPath"),
+                            &form.certificate,
+                            t("onboarding:connections.certificatePlaceholder"),
+                            |a| &mut a.onboarding.form.certificate,
                         );
+                        cert.on_change = Some(super::reset_test);
+                        cc.push(cert.build(tk).key("onb-form-cert"));
                     }
-                    super::reset_test(a);
-                },
-            ));
-            if form.use_ssl {
-                cc.push(f::check_row(
-                    tk,
-                    "backend-trust-ssl",
-                    form.trust_ssl,
-                    &t("onboarding:connections.trustSsl"),
-                    f::check_desc(tk, &t("onboarding:connections.trustSslDescription")),
-                    |a| {
-                        a.onboarding.form.trust_ssl = !a.onboarding.form.trust_ssl;
-                        super::reset_test(a);
-                    },
-                ));
+                }
             }
-            let mut cert = Text::new(
-                "backendCertificate",
-                t("onboarding:connections.certificate"),
-                &form.certificate,
-                t("onboarding:connections.certificatePlaceholder"),
-                |a| &mut a.onboarding.form.certificate,
-            );
-            cert.description = Some(t(if form.trust_ssl {
-                "onboarding:connections.certificateIgnored"
-            } else {
-                "onboarding:connections.certificateSystemStore"
-            }));
-            cert.disabled = form.trust_ssl;
-            cert.on_change = Some(super::reset_test);
-            cc.push(cert.build(tk));
-            // Test connection: the one network action here, on its press.
+            // Testing always uses the same TLS and proxy settings as completion.
             let testing = ui.test == Test::Testing;
             let glyph = match ui.test {
                 Test::Ok => &I::CIRCLE_CHECK,
@@ -1077,7 +1223,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             } else {
                 "onboarding:connections.testConnection"
             });
-            let enabled = hint.is_none() && !testing;
+            let enabled = hint.is_none() && form.proxy_complete() && form.ca_complete() && !testing;
             let mut b = button(
                 tk,
                 "onb-test",
@@ -1123,20 +1269,31 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         ),
                 );
             }
-            cc.push(test);
+            test_row = Some(test);
         } else {
             let mut url = Text::new(
                 "backendUrl",
                 t("onboarding:connections.endpointUrl"),
                 &form.backend_url,
-                t("onboarding:connections.endpointUrlPlaceholder"),
+                if form.backend_kind == BackendKind::BitcoinRpc {
+                    t("onboarding:connections.rpcExample")
+                } else {
+                    t("onboarding:connections.endpointUrlPlaceholder")
+                },
                 |a| &mut a.onboarding.form.backend_url,
             );
-            url.hint = hint.map(str::to_owned);
+            url.hint = hint.map(t);
             url.touched = touched(app, "backendUrl");
-            url.description = Some(m::endpoint_description(form.backend_kind).to_owned());
+            if form.detected_ref().is_none() {
+                url.description = Some(t(if form.backend_kind == BackendKind::BitcoinRpc {
+                    "onboarding:connections.rpcHint"
+                } else {
+                    "onboarding:connections.httpHint"
+                }));
+            }
             url.on_change = Some(super::reset_test);
-            cc.push(url.build(tk));
+            cc.push(url.build(tk).key("onb-form-url"));
+            cc.push(expand().key("onb-advanced-row"));
         }
         if onion {
             let h = |s: &str| rune::color::hex(s).expect("hex");
@@ -1170,17 +1327,22 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     ),
             );
         }
-        cc.push(f::check_row(
-            tk,
-            "backend-use-proxy",
-            form.use_proxy,
-            &t("onboarding:connections.useProxy"),
-            f::check_desc(tk, &t("onboarding:connections.useProxyDescription")),
-            |a| {
-                a.onboarding.form.use_proxy = !a.onboarding.form.use_proxy;
-                super::reset_test(a);
-            },
-        ));
+        if advanced && !onion {
+            cc.push(
+                f::check_row(
+                    tk,
+                    "backend-use-proxy",
+                    form.use_proxy,
+                    &t("onboarding:connections.useProxy"),
+                    f::check_desc(tk, &t("onboarding:connections.useProxyDescription")),
+                    |a| {
+                        a.onboarding.form.use_proxy = !a.onboarding.form.use_proxy;
+                        super::reset_test(a);
+                    },
+                )
+                .key("onb-proxy-row"),
+            );
+        }
         if form.use_proxy {
             let mut ph = Text::new(
                 "backendProxyHost",
@@ -1204,36 +1366,50 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .gap(tk.r(0.75))
                     .items_start()
                     .child(col().grow(1.0).min_w(0.0).child(ph.build(tk)))
-                    .child(col().w(130.0).child(pp.build(tk))),
+                    .child(col().w(130.0).child(pp.build(tk)))
+                    .key("onb-proxy-host"),
             );
         }
-        cc.push(f::note(
-            tk,
-            &I::KEY_ROUND,
-            &t("onboarding:connections.credentialsWarning"),
-        ));
+        if let Some(test) = test_row {
+            cc.push(test.key("onb-form-test"));
+        }
+        if form.detected_ref().is_none() && !electrum {
+            cc.push(
+                f::note(
+                    tk,
+                    &I::KEY_ROUND,
+                    &t(if form.backend_kind == BackendKind::BitcoinRpc {
+                        "onboarding:connections.rpcCredentials"
+                    } else {
+                        "onboarding:connections.credentialsWarning"
+                    }),
+                )
+                .key("onb-credential-note"),
+            );
+        }
     }
-    let reach = if custom_endpoint.is_empty() {
-        Reach::Internet
-    } else {
-        m::endpoint_reach(&custom_endpoint)
-    };
-    let custom_label = if custom_endpoint.is_empty() {
-        tr(
-            "onboarding:network.label",
-            &[
-                ("reach", &t("onboarding:network.reach.yourServer")),
-                ("when", &t("onboarding:network.when.sync")),
-            ],
-        )
-    } else {
-        f::reach_label(reach, "sync")
-    };
-    let custom_hosts = if custom_endpoint.is_empty() {
-        vec![]
-    } else {
-        vec![(m::endpoint_host(&custom_endpoint), None)]
-    };
+    if custom {
+        if hint.is_none() {
+            let reach = m::endpoint_reach(&endpoint);
+            cc.push(
+                f::network_status(tk, reach, &f::reach_label(reach, "sync")).key("onb-form-reach"),
+            );
+        }
+        return col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(super::node::other_connections(tk, true))
+            .child(
+                col()
+                    .w_full()
+                    .gap(tk.r(0.875))
+                    .padding(tk.r(1.))
+                    .radius(tk.r(0.75))
+                    .fill(tk.card)
+                    .border(1., tk.border)
+                    .children(cc),
+            );
+    }
     let custom_card = f::choice(
         tk,
         Choice {
@@ -1242,30 +1418,27 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             glyph: Some(&I::SERVER_COG),
             title: t("onboarding:connections.custom.title"),
             description: t("onboarding:connections.custom.description"),
-            detail: Some(t("onboarding:connections.custom.tradeoff")),
-            network: Some(m::Network {
-                reach,
-                label: custom_label,
-                hosts: custom_hosts,
-                pending: Some(t("onboarding:network.customPending")),
-            }),
+            detail: None,
+            network: None,
             warning: false,
-            on_press: |a| {
-                let f = &mut a.onboarding.form;
-                f.backend_mode = Some(BackendMode::Custom);
-                if f.backend_name.text == m::DEFAULT_BACKEND_NAME {
-                    m::set_text(&mut f.backend_name, "");
-                }
-                if f.backend_url.text == m::DEFAULT_BACKEND_URL {
-                    m::set_text(&mut f.backend_url, "");
-                }
-                if f.backend_host.text == m::DEFAULT_ELECTRUM_HOST {
-                    m::set_text(&mut f.backend_host, "");
-                }
-                super::reset_test(a);
-            },
+            on_press: super::choose_existing,
         },
-        cc,
+        vec![],
+    );
+    let local_card = f::choice(
+        tk,
+        Choice {
+            key: "onb-sync-local",
+            active: false,
+            glyph: Some(&I::DATABASE),
+            title: t("onboarding:node.title"),
+            description: t("onboarding:node.description"),
+            detail: None,
+            network: None,
+            warning: false,
+            on_press: super::node::open,
+        },
+        vec![],
     );
     // On a folder that already holds books, offline only turns update checks off: the
     // folder's servers and AI providers stay.
@@ -1289,8 +1462,8 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             title: t(skip_title),
             description: t(skip_description),
             detail: None,
-            network: (!form.folder.has_books()).then(m::no_connections),
-            warning: true,
+            network: None,
+            warning: false,
             on_press: |a| {
                 // Offline keeps the AI and update answers, so going back online restores them.
                 a.onboarding.form.backend_mode = Some(BackendMode::Skip);
@@ -1302,8 +1475,9 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(tk.r(0.75))
-        .child(default_card)
         .child(custom_card)
+        .child(local_card)
+        .child(default_card)
         .child(skip_card)
 }
 
@@ -1313,32 +1487,10 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let content = if form.keeps_assistant() {
         f::note(tk, &I::FOLDER_OPEN, &t("onboarding:ai.existingFolder"))
-    } else if form.backend_mode == Some(BackendMode::Skip) {
-        let i = ink(tk);
-        row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .items_start()
-            .padding(tk.r(1.0))
-            .radius(tk.r(0.75))
-            .border(1.0, tk.border)
-            .child(ic(&I::WIFI_OFF, tk.r(1.0), i.ink3).mt(tk.r(0.25)))
-            .child(
-                text(t("onboarding:ai.offlineNote"))
-                    .font(tk.tsm(400.0).lh(tk.r(1.5)))
-                    .color(i.ink2)
-                    .wrap()
-                    .grow(1.0),
-            )
     } else {
         crate::assistant::setup::view(app, tk, crate::assistant::setup::Host::Onboarding, layer)
     };
-    f::step_page(
-        tk,
-        &t("onboarding:aiStep.title"),
-        None,
-        form_body(vec![content, actions(app, tk, None, None)], tk),
-    )
+    f::step_page(tk, &t("onboarding:aiStep.title"), None, content)
 }
 
 /// "Security".
@@ -1366,6 +1518,16 @@ fn security_step(app: &App, tk: &Tk) -> El {
     };
     let mut enc_children = vec![];
     if encrypted {
+        if ui.can_migrate_credentials {
+            enc_children.push(f::check_row(
+                tk,
+                "migrate-credentials",
+                form.migrate_credentials,
+                &t("onboarding:security.migrateCredentials"),
+                f::check_desc(tk, &t("onboarding:security.migrateCredentialsDescription")),
+                |a| a.onboarding.form.migrate_credentials = !a.onboarding.form.migrate_credentials,
+            ));
+        }
         let mut p = Text::new(
             "database-passphrase",
             t("onboarding:security.passphrase"),
@@ -1375,7 +1537,13 @@ fn security_step(app: &App, tk: &Tk) -> El {
         );
         p.secure = true;
         p.revealed = ui.reveal.contains("database-passphrase");
-        p.description = strength_note;
+        p.hint = issue
+            .filter(|v| matches!(v, m::PassIssue::Required | m::PassIssue::TooShort))
+            .map(|v| v.hint());
+        p.touched = touched(app, "database-passphrase");
+        if p.hint.is_none() {
+            p.description = strength_note;
+        }
         enc_children.push(p.build(tk));
         let mut c = Text::new(
             "database-passphrase-confirm",
@@ -1386,14 +1554,11 @@ fn security_step(app: &App, tk: &Tk) -> El {
         );
         c.secure = true;
         c.revealed = ui.reveal.contains("database-passphrase-confirm");
-        c.hint = issue.map(|i| i.hint());
+        c.hint = issue
+            .filter(|v| matches!(v, m::PassIssue::ConfirmRequired | m::PassIssue::Mismatch))
+            .map(|i| i.hint());
         c.touched = touched(app, "database-passphrase-confirm");
         enc_children.push(c.build(tk));
-        enc_children.push(f::note(
-            tk,
-            &I::KEY_ROUND,
-            &t("onboarding:security.passphraseNote"),
-        ));
         enc_children.push(f::check_row(
             tk,
             "recovery-ack",
@@ -1456,59 +1621,13 @@ fn security_step(app: &App, tk: &Tk) -> El {
         },
         plain_children,
     );
-    let mut parts = vec![
+    let parts = vec![
         col()
             .w_full()
             .gap(tk.r(0.75))
             .child(enc_card)
             .child(plain_card),
     ];
-    if encrypted {
-        let i = ink(tk);
-        let open = ui.migrate_open;
-        let summary = row()
-            .key("onb-existing-credentials")
-            .gap(tk.r(0.375))
-            .center_y()
-            .role("button")
-            .expanded(open)
-            .focusable(true)
-            .label(t("onboarding:security.existingCredentials"))
-            .on_press(|a: &mut App| a.onboarding.migrate_open = !a.onboarding.migrate_open)
-            .child(ic(
-                if open {
-                    &I::CHEVRON_DOWN
-                } else {
-                    &I::CHEVRON_RIGHT
-                },
-                tk.r(0.75),
-                i.ink3,
-            ))
-            .child(
-                text(t("onboarding:security.existingCredentials"))
-                    .font(tk.tsm(500.0))
-                    .color(i.ink2),
-            );
-        let mut d = col()
-            .w_full()
-            .pt(tk.r(1.25))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .child(summary);
-        if open {
-            let mc = f::check_row(
-                tk,
-                "migrate-credentials",
-                form.migrate_credentials,
-                &t("onboarding:security.migrateCredentials"),
-                f::check_desc(tk, &t("onboarding:security.migrateCredentialsDescription")),
-                |a| a.onboarding.form.migrate_credentials = !a.onboarding.form.migrate_credentials,
-            );
-            d = d.child(col().pt(tk.r(1.0)).child(mc));
-        }
-        parts.push(d);
-    }
-    parts.push(actions(app, tk, None, None));
     f::step_page(
         tk,
         &t("onboarding:security.title"),
@@ -1546,7 +1665,7 @@ fn kept_storage_step(app: &App, tk: &Tk) -> El {
         p.revealed = ui.reveal.contains("database-passphrase");
         parts.push(p.build(tk));
     }
-    parts.push(actions(app, tk, None, None));
+
     f::step_page(
         tk,
         &t("onboarding:security.title"),
@@ -1602,9 +1721,15 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             s.trim().to_owned()
         }
     };
+    let managed = super::node::selected(form);
     let kept_servers = form.folder.has_books() && form.backend_mode != Some(BackendMode::Custom);
     let sync_value = match form.backend_mode {
         _ if kept_servers => t("onboarding:review.sync.valueKept"),
+        _ if managed => t(if app.onboarding.node.pruned {
+            "onboarding:node.pruned"
+        } else {
+            "onboarding:node.archive"
+        }),
         Some(BackendMode::Skip) => t("onboarding:review.sync.valueManual"),
         Some(BackendMode::Default) => t("onboarding:review.sync.valueDefault"),
         _ => {
@@ -1630,6 +1755,15 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
     };
     let sync_note = match form.backend_mode {
+        _ if managed && form.folder.has_books() => Some(format!(
+            "{} {}",
+            t("onboarding:node.reviewScope"),
+            t("onboarding:node.keptDefault")
+        )),
+        _ if managed => Some(t("onboarding:node.reviewScope")),
+        Some(BackendMode::Custom) if form.detected_ref().is_some() => {
+            Some(t("onboarding:node.detected"))
+        }
         _ if kept_servers => None,
         Some(BackendMode::Custom) if form.folder.has_books() => Some(if form.use_proxy {
             format!(
@@ -1650,6 +1784,18 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
         _ => None,
     };
+    let sync_note = if form.backend_mode == Some(BackendMode::Custom)
+        && form.backend_kind == BackendKind::BitcoinRpc
+        && form.detected_ref().is_none()
+    {
+        let next = t("onboarding:connections.rpcCredentials");
+        Some(match sync_note {
+            Some(note) => format!("{note} {next}"),
+            None => next,
+        })
+    } else {
+        sync_note
+    };
     let sync_details = if form.backend_mode == Some(BackendMode::Default) && !kept_servers {
         form.built_in_rows(&defaults)
             .iter()
@@ -1663,7 +1809,14 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     } else {
         vec![]
     };
-    let sync_network = if offline {
+    let sync_network = if managed {
+        m::Network {
+            reach: Reach::Internet,
+            label: app.onboarding.node.peers(),
+            hosts: vec![],
+            pending: None,
+        }
+    } else if offline {
         m::no_connections()
     } else {
         quiet_network(
@@ -1685,6 +1838,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         .unwrap_or_default();
     let ai_value = match &choice {
         _ if kept_ai => t("onboarding:review.ai.valueKept"),
+        _ if offline => t("onboarding:ai.offlineNote"),
         _ if ai_off => t("onboarding:review.ai.valueDisabled"),
         None => t("onboarding:review.ai.valueLater"),
         Some(c) => tr(
@@ -1735,6 +1889,8 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     );
     let storage_note = if form.folder.keeps_storage() {
         t("onboarding:review.storage.noteExisting")
+    } else if enc && !crate::settings::security::touch_id_supported() {
+        t("onboarding:review.storage.passphrase")
     } else if enc {
         tr(
             "onboarding:review.storage.noteEncrypted",
@@ -1750,7 +1906,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     } else {
         t("onboarding:review.storage.notePlaintext")
     };
-    vec![
+    let mut rows = vec![
         ReviewRow {
             area: "books",
             network_group: false,
@@ -1787,7 +1943,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
                 .as_ref()
                 .filter(|c| c.kind != "local")
                 .map(|_| t("onboarding:review.ai.noteRemote")),
-            step: Some(2),
+            step: (!offline).then_some(2),
             details: if ai_url.is_empty() {
                 vec![]
             } else {
@@ -1804,32 +1960,10 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             } else {
                 "onboarding:review.updates.valueDisabled"
             }),
-            note: updates.then(|| t("onboarding:review.updates.noteEnabled")),
+            note: updates.then(|| t("onboarding:sync.updateChecksDescription")),
             step: Some(1),
-            details: if updates {
-                vec![("GitHub".into(), "api.github.com".into())]
-            } else {
-                vec![]
-            },
-            network: Some(if updates {
-                quiet_network(Reach::Internet, "updates")
-            } else {
-                m::no_connections()
-            }),
-        },
-        ReviewRow {
-            area: "others",
-            network_group: true,
-            value: t("onboarding:review.others.value"),
-            note: None,
-            step: None,
             details: vec![],
-            network: Some(m::Network {
-                reach: Reach::None,
-                label: t("onboarding:network.offUntilSetUp"),
-                hosts: vec![],
-                pending: None,
-            }),
+            network: None,
         },
         ReviewRow {
             area: "storage",
@@ -1844,21 +1978,19 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             details: vec![],
             network: None,
         },
-        ReviewRow {
+    ];
+    if encrypting && app.onboarding.can_migrate_credentials {
+        rows.push(ReviewRow {
             area: "secrets",
             network_group: false,
-            value: t(if encrypting && form.migrate_credentials {
-                "onboarding:review.secrets.valueEncrypted"
-            } else {
-                "onboarding:review.secrets.valueNone"
-            }),
-            note: (encrypting && form.migrate_credentials)
-                .then(|| t("onboarding:review.secrets.noteEncrypted")),
+            value: t("onboarding:review.secrets.migrate"),
+            note: Some(t("onboarding:security.migrateCredentialsDescription")),
             step: Some(3),
             details: vec![],
             network: None,
-        },
-    ]
+        });
+    }
+    rows
 }
 
 fn review_step(app: &App, tk: &Tk) -> El {
@@ -1872,7 +2004,23 @@ fn review_step(app: &App, tk: &Tk) -> El {
         for r in rows.iter().filter(|r| r.network_group == network) {
             let area = t(&format!("onboarding:review.area.{}", r.area));
             let mut d = col().w_full().gap(tk.r(0.25));
-            if let Some(n) = &r.network {
+            let ui = &app.onboarding;
+            let managed = r.area == "sync" && super::node::selected(&ui.form);
+            if managed {
+                d = d.child(
+                    text(super::node::status(&ui.node))
+                        .font(tk.tsm(500.))
+                        .color(if super::node::running(&ui.node) {
+                            tk.good.text
+                        } else {
+                            tk.warn.text
+                        })
+                        .wrap(),
+                );
+            }
+            if let Some(n) = &r.network
+                && n.reach != Reach::None
+            {
                 d = d.child(f::network_status(tk, n.reach, &n.label));
             }
             // The value can name an endpoint, one unbreakable token inside the sentence: it
@@ -1900,7 +2048,7 @@ fn review_step(app: &App, tk: &Tk) -> El {
                         row()
                             .w_full()
                             .gap(tk.r(0.75))
-                            .child(col().w(tk.r(10.0)).child(lt))
+                            .child(col().w(tk.r(10.0)).child(lt.wrap()))
                             .child(col().grow(1.0).shrink().child(vt))
                     } else {
                         col().w_full().child(lt).child(vt)
@@ -1916,27 +2064,63 @@ fn review_step(app: &App, tk: &Tk) -> El {
                         .wrap(),
                 );
             }
-            let control = r.step.map(|s| {
-                button(
+            let control = match r.area {
+                "updates" => Some(crate::settings::controls::switch(
                     tk,
-                    format!("onb-change-{}", r.area),
-                    Variant::Ghost,
-                    Size::Sm,
-                    None,
-                    &t("onboarding:review.change"),
-                    true,
-                )
-                .label(tr("onboarding:review.changeArea", &[("area", &area)]))
-                .on_press(move |a: &mut App| super::jump(a, s))
-            });
-            items.push(f::srow(
-                tk,
-                f::row_title(tk, &area),
-                Some(d),
-                None,
-                control,
-                false,
-            ));
+                    "onb-change-updates",
+                    ui.form.update_checks && ui.form.backend_mode != Some(BackendMode::Skip),
+                    &t("onboarding:sync.updateChecks"),
+                    !ui.submitting && ui.form.backend_mode != Some(BackendMode::Skip),
+                    |a, on| a.onboarding.form.update_checks = on,
+                )),
+                "secrets" => Some(crate::settings::controls::switch(
+                    tk,
+                    "onb-change-secrets",
+                    ui.form.migrate_credentials,
+                    &t("onboarding:security.migrateCredentials"),
+                    !ui.submitting,
+                    |a, on| a.onboarding.form.migrate_credentials = on,
+                )),
+                _ => r.step.map(|s| {
+                    button(
+                        tk,
+                        format!("onb-change-{}", r.area),
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t(if managed {
+                            "onboarding:node.controls"
+                        } else {
+                            "onboarding:review.change"
+                        }),
+                        !app.onboarding.submitting,
+                    )
+                    .label(if managed {
+                        t("onboarding:node.controls")
+                    } else {
+                        tr("onboarding:review.changeArea", &[("area", &area)])
+                    })
+                    .on_press(move |a: &mut App| super::jump(a, s))
+                }),
+            };
+            let mut item = row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.75))
+                .px(tk.r(0.875))
+                .py(tk.r(0.425));
+            let title = f::row_title(tk, &area);
+            let mut value = col().min_w(0.).grow(1.);
+            if w >= SM {
+                item = item.child(col().w(tk.r(5.5)).child(title));
+            } else {
+                value = value.child(title);
+            }
+            item = item.child(value.child(d));
+            if let Some(control) = control {
+                item = item.child(control);
+            }
+            items.push(item);
         }
         let title = t(&format!("onboarding:review.group.{group}.title"));
         parts.push(
@@ -1956,12 +2140,6 @@ fn review_step(app: &App, tk: &Tk) -> El {
                 .child(f::group(tk, items)),
         );
     }
-    parts.push(actions(
-        app,
-        tk,
-        Some(t("onboarding:review.createLocalBooks")),
-        Some(t("onboarding:review.creatingBooks")),
-    ));
     f::step_page(
         tk,
         &t("onboarding:review.title"),
@@ -2054,17 +2232,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
                         .child(mono(&sel.state_root).mt(tk.r(0.25))),
                 ),
         )
-        .child(chips)
-        .child(
-            col()
-                .w_full()
-                .gap(tk.r(0.25))
-                .pt(tk.r(0.75))
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .child(mono(&sel.data_root))
-                .child(mono(&sel.database)),
-        );
+        .child(chips);
     let mut parts = vec![surface];
     if needs_pass {
         let busy = ui.loading_profiles;
@@ -2279,16 +2447,19 @@ fn profile_list(app: &App, tk: &Tk) -> El {
                         .label(t("onboarding:import.active")),
                 );
             }
-            let n = |k: &str| {
-                p[k].as_f64()
-                    .map(|v| format!("{v}"))
-                    .unwrap_or_else(|| "0".into())
-            };
-            let counts = tr(
-                "onboarding:import.accountsWallets",
-                &[("accounts", &n("accounts")), ("wallets", &n("wallets"))],
-            )
-            .to_uppercase();
+            let counts = format!(
+                "{} · {}",
+                tc(
+                    "onboarding:import.accounts",
+                    p["accounts"].as_u64().unwrap_or_default() as usize,
+                    &[]
+                ),
+                tc(
+                    "onboarding:import.wallets",
+                    p["wallets"].as_u64().unwrap_or_default() as usize,
+                    &[]
+                )
+            );
             let left = col()
                 .grow(1.0)
                 .min_w(0.0)

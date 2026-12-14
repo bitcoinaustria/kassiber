@@ -2544,6 +2544,7 @@ dependencies = [
  "kassiber-ipc",
  "kassiber-journals",
  "kassiber-net",
+ "kassiber-node",
  "kassiber-operator",
  "kassiber-ownership",
  "kassiber-paths",
@@ -2686,6 +2687,7 @@ dependencies = [
  "kassiber-imports",
  "kassiber-mcp",
  "kassiber-net",
+ "kassiber-node",
  "kassiber-operator",
  "kassiber-paths",
  "kassiber-pyjson",
@@ -2809,6 +2811,30 @@ dependencies = [
  "toml_edit 0.25.17+spec-1.1.0",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "kassiber-node"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bitcoin",
+ "flate2",
+ "getrandom 0.4.3",
+ "kassiber-chain",
+ "kassiber-envelope",
+ "kassiber-ipc",
+ "kassiber-net",
+ "kassiber-paths",
+ "kassiber-pyjson",
+ "kassiber-setup",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

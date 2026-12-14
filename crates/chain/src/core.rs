@@ -446,6 +446,23 @@ impl CoreClient {
             } else {
                 raw_path.into()
             };
+            if detection::managed_cookie(&backend.config, &path)? {
+                // Check before even a cached credential can be used. A book
+                // stays readable when its node's removable drive is absent.
+                let root = path
+                    .ancestors()
+                    .nth(2)
+                    .ok_or_else(|| app("Missing managed node root"))?;
+                let storage = kassiber_paths::core_storage::Storage::read(root)
+                    .map_err(|_| app("Cannot read the managed Bitcoin Core storage settings"))?;
+                if storage
+                    .and_then(|s| s.volume)
+                    .is_some_and(|v| !v.connected())
+                {
+                    return Err(AppError::new("bitcoinrpc_drive_missing", "Bitcoin Core data drive is unavailable")
+                        .with_hint("Reconnect the original drive, then start Core in Settings → Bitcoin and retry sync.").retryable(true));
+                }
+            }
             let stamp = cookie_stamp(&path);
             if let Some(stamp) = stamp {
                 let guard = self.auth_cache.lock().unwrap_or_else(|e| e.into_inner());

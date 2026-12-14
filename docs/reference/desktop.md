@@ -207,23 +207,65 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-The setup steps run in one wizard card laid out after T3 Code's welcome
-wizard: the identity centred above the card, a segmented step track in the
-card's header, and the step in an inset panel. Each step leads with its main decision as option cards; the Sync
-step starts with none chosen, so no server is picked for the user. Every card
-says what that option lets Kassiber reach and when (the internet when you
-sync, this device when you use the assistant, or no connections) and names the
-hosts once they are known; the chosen card holds that choice's fields.
-Secondary settings, such as update checks, are settings rows with the switch on
-the right and the same reach line. Every step's footer says that setup itself
-connects to nothing except a server test the user starts. The AI step is the
-shared **Set up the assistant** ([AI reference](ai.md#setting-up-the-assistant-in-the-desktop))
-with a fourth choice, **No AI**; before the book exists it tests and checks
-nothing (the ways say so), and the chosen server, agent or API service (with
-its key, handed to the daemon's keychain store) is saved and made the default
-when setup finishes. Leaving every way closed sets nothing up. Review lists each
-connection first, including what setup leaves off (live prices, exchange
-imports, BTCPay, Lightning), then what stays on this machine.
+Setup keeps the step track and actions visible while the form scrolls.
+Completed steps can be revisited. A change from Review returns there as soon
+as the required answers are complete. The controls lock while creating books.
+
+Sync recommends an existing node and waits for an explicit choice. Users can
+find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
+Liquid Esplora and enter the server address. Switching protocols clears the
+shared URL and any detected Core credential reference. **Back** from a
+connection form returns to the choices before a managed session starts.
+For manually entered Core RPC, Review explains the authentication step.
+**Add RPC credentials** on Overview opens a focused username and password
+form for the node just saved, even when the folder keeps another server as
+its default. **Show all connection settings** reveals
+the full editor without discarding input. Opening either view does not
+contact the server. **Connect & save** tests the credentials before saving.
+The reminder uses the cached credential flags and disappears once configured.
+For many wallets,
+a full-history Electrum, Fulcrum or Esplora server avoids repeated
+Core rescans. The other choices are [managed Bitcoin Core](backends.md#managed-bitcoin-core),
+the listed public servers and working offline. Finding local Core instances,
+testing Electrum and starting a node are separate actions. Managed Core
+defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
+from the Tor Project. Core downloads over Tor and uses onion peers.
+If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
+through a bundled Tor bridge. The three-minute timeout covers both attempts.
+**Use my Tor** uses an existing service at `127.0.0.1:9050` instead.
+Before first start, **Choose folder…** puts Core data on another disk.
+Stop Core before ejecting. Without the disk, saved history remains readable.
+Reconnect at the same path, use **Check drive**, then start Core.
+Unchecking **Use Tor only for Bitcoin Core** applies
+to one start. The next start defaults to Tor again. With managed Core,
+the user can finish setup during the download. The fixed footer keeps installation
+and drive recovery actions visible. **Keep Core running after I quit Kassiber**
+lets this download and node session continue independently. **Start Bitcoin Core
+at sign-in** enables future starts with installed Tor on Linux, macOS and Windows.
+Both default to off. Manage the running session and login item in **Settings →
+Bitcoin**. Setup and the first Overview
+show validation progress and a **Manage node** action. An empty book has
+**Import files** while waiting. After validation, **Add wallet** opens the
+watch-only source picker if there is no Bitcoin wallet, including after a
+file import. This button preselects managed Core for compatible Bitcoin
+wallets. It leaves the folder's default server unchanged.
+**Go to wallets** opens existing wallets. Starting a wallet
+sync remains a separate action.
+
+In a new folder, Offline skips the assistant and disables update checks.
+Folders with books keep their existing servers, assistant and storage settings.
+Online, **Set up later**
+leaves the assistant unconfigured and **No AI** hides it. The shared
+[assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
+provider requests during onboarding. A selected provider becomes the default
+on completion. Its key goes to the daemon's keychain store.
+
+Security defaults to encryption. Moving existing CLI credentials from
+`backends.env` is opt-in and shown only when the file defines credential
+fields. It leaves a plaintext recovery copy as described in
+[privacy and security](privacy-and-security.md). Review groups connections and
+permissions ahead of books and storage. Update checks and credential migration
+can be changed directly in Review before creating books.
 
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right

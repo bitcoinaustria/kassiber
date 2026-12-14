@@ -548,6 +548,9 @@ pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
         .justify_between()
         .center_y()
         .child(text(c.title.clone()).font(tk.tsm(500.0)).color(i.ink));
+    if c.key == "onb-sync-custom" && !c.active {
+        head = head.child(badge(tk, &t("onboarding:connections.recommended")));
+    }
     if let Some(n) = &c.network {
         head = head.child(network_status(tk, n.reach, &n.label));
     }
@@ -675,7 +678,7 @@ pub fn step_page(tk: &Tk, title: &str, lead: Option<String>, content: El) -> El 
                 .mt(tk.r(0.625)),
         );
     }
-    col().w_full().gap(tk.r(1.5)).child(head).child(content)
+    col().w_full().gap(tk.r(1.0)).child(head).child(content)
 }
 
 /// `OnboardingSection`: a dimmed heading over a group.
@@ -752,37 +755,29 @@ pub fn row_title(tk: &Tk, s: &str) -> El {
 /// `OnboardingStepActions`: the network note left, Back and the primary action right.
 pub fn step_actions(
     tk: &Tk,
-    back: Option<fn(&mut App)>,
-    label_text: Option<String>,
-    busy_label: Option<String>,
     busy: bool,
-    disabled: bool,
-    submit: fn(&mut App),
+    enabled: bool,
+    text_label: &str,
+    note: &str,
+    back_label: &str,
+    override_action: Option<(El, String)>,
 ) -> El {
     let i = ink(tk);
     let mut right = row().gap(tk.r(0.5)).center_y().justify_end();
-    if let Some(b) = back {
-        let back_label = t("common:actions.back");
-        right = right.child(
-            button(
-                tk,
-                "onb-back",
-                Variant::Ghost,
-                Size::Sm,
-                Some(&I::ARROW_LEFT),
-                &back_label,
-                true,
-            )
-            .on_press(b),
-        );
-    }
-    let enabled = !disabled && !busy;
-    let text_label = if busy {
-        busy_label.or(label_text.clone()).unwrap_or_default()
+    let back = button(
+        tk,
+        "onb-back",
+        Variant::Ghost,
+        Size::Sm,
+        Some(&I::ARROW_LEFT),
+        back_label,
+        !busy,
+    );
+    right = right.child(if busy {
+        back
     } else {
-        label_text.unwrap_or_else(|| t("common:actions.continue"))
-    };
-    // The step's one primary: a forward arrow after the label, the spinner before it while busy.
+        back.on_press(super::go_back)
+    });
     let mut primary = if busy {
         button_busy(
             tk,
@@ -791,7 +786,7 @@ pub fn step_actions(
             Size::Sm,
             true,
             None,
-            &text_label,
+            text_label,
             enabled,
         )
     } else {
@@ -801,27 +796,28 @@ pub fn step_actions(
             Variant::Default,
             Size::Sm,
             None,
-            &text_label,
+            text_label,
             &I::ARROW_RIGHT,
             enabled,
         )
     }
     .default_button();
     if enabled {
-        primary = primary.on_press(submit);
+        primary = primary.on_press(super::submit);
     }
+    let (primary, note) = override_action.unwrap_or_else(|| (primary, note.to_owned()));
     right = right.child(primary);
     row()
         .w_full()
-        .mt(tk.r(0.5))
-        .pt(tk.r(1.25))
+        .px(tk.r(1.5))
+        .py(tk.r(1.0))
         .gap(tk.r(1.5))
         .center_y()
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
         .border_layout()
         .child(
-            text(t("onboarding:frame.setupConnects"))
+            text(note.to_owned())
                 .font(tk.txs(400.0).lh(tk.r(1.21875)))
                 .color(i.ink3)
                 .wrap()
@@ -836,7 +832,7 @@ pub fn stepper(
     tk: &Tk,
     labels: &[String],
     summaries: &[Option<String>],
-    current: usize,
+    ui: &super::Ui,
     narrow: bool,
 ) -> El {
     let i = ink(tk);
@@ -848,9 +844,15 @@ pub fn stepper(
         .fill(tk.background)
         .border(1.0, tk.border.alpha(tk.border.a * 0.7))
         .border_layout();
+    let offline = ui.form.backend_mode == Some(super::model::BackendMode::Skip);
     for (n, label_text) in labels.iter().enumerate() {
-        let done = n < current;
-        let active = n == current;
+        if offline && n == 2 {
+            continue;
+        }
+        let position = n + 1 - usize::from(offline && n > 2);
+        let done = n < ui.step;
+        let active = n == ui.step;
+        let can_jump = done && !ui.submitting;
         let name = match (&summaries[n], done) {
             (Some(s), true) => format!("{label_text}: {s}"),
             _ => label_text.clone(),
@@ -872,7 +874,11 @@ pub fn stepper(
         dot = if done {
             dot.child(ic(&I::CHECK, tk.r(0.875), dot_ink))
         } else {
-            dot.child(text((n + 1).to_string()).font(tk.txs(500.0)).color(dot_ink))
+            dot.child(
+                text(position.to_string())
+                    .font(tk.txs(500.0))
+                    .color(dot_ink),
+            )
         };
         let mut b = row()
             .key(format!("onb-step-{n}"))
@@ -895,9 +901,9 @@ pub fn stepper(
             .radius(tk.r(0.5))
             .role("button")
             .label(name)
-            .position_in_set(n + 1, labels.len())
-            .focusable(done)
-            .disabled(!done)
+            .position_in_set(position, labels.len() - usize::from(offline))
+            .focusable(can_jump)
+            .disabled(!can_jump)
             .child(dot);
         if narrow {
             b = b.justify_center();
@@ -914,7 +920,7 @@ pub fn stepper(
                 .border(1.0, tk.border)
                 .shadow(1.0, 2.0, Color::BLACK.alpha(0.05));
         }
-        if done {
+        if can_jump {
             b = b
                 .hover(tk.card)
                 .on_press(move |a: &mut App| super::jump(a, n));

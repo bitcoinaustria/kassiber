@@ -289,6 +289,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= custody::poll(app, tx);
     changed |= provenance::poll(app, tx);
     changed |= onboarding::poll(app);
+    changed |= onboarding::node::poll(app, tx);
     changed |= demo::poll(app, tx);
     changed |= persist::poll(app, tx);
     changed |= native::poll(app, tx);
