@@ -360,7 +360,8 @@ labels on the pull request's head at that moment:
 - `ci-full` adds the full lane: the chain-observer harness, the macOS and
   Windows desktop builds, and `credential-platforms.yml`,
   `linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
-  filter).
+  filter). The Windows credential job also tests write-through file creation,
+  collision handling, cleanup and replacement using the native filesystem.
 
 The run takes the label off again, so adding it once more requests the next
 run, for example after new commits: `gh pr edit <number> --add-label ci` (or
