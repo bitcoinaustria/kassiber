@@ -1,0 +1,19 @@
+{
+  "api": 1,
+  "id": "local.untitled",
+  "publisher": "Local developer",
+  "version": "0.1.0",
+  "actions": [
+    {
+      "name": "main",
+      "description": "Replace this action before use",
+      "input": "none",
+      "outputs": [
+        "tables"
+      ],
+      "page": {
+        "title": "Untitled"
+      }
+    }
+  ]
+}

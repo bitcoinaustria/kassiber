@@ -44,6 +44,14 @@ fn tables_match_python() {
     // Rust-only commands (docs/reference/rust-shell.md#rust-only-commands)
     // carry their siblings' capability; Python has no entry for them.
     let rust_only = [
+        ("ext.new", "wallets.ledger-template"),
+        ("ext.install", "wallets.ledger-template"),
+        ("ext.uninstall", "imports.rollback"),
+        ("ext.validate", "commands.describe"),
+        ("ext.test", "commands.describe"),
+        ("ext.list", "commands.describe"),
+        ("ext.run", "commands.describe"),
+        ("ext.report", "transactions.list"),
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),

@@ -346,7 +346,10 @@ pub(crate) fn route_brokered<H: Host>(
         }
         return Ok(None);
     }
-    if DIRECT_COMMANDS.contains(&command) || routed.path == crate::run::REPLAY_VERIFY {
+    if DIRECT_COMMANDS.contains(&command)
+        || routed.path == crate::run::REPLAY_VERIFY
+        || crate::extensions::direct(routed.path)
+    {
         return Ok(None);
     }
     if command == "mcp" && routed.args.text("mcp_command") != Some("call") {
