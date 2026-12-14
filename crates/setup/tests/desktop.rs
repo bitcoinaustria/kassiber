@@ -227,6 +227,25 @@ fn profile_reset_keeps_other_books_and_confines_attachment_cleanup() {
     ] {
         f.book.connection().execute("INSERT INTO attachments(id,workspace_id,profile_id,attachment_type,stored_relpath,created_at) VALUES(?,?,?,'file',?,'t')",[id,&wid,profile,path]).unwrap();
     }
+    for profile in [&pid, &oid] {
+        f.book
+            .connection()
+            .execute(
+                "INSERT INTO settings(key,value) VALUES(?,'[]')",
+                [format!("tax.variants.profile.{profile}")],
+            )
+            .unwrap();
+    }
+    let has_variant = |profile: &str| {
+        f.book
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?)",
+                [format!("tax.variants.profile.{profile}")],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
     // "Reset book data" keeps the book's documents and their files.
     let kept = profile_reset::execute(
         f.book.connection(),
@@ -240,6 +259,7 @@ fn profile_reset_keeps_other_books_and_confines_attachment_cleanup() {
         Some(&Value::Int(0.into()))
     );
     assert!(attachments.join("managed/receipt").exists());
+    assert!(has_variant(&pid));
     // Only the wipe-everything reset deletes them.
     let result = profile_reset::execute(
         f.book.connection(),
@@ -252,6 +272,8 @@ fn profile_reset_keeps_other_books_and_confines_attachment_cleanup() {
         get(get(&result, "removed").unwrap(), "attachment_files"),
         Some(&Value::Int(1.into()))
     );
+    assert!(!has_variant(&pid));
+    assert!(has_variant(&oid));
     assert!(!attachments.join("managed").exists());
     assert!(outside.exists());
     assert_eq!(

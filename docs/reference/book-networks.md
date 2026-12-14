@@ -101,6 +101,10 @@ reports `legacy_ledger_present` and export fails with
 data with `kassiber maintenance purge-legacy-ledger --confirm` if it is no
 longer needed.
 
+The plan binds the book's tax calendar and maximum cached rate age to the
+same source snapshot as its rows. A change to either setting requires a new
+preview. Export copies both settings from the approved snapshot.
+
 The partition retains original immutable row IDs. Authored relationships must be
 closed within the selected connections: a custody component or other linked
 record crossing the boundary blocks export. Import batches travel with the rows

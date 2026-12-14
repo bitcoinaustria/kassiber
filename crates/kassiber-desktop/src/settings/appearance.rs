@@ -111,41 +111,45 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
         },
     );
-    let main = group()
+    let display = group()
+        .title(t("settings:appearance.displayGroup"))
         .row(srow_a(
             app,
             tk,
             t("settings:appearance.theme.title"),
-            desc(tk, t("settings:appearance.theme.description")),
+            None,
             vec![theme],
             Some("theme"),
         ))
         .row(srow_a(
             app,
             tk,
+            t("settings:appearance.scale.title"),
+            None,
+            vec![scale],
+            Some("interfaceScale"),
+        ))
+        .build(app, tk);
+    let locale = group()
+        .title(t("settings:appearance.localeGroup"))
+        .row(srow_a(
+            app,
+            tk,
             t("settings:appearance.denomination.title"),
-            desc(tk, t("settings:appearance.denomination.description")),
+            None,
             vec![denom],
             Some("denomination"),
         ))
         .row(srow_a(
             app,
             tk,
-            t("settings:appearance.scale.title"),
-            desc(tk, t("settings:appearance.scale.description")),
-            vec![scale],
-            Some("interfaceScale"),
-        ))
-        .row(srow_a(
-            app,
-            tk,
             t("settings:appearance.language.title"),
-            desc(tk, t("settings:appearance.language.description")),
+            None,
             vec![lang],
             Some("language"),
         ))
         .build(app, tk);
-    let mut page = col().w_full().gap(tk.r(1.5)).child(main);
+    let mut page = col().w_full().gap(tk.r(1.5)).child(display).child(locale);
     if app.prefs.ai_features {
         let closed = select(
             app,

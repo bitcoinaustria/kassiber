@@ -145,6 +145,7 @@ struct Realized {
     gain_loss: Decimal,
     /// The fragments' expenses, when any has them.
     expenses: Option<Decimal>,
+    sale: bool,
     /// The event is a gift or donation.
     gift: bool,
     /// Why the event's value is not its price.
@@ -408,6 +409,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                         proceeds: num::zero(),
                         gain_loss: num::zero(),
                         expenses: None,
+                        sale: kind == TransactionType::Sell,
                         gift: matches!(kind, TransactionType::Gift | TransactionType::Donate),
                         valuation: entry.country.valuation,
                         fragments: Vec::new(),
@@ -453,6 +455,7 @@ impl<'c, 'a> Composer<'c, 'a> {
                 };
                 Ok(EntryOut::Realized(RealizedOut {
                     entry_type: group.entry_type,
+                    is_sale: group.sale,
                     row: group.row,
                     wallet: group.wallet,
                     asset: group.asset,
@@ -618,7 +621,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use crate::ledger::request::LedgerRequest;
-    use crate::ledger::response::PARALLEL_ITEMS;
+    use crate::ledger::response::{EntryOut, PARALLEL_ITEMS};
     use crate::ledger::run::ledger;
     use crate::time::CivilDate;
 
@@ -757,6 +760,317 @@ mod tests {
             "cross_asset_pairs": [],
         }))
         .expect("a request")
+    }
+
+    #[test]
+    fn replay_respects_global_order_and_country_boundaries() {
+        let q = 100_000_000_000;
+        let mut rows = vec![
+            row(
+                "low",
+                "A",
+                "inbound",
+                "2024-01-01",
+                q,
+                json!({"rate":"20000E0"}),
+            ),
+            row(
+                "high",
+                "A",
+                "inbound",
+                "2024-02-01",
+                q,
+                json!({"rate":"80000E0"}),
+            ),
+            row(
+                "sold",
+                "A",
+                "outbound",
+                "2024-03-01",
+                q,
+                json!({"rate":"100000E0"}),
+            ),
+        ];
+        rows.extend(legs(
+            "m",
+            "A",
+            "B",
+            "2024-03-01",
+            q / 2,
+            json!({"fee_msat":q/10}),
+        ));
+        let base = request(json!("fifo"), "FIFO", rows, vec![pair("m")]);
+        let schedule =
+            serde_json::from_value(json!({"name":"future","from_year":{"2027":"hifo"}})).unwrap();
+        let preview = crate::scenarios::replay(&base, &schedule).unwrap();
+        assert_eq!(
+            serde_json::to_value(preview.ledger.entries).unwrap(),
+            run(&base)["entries"]
+        );
+        let us = book_request(
+            json!({"kind":"us"}),
+            json!("fifo"),
+            "FIFO",
+            vec![
+                row("buy", "A", "inbound", "2024-01-01", q, json!({})),
+                row("sell", "A", "outbound", "2025-01-01", q, json!({})),
+            ],
+            vec![],
+        );
+        assert!(crate::scenarios::replay(&us, &schedule).is_err());
+        let at = austrian(
+            "moving_average_at",
+            vec![
+                row("buy", "A", "inbound", "2024-01-01", q, json!({})),
+                row(
+                    "swap-out",
+                    "A",
+                    "outbound",
+                    "2024-02-01",
+                    q,
+                    json!({"text":"at_swap_link=swap"}),
+                ),
+                row(
+                    "swap-in",
+                    "L",
+                    "inbound",
+                    "2024-02-01",
+                    q,
+                    json!({"asset":"LBTC","text":"at_swap_link=swap"}),
+                ),
+            ],
+            vec![],
+        );
+        let wallet = serde_json::from_value(json!({"name":"local","pool":"wallet"})).unwrap();
+        assert!(ledger(&at).is_ok());
+        assert!(crate::scenarios::replay(&at, &wallet).is_err());
+    }
+
+    #[test]
+    fn variants_replay_identical_inputs_with_wallet_elections_and_calendar_rules() {
+        let q = 100_000_000_000;
+        let rows = vec![
+            row(
+                "low",
+                "A",
+                "inbound",
+                "2024-01-01",
+                q,
+                json!({"rate":"20000E0"}),
+            ),
+            row(
+                "high",
+                "B",
+                "inbound",
+                "2024-02-01",
+                q,
+                json!({"rate":"80000E0"}),
+            ),
+            row(
+                "sale",
+                "B",
+                "outbound",
+                "2024-03-01",
+                q,
+                json!({"rate":"100000E0"}),
+            ),
+            row(
+                "replacement",
+                "A",
+                "inbound",
+                "2024-03-12",
+                q,
+                json!({"rate":"65000E0"}),
+            ),
+        ];
+        let base = request(json!("fifo"), "FIFO", rows.clone(), vec![]);
+        let at = austrian("moving_average_at", rows.clone(), vec![]);
+        let simulate = |input: &LedgerRequest, mut rules: Value| {
+            rules["name"] = json!("plan");
+            crate::scenarios::replay(input, &serde_json::from_value(rules).unwrap())
+                .map(|s| s.ledger)
+        };
+        let gain = |r: &LedgerRequest, v| {
+            let out = simulate(r, v).unwrap();
+            assert!(out.quarantines.is_empty());
+            out.tax_summary[0]
+                .gain_loss
+                .0
+                .to_fixed_places(2, crate::decimal::Rounding::HalfEven)
+                .unwrap()
+        };
+        assert_eq!(gain(&base, json!({})), "80000.00");
+        assert_eq!(gain(&base, json!({"pool":"wallet"})), "20000.00");
+        assert_eq!(
+            gain(&base, json!({"pool":"wallet","groups":[["A","B"]]})),
+            "80000.00"
+        );
+        assert_eq!(
+            gain(&base, json!({"from_year":{"2024":"hifo"}})),
+            "20000.00"
+        );
+        assert_eq!(gain(&base, json!({"periodic_average":true})), "45000.00");
+        assert_eq!(gain(&base, json!({"matching_days":10})), "50000.00");
+        assert_eq!(gain(&base, json!({"matching_days":11})), "35000.00");
+        let pick = json!({"specific":{"custody-tax:sale":[{"lot":"custody-tax:high","msat":q}]}});
+        assert_eq!(gain(&base, pick.clone()), "20000.00");
+        let mut wrong = pick;
+        wrong["specific"]["custody-tax:sale"][0]["msat"] = json!(q - 1);
+        assert!(simulate(&base, wrong).is_err());
+        assert!(simulate(&base,json!({"pool":"wallet","specific":{"custody-tax:sale":[{"lot":"custody-tax:low","msat":q}]}})).is_err());
+        assert!(simulate(&base, json!({"pool":"wallet","groups":[["A","A"]]})).is_err());
+        assert_eq!(gain(&at, json!({})), "50000.00");
+        assert_eq!(gain(&at, json!({"pool":"wallet"})), "20000.00");
+        let mut rows = rows;
+        let mut legs = legs("m", "A", "B", "2024-02-11", q / 2, json!({}));
+        legs[0]["fee_msat"] = json!(q / 100);
+        rows.extend(legs);
+        let moved = austrian("moving_average_at", rows, vec![pair("m")]);
+        let result = simulate(&moved, json!({"pool":"wallet"})).unwrap();
+        assert_eq!(
+            result.tax_summary[0].gain_loss.0,
+            crate::decimal::Decimal::from(40000)
+        );
+    }
+
+    #[test]
+    fn assumed_tax_ranks_net_gains_after_a_split_sale_fee() {
+        let q = 100_000_000_000;
+        let base = request(
+            json!("fifo"),
+            "FIFO",
+            vec![
+                row(
+                    "long",
+                    "A",
+                    "inbound",
+                    "2022-01-01",
+                    q + q / 5,
+                    json!({"rate":"50E0"}),
+                ),
+                row(
+                    "short",
+                    "A",
+                    "inbound",
+                    "2024-12-01",
+                    q,
+                    json!({"rate":"80E0"}),
+                ),
+                row(
+                    "sale",
+                    "A",
+                    "outbound",
+                    "2024-12-20",
+                    q,
+                    json!({"rate":"100E0","fee_msat":q/5}),
+                ),
+            ],
+            vec![],
+        );
+        let rules = serde_json::from_value(json!({"name":"net","fee_units":"disposal_before_sale",
+            "minimize_tax":{"long":1000,"short":4000}}))
+        .unwrap();
+        let plan = crate::scenarios::replay(&base, &rules).unwrap();
+        let sale = plan
+            .ledger
+            .entries
+            .iter()
+            .find_map(|e| match e {
+                EntryOut::Realized(d) if d.is_sale => Some(d),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(sale.cost_basis.0, crate::decimal::Decimal::from(80));
+        assert_eq!(
+            sale.expenses.as_ref().unwrap().0,
+            crate::decimal::Decimal::from(20)
+        );
+        assert!(sale.gain_loss.0.is_zero());
+    }
+
+    #[test]
+    fn planning_models_conserve_cost_and_reject_incomplete_elections() {
+        let q = 100_000_000_000;
+        let buy =
+            |id, date, amount, price| row(id, "A", "inbound", date, amount, json!({"rate":price}));
+        let sale = |id, date, price| row(id, "A", "outbound", date, q, json!({"rate":price}));
+        let base = request(
+            json!("fifo"),
+            "FIFO",
+            vec![
+                buy("a", "2023-01-01", q, "80000E0"),
+                sale("s", "2024-12-20", "60000E0"),
+                buy("b", "2025-01-01", q, "65000E0"),
+                sale("t", "2025-04-01", "90000E0"),
+            ],
+            vec![],
+        );
+        let run = |input: &LedgerRequest, mut rules: Value| {
+            rules["name"] = json!("plan");
+            crate::scenarios::replay(input, &serde_json::from_value(rules).unwrap())
+        };
+        let adj = run(&base, json!({"defer_loss_days":12}))
+            .unwrap()
+            .adjustments;
+        assert_eq!(adj[0].year, 2024);
+        assert!(adj[0].gain.is_zero());
+        assert_eq!(adj[0].replacements, ["custody-tax:b"]);
+        assert_eq!(adj[1].gain, crate::decimal::Decimal::from(5000));
+        assert_eq!(adj[1].basis, crate::decimal::Decimal::from(85000));
+        assert!(run(&base, json!({"defer_loss_days":11}))
+            .unwrap()
+            .adjustments[0]
+            .gain_delta
+            .is_zero());
+        assert!(run(&base, json!({"defer_loss_days":366})).is_err());
+
+        let base = request(
+            json!("fifo"),
+            "FIFO",
+            vec![
+                buy("a", "2022-01-01", q, "20000E0"),
+                buy("b", "2024-12-01", q, "80000E0"),
+                sale("s", "2024-12-20", "100000E0"),
+                sale("t", "2025-04-01", "90000E0"),
+            ],
+            vec![],
+        );
+        let adj = run(
+            &base,
+            json!({"portfolio_values":{"custody-tax:s":"200000","custody-tax:t":"90000"}}),
+        )
+        .unwrap()
+        .adjustments;
+        assert_eq!(adj[0].basis, crate::decimal::Decimal::from(50000));
+        assert_eq!(adj[1].gain, crate::decimal::Decimal::from(40000));
+        assert!(run(
+            &base,
+            json!({"portfolio_values":{"custody-tax:s":"200000"}})
+        )
+        .is_err());
+        let selected = |long| {
+            let plan = run(&base, json!({"minimize_tax":{"long":long,"short":4000}})).unwrap();
+            let EntryOut::Realized(d) = &plan.ledger.entries[2] else {
+                panic!()
+            };
+            d.cost_basis.0.clone()
+        };
+        assert_eq!(selected(0), crate::decimal::Decimal::from(20000));
+        assert_eq!(selected(3000), crate::decimal::Decimal::from(80000));
+        let mut moves = legs("m", "A", "B", "2024-02-11", q, json!({}));
+        moves[0]["fee_msat"] = json!(11);
+        let mut rows = vec![buy("a", "2022-01-01", q * 3, "20000E0")];
+        rows.extend(moves);
+        let mut pay = sale("payment", "2024-02-11", "30000E0");
+        pay["anchor"] = json!("m");
+        rows.push(pay);
+        let mut p = pair("m");
+        p["source"] = json!("ownership_derived");
+        let mixed = request(json!("fifo"), "FIFO", rows, vec![p]);
+        let result = run(&mixed, json!({"split_mixed_fees":true})).unwrap();
+        assert_eq!(result.ledger.intra_audit[0].fee_msat, 5);
+        assert!(result.ledger.quarantines.is_empty());
+        assert_eq!(mixed.rows[1].fee_msat, 11);
     }
 
     /// The ledger response as JSON, or the failure as its document.

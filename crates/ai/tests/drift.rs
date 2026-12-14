@@ -137,8 +137,8 @@ fn embedded_catalog_has_every_definition() {
     // checkpoint tools, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
-    // ui.wallets.checkpoints.check and ui.wallets.spend_cost.
-    assert_eq!(tools().len(), 202);
+    // ui.wallets.checkpoints.check, ui.wallets.spend_cost and ui.profiles.settings.
+    assert_eq!(tools().len(), 203);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -148,8 +148,8 @@ fn embedded_catalog_has_every_definition() {
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query and
-    // ui.wallets.spend_cost.
-    assert_eq!(reads, 128);
+    // ui.wallets.spend_cost and ui.profiles.settings.
+    assert_eq!(reads, 129);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

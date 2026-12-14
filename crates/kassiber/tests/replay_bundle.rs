@@ -60,6 +60,10 @@ fn files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn cli_exports_and_verifies_a_bundle_without_other_writes() {
     let desk = Desk::from_book("replay_bundle_cli", "paired-fee-processed");
+    desk.change(
+        "UPDATE profiles SET journal_semantics_version=11, required_journal_semantics_version=11
+                 WHERE journal_semantics_version=10 AND required_journal_semantics_version=10",
+    );
     // The first command bootstraps the desk's settings; the book reproduces.
     let report = json(&desk.run(&["journals", "verify"], b""));
     assert_eq!(data(&report, &["status"]), Some("identical"), "{report:?}");
@@ -209,6 +213,10 @@ fn cli_exports_and_verifies_a_bundle_without_other_writes() {
 #[test]
 fn daemon_exports_only_with_consent_into_managed_exports() {
     let desk = Desk::from_book("replay_bundle_daemon", "paired-fee-processed");
+    desk.change(
+        "UPDATE profiles SET journal_semantics_version=11, required_journal_semantics_version=11
+                 WHERE journal_semantics_version=10 AND required_journal_semantics_version=10",
+    );
     let mut daemon = Daemon::spawn(&desk, &[]);
     daemon.require_kind("ui.diagnostics.replay_bundle.export");
     // The first request opens the book (and its owner locks); it reproduces.

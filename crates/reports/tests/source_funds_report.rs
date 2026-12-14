@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{rusqlite::Connection, Book};
@@ -52,8 +54,10 @@ fn outcome(result: Result<Value, AppError>) -> Value {
 
 #[test]
 fn source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables() {
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("data/source_funds_report.json")).unwrap();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&rate_age::current_sql(include_str!(
+        "data/source_funds_report.json"
+    )))
+    .unwrap();
     assert!(cases.len() >= 200);
     // Run the full 200+ corpus on plaintext and a representative slice on
     // SQLCipher so both storage codecs are verified without doubling every case.

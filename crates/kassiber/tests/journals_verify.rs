@@ -54,6 +54,12 @@ fn files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn cli_checks_the_journals_without_writing() {
     let desk = Desk::from_book("journals_verify_cli", "paired-fee-processed");
+    let stale = json(&desk.run(&["journals", "verify"], b""));
+    assert_eq!(data(&stale, &["status"]), Some("stale"));
+    desk.change(
+        "UPDATE profiles SET journal_semantics_version=11, required_journal_semantics_version=11
+                 WHERE journal_semantics_version=10 AND required_journal_semantics_version=10",
+    );
     let base = desk.base_path();
     // The first command of a desk bootstraps its settings; compare around a
     // second run, by path and by the book's bytes.

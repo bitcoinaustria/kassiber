@@ -4,11 +4,10 @@ use serde_json::Value;
 use support::*;
 
 fn cases() -> Vec<Value> {
-    let mut cases: Vec<Value> =
-        serde_json::from_str(include_str!("data/persistence.json")).unwrap();
-    cases.extend(
-        serde_json::from_str::<Vec<Value>>(include_str!("data/persistence-stages.json")).unwrap(),
-    );
+    let mut cases: Vec<Value> = support::persistence_cases(include_str!("data/persistence.json"));
+    cases.extend(support::persistence_cases(include_str!(
+        "data/persistence-stages.json"
+    )));
     cases
 }
 fn equal(c: &Connection, expected: &Value, label: &Value) {

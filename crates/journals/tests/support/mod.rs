@@ -7,6 +7,39 @@ use kassiber_store::rusqlite::{
 };
 use serde_json::{json, Value};
 
+/// These frozen calculations predate the rate-age stamp. Keep their original
+/// current/stale state for the persistence and atomicity tests. Pin the new
+/// stamp explicitly so a subsequent bump still requires review.
+#[allow(dead_code)]
+pub fn rate_age_stamp(dump: &mut Value) {
+    let profiles = &mut dump["profiles"];
+    for field in [
+        "required_journal_semantics_version",
+        "journal_semantics_version",
+    ] {
+        let index = profiles["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|v| v == field)
+            .unwrap();
+        for row in profiles["rows"].as_array_mut().unwrap() {
+            if row[index] == 10 {
+                row[index] = json!(11);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn persistence_cases(data: &str) -> Vec<Value> {
+    let mut cases: Vec<Value> = serde_json::from_str(data).unwrap();
+    for case in &mut cases {
+        rate_age_stamp(&mut case["expected"]);
+    }
+    cases
+}
+
 /// A complete SQLite scalar comparison: distinguish INTEGER from REAL, and
 /// compare every REAL bit. JSON exponent spellings are transport syntax.
 pub fn logical_equal(a: &Value, b: &Value) -> bool {

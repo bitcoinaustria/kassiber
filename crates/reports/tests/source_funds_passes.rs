@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 #[path = "support/source_funds_mutations.rs"]
 mod support;
 use kassiber_envelope::{get, set};
@@ -6,9 +8,10 @@ use kassiber_store::{rusqlite::Connection, Book};
 use support::{dump, encode, outcome, text, value};
 
 fn cases() -> Vec<Value> {
-    let Value::List(cases) =
-        kassiber_pytext::loads(include_str!("data/source_funds_passes.json")).unwrap()
-    else {
+    let Value::List(cases) = kassiber_pytext::loads(&rate_age::current_sql(include_str!(
+        "data/source_funds_passes.json"
+    )))
+    .unwrap() else {
         panic!()
     };
     assert!(cases.len() > 200);

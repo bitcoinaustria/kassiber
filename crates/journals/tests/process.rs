@@ -8,7 +8,7 @@ use kassiber_store::rusqlite::{Connection, TransactionState};
 use serde_json::Value;
 
 fn cases() -> Vec<Value> {
-    serde_json::from_str(include_str!("data/persistence.json")).unwrap()
+    support::persistence_cases(include_str!("data/persistence.json"))
 }
 struct Prepared {
     profile: Value,

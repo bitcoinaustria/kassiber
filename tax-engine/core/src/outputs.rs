@@ -22,6 +22,29 @@ pub(crate) struct FragmentValues {
     pub expenses: Option<Decimal>,
 }
 
+/// Split-off fee units are valued separately. Both scenario ranking and
+/// realized fragments must deduct the sale expense in the same proportion.
+pub(crate) fn sale_expenses(
+    event: &Entry,
+    country: Country,
+    amount: &Decimal,
+) -> EngineResult<Option<Decimal>> {
+    Ok(match &event.detail {
+        Detail::Out {
+            fiat_fee,
+            crypto_fee,
+            ..
+        } if country.fee_units() == FeeUnits::DisposalBeforeSale
+            && event.transaction_type == TransactionType::Sell
+            && crypto_fee.is_zero()
+            && !fiat_fee.is_zero() =>
+        {
+            Some(div(&mul(fiat_fee, amount)?, event.crypto_balance_change())?)
+        }
+        _ => None,
+    })
+}
+
 /// `GainLoss`'s properties, each one 32-digit step in RP2's order:
 /// proceeds `(fiat_taxable × a) ÷ balance_change`, basis
 /// `(fiat_in_with_fee × a) ÷ crypto_in` (or `override × a`), and gain
@@ -53,22 +76,7 @@ pub(crate) fn fragment_values(
             )
         }
     };
-    // A sale whose fee units the walk split off carries their value as its
-    // fee, deducted from each fragment by quantity.
-    let expenses = match &event.detail {
-        Detail::Out {
-            fiat_fee,
-            crypto_fee,
-            ..
-        } if country.fee_units() == FeeUnits::DisposalBeforeSale
-            && event.transaction_type == TransactionType::Sell
-            && crypto_fee.is_zero()
-            && !fiat_fee.is_zero() =>
-        {
-            Some(div(&mul(fiat_fee, amount)?, event.crypto_balance_change())?)
-        }
-        _ => None,
-    };
+    let expenses = sale_expenses(event, country, amount)?;
     let fiat_gain = sub(&proceeds, &fiat_cost_basis)?;
     let fiat_gain = match &expenses {
         Some(expenses) => sub(&fiat_gain, expenses)?,

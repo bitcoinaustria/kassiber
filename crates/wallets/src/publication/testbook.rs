@@ -27,6 +27,28 @@ fn list(value: &Value) -> &[Value] {
     }
 }
 
+/// Advance only the current writer stamp in these pre-rate-age publication
+/// recordings. The before dump carries column names, the after dump just rows.
+pub(crate) fn rate_age_stamp(before: &Value, after: &mut Value) {
+    let profiles = get(before, "profiles").unwrap();
+    let index = list(get(profiles, "columns").unwrap())
+        .iter()
+        .position(|c| kassiber_envelope::py_str(c) == "journal_semantics_version")
+        .unwrap();
+    let Value::List(mut rows) = get(after, "profiles").unwrap().clone() else {
+        unreachable!()
+    };
+    for row in &mut rows {
+        let Value::List(fields) = row else {
+            unreachable!()
+        };
+        if fields[index] == Value::Int(10.into()) {
+            fields[index] = Value::Int(11.into());
+        }
+    }
+    kassiber_envelope::set(after, "profiles", Value::List(rows));
+}
+
 /// Tables first, then the dumped rows, then indexes/views/triggers, so rows
 /// maintained by Python's triggers are restored rather than regenerated.
 pub(crate) fn load(dump: &Value) -> Connection {
@@ -75,6 +97,11 @@ pub(crate) fn load(dump: &Value) -> Connection {
             }
         }
     }
+    // Seed before installing triggers so the chain index clock stays exact.
+    conn.execute_batch(
+        "UPDATE profiles SET journal_semantics_version=11 WHERE journal_semantics_version=10",
+    )
+    .unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     for kind in ["index", "view", "trigger"] {
         for object in objects.iter().filter(|o| o[0] == kind) {
