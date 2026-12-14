@@ -172,7 +172,7 @@ mod tests {
             .map(|l| l.dotted())
             .filter(|name| name.starts_with("ext."))
             .collect::<Vec<_>>();
-        assert!(leaves.iter().any(|name| name == "ext.prompt"));
+        assert!(leaves.iter().any(|name| name == "ext.run"));
         assert!(leaves.iter().any(|name| name == "ext.report"));
         for name in leaves {
             assert_eq!(direct(&name), name != "ext.report");
