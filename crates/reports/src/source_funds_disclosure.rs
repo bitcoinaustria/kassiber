@@ -62,6 +62,23 @@ pub fn report_purpose(v: &Value) -> Result<String> {
     Ok(purpose)
 }
 
+/// The summary is a separate, allowlisted PDF projection. It deliberately
+/// cannot be selected by an old combination of layout and TXID options.
+pub(super) fn summary_only(options: &Value) -> bool {
+    artifact_csv::list(value(options, "omit_sections"))
+        .iter()
+        .any(|v| v == &s("identifying_details"))
+}
+
+// Keep the compact marker in both recipes. Readers predating the payment
+// path then fall back to the overview and discard all intermediate opt-ins.
+pub(super) fn payment_path(options: &Value) -> bool {
+    summary_only(options)
+        && artifact_csv::list(value(options, "omit_sections"))
+            .iter()
+            .any(|v| v == &s("intermediate_details"))
+}
+
 pub fn report_options(options: &Value) -> Result<Value> {
     let empty = dict::<&str>([]);
     let options = if truthy(options) { options } else { &empty };
@@ -113,18 +130,30 @@ pub fn report_options(options: &Value) -> Result<Value> {
             "transaction_details",
             "flow_links",
             "graph_nodes",
+            "identifying_details",
+            "intermediate_details",
         ]
         .contains(&candidate.as_str())
         {
             omitted.insert(candidate);
         }
     }
+    let restricted = omitted.contains("identifying_details");
+    let path = omitted.contains("intermediate_details");
+    if path && !restricted {
+        return Err(AppError::new(
+            "validation",
+            "Payment path requires both identifying_details and intermediate_details",
+        ));
+    }
     let mut overrides = dict::<String>([]);
     if let Value::Dict(fields) = value(options, "reveal_overrides") {
         for (key, decision) in fields {
             let key = py_str(&key_value(key));
             let decision = normalized(decision);
-            if !key.is_empty() && ["show", "hide"].contains(&decision.as_str()) {
+            if !key.is_empty()
+                && (decision == "hide" || (!restricted || path) && decision == "show")
+            {
                 replace(&mut overrides, &key, s(decision));
             }
         }
@@ -134,7 +163,7 @@ pub fn report_options(options: &Value) -> Result<Value> {
         ("amount_precision", s(precision)),
         (
             "mask_recipient",
-            Value::Bool(truthy(value(options, "mask_recipient"))),
+            Value::Bool(restricted || truthy(value(options, "mask_recipient"))),
         ),
         (
             "omit_sections",
@@ -210,6 +239,32 @@ pub fn report_context(profile: &Value) -> Value {
             ),
         ),
     ])
+}
+
+/// New reviews give the reader checks to perform. Export eligibility does
+/// not establish that the recipient has every supporting document.
+pub(super) fn review_context(profile: &Value) -> Value {
+    let mut context = report_context(profile);
+    let mut keys = vec![
+        "sof.verify.origin",
+        "sof.verify.coverage",
+        "sof.verify.destination",
+        "sof.verify.snapshot",
+    ];
+    if text(&context, "template_key") == "at_eur_basic" {
+        keys.push("sof.verify.eur");
+    }
+    let checks = keys
+        .into_iter()
+        .map(|key| s(crate::report_design::Lang::En.t(key)))
+        .collect();
+    replace(&mut context, "evidence_checklist", Value::List(checks));
+    replace(
+        &mut context,
+        "deferred",
+        Value::List(vec![s("Full country-specific legal templates")]),
+    );
+    context
 }
 
 pub fn public_transaction_id(

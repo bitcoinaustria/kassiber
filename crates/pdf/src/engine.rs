@@ -27,6 +27,45 @@ const FONTS: [&[u8]; 5] = [
 ];
 /// The shared report design every report template imports.
 const DESIGN: &str = include_str!("../templates/report.typ");
+
+/// A small, static print of the desktop's dawn motif. The 4×4 Bayer screen
+/// and three orange inks use a fixed grid, independent of report data.
+static DAWN: LazyLock<Bytes> = LazyLock::new(|| {
+    use std::fmt::Write;
+    let bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let mut paths = [String::new(), String::new(), String::new()];
+    for y in 0..24_i32 {
+        for x in 0..112_i32 {
+            // A curved horizon with a narrow rim and a wider halo. Work
+            // in integer cells so every platform prints the same pixels.
+            let dx = x - 56;
+            let height = 14 + dx * dx / 300 - y;
+            if height < 0 {
+                continue;
+            }
+            let rim = (43 - height * 12).max(0);
+            let bloom = (41 - (dx * dx + height * height * 5) / 24).max(0);
+            let fade = x.min(111 - x).min(30);
+            let light = (rim + bloom) * fade / 30;
+            let level = (light + bayer[y as usize % 4][x as usize % 4]) / 16;
+            if level > 0 {
+                write!(paths[level.min(3) as usize - 1], "M{x} {y}h1v1h-1z").unwrap();
+            }
+        }
+    }
+    let mut svg = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 24" shape-rendering="crispEdges">"#,
+    );
+    for (fill, path) in ["#FDEAD3", "#FBC582", crate::palette::ORANGE]
+        .into_iter()
+        .zip(paths)
+    {
+        write!(svg, r#"<path fill="{fill}" d="{path}"/>"#).unwrap();
+    }
+    svg.push_str("</svg>");
+    Bytes::new(svg.into_bytes())
+});
+
 /// The main file of a report: the design applied to the input document.
 pub const REPORT: &str = "#import \"report.typ\": report\n#report(sys.inputs.data)\n";
 
@@ -260,13 +299,32 @@ fn describe(world: &SealedWorld, errors: &[SourceDiagnostic]) -> String {
 /// Compile `document` and write its PDF. Any Typst error or warning is a
 /// renderer failure: a template must never silently drop content or a glyph.
 pub fn render(document: Document<'_>) -> Result<Rendered, String> {
+    use crate::palette::*;
     let created = document
         .created
         .datetime()
         .ok_or_else(|| "invalid report timestamp".to_owned())?;
     let mut inputs = Dict::new();
     inputs.insert("data".into(), typst_value(&document.data));
-    let world = SealedWorld {
+    let mut palette = Dict::new();
+    for (name, hex) in [
+        ("navy", NAVY),
+        ("blue", BLUE),
+        ("violet", VIOLET),
+        ("teal", TEAL),
+        ("amber", AMBER),
+        ("alert", ALERT),
+        ("orange", ORANGE),
+        ("ink", PRINT_INK),
+        ("muted", PRINT_MUTED),
+        ("header", PRINT_HEADER),
+        ("total", PRINT_TOTAL),
+        ("warning", WARNING),
+    ] {
+        palette.insert(name.into(), Value::Str(hex.into()));
+    }
+    inputs.insert("palette".into(), Value::Dict(palette));
+    let mut world = SealedWorld {
         library: LazyHash::new(Library::builder().with_inputs(inputs).build()),
         main: Source::new(file_id("main.typ"), document.template.to_owned()),
         design: Source::new(file_id("report.typ"), DESIGN.to_owned()),
@@ -277,6 +335,15 @@ pub fn render(document: Document<'_>) -> Result<Rendered, String> {
             .collect(),
         today: Some(created),
     };
+    if document.template == REPORT {
+        world.files.insert(file_id("dawn.svg"), DAWN.clone());
+        world.files.insert(
+            file_id("kassiber.svg"),
+            Bytes::new(
+                include_bytes!("../../../docs/assets/kassiber-wordmark-on-light.svg").as_slice(),
+            ),
+        );
+    }
     let compiled = typst::compile::<PagedDocument>(&world);
     let paged = compiled
         .output

@@ -7,6 +7,7 @@ use kassiber_store::rusqlite::Connection;
 use kassiber_transactions::metadata::{self, Command, GroupedUpdate, PricingUpdate};
 use kassiber_transfers::review_support::sql;
 use kassiber_transfers::review_support::{text, value};
+use kassiber_transfers::shared_answers::{self, Answer};
 use kassiber_transfers::{review_cases, review_operations, review_support, Scope, Sources};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,11 +19,22 @@ pub(crate) struct Cases {
     /// Held because a coarse price waits for the owner.
     coarse_review: BTreeSet<String>,
     suspense_components: BTreeSet<String>,
+    shared: BTreeMap<String, serde_json::Value>,
 }
 
 impl Cases {
     pub(crate) fn from_state(state: &JournalState<'_>) -> Self {
         Self {
+            shared: state
+                .quarantines
+                .iter()
+                .filter(|row| row.reason == "shared_transaction_residual_unclassified")
+                .filter_map(|row| {
+                    let question: serde_json::Value =
+                        serde_json::from_str(&row.detail_json).ok()?;
+                    Some((question["txid"].as_str()?.to_owned(), question))
+                })
+                .collect(),
             quarantined: state
                 .quarantines
                 .iter()
@@ -527,6 +539,92 @@ fn accept_coarse_prices(
     ]))
 }
 
+/// Every leg comes from the current journal build. Neither the original
+/// proposal nor an AI-authored artifact supplies ownership or a fee total.
+fn shared_operation(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    operation: &Value,
+    cases: &Cases,
+    sources: &dyn Sources,
+) -> Result<Value, Error> {
+    let lock =
+        kassiber_store::WriteLock::begin(conn, "review_shared_answers").map_err(sql::error)?;
+    let Some(Value::List(txids)) = get(operation, "txids") else {
+        unreachable!("normalized txids")
+    };
+    let undo = text(operation, "type") == "undo_shared_residual";
+    let mut ids = Vec::new();
+    let mut revisions = Vec::new();
+    let mut group = None;
+    for selected in txids {
+        let txid = kassiber_envelope::py_str(selected);
+        let record = if undo {
+            shared_answers::undo(&lock, scope, &txid, sources)?
+        } else {
+            let changed = || {
+                AppError::new("review_case_changed",
+                "The shared transaction no longer has this question. Review the current cases again.")
+            };
+            let question = cases.shared.get(&txid).ok_or_else(changed)?;
+            let key = question["group_key"].as_str().ok_or_else(changed)?;
+            if group.replace(key).is_some_and(|prior| prior != key) {
+                return Err(AppError::new(
+                    "validation",
+                    "Batch only shared transactions with the same wallet group",
+                )
+                .into());
+            }
+            let outpoints = |name: &str| {
+                question[name]
+                    .as_array()
+                    .ok_or_else(changed)?
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_owned).ok_or_else(changed))
+                    .collect::<Result<Vec<_>, AppError>>()
+            };
+            let answer = Answer {
+                txid: txid.clone(),
+                own_inputs: outpoints("own_inputs")?,
+                own_outputs: outpoints("own_outputs")?,
+                residual_msat: question["residual_msat"].as_i64().ok_or_else(changed)?,
+                total_fee_msat: question["total_fee_msat"].as_i64(),
+                classification: text(operation, "classification"),
+                payment_msat: text(operation, "amount_msat").parse().ok(),
+                note: Some(text(operation, "reason")),
+            };
+            shared_answers::append(&lock, scope, &answer, sources)?
+        };
+        revisions.push(dict([
+            ("txid", s(txid.as_str())),
+            (
+                "revision",
+                record["revision"]
+                    .as_i64()
+                    .ok_or_else(|| {
+                        AppError::new("internal_error", "Invalid shared answer revision")
+                    })?
+                    .into(),
+            ),
+        ]));
+        for row in sql::rows(
+            &lock,
+            "SELECT id,external_id FROM transactions WHERE profile_id=?
+             AND instr(lower(external_id),?)>0 ORDER BY id",
+            [scope.profile_id, txid.as_str()],
+        )? {
+            if kassiber_pytext::strip(&text(&row, "external_id")).eq_ignore_ascii_case(&txid) {
+                ids.push(value(&row, "id"));
+            }
+        }
+    }
+    lock.commit().map_err(sql::error)?;
+    Ok(dict([
+        ("transaction_ids", Value::List(ids)),
+        ("revisions", Value::List(revisions)),
+    ]))
+}
+
 /// Apply normalized operations in order. With `resolve_acceptance` (planning)
 /// an `accept_coarse_prices` that names no transaction is filled in place
 /// with the current cases, so the artifact names each one. `before` holds the
@@ -564,6 +662,14 @@ pub(crate) fn apply(
     for (index, operation) in operations.iter_mut().enumerate() {
         let kind = text(operation, "type");
         let result = match kind.as_str() {
+            "shared_residual_classification" | "undo_shared_residual" => {
+                let cases = if index > 0 {
+                    &*rebuilt.insert(rebuild(conn)?)
+                } else {
+                    before.get()?
+                };
+                shared_operation(conn, scope, operation, cases, sources)?
+            }
             "pair" | "dismiss_pair" | "undismiss_pair" | "custody_gap" => {
                 term_operation(conn, scope, operation, sources, source)?
             }

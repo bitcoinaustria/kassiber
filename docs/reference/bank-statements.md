@@ -111,7 +111,10 @@ accepted pair it withdraws the line from the source's evidence and keeps the
 source. The source-of-funds report lists accepted lines as `bank_evidence`
 on their source: date, amount and currency always, the bank from `minimal`,
 counterparty, masked IBANs and bank reference in `standard` and `full`;
-never remittance text, never the statement file.
+never remittance text, never the statement file. These fields describe
+the case and detailed layouts. The [Minimal PDF](source-of-funds-review.md#pdf-layouts)
+shows only how many purchases have a matching bank entry. It omits individual
+lines even when the target transaction ID is included.
 
 ## Privacy
 

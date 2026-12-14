@@ -2022,8 +2022,8 @@
   {
     "id": "JL-sql-direct-scope-02",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "\"SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=?\"",
-    "replace": "\"SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id<>?\"",
+    "find": "\"SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label{coverage} FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=?\"",
+    "replace": "\"SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label{coverage} FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id<>?\"",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
     ],

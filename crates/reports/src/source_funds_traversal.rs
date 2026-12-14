@@ -17,6 +17,26 @@ pub fn load(
     node_limit: usize,
     edge_limit: usize,
 ) -> Result<ReportTraversal> {
+    load_with_history(
+        conn,
+        profile_id,
+        target_id,
+        max_depth,
+        node_limit,
+        edge_limit,
+        &HashMap::new(),
+    )
+}
+
+pub(super) fn load_with_history(
+    conn: &Connection,
+    profile_id: &str,
+    target_id: &str,
+    max_depth: usize,
+    node_limit: usize,
+    edge_limit: usize,
+    derived: &HashMap<String, Vec<Value>>,
+) -> Result<ReportTraversal> {
     let mut ids = vec![target_id.to_owned()];
     let mut index = HashMap::from([(target_id.to_owned(), 0)]);
     let mut dependencies = vec![BTreeSet::new()];
@@ -38,11 +58,19 @@ pub fn load(
                     "Python int too large to convert to SQLite INTEGER",
                 )
             })?;
-        let records = rows(
+        let mut records = rows(
             conn,
             "SELECT * FROM source_funds_links WHERE profile_id=? AND to_transaction_id=? AND state != 'rejected' ORDER BY state DESC,created_at ASC,id ASC LIMIT ?",
             kassiber_store::rusqlite::params![profile_id, tx_id, query_limit],
         )?;
+        // Never displace authored evidence, including rejections. An
+        // acquisition beside a custody move fills just the received gain.
+        if let Some(extra) = derived.get(&tx_id) {
+            if records.iter().all(|l|text(l,"method")=="custody_component")
+                && rows(conn,"SELECT 1 FROM source_funds_links WHERE profile_id=? AND to_transaction_id=? AND state='rejected' LIMIT 1",[profile_id,&tx_id])?.is_empty() {
+                records.extend(extra.iter().cloned());
+            }
+        }
         let mut retained = Vec::new();
         for row in records {
             if edge_count >= edge_limit {

@@ -17,6 +17,10 @@ fn bundle(decision: DecisionRef<'_>) -> Option<String> {
 pub struct FeeAllocation<'a> {
     allocated_sources: crate::fxhash::HashSet<std::borrow::Cow<'a, str>>,
     by_bundle: BTreeMap<String, BigInt>,
+    // Disjoint residual fees are compiled from the source principal, not
+    // the separate miner fee. Historical component fees may already
+    // include the miner fee, so only this explicit reason is additive.
+    residual_bundles: BTreeSet<String>,
     consumed_bundles: BTreeSet<String>,
 }
 impl<'a> FeeAllocation<'a> {
@@ -35,6 +39,9 @@ impl<'a> FeeAllocation<'a> {
                 let source = decision.at("source");
                 let amount =
                     integer_big(&source["end_msat"])? - integer_big(&source["start_msat"])?;
+                if decision.at("reason") == "reviewed_network_fee" {
+                    result.residual_bundles.insert(bundle.clone());
+                }
                 *result.by_bundle.entry(bundle).or_default() += amount;
             }
         }
@@ -61,6 +68,9 @@ impl<'a> FeeAllocation<'a> {
             .and_then(|b| self.by_bundle.get(b))
             .cloned()
             .unwrap_or_default();
+        let residual = bundle
+            .as_ref()
+            .is_some_and(|id| self.residual_bundles.contains(id));
         if reviewed != BigInt::from(0) {
             if let Some(bundle) = bundle {
                 self.consumed_bundles.insert(bundle);
@@ -69,6 +79,7 @@ impl<'a> FeeAllocation<'a> {
         let raw = self.raw(source)?;
         Ok(
             if reviewed != BigInt::from(0)
+                && !residual
                 && !decision.at("component_id").is_null()
                 && decision.at("reason") == "reviewed_custody_component"
                 && decision.at("transfer_kind") != "swap-refund"

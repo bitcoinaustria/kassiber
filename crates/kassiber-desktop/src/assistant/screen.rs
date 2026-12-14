@@ -164,7 +164,10 @@ pub fn context_for(pathname: &str, search: &str) -> Value {
             m
         }
         "/source-of-funds" => {
-            let mut m = ctx("/source-of-funds", &["source_funds", "transactions"]);
+            let mut m = ctx(
+                "/source-of-funds",
+                &["source_funds", "transactions", "review", "transfers"],
+            );
             match first_safe(&ps, &["case", "case_id"]) {
                 Some(c) => entity(&mut m, "source_funds_case", Some(c)),
                 None => entity(

@@ -11,7 +11,7 @@ use rune::{
 use super::model::{self, GNode, Graph, Layout};
 use super::{GraphView, kit};
 use crate::app::App;
-use crate::i18n::{t, tr};
+use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -22,6 +22,16 @@ const CUSTODY: &str = "#9674da";
 const HYPOTHESIS: &str = "#c08325";
 const OWNED: &str = "#259e79";
 const MUTED: &str = "#9297a0";
+
+fn grade_color(grade: &str) -> &'static str {
+    match grade {
+        "proven" => OWNED,
+        "owner_confirmed" => CUSTODY,
+        "owner_declared_gap" => HYPOTHESIS,
+        "declared_source" => PHYSICAL,
+        _ => MUTED,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cam {
@@ -237,6 +247,84 @@ fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 2]> {
     p
 }
 
+/// One line per shared transaction, including free remixes without a journal row.
+/// Never derive an amount or a peer's participation from the graph.
+fn shared_history(app: &App, tk: &Tk, key: &str, items: &[serde_json::Value]) -> El {
+    use crate::custody::{
+        gaps::model::fmt_date,
+        model::{exact, msat_sats},
+    };
+    let panel = format!("sof-history-{key}");
+    let open = app
+        .provenance
+        .sof
+        .case
+        .as_ref()
+        .is_some_and(|c| c.is_open(&panel));
+    let toggle = panel.clone();
+    let mut out = col().w_full().gap(tk.r(0.5)).child(kit::summary(
+        tk,
+        &panel,
+        open,
+        &tc("sourceFunds:origin.history", items.len(), &[]),
+        tk.tsm(500.0),
+        tk.fg,
+        move |a| super::target::toggle_open(a, &toggle),
+    ));
+    if !open {
+        return out;
+    }
+    if app.prefs.hide_sensitive() {
+        return out.child(
+            text(t("sourceFunds:origin.hidden"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
+    }
+    for item in items {
+        let qty = |k: &str| exact(&item[k]).map(msat_sats).unwrap_or_else(|| "—".into());
+        let kind = format!(
+            "sourceFunds:origin.choices.{}",
+            model::s(item, "classification")
+        );
+        let mut parts = vec![
+            fmt_date(item["occurred_at"].as_str()),
+            if crate::i18n::has(&kind) {
+                t(&kind)
+            } else {
+                t("sourceFunds:journey.roles.shared_transaction")
+            },
+            format!("{} → {}", qty("own_in_msat"), qty("own_out_msat")),
+        ];
+        for (field, label) in [
+            ("network_fee_msat", "mining"),
+            ("disposal_msat", "disposal"),
+            ("acquisition_msat", "receipt"),
+        ] {
+            if exact(&item[field]).is_some_and(|v| v > 0) {
+                parts.push(tr(
+                    &format!("sourceFunds:origin.{label}"),
+                    &[("amount", &qty(field))],
+                ));
+            }
+        }
+        if item["classification_grade"] == "owner_confirmed" {
+            parts.push(t("sourceFunds:journey.roles.owner_confirmed"));
+        }
+        if let Some(id) = item["txid"].as_str().filter(|s| !s.is_empty()) {
+            parts.push(model::short_id(id));
+        }
+        out = out.child(
+            text(parts.join(" · "))
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        );
+    }
+    out
+}
+
 /// The graph section (`FlowPathPreview` body): canvas and the selection strip under it.
 pub fn view(
     app: &App,
@@ -275,7 +363,9 @@ pub fn view(
             })
         }
     });
-    let fit_view = g.nodes.len() <= 10;
+    // Graded routes can span multiple wallets and branches. Start with the
+    // whole route and retain the existing selection, zoom and readable view.
+    let fit_view = g.nodes.len() <= 10 || g.edges.iter().any(|e| !e.grade.is_empty());
     let cam = if gv.touched {
         Cam {
             x: gv.x,
@@ -327,13 +417,14 @@ pub fn view(
             .selected
             .as_ref()
             .is_some_and(|(n, id)| !*n && *id == e.id);
-        let color = kit::h(if e.warning { HYPOTHESIS } else { CUSTODY }).alpha(if active {
-            1.0
+        let head = kit::h(if e.warning {
+            HYPOTHESIS
         } else {
-            0.5
+            grade_color(&e.grade)
         });
+        let color = head.alpha(if active { 1.0 } else { 0.5 });
         let width = if active { 3.0 } else { 1.5 } * cam.s;
-        if e.warning {
+        if e.warning || e.grade == "owner_declared_gap" {
             for d in dashes(&pts, 5.0 * cam.s, 5.0 * cam.s) {
                 shape = shape.stroke_with(d, false, width, LineCap::Butt, color);
             }
@@ -343,7 +434,6 @@ pub fn view(
         // Arrowhead (`marker` 5 × stroke, tip one unit past the end).
         let end = to_s([b.0 - 100.0, b.1]);
         let k = 0.75 * cam.s * if active { 2.0 } else { 1.0 };
-        let head = kit::h(if e.warning { HYPOTHESIS } else { CUSTODY });
         shape = shape.fill(
             vec![
                 [end[0] + k, end[1]],
@@ -616,7 +706,53 @@ pub fn view(
         .a11y_hidden();
     layer = layer.child(controls).child(overview).child(help);
 
-    let mut out = col().w_full().min_w(0.0).gap(tk.r(0.75)).child(layer);
+    let mut out = col().w_full().min_w(0.0).gap(tk.r(0.75));
+    let mut legend = row().w_full().gap(tk.r(1.0)).flex_wrap().center_y();
+    for grade in [
+        "proven",
+        "owner_confirmed",
+        "owner_declared_gap",
+        "declared_source",
+    ] {
+        if g.edges.iter().any(|e| e.grade == grade)
+            || model::arr(flow, "shared_transactions")
+                .iter()
+                .any(|v| v["classification_grade"] == grade)
+        {
+            legend = legend.child(
+                row()
+                    .gap(tk.r(0.375))
+                    .center_y()
+                    .child(
+                        el().size(9.0, 9.0)
+                            .radius(5.0)
+                            .fill(kit::h(grade_color(grade)))
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        text(t(&format!("sourceFunds:journey.roles.{grade}")))
+                            .font(tk.txs(500.0))
+                            .color(tk.fg),
+                    ),
+            );
+        }
+    }
+    if g.edges.iter().any(|e| !e.grade.is_empty()) {
+        out = out.child(legend);
+    }
+    let shared = model::arr(flow, "shared_transactions");
+    if !shared.is_empty() || g.edges.iter().any(|e| e.shared) {
+        out = out.child(
+            text(t("sourceFunds:origin.sharedNote"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
+    }
+    if !shared.is_empty() {
+        out = out.child(shared_history(app, tk, key, shared));
+    }
+    out = out.child(layer);
     // The selection strip.
     if let Some((node, id)) = &gv.selected {
         let (title, tx_id) = if *node {

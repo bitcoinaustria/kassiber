@@ -739,6 +739,23 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     );
     add(
         &mut p,
+        "txs-menu-sof",
+        &I::BADGE_CHECK,
+        t("sourceFunds:origin.open"),
+        false,
+        Box::new({
+            let id = id.to_owned();
+            move |e| {
+                let id = id.clone();
+                e.on_press(move |s: &mut App| {
+                    s.txs.popup = None;
+                    crate::provenance::sof::trace_target(s, &id);
+                })
+            }
+        }),
+    );
+    add(
+        &mut p,
         "txs-menu-classify",
         &I::PENCIL,
         t("transactions:table.row.classify"),

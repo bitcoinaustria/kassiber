@@ -102,6 +102,7 @@ const QUARANTINE_REASONS: &[&str] = &[
     "missing_fee_price",
     "missing_spot_price",
     "privacy_hop_unresolved",
+    "shared_transaction_residual_unclassified",
     "pricing_review_required",
     "transfer_fee_implausible",
     "at_swap_price_required",
@@ -346,6 +347,34 @@ impl Context<'_, '_, '_> {
             return Ok((*constant).to_owned());
         }
         let parts: Vec<&str> = text.split(':').collect();
+        // A shared residual or answer names a particular slice of a sender.
+        // Recreate the structure from validated fields. Both the original
+        // transaction and the answer id are private identifiers.
+        let start = |s: &str| {
+            s.parse::<u64>()
+                .ok()
+                .filter(|n| n.to_string() == s)
+                .ok_or_else(|| self.refuse())
+        };
+        match parts.as_slice() {
+            ["shared", txid, "residual", hash, offset] => {
+                return Ok(format!(
+                    "shared:{}:residual:{}:{}",
+                    self.id(txid)?,
+                    self.digest(hash)?,
+                    start(offset)?
+                ));
+            }
+            ["shared-answer", answer, hash, offset] => {
+                return Ok(format!(
+                    "shared-answer:{}:{}:{}",
+                    self.id(answer)?,
+                    self.digest(hash)?,
+                    start(offset)?
+                ));
+            }
+            _ => {}
+        }
         // Custody-gap holds (custody/src/quantity/holds.rs) name the held
         // observation's quantity digest, which the engine recomputes from the
         // projected inputs: mapped like any digest, a hex id of its length.
@@ -643,6 +672,46 @@ mod tests {
             )])],
         )];
         assert!(project(&recomputed, &Mode::Validate(&generated)).is_ok());
+    }
+
+    #[test]
+    fn shared_residual_and_answer_locations_keep_only_projected_identifiers() {
+        let p = Pseudonymizer::new([3; 32]);
+        let projection = Projection::new(&p);
+        let txid = "ca".repeat(32);
+        let hash = "ab".repeat(32);
+        let context = Context {
+            mode: &Mode::Map(&projection),
+            table: "journal_quantity_balances",
+            column: "location_id",
+        };
+        for location in [
+            format!("shared:{txid}:residual:{hash}:0"),
+            format!("shared-answer:answer-id:{hash}:1000000"),
+        ] {
+            let mapped = context.location(&location).unwrap();
+            assert!(
+                !mapped.contains(&hash) && !mapped.contains(&txid) && !mapped.contains("answer-id")
+            );
+            let check = Context {
+                mode: &Mode::Validate(&projection.generated()),
+                ..context
+            };
+            assert!(check.location(&location).is_err());
+            assert_eq!(check.location(&mapped).unwrap(), mapped);
+        }
+        assert!(context
+            .location(&format!("shared-answer:answer-id:{hash}:not-an-offset"))
+            .is_err());
+        assert!(context
+            .location("shared-answer:answer-id:private-text:123")
+            .is_err());
+        assert!(context
+            .cell(
+                O::Reason,
+                &Cell::text("shared_transaction_residual_unclassified")
+            )
+            .is_ok());
     }
 
     /// Retained custody and custody-gap hold locations are balances the

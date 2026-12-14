@@ -162,10 +162,18 @@ impl<'a> Session<'a> {
                 .as_str()
                 .unwrap()
                 .to_owned();
-            Connection::open(&self.database)
-                .unwrap()
-                .execute_batch(&sql)
-                .unwrap();
+            let conn = Connection::open(&self.database).unwrap();
+            conn.execute_batch(&sql).unwrap();
+            // This session models a current journal with a privacy quarantine.
+            // The case SQL adds the CoinJoin flags *after* the processing
+            // stamps above. Include the audit a current journal writes too.
+            if self.name() == "hygiene/raw-boundary-quarantine" {
+                assert!(
+                    kassiber_store::semantics::mark_shared_transactions_current(&conn, "p")
+                        .unwrap()
+                );
+            }
+            drop(conn);
             self.reopen();
         }
         if let Some(field) = self.record["corrupt_profile_field"].as_str() {
@@ -342,15 +350,19 @@ pub fn replay(group: &str, prefix: &str) -> usize {
             .iter()
             .map(|(table, rows)| (table.clone(), rows.len() as u64))
             .collect();
-        let frozen_rows: BTreeMap<String, u64> = record["table_rows"]
+        let mut expected_rows: BTreeMap<String, u64> = record["table_rows"]
             .as_object()
             .unwrap()
             .iter()
             .map(|(table, count)| (table.clone(), count.as_u64().unwrap()))
             .collect();
+        // The extra audit seeded above stays in every before/after comparison.
+        if session.name() == "hygiene/raw-boundary-quarantine" {
+            *expected_rows.get_mut("schema_migration_audits").unwrap() += 1;
+        }
         assert_eq!(
             rows,
-            frozen_rows,
+            expected_rows,
             "{}: the seeded book differs",
             session.name()
         );

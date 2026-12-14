@@ -112,6 +112,7 @@ run_fast() {
     tests.integration.test_demo_fingerprint \
     tests.integration.test_regtest_demo_realism \
     tests.integration.test_regtest_exchange_cases \
+    tests.integration.test_coinjoin_story_table \
     tests.integration.test_regtest_tape_cli \
     tests.integration.test_lot_order_determinism \
     -v
@@ -240,7 +241,7 @@ password = os.environ["KASSIBER_REGTEST_RPC_PASSWORD"]
 debug = os.environ.get("KASSIBER_REGTEST_PROBE_DEBUG") == "1"
 payload = json.dumps({"jsonrpc": "1.0", "id": "probe", "method": "getblockchaininfo", "params": []}).encode()
 req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-req.add_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
+req.add_unredirected_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
 try:
     with request.urlopen(req, timeout=3) as response:
         body = json.loads(response.read().decode())
@@ -1250,6 +1251,39 @@ run_sync_benchmark() {
   run_with_bitcoin_core run_sync_benchmark_lane "$@"
 }
 
+run_coinjoin_story_suite() {
+  py_unittest tests.integration.test_live_coinjoin_story -v
+}
+
+# The coinjoin proof-of-funds acceptance story: one regtest chain, one book
+# per lane on Core RPC and on Fulcrum. Its own Compose project, so it never
+# shares a node with another lane. KASSIBER_COINJOIN_STORY_OUT keeps the
+# books; KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap runs fewer lanes.
+run_coinjoin_story() {
+  if [ -n "${KASSIBER_REGTEST_CORE_URL:-}" ]; then
+    py -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+from tests.integration.coinjoin_chain import check_core_url
+check_core_url(os.environ["KASSIBER_REGTEST_CORE_URL"])' "$ROOT" || return 1
+  fi
+  # Check before Compose can reset the selected project. The test checks
+  # again before building the chain in case the directory changed meanwhile.
+  if [ -n "${KASSIBER_COINJOIN_STORY_OUT:-}" ]; then
+    py -c 'from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+if out.exists() and (not out.is_dir() or any(out.iterdir())):
+    sys.exit("Coinjoin story output must be an empty directory")' "$KASSIBER_COINJOIN_STORY_OUT" || return 1
+  fi
+  # Concurrent runs in the same checkout must never reset each other's volumes.
+  if [ -z "${KASSIBER_REGTEST_COMPOSE_PROJECT:-}" ]; then
+    local suffix
+    suffix="$(py -c 'import secrets; print(secrets.token_hex(12))')"
+    export KASSIBER_REGTEST_COMPOSE_PROJECT="kassiber-coinjoin-story-$suffix"
+  fi
+  run_with_bitcoin_core run_coinjoin_story_suite
+}
+
 run_regtest_demo_full() {
   export KASSIBER_REGTEST_REQUIRE_ELEMENTS=1
   run_with_bitcoin_core run_demo_full
@@ -1803,6 +1837,9 @@ case "$MODE" in
   silent-payments)
     run_silent_payments
     ;;
+  coinjoin-story)
+    run_coinjoin_story
+    ;;
   all)
     run_fast
     # Keep the generated-truth demo on a fresh chain. The backend parity tests
@@ -1813,7 +1850,7 @@ case "$MODE" in
     ( run_regtest_demo_full )
     ;;
   *)
-    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|backend-checks|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|all]" >&2
+    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|backend-checks|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|coinjoin-story|all]" >&2
     exit 2
     ;;
 esac

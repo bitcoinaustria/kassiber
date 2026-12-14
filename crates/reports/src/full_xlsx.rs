@@ -112,8 +112,7 @@ pub(super) fn prepare(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
     let (mut prepared, document) = project(conn, args, sources)?;
-    let bytes = kassiber_xlsx::render(&document)
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let bytes = report_design::render_workbook(&document)?;
     prepared.files = vec![File {
         name: "report.xlsx".into(),
         sheet: String::new(),
