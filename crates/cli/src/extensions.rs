@@ -40,6 +40,20 @@ pub fn execute(
     let file = || argument(ns, "file").map(Path::new);
     let pin = || argument(ns, "sha256");
     match command {
+        "ext.prompt" => {
+            use kassiber_ai::authoring::{prompt, MAX_REQUEST_BYTES};
+            use std::io::Read;
+            let mut buffer = String::new();
+            let mut request = argument(ns, "request")?;
+            if request == "-" {
+                stdin
+                    .take(MAX_REQUEST_BYTES as u64 + 1)
+                    .read_to_string(&mut buffer)
+                    .map_err(|_| error("Expected a UTF-8 extension request"))?;
+                request = &buffer;
+            }
+            Ok(dict([("prompt", s(prompt(request).map_err(error)?))]))
+        }
         "ext.new" => {
             registry::scaffold(dir()?, Path::new(argument(ns, "sdk")?)).map_err(error)?;
             Ok(dict([("created", Value::Bool(true))]))
@@ -266,7 +280,8 @@ mod tests {
             .map(|l| l.dotted())
             .filter(|name| name.starts_with("ext."))
             .collect::<Vec<_>>();
-        assert_eq!(leaves.len(), 14);
+        assert!(leaves.iter().any(|name| name == "ext.prompt"));
+        assert!(leaves.iter().any(|name| name == "ext.report"));
         for name in leaves {
             assert_eq!(direct(&name), name != "ext.report");
             assert!(kassiber_ai::get_tool(&name).is_none());

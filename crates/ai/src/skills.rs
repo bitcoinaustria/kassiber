@@ -10,9 +10,10 @@ use kassiber_pyjson::{PyStr, Value};
 use crate::catalog::skill_reference_index;
 
 /// `SKILL_REFERENCE_NAMES`, in the advertised enum's order.
-pub const SKILL_REFERENCE_NAMES: [&str; 11] = [
+pub const SKILL_REFERENCE_NAMES: [&str; 12] = [
     "index",
     "command-templates",
+    "extension-authoring",
     "journal-processing",
     "metadata",
     "onboarding",
@@ -24,7 +25,8 @@ pub const SKILL_REFERENCE_NAMES: [&str; 11] = [
     "wallets-backends",
 ];
 
-const REFERENCES: [(&str, &str); 10] = [
+const REFERENCES: [(&str, &str); 11] = [
+    ("extension-authoring", crate::authoring::GUIDE),
     (
         "command-templates",
         include_str!("../skill_references/command-templates.md"),

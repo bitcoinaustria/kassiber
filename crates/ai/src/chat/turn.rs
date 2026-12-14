@@ -519,6 +519,7 @@ pub struct Worker {
     turn: Turn,
     receipt: Receipt,
     client: Option<ChatClient>,
+    local_response: Option<&'static str>,
 }
 
 impl Worker {
@@ -549,6 +550,7 @@ impl Worker {
             turn,
             receipt: Receipt::default(),
             client: None,
+            local_response: None,
         }
     }
 
@@ -585,6 +587,24 @@ impl Worker {
         if !self.turn.chat.is_cancelled() {
             if !host.emit(status("preparing", "Preparing chat")) {
                 return Err(Stop::Closed);
+            }
+            // Only the final message is eligible. Never interpolate conversation
+            // history, auto-reads, attachments or screen context into a handoff.
+            if self.turn.validated.system_prompt_kind == Some(PromptKind::Kassiber) {
+                let answer = self.turn.validated.messages.last().and_then(|message| {
+                    match (get(message, "role"), get(message, "content")) {
+                        (Some(Value::Str(role)), Some(Value::Str(text))) if role.is("user") => {
+                            crate::authoring::chat_answer(text.as_str()?)
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some(answer) = answer {
+                    self.local_response = Some("extension_authoring");
+                    emit_run(host, content_parts, false, &answer).map_err(stopped)?;
+                    self.terminal(host, Some("stop".into()), content_parts, None);
+                    return Ok(());
+                }
             }
             let client = ChatClient::for_provider(
                 &self.turn.provider,
@@ -1449,16 +1469,27 @@ impl Worker {
             ("records", Value::List(self.receipt.records())),
             ("gap", Value::Bool(false)),
         ]);
-        let mut provenance = answer_provenance(
-            &self.turn.provider.provenance_view(),
-            &self.turn.validated.provenance_view(),
-            &self.turn.state,
-            &egress,
-            &host.now(),
-        );
+        // Keep the configured session provider for subsequent turns, but
+        // attribute this receipt only to the source that produced the answer.
+        let (provider, request) = if self.local_response.is_some() {
+            (
+                dict([("name", s("Kassiber")), ("kind", s("local"))]),
+                dict([("persist", self.turn.validated.persist.clone())]),
+            )
+        } else {
+            (
+                self.turn.provider.provenance_view(),
+                self.turn.validated.provenance_view(),
+            )
+        };
+        let mut provenance =
+            answer_provenance(&provider, &request, &self.turn.state, &egress, &host.now());
         // Local UI/history only. Never include a path or capability in a
         // provider message or tool result.
         copy_recovery(&self.turn.state, &mut provenance);
+        if let Some(source) = self.local_response {
+            set(&mut provenance, "local_response", s(source));
+        }
         provenance
     }
 

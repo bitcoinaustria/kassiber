@@ -16,6 +16,40 @@ digest independently. Never build an untrusted source tree to try an extension.
 Cargo build scripts and native tests run with your own privileges. Only the
 compiled guest runs inside the WebAssembly interpreter.
 
+## Ask an agent to build an extension
+
+In the Assistant, try “Make me an extension that totals hours at a rate in
+sats and flags unpaid invoices.” For an explicit local handoff, type
+`/extension` followed by the requirements. Include the inputs, expected
+output, rounding rules and one fictional example. Kassiber replies with a
+prompt you can review and copy into Claude Code, Codex or another coding
+agent. The interactive CLI chat also accepts `/extension`.
+
+Without a book, provider or MCP setup, generate the same prompt in a terminal.
+
+```sh
+printf '%s\n' 'Build a form to split a bill in sats. Show any remainder separately.' |
+  kassiber --format plain ext prompt --request -
+```
+
+Use `--request "…"` for a short public idea or stdin for multiline text.
+`--machine` returns the Markdown in `data.prompt`. The [MCP server](mcp.md#extension-authoring)
+exposes the same handoff as `build_extension`. If your agent only uses tools,
+ask it to read the `extension-authoring` skill reference.
+
+The [guide](../../crates/ai/skill_references/extension-authoring.md) tells
+the agent how to scaffold a separate Rust project from a trusted checkout,
+test it with synthetic data, compile it to Wasm and validate the package.
+The agent needs its own development environment and permission to use it.
+Kassiber generates instructions locally. It never gives that agent build,
+install or approval privileges through the extension interface.
+
+Use at most 4,096 UTF-8 bytes of plain text. Omit real names, keys, transaction
+IDs and file paths. The prompt quotes your request and includes no additional
+book data or conversation history. A filter catches some secrets and unsafe
+formatting. Check the entire prompt before sharing it with another service.
+Normal [chat history rules](ai.md#extension-authoring) still apply.
+
 ## Try the example
 
 From a trusted checkout, use the [pinned compiler](../../rust-toolchain.toml).

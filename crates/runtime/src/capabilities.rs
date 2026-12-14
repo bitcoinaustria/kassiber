@@ -30,7 +30,7 @@ impl Capability {
 }
 
 const CLI_READ_PATHS: &str = "
-    ext.validate ext.test ext.list ext.run ext.report ext.preview ext.recover
+    ext.prompt ext.validate ext.test ext.list ext.run ext.report ext.preview ext.recover
     chain-analysis.watches.preview chain-analysis.watches.list chain-analysis.watches.inbox
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview

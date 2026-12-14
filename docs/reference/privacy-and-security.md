@@ -501,6 +501,16 @@ falls back to a different route or weaker trust.
 
 ## Offline WebAssembly extensions
 
+The [authoring prompt](extensions.md#ask-an-agent-to-build-an-extension)
+combines an embedded guide with the explicit request. It uses no files,
+book reads, tool results, prior messages or provider calls. The request
+itself can identify people. Review it before copying it or asking an MCP
+client to send it to a coding agent. External clients have their own
+disclosure and execution policies. In the Assistant, normal chat storage
+and subsequent provider turns can include this exchange. Use
+`kassiber ext prompt --request -` outside chat to keep it out of history
+and the argument list.
+
 The [extension host](extensions.md) runs only on explicit CLI or desktop actions.
 Validation and installation execute no guest code. The interpreter supplies no
 imports, WASI, filesystem, clock, credentials, subprocess or networking. There

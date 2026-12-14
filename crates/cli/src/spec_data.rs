@@ -10,7 +10,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 445] = [
+pub(crate) static PARSERS: [Parser; 446] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -6561,9 +6561,10 @@ pub(crate) static PARSERS: [Parser; 445] = [
         actions: &[
             EXT_HELP,
             Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("ext_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers {
-                names: &[("new",431), ("validate",432), ("test",433), ("install",434), ("list",435), ("uninstall",436), ("run",437), ("report",440), ("preview",438), ("apply",439), ("recover",441), ("share",442), ("upgrade",443), ("erase",444)],
+                names: &[("new",431), ("validate",432), ("test",433), ("install",434), ("list",435), ("uninstall",436), ("run",437), ("report",440), ("preview",438), ("apply",439), ("recover",441), ("share",442), ("upgrade",443), ("erase",444), ("prompt",445)],
                 choice_help: &[
                     ext_help("new", "Create a standalone Rust extension project"),
+                    ext_help("prompt", "Prepare a local coding prompt for a new extension"),
                     ext_help("validate", "Inspect a module, its permissions and SHA-256 without running it"),
                     ext_help("test", "Try a local module without installing it or opening a book"),
                     ext_help("install", "Install a pinned module without enabling or executing it"),
@@ -6611,6 +6612,7 @@ pub(crate) static PARSERS: [Parser; 445] = [
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--directory",5),("--sha256",6),("--access",7)], &[0,1,2,3,4,5,6,7]),
     ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
+    ext_parser!("prompt", &[EXT_HELP, ext_option(&["--request"],"request","Plain requirements, or - for stdin. Omit private data.",true)], &[("-h",0),("--help",0),("--request",1)], &[0,1]),
 ];
 
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);

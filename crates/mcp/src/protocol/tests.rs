@@ -755,3 +755,65 @@ fn calls_carry_the_hosts_self_reported_name() {
         [Some(s("Claude Code")), None, Some(s("codex"))]
     );
 }
+
+#[test]
+fn authoring_is_an_external_prompt_with_no_tool_call_or_shared_result_cache() {
+    let provider = Arc::new(Fake::open());
+    let server = McpServer::new(provider.clone(), "kassiber", "test").with_extension_prompt();
+    for modern_era in [true, false] {
+        let call = |method, params| {
+            let frame = if modern_era {
+                modern("1", method, params)
+            } else {
+                request("1", method, params)
+            };
+            handle(&server, &frame).unwrap()
+        };
+        let discovery = parse(&call(
+            if modern_era {
+                "server/discover"
+            } else {
+                "initialize"
+            },
+            "",
+        ));
+        let capabilities = get(get(&discovery, "result").unwrap(), "capabilities").unwrap();
+        assert_eq!(get(capabilities, "prompts"), Some(&Value::Dict(vec![])));
+        let listing = call("prompts/list", "");
+        assert!(listing.contains("build_extension"));
+        assert_eq!(listing.contains("cacheScope"), modern_era);
+        assert_eq!(
+            error_code(&call("prompts/list", r#""cursor":"next""#)),
+            INVALID_PARAMS
+        );
+        let response = parse(&call(
+            "prompts/get",
+            r#""name":"build_extension","arguments":{"request":"Print invoices"}"#,
+        ));
+        let result = get(&response, "result").unwrap();
+        assert!(get(result, "cacheScope").is_none() && get(result, "ttlMs").is_none());
+        let Some(Value::List(messages)) = get(result, "messages") else {
+            panic!()
+        };
+        assert_eq!(messages.len(), 1);
+        assert_eq!(get(&messages[0], "role"), Some(&s("user")));
+        let content = get(&messages[0], "content").unwrap();
+        assert_eq!(get(content, "type"), Some(&s("text")));
+        assert_eq!(
+            get(content, "text"),
+            Some(&s(kassiber_ai::authoring::prompt("Print invoices").unwrap()))
+        );
+        for params in [
+            r#""name":"unknown","arguments":{"request":"x"}"#,
+            r#""name":"build_extension""#,
+            r#""name":"build_extension","arguments":{"request":1}"#,
+            r#""name":"build_extension","arguments":{"request":"x","path":"private"}"#,
+            r#""name":"build_extension","arguments":{"request":"password=hunter2"}"#,
+        ] {
+            let error = call("prompts/get", params);
+            assert_eq!(error_code(&error), INVALID_PARAMS);
+            assert!(!error.contains("hunter2"));
+        }
+    }
+    assert!(provider.calls.lock().unwrap().is_empty());
+}

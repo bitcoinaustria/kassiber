@@ -48,6 +48,7 @@ fn tables_match_python() {
         ("ext.install", "wallets.ledger-template"),
         ("ext.uninstall", "imports.rollback"),
         ("ext.validate", "commands.describe"),
+        ("ext.prompt", "commands.describe"),
         ("ext.test", "commands.describe"),
         ("ext.list", "commands.describe"),
         ("ext.run", "commands.describe"),

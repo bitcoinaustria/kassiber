@@ -648,3 +648,41 @@ fn desktop_pages_use_the_worker_without_opening_a_book() {
     assert!(!err.contains(&file));
     assert!(!desk.root.join("kassiber.sqlite3").exists());
 }
+
+#[test]
+fn extension_prompt_without_a_book_or_network() {
+    let mut desk = support::Desk::with_seed("authoring", None);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk.env
+        .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
+    desk.root = desk.base_path().join("unused/data");
+    let idea = "Track synthetic invoice totals in sats";
+    let expected = kassiber_ai::authoring::prompt(idea).unwrap();
+    let output = desk.run(&["ext", "prompt", "--request", "-"], idea.as_bytes());
+    assert!(output.status.success(), "{output:?}");
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["kind"], "ext.prompt");
+    assert_eq!(payload["data"]["prompt"], expected);
+    let plain = desk
+        .raw_command(&["--format", "plain", "ext", "prompt", "--request", idea])
+        .output()
+        .unwrap();
+    assert_eq!(plain.stdout, expected.as_bytes());
+    for bad in [b"password=hunter2".as_slice(), &[0xff], &[b'x'; 4097]] {
+        let error = desk.run(&["ext", "prompt", "--request", "-"], bad);
+        assert!(!error.status.success());
+        assert!(!format!("{error:?}").contains("hunter2"));
+    }
+    let frame = json!({"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+        "name":"build_extension","arguments":{"request":idea}
+    }});
+    let mcp = desk.run(&["mcp", "serve"], format!("{frame}\n").as_bytes());
+    assert!(mcp.status.success(), "{mcp:?}");
+    let response: Value = serde_json::from_slice(&mcp.stdout).unwrap();
+    assert_eq!(
+        response["result"]["messages"][0]["content"]["text"],
+        expected
+    );
+    assert!(!desk.root.exists());
+}

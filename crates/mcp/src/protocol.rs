@@ -205,6 +205,7 @@ fn is_text(value: Option<&Value>, text: &str) -> bool {
 /// legacy `initialize` leaves behind.
 pub struct McpServer {
     provider: Arc<dyn ToolProvider>,
+    extension_prompt: bool,
     server_info: Value,
     legacy_version: Mutex<Option<&'static str>>,
     /// The legacy handshake's `clientInfo.name`: display-only attribution.
@@ -215,10 +216,18 @@ impl McpServer {
     pub fn new(provider: Arc<dyn ToolProvider>, name: &str, version: &str) -> Self {
         McpServer {
             provider,
+            extension_prompt: false,
             server_info: dict([("name", s(name)), ("version", s(version))]),
             legacy_version: Mutex::new(None),
             legacy_client_name: Mutex::new(None),
         }
+    }
+
+    /// External stdio clients can request an authoring handoff. Keep the
+    /// provider broker's private tool transport unchanged.
+    pub fn with_extension_prompt(mut self) -> Self {
+        self.extension_prompt = true;
+        self
     }
 
     /// `handle(message, cancelled)`: the response for one message, or
@@ -424,6 +433,35 @@ impl McpServer {
         cancelled: Option<&Cancelled>,
     ) -> Result<Value, Failure> {
         let not_found = || McpError::new(METHOD_NOT_FOUND, concat("Method not found: ", method));
+        if self.extension_prompt && method.is("prompts/list") {
+            reject_cursor(params)?;
+            let prompts = Value::List(vec![dict([
+                ("name", s("build_extension")),
+                ("description", s("Build a Rust extension with the Kassiber SDK using only the supplied requirements.")),
+                ("arguments", Value::List(vec![dict([
+                    ("name", s("request")),
+                    ("description", s("Plain requirements without private data, up to 4096 UTF-8 bytes.")),
+                    ("required", Value::Bool(true)),
+                ])])),
+            ])]);
+            return Ok(if era.modern {
+                self.modern(vec![
+                    (Key::from("prompts"), prompts),
+                    (Key::from("ttlMs"), Value::from(STATIC_LIST_TTL_MS)),
+                    (Key::from("cacheScope"), s("public")),
+                ])
+            } else {
+                dict([("prompts", prompts)])
+            });
+        }
+        if self.extension_prompt && method.is("prompts/get") {
+            let messages = extension_messages(params)?;
+            return Ok(if era.modern {
+                self.modern(vec![(Key::from("messages"), messages)])
+            } else {
+                dict([("messages", messages)])
+            });
+        }
         if era.modern {
             if method.is("server/discover") {
                 let mut result = vec![
@@ -474,7 +512,11 @@ impl McpServer {
     }
 
     fn capabilities(&self) -> Value {
-        dict([("tools", Value::Dict(Vec::new()))])
+        let mut capabilities = vec![(Key::from("tools"), Value::Dict(Vec::new()))];
+        if self.extension_prompt {
+            capabilities.push((Key::from("prompts"), Value::Dict(Vec::new())));
+        }
+        Value::Dict(capabilities)
     }
 
     /// `_modern(result)`: `{**result, "resultType", "_meta"}`.
@@ -628,6 +670,30 @@ impl From<McpError> for Failure {
     fn from(error: McpError) -> Self {
         Failure::Protocol(error)
     }
+}
+
+fn extension_messages(params: &Value) -> Result<Value, McpError> {
+    let invalid = || {
+        McpError::new(
+            INVALID_PARAMS,
+            "Expected build_extension with one text request",
+        )
+    };
+    let Some(arguments @ Value::Dict(fields)) = get(params, "arguments") else {
+        return Err(invalid());
+    };
+    if !is_text(get(params, "name"), "build_extension") || fields.len() != 1 {
+        return Err(invalid());
+    }
+    let Some(Value::Str(request)) = get(arguments, "request") else {
+        return Err(invalid());
+    };
+    let prompt = kassiber_ai::authoring::prompt(request.as_str().ok_or_else(invalid)?)
+        .map_err(|message| McpError::new(INVALID_PARAMS, message))?;
+    Ok(Value::List(vec![dict([
+        ("role", s("user")),
+        ("content", dict([("type", s("text")), ("text", s(prompt))])),
+    ])]))
 }
 
 /// `_reject_cursor`: every list fits in one page, so no cursor this server

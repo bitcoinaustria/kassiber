@@ -34,6 +34,8 @@ Do not use Kassiber as the sole basis for filings or financial decisions.
   desktop forms, portfolio previews, CLI import drafts, reports and encrypted apps.
   Open **Settings → Extensions** to inspect a package, or try the
   [Bitcoin invoicing and double-entry workflow](docs/reference/bitcoin-business.md).
+  To [build your own](docs/reference/extensions.md#ask-an-agent-to-build-an-extension),
+  type `/extension` followed by your idea in the Assistant.
 - An optional AI assistant using local or explicitly authorized remote providers.
 
 ## Install

@@ -448,6 +448,13 @@ pub fn emit_with_meta(
     meta: Vec<(String, Value)>,
 ) -> Result<(), AppError> {
     let io = |error: std::io::Error| AppError::new("internal_error", error.to_string());
+    if kind == "ext.prompt" && matches!(format, Format::Plain | Format::Table) {
+        if let Some(Value::Str(prompt)) = kassiber_envelope::get(&payload, "prompt") {
+            return sink
+                .write_text(prompt.as_str().expect("UTF-8 authoring prompt"))
+                .map_err(io);
+        }
+    }
     match format {
         Format::Json => {
             let envelope = kassiber_envelope::build_envelope(kind, payload, meta)

@@ -1553,3 +1553,60 @@ fn full_access_still_shows_recomputed_workbook_confirmations() {
         );
     }
 }
+
+#[test]
+fn extension_handoff_uses_only_the_current_request_without_tools_or_provider() {
+    let provider = ScriptedProvider::new().unwrap();
+    let registry = ActiveChats::default();
+    for message in [
+        "/extension Print invoices",
+        "Make me an extension for invoice totals",
+        "/extension password=hunter2",
+    ] {
+        let mut host = Host::new();
+        let args = r#"{"model":"test-model","tools_enabled":true,"messages":[{"role":"user","content":"private history"},{"role":"assistant","content":"private previous answer"},{"role":"user","content":"MESSAGE"}]}"#.replace("MESSAGE", message);
+        let mut request = turn(&provider, &registry, &args);
+        request.provider.kind = Some("remote".into());
+        request.validated.screen_context = Some(dict([("route", s("private screen"))]));
+        Worker::new(request).run(&mut host);
+        assert!(provider.requests().is_empty());
+        assert!(host.reads.log.operations().is_empty());
+        assert_eq!(host.kinds(), ["ai.chat.status", "ai.chat.delta", "ai.chat"]);
+        let delta = get(get(&host.records[1], "data").unwrap(), "delta").unwrap();
+        let Some(Value::Str(answer)) = get(delta, "content") else {
+            panic!()
+        };
+        let answer = answer.as_str().unwrap();
+        assert!(!answer.contains("private history") && !answer.contains("private previous answer"));
+        assert!(!answer.contains("hunter2"));
+        if !message.contains("hunter2") {
+            assert!(answer.ends_with(
+                &kassiber_ai::authoring::prompt(message.trim_start_matches("/extension ")).unwrap()
+            ));
+        }
+        let provenance = get(host.terminal(), "provenance").unwrap();
+        let receipt = get(provenance, "privacy_receipt").unwrap();
+        assert_eq!(get(receipt, "remote_provider"), Some(&Value::Bool(false)));
+        assert_eq!(get(receipt, "screen_route"), Some(&Value::Null));
+        assert_eq!(get(receipt, "egress_records"), Some(&Value::from(0)));
+        assert_eq!(
+            get(provenance, "local_response"),
+            Some(&s("extension_authoring"))
+        );
+    }
+}
+
+#[test]
+fn raw_chat_does_not_intercept_extension_requests() {
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue("POST", "responses", vec![answer("raw answer")]);
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    Worker::new(turn(&provider, &registry, r#"{"model":"test-model","system_prompt_kind":"raw","system_prompt":"Reply briefly.","messages":[{"role":"user","content":"Make me an extension for invoices"}]}"#)).run(&mut host);
+    assert_eq!(provider.requests().len(), 1);
+    assert!(get(
+        get(host.terminal(), "provenance").unwrap(),
+        "local_response"
+    )
+    .is_none());
+}
