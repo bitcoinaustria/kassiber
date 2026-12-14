@@ -156,3 +156,6 @@ crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_
 crates/test-support/tests/write_executable.rs|rewriting_a_script_replaces_it_with_owner_only_permissions|let output = Command::new(&script).output().unwrap();
 crates/repo-checks/src/lib.rs|tracked_files|let output = Command::new("git")
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
+crates/node/src/lib.rs|spawn|let mut cmd = Command::new(binary);
+crates/node/src/tor.rs|launch|let mut cmd = Command::new(binary);
+crates/node/src/background.rs|launch|let mut cmd = Command::new(exe);

@@ -412,6 +412,7 @@ const PARALLEL_MAX: u32 = 21;
 #[derive(Default)]
 pub struct BackendForm {
     pub open: bool,
+    pub credentials_only: bool,
     pub initial: Option<Backend>,
     pub initial_type: Option<&'static str>,
     pub type_id: &'static str,
@@ -686,6 +687,15 @@ fn reset_test(f: &mut BackendForm) {
 }
 
 pub fn open_edit(app: &mut App, b: &Backend) {
+    edit(app, b, false);
+}
+
+/// Open the saved node from setup without reporting an untested endpoint as connected.
+pub(crate) fn open_rpc_credentials(app: &mut App, b: &Backend) {
+    edit(app, b, true);
+}
+
+fn edit(app: &mut App, b: &Backend, credentials: bool) {
     let tp = ty(type_for(b));
     let preset = tp.presets.iter().find(|p| p.url == b.url).or_else(|| {
         if b.url.to_lowercase().starts_with("ssl://") || b.url.to_lowercase().starts_with("tcp://")
@@ -699,6 +709,7 @@ pub fn open_edit(app: &mut App, b: &Backend) {
     app.settings.backend = BackendForm {
         open: true,
         initial: Some(b.clone()),
+        credentials_only: credentials,
         initial_type: None,
         type_id: tp.id,
         source: "custom",
@@ -707,7 +718,11 @@ pub fn open_edit(app: &mut App, b: &Backend) {
             .unwrap_or_else(|| "custom".into()),
         name: te(&b.name),
         url: te(&b.url),
-        auth: b.auth.clone(),
+        auth: if credentials {
+            "basic".into()
+        } else {
+            b.auth.clone()
+        },
         ln_cli: te(b.lightning_cli.as_deref().unwrap_or("")),
         ln_dir: te(b
             .lightning_dir
@@ -747,7 +762,7 @@ pub fn open_edit(app: &mut App, b: &Backend) {
         parallel: b
             .parallel_wallets
             .map_or_else(|| PARALLEL_AUTO.to_owned(), |n| n.to_string()),
-        test: if b.on { "ok" } else { "idle" },
+        test: if b.on && !credentials { "ok" } else { "idle" },
         ..BackendForm::default()
     };
     let trigger = if super::current(app) == super::PRIVACY {
@@ -1079,6 +1094,11 @@ pub fn fixup(app: &mut App) -> bool {
     changed
 }
 
+fn login_complete(f: &BackendForm) -> bool {
+    !f.credentials_only
+        || (!f.auth_val.text.trim().is_empty() && !f.auth_val2.text.trim().is_empty())
+}
+
 fn can_add(app: &App, d: &Derived) -> bool {
     let f = &app.settings.backend;
     let cln_ok = !d.is_cln || {
@@ -1103,6 +1123,7 @@ fn can_add(app: &App, d: &Derived) -> bool {
         && !f.name.text.trim().is_empty()
         && !d.effective_url.is_empty()
         && cln_ok
+        && login_complete(f)
 }
 
 /// `testConnection` (egress: only from Test connection or Save).
@@ -1830,12 +1851,14 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     if d.tp.net_kind != Net::Ln && d.explorer_api && !d.editing {
         fields = fields.child(muted(tk, t("settings:backendModal.explorerApiNote")));
     }
-    body = body.child(
-        group()
-            .title(t("settings:backendModal.testLabel"))
-            .row(fields)
-            .build(app, tk),
-    );
+    if !f.credentials_only {
+        body = body.child(
+            group()
+                .title(t("settings:backendModal.testLabel"))
+                .row(fields)
+                .build(app, tk),
+        );
+    }
 
     // Options in one group: who runs the server (the privacy classification it yields sits in
     // the side rail), how many wallets one sync fetches from it, and Silent Payments (a toggle
@@ -1968,7 +1991,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             );
         }
     }
-    if has_opts {
+    if has_opts && !f.credentials_only {
         body = body.child(opts.build(app, tk));
     }
 
@@ -2066,7 +2089,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Advanced: TLS and proxy.
     let show_adv = (d.is_electrum && f.source == "custom") || d.http_tls || d.proxy_capable;
-    if show_adv {
+    if show_adv && !f.credentials_only {
         let mut rows: Vec<El> = vec![];
         if d.is_electrum && f.source == "custom" {
             rows.push(srow(
@@ -2325,13 +2348,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             None,
             |a, v| a.settings.backend.auth = v.to_owned(),
         );
-        let mut g = group().row(srow(
-            app,
-            tk,
-            t("settings:backendModal.rpcAuthLabel"),
-            None,
-            vec![auth_sel],
-        ));
+        let mut g = group();
+        if !f.credentials_only {
+            g = g.row(srow(
+                app,
+                tk,
+                t("settings:backendModal.rpcAuthLabel"),
+                None,
+                vec![auth_sel],
+            ));
+        }
         let keep = d.editing && f.initial.as_ref().is_some_and(|b| b.auth == "apikey");
         match f.auth.as_str() {
             "apikey" => {
@@ -2425,6 +2451,23 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             _ => {}
         }
         body = body.child(g.build(app, tk));
+        if f.credentials_only {
+            let enabled = !f.saving && f.test != "testing";
+            body = body.child(
+                row().child(
+                    button(
+                        tk,
+                        "set-be-full",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("onboarding:node.rpcOptions"),
+                        enabled,
+                    )
+                    .press_if(enabled, |a| a.settings.backend.credentials_only = false),
+                ),
+            );
+        }
     }
 
     // Connection test and its log.
@@ -2451,8 +2494,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         .wrap(),
         _ => muted(tk, t("settings:backendModal.testHint")),
     };
-    let can_test =
-        !d.blocked && !d.proxy_incomplete && !d.effective_url.is_empty() && !testing && !f.saving;
+    let can_test = !d.blocked
+        && !d.proxy_incomplete
+        && !d.effective_url.is_empty()
+        && !testing
+        && !f.saving
+        && login_complete(f);
     let test_btn = button(
         tk,
         "set-be-test",
@@ -2596,7 +2643,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         Some(t("common:field.status")),
         status,
     )];
-    if d.tp.net_kind != Net::Ln {
+    if !f.credentials_only && d.tp.net_kind != Net::Ln {
         side.push(super::subpage::side_card(
             tk,
             "set-be-privacy",
@@ -2609,14 +2656,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             ],
         ));
     }
-    if let Some(card) = f
-        .initial
-        .as_ref()
-        .and_then(|b| super::nodecard::card(app, tk, b))
+    if !f.credentials_only
+        && let Some(card) = f
+            .initial
+            .as_ref()
+            .and_then(|b| super::nodecard::card(app, tk, b))
     {
         side.push(card);
     }
-    if let Some(b) = &f.initial {
+    if !f.credentials_only
+        && let Some(b) = &f.initial
+    {
         let del_label = tr("settings:backendModal.deleteBackend", &[("name", &b.name)]);
         let del = button(
             tk,
@@ -2684,6 +2734,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     });
     // Editing: the backend's own name as the title, its type and network as the subtitle.
     let (title, description) = match &f.initial {
+        Some(b) if f.credentials_only => (b.name.clone(), format!("Bitcoin Core RPC · {}", b.url)),
         Some(b) => (
             b.name.clone(),
             format!(
@@ -2727,6 +2778,31 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_rpc_login_waits_for_both_fields_and_preserves_the_saved_endpoint() {
+        let mut app = crate::app::tests::quiet_app();
+        let b = model::backend_from_row(&json!({
+            "name":"home-node", "kind":"bitcoinrpc", "chain":"bitcoin", "network":"main",
+            "url":"https://core.example.org", "tor_proxy":"127.0.0.1:9050"
+        }));
+        open_rpc_credentials(&mut app, &b);
+        assert!(app.settings.backend.credentials_only);
+        assert!(!can_add(&app, &derive(&app)));
+        app.settings.backend.auth_val = te("user");
+        assert!(!can_add(&app, &derive(&app)));
+        app.settings.backend.auth_val2 = te("synthetic");
+        assert!(can_add(&app, &derive(&app)));
+        let (kind, args, _) = test_request(&app, &derive(&app));
+        assert_eq!(kind, "ui.backends.bitcoinrpc.test");
+        assert_eq!(args["backend"], "home-node");
+        assert_eq!(args["url"], b.url);
+        assert_eq!(args["proxy"], "127.0.0.1:9050");
+        assert_eq!(args["config"]["username"], "user");
+        assert_eq!(args["config"]["password"], "synthetic");
+        app.settings.backend.credentials_only = false;
+        assert_eq!(test_request(&app, &derive(&app)).1, args);
+    }
 
     /// A Core backend on a non-preset URL edits as `custom`; its credentials stay part of the
     /// form, so saving a name change doesn't clear them.

@@ -51,6 +51,21 @@ The unregistered transfer review harness links the existing internal journal
 assembler directly to the case reader. This adds no external package or license.
 Review operation digests reuse the same locked `bitcoin_hashes` SHA-256 primitive.
 
+The optional local node supervisor reuses the locked `sha2`, `tar`, `flate2`
+and `zip` crates for digest checks and extracting allowlisted archive members.
+It reuses the locked `serde` and `serde_json` for typed background requests
+and progress snapshots because the standard library lacks a JSON codec.
+It uses the locked `getrandom` for session and folder identifiers and private SOCKS port
+selection because stable Rust lacks a portable OS randomness API.
+It uses `nix` for Unix free-space checks and graceful shutdown. The Rust
+standard library lacks these operations. No external package version changed.
+[Bitcoin Core](https://github.com/bitcoin/bitcoin) (MIT) is downloaded on
+request and is distributed separately from Kassiber. The optional
+[Tor Expert Bundle](https://www.torproject.org/download/tor/) is downloaded
+directly from the Tor Project. The upstream archive contains its license
+notices in `docs/`, including `docs/lyrebird.txt` for the optional obfs4
+bridge transport. Neither application ships inside Kassiber.
+
 > Inherited from `t3code/r4-12-persist-accept@7536e8214`; pending r10 verification.
 Persistence tests enable the existing store `test-hooks` feature's rusqlite
 authorizer to inject real PRAGMA refusals through its safe API. The standard
@@ -82,7 +97,7 @@ third-party package or runtime requirement is added.
 
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
-| `getrandom` | `0.4.3` (exact) | OS randomness for Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
+| `getrandom` | `0.4.3` (exact) | OS randomness for Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, managed Core data folder identifiers, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
 | `bdk_wallet` | `=3.2.1` | Native in-memory watch-only wallet state and indexing, behavior pinned by the bdkpython-era goldens; standard library and descriptor parsing alone cannot reproduce BDK's update model. No BDK storage or connector features | MIT OR Apache-2.0 |
 | `bdk_chain` | `=0.23.4` | Native graph, chain checkpoints and changeset merging; fetched data comes through Kassiber's consent-bound clients | MIT OR Apache-2.0 |
 | `bdk_core` | `=0.6.4` | Exact BDK script requests, transaction updates and confirmation anchors; keeps the native observer's update contract pinned by the recorded goldens | MIT OR Apache-2.0 |
@@ -95,7 +110,7 @@ third-party package or runtime requirement is added.
 | `bitcoin_hashes` / `bitcoin-internals` | `1.2.0` / `0.6.0` (transitive) | The hash and internals crates `elements` 0.27 builds on, alongside the 0.14 line `bitcoin` 0.32 uses | CC0-1.0 |
 | `aes-gcm-siv`, `bip39`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, mnemonic, hashing, QR, parsing and runtime-macro dependencies; Kassiber calls none of them directly, and `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / CC0-1.0 (`bip39`) / MIT (`bmp-monochrome`, `tokio-macros`) |
 | `bitcoin_hashes` | `0.14` (already locked) | Python-compatible UUIDv5 review identities using the existing SHA-1 primitive | CC0-1.0 |
-| `bitcoin` | `0.32` | Native watch-only BIP32 derivation, key validation, scripts and addresses (custody also reads the payout address a platform row names into its output script); cryptography and Bitcoin encodings have no standard-library equivalent | CC0-1.0 |
+| `bitcoin` | `0.32` | Native watch-only BIP32 derivation, key validation, scripts and addresses, including synthetic regtest addresses in managed node tests. Custody also reads the payout address a platform row names into its output script. Cryptography and Bitcoin encodings have no standard-library equivalent | CC0-1.0 |
 | `miniscript` | `12` | Native Bitcoin descriptor grammar, multipath expansion and script derivation; avoids a handwritten script interpreter | CC0-1.0 |
 | `elements-miniscript` / `elements` | `0.5` / locked transitive `0.27` (the line LWK 0.20 uses) | Liquid descriptor grammar, SLIP-77 blinding and confidential address derivation; avoids reimplementing confidential address cryptography | CC0-1.0 |
 | `secp256k1` / `secp256k1-zkp` | locked transitive | Bitcoin and Liquid public-key operations used by the descriptor libraries; no signing or broadcast API is exposed by Kassiber | CC0-1.0 |
@@ -134,7 +149,7 @@ third-party package or runtime requirement is added.
 | `ed25519-dalek` / `ed25519` / `ssh-encoding` / `ssh-cipher` / `pem-rfc7468` / `base64ct` | locked transitive (`2.2.0` / `2.2.3` / `0.2.0` / `0.2.0` / `0.7.0` / `1.8.3`) | ssh-key's Ed25519 verifier (canonical-scalar checking, as OpenSSH 10.6 verifies) and its wire, cipher-name and PEM support; the lockfile also lists ssh-key's optional RSA/ECDSA crates, which are not compiled | BSD-3-Clause / Apache-2.0 OR MIT |
 | `zeroize` | `1` | Erases application-owned passphrase, fd input and key-literal buffers on drop, including error paths | MIT OR Apache-2.0 |
 | `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
-| `windows-sys` | `0.61` | Windows native ownership SID checks, stable AppData, and Python-compatible file identity; no standard-library owner/SID API | MIT OR Apache-2.0 |
+| `windows-sys` | `0.61` | Windows native ownership SID checks, stable AppData, Python-compatible file identity and the per-user Startup Apps entry. Rust's standard library lacks SID and registry APIs. | MIT OR Apache-2.0 |
 | `rpassword` | `7` | Restoring no-echo controlling-terminal passphrase prompt; the standard library has no portable terminal echo control | Apache-2.0 OR MIT |
 | `toml_edit` | `0.25`, parse only (dev only) | Parse Cargo dependency, feature, patch/replace and source policy in the network chokepoint regression scanner; the standard library has no TOML parser, and line matching missed valid Cargo syntax | MIT OR Apache-2.0 |
 | `tempfile` | `3` | Private partition staging and atomic publication of exports and machine preferences; disposable Rust unit-test books, metadata and ownership namespaces | MIT OR Apache-2.0 |

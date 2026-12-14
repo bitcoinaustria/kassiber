@@ -15,7 +15,9 @@ use windows_sys::Win32::{
         CheckTokenMembership, GetTokenInformation, IsWellKnownSid, TokenUser,
         WinBuiltinAdministratorsSid, OWNER_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
     },
-    Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+    Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
     UI::Shell::SHGetFolderPathW,
 };
@@ -28,6 +30,35 @@ fn error() -> Error {
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
+
+/// Available bytes for this user, including any filesystem quota. Skip
+/// mapped network drives and UNC paths when previewing node storage.
+pub fn available_local_bytes(path: &Path) -> Option<u64> {
+    if !crate::core_storage::local_path(path) {
+        return None;
+    }
+    let drive = wide(path.ancestors().last()?);
+    // SAFETY: drive is an absolute, NUL-terminated drive root.
+    let kind = unsafe { GetDriveTypeW(drive.as_ptr()) };
+    if !matches!(kind, 2 | 3) {
+        // DRIVE_REMOVABLE or DRIVE_FIXED only.
+        return None;
+    }
+    let directory = wide(path);
+    let mut available = 0;
+    // SAFETY: directory is NUL-terminated, the first output is writable,
+    // and both optional totals can be omitted.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            directory.as_ptr(),
+            &mut available,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
 pub fn local_appdata() -> Result<PathBuf> {
     let mut buffer = vec![0u16; 32768];
     // SAFETY: writable UTF-16 buffer is larger than MAX_PATH; no borrowed handles.

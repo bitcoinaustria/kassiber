@@ -464,6 +464,14 @@ pub fn open_history(app: &mut App, wallet: Option<String>) {
     seed_history_source(app);
 }
 
+/// Offer local file formats in a new book, without assuming a target wallet.
+pub fn open_files(app: &mut App) {
+    if !submitting(app) {
+        open(app, Some("csv"));
+        stm(app).step = Step::Source;
+    }
+}
+
 /// The Coverage card's Import newer export: the history import into `wallet`, opened straight on
 /// `src` when the card knows the parser (`initialSourceId`), else seeded from the wallet's kind.
 pub fn open_history_on(app: &mut App, wallet: String, src: Option<&'static Source>) {

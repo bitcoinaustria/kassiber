@@ -113,6 +113,11 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.node.status",
+    "ui.node.location",
+    "ui.node.login",
+    "ui.node.start",
+    "ui.node.stop",
     "ui.transfers.pair_options",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
@@ -324,6 +329,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(checkpoints::KINDS);
+    kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
     kinds.sort_by_key(|kind| {
         kind_order::PYTHON
@@ -534,6 +540,7 @@ struct Retired {
 
 /// `DaemonContext`, for the R1 kinds.
 pub(crate) struct Daemon {
+    node: kassiber_node::Supervisor,
     store: Arc<dyn BookStore>,
     build: BuildInfo,
     pub(crate) output: Output,
@@ -580,6 +587,7 @@ impl Daemon {
     fn new(store: Arc<dyn BookStore>, config: DaemonConfig, output: Output) -> Self {
         let paths = &config.bootstrap.paths;
         Daemon {
+            node: Default::default(),
             store,
             build: config.build,
             output,
@@ -980,6 +988,13 @@ impl Daemon {
                         .collect(),
                 ));
             }
+        }
+        if kassiber_node::KINDS.contains(&kind_text.as_str()) {
+            let payload = self.node.execute(&kind_text, args.as_ref())?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
         }
         self.backup_sessions.expire();
         if diagnostics::KINDS.contains(&kind_text.as_str()) {
@@ -1412,12 +1427,18 @@ impl Daemon {
         match kind_text.as_str() {
             kind if crate::offline::KINDS.contains(&kind) => {
                 let payload = crate::offline::execute(self.store.as_ref(), kind, args.as_ref())?;
+                if kind == "ui.network.offline.set"
+                    && kassiber_setup::offline::state_from_env() != Some(false)
+                {
+                    self.node.stop();
+                }
                 Ok((
                     Some(with_request_id(success(kind, payload), &request_id)),
                     false,
                 ))
             }
             "daemon.shutdown" => {
+                self.node.stop();
                 // Running previews answer before the daemon's last record.
                 self.previews.stop();
                 Ok((

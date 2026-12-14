@@ -41,12 +41,19 @@ built-in Esplora backend and the public explorer-link fallback. `liquid`
 is the preferred built-in Liquid sync backend, while `liquid-blockstream`
 is available as an alternate public Liquid Electrum endpoint.
 
-Desktop setup offers three choices, none of them preselected:
+Desktop setup offers four choices. The Sync step waits for an explicit choice.
 
+- **Connect my existing node** is recommended. Enter an Electrum, Fulcrum,
+  Esplora or Core endpoint, or press **Find Bitcoin Core on this computer** and
+  select a responding mainnet node to reuse its local authentication.
+  Electrum testing uses the same proxy and certificate settings as the saved
+  backend. TLS verifies against system roots or the selected CA bundle.
+  An incomplete proxy blocks testing and completion. Onion addresses require
+  a proxy.
+- **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
 - **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. The two
   Liquid presets join only when **Also add Liquid servers** is ticked;
   otherwise they are recorded as removed, like a deleted built-in backend.
-- **Your own server** saves only the backend entered during setup.
 - **Offline** starts with no backends and no public explorer links.
 
 Custom and offline books stay in manual mode. Adding a backend later in
@@ -823,8 +830,155 @@ kassiber backends create esplora-onion \
 ```
 
 In the desktop app, entering a `.onion` backend host prefills the standard
-local Tor SOCKS proxy for that backend only. Kassiber does not start Tor; keep
-your Tor service running separately.
+local Tor SOCKS proxy for that backend only. Keep your Tor service running
+separately for these connections. The private Tor client below is reserved
+for managed Core.
+
+### Managed Bitcoin Core
+
+In setup choose **Run a new node on this computer**, or open **Settings →
+Bitcoin → Set up or manage a local node**. Kassiber handles installation and
+local RPC authentication without an admin password.
+Setup downloads Bitcoin Core 32.1 for Linux x86-64,
+Apple silicon or Windows x86-64. The app ships no Core binary. Other platforms
+can connect to a separately installed node.
+
+If you already use managed Core, stop the running node and open
+**Settings → Bitcoin** to download and start the new version. Kassiber
+reuses the selected data folder and watch-only wallets. Sign-in startup
+waits until you install the new version.
+
+**Use Tor only for Bitcoin Core** is checked by default. **Install Tor and
+Bitcoin Core** fetches the Tor Expert Bundle directly from
+`archive.torproject.org` first. That server sees your IP. Kassiber checks
+the pinned size and SHA-256 digest, starts a private Tor client, waits for
+the connection, then downloads Core through Tor. Setup shows progress for
+each step. Subsequent starts reuse the verified archive. The private Tor
+client stops with Core. Kassiber never installs a system service.
+
+At **5%** Tor is trying to reach its first relay. After 30 seconds at
+that step, the private client retries once using the Tor Project's obfs4
+bridges. A bridge is an alternative entry relay and sees your IP. Kassiber
+checks the cached bundle again before using its Lyrebird helper and bridge
+list. No extra download is needed. The progress display restarts for the
+bridge attempt. This also applies to background and sign-in starts.
+
+To skip the direct Tor download, choose **Use my Tor** with your trusted
+local Tor service running on `127.0.0.1:9050`. The SOCKS5 greeting on Start
+checks protocol support and cannot authenticate the service. In both Tor
+modes the installer sends the Core download hostname to Tor. Core restricts automatic
+connections to onion peers, disables DNS seeding and local DNS lookups, and
+routes outbound connections through the same proxy. Initial sync can be
+slower. A proxy failure never enables direct networking. If the private Tor
+client cannot connect within three minutes, Core stays stopped. Retry or
+choose **Use my Tor** if you have a working local Tor service.
+
+Uncheck the box to permit direct download and Bitcoin networking for that
+start only. This exposes your IP to the servers and peers you contact.
+Stop and start again to change routes. Wallet RPC always stays on loopback.
+This option governs managed Core only. It leaves other backends, application
+update checks and provider settings unchanged.
+
+The installer checks the exact archive length and SHA-256 digest before
+extracting just `bitcoind`. It checks the executable digest before publication
+and on every launch. The trusted hashes come from the Kassiber build. There is
+no runtime signing-key lookup, OpenPGP check or automatic Core upgrade. For a
+release update, compare the official SHA256SUMS with independent Guix builder
+results, update both digests and sizes in `crates/node/src/install.rs`, and
+run the ignored `verify_release_archives` test against all three archives.
+For Tor Expert Bundle 16.0.4, the pins in `crates/node/src/tor.rs` were
+checked against the detached archive signatures and signed checksums from
+Tor Browser Developers (primary key
+`EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`). Verify both at each update
+and run `verify_bundles_and_run_offline` with `KASSIBER_TOR_ARCHIVES`
+pointing to the directory containing all three bundles.
+
+Choose storage before the first start. The choice sticks for this data directory.
+
+**Choose folder…** selects an existing folder on a trusted local disk, including
+an external SSD. Kassiber shows free space for that disk where available.
+On the first verified start it creates a new **Kassiber Bitcoin Core**
+subfolder for blocks, chainstate, indexes and watch-only wallets. Use an
+encrypted drive that supports private directories and file locking. An
+existing node directory cannot be adopted or moved through this control.
+The executable, Tor files, RPC cookie and folder selection stay on the
+computer. The book stays in its original location.
+
+Before ejecting, press **Stop** and wait for **Stopped**, then eject through
+the operating system. Pulling a running drive risks corruption. With the
+drive disconnected you can use saved history and reports. The managed node
+and its wallet syncs require the original data folder and its hidden marker.
+Reconnect at the same path or drive letter, select **Check drive**, then
+**Start Bitcoin Core**. A missing folder never triggers another blockchain
+download, a switch to the internal drive or a public server.
+
+- **Archive** is the default. Budget at least 1 TB and room for growth. Choose
+  this for older wallets, many wallets, or importing more history later.
+- **Pruning** still downloads and checks the full blockchain. The 10 GiB
+  target covers block files only. Allow at least 50 GB for the node and room
+  for growth. A wallet birthday before retained history can require downloading
+  the chain again. Do not move the birthday forward to bypass a coverage error.
+
+Kassiber shows available space when the filesystem reports it. If an
+archive looks too large and at least 50 GB is free, **Use pruning** changes
+the storage choice without starting Core. Starting with too little space
+requires explicit risk confirmation. If the estimate is unavailable,
+check free space on the selected drive before starting. Initial
+validation can take days. Core uses a basic block filter index for rescans
+and its default `assumevalid` setting. It downloads the full chain and may
+skip historical script checks for sufficiently buried blocks on the chain
+containing its built-in block hash. No snapshot or public wallet server is used.
+The first sync can stay below 1% while Core finds peers and checks block
+headers. This is separate from the Tor connection percentage.
+Once the start request is accepted, continue onboarding during Tor setup, download,
+verification or initial block validation. Setup saves the local reference
+without contacting the node. If the download fails, the book can still be
+created. Retry from **Manage node** on Overview or Settings → Bitcoin.
+A failed status read keeps the stop control available for a running session.
+For a foreground session, stop Core before changing connections during setup.
+**Other connections** leaves a background session running. In an existing book
+choose **Add to this book** to save the endpoint. Existing
+wallet assignments stay in place. Select the local backend for wallets you
+want to move. A managed wallet sync waits for mainnet with initial download
+finished and a positive block count matching the known header count. Retry
+the wallet sync after validation. Node progress alone establishes no wallet
+history, ownership, or report readiness.
+
+One Core process shares the chain and block filters across wallets. Each
+wallet keeps its own watch-only Core wallet and scan checkpoint. First scans
+still cost time per wallet. For frequent imports across large wallet sets,
+connect your own full-history Electrum or Fulcrum indexer through the first
+option. Kassiber does not install an indexer.
+
+**Stop** and offline mode end a managed session. By default quitting Kassiber
+also stops Core. Opening Kassiber or a book never starts it. Two independent
+options are off by default.
+
+- **Keep Core running after I quit Kassiber** applies to this start. Downloads,
+  validation, peer connections and local RPC can continue in a separate
+  process while the desktop is closed. Reopen **Settings → Bitcoin** to see
+  progress or stop Core. To change this choice, stop and start again.
+- **Start Bitcoin Core at sign-in** adds a per-user login item on Linux desktops
+  supporting XDG Autostart, macOS and Windows. On Windows, look for **Kassiber
+  Bitcoin Core** under **Settings → Apps → Startup**. This needs no administrator
+  privileges. Windows can disable it independently. The option is unavailable
+  if the executable path cannot fit in a Windows startup command.
+  It starts the installed node with Kassiber’s private Tor client even when
+  Kassiber is closed. It skips startup if either package is missing, the data
+  drive is absent or offline mode is active. It never downloads software or
+  reuses a direct-network exception. If skipped, start manually when ready.
+  Uncheck the option to disable future starts. Use **Stop** separately to
+  end a running session.
+
+The helper never opens a book or starts wallet syncs. By default the data lives under
+`bitcoin-core/main` in the OS user's native Kassiber state directory.
+The default and custom folders are both outside the book, its SQLCipher
+encryption and its backups. Protect the data directory
+like any other watch-only wallet. Removing a book or backend leaves it intact.
+Core uses its own settings file for reopening watch-only wallets and ignores
+the user's bitcoin.conf. RPC is restricted to `http://127.0.0.1:38329` with
+a local cookie. Keep this port free. If the daemon crashes, check for a
+surviving process before restarting. No other Core process is stopped.
 
 ### Bitcoin Core RPC
 
@@ -832,6 +986,9 @@ Use this when you run your own node.
 
 - supports Bitcoin descriptor/xpub/address refresh from your own node
 - Kassiber creates or reuses a dedicated watch-only Core wallet per Kassiber wallet
+- Read-only RPC calls can reuse connections. Wallet creation and imports
+  release their connections after each request to leave room for other wallets
+  under Core's RPC connection limit.
 - descriptor imports are ranged per receive/change branch; repeated refreshes
   widen the range from observed transaction history / UTXOs and otherwise use
   `listsinceblock`

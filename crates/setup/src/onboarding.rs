@@ -266,7 +266,7 @@ impl Config {
                 let optional = |key: &str| -> Result<Value> {
                     Ok(optional_string(backend_args, key)?.map_or(Value::Null, s))
                 };
-                let create_args = dict([
+                let mut create_args = dict([
                     ("name", s(name.clone().unwrap())),
                     ("kind", s(kind.clone().unwrap())),
                     ("url", s(url.clone().unwrap())),
@@ -283,6 +283,26 @@ impl Config {
                     ),
                     ("notes", optional("notes")?),
                 ]);
+                if let Some(reference) = optional_string(backend_args, "credential_ref")? {
+                    let home = kassiber_paths::Context::from_env()
+                        .map_err(storage_error)?
+                        .home;
+                    let detected = crate::core_credentials::resolve(&home, &reference)?;
+                    if kind.as_deref() != Some("bitcoinrpc")
+                        || optional_string(backend_args, "chain")?.as_deref() != Some("bitcoin")
+                        || get(&detected, "url") != get(&create_args, "url")
+                        || get(&detected, "network") != get(&create_args, "network")
+                        || optional_string(backend_args, "tor_proxy")?.is_some()
+                    {
+                        return Err(crate::core_credentials::unavailable());
+                    }
+                    desktop::cookie_policy(
+                        "bitcoinrpc",
+                        url.as_deref().unwrap_or_default(),
+                        &detected,
+                    )?;
+                    desktop::merge_detected(&mut create_args, &detected)?;
+                }
                 backend = output::redact(&create(conn, &create_args, sources)?)?;
                 pending.merge(conn)?;
                 let chosen = set_default(

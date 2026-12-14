@@ -205,6 +205,33 @@ fn frozen_python_backend_responses_and_database_states() {
 }
 
 #[test]
+fn onboarding_only_gets_an_opt_in_migration_flag() {
+    let f = Fixture::new();
+    let file = f._root.path().join("backends.env");
+    std::fs::write(
+        &file,
+        "KASSIBER_BACKEND_FULCRUM_TOKEN=sample-private-value\n",
+    )
+    .unwrap();
+    let mut c = Config::load_with_env(&file, &Default::default()).unwrap();
+    let op = "ui.backends.public_defaults";
+    let ordinary = run(&f, &mut c, op, Value::Null);
+    assert!(get(&ordinary, "can_migrate_credentials").is_none());
+    let setup = run(
+        &f,
+        &mut c,
+        op,
+        dict([("include_migration_status", Value::Bool(true))]),
+    );
+    assert_eq!(
+        get(&setup, "can_migrate_credentials"),
+        Some(&Value::Bool(true))
+    );
+    assert!(!canonical(&setup).contains("sample-private-value"));
+    assert_eq!(get(&ordinary, "backends"), get(&setup, "backends"));
+}
+
+#[test]
 fn backend_partial_dotenv_override_preserves_builtin_numeric_defaults() {
     let f = Fixture::new();
     let file = f._root.path().join("backends.env");
