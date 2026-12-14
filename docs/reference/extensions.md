@@ -5,7 +5,7 @@ exports and broker statements, model instruments, supply quotes, build custom
 reports, maintain private application histories and produce arbitrary export
 bytes. This repository ships the SDK and host. Build your application in
 a separate project.
-Extensions run on explicit CLI calls.
+Extensions run on explicit CLI calls or from [native desktop pages](#native-desktop-pages).
 They have no background jobs, network access, signing facilities, database
 connection, desktop APIs or assistant access.
 
@@ -14,6 +14,124 @@ but wrong numbers or repeat any input it receives. Check the publisher and
 digest independently. Never build an untrusted source tree to try an extension.
 Cargo build scripts and native tests run with your own privileges. Only the
 compiled guest runs inside the WebAssembly interpreter.
+
+## Ask an agent to build an extension
+
+In the Assistant, try “Make me an extension that totals hours at a rate in
+sats and flags unpaid invoices.” For an explicit local handoff, type
+`/extension` followed by the requirements. Include the inputs, expected
+output, rounding rules and one fictional example. Kassiber replies with a
+prompt you can review and copy into Claude Code, Codex or another coding
+agent. The interactive CLI chat also accepts `/extension`.
+
+Without a book, provider or MCP setup, generate the same prompt in a terminal.
+
+```sh
+printf '%s\n' 'Build a form to split a bill in sats. Show any remainder separately.' |
+  kassiber --format plain ext prompt --request -
+```
+
+Use `--request "…"` for a short public idea or stdin for multiline text.
+`--machine` returns the Markdown in `data.prompt`. The [MCP server](mcp.md#extension-authoring)
+exposes the same handoff as `build_extension`. If your agent only uses tools,
+ask it to read the `extension-authoring` skill reference.
+
+The [guide](../../crates/ai/skill_references/extension-authoring.md) tells
+the agent how to scaffold a separate Rust project from a trusted checkout,
+test it with synthetic data, compile it to Wasm and validate the package.
+The agent needs its own development environment and permission to use it.
+Kassiber generates instructions locally. It never gives that agent build,
+install or approval privileges through the extension interface.
+
+Use at most 4,096 UTF-8 bytes of plain text. Omit real names, keys, transaction
+IDs and file paths. The prompt quotes your request and includes no additional
+book data or conversation history. A filter catches some secrets and unsafe
+formatting. Check the entire prompt before sharing it with another service.
+Normal [chat history rules](ai.md#extension-authoring) still apply.
+
+## Native desktop pages
+
+Open **Settings → Extensions**. Drop one local `.wasm` file on the import
+area or choose **Import extension**. Both routes inspect the same bytes
+without running a handler. Kassiber warns about malicious extensions before
+selection and again before opening.
+
+Under **Create with AI**, copy the example bill-splitting request. The
+Assistant version starts with `/extension`. The Claude or Codex version
+includes the public English SDK guide. Edit your copy before sending it.
+Neither button sends a message or copies any book data.
+
+The package supplies its own ID, version and publisher. Anyone can claim a
+familiar name. Compare the SHA-256 calculated by Kassiber with a digest from
+an independent, trusted source. Check which data the desktop actions could
+receive, including whether they can request fields across an entire history.
+Choose **Cancel** if unsure. **Open despite risk** makes the controls available
+for this session only. It grants no data access and runs no action. A package
+with only CLI actions cannot be opened here.
+
+Expand **Permissions and package details** to revisit the package hash and
+possible disclosures, including exact history fields by action. No permanent
+permission is saved. Check the current input before pressing **Run locally**.
+For a file picker, only the selected bytes reach the guest. The filename
+stays in the picker UI. Choose **End session** to discard the selection.
+
+Packages are session-local. The desktop holds the exact bytes you inspected
+and sends them with the displayed digest on every run. Picking another page
+clears inputs and results. Leaving Extensions, clearing the session, locking
+or activating privacy mode discards the screen state. A running worker may
+finish after you leave. Its answer cannot populate a reopened page. Neither
+operation installs a package, opens a book or saves a draft.
+
+### Author a page
+
+Add a `page` to an action in [extension.json](../../crates/extensions/template/extension.json).
+Kassiber supplies navigation and execution controls. An action can use
+`tables`, `portfolio` or both. Use `input: "none"` for a page without user
+data, or `input: "file"` with no fields for a native file picker. With
+fields, the host encodes their answers as a single UTF-8 JSON object on
+the same file interface. For instance, a form action could declare these controls.
+
+```json
+{
+  "name": "convert",
+  "description": "Convert a Bitcoin amount to exact base units.",
+  "input": "file",
+  "outputs": ["tables"],
+  "page": {
+    "title": "Bitcoin units",
+    "fields": [
+      { "id": "label", "label": "Reference", "control": "text" },
+      { "id": "amount", "label": "Amount", "control": { "decimal": { "scale": 11 } } },
+      { "id": "unit", "label": "Unit", "control": { "choice": { "options": ["BTC", "sat"] } } },
+      { "id": "out", "label": "Outgoing", "control": "toggle" }
+    ]
+  }
+}
+```
+
+Use [`request.input.form()?`](../../crates/extension-sdk/src/ui.rs) in your
+[handler](../../crates/extensions/template/lib.rs). Match `Answer::Text`
+for text, decimals and choices, and `Answer::Toggle` for booleans. Use
+`Input::from_form` in native tests. To reproduce a desktop request with
+`ext test --action convert`, supply a file containing
+`{"label":"Coffee","amount":"0.001","unit":"sat","out":true}`. Your handler
+must still validate semantics,
+including unit-dependent precision. The host checks both CLI and desktop
+forms before invoking the handler.
+
+- Provide at most 16 fields with unique IDs. Every field is required.
+  Extra, missing or duplicate answers fail. Titles, labels and choice values
+  are nonblank plain text up to 80 UTF-8 bytes. Text answers allow 256 bytes.
+- Decimal strings use a dot and up to the declared scale (0–18). The SDK's
+  exact `units` limits apply. Choices list 2–16 distinct strings. Toggles
+  start off. There are no credential widgets, URL handlers or tool calls.
+- The desktop accepts packages up to 512 KiB and inputs up to 192 KiB so
+  both fit into one daemon message. A page may return up to 100 positions,
+  8 tables, 8 columns per table and 512 cells in total including headers.
+  Body cells allow 256 UTF-8 bytes. Oversized results fail as a whole.
+- Labels and results are untrusted plain text. Never enter secrets. Wallet,
+  history, artifact, append and crypto draft permissions are unavailable on
+  pages. Use a separate CLI action for these.
 
 ## Install, run and remove
 
@@ -59,7 +177,8 @@ and exclusion flag. It can infer row count and order. The selected records
 include excluded and unconfirmed observations. They do not establish tax
 facts or ownership. This read uses ordinary book unlock and broker read
 authorization. File-only commands bypass book selection, migration and broker
-routing. AI and MCP cannot select a module or pass a path.
+routing. AI and MCP cannot select a module or pass a path. The desktop
+page protocol accepts bytes only.
 
 Remove one installed version with
 `"$k" ext uninstall --directory "$dir" --sha256 "$pin"`. This checks the
@@ -163,9 +282,26 @@ Typed journal actions can declare only `tables` and `append`. The host records
 the validated command as canonical JSON and the authoring SHA-256. It shows
 `proposed`, `destination`, `history_id` and `disclosed_records` separately from
 the guest's `result`. The first approved append creates a random history ID.
-Approval also binds the original input bytes and grant.
+Approval also binds the original input bytes and grant. The same checks run
+in **Settings → Extensions**. Choose an action, create or open a history,
+choose the JSON input, review the scope and enter the history passphrase in
+Kassiber's masked field. Preview before approving. Never enter a passphrase in
+an extension form. Closing the page discards the review but cannot cancel a
+write already submitted.
 
 ### Recovery, upgrades and sharing
+
+In **Settings → Extensions → Manage history**, open a typed history without
+loading a package. Choose invoice HTML, sale JSON, full recovery or erasure.
+Select a new file for any export. Review the exact customer document or sale
+as plain text. For an invoice, select an independently prepared
+JSON file containing `due_msat` as an integer string and `payment_instructions`
+as text (or null when nothing is due). Both must match the reviewed terms. Full recovery shows the schema,
+record counts and SHA-256 of the entire plaintext file before you save it.
+Desktop management reviews are limited to 512 KiB. If the records to erase
+exceed 256 KiB, the desktop shows counts by action and a SHA-256 digest
+of all affected records. The CLI shows every record. Either approval binds
+the entire group. **End session** discards a pending review.
 
 Copy the encrypted file to back it up. Restore to a new path and use
 `ext recover --state COPY --passphrase-fd 3` to validate and export the
@@ -185,7 +321,7 @@ selected reads. Uninstall leaves the archive intact.
 `data.affected` in private. Repeat with `--approval` and the returned
 `data.approval` to remove that root and all its children together. For example,
 removing an invoice also removes every receipt and void under its key.
-The host verifies the source revision before replacing it. The
+The daemon and CLI verify the source revision before replacing it. The
 extension never runs. The preview itself contains plaintext.
 
 The physical `kassiber.extension.records.v3` format uses a fresh random
@@ -199,7 +335,10 @@ This operation does not securely wipe a device or reverse a ledger handoff.
 Uniqueness checks cover live records only. Never reuse an erased invoice
 number or sale key. Check retention requirements before erasing records.
 
-For the CLI, install the candidate and run
+On desktop, import a candidate with a `probe` action, check its hash and
+open it for this session. Choose **Upgrade history**. Select the original and a new destination.
+Preview the schemas, choose **Check compatibility**, review the copy summary
+and choose **Save encrypted copy**. For the CLI, install the candidate and run
 `ext upgrade --directory DIR --sha256 NEW --state OLD --destination COPY --passphrase-fd 3`.
 The reserved read action `probe` receives synthetic key-only events. It must
 declare `all: true` and only `type.key` fields. It is unavailable for ordinary
@@ -417,5 +556,6 @@ Run the host integration suite with a strict socket observer.
 cargo test --locked -p kassiber --features test-harness --test extensions
 ```
 
-The tests use fixed replies and cover worker isolation, wallet grants and import drafts, as well as encrypted histories and document handoffs.
-CI also compiles and validates a newly scaffolded project.
+The tests use fixed-reply Wasm fixtures and cover desktop inspection and
+execution, import deduplication, wallet grants, encrypted histories, recovery
+and document delivery. CI also compiles and validates a newly scaffolded project.

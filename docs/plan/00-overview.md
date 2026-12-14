@@ -112,7 +112,7 @@ checklists and test counts are not current delivery evidence.
 | Source of funds | v1 landed | desktop review workstation, reviewed transaction-flow links, disclosure preview, immutable snapshots, and gated PDF export |
 | Custody lineage | Design/active | separate quantity from tax, reconcile complete policies automatically, and review durable missing-wallet bridges |
 | Local chain analysis | Audited / proposed expansion | share observed graph facts across transaction understanding and privacy; keep ownership hypotheses, observer knowledge and economic meaning separate |
-| Extensions | SDK v1 | [Offline Wasm SDK](../reference/extensions.md), encrypted histories, host-rendered invoices, reviewable crypto drafts and scoped wallet reports. See [plan 19](19-extensions.md) for remaining proposals. |
+| Extensions | SDK v1 | [Offline Wasm SDK](../reference/extensions.md), native forms and portfolio previews, typed encrypted histories with recovery, erasure and compatible upgrades in CLI and desktop, host-rendered invoices, reviewable crypto drafts and scoped wallet reports. See [plan 19](19-extensions.md) for remaining proposals. |
 | Packaging | Release-gated | bundled CLI runtime; public releases follow [local signing and notarization](../reference/macos-release.md) |
 
 ## Stack

@@ -44,7 +44,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
 ];
 
 /// `_REPL_HELP`.
-pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
+pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /extension IDEA   print a local SDK prompt for a coding agent\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
 
 /// `COPILOT_INCOGNITO_NOTICE`.
 pub const COPILOT_INCOGNITO_NOTICE: &str =
@@ -1552,6 +1552,10 @@ fn session(
                 "/exit" | "/quit" => break,
                 "/help" => io.write(Target::Out, REPL_HELP),
                 "/tools" => render_tool_listing(args, io),
+                "/extension" => match kassiber_ai::authoring::prompt(&arg) {
+                    Ok(text) => io.write(Target::Out, &text),
+                    Err(reason) => io.write(Target::Out, &format!("{reason}\n")),
+                },
                 "/model" => {
                     if arg.is_empty() {
                         let model = args.model.clone().unwrap_or_else(|| "None".into());

@@ -1,7 +1,7 @@
 # Extensions
 
 Status 2026-12-13. The [Rust SDK and offline WebAssembly host](../reference/extensions.md)
-implement CLI actions. The contribution policy and removals below
+implement CLI actions and native desktop pages. The contribution policy and removals below
 remain in force. The earlier Python design is historical.
 
 ## Implemented Rust model
@@ -24,7 +24,8 @@ draft. No extension changes custody, ownership, pricing authority or tax policy.
 
 The [typed history contract](../reference/extensions.md#typed-histories)
 is available to SDK v1 guests. The host checks versioned records, exact
-amounts, references and uniqueness before execution. The CLI requires a one-time field grant and explicit approval for each append. The host assigns
+amounts, references and uniqueness before execution. CLI and desktop use the
+same single-use field grants, preview and approval guard. The host assigns
 each encrypted history a random identity and records the authoring hash
 on each append. Legacy journals keep their original full-history reader.
 
@@ -35,7 +36,7 @@ module cannot provide invoice HTML, payment codes or external resources.
 Only the user supplies terms and separately confirms them for export.
 Business records remain separate from wallet, custody and tax facts.
 
-The CLI supports guest-free recovery and two-stage compatible upgrades.
+The CLI and desktop support guest-free recovery and two-stage compatible upgrades.
 Only synthetic keys reach the candidate during review. The host checks
 the records itself, preserves original author hashes and creates a separate
 copy after approval. Typed storage uses a separate encryption key per record.

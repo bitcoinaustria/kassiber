@@ -1172,7 +1172,7 @@ pub(crate) fn serve<P: ToolProvider + 'static>(
     } else {
         (input, output)
     };
-    let server = McpServer::new(Arc::new(tools), "kassiber", version);
+    let server = McpServer::new(Arc::new(tools), "kassiber", version).with_extension_prompt();
     StdioLoop::new(Arc::new(server), input, output).run();
     0
 }

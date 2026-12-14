@@ -249,14 +249,53 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         "Orchard Books, Graz"
     );
     assert_eq!(preview["disclosed_records"], 0);
-    command(
-        &invoice,
-        &bills,
-        "issue",
-        issue,
-        preview["approval"].as_str(),
-        true,
-    );
+    // CLI and native desktop must present and authorize the identical record.
+    let encode = |path: &std::path::Path| {
+        let kassiber_extension_sdk::Input::File(s) =
+            kassiber_extension_sdk::Input::file(&std::fs::read(path).unwrap())
+        else {
+            unreachable!()
+        };
+        s
+    };
+    let mut native = support::Desk::with_seed("extension-history-native", None);
+    native.env.remove("KASSIBER_NO_EGRESS");
+    native
+        .env
+        .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
+    native.root = native.base_path().join("no-book");
+    let mut daemon = support::Daemon::spawn(&native, &[]);
+    let mut args = json!({"module_base64":encode(&wasm),"sha256":invoice,"action":"issue","state":bills,"input_base64":encode(issue.as_ref()),"passphrase_secret":"disposable history secret"});
+    args["history_mode"] = "open".into();
+    daemon.request("ui.extensions.preview", "missing", Some(&args.to_string()));
+    let missing: Value = serde_json::from_str(&daemon.terminal("missing")).unwrap();
+    assert_eq!(missing["kind"], "error", "{missing}");
+    assert!(!bills.exists());
+    args["history_mode"] = "create".into();
+    daemon.request("ui.extensions.preview", "pre", Some(&args.to_string()));
+    let response: Value = serde_json::from_str(&daemon.terminal("pre")).unwrap();
+    assert_eq!(response["data"], preview, "{response}");
+    args["approval"] = preview["approval"].clone();
+    daemon.request("ui.extensions.apply", "apply", Some(&args.to_string()));
+    let applied: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+    assert_eq!(applied["data"]["applied"], true, "{applied}");
+    args.as_object_mut().unwrap().remove("approval");
+    args["action"] = "receive".into();
+    args["input_base64"] = encode(partial.as_ref()).into();
+    if let Some(read) = schema.read("receive") {
+        args["grant"] = read.grant().into();
+    }
+    daemon.request("ui.extensions.preview", "exists", Some(&args.to_string()));
+    let exists: Value = serde_json::from_str(&daemon.terminal("exists")).unwrap();
+    assert_eq!(exists["kind"], "error", "{exists}");
+    args["history_mode"] = "open".into();
+    daemon.request("ui.extensions.preview", "open", Some(&args.to_string()));
+    let open: Value = serde_json::from_str(&daemon.terminal("open")).unwrap();
+    assert!(open["data"]["approval"].is_string(), "{open}");
+    let (status, err) = daemon.wait();
+    assert_eq!(status, Some(0), "{err}");
+    assert!(!err.contains("disposable history secret"));
+    assert!(!native.root.join("kassiber.sqlite3").exists());
     let first = command(&invoice, &bills, "status", select, None, true);
     let mut other: Value = serde_json::from_slice(&std::fs::read(issue).unwrap()).unwrap();
     other["key"] = json!("other");
@@ -290,6 +329,27 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         html.to_str().unwrap(),
     ];
     let doc = run(&print, true);
+    assert!(!html.exists());
+    let mut daemon = support::Daemon::spawn(&native, &[]);
+    let mut invoke = |kind: &str, id: &str, args: &Value, ok: bool| {
+        daemon.require_kind(kind);
+        daemon.request(kind, id, Some(&args.to_string()));
+        let response: Value = serde_json::from_str(&daemon.terminal(id)).unwrap();
+        assert_eq!(
+            response["kind"],
+            if ok { kind } else { "error" },
+            "{response}"
+        );
+        response["data"].clone()
+    };
+    let mut delivery = json!({"state":bills,"passphrase_secret":"disposable history secret",
+        "document":"invoice","record_key":"E7WY9QN3","destination":html});
+    assert_eq!(
+        invoke("ui.extensions.share", "review", &delivery, true),
+        doc
+    );
+    delivery["approval"] = doc["approval"].clone();
+    invoke("ui.extensions.share", "missing-terms", &delivery, false);
     assert!(!html.exists());
     print.extend(["--approval", doc["approval"].as_str().unwrap()]);
     run(&print, false);
@@ -387,8 +447,21 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         upgraded.to_str().unwrap(),
     ];
     let inspection = run(&upgrade, true);
+    let mut adoption = json!({"state":bills,"passphrase_secret":"disposable history secret",
+        "destination":upgraded,"module_base64":encode(&new_file),"sha256":invoice});
+    invoke("ui.extensions.upgrade", "changed-pin", &adoption, false);
+    adoption["sha256"] = new_pin.into();
+    assert_eq!(
+        invoke("ui.extensions.upgrade", "probe", &adoption, true),
+        inspection
+    );
+    adoption["access"] = inspection["access"].clone();
     upgrade.extend(["--access", inspection["access"].as_str().unwrap()]);
     let stage = run(&upgrade, true);
+    assert_eq!(
+        invoke("ui.extensions.upgrade", "stage", &adoption, true),
+        stage
+    );
     assert_eq!(stage["diff"]["copied"], 4);
     assert!(!upgraded.exists());
     upgrade.extend(["--approval", stage["approval"].as_str().unwrap()]);
@@ -410,12 +483,32 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
     ];
     let preview = run(&erase, true);
     assert_eq!(preview["count"], 3);
-    let mut commit = erase.to_vec();
-    commit.extend(["--approval", preview["approval"].as_str().unwrap()]);
-    let done = run(&commit, true);
+    let mut removal = json!({"state":upgraded,"passphrase_secret":"disposable history secret","record_key":"E7WY9QN3"});
+    assert_eq!(
+        invoke("ui.extensions.erase", "erase-preview", &removal, true),
+        preview
+    );
+    removal["approval"] = preview["approval"].clone();
+    let done = invoke("ui.extensions.erase", "erase-commit", &removal, true);
     assert_eq!(done["erased"], true);
     assert!(done.get("affected").is_none());
     assert_eq!(std::fs::read(&bills).unwrap(), original);
+    let rescue = desk.base_path().join("recover.json");
+    let mut export = json!({"state":upgraded,"passphrase_secret":"disposable history secret","destination":rescue,"module_base64":"forbidden"});
+    invoke("ui.extensions.recover", "reject-module", &export, false);
+    export.as_object_mut().unwrap().remove("module_base64");
+    let summary = invoke("ui.extensions.recover", "summary", &export, true);
+    assert_eq!(summary["records"], 1);
+    assert_eq!(summary["erased_slots"], 3);
+    assert!(!rescue.exists());
+    export["approval"] = summary["approval"].clone();
+    assert_eq!(
+        invoke("ui.extensions.recover", "export", &export, true)["exported"],
+        true
+    );
+    invoke("ui.extensions.recover", "no-clobber", &export, false);
+    let contents = std::fs::read_to_string(rescue).unwrap();
+    assert!(!contents.contains("Orchard Books") && !contents.contains("E7WY9QN3"));
     let restored = run(
         &[
             "ext",
@@ -427,8 +520,12 @@ fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
         ],
         true,
     );
-    assert!(!restored.to_string().contains("Orchard Books"));
+    assert_eq!(restored, serde_json::from_str::<Value>(&contents).unwrap());
     assert_eq!(restored["erased"], json!([1, 3, 4]));
+    let (status, err) = daemon.wait();
+    assert_eq!(status, Some(0), "{err}");
+    assert!(!err.contains("disposable history secret"));
+    assert!(!native.root.join("kassiber.sqlite3").exists());
     assert!(!desk.root.exists());
 }
 
@@ -486,5 +583,100 @@ fn worker_refuses_malformed_frames_and_imports_without_a_book() {
     assert!(!result.status.success());
     let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(reply["error"]["message"], "Extension imports are forbidden");
+    assert!(!desk.root.exists());
+}
+
+#[test]
+fn desktop_pages_use_the_worker_without_opening_a_book() {
+    use kassiber_extension_sdk::Input;
+    let encode = |bytes: &[u8]| {
+        let Input::File(encoded) = Input::file(bytes) else {
+            unreachable!()
+        };
+        encoded
+    };
+    let module = encode(&page_module());
+    let file = encode(b"private-input");
+    let mut desk = support::Desk::with_seed("extension-pages", None);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk.env
+        .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
+    desk.root = desk.base_path().join("no-book");
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let mut call = |kind: &str, id: &str, args: Value| {
+        daemon.require_kind(kind);
+        daemon.request(kind, id, Some(&args.to_string()));
+        serde_json::from_str::<Value>(&daemon.terminal(id)).unwrap()
+    };
+    let inspect = call(
+        "ui.extensions.inspect",
+        "inspect",
+        json!({"module_base64": module}),
+    );
+    assert_eq!(inspect["kind"], "ui.extensions.inspect", "{inspect}");
+    assert_eq!(
+        inspect["data"]["manifest"]["actions"][0]["page"]["title"],
+        "Statement"
+    );
+    let pin = &inspect["data"]["sha256"];
+    let args =
+        json!({"module_base64": module, "input_base64": file, "sha256":pin, "action":"statement"});
+    let result = call("ui.extensions.run", "run", args.clone());
+    assert_eq!(result["kind"], "ui.extensions.run", "{result}");
+    assert_eq!(result["data"]["positions"][0]["quantity"], "0.00000000001");
+    assert!(result["data"].get("movements").is_none());
+    for (key, value) in [
+        ("sha256", "changed"),
+        ("action", "transfers"),
+        ("action", "activity"),
+        ("path", "private-source"),
+    ] {
+        let mut bad = args.clone();
+        bad[key] = json!(value);
+        let refused = call("ui.extensions.run", value, bad);
+        assert_eq!(refused["kind"], "error", "{refused}");
+        assert!(!refused["error"].to_string().contains(&file));
+    }
+    let (status, err) = daemon.wait();
+    assert_eq!(status, Some(0), "{err}");
+    assert!(!err.contains(&file));
+    assert!(!desk.root.join("kassiber.sqlite3").exists());
+}
+
+#[test]
+fn extension_prompt_without_a_book_or_network() {
+    let mut desk = support::Desk::with_seed("authoring", None);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk.env
+        .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
+    desk.root = desk.base_path().join("unused/data");
+    let idea = "Track synthetic invoice totals in sats";
+    let expected = kassiber_ai::authoring::prompt(idea).unwrap();
+    let output = desk.run(&["ext", "prompt", "--request", "-"], idea.as_bytes());
+    assert!(output.status.success(), "{output:?}");
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["kind"], "ext.prompt");
+    assert_eq!(payload["data"]["prompt"], expected);
+    let plain = desk
+        .raw_command(&["--format", "plain", "ext", "prompt", "--request", idea])
+        .output()
+        .unwrap();
+    assert_eq!(plain.stdout, expected.as_bytes());
+    for bad in [b"password=hunter2".as_slice(), &[0xff], &[b'x'; 4097]] {
+        let error = desk.run(&["ext", "prompt", "--request", "-"], bad);
+        assert!(!error.status.success());
+        assert!(!format!("{error:?}").contains("hunter2"));
+    }
+    let frame = json!({"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+        "name":"build_extension","arguments":{"request":idea}
+    }});
+    let mcp = desk.run(&["mcp", "serve"], format!("{frame}\n").as_bytes());
+    assert!(mcp.status.success(), "{mcp:?}");
+    let response: Value = serde_json::from_slice(&mcp.stdout).unwrap();
+    assert_eq!(
+        response["result"]["messages"][0]["content"]["text"],
+        expected
+    );
     assert!(!desk.root.exists());
 }
