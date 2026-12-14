@@ -10,7 +10,7 @@
 mod support;
 
 use kassiber_pyjson::Value;
-use support::{kind_of, list, path, text, Desk};
+use support::{kind_of, list, path, text, Daemon, Desk};
 
 fn json(output: &std::process::Output) -> Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -114,4 +114,118 @@ fn cli_previews_applies_and_the_engine_cuts_the_books_tax_year() {
         Some("tax_year_start_locked"),
         "{refused:?}"
     );
+}
+
+#[test]
+fn daemon_reads_and_previews_any_books_settings() {
+    let desk = Desk::from_book("book_settings_daemon", "paired-fee-processed");
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.require_kind("ui.profiles.settings");
+    let settings = daemon.step(
+        "settings",
+        "ui.profiles.settings",
+        Some(r#"{"profile_id": "p"}"#),
+    );
+    assert_eq!(kind_of(&settings), "ui.profiles.settings");
+    assert!(path(&settings, &["data", "wallet_choices"]).is_none());
+    let choices = daemon.step(
+        "choices",
+        "ui.profiles.settings",
+        Some(r#"{"profile_id":"p","include_wallets":true}"#),
+    );
+    let wallets = list(&choices, &["data", "wallet_choices"]);
+    assert!(!wallets.is_empty());
+    for w in wallets {
+        assert!(path(w, &["id"]).and_then(text).is_some());
+        assert!(path(w, &["label"]).and_then(text).is_some());
+        assert!(matches!(w,Value::Dict(fields) if fields.len()==2));
+    }
+    assert_eq!(data(&settings, &["tax_year_editable"]), None);
+    assert_eq!(
+        path(&settings, &["data", "tax_year_editable"]),
+        Some(&Value::Bool(true))
+    );
+    let before = version(&desk);
+    let preview = daemon.step(
+        "preview",
+        "ui.profiles.update",
+        Some(
+            r#"{"profile_id": "p", "fiat_currency": "CHF", "timezone": "Europe/Zurich", "require_coarse_review": true, "dry_run": true}"#,
+        ),
+    );
+    assert_eq!(
+        path(&preview, &["data", "dry_run"]),
+        Some(&Value::Bool(true)),
+        "{preview:?}"
+    );
+    assert!(path(&preview, &["data", "price_currency_holds"]).is_some());
+    assert_eq!(version(&desk), before);
+    let refused = daemon.step(
+        "refused",
+        "ui.profiles.update",
+        Some(r#"{"profile_id": "p", "tax_year_start": "02-29"}"#),
+    );
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("tax_year_start_invalid")
+    );
+    daemon.exit_cleanly();
+}
+
+#[test]
+fn cli_and_daemon_share_saved_comparisons() {
+    let mut desk = Desk::from_book("tax_comparison", "paired-fee-processed");
+    desk.journal_env();
+    let processed = json(&desk.run(&["journals", "process"], b""));
+    assert!(path(&processed, &["error"]).is_none(), "{processed:?}");
+    let before = version(&desk);
+    let preview = json(&desk.run(
+        &[
+            "profiles",
+            "settings",
+            "--compare",
+            r#"[{"name":"Wallet","pool":"wallet"}]"#,
+        ],
+        b"",
+    ));
+    assert_eq!(
+        path(&preview, &["data", "report_ready"]),
+        Some(&Value::Bool(false)),
+        "{preview:?}"
+    );
+    let saved = json(&desk.run(
+        &[
+            "profiles",
+            "configure",
+            "--save-variant",
+            r#"{"name":"Wallet","pool":"wallet"}"#,
+        ],
+        b"",
+    ));
+    assert_eq!(
+        path(&saved, &["data", "dry_run"]),
+        Some(&Value::Bool(false)),
+        "{saved:?}"
+    );
+    for selector in ["saved:1", "revision:1"] {
+        let single = json(&desk.run(&["profiles", "settings", "--compare", selector], b""));
+        assert_eq!(
+            path(&preview, &["data"]),
+            path(&single, &["data"]),
+            "{selector}: {single:?}"
+        );
+    }
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let compared = daemon.step(
+        "compare",
+        "ui.profiles.settings",
+        Some(r#"{"profile_id":"p","compare":"saved"}"#),
+    );
+    assert_eq!(
+        path(&preview, &["data"]),
+        path(&compared, &["data"]),
+        "{compared:?}"
+    );
+    daemon.exit_cleanly();
+    assert_eq!(version(&desk), before);
 }

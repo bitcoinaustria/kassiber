@@ -482,9 +482,27 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         // The book's own tax calendar travels with it; another book's does not.
         let calendar = r#"{"tax_year_start":"07-01","timezone":"Australia/Sydney"}"#;
         conn.execute_batch(&format!(
-            "INSERT INTO settings(key,value) VALUES('tax.calendar.profile.profile-1','{calendar}'),('tax.calendar.profile.elsewhere','{calendar}')"
+            "INSERT INTO settings(key,value) VALUES('tax.calendar.profile.profile-1','{calendar}'),('tax.calendar.profile.elsewhere','{calendar}'),('tax.rate_age.profile.profile-1','60')"
         ))
         .unwrap();
+        assert_eq!(
+            partition::export(conn, "profile-1", &args, options(), &f.sources)
+                .unwrap_err()
+                .code,
+            "stale_context"
+        );
+        let updated = partition::plan(conn, "profile-1", &args).unwrap();
+        conn.execute(
+            "UPDATE settings SET value='90' WHERE key='tax.rate_age.profile.profile-1'",
+            [],
+        )
+        .unwrap();
+        let latest = partition::plan(conn, "profile-1", &args).unwrap();
+        assert_ne!(member(&updated, "plan_id"), member(&latest, "plan_id"));
+        if let Value::Dict(v) = &mut args {
+            v.retain(|(k, _)| k != &"plan_id".into());
+            v.push(("plan_id".into(), member(&latest, "plan_id").clone()));
+        }
         let before = conn.total_changes();
         partition::export(conn, "profile-1", &args, options(), &f.sources).unwrap();
         assert_eq!(conn.total_changes(), before);
@@ -524,6 +542,15 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         )
         .unwrap();
         assert_eq!(target.encrypted(), encrypted);
+        let age: String = target
+            .connection()
+            .query_row(
+                "SELECT value FROM settings WHERE key='tax.rate_age.profile.profile-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(age, "90");
         let calendars: Vec<(String, String)> = target
             .connection()
             .prepare("SELECT key,value FROM settings WHERE key LIKE 'tax.calendar.%'")

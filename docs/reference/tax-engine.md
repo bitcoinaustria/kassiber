@@ -1,5 +1,11 @@
 # Tax engine
 
+The [scenario service](tax-variants.md) runs an internal planning path
+over a clone of the same ledger request. Its overrides are excluded from
+the versioned filing request. Wallet groups change internal inventory
+keys after the physical wallet checks. Portfolio and deferred-loss
+adjustments accompany the matches and never enter journal persistence.
+
 Kassiber's tax engine is a Rust crate (`tax-engine/core`, `kassiber-tax-core`)
 that the journal crates call directly. Native callers use
 `ledger_typed(&LedgerRequest) -> Result<LedgerResponse, StagedError>` without

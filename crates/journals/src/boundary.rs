@@ -275,6 +275,7 @@ pub fn ledger_response(v: &Value) -> Result<LedgerResponse, Refusal> {
                 })
             }
             _ => EntryOut::Realized(RealizedOut {
+                is_sale: false, // Serialized entries carry no sale classification.
                 entry_type: t,
                 row: get(e, "row")?,
                 wallet: get(e, "wallet")?,

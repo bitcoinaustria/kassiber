@@ -28,7 +28,21 @@ pub fn auto_price_transactions_from_rates_cache(
     scope: &PricingScope<'_>,
 ) -> Result<usize, Refusal> {
     require_writer(conn)?;
-    atomic(conn, "r4_journal_pricing", || pricing::run(conn, scope))
+    atomic(conn, "r4_journal_pricing", || {
+        pricing::run(conn, scope, false)
+    })
+}
+
+/// Production rebuilds must re-establish unverifiable legacy prices from
+/// the cache. The lower-level provenance backfill keeps existing amounts.
+pub(crate) fn refresh_cached_prices(
+    conn: &Connection,
+    scope: &PricingScope<'_>,
+) -> Result<usize, Refusal> {
+    require_writer(conn)?;
+    atomic(conn, "refresh_cached_prices", || {
+        pricing::run(conn, scope, true)
+    })
 }
 
 fn require_writer(conn: &Connection) -> Result<(), Refusal> {

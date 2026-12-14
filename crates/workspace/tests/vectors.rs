@@ -82,6 +82,12 @@ fn replay(group: &str, projection: &str) {
             panic!("sql")
         };
         conn.execute_batch(sql.as_str().unwrap()).unwrap();
+        // The reference writer stamped current journals with version 10.
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=? WHERE journal_semantics_version=10",
+            [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+        )
+        .unwrap();
         let before = conn.total_changes();
         let (context, profile) = readiness::scope(conn, None).unwrap();
         let sources = kassiber_setup::SystemSources;

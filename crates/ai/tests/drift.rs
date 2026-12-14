@@ -137,9 +137,9 @@ fn embedded_catalog_has_every_definition() {
     // checkpoint tools, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
-    // ui.wallets.checkpoints.check and ui.wallets.spend_cost.
-    // Local source-funds evidence inspection is also a read.
-    assert_eq!(tools().len(), 203);
+    // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
+    // and ui.source_funds.evidence.inspect.
+    assert_eq!(tools().len(), 204);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -148,9 +148,9 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
-    // ui.sources.groups, ui.reports.key_exposure, ui.backends.query and
-    // ui.wallets.spend_cost.
-    assert_eq!(reads, 129);
+    // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
+    // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
+    assert_eq!(reads, 130);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

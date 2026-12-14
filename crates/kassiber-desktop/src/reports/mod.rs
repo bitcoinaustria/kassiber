@@ -65,6 +65,7 @@ pub fn on_leave(app: &mut App, from: &str) {
     if ledger::owns(from) {
         ledger::leave(app, from);
     } else if report::owns(from) {
+        books::settings::sale::close(app);
         app.reports.report.leave();
     } else if diag::owns(from) {
         diag::leave(app, from);

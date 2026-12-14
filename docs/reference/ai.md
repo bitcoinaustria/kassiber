@@ -287,6 +287,12 @@ without arguments.
 
 ## Privacy warning
 
+The read-only `ui.profiles.settings` tool in the reports area reads
+the active book's allowed tax choices and can compare a method and
+pool. It returns [planning totals](tax-variants.md) without wallet or
+row IDs, saved rules, revision history or transaction details. It runs
+locally with the existing book scope and never triggers refresh.
+
 Treat AI prompts as sensitive accounting data.
 
 Depending on what you send, prompts may contain:

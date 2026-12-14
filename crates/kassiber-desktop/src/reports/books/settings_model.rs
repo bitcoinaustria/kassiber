@@ -12,6 +12,33 @@ use serde_json::{Map, Value, json};
 
 use crate::format::Day;
 
+/// Keep the daemon's label order for browsing, with direct ID lookup
+/// for the transactions on screen. Settings snapshots share this index.
+#[derive(Debug, Default, PartialEq)]
+pub struct Wallets {
+    pub entries: Vec<(String, String)>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+impl FromIterator<(String, String)> for Wallets {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(iter: T) -> Self {
+        let entries: Vec<_> = iter.into_iter().collect();
+        let index = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (id.clone(), i))
+            .collect();
+        Self { entries, index }
+    }
+}
+
+impl Wallets {
+    pub fn name(&self, id: &Value) -> Option<&str> {
+        let i = self.index.get(id.as_str()?)?;
+        Some(&self.entries[*i].1)
+    }
+}
+
 /// One tax-year preset (`tax_year_presets`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preset {
@@ -30,6 +57,11 @@ pub struct Settings {
     pub workspace_id: String,
     pub label: String,
     pub is_current: bool,
+    pub input_version: Value,
+    pub history: Vec<Value>,
+    pub variants: Vec<Value>,
+    pub wallets: std::sync::Arc<Wallets>,
+    pub max_rate_age: i64,
     pub tax_country: String,
     pub preview: bool,
     pub fiat_currency: String,
@@ -80,6 +112,22 @@ impl Settings {
         let profile_id = v["profile_id"].as_str()?.to_owned();
         Some(Settings {
             profile_id,
+            input_version: v["journal_input_version"].clone(),
+            history: v["history"].as_array().cloned().unwrap_or_default(),
+            variants: v["variants"].as_array().cloned().unwrap_or_default(),
+            wallets: v["wallet_choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| {
+                    Some((
+                        w["id"].as_str()?.to_owned(),
+                        w["label"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<Wallets>()
+                .into(),
+            max_rate_age: v["max_rate_age_minutes"].as_i64().unwrap_or(1440),
             workspace_id: st(&v["workspace_id"]),
             label: st(&v["label"]),
             is_current: v["is_current"].as_bool().unwrap_or(false),
