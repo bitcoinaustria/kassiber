@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.0-alpha.5
+
+### Added
+
+- Run local WebAssembly extensions from the CLI for file processing, portfolio previews, import drafts, and scoped wallet reports. Build extensions with the Rust SDK ([#1032](https://github.com/bitcoinaustria/kassiber/pull/1032)).
+- Connect an existing Bitcoin node or install and manage Bitcoin Core 32.1 from desktop setup ([#1035](https://github.com/bitcoinaustria/kassiber/pull/1035)).
+- Trace deposits through CoinJoin and Payjoin and export a minimal source-of-funds statement with optional payment-path detail ([#1008](https://github.com/bitcoinaustria/kassiber/pull/1008)).
+- Compare book-wide and per-wallet cost basis without changing the active tax profile. Journals now apply a configurable cached-rate age limit, which defaults to 24 hours and may require affected journals to be rebuilt ([#1029](https://github.com/bitcoinaustria/kassiber/pull/1029)).
+- Review Bitcoin collateral in transaction details and match partial returns to the right loan ([#1028](https://github.com/bitcoinaustria/kassiber/pull/1028)).
+- Import selected BTCPay stores in bulk, manage their wallets from the Wallets list, and try separate offline Private and Business demos ([#1023](https://github.com/bitcoinaustria/kassiber/pull/1023)).
+- Automatically save a restore point before the first assistant write in each turn in an encrypted project. Resume paused answers and review and reconcile staged Excel workbooks locally ([#1026](https://github.com/bitcoinaustria/kassiber/pull/1026)).
+- Add a book set to an existing data folder from desktop setup ([#1020](https://github.com/bitcoinaustria/kassiber/pull/1020)).
+- Choose a public Bitcoin server during setup while keeping servers already configured in the folder ([#1018](https://github.com/bitcoinaustria/kassiber/pull/1018)).
+- Choose no tax residence for informational gains reports. Exit-tax estimates are unavailable for these books ([#1021](https://github.com/bitcoinaustria/kassiber/pull/1021)).
+- Find the Donate sats link under Support in the desktop sidebar ([#1019](https://github.com/bitcoinaustria/kassiber/pull/1019)).
+
+### Fixed
+
+- Discover Bark wallets when Ark checkout is disabled, keep existing Lightning entries in their ledger until a conversion is reviewed, and correct the closed-loan collateral return in the full accounting demo ([#1036](https://github.com/bitcoinaustria/kassiber/pull/1036)).
+- Reduce duplicate requests and local work when syncing wallets through Esplora, Bitcoin Core, and Electrum ([#1030](https://github.com/bitcoinaustria/kassiber/pull/1030)).
+- Reduce expensive desktop effects on software rendering and keep masked fields editable through accessibility tools without exposing their values ([#1022](https://github.com/bitcoinaustria/kassiber/pull/1022)).
+- Update the Rune desktop framework and reject its agent flags in shipped builds ([#1016](https://github.com/bitcoinaustria/kassiber/pull/1016)).
+- Run focused wallet freshness replays in CI and retire the old nightly recorded-session replay ([#1017](https://github.com/bitcoinaustria/kassiber/pull/1017)).
+
 ## 1.0.0-alpha.4
 
 ### Added
