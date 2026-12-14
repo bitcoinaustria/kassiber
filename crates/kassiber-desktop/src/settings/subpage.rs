@@ -317,7 +317,11 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         && app.shell.settings_open
     {
         sub.focus_pending = false;
-        tx.focus(first_focus(app, k), false);
+        let target = first_focus(app, k);
+        if target == "set-be-user" {
+            tx.scroll_into_view("set-be-user");
+        }
+        tx.focus(target, false);
     }
     changed
 }
@@ -337,6 +341,7 @@ pub fn settle(app: &mut App) {
 fn first_focus(app: &App, kind: Kind) -> String {
     let enc = super::security::encrypted(app);
     match kind {
+        Kind::Backend if app.settings.backend.credentials_only => "set-be-user".into(),
         Kind::ResetBook => if enc {
             "set-reset-pass"
         } else {
@@ -436,6 +441,7 @@ const TWO_COLUMNS_FROM: f32 = 780.0;
 /// The page title (also the breadcrumb's last crumb).
 pub fn title(app: &App, kind: Kind) -> String {
     match kind {
+        Kind::Backend if app.settings.backend.credentials_only => t("onboarding:node.rpcAction"),
         Kind::Backend => t(&format!("{}.title", super::backend::copy_key(app))),
         Kind::AiProvider => t(if app.settings.aiform.edit {
             "settings:aiProvider.editTitle"

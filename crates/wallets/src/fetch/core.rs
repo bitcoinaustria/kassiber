@@ -693,6 +693,19 @@ fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
 
 /// `bitcoinrpc_sync_adapter`: the records and adapter metadata.
 pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Value)> {
+    if backend_value(node.backend, &["url"]).as_deref()
+        == Some(kassiber_setup::core_credentials::MANAGED_URL)
+        && !kassiber_setup::core_credentials::managed_tip_ready(&node.blockchain_info()?)
+    {
+        return Err(AppError::new(
+            "bitcoinrpc_syncing",
+            "Local Bitcoin Core is still validating blocks",
+        )
+        .with_hint(
+            "Wait for the node to catch up in Settings → Bitcoin, then sync this wallet again.",
+        )
+        .retryable(true));
+    }
     let (wallet, created) = node.wallet(input.wallet_id)?;
     // A recreated node wallet has no history, whatever the checkpoint says.
     let checkpoint = if created {

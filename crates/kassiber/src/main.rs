@@ -52,6 +52,18 @@ fn main() -> ExitCode {
     // Arm the process-wide attempt observer before dispatch. Service clients
     // supply their own fresh offline preference reader and exact-action grant.
     let _gate = Gate::new(|| Offline::Unavailable, Ledger::process());
+    // Managed Core can outlive a desktop session. This entry point never
+    // initializes SQLite, opens a book or starts a desktop daemon.
+    let mut args = std::env::args_os().skip(1);
+    if let (Some(flag), None) = (args.next(), args.next()) {
+        if flag == "--node-session" || flag == "--node-login" {
+            return if kassiber_node::serve(flag == "--node-login") {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
+    }
     // Test builds only: a recorded session's SQLite seed (no-op otherwise).
     kassiber_store::seed_test_prng();
     // Test builds only: a recorded session's version, refused before any

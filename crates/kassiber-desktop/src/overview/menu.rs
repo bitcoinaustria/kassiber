@@ -305,6 +305,7 @@ pub fn mount(
     tk: &Tk,
     layer: &mut Vec<El>,
     key: &str,
+    name: String,
     anchor: &str,
     width: f32,
     open_sub: Option<&'static str>,
@@ -321,7 +322,7 @@ pub fn mount(
             .min_w(width)
             .key(key.to_owned())
     };
-    p.mount(tk, layer, col().w_full(), wrap, placement, 4.0);
+    p.mount(tk, layer, col().w_full().label(name), wrap, placement, 4.0);
     // An open submenu: its own layer above the menu, beside its trigger.
     layer.extend(sub);
 }

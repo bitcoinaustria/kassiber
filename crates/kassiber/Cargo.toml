@@ -58,6 +58,7 @@ kassiber-wallets = { path = "../wallets" }
 kassiber-ai = { path = "../ai" }
 kassiber-daemon = { path = "../daemon" }
 kassiber-net = { path = "../net" }
+kassiber-node = { path = "../node" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-runtime = { path = "../runtime" }
 kassiber-envelope = { path = "../envelope" }

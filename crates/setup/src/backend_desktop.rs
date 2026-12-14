@@ -123,7 +123,7 @@ fn promote(conn: &Connection, config: &Config, name: &str, sources: &dyn Sources
     }
     Ok(())
 }
-fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()> {
+pub(super) fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()> {
     if kind.trim().to_lowercase() != "bitcoinrpc" {
         return Ok(());
     }
@@ -139,6 +139,18 @@ fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()> {
     let path = context
         .expand_user(std::path::Path::new(&cookie))
         .map_err(storage_error)?;
+    if url == crate::core_credentials::MANAGED_URL
+        && path == crate::core_credentials::managed_root()?.join("main/.cookie")
+    {
+        if kassiber_paths::canonicalize_allow_missing(&path).map_err(storage_error)? != path
+            || ["tor_proxy", "proxy"]
+                .iter()
+                .any(|key| optional(config, key).is_some())
+        {
+            return Err(crate::core_credentials::unavailable());
+        }
+        return Ok(());
+    }
     let home = context
         .expand_user(std::path::Path::new("~/.bitcoin"))
         .map_err(storage_error)?;
@@ -339,6 +351,17 @@ fn list(conn: &Connection, config: &Config) -> Result<Value> {
         ),
     ]))
 }
+// Match the credential fields accepted by the dotenv migrator. Only use
+// normalized file keys already held by the runtime, never process overrides.
+fn has_migratable_credentials(config: &Config) -> bool {
+    config.dotenv_fields.values().flatten().any(|key| {
+        matches!(
+            key.as_str(),
+            "username" | "password" | "token" | "auth_header"
+        )
+    })
+}
+
 pub(super) fn execute(
     conn: &Connection,
     op: &str,
@@ -483,10 +506,18 @@ pub(super) fn execute(
                 backends.push(row);
             }
             let n = backends.len();
-            Ok(dict([
+            let mut result = dict([
                 ("backends", Value::List(backends)),
                 ("summary", summary(conn, config, n, false)?),
-            ]))
+            ]);
+            if get(args, "include_migration_status") == Some(&Value::Bool(true)) {
+                replace(
+                    &mut result,
+                    "can_migrate_credentials",
+                    Value::Bool(has_migratable_credentials(config)),
+                );
+            }
+            Ok(result)
         }
         "ui.backends.create" => {
             let mut common = common(args)?;
@@ -512,14 +543,22 @@ pub(super) fn execute(
                     .home;
                 let detected = crate::core_credentials::resolve(&home, &reference)?;
                 let url = text(&detected, "url");
+                if reference == crate::core_credentials::MANAGED_REF
+                    && (text(&common, "url") != url
+                        || text(&common, "network") != "main"
+                        || text(&common, "chain") != "bitcoin"
+                        || optional(&common, "tor_proxy").is_some())
+                {
+                    return Err(crate::core_credentials::unavailable());
+                }
                 cookie_policy("bitcoinrpc", &url, &detected)?;
                 merge_detected(&mut common, &detected)?;
             }
-            cookie_policy(
-                &text(&common, "kind"),
-                &text(&common, "url"),
-                value(&common, "config"),
-            )?;
+            let mut effective = value(&common, "config").clone();
+            if let (Value::Dict(_), Some(proxy)) = (&effective, optional(&common, "tor_proxy")) {
+                replace(&mut effective, "tor_proxy", proxy.clone());
+            }
+            cookie_policy(&text(&common, "kind"), &text(&common, "url"), &effective)?;
             output::redact(&create(conn, &common, sources)?)
         }
         "ui.backends.update" => {
@@ -539,6 +578,9 @@ pub(super) fn execute(
                 for (k, v) in fields {
                     replace(&mut effective, k.as_str().unwrap(), v.clone());
                 }
+            }
+            if let Some(proxy) = optional(&common, "tor_proxy") {
+                replace(&mut effective, "tor_proxy", proxy.clone());
             }
             cookie_policy(&kind, &url, &effective)?;
             promote(conn, config, &name, sources)?;
@@ -564,7 +606,7 @@ pub(super) fn execute(
     }
 }
 
-fn merge_detected(common: &mut Value, detected: &Value) -> Result<()> {
+pub(super) fn merge_detected(common: &mut Value, detected: &Value) -> Result<()> {
     let mut config = match value(common, "config") {
         Value::Dict(_) => value(common, "config").clone(),
         _ => dict::<&str>([]),
@@ -596,6 +638,24 @@ fn merge_detected(common: &mut Value, detected: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn onboarding_migration_only_considers_dotenv_credential_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("backends.env");
+        let vars = [("KASSIBER_BACKEND_FULCRUM_TOKEN".into(), "env-only".into())]
+            .into_iter()
+            .collect();
+        let available =
+            || has_migratable_credentials(&Config::load_with_env(&file, &vars).unwrap());
+        assert!(!available());
+        std::fs::write(&file, "KASSIBER_BACKEND_FULCRUM_URL=http://localhost\n").unwrap();
+        assert!(!available());
+        for field in ["RPCPASSWORD", "RPC_USER", "TOKEN", "AUTH_HEADER"] {
+            std::fs::write(&file, format!("KASSIBER_BACKEND_FULCRUM_{field}=sample\n")).unwrap();
+            assert!(available(), "{field}");
+        }
+    }
+
     #[test]
     fn core_reference_merge_replaces_endpoint_and_conflicting_auth() {
         let mut common = dict([

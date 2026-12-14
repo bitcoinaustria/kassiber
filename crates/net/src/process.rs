@@ -99,6 +99,30 @@ impl Drop for Running {
 }
 
 impl Route {
+    /// Only the managed, pinned Core supervisor can start peer networking or Tor.
+    /// Use a fixed process label, never a path, node argument or wallet name.
+    pub fn record_node_launch(&self) -> Result<(), Error> {
+        self.check()?;
+        if self.request.subsystem != Subsystem::Sync
+            || !matches!(self.request.endpoint.host(), "bitcoind" | "tor")
+        {
+            return Err(Error::ConsentScope);
+        }
+        let endpoint = &self.request.endpoint;
+        if self.gate.observer != Observer::Disabled {
+            self.gate
+                .attempts
+                .record(&self.request, endpoint, Operation::Process, 0);
+            std::panic::panic_any(TestEgressBlocked);
+        }
+        self.gate
+            .ledger
+            .record(&self.request, endpoint, Operation::Process, 0);
+        Ok(())
+    }
+}
+
+impl Route {
     pub fn cln(
         self,
         method: ClnMethod,
