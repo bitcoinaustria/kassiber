@@ -155,6 +155,14 @@ fn extension_lifecycle_with_a_disposable_book() {
         input.to_str().unwrap(),
     ];
     let separate = invoke(&args);
+    // An unset shell variable must not silently switch to a new source.
+    let mut empty = args.clone();
+    empty.extend(["--draft-source-sha256", ""]);
+    let rejected = desk.run(&empty, b"");
+    assert!(!rejected.status.success());
+    let reply: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert_eq!(reply["error"]["code"], "extension_error");
+
     args.extend(["--draft-source-sha256", pin]);
     let upgrade = invoke(&args);
     assert_eq!(separate["request_sha256"], upgrade["request_sha256"]);

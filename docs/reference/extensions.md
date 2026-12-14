@@ -105,13 +105,19 @@ import persists those rows. Preview files are ordinary plaintext exports.
 
 **When upgrading**, compare the old and new drafts before importing. A
 different build gets a separate source by default and can duplicate previous
-imports. If you have verified that the provider, account and movement IDs
-still refer to the same observations, pass `--draft-source-sha256 ORIGINAL`
-to `ext run` or `ext test` on every subsequent draft. Use the original
-package's lowercase digest, even after several upgrades. This option changes
-only the draft IDs. The host still checks the current package against its
-own pin. It cannot verify the relationship between the two packages. Incorrect
-reuse can cause distinct movements to be treated as duplicates.
+imports. Verify that the provider and the manifest's extension ID are unchanged
+and that the same account and movement IDs still identify the same observations.
+Changing the extension ID changes the draft IDs even with the original digest.
+The importer may then reject a previously imported row under its new ID.
+
+Once verified, pass `--draft-source-sha256 ORIGINAL` to `ext run` or `ext test`
+on every subsequent draft. Use the original package's lowercase digest, even
+after several upgrades. An explicitly empty value is rejected. This option
+affects only draft IDs. Kassiber cannot verify the relationship between builds.
+Incorrect reuse can cause distinct movements to be treated as duplicates.
+
+`ext run` checks the installed package against its current `--sha256` pin.
+`ext test --file` validates the selected file without comparing it to a pin.
 
 ## Write an extension
 
