@@ -294,7 +294,38 @@ pub fn candidates(home: &Path) -> Result<Vec<Value>> {
     }
     Ok(result)
 }
+/// The private mainnet node has a single fixed endpoint. Never accept a path
+/// or substitute a URL supplied by the UI for its cookie.
+pub const MANAGED_REF: &str = "kassiber-core-v1";
+pub use kassiber_paths::MANAGED_CORE_URL as MANAGED_URL;
+
+/// Shared by the progress indicator and the wallet importer. In particular,
+/// a rounded verification percentage alone is never evidence of a complete tip.
+pub fn managed_tip_ready(info: &serde_json::Value) -> bool {
+    info["chain"] == "main"
+        && info["initialblockdownload"] == false
+        && info["blocks"]
+            .as_u64()
+            .is_some_and(|h| h > 0 && info["headers"].as_u64() == Some(h))
+}
+pub fn managed_root() -> Result<std::path::PathBuf> {
+    let root = kassiber_paths::Context::from_env()
+        .map_err(storage_error)?
+        .native_state_root();
+    if !root.is_absolute() {
+        return Err(unavailable());
+    }
+    Ok(root.join("bitcoin-core"))
+}
 pub fn resolve(home: &Path, requested: &str) -> Result<Value> {
+    if requested == MANAGED_REF {
+        let path = managed_root()?.join("main/.cookie");
+        return Ok(dict([
+            ("network", s("main")),
+            ("url", s(MANAGED_URL)),
+            ("cookiefile", s(path.to_str().ok_or_else(unavailable)?)),
+        ]));
+    }
     candidates(home)?
         .into_iter()
         .find(|c| reference(c) == requested)

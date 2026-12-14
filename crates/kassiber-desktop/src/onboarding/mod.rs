@@ -10,8 +10,8 @@
 //!   book is named there by its book key, and its path lives only in the approved-projects
 //!   store (`projects`).
 //! - Nothing here reaches the network on its own: Welcome reads nothing from the book; setup
-//!   reads the built-in server list and the data folder's `status` from the local daemon; the
-//!   only egress is the Electrum "Test connection" button, sent on its press, as the web does.
+//!   reads local defaults and cached node status. Finding Core, starting it and testing an
+//!   Electrum connection each require a separate explicit action.
 //! - Setup on a data folder that already holds books adds a books set beside them: the folder
 //!   keeps its servers and its encryption (a locked folder is unlocked with its passphrase).
 //!   Once the books exist, Finish after a failed later step continues from that step.
@@ -22,6 +22,7 @@
 
 pub mod fields;
 pub mod model;
+pub mod node;
 pub mod projects;
 pub mod scenes;
 pub mod view;
@@ -110,6 +111,7 @@ struct Finished {
     encrypted: bool,
     /// The books set and book `ui.onboarding.complete` created, as it named them.
     created: Option<(String, String)>,
+    backend_name: Option<String>,
     /// The tax country and currency `ui.onboarding.complete` was sent with: a retry after a
     /// later failure records these, not what the form says by then.
     sent: Option<(String, String)>,
@@ -136,6 +138,7 @@ impl std::fmt::Debug for SubmittedPassphrase {
 
 #[derive(Default)]
 pub struct Ui {
+    pub node: node::State,
     /// `identity` (persisted, without paths).
     pub identity: Option<Identity>,
     /// `firstSyncDone`, by book identity key (persisted).
@@ -176,13 +179,17 @@ pub struct Ui {
     /// `ui.backends.public_defaults` (None until read).
     pub defaults: Option<Vec<BackendRow>>,
     defaults_asked: bool,
+    can_migrate_credentials: bool,
+    defaults_ticket: Option<crate::app::Ticket>,
     pub test: Test,
+    test_ticket: Option<crate::app::Ticket>,
+    editing_review: bool,
+    onion: bool,
     pub test_log: String,
     /// The open select menu (field key).
     pub select: Option<String>,
+    advanced_connection: bool,
     pub lang_open: bool,
-    /// "Existing backend credentials" (`<details>`).
-    pub migrate_open: bool,
     /// Revealed password fields.
     pub reveal: HashSet<&'static str>,
     /// Fields that lost focus once (hints wait for that or for content).
@@ -475,8 +482,11 @@ pub fn begin_setup(app: &mut App) {
     cancel_folder_request(ui);
     ui.finish_error = None;
     ui.import_error = None;
+    // Only translate untouched defaults, never a user's edited book name.
+    ui.form.localize_default_name(app.prefs.lang);
+    ui.form.profile = crate::i18n::t_in("onboarding:essentials.defaultProfile", app.prefs.lang);
     ui.flow = Flow::Setup;
-    ui.form.localize_default_name();
+
     request_defaults(app);
     request_folder(app);
 }
@@ -530,7 +540,11 @@ fn folder_from_status(status: &Value) -> Folder {
 /// `ui.backends.public_defaults` (`refetchOnMount: "always"` while setup is up): local.
 fn request_defaults(app: &mut App) {
     app.onboarding.defaults_asked = true;
-    app.send("ui.backends.public_defaults", Value::Null, TAG_DEFAULTS);
+    app.onboarding.defaults_ticket = Some(app.send_ticket(
+        "ui.backends.public_defaults",
+        json!({"include_migration_status":true}),
+        TAG_DEFAULTS,
+    ));
 }
 
 /// A folder read or unlock left before it answered (the security step's, or Finish's while it
@@ -567,10 +581,31 @@ fn cancel_folder_request(ui: &mut Ui) {
 
 pub fn go_back(app: &mut App) {
     let ui = &mut app.onboarding;
-    ui.select = None;
     cancel_folder_request(ui);
+    // The disabled footer prevents ordinary clicks during Finish. If setup is
+    // left anyway, retire its ticket so the reply cannot open the next book.
+    if ui.submitting && ui.finishing.is_none() {
+        return;
+    }
+    ui.select = None;
+    if ui.step == 1
+        && (ui.node.setup || ui.form.backend_mode == Some(BackendMode::Custom))
+        && !node::in_progress(ui)
+    {
+        node::back_to_choices(app);
+        return;
+    }
+    ui.editing_review = false;
+    if ui.step == SECURITY_STEP && ui.form.backend_mode == Some(BackendMode::Skip) {
+        ui.step = 1;
+        return;
+    }
     if ui.step > 0 {
         ui.step -= 1;
+        return;
+    }
+    if node::in_progress(ui) {
+        ui.step = 1;
         return;
     }
     ui.flow = Flow::Start;
@@ -589,8 +624,15 @@ pub fn go_back(app: &mut App) {
 pub fn jump(app: &mut App, index: usize) {
     let ui = &mut app.onboarding;
     cancel_folder_request(ui);
+    if ui.submitting
+        || index >= STEPS.len()
+        || (index == 2 && ui.form.backend_mode == Some(BackendMode::Skip))
+    {
+        return;
+    }
     ui.finish_error = None;
     ui.select = None;
+    ui.editing_review |= ui.step == STEPS.len() - 1;
     ui.step = index;
 }
 
@@ -614,9 +656,13 @@ pub fn submit(app: &mut App) {
         return;
     }
     if ui.step + 1 < STEPS.len() {
-        ui.step += 1;
-        if ui.step == 0 {
-            ui.form.workspace.focused = true;
+        if ui.editing_review && ui.form.review_complete() {
+            ui.step = STEPS.len() - 1;
+            ui.editing_review = false;
+        } else if ui.step == 1 && ui.form.backend_mode == Some(BackendMode::Skip) {
+            ui.step = SECURITY_STEP;
+        } else {
+            ui.step += 1;
         }
         if ui.step == SECURITY_STEP && ui.form.db_mode == DbMode::Sqlcipher {
             ui.form.passphrase.focused = true;
@@ -688,6 +734,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         touch_id: None,
         encrypted: false,
         created: None,
+        backend_name: None,
         sent: None,
         request: None,
     });
@@ -730,7 +777,7 @@ fn store_books(app: &mut App) {
     } else if init {
         fin.stage = Finish::Secrets;
         let f = &app.onboarding.form;
-        let args = json!({"auth_response": {"passphrase_secret": f.passphrase.text}, "migrate_credentials": f.migrate_credentials});
+        let args = json!({"auth_response": {"passphrase_secret": f.passphrase.text}, "migrate_credentials": app.onboarding.can_migrate_credentials && f.migrate_credentials});
         finish_send(app, "ui.secrets.init", args, TAG_SECRETS);
     } else {
         send_complete(app);
@@ -892,6 +939,10 @@ fn finish_done(app: &mut App) {
     };
     // The passphrase leaves the UI's memory with the form.
     app.onboarding.form = Form::default();
+    app.onboarding.node.setup = false;
+    app.onboarding.node.setup_backend = fin.backend_name;
+    app.onboarding.node.clear_detection();
+    reset_test(app);
     app.onboarding.created = None;
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
@@ -1155,35 +1206,69 @@ fn maybe_auto_open_regtest(app: &mut App) {
 
 // ---- Electrum test ------------------------------------------------------------------------------
 
-/// "Test connection": the one setup control that reaches the network, on its press only.
+/// Test exactly the transport that would be saved, only on explicit request.
 pub fn run_electrum_test(app: &mut App) {
     let f = &app.onboarding.form;
     let url = model::electrum_url(&f.backend_host.text, &f.backend_port.text, f.use_ssl);
     let hint = model::endpoint_hint(f.backend_kind, &f.effective_backend_url());
-    if hint.is_some() || url.is_empty() {
+    if f.backend_mode != Some(BackendMode::Custom)
+        || f.backend_kind != BackendKind::Electrum
+        || hint.is_some()
+        || !f.proxy_complete()
+        || !f.ca_complete()
+    {
+        let msg = t(hint.unwrap_or(if !f.proxy_complete() {
+            "onboarding:connections.proxyHint"
+        } else {
+            "onboarding:connections.caHint"
+        }));
+        reset_test(app);
         app.onboarding.test = Test::Fail;
-        app.onboarding.test_log = format!(
-            "{}\n{}",
-            t("onboarding:connections.validationFailed"),
-            hint.map(str::to_owned)
-                .unwrap_or_else(|| t("onboarding:connections.endpointRequired"))
-        );
+        app.onboarding.test_log = msg;
         return;
     }
-    let (ph, pp) = (f.proxy_host.text.trim(), f.proxy_port.text.trim());
-    let mut args = json!({"url": url, "trust_self_signed": f.use_ssl && f.trust_ssl});
-    if f.use_ssl && !f.trust_ssl && !f.certificate.text.trim().is_empty() {
+    let mut args =
+        json!({"url": url, "trust_self_signed": false, "chain":"bitcoin", "network":"main"});
+    if f.use_ssl && !f.certificate.text.trim().is_empty() {
         args["certificate"] = json!(f.certificate.text.trim());
     }
-    if f.use_proxy && !ph.is_empty() && !pp.is_empty() {
-        args["proxy"] = json!(format!("{ph}:{pp}"));
+    if let Some(proxy) = f.backend_proxy() {
+        args["proxy"] = json!(proxy);
     }
     app.onboarding.test = Test::Testing;
     app.onboarding.test_log.clear();
-    app.send("ui.backends.electrum.test", args, TAG_TEST);
+    app.onboarding.test_ticket = Some(app.send_ticket("ui.backends.electrum.test", args, TAG_TEST));
+}
+
+fn choose_existing(app: &mut App) {
+    let f = &mut app.onboarding.form;
+    f.backend_mode = Some(BackendMode::Custom);
+    if f.backend_name.text == model::DEFAULT_BACKEND_NAME || f.backend_name.text.is_empty() {
+        model::set_text(&mut f.backend_name, "home-node");
+    }
+    if f.backend_url.text == model::DEFAULT_BACKEND_URL {
+        model::set_text(&mut f.backend_url, "");
+    }
+    if f.backend_host.text == model::DEFAULT_ELECTRUM_HOST {
+        model::set_text(&mut f.backend_host, "");
+    }
+    reset_test(app);
+}
+
+fn choose_protocol(app: &mut App, kind: BackendKind) {
+    let f = &mut app.onboarding.form;
+    if f.backend_kind == kind {
+        return;
+    }
+    // RPC and the two Esplora networks share one URL editor, never an endpoint.
+    model::set_text(&mut f.backend_url, "");
+    f.core_ref = None;
+    f.backend_kind = kind;
+    reset_test(app);
 }
 
 pub fn reset_test(app: &mut App) {
+    app.onboarding.test_ticket = None;
     app.onboarding.test = Test::Idle;
     app.onboarding.test_log.clear();
 }
@@ -1191,6 +1276,7 @@ pub fn reset_test(app: &mut App) {
 // ---- Replies -----------------------------------------------------------------------------------
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    node::reply(app, tag, r);
     // A book opened from the books menu or the lock screen becomes the identity
     // (`identityFromProject`), and its folder is approved (`approve_daemon_project_response`).
     if matches!(r.kind.as_str(), "ui.projects.select" | "ui.projects.create")
@@ -1229,7 +1315,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             app.onboarding.regtest = is_regtest.then(|| d.clone());
             maybe_auto_open_regtest(app);
         }
-        TAG_DEFAULTS => {
+        TAG_DEFAULTS
+            if app
+                .onboarding
+                .defaults_ticket
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app)) =>
+        {
+            app.onboarding.defaults_ticket = None;
+            app.onboarding.can_migrate_credentials =
+                r.error.is_none() && r.data["can_migrate_credentials"] == true;
+            if !app.onboarding.can_migrate_credentials {
+                app.onboarding.form.migrate_credentials = false;
+            }
             app.onboarding.defaults = Some(match &r.error {
                 Some(_) => vec![],
                 None => r.data["backends"]
@@ -1313,6 +1411,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 if let Some(f) = app.onboarding.finishing.as_mut() {
                     f.created = Some(created);
+                    f.backend_name = r.data["backend"]["name"].as_str().map(str::to_owned);
                 }
                 after_complete(app);
             }
@@ -1506,30 +1605,39 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 (None, None) => {}
             }
         }
-        TAG_TEST => match &r.error {
-            Some(e) => {
-                app.onboarding.test = Test::Fail;
-                app.onboarding.test_log = if e.is_empty() {
-                    t("onboarding:connections.testFailed")
-                } else {
-                    e.clone()
-                };
+        TAG_TEST
+            if app
+                .onboarding
+                .test_ticket
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app)) =>
+        {
+            app.onboarding.test_ticket = None;
+            match &r.error {
+                Some(e) => {
+                    app.onboarding.test = Test::Fail;
+                    app.onboarding.test_log = if e.is_empty() {
+                        t("onboarding:connections.testFailed")
+                    } else {
+                        e.clone()
+                    };
+                }
+                None => {
+                    app.onboarding.test = if r.data["ok"] == true {
+                        Test::Ok
+                    } else {
+                        Test::Fail
+                    };
+                    app.onboarding.test_log = r.data["logs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
             }
-            None => {
-                app.onboarding.test = if r.data["ok"] == true {
-                    Test::Ok
-                } else {
-                    Test::Fail
-                };
-                app.onboarding.test_log = r.data["logs"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-            }
-        },
+        }
         _ => {}
     }
 }
@@ -1683,7 +1791,8 @@ fn onion_effect(app: &mut App) -> bool {
     let f = &mut app.onboarding.form;
     let custom = f.backend_mode == Some(BackendMode::Custom);
     let electrum = custom && f.backend_kind == BackendKind::Electrum;
-    if !custom || !model::is_onion(&f.effective_backend_url()) {
+    let onion = custom && model::is_onion(&f.effective_backend_url());
+    if std::mem::replace(&mut app.onboarding.onion, onion) || !onion {
         return false;
     }
     let mut changed = false;
@@ -1705,8 +1814,8 @@ fn onion_effect(app: &mut App) -> bool {
             || f.backend_port.text.trim().is_empty())
     {
         f.use_ssl = false;
+        f.custom_ca = false;
         model::set_text(&mut f.backend_port, model::DEFAULT_ELECTRUM_TCP_PORT);
-        f.trust_ssl = false;
         model::set_text(&mut f.certificate, "");
         changed = true;
     }
@@ -1787,6 +1896,101 @@ mod touch_id_tests {
         assert!(!format!("{taken:?}").contains("submitted"));
         form.db_mode = DbMode::Plaintext;
         assert!(setup_touch_id(&form).is_none());
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use crate::app::tests::{answer, inject_ticket, quiet_app};
+    #[test]
+    fn localized_book_defaults_preserve_edits_and_migration_is_opt_in() {
+        let mut a = quiet_app();
+        enter_welcome_with(&mut a, false);
+        a.prefs.lang = crate::i18n::Lang::De;
+        begin_setup(&mut a);
+        let args = a
+            .onboarding
+            .form
+            .complete_args(BackendMode::Skip, 0, "FIFO");
+        assert_eq!(
+            args["workspace_label"],
+            crate::i18n::t_in("onboarding:essentials.booksNameDefault", a.prefs.lang)
+        );
+        assert_eq!(
+            args["profile_label"],
+            crate::i18n::t_in("onboarding:essentials.defaultProfile", a.prefs.lang)
+        );
+        assert!(!a.onboarding.form.migrate_credentials);
+        model::set_text(&mut a.onboarding.form.workspace, "Test");
+        go_back(&mut a);
+        begin_setup(&mut a);
+        assert_eq!(a.onboarding.form.workspace.text, "Test");
+    }
+
+    #[test]
+    fn offline_skips_ai_and_review_edits_return_directly() {
+        let mut a = quiet_app();
+        enter_welcome_with(&mut a, false);
+        a.onboarding.step = 1;
+        a.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        submit(&mut a);
+        assert_eq!(a.onboarding.step, SECURITY_STEP);
+        go_back(&mut a);
+        assert_eq!(a.onboarding.step, 1);
+        submit(&mut a);
+        a.onboarding.form.db_mode = DbMode::Plaintext;
+        a.onboarding.form.plaintext_ack = true;
+        submit(&mut a);
+        assert_eq!(a.onboarding.step, 4);
+        jump(&mut a, 0);
+        assert_eq!(a.onboarding.step, 0);
+        submit(&mut a);
+        assert_eq!(a.onboarding.step, 4);
+        a.onboarding.submitting = true;
+        jump(&mut a, 1);
+        go_back(&mut a);
+        assert_eq!(a.onboarding.step, 4);
+    }
+
+    #[test]
+    fn electrum_test_checks_the_same_chain_setup_saves() {
+        let mut a = quiet_app();
+        choose_existing(&mut a);
+        model::set_text(&mut a.onboarding.form.backend_host, "electrum.example");
+        model::set_text(&mut a.onboarding.form.backend_port, "50002");
+        run_electrum_test(&mut a);
+        let (_, args) = a
+            .sent
+            .iter()
+            .find(|(k, _)| k == "ui.backends.electrum.test")
+            .unwrap();
+        let saved = a
+            .onboarding
+            .form
+            .complete_args(BackendMode::Custom, 0, "FIFO");
+        for field in ["chain", "network", "url"] {
+            assert_eq!(args[field], saved["backend"][field]);
+        }
+    }
+
+    #[test]
+    fn proxy_edits_invalidate_old_tests_and_block_direct_probes() {
+        let mut a = quiet_app();
+        enter_welcome_with(&mut a, false);
+        a.onboarding.form.backend_mode = Some(BackendMode::Custom);
+        a.onboarding.form.use_proxy = true;
+        run_electrum_test(&mut a);
+        assert_eq!(a.onboarding.test, Test::Fail);
+        assert!(a.onboarding.test_ticket.is_none());
+        let kind = "ui.backends.electrum.test";
+        let (id, ticket) = inject_ticket(&mut a, kind, TAG_TEST);
+        a.onboarding.test_ticket = Some(ticket);
+        reset_test(&mut a);
+        answer(&mut a, &id, kind, json!({"ok":true,"logs":["stale"]}));
+        a.pump();
+        assert_eq!(a.onboarding.test, Test::Idle);
+        assert!(a.onboarding.test_log.is_empty());
     }
 }
 
@@ -1954,7 +2158,7 @@ mod folder_tests {
         assert_eq!(form.workspace.text, "");
         form.workspace = rune::TextEdit::new("Holding");
         form.ask_for_name();
-        form.localize_default_name();
+        form.localize_default_name(crate::i18n::Lang::De);
         assert_eq!(form.workspace.text, "Holding");
     }
 

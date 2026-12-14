@@ -1,5 +1,6 @@
 //! Read-only path resolution. No mkdir, legacy migration, catalog refresh, or
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
+pub mod core_storage;
 pub mod durable;
 mod error;
 #[cfg(windows)]
@@ -17,6 +18,8 @@ use std::{
 
 pub const DB_FILENAME: &str = "kassiber.sqlite3";
 pub const LEGACY_DB_FILENAME: &str = "satbooks.sqlite3";
+/// The only permitted destination for the managed mainnet cookie.
+pub const MANAGED_CORE_URL: &str = "http://127.0.0.1:38329";
 
 /// Directories package managers install command-line tools into (Homebrew on
 /// Apple silicon and Intel, MacPorts), searched after `PATH` for local tools

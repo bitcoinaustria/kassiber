@@ -62,13 +62,13 @@ Settings → Network → Liquid. CLI `kassiber init` on a fresh data root still
 seeds all four presets.
 
 Setup selects no sync option for the user: the Sync step waits for a choice.
-The start screen's **Or create with recommended defaults** link is that choice
-made explicitly, and its note says it uses the built-in Bitcoin servers.
+Connecting an existing node is recommended.
 Setup's Sync step names the hosts on the option's card, read from the local
 daemon, so the user sees where sync will connect before choosing it; Review
 lists their full URLs. Setup itself does not contact them.
 
-**Your own server** and **Offline** do not enable these presets or
+**Connect my existing node**, **Run a new node on this computer** and
+**Offline** do not enable these presets or
 public explorer links. Offline books can still use manual imports and reports.
 Settings → Privacy → **Open explorer links on public websites** turns the
 public explorer fallback off for any setup (on by default where the setup
@@ -156,11 +156,49 @@ locally. It never requests missing parents, watches an address or contacts a
 lending platform. The transaction detail panel's existing graph settings apply
 independently.
 
-All HTTP(S) requests send `User-Agent: kassiber/<version>`. This is not
-configurable.
+Kassiber HTTP(S) clients normally send `User-Agent: kassiber/<version>`.
+The managed Core and Tor installers and private supervisor RPC omit that header.
+The setup, Overview and Settings progress displays read the daemon's cached
+node state and local installation information. Displaying these screens never
+starts Core, probes its RPC port, or falls back to public wallet servers.
+The [managed Core data folder](backends.md#managed-bitcoin-core) contains
+watch-only wallet data outside book encryption. Protect the selected drive.
+Kassiber keeps the verified executables or archives, Tor state, local RPC
+cookie, data location and a copy of the drive marker under the user's
+private machine state root. The marker detects an absent or different
+folder. It cannot authenticate an untrusted or cloned drive. A missing
+marker blocks new managed wallet requests and stops the running node on
+the next check. Stop Core and wait for shutdown before ejecting.
+
+Managed Core normally stops when Kassiber quits. An explicit **Keep Core
+running after I quit Kassiber** allows that session's downloads, node
+connections and local RPC checks to continue independently. A one-shot pipe
+passes the fixed options to the packaged helper. It opens no books and keeps
+a separate in-memory egress ledger. Only the current progress snapshot and
+a session-specific stop request are shared through private local files.
+There is no background control socket. Offline mode and **Stop** still apply.
+
+**Start Bitcoin Core at sign-in** is a separate opt-in. The per-user Linux
+XDG Autostart item, macOS LaunchAgent or Windows Startup Apps entry runs
+only the installed helper. Windows stores the quoted executable path and
+`--node-login` in the current user's Run key under `Kassiber Bitcoin Core`.
+Kassiber leaves an existing entry with a different command alone.
+It checks both the exact registration and private opt-in, offline mode,
+the saved drive and installed packages. A login launch always uses managed
+Tor, allows no installer downloads and never syncs a book. Removing the
+login item prevents future starts. It does not stop a running node.
+
+A selected proxy must be complete before setup can test or save a connection.
+Changing the connection invalidates any pending test result.
 
 | Trigger | Destination | Transport | What the other side learns |
 | --- | --- | --- | --- |
+| **Find Bitcoin Core on this computer** during setup | loopback Core candidates from local configuration and cookie locations | authenticated Core RPC health probes | the local Core instance sees a status check. Selecting a result saves a reference to its authentication on completion |
+| **Install Tor and Bitcoin Core** or **Install Tor and start Core** when the bundle is missing | `archive.torproject.org` | Direct DNS and HTTPS GET for the pinned Tor Expert Bundle | The Tor Project sees IP, time, OS, CPU architecture and bundle version. **Use my Tor** skips this request |
+| Start managed Core with automatic Tor setup or sign in with automatic startup enabled | Tor network and a private loopback SOCKS port | After 30 seconds waiting at 5%, Tor retries once with obfs4 bridges and Lyrebird from the verified bundle. Core waits for Tor and uses its SOCKS service. The ledger records Tor launches, not individual circuits | The entry relay or bridge sees the client's IP. Tor state including guard selection persists in the machine-local node folder. Tor logs are discarded after extracting progress. The client stops with the node |
+| **Use my Tor** on Start | local Tor service on `127.0.0.1:9050` | SOCKS5 greeting before installation or launch | Checks protocol support only. You must trust the local Tor service. Failure stops this attempt with no direct fallback |
+| Approving installation when Core is missing | `bitcoincore.org` | HTTPS GET for one pinned archive, using Tor with remote DNS by default. Unchecking Tor only for this launch permits direct DNS and HTTPS | Tor exit IP or direct IP, time, Core version, OS and CPU architecture. No wallet data |
+| Approving installation and start, **Start Bitcoin Core** or enabled start at sign-in | Bitcoin peers selected by Core, plus private RPC on `127.0.0.1:38329` | Onion peers only through local Tor by default. Explicit direct mode allows DNS seeds and direct peers. Inbound listening stays disabled. Local cookie-authenticated status requests run about every five seconds | Peers see timing, protocol version and block requests, plus your IP in direct mode. The ledger records the launch and Kassiber requests. Core's own peer traffic is outside the ledger. Stop and offline mode end all sessions. Quitting the app ends foreground sessions |
 | Clicking **Check connections** in the desktop connection indicator or an explicit connection-test action during setup | each configured backend selected by that action | that backend's configured HTTP(S), Electrum, RPC, Lightning, or BTCPay transport | IP, request timing, and the minimum health/status request for that backend; no check runs merely because the backend is configured or displayed |
 | Every 5 minutes while the window is visible, once this session has already reached the open book's servers itself: a wallet sync or book refresh, a connection test, or **Check connections**. The first round runs one interval after that first contact | only the backends that book's wallets sync from, as the daemon resolves them (defaults included); never rate providers, exchanges, or other listed services | the same probe as **Check connections**, bound to that book with `expected_scope`, so a round stops once another book is open | the same as the row above, repeated on that interval, which also tells those servers when Kassiber is running. Being online alone starts nothing: launch, opening a book, and display reads never count as contact, and opening another book starts over. There is no separate switch; the panel's **Online** switch (offline mode) stops it. It also pauses while the system reports no network, the window is hidden, or maintenance is running. Results stay in memory for the session and are dropped when offline mode turns on |
 | Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line always run a one-off `kassiber update --once`, with or without that permission (it decides only whether the result is kept) | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
@@ -1014,7 +1052,8 @@ status`, enrollment, revocation and post-rotation refresh can access the native
 credential service; startup, route mounts and ordinary display reads do not
 invoke these operations. Native interop tests must launch a disposable bus and
 keyring, never reuse the account's store. Backend credentials remain in the
-encrypted book. `secrets migrate-credentials` keeps a plaintext
+encrypted book. Moving CLI credentials during desktop setup is opt-in.
+Both that option and `secrets migrate-credentials` keep a plaintext
 timestamped dotenv recovery copy, preserves non-secret and skipped lines, and
 publishes sanitized bytes only after backend commits and a flushed snapshot.
 Rust stages complete files before replacement and refuses a conflicting

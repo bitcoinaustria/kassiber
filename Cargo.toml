@@ -22,6 +22,7 @@ members = [
   "crates/imports",
   "crates/journals",
   "crates/net",
+  "crates/node",
   "crates/rates",
   "crates/release",
   "crates/paths",

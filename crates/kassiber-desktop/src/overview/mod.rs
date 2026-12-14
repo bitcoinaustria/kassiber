@@ -163,9 +163,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(skeleton_head(tk))
             .child(grid::view(app, cx, tk, None, width, layer)),
         Load::Failed(msg) => page.child(notice(tk, msg)),
-        Load::Ready(s) => page
-            .child(welcome::view(app, tk, s, width))
-            .child(grid::view(app, cx, tk, Some(s), width, layer)),
+        Load::Ready(s) => {
+            let mut page = page.child(welcome::view(app, tk, s, width));
+            if let Some(node) = crate::onboarding::node::overview(app, tk) {
+                page = page.child(node);
+            }
+            page.child(grid::view(app, cx, tk, Some(s), width, layer))
+        }
     };
     grid::mount_menu(app, tk, layer);
     goal::mount_sheet(app, tk, layer);
