@@ -148,6 +148,7 @@ pub struct Draft {
 pub(super) fn draft(
     manifest: &sdk::Manifest,
     digest: &str,
+    source: &str,
     result: &Response,
 ) -> Result<Vec<Draft>> {
     let mut symbols = HashSet::new();
@@ -181,7 +182,7 @@ pub(super) fn draft(
                 return Err("Draft contains multiple accounts");
             }
             Ok(Draft {
-                id: format!("ext:{}:{}:{}", manifest.id, m.account, m.id),
+                id: format!("ext:{source}:{}:{}:{}", manifest.id, m.account, m.id),
                 asset: assets[&m.asset].clone(),
                 occurred_at: m.occurred_at.clone(),
                 direction,

@@ -247,6 +247,56 @@ on-chain public keys for the owner; the assistant and MCP read only its
 redacted counts through `ui_reports_key_exposure`. See
 [key exposure](key-exposure.md#assistant-and-mcp).
 
+During setup, `ui.backends.public_defaults` accepts
+`include_migration_status: true` to include a `can_migrate_credentials`
+boolean. It checks normalized field names in the already-loaded dotenv
+configuration. Process overrides alone never enable migration. The flag
+adds no credential names, paths or values and is omitted for ordinary reads.
+
+The desktop manages [a single local Core session](backends.md#managed-bitcoin-core)
+with five Rust-only machine operations. `ui.node.status` (read) takes no
+fields. It reads cached progress and local installation and storage metadata
+without probing. Before first start, `ui.node.location` (operator) accepts
+only `folder`, an existing absolute local parent directory from the native
+picker or null for the default. It previews the location in memory. Only
+Start may create the fixed child folder and save the binding.
+`ui.node.start` (operator) requires `confirm: true`,
+a boolean `download` authorizing installation if missing, and a boolean
+`pruned`. A custom folder requires the exact `location_id` from the last
+response. Boolean `tor_only` defaults to true.
+Only explicit false permits direct download and peer traffic for this run.
+With explicit `tor_only: true`, `tor_setup: "install"` permits fetching the
+Tor Project bundle directly if missing. `"start"` permits only cached Tor.
+Omitting `tor_setup` uses an existing local SOCKS5 service when Tor is enabled.
+Optional booleans `background` and `autostart` default to false. The former
+hands this launch to an independent invocation of the same packaged binary.
+The latter requests login registration with managed Tor via Linux XDG
+Autostart, a macOS LaunchAgent or Windows Startup Apps. The reported
+`autostart` flag requires both the local opt-in and matching registration.
+The OS may separately suppress a registered startup item.
+Omission leaves any existing login preference unchanged. `ui.node.login`
+(operator) accepts only a boolean `enabled`. Enabling separately requires
+both packages and a saved storage choice. Disabling works without the drive.
+Responses include `background`, `autostart` and `login_available`.
+Managed Tor reports `tor_download`, `tor_verifying` and `tor_connecting`.
+After 30 consecutive seconds at 5% it can switch once to `tor_bridge`.
+The percentage then tracks the new Tor bootstrap attempt. This retry
+only uses the cached, verified bundle and shares the original deadline.
+If bootstrap exceeds three minutes, `tor_timeout` ends the attempt without
+starting Core or switching to a direct connection.
+The SOCKS5 check precedes the Core download or launch. A missing or
+mismatched data folder yields `drive`. Rechecking never starts a job.
+`ui.node.stop` (operator) takes no fields and requests cancellation
+or shutdown for the current foreground or background session. Daemon
+shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,
+storage mode, `tor_only` for the current or last job (true before any job),
+available GB when known, `tor_installed`, data directory `data_dir`,
+`location_id` (null for the default) and pinned version. The caller cannot
+choose an executable, download source, RPC method or cookie path. The controls are
+absent from AI and MCP. Saving a backend remains a separate book operation.
+The managed credential reference `kassiber-core-v1` resolves only to the
+local mainnet cookie and direct loopback endpoint. No proxy is accepted.
+
 `ui.backends.query` (operator, Rust only and listed in
 `kassiber_daemon::RUST_ONLY_KINDS`) asks one Bitcoin backend one fixed
 network question. It accepts `question`, an optional `backend` name, and

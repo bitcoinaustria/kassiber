@@ -55,9 +55,9 @@ pub enum BackendKind {
 
 impl BackendKind {
     pub const ALL: [BackendKind; 4] = [
-        BackendKind::Esplora,
         BackendKind::Electrum,
         BackendKind::BitcoinRpc,
+        BackendKind::Esplora,
         BackendKind::LiquidEsplora,
     ];
     pub fn id(self) -> &'static str {
@@ -80,10 +80,10 @@ impl BackendKind {
 /// `BACKEND_KIND_LABELS[kind] ?? kind`.
 pub fn kind_label(kind: &str) -> &str {
     match kind {
-        "esplora" => "Explorer API",
+        "esplora" => "Esplora",
         "electrum" => "Electrum / Fulcrum",
         "bitcoinrpc" => "Bitcoin Core RPC",
-        "liquid-esplora" => "Liquid Explorer API",
+        "liquid-esplora" => "Liquid Esplora",
         other => other,
     }
 }
@@ -185,7 +185,8 @@ pub struct Form {
     pub plaintext_ack: bool,
     pub migrate_credentials: bool,
     pub update_checks: bool,
-    /// Unset until the user picks (privacy by default); the express path sets it.
+    pub core_ref: Option<(String, String)>,
+    /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
     /// The public Bitcoin server built-in setup uses in place of Bitcoin Austria's pair (a
@@ -197,7 +198,7 @@ pub struct Form {
     pub backend_host: TextEdit,
     pub backend_port: TextEdit,
     pub use_ssl: bool,
-    pub trust_ssl: bool,
+    pub custom_ca: bool,
     pub certificate: TextEdit,
     pub use_proxy: bool,
     pub proxy_host: TextEdit,
@@ -235,11 +236,13 @@ impl Default for Form {
             enable_touch_id: false,
             recovery_ack: false,
             plaintext_ack: false,
-            migrate_credentials: true,
+            // Migrating CLI credentials rewrites backends.env and retains a plaintext copy.
+            migrate_credentials: false,
             // On by default (owner, 2026-12-07): the setup step shows it, and nothing is saved
             // or contacted until the user finishes setup with it still on.
             update_checks: true,
             backend_mode: None,
+            core_ref: None,
             include_liquid: false,
             public_server: None,
             backend_kind: BackendKind::Electrum,
@@ -248,7 +251,7 @@ impl Default for Form {
             backend_host: TextEdit::new(DEFAULT_ELECTRUM_HOST),
             backend_port: TextEdit::new(DEFAULT_ELECTRUM_SSL_PORT),
             use_ssl: true,
-            trust_ssl: false,
+            custom_ca: false,
             certificate: TextEdit::new(""),
             use_proxy: false,
             proxy_host: TextEdit::new(""),
@@ -418,8 +421,34 @@ fn has_socket_endpoint(raw: &str) -> bool {
         format!("ssl://{raw}")
     };
     parse_url(&candidate).is_some_and(|u| {
-        (u.scheme == "ssl" || u.scheme == "tcp") && !u.host.is_empty() && !u.port.is_empty()
+        matches!(u.scheme.as_str(), "ssl" | "tcp")
+            && !u.credentials
+            && valid_socket(&u.host, &u.port)
+            && !candidate
+                .split_once("://")
+                .unwrap()
+                .1
+                .contains(['/', '?', '#', '@'])
     })
+}
+
+fn valid_host(host: &str) -> bool {
+    let ipv6 = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+    match ipv6 {
+        Some(ip) => ip.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => host.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        }),
+    }
+}
+
+fn valid_socket(host: &str, port: &str) -> bool {
+    valid_host(host)
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
 }
 
 /// `electrumEndpointUrl`.
@@ -431,31 +460,24 @@ pub fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
     format!("{}://{host}:{port}", if ssl { "ssl" } else { "tcp" })
 }
 
-/// `backendEndpointDescription` (English in the web).
-pub fn endpoint_description(kind: BackendKind) -> &'static str {
-    match kind {
-        BackendKind::Electrum => "Use ssl://host:50002, tcp://host:50001, or host:port.",
-        BackendKind::BitcoinRpc => {
-            "Use the RPC URL only; add cookies or passwords after onboarding."
-        }
-        _ => "Use an Esplora-compatible http:// or https:// endpoint.",
-    }
-}
-
-/// `backendEndpointHint` (English in the web).
 pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Some("Endpoint is required.");
+        return Some("onboarding:connections.endpointRequired");
     }
     if has_inline_credential(trimmed) {
-        return Some("Do not include usernames or passwords in the endpoint.");
+        return Some("onboarding:connections.noCredentials");
     }
     if kind == BackendKind::Electrum {
-        return (!has_socket_endpoint(trimmed))
-            .then_some("Use ssl://host:50002, tcp://host:50001, or host:port.");
+        return (!has_socket_endpoint(trimmed)).then_some("onboarding:connections.socketHint");
     }
-    (!has_http_url(trimmed)).then_some("Use an http:// or https:// URL.")
+    let valid = trimmed
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.starts_with(['/', '\\']))
+        && parse_url(trimmed).is_some_and(|u| {
+            matches!(u.scheme.as_str(), "http" | "https") && u.port != "0" && valid_host(&u.host)
+        });
+    (!valid).then_some("onboarding:connections.httpHint")
 }
 
 /// `isNativeAiProviderLocator`.
@@ -476,7 +498,7 @@ pub fn ai_url_hint(raw: &str) -> Option<&'static str> {
         return Some("Base URL is required.");
     }
     if has_inline_credential(trimmed) {
-        return Some("Do not include usernames or passwords in the endpoint.");
+        return Some("onboarding:connections.noCredentials");
     }
     (!(has_http_url(trimmed) || is_native_locator(trimmed)))
         .then_some("Use an http:// or https:// URL, or a supported native CLI locator.")
@@ -550,7 +572,7 @@ pub fn is_onion(url: &str) -> bool {
             .to_owned(),
         None => raw.to_lowercase(),
     };
-    host.ends_with(".onion")
+    host.trim_end_matches('.').ends_with(".onion")
 }
 
 /// `normalizeOnionHttpEndpoint`.
@@ -792,9 +814,9 @@ impl Form {
     }
 
     /// The default name in the app's language, when the user has not named the books.
-    pub fn localize_default_name(&mut self) {
+    pub fn localize_default_name(&mut self, lang: Lang) {
         if self.name_is_default() {
-            self.workspace = TextEdit::new(t(DEFAULT_BOOKS_NAME_KEY));
+            self.workspace = TextEdit::new(crate::i18n::t_in(DEFAULT_BOOKS_NAME_KEY, lang));
         }
     }
 
@@ -811,12 +833,38 @@ impl Form {
             || parse_long_term_days(&self.long_term_days.text).is_some()
     }
 
+    pub fn detected_ref(&self) -> Option<&str> {
+        let (url, reference) = self.core_ref.as_ref()?;
+        (self.backend_mode == Some(BackendMode::Custom)
+            && self.backend_kind == BackendKind::BitcoinRpc
+            && !self.use_proxy
+            && self.custom_endpoint() == *url)
+            .then_some(reference.as_str())
+    }
+
+    pub fn proxy_complete(&self) -> bool {
+        if self.use_proxy {
+            self.backend_proxy().is_some()
+        } else {
+            !is_onion(&self.effective_backend_url())
+        }
+    }
+
+    pub fn ca_complete(&self) -> bool {
+        self.backend_kind != BackendKind::Electrum
+            || !self.use_ssl
+            || !self.custom_ca
+            || !self.certificate.text.trim().is_empty()
+    }
+
     pub fn connections_complete(&self) -> bool {
         match self.backend_mode {
             None => false,
             Some(BackendMode::Skip | BackendMode::Default) => true,
             Some(BackendMode::Custom) => {
                 !self.backend_name.text.trim().is_empty()
+                    && self.proxy_complete()
+                    && self.ca_complete()
                     && endpoint_hint(self.backend_kind, &self.effective_backend_url()).is_none()
             }
         }
@@ -953,11 +1001,8 @@ impl Form {
     /// The proxy `host:port` a custom backend routes through, when both are set.
     pub fn backend_proxy(&self) -> Option<String> {
         let (h, p) = (self.proxy_host.text.trim(), self.proxy_port.text.trim());
-        (self.backend_mode == Some(BackendMode::Custom)
-            && self.use_proxy
-            && !h.is_empty()
-            && !p.is_empty())
-        .then(|| format!("{h}:{p}"))
+        (self.backend_mode == Some(BackendMode::Custom) && self.use_proxy && valid_socket(h, p))
+            .then(|| format!("{h}:{p}"))
     }
 
     /// The public server picked in place of the built-in pair, if any.
@@ -1032,13 +1077,15 @@ impl Form {
             });
             if self.backend_kind == BackendKind::Electrum
                 && self.use_ssl
-                && !self.trust_ssl
                 && !self.certificate.text.trim().is_empty()
             {
                 b["certificate"] = json!(self.certificate.text.trim());
             }
             if let Some(p) = self.backend_proxy() {
                 b["tor_proxy"] = json!(p);
+            }
+            if let Some(reference) = self.detected_ref() {
+                b["credential_ref"] = json!(reference);
             }
             args["backend"] = b;
         }
@@ -1298,6 +1345,38 @@ mod tests {
     }
 
     #[test]
+    fn url_checks_follow_the_web() {
+        assert_eq!(
+            endpoint_hint(BackendKind::Electrum, ""),
+            Some("onboarding:connections.endpointRequired")
+        );
+        assert_eq!(
+            endpoint_hint(BackendKind::Electrum, "ssl://host:50002"),
+            None
+        );
+        assert_eq!(endpoint_hint(BackendKind::Electrum, "host:50001"), None);
+        assert!(endpoint_hint(BackendKind::Electrum, "ssl://host").is_some());
+        assert_eq!(
+            endpoint_hint(BackendKind::Electrum, "ssl://u:p@host:1"),
+            Some("onboarding:connections.noCredentials")
+        );
+        assert_eq!(
+            endpoint_hint(BackendKind::Esplora, "https://mempool.example/api"),
+            None
+        );
+        assert_eq!(
+            endpoint_hint(BackendKind::Esplora, "ssl://x:1"),
+            Some("onboarding:connections.httpHint")
+        );
+        assert_eq!(
+            endpoint_hint(BackendKind::Esplora, "mempool.example"),
+            Some("onboarding:connections.httpHint")
+        );
+        assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
+        assert_eq!(electrum_url("", "1", true), "");
+    }
+
+    #[test]
     fn loopback_rules_match_the_daemon() {
         assert!(is_loopback_http("http://localhost:11434/v1"));
         assert!(is_loopback_http("http://127.0.0.1:1"));
@@ -1349,6 +1428,74 @@ mod tests {
             passphrase_strength("aaaaaaaaaaaaaaaaaaaa"),
             Some(Strength::Strong)
         );
+    }
+
+    #[test]
+    fn incomplete_proxy_never_passes_the_sync_or_review_gate() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::Electrum;
+        set_text(&mut f.backend_name, "node");
+        set_text(&mut f.backend_host, "home.onion");
+        f.use_proxy = false;
+        assert!(!f.connections_complete());
+        f.use_proxy = true;
+        for (host, port) in [
+            ("", "9050"),
+            ("localhost", ""),
+            ("local", "0"),
+            ("local", "65536"),
+            ("u:p@local", "1"),
+            ("http://local", "1"),
+            ("::1", "1"),
+        ] {
+            set_text(&mut f.proxy_host, host);
+            set_text(&mut f.proxy_port, port);
+            assert!(!f.connections_complete());
+            assert!(!f.review_complete());
+        }
+        set_text(&mut f.proxy_host, "[::1]");
+        set_text(&mut f.proxy_port, "9050");
+        assert!(f.connections_complete());
+        assert_eq!(
+            f.complete_args(BackendMode::Custom, 0, "FIFO")["backend"]["tor_proxy"],
+            "[::1]:9050"
+        );
+        for host in ["host:1", "host/path", "host?query", "https://host"] {
+            set_text(&mut f.backend_host, host);
+            assert!(!f.connections_complete());
+        }
+    }
+
+    #[test]
+    fn custom_ca_requires_a_path_before_using_tls() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.custom_ca = true;
+        assert!(!f.connections_complete());
+        set_text(&mut f.certificate, "/test/ca.pem");
+        assert!(f.connections_complete());
+        assert_eq!(
+            f.complete_args(BackendMode::Custom, 0, "FIFO")["backend"]["certificate"],
+            "/test/ca.pem"
+        );
+    }
+
+    #[test]
+    fn detected_core_credentials_are_bound_to_the_direct_endpoint() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::BitcoinRpc;
+        let url = "http://127.0.0.1:38329";
+        f.backend_url = TextEdit::new(url);
+        f.core_ref = Some((url.into(), "opaque".into()));
+        let args = |f: &Form| f.complete_args(BackendMode::Custom, 0, "FIFO");
+        assert_eq!(args(&f)["backend"]["credential_ref"], "opaque");
+        f.use_proxy = true;
+        assert!(args(&f)["backend"].get("credential_ref").is_none());
+        f.use_proxy = false;
+        f.backend_url = TextEdit::new("http://127.0.0.1:8332");
+        assert!(args(&f)["backend"].get("credential_ref").is_none());
     }
 
     #[test]

@@ -167,7 +167,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.chain_analysis.ai_context
     ui.chain_analysis.query ui.chain_analysis.entropy ui.chain_analysis.cases.list ui.chain_analysis.cases.get ui.chain_analysis.cases.compare ui.chain_analysis.labels.list ui.chain_analysis.acquire.plan
     ui.extensions.inspect ui.extensions.run ui.extensions.preview
-    status ui.logs.snapshot ui.agent_access.status ui.egress.snapshot ui.network.offline ui.overview.snapshot
+    status ui.logs.snapshot ui.agent_access.status ui.egress.snapshot ui.network.offline ui.node.status ui.overview.snapshot
     ui.workspace.overview.snapshot ui.transactions.list
     ui.transactions.dashboard ui.transactions.extremes ui.transactions.resolve
     ui.transactions.graph
@@ -256,7 +256,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.profiles.create ui.profiles.rename
     ui.profiles.switch ui.rates.kraken_csv.import ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
-    ui.network.offline.set
+    ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
     ui.workspace.rename ui.wallets.create ui.wallets.import_file

@@ -147,6 +147,13 @@ fn tables_match_python() {
         ("ui.extensions.upgrade", "ui.attachments.add"),
         ("ui.extensions.erase", "ui.imports.rollback"),
         ("ui.extensions.recover", "ui.backup.export"),
+        // Node status reads cached state. Location, startup and session controls
+        // require the same operator permission as changing offline mode.
+        ("ui.node.status", "ui.network.offline"),
+        ("ui.node.location", "ui.network.offline.set"),
+        ("ui.node.login", "ui.network.offline.set"),
+        ("ui.node.start", "ui.network.offline.set"),
+        ("ui.node.stop", "ui.network.offline.set"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",

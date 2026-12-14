@@ -29,6 +29,7 @@ kassiber-wallets = { path = "../wallets" }
 serde_json = "1"
 kassiber-envelope = { path = "../envelope" }
 kassiber-net = { path = "../net" }
+kassiber-node = { path = "../node" }
 kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-runtime = { path = "../runtime" }

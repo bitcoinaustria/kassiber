@@ -11,8 +11,12 @@ const HISTORY: &str = include_str!("../../extensions/tests/fixtures/history.json
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../extensions/tests/fixtures/");
 
 fn page_module() -> Vec<u8> {
+    versioned_page_module("1", "2026-01")
+}
+
+fn versioned_page_module(version: &str, month: &str) -> Vec<u8> {
     wasm::reply(&json!({
-        "api":1, "id":"test.pages", "publisher":"Test", "version":"1",
+        "api":1, "id":"test.pages", "publisher":"Test", "version":version,
         "actions":[
             {"name":"statement","description":"File","page":{"title":"Statement"},"input":"file","outputs":["portfolio"]},
             {"name":"transfers","description":"Draft","input":"file","outputs":["portfolio","crypto_draft"]},
@@ -21,8 +25,8 @@ fn page_module() -> Vec<u8> {
     }).to_string(), json!({
         "assets":[{"key":"token","symbol":"BONK","class":"crypto","decimals":11}],
         "movements":[
-            {"id":"a","asset":"token","account":"bank","event":"deposit","units":"100000000001","occurred_at":"2026-01-01T10:00:00Z"},
-            {"id":"b","asset":"token","account":"bank","event":"withdrawal","units":"-100000000000","occurred_at":"2026-01-02T10:00:00Z"}
+            {"id":"a","asset":"token","account":"bank","event":"deposit","units":"100000000001","occurred_at":format!("{month}-01T10:00:00Z")},
+            {"id":"b","asset":"token","account":"bank","event":"withdrawal","units":"-100000000000","occurred_at":format!("{month}-02T10:00:00Z")}
         ]
     }))
 }
@@ -140,6 +144,48 @@ fn extension_lifecycle_with_a_disposable_book() {
         report["request_sha256"],
         "110571aba9886444f007ef166bf815e07dc0b2904b21bc3ea06c9a4bfd68e032"
     );
+    // A second binary can declare the same IDs. Only the operator can
+    // deliberately reuse the original import identity on an upgrade.
+    std::fs::write(&source, versioned_page_module("2", "2026-01")).unwrap();
+    let mut args = vec![
+        "ext",
+        "test",
+        "--file",
+        wasm,
+        "--action",
+        "transfers",
+        "--input",
+        input.to_str().unwrap(),
+    ];
+    let separate = invoke(&args);
+    args.extend(["--draft-source-sha256", pin]);
+    let upgrade = invoke(&args);
+    assert_eq!(separate["request_sha256"], upgrade["request_sha256"]);
+    assert_ne!(separate["extension"]["sha256"], pin);
+    assert_eq!(separate["extension"], upgrade["extension"]);
+    assert_ne!(
+        separate["transactions"][0]["id"],
+        draft["transactions"][0]["id"]
+    );
+    assert_eq!(
+        upgrade["transactions"][0]["id"],
+        draft["transactions"][0]["id"]
+    );
+    assert_ne!(
+        upgrade["transactions"][0]["description"],
+        draft["transactions"][0]["description"]
+    );
+    std::fs::write(&path, serde_json::to_vec(&upgrade["transactions"]).unwrap()).unwrap();
+    assert_eq!(import()["unchanged"], 2);
+    // Independent source, same manifest (even the version), different dates.
+    std::fs::write(&source, versioned_page_module("1", "2026-02")).unwrap();
+    let independent = invoke(&args[..args.len() - 2]);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&independent["transactions"]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(import()["imported"], 2);
     invoke(&["ext", "uninstall", "--directory", dir, "--sha256", pin]);
     assert_eq!(
         invoke(&["ext", "list", "--directory", dir])["installed"],

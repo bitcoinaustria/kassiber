@@ -352,12 +352,19 @@ pub fn apply_default_backend(app: &mut App) {
         return;
     }
     let opts = selected_options(app);
-    let Some(default) = opts
-        .iter()
-        .find(|b| b.get("is_default").and_then(Value::as_bool) == Some(true))
-        .or(opts.first())
-        .map(|b| name_of(b).to_owned())
-    else {
+    let preferred = st(app)
+        .preferred_core
+        .filter(|_| meta(selected(app).id).chain != Some("liquid"));
+    let default = if let Some(name) = preferred {
+        // Wait for the selected node. A missing node never picks a public server.
+        opts.iter()
+            .find(|b| name_of(b) == name && kind_of(b) == "bitcoinrpc")
+    } else {
+        opts.iter()
+            .find(|b| b["is_default"] == true)
+            .or(opts.first())
+    };
+    let Some(default) = default.map(|b| name_of(b).to_owned()) else {
         return;
     };
     let current = st(app).form.backend.clone();

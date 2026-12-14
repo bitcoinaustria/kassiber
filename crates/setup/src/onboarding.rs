@@ -196,8 +196,9 @@ impl Config {
                 .optional()
                 .map_err(sql_error)?
                 .is_some();
-            // A server named like a stored one is refused, unless this installation keeps its
-            // policy and ignores the server built-in setup chose.
+            // A second books set can share the same managed node. A matching
+            // display name alone never authorizes reuse of a saved server.
+            let mut reused = None;
             if let Some(n) = name.as_deref().filter(|_| !(existing && mode == "default")) {
                 let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
                 if conn
@@ -208,10 +209,44 @@ impl Config {
                     .map_err(sql_error)?
                     .is_some()
                 {
-                    return Err(
-                        AppError::new("conflict", format!("Backend '{n}' already exists"))
-                            .with_hint("Choose a different backend name."),
-                    );
+                    if let Some(args) = backend_args.filter(|args| {
+                        existing
+                            && mode == "custom"
+                            && n == "kassiber-core"
+                            && get(args, "credential_ref")
+                                == Some(&s(crate::core_credentials::MANAGED_REF))
+                            && !self.runtime.contains_key(n)
+                            && !self.env_fields.contains_key(n)
+                    }) {
+                        let requested = custom_args(args, &name, &kind, &url)?;
+                        let saved = db_backend(conn, n, "Check the local node in Settings.")?;
+                        if !tombstones(conn)?.contains(n)
+                            && ["kind", "url", "chain", "network"]
+                                .iter()
+                                .all(|k| get(&saved, k) == get(&requested, k))
+                            && get(&saved, "cookiefile")
+                                == get(value(&requested, "config"), "cookiefile")
+                            && [
+                                "tor_proxy",
+                                "proxy",
+                                "username",
+                                "password",
+                                "auth_header",
+                                "token",
+                            ]
+                            .iter()
+                            .all(|k| !truthy(value(&saved, k)))
+                        {
+                            reused = Some(output::redact(&saved)?);
+                        }
+                    }
+                    if reused.is_none() {
+                        return Err(AppError::new(
+                            "conflict",
+                            format!("Backend '{n}' already exists"),
+                        )
+                        .with_hint("Choose a different backend name."));
+                    }
                 }
             }
             let workspace = crate::workspaces::create(conn, &s(workspace_label.as_str()), sources)
@@ -240,10 +275,11 @@ impl Config {
             if existing {
                 // A further books set leaves the installation's backends, default and policy
                 // as they are; a custom backend is added beside them.
-                let backend = match (backend_args, &name) {
+                let backend = match (reused, backend_args, &name) {
+                    (Some(saved), _, _) => saved,
                     // A server chosen in built-in setup is a policy choice, which this
                     // installation keeps; a custom one is added.
-                    (Some(backend_args), Some(n)) if complete && mode == "custom" => {
+                    (None, Some(backend_args), Some(n)) if complete && mode == "custom" => {
                         // A preset, an environment server or a removed one keeps its name:
                         // taking it would change what that name resolves to, or restore it.
                         // Lowered as `create` and the runtime configuration lower names.
@@ -448,7 +484,7 @@ fn custom_args(
     let optional = |key: &str| -> Result<Value> {
         Ok(optional_string(backend_args, key)?.map_or(Value::Null, s))
     };
-    Ok(dict([
+    let mut create_args = dict([
         ("name", s(name.clone().unwrap_or_default())),
         ("kind", s(kind.clone().unwrap_or_default())),
         ("url", s(url.clone().unwrap_or_default())),
@@ -464,7 +500,24 @@ fn custom_args(
             },
         ),
         ("notes", optional("notes")?),
-    ]))
+    ]);
+    if let Some(reference) = optional_string(backend_args, "credential_ref")? {
+        let home = kassiber_paths::Context::from_env()
+            .map_err(storage_error)?
+            .home;
+        let detected = crate::core_credentials::resolve(&home, &reference)?;
+        if kind.as_deref() != Some("bitcoinrpc")
+            || optional_string(backend_args, "chain")?.as_deref() != Some("bitcoin")
+            || get(&detected, "url") != get(&create_args, "url")
+            || get(&detected, "network") != get(&create_args, "network")
+            || optional_string(backend_args, "tor_proxy")?.is_some()
+        {
+            return Err(crate::core_credentials::unavailable());
+        }
+        desktop::cookie_policy("bitcoinrpc", url.as_deref().unwrap_or_default(), &detected)?;
+        desktop::merge_detected(&mut create_args, &detected)?;
+    }
+    Ok(create_args)
 }
 
 fn val(row: &Value, key: &str) -> Value {

@@ -139,6 +139,10 @@ crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
 # Explicit local evidence inspection only. Fixed Poppler/Tesseract argv, managed bytes over stdin.
 crates/reports/src/source_funds_inspect.rs|run|let mut child = Command::new(program)
+# Managed Bitcoin Core, its private Tor client and the optional background session.
+crates/node/src/lib.rs|spawn|let mut cmd = Command::new(binary);
+crates/node/src/tor.rs|launch|let mut cmd = Command::new(binary);
+crates/node/src/background.rs|launch|let mut cmd = Command::new(exe);
 # The current Kassiber image only, with empty environment and anonymous pipes.
 crates/extensions/src/worker.rs|isolated|let mut command = ChildCommand::new(&program);
 # Native confinement regression in a disposable copy of the IPC test harness.

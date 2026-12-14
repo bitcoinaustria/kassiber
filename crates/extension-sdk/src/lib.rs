@@ -8,6 +8,8 @@ pub mod records;
 pub mod ui;
 
 pub const API: u32 = 1;
+/// Cargo version of the Rust SDK, independent of the wire API.
+pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

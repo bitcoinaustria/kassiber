@@ -133,7 +133,11 @@ impl Ledger {
             subsystem: request.subsystem,
             host: endpoint.host.clone(),
             port: endpoint.port,
-            scheme: if request.cln.is_some() {
+            scheme: if operation == Operation::Process && endpoint.host() == "tor" {
+                "tor"
+            } else if operation == Operation::Process && endpoint.host() == "bitcoind" {
+                "bitcoin"
+            } else if request.cln.is_some() {
                 "cln"
             } else if request.broker.is_some() {
                 "broker"
