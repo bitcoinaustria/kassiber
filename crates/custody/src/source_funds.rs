@@ -138,7 +138,8 @@ impl Resolved {
 
 struct Deriver<'a> {
     resolved: &'a Resolved,
-    // Store immediate predecessors only. A long remix chain must not cache every prefix.
+    // Only branches reaching a resolved round have an entry. Store immediate
+    // predecessors, never a copy of every prefix of a long remix chain.
     predecessors: HashMap<MemoKey, Vec<String>>,
     rows: &'a [Value],
     scopes: Vec<Option<Scope>>,
@@ -290,19 +291,23 @@ impl<'a> Deriver<'a> {
         txid: &str,
     ) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
-        let mut stack = vec![txid.to_owned()];
+        let mut key = (
+            wallet.to_owned(),
+            chain.to_owned(),
+            network.to_owned(),
+            txid.to_owned(),
+        );
+        let Some(first) = self.predecessors.get(&key) else {
+            return seen;
+        };
+        seen.insert(txid.to_owned());
+        let mut stack = first.clone();
         while let Some(id) = stack.pop() {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            if let Some(parents) = self.predecessors.get(&(
-                wallet.to_owned(),
-                chain.to_owned(),
-                network.to_owned(),
-                id,
-            )) {
-                stack.extend(parents.iter().cloned());
-            }
+            key.3 = id;
+            stack.extend(self.predecessors[&key].iter().cloned());
         }
         seen.retain(|id| self.resolved.rounds.contains_key(id));
         seen
@@ -437,11 +442,17 @@ impl<'a> Deriver<'a> {
             if let Some(result) = finish {
                 let current = stack.pop().unwrap();
                 visiting.remove(&current.txid);
-                if let (Some(_), Some(inputs)) = (&result, current.inputs) {
-                    self.predecessors.insert(
-                        key(&current.txid),
-                        inputs.into_iter().map(|(id, _)| id).collect(),
-                    );
+                if let (Some(_), Some(inputs), false) =
+                    (&result, current.inputs, self.resolved.rounds.is_empty())
+                {
+                    let parents: Vec<_> = inputs
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .filter(|id| self.predecessors.contains_key(&key(id)))
+                        .collect();
+                    if !parents.is_empty() || self.resolved.rounds.contains_key(&current.txid) {
+                        self.predecessors.insert(key(&current.txid), parents);
+                    }
                 }
                 self.memo.insert(key(&current.txid), result);
             }
@@ -505,6 +516,45 @@ fn owned_change(row: &Value) -> Option<i128> {
         })
 }
 
+// A funding link needs positive principal. When rounding would leave too
+// little capacity to cover the debit, give the fewest additional inputs
+// one msat each, taking it from the largest shares. Never assign a fee
+// to an input that cannot be represented in the review.
+fn cover_debit(weights: &[i128], shares: &mut [i128], debit: i128) -> bool {
+    let mut missing = debit
+        - weights
+            .iter()
+            .zip(shares.iter())
+            .filter(|(_, s)| **s > 0)
+            .map(|(w, _)| w)
+            .sum::<i128>();
+    if missing <= 0 {
+        return true;
+    }
+    let mut order: Vec<_> = (0..weights.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(weights[i]));
+    let mut moved = 0;
+    for &i in &order {
+        if shares[i] == 0 {
+            shares[i] = 1;
+            moved += 1;
+            missing -= weights[i];
+            if missing <= 0 {
+                break;
+            }
+        }
+    }
+    for i in order {
+        let take = moved.min((shares[i] - 1).max(0));
+        shares[i] -= take;
+        moved -= take;
+        if moved == 0 {
+            break;
+        }
+    }
+    missing <= 0 && moved == 0
+}
+
 fn derive(
     rows: &[Value],
     owned: &[Value],
@@ -550,7 +600,11 @@ fn derive(
                 complete = false;
                 break;
             };
-            let path = deriver.shared_path(&wallet, &scope.0, &scope.1, txid);
+            let path = if deriver.predecessors.is_empty() {
+                BTreeSet::new()
+            } else {
+                deriver.shared_path(&wallet, &scope.0, &scope.1, txid)
+            };
             let required = resolved.sweep_demand(txid, &wallet, *gross, &upstream);
             for ((parent, _), share) in upstream.iter().zip(weighted(
                 &upstream.iter().map(|p| p.1).collect::<Vec<_>>(),
@@ -572,7 +626,7 @@ fn derive(
             !contributions.contains_key(&codec::text(&rows[j]["external_id"]).py_lower())
         });
         let weights = parents.values().map(|p| p.1).collect::<Vec<_>>();
-        let shares = weighted(&weights, amount(row));
+        let mut shares = weighted(&weights, amount(row));
         let mut gross_parts = weights.clone();
         let total: i128 = contributions.values().sum();
         if deduct_change && scope.0 == "bitcoin" {
@@ -583,6 +637,14 @@ fn derive(
                 continue;
             };
             if debit < amount(row) || debit > total {
+                continue;
+            }
+            let required = if debit == total {
+                weights.iter().sum()
+            } else {
+                debit
+            };
+            if !cover_debit(&weights, &mut shares, required) {
                 continue;
             }
             if debit < total {

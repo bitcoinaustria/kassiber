@@ -156,11 +156,10 @@ fn a_rowless_balanced_wallet_traces_a_long_chain_through_the_other_wallet() {
     assert!(source_funds::resolved_pairs(&rows, &[], &resolved).is_empty());
 }
 
-#[test]
-fn allocating_a_fee_cannot_reduce_the_debit_below_principal() {
+fn payment(inputs: &[i64], principal: i64, fee: i64) -> Vec<source_funds::StructuralPair> {
     let mut rows = Vec::new();
     let mut vin = Vec::new();
-    for (n, sats) in [400060, 599939, 1].into_iter().enumerate() {
+    for (n, &sats) in inputs.iter().enumerate() {
         let id = format!("{:064x}", n + 1);
         rows.push(observed(
             &id,
@@ -172,18 +171,41 @@ fn allocating_a_fee_cannot_reduce_the_debit_below_principal() {
         ));
         vin.push(input(&id, 0, sats));
     }
+    let change = inputs.iter().sum::<i64>() - principal - fee;
     let mut spend = observed(
         "send",
         &"f".repeat(64),
-        -491000,
+        -principal,
         false,
         json!(vin),
-        json!([{"scriptpubkey":OWN,"value":508999},{"scriptpubkey":OTHER,"value":491000}]),
+        json!([{"scriptpubkey":OWN,"value":change},{"scriptpubkey":OTHER,"value":principal}]),
     );
-    spend["fee"] = json!(1000);
+    spend["fee"] = json!(fee * 1000);
     spend["observation_quantity_hash"] = json!(evidence::observed_hash(&spend).unwrap().0);
     rows.push(spend);
-    let pairs = source_funds::resolved_pairs(&rows, &[], &source_funds::Resolved::default());
+    source_funds::resolved_pairs(&rows, &[], &source_funds::Resolved::default())
+}
+
+#[test]
+fn rounding_does_not_discard_the_input_needed_to_cover_the_fee() {
+    for fee in [4000, 4001, 4002] {
+        let pairs = payment(&[4001, 2], 1, fee);
+        assert_eq!(pairs.len(), if fee == 4000 { 1 } else { 2 });
+        assert_eq!(pairs.iter().map(|p| p.allocation).sum::<i128>(), 1000);
+        assert_eq!(
+            pairs.iter().map(|p| p.from_allocation).sum::<i128>(),
+            i128::from(fee + 1) * 1000
+        );
+        for (pair, capacity) in pairs.iter().zip([4_001_000, 2_000]) {
+            assert!((1..=pair.from_allocation).contains(&pair.allocation));
+            assert!(pair.from_allocation <= capacity);
+        }
+    }
+}
+
+#[test]
+fn allocating_a_fee_cannot_reduce_the_debit_below_principal() {
+    let pairs = payment(&[400060, 599939, 1], 491000, 1);
     assert_eq!(pairs.len(), 3);
     assert_eq!(pairs.iter().map(|p| p.allocation).sum::<i128>(), 491000000);
     assert_eq!(
