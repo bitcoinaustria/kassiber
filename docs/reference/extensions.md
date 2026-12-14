@@ -74,9 +74,20 @@ conversion, basis calculation, tax classification or estimate for missing data.
 
 ## Native desktop pages
 
-Open **Settings → Extensions → Inspect package**. Pick the release Wasm file
-from the example above. Compare its SHA-256 with a digest you trust. Inspection
-checks the package without executing the handler. Select **Portfolio statement**,
+Open **Settings → Extensions → Import extension**. Pick the release Wasm file
+from the example above. Kassiber warns about malicious extensions before you
+select a file and again before opening it. Import reads the package into
+memory and checks its format without running the handler.
+
+The package supplies its own ID, version and publisher. Anyone can claim a
+familiar name. Compare the SHA-256 calculated by Kassiber with a digest from
+an independent, trusted source. Check which data the desktop actions could
+receive, including whether they can request fields across an entire history.
+Choose **Cancel** if unsure. **Open despite risk** makes the controls available
+for this session only. It grants no data access and runs no action. A package
+with only CLI actions cannot be opened here.
+
+Select **Portfolio statement**,
 choose [statement.csv](../../extensions/portfolio/statement.csv) and press
 **Run locally**. The host calculates positions and shows them in the desktop.
 Only the selected bytes reach the guest. The filename stays in the picker UI.
@@ -338,8 +349,8 @@ This operation does not securely wipe a device or reverse a ledger handoff.
 Uniqueness checks cover live records only. Never reuse an erased invoice
 number or sale key. Check retention requirements before erasing records.
 
-On desktop, inspect a candidate with a `probe` action, check its hash and
-choose **Upgrade history**. Select the original and a new destination.
+On desktop, import a candidate with a `probe` action, check its hash and
+open it for this session. Choose **Upgrade history**. Select the original and a new destination.
 Preview the schemas, choose **Check compatibility**, review the copy summary
 and choose **Save encrypted copy**. For the CLI, install the candidate and run
 `ext upgrade --directory DIR --sha256 NEW --state OLD --destination COPY --passphrase-fd 3`.

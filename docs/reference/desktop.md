@@ -32,7 +32,10 @@ workflows and [machine-output.md](machine-output.md) for the JSON envelope
 contract the shell consumes through the daemon.
 
 **Settings → Extensions** runs [native extension pages](extensions.md#native-desktop-pages).
-Inspect a local Wasm package, verify its digest and choose a page. A form
+Choose **Import extension** to inspect a local Wasm file. Read the warning,
+compare the hash with a trusted source and review possible access. Choose
+**Cancel** to discard it or **Open despite risk** to show the extension's
+controls for this session. Neither action runs the extension. A form
 shares only the displayed form values, one selected file or no input. The
 page cannot open the book or initiate network access. The extension supplies
 its own labels and results, which remain in their original language.

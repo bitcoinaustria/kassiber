@@ -15,6 +15,7 @@ use crate::ui::button::{Size, Variant, button};
 
 mod manage;
 mod records;
+mod review;
 const TAG: &str = "settings.extensions";
 
 #[derive(Deserialize)]
@@ -28,6 +29,7 @@ pub(super) struct State {
     manage: Option<manage::Manage>,
     history: records::History,
     module: String,
+    pending: Option<review::Pending>,
     package: Option<Package>,
     selected: String,
     edits: [TextEdit; MAX_FIELDS],
@@ -159,7 +161,13 @@ fn read_file(path: &Path, limit: usize) -> Option<String> {
 }
 
 fn pick(app: &mut App, tx: &mut Tx, module: bool) {
-    if !active(app) {
+    let st = &app.settings.extensions;
+    if !active(app)
+        || st.ticket.is_some()
+        || st.picking.is_some()
+        || st.pending.is_some()
+        || (!module && st.package.is_none())
+    {
         return;
     }
     let token = Arc::new(());
@@ -199,6 +207,7 @@ fn pick(app: &mut App, tx: &mut Tx, module: bool) {
             }
             if module {
                 *st = State::default();
+                a.settings.select = None;
             } else {
                 st.history.review = None;
                 st.file = None;
@@ -251,19 +260,7 @@ pub(super) fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         if r.error.is_none()
             && let Ok(pkg) = serde_json::from_value::<Package>(r.data.clone())
         {
-            st.selected = pkg
-                .manifest
-                .actions
-                .iter()
-                .find(|a| {
-                    a.page.is_some()
-                        || (pkg.manifest.records.is_some()
-                            && a.input == Scope::Journal
-                            && a.name != "probe")
-                })
-                .map(|a| a.name.clone())
-                .unwrap_or_default();
-            st.package = Some(pkg);
+            st.pending = Some(review::Pending::new(pkg));
         } else {
             st.module.clear();
             st.error = Some("settings:extensions.inspectError");
@@ -299,6 +296,9 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(m) = &st.manage {
         return manage::view(app, tk, layer, m, idle);
     }
+    if let Some(pending) = &st.pending {
+        return pending.view(app, tk);
+    }
     let mut actions = vec![];
     if !st.module.is_empty() || !idle {
         actions.push(
@@ -317,42 +317,50 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }),
         );
     }
-    if idle {
+    if idle && st.package.is_none() {
         actions.push(
             button(
                 tk,
                 "ext-inspect",
-                Variant::Outline,
+                Variant::Default,
                 Size::Sm,
-                None,
+                Some(&crate::icons::FILE_UP),
                 &t("settings:extensions.inspect"),
                 true,
             )
             .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, true)),
         );
     }
-    let mut g = group().row(srow(
-        app,
-        tk,
-        t("settings:extensions.local"),
-        desc(tk, t("settings:extensions.limits")),
-        actions,
-    ));
+    let mut g = if let Some(pkg) = &st.package {
+        group()
+            .row(srow(
+                app,
+                tk,
+                t("settings:extensions.session"),
+                desc(
+                    tk,
+                    format!("{} · {}", pkg.manifest.id, pkg.manifest.version),
+                ),
+                actions,
+            ))
+            .row(review::digest(tk, pkg))
+    } else {
+        group().row(srow(
+            app,
+            tk,
+            t("settings:extensions.local"),
+            desc(tk, t("settings:extensions.limits")),
+            actions,
+        ))
+    };
     if idle {
         g = g.row(manage::entry(app, tk));
     }
-    if let Some(pkg) = &st.package {
-        let m = &pkg.manifest;
-        g = g
-            .row(para(tk, t("settings:extensions.warning"), amber_soft(tk)))
-            .row(para(
-                tk,
-                format!("{} · {} · {}", m.id, m.version, m.publisher),
-                tk.fg,
-            ))
-            .row(para(tk, format!("SHA-256  {}", pkg.sha256), tk.muted_fg));
-    }
-    let mut body = col().w_full().gap(tk.r(1.0)).child(g.build(app, tk));
+    let mut body = col()
+        .w_full()
+        .gap(tk.r(1.0))
+        .child(review::warning(tk, st.package.is_some()))
+        .child(g.build(app, tk));
     if let Some(pkg) = &st.package {
         if let Some(action) = st.record_action() {
             body = body.child(records::view(app, tk, layer, idle, action));
@@ -554,6 +562,20 @@ fn results(app: &App, tk: &Tk, result: &PageResult) -> El {
     body
 }
 
+/// Synthetic import review. No module is loaded or run.
+#[cfg(test)]
+pub(super) fn review_scene(a: &mut App) {
+    super::open_scene(a, super::EXTENSIONS);
+    a.settings.extensions.module = "AA==".into();
+    a.settings.extensions.pending = Some(review::Pending::new(Package {
+        sha256: "a7".repeat(32),
+        manifest: serde_json::from_str(include_str!(
+            "../../../../extensions/invoicing/extension.json"
+        ))
+        .unwrap(),
+    }));
+}
+
 /// Synthetic page for the offline scene checker. No module is loaded or run.
 #[cfg(test)]
 pub(super) fn form_scene(a: &mut App) {
@@ -626,7 +648,7 @@ mod tests {
         tests::{answer, inject_ticket, quiet_app},
     };
 
-    fn inspected() -> App {
+    fn pending() -> App {
         let mut a = quiet_app();
         a.prefs.privacy = Privacy::Normal;
         super::super::open_index(&mut a, super::super::EXTENSIONS);
@@ -646,10 +668,58 @@ mod tests {
             json!({"sha256":"pin","manifest": manifest}),
         );
         a.pump();
-        assert_eq!(a.settings.extensions.selected, "convert");
+        assert!(a.settings.extensions.pending.is_some());
+        assert!(a.settings.extensions.package.is_none());
+        assert!(a.settings.extensions.selected.is_empty());
         assert!(a.read(kind).is_none());
         assert!(a.sent.iter().all(|(k, _)| k != "ui.extensions.run"));
         a
+    }
+
+    fn inspected() -> App {
+        let mut a = pending();
+        let token = a
+            .settings
+            .extensions
+            .pending
+            .as_ref()
+            .unwrap()
+            .token
+            .clone();
+        review::accept(&mut a, &token);
+        assert_eq!(a.settings.extensions.selected, "convert");
+        assert!(a.settings.extensions.pending.is_none());
+        assert!(a.sent.iter().all(|(k, _)| k != "ui.extensions.run"));
+        a
+    }
+
+    #[test]
+    fn pending_import_is_inert_and_confirmation_is_specific_to_one_selection() {
+        let mut a = pending();
+        let token = a
+            .settings
+            .extensions
+            .pending
+            .as_ref()
+            .unwrap()
+            .token
+            .clone();
+        let st = &mut a.settings.extensions;
+        st.selected = "count".into();
+        st.file = Some(("fixture".into(), "YQ==".into()));
+        run(&mut a);
+        assert!(a.sent.iter().all(|(k, _)| k != "ui.extensions.run"));
+        a.prefs.privacy = Privacy::HideAmounts;
+        review::accept(&mut a, &token);
+        assert!(a.settings.extensions.package.is_none());
+        super::super::step(&mut a);
+        assert!(a.settings.extensions.pending.is_none());
+        assert!(a.settings.extensions.module.is_empty());
+
+        let mut b = pending();
+        review::accept(&mut b, &token);
+        assert!(b.settings.extensions.package.is_none());
+        assert!(b.settings.extensions.pending.is_some());
     }
 
     #[test]

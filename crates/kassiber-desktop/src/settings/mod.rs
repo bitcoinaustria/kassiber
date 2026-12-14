@@ -1316,6 +1316,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-terminal", |a| open_scene(a, TERMINAL)),
     ("settings-extensions", |a| open_scene(a, EXTENSIONS)),
     #[cfg(test)]
+    ("settings-extension-review", extensions::review_scene),
+    #[cfg(test)]
     ("settings-extension-form", extensions::form_scene),
     #[cfg(test)]
     ("settings-extension-record", extensions::record_scene),
