@@ -61,6 +61,17 @@ impl Cut<'static> {
 }
 
 impl Cut<'_> {
+    /// Calendar date used by the desktop capital gains report.
+    pub fn date(&self, raw: &str) -> Result<String> {
+        if let Some(book) = &self.book {
+            return crate::tax_years::book_year(book, raw).map(|(_, date)| date);
+        }
+        if let Some(zone) = self.zone {
+            calendar::local(raw, zone).map(|(_, d)| d)
+        } else {
+            Ok(raw.chars().take(10).collect())
+        }
+    }
     /// The year a stored instant belongs to; `None` when a timestamp-year
     /// cut cannot read a year from it.
     pub fn year(&self, raw: &str) -> Result<Option<i64>> {

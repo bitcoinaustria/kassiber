@@ -6765,12 +6765,12 @@
   {
     "id": "exit-semantics-version",
     "file": "crates/store/src/semantics.rs",
-    "find": "JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 10",
+    "find": "JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 11",
     "replace": "JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 2",
     "expect_failing": [
       "global_version_refuses_older_stamps_even_with_a_lower_requirement"
     ],
-    "rule": "Only the current version-10 calculations satisfy the journal stamp; a version-2 writer lacks 8f's semantics, the same-time order and the price-currency hold."
+    "rule": "Only version 11 satisfies the current stamp. Version 2 lacks the same-time order, price-currency hold and rate age limit."
   },
   {
     "id": "exit-semantics-required",

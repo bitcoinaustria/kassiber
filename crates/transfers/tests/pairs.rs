@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 mod support;
 
 use kassiber_envelope::{dict, get, py_str, s};
@@ -81,7 +83,10 @@ fn component_reviews_match_python_complete_database_rows_and_refusals() {
 }
 #[test]
 fn gap_reviews_match_python_complete_database_rows_and_refusals() {
-    run_sequences(include_str!("gaps.json"));
+    run_sequences_with_fixture(
+        include_str!("gaps.json"),
+        rate_age::fixture(include_str!("gaps.json")),
+    );
 }
 #[test]
 fn gap_apply_rolls_back_late_failure_and_preserves_outer_transaction() {
@@ -277,7 +282,10 @@ fn a_gap_residual_classifies_as_an_attested_network_fee() {
 }
 
 fn run_sequences(input: &str) {
-    let fixture = kassiber_pytext::loads(input).unwrap();
+    run_sequences_with_fixture(input, kassiber_pytext::loads(input).unwrap());
+}
+
+fn run_sequences_with_fixture(input: &str, fixture: Value) {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(dir.path(), None).unwrap();
     let c = book.connection();

@@ -51,7 +51,9 @@ pub(crate) trait Matching: Sync {
 pub(crate) fn method(method: MethodName) -> Option<&'static dyn Matching> {
     match method {
         MethodName::MovingAverageFifoPeriod => Some(&MovingAverageFifoPeriod),
-        MethodName::UkShareMatching => Some(&crate::share_matching::UkShareMatching),
+        MethodName::UkShareMatching => Some(&crate::share_matching::UkShareMatching(
+            crate::share_matching::WINDOW_DAYS,
+        )),
         MethodName::JpTotalAverage => Some(&JpAverage { total: true }),
         MethodName::JpMovingAverage => Some(&JpAverage { total: false }),
         MethodName::Fifo
@@ -125,6 +127,10 @@ fn round_up_yen(value: &Decimal) -> EngineResult<Decimal> {
     Ok(value.quantize(0, &Context::new(32, Rounding::Ceiling))?)
 }
 
+pub(crate) fn annual_average(asset: &PreparedAsset, country: Country) -> EngineResult<Matched> {
+    JpAverage { total: true }.calculate(asset, country)
+}
+
 impl Matching for JpAverage {
     fn compute(
         &self,
@@ -142,19 +148,20 @@ impl Matching for JpAverage {
                 "Accounting method '{name}' averages over every wallet: choose the global pool scope"
             )));
         }
-        let Country::Rules(rules) = country else {
+        let Country::Rules(_) = country else {
             return Err(EngineError::value(format!(
                 "Accounting method '{name}' needs a registry country's calendar"
             )));
         };
+        self.calculate(asset, country)
+    }
+}
+
+impl JpAverage {
+    fn calculate(&self, asset: &PreparedAsset, country: Country) -> EngineResult<Matched> {
         let entries = &asset.entries;
         let lots = &asset.lots;
-        let year = |index: usize| -> EngineResult<i32> {
-            Ok(kassiber_tax_countries::years::tax_year(
-                rules.local_date(&entries[index].ts)?,
-                rules.tax_year_start,
-            ))
-        };
+        let year = |index: usize| country.tax_year(&entries[index].ts);
         // Each disposal's cost, by its position in the events.
         let disposals: Vec<usize> = (0..asset.events.len())
             .filter(|&at| !entries[asset.events[at]].is_earning())

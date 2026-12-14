@@ -42,7 +42,7 @@
   {
     "id": "store-semantics-version",
     "file": "crates/store/src/semantics.rs",
-    "find": "pub const JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 10;",
+    "find": "pub const JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 11;",
     "replace": "pub const JOURNAL_CALCULATION_SEMANTICS_VERSION: i64 = 7;",
     "expect_failing": [
       "global_version_refuses_older_stamps_even_with_a_lower_requirement"

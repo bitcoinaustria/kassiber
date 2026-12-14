@@ -232,7 +232,7 @@ pub fn auto_price(
     profile_id: &str,
     fiat_currency: &str,
 ) -> Result<usize, AppError> {
-    crate::prebuild::auto_price_transactions_from_rates_cache(
+    crate::prebuild::refresh_cached_prices(
         conn,
         &crate::prebuild::PricingScope {
             profile_id,

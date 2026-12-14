@@ -252,6 +252,9 @@ pub struct AcquisitionOut {
 /// An `income`, `disposal`, `fee`, or `transfer_fee` entry.
 #[derive(Clone, Debug, Serialize)]
 pub struct RealizedOut {
+    /// Native replay only. The wire ledger groups sales, gifts and donations as disposals.
+    #[serde(skip)]
+    pub is_sale: bool,
     pub entry_type: EntryType,
     /// The taxable event's row; a transfer fee's out row.
     pub row: String,

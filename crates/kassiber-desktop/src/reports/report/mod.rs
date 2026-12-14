@@ -319,7 +319,7 @@ fn step(app: &mut App) -> bool {
     if app.route.path() != "/reports" {
         return false;
     }
-    let mut changed = false;
+    let mut changed = super::books::settings::sale::dismiss_stale(app);
     // A book switch drops the per-book state (a running export keeps its outcome).
     let book = app
         .read("ui.profiles.snapshot")
@@ -1258,7 +1258,10 @@ pub fn run_ln(app: &mut App, connection: &str) {
     );
 }
 
-pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.reports.books.form.sale.is_some() {
+        return super::books::on_key(app, ev, tx);
+    }
     if matches!(ev.key, rune::Key::Escape) && app.reports.report.popup.is_some() {
         app.reports.report.popup = None;
         return true;
@@ -1270,7 +1273,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }
-    view::page(app, cx, tk, layer)
+    if let Some(page) = super::books::settings::optimisation::page(app, cx, tk, layer) {
+        return page;
+    }
+    let body = view::page(app, cx, tk, layer);
+    if app.reports.books.form.sale.is_some() {
+        super::books::settings::mount(app, tk, layer);
+    }
+    body
 }
 
 // ---- Scenes ---------------------------------------------------------------------------------

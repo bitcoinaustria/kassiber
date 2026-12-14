@@ -193,7 +193,7 @@ $ daemon
 - journal_account_holdings: id=t:"zero" | workspace_id=t:"ws" | profile_id=t:"p" | account_id=NULL | account_code=NULL | account_label=t:"Fallback" | asset=t:"BTC" | quantity=i:0 | cost_basis=r:5.0 | created_at=t:"fixed"
 - journal_custody_decisions: decision_id=t:"00000000000000000000000000000000000000000000000000000000… [966 bytes fnv128 181bafffd4f91b5403ae71c7bdd17f1c]
 - journal_custody_decisions: decision_id=t:"00000000000000000000000000000000000000000000000000000000… [973 bytes fnv128 83c43e1bdb8a0882a355135f5f359cd6]
-… [24565 bytes, 63 lines fnv128 2e371e9efb776f31216300b97f488135]
+… [24565 bytes, 63 lines fnv128 c109ee30e4c0328b46ed1d1efd69cb5f]
 # fixture reports
 $ daemon
 > #0
@@ -221,7 +221,7 @@ $ daemon
 - journal_account_holdings: id=t:"negative" | workspace_id=t:"ws" | profile_id=t:"p" | account_id=NULL | account_code=NULL | account_label=t:"Fallback" | asset=t:"BTC" | quantity=i:-1 | cost_basis=r:5.0 | created_at=t:"fixed"
 - journal_account_holdings: id=t:"zero" | workspace_id=t:"ws" | profile_id=t:"p" | account_id=NULL | account_code=NULL | account_label=t:"Fallback" | asset=t:"BTC" | quantity=i:0 | cost_basis=r:5.0 | created_at=t:"fixed"
 - journal_custody_decisions: decision_id=t:"00000000000000000000000000000000000000000000000000000000… [966 bytes fnv128 181bafffd4f91b5403ae71c7bdd17f1c]
-… [26199 bytes, 65 lines fnv128 51417d71f2de4aed38f08889242f9d69]
+… [26199 bytes, 65 lines fnv128 b41c804e187f53a14443597d136090f7]
 # fixture reports
 $ daemon
 > #0

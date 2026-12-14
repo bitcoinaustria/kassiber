@@ -19,6 +19,15 @@
 //! The Tauri dialog (Books.tsx `RenameProfileDialog`) has name, region, method and scope only,
 //! with a region-switch confirmation; this one replaces that confirmation with the preview.
 
+mod comparison;
+pub(crate) mod optimisation;
+mod profile;
+pub(crate) mod sale;
+pub(super) use comparison::preview as preview_comparison;
+pub(super) use comparison::toggle_entries;
+pub(crate) use comparison::{Tab, show_tab};
+pub(crate) use profile::{Panel, reveal as reveal_profile};
+
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use serde_json::{Map, Value, json};
@@ -43,6 +52,11 @@ const CUSTOM: &str = "__custom__";
 /// The dialog's form (`app.reports.books.form`).
 #[derive(Default)]
 pub struct Form {
+    tab: Tab,
+    pub(crate) sale: Option<sale::State>,
+    loading: Option<crate::app::Ticket>,
+    pub(super) panel: Option<Panel>,
+    comparison: comparison::State,
     pub profile_id: String,
     pub ws: String,
     /// The saved settings (`ui.profiles.settings`); None while they load.
@@ -54,6 +68,7 @@ pub struct Form {
     pub country: String,
     pub currency: TextEdit,
     pub days: TextEdit,
+    pub age: TextEdit,
     pub method: String,
     pub pool: String,
     /// The disposal order (`taxable_first` / `tax_free_first`); empty where the country has
@@ -90,9 +105,7 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     b.popup = None;
     b.error = None;
     b.submitting = false;
-    let mut n = TextEdit::new(name);
-    n.focused = true;
-    b.name = n;
+    b.name = TextEdit::new(name);
     b.form = Form {
         profile_id: profile_id.to_owned(),
         ws: ws.to_owned(),
@@ -105,11 +118,18 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     if let Some(s) = b.cache.get(profile_id).cloned() {
         seed(app, s);
     }
-    app.send(
+    load_settings(app);
+}
+
+fn load_settings(app: &mut App) {
+    let profile_id = app.reports.books.form.profile_id.clone();
+    form(app).load_error = None;
+    let ticket = app.send_ticket(
         "ui.profiles.settings",
-        json!({"profile_id": profile_id}),
+        json!({"profile_id": profile_id,"include_wallets":true}),
         "reports.books.form_settings",
     );
+    form(app).loading = Some(ticket);
 }
 
 /// Opens the active book's settings as Settings › Book: the same form and review, without the
@@ -199,6 +219,12 @@ fn seed(app: &mut App, s: Settings) {
     let old = f.base.as_ref().map(seeded);
     // A field takes the new value when there was no earlier read or it still shows the old one.
     let first = old.is_none();
+    if f.base
+        .as_ref()
+        .is_none_or(|o| f.age.text == o.max_rate_age.to_string())
+    {
+        f.age = te(&s.max_rate_age.to_string());
+    }
     let untouched = |shown: bool| first || shown;
     if untouched(old.as_ref().is_some_and(|o| f.country == o.country)) {
         f.country = new.country.clone();
@@ -233,6 +259,12 @@ fn seed(app: &mut App, s: Settings) {
     }
     if untouched(old.as_ref().is_some_and(|o| f.rails == o.rails)) {
         f.rails = new.rails;
+    }
+    if f.base
+        .as_ref()
+        .is_some_and(|old| old.input_version != s.input_version)
+    {
+        f.comparison = comparison::State::default();
     }
     f.base = Some(s);
     f.load_error = None;
@@ -275,6 +307,11 @@ fn fallback_choices(base: &Settings, code: &str) -> Settings {
         } else {
             None
         },
+        input_version: base.input_version.clone(),
+        history: vec![],
+        variants: vec![],
+        wallets: Default::default(),
+        max_rate_age: base.max_rate_age,
         long_term_days_editable: c.long_term == LongTerm::Days,
         method: c.default_method.to_owned(),
         methods: c.methods.iter().map(|s| s.to_string()).collect(),
@@ -462,6 +499,16 @@ pub fn review(app: &mut App) {
         None
     };
     let zone = (!switched && c.timezones.len() > 1).then(|| f.zone.clone());
+    let age = f
+        .age
+        .text
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|v| (1..=1440).contains(v));
+    if age.is_none() {
+        invalid.push("age");
+    }
     let values = sm::Values {
         country: f.country.clone(),
         currency,
@@ -481,16 +528,21 @@ pub fn review(app: &mut App) {
     let b = &mut app.reports.books;
     b.form.invalid = invalid.clone();
     if !invalid.is_empty() {
+        b.form.panel = Some(Panel::invalid(invalid[0]));
         b.error = Some(t(match invalid[0] {
             "name" => "onboarding:books.renameProfile.errorEmptyName",
             "currency" => "onboarding:books.settings.currency.invalid",
+            "age" => "onboarding:books.settings.ageHelp",
             "days" => "onboarding:books.settings.holding.invalid",
             _ => "onboarding:books.settings.taxYear.customInvalid",
         }));
         return;
     }
     b.error = None;
-    let changes = sm::changes(&base, &values);
+    let mut changes = sm::changes(&base, &values);
+    if let Some(minutes) = age.filter(|n| *n != base.max_rate_age) {
+        changes.insert("max_rate_age_minutes".into(), json!(minutes));
+    }
     b.form.rename = rename.clone();
     if changes.is_empty() {
         match rename {
@@ -505,6 +557,9 @@ pub fn review(app: &mut App) {
             None => super::dialogs::close(app),
         }
         return;
+    }
+    if !base.input_version.is_null() {
+        changes.insert("expected_input_version".into(), base.input_version.clone());
     }
     app.reports.books.form.pending = changes.clone();
     let args = sm::update_args(&base.profile_id, &changes, true, &app.expected_scope());
@@ -556,8 +611,22 @@ fn refusal(r: &Reply) -> String {
 
 /// This dialog's replies; true when the tag was one of them.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
+    if sale::on_reply(app, tag, r) || comparison::on_reply(app, tag, r) {
+        return true;
+    }
     match tag {
         "reports.books.form_settings" => {
+            if !app
+                .reports
+                .books
+                .form
+                .loading
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                return true;
+            }
+            form(app).loading = None;
             let mine =
                 r.data["profile_id"].as_str() == Some(app.reports.books.form.profile_id.as_str());
             match (&r.error, Settings::parse(&r.data)) {
@@ -568,6 +637,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                         .insert(s.profile_id.clone(), s.clone());
                     if mine {
                         seed(app, s);
+                        if form(app).sale.is_some() {
+                            if form(app).tab == Tab::Scenarios {
+                                comparison::preview(app);
+                            } else {
+                                sale::request_selected(app);
+                            }
+                        }
                     }
                 }
                 _ => {
@@ -664,7 +740,13 @@ fn input(
             a.reports.books.form.invalid.retain(|x| *x != which);
             a.reports.books.error = None;
         })
-        .on_submit(|a: &mut App, _: &mut Tx| review(a))
+        .on_submit(move |a: &mut App, _: &mut Tx| {
+            if which.starts_with("variant-") {
+                comparison::preview(a);
+            } else {
+                review(a);
+            }
+        })
         .build(&form_kit(tk))
         .key(key.to_owned());
     let built = match width {
@@ -847,30 +929,6 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
         !busy,
         set_country,
     )];
-    if model::is_preview(&f.country) {
-        let body = format!(
-            "{}: {}",
-            t("common:taxCountry.previewBadge"),
-            t("common:taxCountry.previewNotice")
-        );
-        fields.push(
-            col()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .role("note")
-                .label(body.clone())
-                .child(
-                    text(body)
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(tk.fg)
-                        .wrap()
-                        .w_full(),
-                ),
-        );
-    }
     let cur_label = t("onboarding:essentials.fiatCurrency");
     if c.fiat_currency_locked {
         fields.push(fact(
@@ -916,14 +974,11 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
         ));
         fields.push(note(tk, &t("onboarding:books.settings.currency.note")));
     }
-    section(
-        tk,
-        "books-set-sec-country",
-        &t("onboarding:books.settings.sections.country"),
-        None,
-        false,
-        fields,
-    )
+    col()
+        .key("books-set-sec-country")
+        .w_full()
+        .gap(tk.r(0.75))
+        .children(fields)
 }
 
 fn tax_year_section(
@@ -1093,14 +1148,11 @@ fn tax_year_section(
         };
         fields.push(note(tk, &why));
     }
-    section(
-        tk,
-        "books-set-sec-year",
-        &t("onboarding:books.settings.sections.taxYear"),
-        None,
-        false,
-        fields,
-    )
+    col()
+        .key("books-set-sec-year")
+        .w_full()
+        .gap(tk.r(0.75))
+        .children(fields)
 }
 
 /// One pool-scope choice: the radio, its name, its one-line explanation, and why it can't be
@@ -1238,14 +1290,7 @@ fn scope_option(
     r
 }
 
-fn cost_basis_section(
-    app: &App,
-    tk: &Tk,
-    layer: &mut Vec<El>,
-    f: &Form,
-    c: &Settings,
-    first: bool,
-) -> El {
+fn cost_basis_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settings) -> El {
     let busy = app.reports.books.submitting;
     let methods = method_options(f, c);
     let opts = methods
@@ -1265,37 +1310,53 @@ fn cost_basis_section(
         !busy && methods.len() > 1,
         set_method,
     )];
-    if f.country == "at" {
-        fields.push(note(
-            tk,
-            &t("onboarding:books.renameProfile.austrianMethodNote"),
-        ));
-    }
-    // Every pool is shown; the ones the country's rules don't offer say so, and a country with
-    // one legal pool marks it as the default.
+    // Only offer the scopes the region supports, retaining method-specific explanations.
     let states = sm::all_scope_states(c, &f.method);
     let legal = sm::legal_scope(c).map(str::to_owned);
     let pool_label = t("onboarding:books.settings.pool.label");
-    let mut group = col()
-        .key("books-set-pool")
-        .w_full()
-        .gap(tk.r(0.5))
-        .role("radiogroup")
-        .label(pool_label.clone())
-        .focus_group();
-    for (s, st) in &states {
-        group = group.child(scope_option(
-            app,
+    if legal.as_deref() == Some(f.pool.as_str())
+        && states
+            .iter()
+            .any(|(s, st)| *s == f.pool && *st == ScopeState::Available)
+    {
+        fields.push(fact(
             tk,
-            s,
-            st,
-            *s == f.pool,
-            &f.method,
-            &f.country,
-            legal.as_deref() == Some(s.as_str()),
+            "books-set-pool",
+            &pool_label,
+            &model::pool_scope_label(&f.pool),
         ));
+        fields.push(note(
+            tk,
+            &tr(
+                "onboarding:books.settings.pool.only",
+                &[("country", &model::region_label(&f.country))],
+            ),
+        ));
+    } else {
+        let mut group = col()
+            .key("books-set-pool")
+            .w_full()
+            .gap(tk.r(0.5))
+            .role("radiogroup")
+            .label(pool_label.clone())
+            .focus_group();
+        for (s, st) in &states {
+            if *st == ScopeState::RegionUnsupported && *s != f.pool {
+                continue;
+            }
+            group = group.child(scope_option(
+                app,
+                tk,
+                s,
+                st,
+                *s == f.pool,
+                &f.method,
+                &f.country,
+                legal.as_deref() == Some(s.as_str()),
+            ));
+        }
+        fields.push(labelled(tk, &pool_label, group));
     }
-    fields.push(labelled(tk, &pool_label, group));
     fields.push(note(tk, &t("onboarding:books.settings.pool.perCoin")));
     if c.disposal_orders.iter().any(|o| o == TAX_FREE_FIRST) {
         let (label, desc) = order_strings(&f.country);
@@ -1309,14 +1370,11 @@ fn cost_basis_section(
             flip_order,
         ));
     }
-    section(
-        tk,
-        "books-set-sec-basis",
-        &t("onboarding:books.settings.sections.costBasis"),
-        None,
-        first,
-        fields,
-    )
+    col()
+        .key("books-set-sec-basis")
+        .w_full()
+        .gap(tk.r(0.75))
+        .children(fields)
 }
 
 const TAX_FREE_FIRST: &str = "tax_free_first";
@@ -1348,9 +1406,27 @@ fn flip_order(a: &mut App) {
     .to_owned();
 }
 
+fn holding_rule(f: &Form, c: &Settings) -> String {
+    let region = model::region_label(&f.country);
+    match model::country(&f.country).map(|x| x.long_term) {
+        Some(LongTerm::MoreThanOneYear) => tr(
+            "onboarding:books.settings.holding.oneYear",
+            &[("country", &region)],
+        ),
+        Some(LongTerm::Days) => tc(
+            "onboarding:books.settings.holding.days",
+            c.long_term_days.unwrap_or(365).max(0) as usize,
+            &[],
+        ),
+        _ => tr(
+            "onboarding:books.settings.holding.never",
+            &[("country", &region)],
+        ),
+    }
+}
+
 fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -> El {
     let label = t("onboarding:essentials.longTermDays");
-    let region = model::region_label(&f.country);
     let mut fields = Vec::new();
     if c.long_term_days_editable && !switched {
         fields.push(labelled(
@@ -1371,21 +1447,7 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
         ));
         fields.push(note(tk, &t("onboarding:books.settings.holding.note")));
     } else {
-        let rule = match model::country(&f.country).map(|x| x.long_term) {
-            Some(LongTerm::MoreThanOneYear) => tr(
-                "onboarding:books.settings.holding.oneYear",
-                &[("country", &region)],
-            ),
-            Some(LongTerm::Days) => tc(
-                "onboarding:books.settings.holding.days",
-                c.long_term_days.unwrap_or(365).max(0) as usize,
-                &[],
-            ),
-            _ => tr(
-                "onboarding:books.settings.holding.never",
-                &[("country", &region)],
-            ),
-        };
+        let rule = holding_rule(f, c);
         fields.push(
             text(rule)
                 .key("books-set-holding-rule")
@@ -1398,14 +1460,11 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
             fields.push(note(tk, &t("onboarding:books.settings.afterSwitch")));
         }
     }
-    section(
-        tk,
-        "books-set-sec-holding",
-        &t("onboarding:books.settings.sections.holding"),
-        None,
-        false,
-        fields,
-    )
+    col()
+        .key("books-set-sec-holding")
+        .w_full()
+        .gap(tk.r(0.75))
+        .children(fields)
 }
 
 /// A switch row: label and description, the switch at the end.
@@ -1459,7 +1518,25 @@ fn switch_row(
 }
 
 fn review_section(app: &App, tk: &Tk, f: &Form) -> El {
+    let age_label = field_name("max_rate_age_minutes");
     let fields = vec![
+        labelled(
+            tk,
+            &age_label,
+            input(
+                app,
+                tk,
+                "books-set-age",
+                &age_label,
+                &f.age,
+                None,
+                bad(app, "age"),
+                Some(tk.r(7.0)),
+                |a| &mut form(a).age,
+                "age",
+            ),
+        ),
+        note(tk, &t("onboarding:books.settings.ageHelp")),
         switch_row(
             app,
             tk,
@@ -1472,27 +1549,27 @@ fn review_section(app: &App, tk: &Tk, f: &Form) -> El {
                 a.reports.books.form.coarse = !a.reports.books.form.coarse;
             },
         ),
-        switch_row(
-            app,
-            tk,
-            "books-set-rails",
-            &t("settings:marketData.bitcoinRails.toggleLabel"),
-            &t("settings:marketData.bitcoinRails.toggleDescription"),
-            f.rails,
-            |a| {
-                a.reports.books.error = None;
-                a.reports.books.form.rails = !a.reports.books.form.rails;
-            },
-        ),
+        col()
+            .w_full()
+            .key("set-anchor-bitcoinRails")
+            .child(switch_row(
+                app,
+                tk,
+                "books-set-rails",
+                &t("settings:marketData.bitcoinRails.toggleLabel"),
+                &t("settings:marketData.bitcoinRails.toggleDescription"),
+                f.rails,
+                |a| {
+                    a.reports.books.error = None;
+                    a.reports.books.form.rails = !a.reports.books.form.rails;
+                },
+            )),
     ];
-    section(
-        tk,
-        "books-set-sec-review",
-        &t("onboarding:books.settings.sections.review"),
-        None,
-        false,
-        fields,
-    )
+    col()
+        .key("books-set-sec-review")
+        .w_full()
+        .gap(tk.r(0.75))
+        .children(fields)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1579,6 +1656,7 @@ pub fn field_name(field: &str) -> String {
         "label"
         | "tax_country"
         | "fiat_currency"
+        | "max_rate_age_minutes"
         | "tax_long_term_days"
         | "gains_algorithm"
         | "cost_basis_pool_scope"
@@ -1804,8 +1882,14 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         t("common:actions.cancel")
     };
     let Some(base) = f.base.clone() else {
-        let title = t("onboarding:books.renameProfile.title");
-        let desc = t("onboarding:books.settings.description");
+        let (title, desc) = if f.sale.is_some() {
+            (t("reports:sale.open"), b.name.text.clone())
+        } else {
+            (
+                t("onboarding:books.renameProfile.title"),
+                t("onboarding:books.settings.description"),
+            )
+        };
         let mut body = col().w_full().gap(tk.r(1.0)).child(header(&title, &desc));
         body = match &f.load_error {
             Some(e) => body.child(error_box(tk, e)).child(
@@ -1841,7 +1925,11 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
                                 a.reports.books.form.profile_id.clone(),
                                 a.reports.books.name.text.clone(),
                             );
-                            open(a, &ws, &id, &name);
+                            if form(a).sale.is_some() {
+                                load_settings(a)
+                            } else {
+                                open(a, &ws, &id, &name);
+                            }
                         }),
                     ),
             ),
@@ -1866,6 +1954,9 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         };
         return (title, desc, body, width);
     };
+    if let Some(state) = &f.sale {
+        return sale::build(app, tk, &base, state);
+    }
     let Some(c) = choices(f) else {
         return (String::new(), String::new(), el(), width);
     };
@@ -1895,88 +1986,46 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         return (title, desc, body, width);
     }
     let title = t("onboarding:books.renameProfile.title");
-    let desc = t("onboarding:books.settings.description");
-    // Wide enough, the sections sit in two columns (the book, its country and tax year; the cost
-    // basis, holding period and review options), so the form fits a screen instead of a long
-    // scroll; a narrow window keeps one column.
+    let desc = format!(
+        "{} · {} · {}",
+        base.label,
+        model::region_label(&base.tax_country),
+        base.fiat_currency
+    );
     let win_w = if app.shell.window_w > 0.0 {
         app.shell.window_w
     } else {
         1440.0
     };
     let wide = !page && win_w >= tk.r(66.0);
-    let width = if wide { tk.r(62.0) } else { width };
-    let mut body = col().w_full().gap(tk.r(1.25)).child(header(&title, &desc));
-    let name_label = t("onboarding:books.renameProfile.nameLabel");
-    // The name needs no section heading of its own ("Book" over "Book name").
-    let name_field = col().key("books-set-sec-book").w_full().child(labelled(
-        tk,
-        &name_label,
-        input(
-            app,
-            tk,
-            "books-set-name",
-            &name_label,
-            &b.name,
-            None,
-            bad(app, "name"),
-            None,
-            |a| &mut a.reports.books.name,
-            "name",
-        ),
-    ));
-    // On Settings › Book a search result scrolls to its section (`settings::search`).
-    let anchored = |anchor: &str, e: El| -> El {
-        if page {
-            col().key(format!("set-anchor-{anchor}")).w_full().child(e)
-        } else {
-            e
-        }
-    };
-    let left = col()
-        .gap(tk.r(1.25))
-        .child(name_field)
-        .child(anchored(
-            "bookCountry",
-            country_section(app, tk, inner, f, &c),
-        ))
-        .child(anchored(
-            "bookTaxYear",
-            tax_year_section(app, tk, inner, f, &c, switched),
-        ));
-    if wide {
-        let right = col()
-            .gap(tk.r(1.25))
-            .child(cost_basis_section(app, tk, inner, f, &c, true))
-            .child(holding_section(app, tk, f, &c, switched))
-            .child(review_section(app, tk, f));
-        body = body.child(
-            row()
-                .key("books-set-columns")
-                .w_full()
-                .gap(tk.r(2.0))
-                .items_start()
-                .child(left.grow(1.0).w(0.0).min_w(0.0))
-                .child(right.grow(1.0).w(0.0).min_w(0.0)),
-        );
-    } else {
-        body = body.child(left.w_full()).child(
-            col()
-                .w_full()
-                .gap(tk.r(1.25))
-                .child(anchored(
-                    "bookCostBasis",
-                    cost_basis_section(app, tk, inner, f, &c, false),
-                ))
-                .child(anchored(
-                    "bookHolding",
-                    holding_section(app, tk, f, &c, switched),
-                ))
-                .child(anchored("coarsePricingReview", review_section(app, tk, f))),
-        );
+    let width = if wide { tk.r(48.0) } else { width };
+    let mut body = col().key("books-settings-form").w_full().gap(tk.r(1.25));
+    if !page {
+        body = body.child(header(&title, &desc));
     }
+    if model::is_preview(&f.country) {
+        body = body.child(note(
+            tk,
+            &format!(
+                "{} · {}",
+                t("common:taxCountry.previewBadge"),
+                t("common:taxCountry.previewNotice")
+            ),
+        ));
+    }
+    if f.country == "at" {
+        body = body.child(note(
+            tk,
+            &t("onboarding:books.renameProfile.austrianMethodNote"),
+        ));
+    }
+    body = body.child(profile::rows(app, tk, inner, &c, switched));
     if let Some(e) = &b.error {
         body = body.child(error_box(tk, e));
+    }
+    let changed = profile::settings_changed(app, &base);
+    if !changed && b.name.text.trim() == base.label && !b.submitting {
+        return (title, desc, body, width);
     }
     let loading_choices = switched
         && f.choices
@@ -1987,7 +2036,11 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         tk,
         &cancel_label,
         cancel,
-        &t("onboarding:books.settings.reviewChanges"),
+        &t(if changed {
+            "onboarding:books.settings.reviewChanges"
+        } else {
+            "onboarding:books.renameProfile.submit"
+        }),
         review,
         !loading_choices,
     ));
@@ -1997,11 +2050,25 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let mut inner: Vec<El> = Vec::new();
     let (title, desc, body, width) = build(app, tk, &mut inner, false);
+    // Centre the sale on its actual contents. The dialog keeps the position
+    // of its first layout, which otherwise belongs to a small loading spinner.
+    let key = if app
+        .reports
+        .books
+        .form
+        .sale
+        .as_ref()
+        .is_some_and(sale::loading)
+    {
+        "books-sale-loading"
+    } else {
+        "books-settings"
+    };
     kit::dialog_scroll(
         app,
         tk,
         layer,
-        "books-settings",
+        key,
         &title,
         &desc,
         width,
@@ -2026,11 +2093,11 @@ pub fn page_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut inner: Vec<El> = Vec::new();
     let (_, desc, body, _) = build(app, tk, &mut inner, true);
     layer.extend(inner);
-    let mut page = col()
-        .key("books-settings-page")
-        .w_full()
-        .gap(tk.r(1.25))
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    let mut page = col().key("books-settings-page").w_full().gap(tk.r(1.25));
+    let f = &app.reports.books.form;
+    if f.preview.is_some() || f.base.is_none() {
+        page = page.child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    }
     // Rows priced from a coarse daily rate while the review is off: worth knowing before
     // turning it on (the count Market data showed when the switch lived there).
     let coarse = app
@@ -2083,6 +2150,25 @@ mod reseed_tests {
             timezone: "UTC".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn search_and_invalid_inputs_reveal_the_matching_editor_and_keep_the_draft() {
+        let mut a = crate::app::tests::quiet_app();
+        let base = saved("FIFO");
+        a.reports.books.name = te("Demo");
+        seed(&mut a, base.clone());
+        assert!(!profile::settings_changed(&a, &base));
+        reveal_profile(&mut a, "bitcoinRails");
+        assert!(form(&mut a).panel == Some(Panel::Review));
+        reveal_profile(&mut a, "bookCostBasis");
+        assert!(form(&mut a).panel == Some(Panel::Basis));
+        form(&mut a).currency = te("X");
+        assert!(profile::settings_changed(&a, &base));
+        review(&mut a);
+        assert!(form(&mut a).panel == Some(Panel::Country));
+        assert_eq!(form(&mut a).currency.text, "X");
+        assert!(a.pending.is_empty());
     }
 
     /// A fresh read after an outside change (the CLI set HIFO) refreshes untouched controls, so

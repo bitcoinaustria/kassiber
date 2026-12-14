@@ -28,6 +28,12 @@ fn vectors() -> &'static Json {
     })
 }
 
+fn expected_rows(case: &Json) -> Value {
+    let mut after = py(&case["after"]).unwrap();
+    crate::publication::testbook::rate_age_stamp(&py(&case["before"]).unwrap(), &mut after);
+    after
+}
+
 fn replay(case: &Json, fail: Option<&str>) -> (Value, Connection, Value) {
     let mut conn = load(&py(&case["before"]).unwrap());
     let before = snapshot(&conn);
@@ -130,7 +136,7 @@ fn publication_books_match_python_fixture_and_sequence_rounds() {
         }
         assert_eq!(
             text(&snapshot(&conn)),
-            text(&py(&case["after"]).unwrap()),
+            text(&expected_rows(case)),
             "{name} rows"
         );
     }
@@ -316,10 +322,7 @@ fn publication_rolls_back_at_every_row_write_including_cascades_and_reports() {
         let mut success = load(&initial);
         watch_writes(&success, 0);
         run(&mut success).unwrap();
-        assert_eq!(
-            text(&snapshot(&success)),
-            text(&py(&case["after"]).unwrap())
-        );
+        assert_eq!(text(&snapshot(&success)), text(&expected_rows(case)));
         let trace = write_trace(&success);
         let mut conn = load(&initial);
         let before = text(&snapshot(&conn));

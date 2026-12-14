@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 #[path = "support/source_funds_mutations.rs"]
 mod support;
 use kassiber_envelope::{get, set};
@@ -6,7 +8,10 @@ use kassiber_store::{rusqlite::Connection, Book};
 use support::{dump, encode, outcome, text, value};
 
 fn fixture() -> Value {
-    kassiber_pytext::loads(include_str!("data/source_funds_batch.json")).unwrap()
+    kassiber_pytext::loads(&rate_age::current_sql(include_str!(
+        "data/source_funds_batch.json"
+    )))
+    .unwrap()
 }
 fn seed(conn: &Connection, fixture: &Value) {
     conn.execute_batch("BEGIN").unwrap();

@@ -1,4 +1,6 @@
 #![cfg(feature = "test-harness")]
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, get, py_str, s, set, AppError};
 use kassiber_journals::review_workflow::{self, Apply, Error};
 use kassiber_pyjson::Value;
@@ -81,7 +83,7 @@ fn scope() -> Scope<'static> {
 }
 fn fixtures() -> &'static Value {
     static FIXTURE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("review_apply.json")).unwrap())
+    FIXTURE.get_or_init(|| rate_age::fixture(include_str!("review_apply.json")))
 }
 fn cases(fixture: &Value) -> &[Value] {
     list(field(fixture, "cases"))

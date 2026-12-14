@@ -40,6 +40,7 @@ mod num;
 mod outputs;
 mod par;
 mod pool;
+pub mod scenarios;
 mod share_matching;
 mod swaps;
 pub mod time;
