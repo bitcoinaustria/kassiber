@@ -660,10 +660,12 @@ pub fn build_create_routes(
             {
                 r.insert("wallet_fingerprint".into(), json!(fp));
             }
-            // Lightning and plugin rails expose no addresses; a ledger takes the server's
-            // on-chain network.
+            // Ledgers and Bark history can use the server's detected Bitcoin
+            // network when their method has no network of its own.
+            let bark_source =
+                e.choice.action == "wallet_source" && e.method.payment_method_id == "BTC-ARK";
             let network = e.method.network.clone().or_else(|| {
-                if e.choice.action == "payment_ledger" {
+                if e.choice.action == "payment_ledger" || bark_source {
                     plan.detected_network.clone()
                 } else {
                     None
@@ -1016,6 +1018,39 @@ mod tests {
             json!({"store_id": CAFE, "store_name": "Café", "payment_method_id": "BTC-LN", "action": "payment_ledger", "network": "regtest"})
         );
         assert!(r[2].get("wallet").is_none());
+    }
+
+    #[test]
+    fn a_bark_source_carries_the_detected_network_for_a_saved_connection() {
+        let mut plan = read_only_plan();
+        plan.payment_methods = vec![
+            Method {
+                store_id: CAFE.into(),
+                payment_method_id: "BTC-ARK".into(),
+                enabled: false,
+                rail: "plugin".into(),
+                network: None,
+                ..method()
+            },
+            Method {
+                network: None,
+                ..method()
+            },
+        ];
+        let entries = plan_routes(&plan, &HashMap::new(), &[]);
+        let routes = build_create_routes(&plan, &entries, None, "Shop");
+        let args = build_create_args(
+            &Instance::Saved {
+                backend: "shop-btcpay".into(),
+            },
+            false,
+            &plan,
+            &routes,
+            "Shop",
+        );
+        assert!(args.get("network").is_none());
+        assert_eq!(args["routes"][0]["network"], "regtest");
+        assert!(args["routes"][1].get("network").is_none());
     }
 
     #[test]
