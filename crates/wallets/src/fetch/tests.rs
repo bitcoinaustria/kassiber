@@ -838,33 +838,27 @@ fn electrum_address_list_fetch_builds_python_records_and_outputs() {
     let id = tx.compute_txid().to_string();
     let reply = |id: u64, v: Value| format!("{}\n", json!({"id":id,"result":v}));
     let block = header(1_700_000_000);
-    // Histories, graphs and headers over one connection; outputs over a
-    // second one after a fresh tip read, as Python lists them.
-    let server = kassiber_net::test_support::FakeElectrum::sessions(vec![
-        vec![
-            (1, reply(1, json!(["fixture", "1.6"]))),
-            (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
-            (1, reply(3, json!("status"))),
-            (1, reply(4, json!([{"tx_hash":id,"height":3}]))),
-            (
-                1,
-                reply(5, json!(bitcoin::consensus::encode::serialize_hex(&tx))),
+    // Histories, graphs, headers, and outputs over one connection, reusing the
+    // already-fetched height-3 block header for the confirmed UTXO.
+    let server = kassiber_net::test_support::FakeElectrum::sessions(vec![vec![
+        (1, reply(1, json!(["fixture", "1.6"]))),
+        (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
+        (1, reply(3, json!("status"))),
+        (1, reply(4, json!([{"tx_hash":id,"height":3}]))),
+        (
+            1,
+            reply(5, json!(bitcoin::consensus::encode::serialize_hex(&tx))),
+        ),
+        (1, reply(6, json!(block))),
+        (1, reply(7, json!({"height":6,"hex":"00".repeat(80)}))),
+        (
+            1,
+            reply(
+                8,
+                json!([{"tx_hash":id,"tx_pos":0,"value":10_000,"height":3}]),
             ),
-            (1, reply(6, json!(block))),
-        ],
-        vec![
-            (1, reply(1, json!(["fixture", "1.6"]))),
-            (1, reply(2, json!({"height":6,"hex":"00".repeat(80)}))),
-            (
-                1,
-                reply(
-                    3,
-                    json!([{"tx_hash":id,"tx_pos":0,"value":10_000,"height":3}]),
-                ),
-            ),
-            (1, reply(4, json!(block))),
-        ],
-    ])
+        ),
+    ]])
     .unwrap();
     let mut config = backend("electrum");
     config["url"] = json!(server.url());
@@ -881,7 +875,7 @@ fn electrum_address_list_fetch_builds_python_records_and_outputs() {
             100,
         )
         .unwrap();
-    assert_eq!(server.requests().len(), 10);
+    assert_eq!(server.requests().len(), 8);
     let meta = &fetch["adapter_meta"];
     assert_eq!(
         (
@@ -1138,4 +1132,485 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
             "{wallet} on {node}: nothing published"
         );
     }
+}
+
+#[test]
+fn esplora_compatibility_fetch_reuses_discovery_stats_and_skips_empty_and_spent_scripts() {
+    let conn = book();
+    let mut cfg: Value = serde_json::from_str(
+        &conn
+            .query_row("SELECT config_json FROM wallets WHERE id='a'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    cfg["gap_limit"] = json!(3);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [cfg.to_string()],
+    )
+    .unwrap();
+
+    // Derive targets up front to know which scripthashes represent spent,
+    // unspent, and empty scripts.
+    let preview = Fetch::new(&conn, "p", "a", &backend("esplora"), false, "fixture").unwrap();
+    let spent_script = preview.targets[0]["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let unspent_script = preview.targets[1]["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let spent_hash = crate::scan::esplora_query_hash(&spent_script).unwrap();
+    let unspent_hash = crate::scan::esplora_query_hash(&unspent_script).unwrap();
+    let tx_spent = "11".repeat(32);
+    let tx_unspent = "22".repeat(32);
+    let tip_hash = "aa".repeat(32);
+
+    let spent_stats = json!({
+        "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 1},
+        "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+    });
+    let unspent_stats = json!({
+        "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+        "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+    });
+    let empty_stats = json!({
+        "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+        "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+    });
+    let tx_spent_json = json!({
+        "txid": tx_spent,
+        "vin": [],
+        "vout": [{"scriptpubkey": spent_script, "value": 5000}],
+        "status": {"confirmed": true, "block_height": 100, "block_time": 1_700_000_000}
+    });
+    let tx_unspent_json = json!({
+        "txid": tx_unspent,
+        "vin": [],
+        "vout": [{"scriptpubkey": unspent_script, "value": 8000}],
+        "status": {"confirmed": true, "block_height": 101, "block_time": 1_700_000_600}
+    });
+
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let recorded_req = recorded.clone();
+    let spent_hash_c = spent_hash.clone();
+    let unspent_hash_c = unspent_hash.clone();
+    let tx_unspent_c = tx_unspent.clone();
+    let server = kassiber_net::test_support::HandledProvider::start(move |req| {
+        let target = req.target.clone();
+        recorded_req.lock().unwrap().push(target.clone());
+        match target.as_str() {
+            "/blocks/tip/hash" => (200, tip_hash.clone()),
+            "/blocks/tip/height" => (200, "105".into()),
+            "/block-height/105" => (200, tip_hash.clone()),
+            p if p == format!("/scripthash/{spent_hash_c}") => (200, spent_stats.to_string()),
+            p if p == format!("/scripthash/{spent_hash_c}/txs/chain") => {
+                (200, json!([tx_spent_json]).to_string())
+            }
+            p if p == format!("/scripthash/{unspent_hash_c}") => (200, unspent_stats.to_string()),
+            p if p == format!("/scripthash/{unspent_hash_c}/txs/chain") => {
+                (200, json!([tx_unspent_json]).to_string())
+            }
+            p if p == format!("/scripthash/{unspent_hash_c}/utxo") => (
+                200,
+                json!([{"txid": tx_unspent_c, "vout": 0, "value": 8000,
+                        "status": {"confirmed": true, "block_height": 101, "block_time": 1_700_000_600}}])
+                    .to_string(),
+            ),
+            p if p.starts_with("/scripthash/")
+                && !p.ends_with("/utxo")
+                && !p.contains("/txs/") =>
+            {
+                (200, empty_stats.to_string())
+            }
+            other => (404, format!("unexpected request: {other}")),
+        }
+    })
+    .unwrap();
+
+    let mut config = backend("esplora");
+    config["url"] = json!(server.base());
+    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    let grant = FetchConsent::explicit_trigger(&action);
+    let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let fetch = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap();
+
+    let reqs = recorded.lock().unwrap();
+    // Pre-scan tip hash was read once and reused by acquisition.
+    assert_eq!(
+        reqs.iter()
+            .filter(|r| r.as_str() == "/blocks/tip/hash")
+            .count(),
+        1,
+        "{reqs:?}"
+    );
+    // Neither script had mempool activity, so zero `/txs/mempool` calls were made.
+    assert!(!reqs.iter().any(|r| r.contains("/txs/mempool")), "{reqs:?}");
+    // Only the single unspent script queried `/utxo` (empty and fully spent
+    // scripts skipped `/utxo` entirely).
+    let utxo_reqs: Vec<_> = reqs.iter().filter(|r| r.ends_with("/utxo")).collect();
+    assert_eq!(
+        utxo_reqs,
+        vec![&format!("/scripthash/{unspent_hash}/utxo")],
+        "{reqs:?}"
+    );
+    // Empty scripts were fetched once during discovery and never re-queried
+    // for `before`, `after`, `/txs/chain`, `/txs/mempool`, or `/utxo`.
+    let mut empty_stats_counts = std::collections::HashMap::<String, usize>::new();
+    for r in reqs.iter() {
+        if let Some(h) = r.strip_prefix("/scripthash/") {
+            if !h.contains('/') && h != spent_hash && h != unspent_hash {
+                *empty_stats_counts.entry(h.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    assert!(!empty_stats_counts.is_empty());
+    assert!(
+        empty_stats_counts.values().all(|&c| c == 1),
+        "empty scripts should be queried once: {empty_stats_counts:?}"
+    );
+    // Both transactions and the 1 unspent UTXO are accurately normalized.
+    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 2);
+    let utxos = fetch["adapter_meta"]["utxos"].as_array().unwrap();
+    assert_eq!(utxos.len(), 1);
+    assert_eq!(utxos[0]["txid"], tx_unspent);
+}
+
+#[test]
+fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos() {
+    let conn = book();
+    let mut cfg: Value = serde_json::from_str(
+        &conn
+            .query_row("SELECT config_json FROM wallets WHERE id='a'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    cfg["gap_limit"] = json!(2);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [cfg.to_string()],
+    )
+    .unwrap();
+
+    let preview = Fetch::new(&conn, "p", "a", &backend("esplora"), false, "fixture").unwrap();
+    let used_script = preview.targets[0]["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overlapped_script = preview.targets[1]["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Give another wallet ownership of one empty script so `a` takes the
+    // Electrum compatibility route (`source_overlap_partial_descriptor`) over
+    // plain loopback TCP.
+    conn.execute(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+         VALUES('b','w','p','Alpha','descriptor','{\"chain\":\"bitcoin\"}','fixed')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,txid,vout,outpoint,asset,amount,chain,network,
+         script_pubkey,confirmation_status,first_seen_at,last_seen_at) VALUES('u-ov','w','p','b','t',0,'t:0','BTC',1,
+         'bitcoin','main',?,'confirmed','fixed','fixed')",
+        [&overlapped_script],
+    )
+    .unwrap();
+    let used_hash = crate::scan::script_hash(&used_script).unwrap();
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn::default()],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(12_000),
+            script_pubkey: bitcoin::ScriptBuf::from_hex(&used_script).unwrap(),
+        }],
+    };
+    let txid = tx.compute_txid().to_string();
+    let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+    let block = header(1_700_000_000);
+
+    // One-branch descriptor with gap_limit=2 and index 0 used:
+    // Discovery batch 1: indices 0, 1 (2 subscribes: idx 0 -> "st0", idx 1 -> null)
+    // Discovery batch 2: index 2 (1 subscribe: idx 2 -> null; gap of 2 satisfied)
+    // Total targets = 3 (indices 0, 1, 2).
+    // Acquisition reuses the open connection, tip, and all 3 statuses:
+    //   - 0 duplicate `scripthash.subscribe` calls
+    //   - `get_history` only for index 0
+    //   - `transaction.get` for txid
+    //   - `block.header` for height 3
+    //   - `headers.subscribe` for UTXO depth
+    //   - `listunspent` ONLY for the 1 non-null script (0 for null scripts)
+    //   - 0 duplicate `block.header` calls for UTXO height 3 (reused from headers cache)
+    let reply = |id: u64, v: Value| format!("{}\n", json!({"id": id, "result": v}));
+
+    // Count branches so the script matches the exact descriptor in `book()`.
+    let branches = preview.plan.as_ref().unwrap().branches.len();
+    let mut session = vec![
+        (1, reply(1, json!(["fixture", "1.6"]))),
+        (1, reply(2, json!({"height": 5, "hex": "00".repeat(80)}))),
+        // Branch 0 batch 1 (idx 0 used, idx 1 empty), batch 2 (idx 2, 3 empty).
+        (
+            2,
+            format!("{}{}", reply(3, json!("st0")), reply(4, Value::Null)),
+        ),
+        (
+            2,
+            format!("{}{}", reply(5, Value::Null), reply(6, Value::Null)),
+        ),
+    ];
+    let mut next_id = 7u64;
+    for _ in 1..branches {
+        // Each remaining empty branch probes `gap_limit = 2` scripts once.
+        session.push((
+            2,
+            format!(
+                "{}{}",
+                reply(next_id, Value::Null),
+                reply(next_id + 1, Value::Null)
+            ),
+        ));
+        next_id += 2;
+    }
+    // Acquisition on the SAME single session (zero reconnects, zero re-subscribes):
+    session.push((1, reply(next_id, json!([{"tx_hash": txid, "height": 3}]))));
+    next_id += 1;
+    session.push((1, reply(next_id, json!(raw_tx))));
+    next_id += 1;
+    session.push((1, reply(next_id, json!(block))));
+    next_id += 1;
+    session.push((
+        1,
+        reply(next_id, json!({"height": 5, "hex": "00".repeat(80)})),
+    ));
+    next_id += 1;
+    session.push((
+        1,
+        reply(
+            next_id,
+            json!([{"tx_hash": txid, "tx_pos": 0, "value": 12_000, "height": 3}]),
+        ),
+    ));
+
+    let server = kassiber_net::test_support::FakeElectrum::sessions(vec![session]).unwrap();
+    let mut config = backend("electrum");
+    config["url"] = json!(server.url());
+    config["batch_size"] = json!(2);
+    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    assert_eq!(action.reason, "source_overlap_partial_descriptor");
+    let grant = FetchConsent::explicit_trigger(&action);
+    let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let fetch = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap();
+
+    let reqs = server.requests();
+    // Single TCP handshake (`server.version` sent once, never 3 times).
+    assert_eq!(
+        reqs.iter().filter(|r| r.contains("server.version")).count(),
+        1,
+        "{reqs:?}"
+    );
+    // `listunspent` was only sent for the single non-null script.
+    let listunspent: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.contains("blockchain.scripthash.listunspent"))
+        .collect();
+    assert_eq!(listunspent.len(), 1, "{listunspent:?}");
+    assert!(listunspent[0].contains(&used_hash));
+    // Height-3 block header was fetched once and reused for the confirmed UTXO.
+    assert_eq!(
+        reqs.iter()
+            .filter(|r| r.contains("blockchain.block.header"))
+            .count(),
+        1,
+        "{reqs:?}"
+    );
+    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 1);
+    assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
+    let conn = book();
+    let address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [json!({"addresses": [address], "network": "main", "backend": "fixture"}).to_string()],
+    )
+    .unwrap();
+
+    let script = address
+        .parse::<bitcoin::Address<_>>()
+        .unwrap()
+        .assume_checked()
+        .script_pubkey();
+    let make_tx = |sats: u64, lock: u32| {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::from_height(lock).unwrap(),
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(sats),
+                script_pubkey: script.clone(),
+            }],
+        };
+        (
+            tx.compute_txid().to_string(),
+            bitcoin::consensus::encode::serialize_hex(&tx),
+        )
+    };
+    let (tx1, hex1) = make_tx(10_000, 1);
+    let (tx2, hex2) = make_tx(20_000, 2);
+    let (tx3, hex3) = make_tx(30_000, 3);
+    let blk1 = "b1".repeat(32);
+    let blk2 = "b2".repeat(32);
+
+    let batch_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, usize)>::new()));
+    let batch_sizes_srv = batch_sizes.clone();
+    let tx1_c = tx1.clone();
+    let tx2_c = tx2.clone();
+    let tx3_c = tx3.clone();
+    let blk1_c = blk1.clone();
+    let blk2_c = blk2.clone();
+    let server = kassiber_net::test_support::HandledProvider::start(move |req| {
+        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+        let handle_one = |item: &Value| -> Value {
+            let method = item["method"].as_str().unwrap_or("");
+            let params = item["params"].as_array().cloned().unwrap_or_default();
+            let result = match method {
+                "listwallets" => json!(["w"]),
+                "getaddressinfo" => json!({"iswatchonly": true, "ismine": false}),
+                "getdescriptorinfo" => {
+                    let desc = params[0].as_str().unwrap_or("");
+                    json!({"descriptor": format!("{desc}#00000000")})
+                }
+                "getblockchaininfo" => {
+                    json!({"chain": "main", "blocks": 105, "headers": 105, "pruned": false})
+                }
+                "importdescriptors" => json!([{"success": true}]),
+                "getbestblockhash" => json!(blk2_c),
+                "listtransactions" => json!([
+                    {"txid": tx1_c, "category": "receive", "address": address, "amount": 0.0001, "confirmations": 10, "blockheight": 100, "blockhash": blk1_c, "blocktime": 1_700_000_000},
+                    {"txid": tx2_c, "category": "receive", "address": address, "amount": 0.0002, "confirmations": 9, "blockheight": 101, "blockhash": blk2_c, "blocktime": 1_700_000_600},
+                    {"txid": tx3_c, "category": "receive", "address": address, "amount": 0.0003, "confirmations": 9, "blockheight": 101, "blockhash": blk2_c, "blocktime": 1_700_000_600}
+                ]),
+                "listsinceblock" => json!({
+                    "transactions": [
+                        {"txid": tx1_c, "category": "receive", "address": address, "amount": 0.0001, "confirmations": 10, "blockheight": 100, "blockhash": blk1_c, "blocktime": 1_700_000_000},
+                        {"txid": tx2_c, "category": "receive", "address": address, "amount": 0.0002, "confirmations": 9, "blockheight": 101, "blockhash": blk2_c, "blocktime": 1_700_000_600},
+                        {"txid": tx3_c, "category": "receive", "address": address, "amount": 0.0003, "confirmations": 9, "blockheight": 101, "blockhash": blk2_c, "blocktime": 1_700_000_600}
+                    ],
+                    "lastblock": blk2_c
+                }),
+                "gettransaction" => {
+                    let id = params[0].as_str().unwrap();
+                    let (hex, blk, height, time) = if id == tx1_c {
+                        (&hex1, &blk1_c, 100, 1_700_000_000)
+                    } else if id == tx2_c {
+                        (&hex2, &blk2_c, 101, 1_700_000_600)
+                    } else {
+                        (&hex3, &blk2_c, 101, 1_700_000_600)
+                    };
+                    json!({
+                        "txid": id,
+                        "hex": hex,
+                        "blockhash": blk,
+                        "blockheight": height,
+                        "blocktime": time,
+                        "time": time,
+                        "confirmations": 10,
+                        "details": [{"category": "receive", "address": address, "amount": 0.0001, "vout": 0}]
+                    })
+                }
+                "listunspent" => json!([
+                    {"txid": tx1_c, "vout": 0, "address": address, "scriptPubKey": hex(script.as_bytes()), "amount": 0.0001, "confirmations": 10, "spendable": false},
+                    {"txid": tx2_c, "vout": 0, "address": address, "scriptPubKey": hex(script.as_bytes()), "amount": 0.0002, "confirmations": 9, "spendable": false},
+                    {"txid": tx3_c, "vout": 0, "address": address, "scriptPubKey": hex(script.as_bytes()), "amount": 0.0003, "confirmations": 9, "spendable": false}
+                ]),
+                "getblockheader" => {
+                    let h = params[0].as_str().unwrap();
+                    if h == blk1_c {
+                        json!({"height": 100, "time": 1_700_000_000})
+                    } else {
+                        json!({"height": 101, "time": 1_700_000_600})
+                    }
+                }
+                other => panic!("unexpected Core RPC method: {other}"),
+            };
+            json!({"id": item["id"], "result": result, "error": null})
+        };
+        if let Some(arr) = payload.as_array() {
+            let first_method = arr[0]["method"].as_str().unwrap_or("").to_owned();
+            batch_sizes_srv
+                .lock()
+                .unwrap()
+                .push((first_method, arr.len()));
+            let out: Vec<Value> = arr.iter().map(handle_one).collect();
+            (200, Value::Array(out).to_string())
+        } else {
+            let method = payload["method"].as_str().unwrap_or("").to_owned();
+            batch_sizes_srv.lock().unwrap().push((method, 1));
+            (200, handle_one(&payload).to_string())
+        }
+    })
+    .unwrap();
+
+    let config = json!({
+        "name": "fixture",
+        "kind": "bitcoinrpc",
+        "url": server.base(),
+        "username": "u",
+        "password": "p",
+        "wallet": "w"
+    });
+    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    let grant = FetchConsent::explicit_trigger(&action);
+    let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let fetch = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap();
+
+    let calls = batch_sizes.lock().unwrap();
+    // All 3 `gettransaction` calls went in ONE batched HTTP POST, and both
+    // unique `getblockheader` calls went in ONE batched HTTP POST.
+    assert!(
+        calls.contains(&("gettransaction".to_owned(), 3)),
+        "expected batched gettransaction(3): {calls:?}"
+    );
+    assert!(
+        calls.contains(&("getblockheader".to_owned(), 2)),
+        "expected batched getblockheader(2): {calls:?}"
+    );
+    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 3);
+    assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 3);
 }

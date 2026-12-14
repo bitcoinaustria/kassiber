@@ -17,6 +17,7 @@ use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::{types::Value as Sql, Connection};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
 
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -45,6 +46,17 @@ struct Descriptor {
     plan: Plan,
 }
 
+/// Profile-wide ownership evidence captured once and shared across every wallet
+/// prepared in the same sync or freshness batch.
+pub(crate) struct ProfileOverlap {
+    counts: HashMap<String, i64>,
+    lists: Vec<Source>,
+    inventory: Vec<Source>,
+    descriptors: Vec<Descriptor>,
+    maxes: HashMap<(String, u32), i64>,
+    baseline: OnceLock<Vec<Source>>,
+}
+
 /// The profile's ownership evidence for one wallet's sync, read once before
 /// any request so a filter applied after discovery sees the same book.
 pub(crate) struct Overlap {
@@ -52,11 +64,7 @@ pub(crate) struct Overlap {
     label: String,
     kind: String,
     deprecated: bool,
-    counts: HashMap<String, i64>,
-    lists: Vec<Source>,
-    inventory: Vec<Source>,
-    descriptors: Vec<Descriptor>,
-    maxes: HashMap<(String, u32), i64>,
+    profile: Arc<ProfileOverlap>,
 }
 
 fn database(error: kassiber_store::rusqlite::Error) -> AppError {
@@ -176,17 +184,8 @@ fn deprecated(config: &Value) -> Result<bool> {
     config::boolean(config.get("deprecated"))
 }
 
-impl Overlap {
-    /// `wallet` is the routed row Python passes to the filter: its label,
-    /// kind and `deprecated` flag describe the candidate's sync targets.
-    pub(crate) fn capture(
-        conn: &Connection,
-        profile: &str,
-        wallet: &str,
-        label: &str,
-        kind: &str,
-        routed_config: &Value,
-    ) -> Result<Self> {
+impl ProfileOverlap {
+    pub(crate) fn capture(conn: &Connection, profile: &str) -> Result<Arc<Self>> {
         let counts: HashMap<String, i64> = query(
             conn,
             "SELECT wallet_id, COUNT(*) AS count FROM transactions WHERE profile_id = ? AND excluded = 0 GROUP BY wallet_id",
@@ -346,6 +345,84 @@ impl Overlap {
                 plan,
             });
         }
+        Ok(Arc::new(Self {
+            counts,
+            lists,
+            inventory,
+            descriptors: plans,
+            maxes,
+            baseline: OnceLock::new(),
+        }))
+    }
+
+    fn derive(&self, wallet: &Descriptor, branch: u32, start: i64, end: i64) -> Vec<Source> {
+        let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end)) else {
+            return vec![];
+        };
+        let Ok(targets) = wallet.plan.derive(Some(branch), start, end) else {
+            return vec![];
+        };
+        targets
+            .iter()
+            .map(|target| Source {
+                wallet: wallet.wallet.clone(),
+                label: wallet.label.clone(),
+                kind: wallet.kind.clone(),
+                chain: wallet.plan.chain.clone(),
+                network: wallet.plan.network.clone(),
+                script: kassiber_pytext::lower(&json_text(&target["script_pubkey"])),
+                source: "descriptor_config",
+                deprecated: wallet.deprecated,
+                count: *self.counts.get(&wallet.wallet).unwrap_or(&0),
+                branch: json_integer(&target["branch_index"]),
+                index: json_integer(&target["address_index"]),
+            })
+            .collect()
+    }
+
+    fn baseline(&self) -> &[Source] {
+        self.baseline.get_or_init(|| {
+            let mut sources = Vec::new();
+            for wallet in &self.descriptors {
+                let gap = i64::from(wallet.plan.gap_limit);
+                for branch in &wallet.plan.branches {
+                    let known = self
+                        .maxes
+                        .get(&(wallet.wallet.clone(), branch.index))
+                        .copied();
+                    let end = known
+                        .map_or(gap, |max| max.saturating_add(gap + 1))
+                        .clamp(0, MAX_TARGETS_PER_BRANCH);
+                    sources.extend(self.derive(wallet, branch.index, 0, end));
+                }
+            }
+            sources
+        })
+    }
+}
+
+impl Overlap {
+    /// `wallet` is the routed row Python passes to the filter: its label,
+    /// kind and `deprecated` flag describe the candidate's sync targets.
+    pub(crate) fn capture(
+        conn: &Connection,
+        profile: &str,
+        wallet: &str,
+        label: &str,
+        kind: &str,
+        routed_config: &Value,
+    ) -> Result<Self> {
+        let shared = ProfileOverlap::capture(conn, profile)?;
+        Self::for_wallet(shared, wallet, label, kind, routed_config)
+    }
+
+    pub(crate) fn for_wallet(
+        profile: Arc<ProfileOverlap>,
+        wallet: &str,
+        label: &str,
+        kind: &str,
+        routed_config: &Value,
+    ) -> Result<Self> {
         Ok(Self {
             wallet: wallet.into(),
             label: if label.is_empty() {
@@ -355,11 +432,7 @@ impl Overlap {
             },
             kind: kind.into(),
             deprecated: deprecated(routed_config)?,
-            counts,
-            lists,
-            inventory,
-            descriptors: plans,
-            maxes,
+            profile,
         })
     }
 
@@ -401,39 +474,15 @@ impl Overlap {
             .collect()
     }
 
-    fn derive(&self, wallet: &Descriptor, branch: u32, start: i64, end: i64) -> Vec<Source> {
-        let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end)) else {
-            return vec![];
-        };
-        let Ok(targets) = wallet.plan.derive(Some(branch), start, end) else {
-            return vec![];
-        };
-        targets
-            .iter()
-            .map(|target| Source {
-                wallet: wallet.wallet.clone(),
-                label: wallet.label.clone(),
-                kind: wallet.kind.clone(),
-                chain: wallet.plan.chain.clone(),
-                network: wallet.plan.network.clone(),
-                script: kassiber_pytext::lower(&json_text(&target["script_pubkey"])),
-                source: "descriptor_config",
-                deprecated: wallet.deprecated,
-                count: *self.counts.get(&wallet.wallet).unwrap_or(&0),
-                branch: json_integer(&target["branch_index"]),
-                index: json_integer(&target["address_index"]),
-            })
-            .collect()
-    }
-
     /// `_descriptor_config_scripts`: each branch up to its highest known use
     /// plus the gap, merging the candidate's own target horizon.
     fn descriptor_sources(&self, candidate: &BTreeMap<u32, i64>) -> Vec<Source> {
         let mut sources = Vec::new();
-        for wallet in &self.descriptors {
+        for wallet in &self.profile.descriptors {
             let gap = i64::from(wallet.plan.gap_limit);
             for branch in &wallet.plan.branches {
                 let mut known = self
+                    .profile
                     .maxes
                     .get(&(wallet.wallet.clone(), branch.index))
                     .copied();
@@ -445,7 +494,7 @@ impl Overlap {
                 let end = known
                     .map_or(gap, |max| max.saturating_add(gap + 1))
                     .clamp(0, MAX_TARGETS_PER_BRANCH);
-                sources.extend(self.derive(wallet, branch.index, 0, end));
+                sources.extend(self.profile.derive(wallet, branch.index, 0, end));
             }
         }
         sources
@@ -470,7 +519,12 @@ impl Overlap {
             }
         }
         let mut sources = Vec::new();
-        for wallet in self.descriptors.iter().filter(|w| w.wallet == self.wallet) {
+        for wallet in self
+            .profile
+            .descriptors
+            .iter()
+            .filter(|w| w.wallet == self.wallet)
+        {
             let gap = i64::from(wallet.plan.gap_limit);
             for branch in &wallet.plan.branches {
                 let Some(max) = candidate.get(&branch.index) else {
@@ -483,14 +537,10 @@ impl Overlap {
                 if end <= start {
                     continue;
                 }
-                sources.extend(self.derive(wallet, branch.index, start, end));
+                sources.extend(self.profile.derive(wallet, branch.index, start, end));
             }
         }
         sources
-    }
-
-    fn baseline(&self) -> Vec<Source> {
-        self.descriptor_sources(&BTreeMap::new())
     }
 
     /// The scripts `filter_sync_state_for_canonical_owner` drops from
@@ -516,12 +566,12 @@ impl Overlap {
             }
         }
         let mut sources: Vec<Source> = Vec::new();
-        sources.extend(self.lists.iter().cloned());
-        sources.extend(self.inventory.iter().cloned());
+        sources.extend(self.profile.lists.iter().cloned());
+        sources.extend(self.profile.inventory.iter().cloned());
         if indexed {
-            let baseline = self.baseline();
-            let supplements = self.supplements(&baseline, &horizon);
-            sources.extend(baseline);
+            let baseline = self.profile.baseline();
+            let supplements = self.supplements(baseline, &horizon);
+            sources.extend(baseline.iter().cloned());
             sources.extend(candidates);
             sources.extend(supplements);
         } else {

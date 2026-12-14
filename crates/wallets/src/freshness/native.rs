@@ -198,6 +198,8 @@ pub(super) struct Native<'a, B> {
     version: String,
     backend: B,
     prefetched: std::collections::BTreeMap<String, Result<Prepared>>,
+    prepared_fetches: std::collections::HashMap<(String, String, bool), Fetch>,
+    profile_overlaps: std::collections::HashMap<String, Arc<crate::source_overlap::ProfileOverlap>>,
 }
 
 impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
@@ -265,7 +267,17 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
             version: version.into(),
             backend,
             prefetched: Default::default(),
+            prepared_fetches: Default::default(),
+            profile_overlaps: Default::default(),
         })
+    }
+
+    pub(super) fn with_prepared_fetches(
+        mut self,
+        fetches: std::collections::HashMap<(String, String, bool), Fetch>,
+    ) -> Self {
+        self.prepared_fetches = fetches;
+        self
     }
 
     fn source(&self, job: &Value) -> Result<Source> {
@@ -321,15 +333,43 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
             ("phase", s("discovery")),
             ("wallet", label.clone()),
         ]))?;
-        let action = Fetch::new(
-            conn,
-            &selected.profile,
-            &wallet_id,
-            backend,
-            truthy(field(field(job, "payload"), "force_full")),
-            &self.version,
-        )?;
-        if action.captured_config() != or_text(field(&selected.wallet, "config_json")) {
+        let force_full = truthy(field(field(job, "payload"), "force_full"));
+        let expected_config = or_text(field(&selected.wallet, "config_json"));
+        let reused = self
+            .prepared_fetches
+            .remove(&(selected.profile.clone(), wallet_id.clone(), force_full))
+            .filter(|action| {
+                action.given_backend() == backend
+                    && action.captured_config() == expected_config
+                    && action.revalidate(conn).is_ok()
+            });
+        let action = match reused {
+            Some(action) => action,
+            None => {
+                let overlap = match self.profile_overlaps.get(&selected.profile) {
+                    Some(shared) => Arc::clone(shared),
+                    None => {
+                        let captured = crate::source_overlap::ProfileOverlap::capture(
+                            conn,
+                            &selected.profile,
+                        )?;
+                        self.profile_overlaps
+                            .insert(selected.profile.clone(), Arc::clone(&captured));
+                        captured
+                    }
+                };
+                Fetch::new_with_overlap(
+                    conn,
+                    &selected.profile,
+                    &wallet_id,
+                    backend,
+                    force_full,
+                    &self.version,
+                    Some(overlap),
+                )?
+            }
+        };
+        if action.captured_config() != expected_config {
             return Err(AppError::new(
                 "stale_context",
                 "Wallet sync selection changed",
@@ -445,13 +485,13 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
             check_wallet_row(conn, selected)?;
             fetch.check_network(conn, &or_text(field(&selected.wallet, "kind")))?;
             self.proof.permitted(conn, &selected.profile)?;
+            if selected.backend != (self.backend)(conn, &selected.backend_name) {
+                return Err(AppError::new(
+                    "stale_context",
+                    "Wallet sync backend changed",
+                ));
+            }
             *last_db_stamp = Some(stamp);
-        }
-        if selected.backend != (self.backend)(conn, &selected.backend_name) {
-            return Err(AppError::new(
-                "stale_context",
-                "Wallet sync backend changed",
-            ));
         }
         Ok(())
     }
@@ -516,6 +556,7 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         let cancel = self.cancel;
         let deadline = self.deadline;
         let start_time = self.start_time;
+        let wave_pool = Arc::new(kassiber_net::HttpPool::new());
         std::thread::scope(|threads| {
             let (coordinator, requests) = mpsc::channel();
             let handles: Vec<_> = jobs
@@ -523,19 +564,21 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
                 .enumerate()
                 .map(|(job, found)| {
                     let coordinator = coordinator.clone();
+                    let wave_pool = wave_pool.clone();
                     threads.spawn(move || {
                         let control = ConcurrentControl {
                             cancel,
                             job,
                             coordinator,
                         };
-                        found.action.run_with_progress(
+                        found.action.run_with_pool_and_progress(
                             gate,
                             found.action.scope(),
                             Some(found.grant),
                             deadline,
                             &control,
                             start_time,
+                            Some(wave_pool),
                             &mut |event| control.request(FetchMessage::Progress(event), deadline),
                         )
                     })

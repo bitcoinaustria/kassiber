@@ -46,6 +46,17 @@ fn count(stats: &Value) -> Option<u64> {
         .as_u64()?
         .checked_add(stats["mempool_stats"]["tx_count"].as_u64()?)
 }
+/// True only when Esplora explicitly reports matching funded and spent output
+/// counts in both confirmed and mempool statistics (meaning `/utxo` is empty).
+/// Missing or non-integer fields conservatively return `false`.
+fn esplora_has_no_utxos(stats: &Value) -> bool {
+    let balanced = |section: &str| {
+        let funded = stats[section]["funded_txo_count"].as_u64()?;
+        let spent = stats[section]["spent_txo_count"].as_u64()?;
+        Some(funded == spent)
+    };
+    balanced("chain_stats") == Some(true) && balanced("mempool_stats") == Some(true)
+}
 // Python's display/cache counters use int(value or 0). Completeness uses the
 // separate strict integer count above: coercion must never establish absence.
 fn metadata_count(value: &Value) -> Result<kassiber_pyjson::BigInt> {
@@ -171,6 +182,7 @@ impl Acquisition {
         cancel: &dyn Control,
         c: &CacheInput,
         pool: Option<Arc<kassiber_net::HttpPool>>,
+        prefetched: Prefetched,
         history_ready: &mut dyn FnMut(&Value) -> Result<()>,
     ) -> Result<Value> {
         let mut client = HttpClient::new(self.backend.clone(), gate.clone(), &self.version);
@@ -178,8 +190,12 @@ impl Acquisition {
             client = client.with_pool(pool);
         }
         cancel.check(deadline)?;
-        let mut tip_hash =
-            client.esplora_tip_hash_checked(Some(consent), deadline, &|| cancel.check(deadline));
+        let mut tip_hash = match prefetched.esplora_tip_hash {
+            Some(tip) => tip,
+            None => {
+                client.esplora_tip_hash_checked(Some(consent), deadline, &|| cancel.check(deadline))
+            }
+        };
         let mut same_tip = tip_hash
             .as_ref()
             .is_some_and(|tip| c.checkpoint["esplora_tip_hash"] == *tip);
@@ -225,7 +241,13 @@ impl Acquisition {
         let mut transactions = Map::new();
         let mut stats = Map::new();
         let mut members = BTreeMap::new();
-        let workers = self.backend.batch_size().clamp(1, 8);
+        let replaying = kassiber_net::uses_legacy_tape();
+        let workers = if replaying {
+            self.backend.batch_size().clamp(1, 8)
+        } else {
+            self.backend.batch_size().clamp(1, 16)
+        };
+        let window_size = if replaying { workers } else { workers * 4 };
         let total = self.targets.len();
         let report = |event: Value| cancel.progress(event);
         let fetched = |index: usize, total: usize| -> Result<()> {
@@ -242,40 +264,59 @@ impl Acquisition {
             .iter()
             .map(|target| esplora_query_hash(target["script_pubkey"].as_str().ok_or_else(invalid)?))
             .collect::<Result<_>>()?;
-        let mut observations = Vec::with_capacity(total);
-        for (chunk_idx, chunk) in self
-            .targets
-            .iter()
-            .zip(&hashes)
-            .collect::<Vec<_>>()
-            .chunks(workers)
-            .enumerate()
-        {
+        let mut observations: Vec<Option<(&Value, String, Value)>> =
+            (0..total).map(|_| None).collect();
+        let mut missing_stats: Vec<(usize, &Value, &String)> = Vec::new();
+        let mut prefetched_stats = prefetched.esplora_stats;
+        for (idx, (target, hash)) in self.targets.iter().zip(&hashes).enumerate() {
+            if !replaying {
+                if let Some(before) = prefetched_stats.remove(hash) {
+                    observations[idx] = Some((target, hash.clone(), before));
+                    continue;
+                }
+            }
+            missing_stats.push((idx, target, hash));
+        }
+        let mut checked_stats = total - missing_stats.len();
+        if checked_stats > 0 {
+            fetched(checked_stats, total)?;
+        }
+        for chunk in missing_stats.chunks(window_size) {
             cancel.check(deadline)?;
-            let batch_results =
-                crate::scan::fetch_group(chunk, cancel, |&(target, hash), control| {
+            let batch_results = crate::scan::fetch_pool(
+                chunk,
+                workers,
+                cancel,
+                |&(idx, target, hash), control| {
                     let before = client.get_json_checked(
                         &format!("scripthash/{hash}"),
                         Some(consent),
                         deadline,
                         &|| control.check(deadline),
                     )?;
-                    Ok((target, hash.clone(), before))
-                })?;
-            observations.extend(batch_results);
-            let index = ((chunk_idx + 1) * workers).min(total) - 1;
-            fetched(index + 1, total)?;
+                    Ok((idx, target, hash.clone(), before))
+                },
+            )?;
+            for (idx, target, hash, before) in batch_results {
+                observations[idx] = Some((target, hash, before));
+            }
+            checked_stats += chunk.len();
+            fetched(checked_stats.min(total), total)?;
         }
+        let observations: Vec<(&Value, String, Value)> = observations
+            .into_iter()
+            .map(|slot| slot.expect("every target observed"))
+            .collect();
         let mut changed = 0;
-        let mut changed_items: Vec<(usize, String)> = Vec::new();
+        let mut changed_items: Vec<(usize, String, bool, bool)> = Vec::new();
         for (index, (target, hash, before)) in observations.into_iter().enumerate() {
             cancel.check(deadline)?;
             let fingerprint = cache::stats_fingerprint(&before);
             let mempool = metadata_count(&before["mempool_stats"]["tx_count"])?;
-            let count = metadata_count(&before["chain_stats"]["tx_count"])? + &mempool;
+            let count_total = metadata_count(&before["chain_stats"]["tx_count"])? + &mempool;
             let dirty = mempool > 0.into();
-            highest(&mut cp, target, count > 0.into())?;
-            stats.insert(hash.clone(),json!({"fingerprint":fingerprint,"tx_count":integer_json(count),"mempool_tx_count":integer_json(mempool),"mempool_dirty":dirty}));
+            highest(&mut cp, target, count_total > 0.into())?;
+            stats.insert(hash.clone(),json!({"fingerprint":fingerprint,"tx_count":integer_json(count_total),"mempool_tx_count":integer_json(mempool),"mempool_dirty":dirty}));
             let reused = same_tip
                 && cache::esplora_reusable(
                     &c.checkpoint["esplora_scripthashes"][&hash],
@@ -284,11 +325,31 @@ impl Acquisition {
                 );
             if reused {
                 members.insert(hash.clone(), prior[&hash].clone());
+                scripts.push(json!({"target":target,"before":before,"reused":true}));
             } else {
-                changed_items.push((index, hash.clone()));
+                let has_prior_txids = prior
+                    .get(&hash)
+                    .and_then(|e| e["txids"].as_array())
+                    .is_some_and(|ids| !ids.is_empty());
+                if !replaying && count(&before) == Some(0) && !has_prior_txids {
+                    let complete = self.max_pages.is_none();
+                    members.insert(
+                        hash.clone(),
+                        json!({"txids":[],"fingerprint":fingerprint,"complete":complete}),
+                    );
+                    scripts.push(
+                        json!({"target":target,"before":before,"after":before,"history":[],"reused":false}),
+                    );
+                } else {
+                    let fetch_chain =
+                        replaying || before["chain_stats"]["tx_count"].as_u64() != Some(0);
+                    let fetch_mempool =
+                        replaying || before["mempool_stats"]["tx_count"].as_u64() != Some(0);
+                    changed_items.push((index, hash.clone(), fetch_chain, fetch_mempool));
+                    scripts.push(json!({"target":target,"before":before,"reused":false}));
+                }
                 changed += 1;
             }
-            scripts.push(json!({"target":target,"before":before,"reused":reused}));
             if (index + 1).is_multiple_of(workers) || index + 1 == total {
                 report(
                     json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":total,
@@ -296,28 +357,38 @@ impl Acquisition {
                 )?;
             }
         }
-        let mut histories = Vec::with_capacity(changed_items.len());
-        for chunk in changed_items.chunks(workers) {
+        let history_total = changed_items.len();
+        let mut histories = Vec::with_capacity(history_total);
+        for chunk in changed_items.chunks(window_size) {
             cancel.check(deadline)?;
-            let batch_results = crate::scan::fetch_group(chunk, cancel, |(_, hash), control| {
-                let path = format!("scripthash/{hash}");
-                let history =
-                    esplora_history(&client, &path, self.max_pages, consent, deadline, control)?;
-                let after = client.get_json_checked(&path, Some(consent), deadline, &|| {
-                    control.check(deadline)
-                })?;
-                Ok((hash.clone(), history, after))
-            })?;
+            let batch_results = crate::scan::fetch_pool(
+                chunk,
+                workers,
+                cancel,
+                |&(script_index, ref hash, fetch_chain, fetch_mempool), control| {
+                    let path = format!("scripthash/{hash}");
+                    let history = esplora_history_parts(
+                        &client,
+                        &path,
+                        self.max_pages,
+                        fetch_chain,
+                        fetch_mempool,
+                        consent,
+                        deadline,
+                        control,
+                    )?;
+                    let after = client.get_json_checked(&path, Some(consent), deadline, &|| {
+                        control.check(deadline)
+                    })?;
+                    Ok((script_index, hash.clone(), history, after))
+                },
+            )?;
             histories.extend(batch_results);
-            fetched(histories.len(), changed)?;
+            fetched(histories.len(), history_total)?;
         }
-        for (index, (script, (hash, history, after))) in scripts
-            .iter_mut()
-            .filter(|s| s["reused"] != true)
-            .zip(histories)
-            .enumerate()
-        {
+        for (index, (script_index, hash, history, after)) in histories.into_iter().enumerate() {
             cancel.check(deadline)?;
+            let script = &mut scripts[script_index];
             let before = &script["before"];
             let fingerprint = cache::stats_fingerprint(before);
             let ids: BTreeSet<_> = history
@@ -339,10 +410,10 @@ impl Acquisition {
             }
             script["after"] = after;
             script["history"] = json!(history);
-            if (index + 1).is_multiple_of(workers) || index + 1 == changed {
+            if (index + 1).is_multiple_of(workers) || index + 1 == history_total {
                 report(
-                    json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":changed,
-                    "known_txids":transactions.len(),"processed":index+1,"total":changed}),
+                    json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":history_total,
+                    "known_txids":transactions.len(),"processed":index+1,"total":history_total}),
                 )?;
             }
         }
@@ -395,9 +466,9 @@ impl Acquisition {
                     missing.push(id.clone());
                 }
             }
-            for chunk in missing.chunks(workers) {
+            for chunk in missing.chunks(window_size) {
                 cancel.check(deadline)?;
-                let fetched = crate::scan::fetch_group(chunk, cancel, |id, control| {
+                let fetched = crate::scan::fetch_pool(chunk, workers, cancel, |id, control| {
                     let text = client.get_text_checked(
                         &format!("tx/{id}/hex"),
                         Some(consent),
@@ -446,22 +517,41 @@ impl Acquisition {
                 .and_then(|s| kassiber_pytext::parse_int(kassiber_pytext::strip(&s)).ok())
                 .and_then(|n| i64::try_from(n).ok());
             let mut utxos_seen = 0;
-            for (chunk_idx, (script_chunk, hash_chunk)) in scripts
-                .chunks_mut(workers)
-                .zip(hashes.chunks(workers))
-                .enumerate()
-            {
+            let mut utxo_targets: Vec<(usize, &String)> = Vec::new();
+            for (idx, (script, hash)) in scripts.iter_mut().zip(&hashes).enumerate() {
+                let latest = if script["after"].is_object() {
+                    &script["after"]
+                } else {
+                    &script["before"]
+                };
+                if !replaying && esplora_has_no_utxos(latest) {
+                    script["utxos"] = json!([]);
+                } else {
+                    utxo_targets.push((idx, hash));
+                }
+            }
+            let mut utxo_processed = total - utxo_targets.len();
+            if utxo_targets.is_empty() && total > 0 {
+                report(
+                    json!({"phase":"backend_fetch","targets_checked":total,"target_count":total,
+                    "utxos_seen":0,"processed":total,"total":total}),
+                )?;
+            }
+            for chunk in utxo_targets.chunks(window_size) {
                 cancel.check(deadline)?;
-                let utxo_batch = crate::scan::fetch_group(hash_chunk, cancel, |hash, control| {
-                    client.get_json_checked(
-                        &format!("scripthash/{hash}/utxo"),
-                        Some(consent),
-                        deadline,
-                        &|| control.check(deadline),
-                    )
-                })?;
+                let utxo_batch =
+                    crate::scan::fetch_pool(chunk, workers, cancel, |&(idx, hash), control| {
+                        let utxos = client.get_json_checked(
+                            &format!("scripthash/{hash}/utxo"),
+                            Some(consent),
+                            deadline,
+                            &|| control.check(deadline),
+                        )?;
+                        Ok((idx, utxos))
+                    })?;
                 let mut liquid_utxo_ids = Vec::new();
-                for (script, utxos) in script_chunk.iter_mut().zip(utxo_batch) {
+                for (idx, utxos) in utxo_batch {
+                    let script = &mut scripts[idx];
                     script["utxos"] = utxos;
                     utxos_seen += script["utxos"].as_array().map_or(0, Vec::len);
                     if liquid {
@@ -475,13 +565,12 @@ impl Acquisition {
                 if !liquid_utxo_ids.is_empty() {
                     fetch_hex_batch(&liquid_utxo_ids, &mut raw_transactions)?;
                 }
-                let processed = ((chunk_idx + 1) * workers).min(total);
-                if processed.is_multiple_of(workers) || processed == total {
-                    report(
-                        json!({"phase":"backend_fetch","targets_checked":processed,"target_count":total,
-                        "utxos_seen":utxos_seen,"processed":processed,"total":total}),
-                    )?;
-                }
+                utxo_processed += chunk.len();
+                let processed = utxo_processed.min(total);
+                report(
+                    json!({"phase":"backend_fetch","targets_checked":processed,"target_count":total,
+                    "utxos_seen":utxos_seen,"processed":processed,"total":total}),
+                )?;
             }
         }
         cp["backend"] = identity(self, c);
@@ -506,16 +595,23 @@ impl Acquisition {
         deadline: Instant,
         cancel: &dyn Control,
         c: &CacheInput,
+        prefetched: Prefetched,
     ) -> Result<Value> {
-        let mut client = ElectrumClient::connect_checked(
-            self.backend.clone(),
-            gate,
-            Some(consent.clone()),
-            deadline,
-            &|| cancel.check(deadline),
-        )?;
+        let mut client = match prefetched.electrum_client {
+            Some(client) => client,
+            None => ElectrumClient::connect_checked(
+                self.backend.clone(),
+                gate,
+                Some(consent.clone()),
+                deadline,
+                &|| cancel.check(deadline),
+            )?,
+        };
         cancel.check(deadline)?;
-        let (mut tip_fingerprint, tip_anchor) = client.tip_anchor(deadline);
+        let (mut tip_fingerprint, tip_anchor) = match prefetched.electrum_tip {
+            Some(tip) => tip,
+            None => client.tip_anchor(deadline),
+        };
         let mut tip_height = tip_anchor.map(u64::from);
         let mut same_tip = tip_fingerprint
             .as_ref()
@@ -540,13 +636,45 @@ impl Acquisition {
             .iter()
             .map(|t| script_hash(t["script_pubkey"].as_str().ok_or_else(invalid)?))
             .collect::<Result<Vec<_>>>()?;
-        let statuses = calls(
-            &mut client,
-            "blockchain.scripthash.subscribe",
-            &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-            deadline,
-            cancel,
-        )?;
+        let mut prefetched_statuses = prefetched.electrum_statuses;
+        let statuses = if prefetched_statuses.is_empty() || kassiber_net::uses_legacy_tape() {
+            calls(
+                &mut client,
+                "blockchain.scripthash.subscribe",
+                &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
+                deadline,
+                cancel,
+            )?
+        } else {
+            let mut missing_indices = Vec::new();
+            let mut missing_params = Vec::new();
+            let mut out: Vec<Option<Value>> = Vec::with_capacity(hashes.len());
+            for (idx, hash) in hashes.iter().enumerate() {
+                if let Some(status) = prefetched_statuses.get(hash) {
+                    out.push(Some(status.clone()));
+                } else {
+                    out.push(None);
+                    missing_indices.push(idx);
+                    missing_params.push(json!([hash]));
+                }
+            }
+            if !missing_params.is_empty() {
+                let replies = calls(
+                    &mut client,
+                    "blockchain.scripthash.subscribe",
+                    &missing_params,
+                    deadline,
+                    cancel,
+                )?;
+                for (idx, status) in missing_indices.into_iter().zip(replies) {
+                    prefetched_statuses.insert(hashes[idx].clone(), status.clone());
+                    out[idx] = Some(status);
+                }
+            }
+            out.into_iter()
+                .map(|slot| slot.expect("every hash subscribed"))
+                .collect()
+        };
         let mut cp = checkpoint(&c.checkpoint);
         let mut next_status = Map::new();
         let mut entries = Map::new();
@@ -784,45 +912,91 @@ impl Acquisition {
         let mut utxo_headers = Map::new();
         let mut utxo_transactions = Map::new();
         if !skipped {
-            drop(client);
-            cancel.check(deadline)?;
-            let mut client = ElectrumClient::connect_checked(
-                self.backend.clone(),
-                gate,
-                Some(consent.clone()),
-                deadline,
-                &|| cancel.check(deadline),
-            )?;
+            let mut client = if kassiber_net::is_taped() {
+                drop(client);
+                cancel.check(deadline)?;
+                ElectrumClient::connect_checked(
+                    self.backend.clone(),
+                    gate,
+                    Some(consent.clone()),
+                    deadline,
+                    &|| cancel.check(deadline),
+                )?
+            } else {
+                cancel.check(deadline)?;
+                client
+            };
             depth_height = client
                 .call("blockchain.headers.subscribe", Some(&json!([])), deadline)
                 .ok()
                 .filter(Value::is_object)
                 .and_then(|tip| crate::scan::integer(&tip["height"]))
                 .map(integer_json);
-            let utxos = calls(
-                &mut client,
-                "blockchain.scripthash.listunspent",
-                &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-                deadline,
-                cancel,
-            )?;
+            let utxos: Vec<Value> = if replaying {
+                calls(
+                    &mut client,
+                    "blockchain.scripthash.listunspent",
+                    &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
+                    deadline,
+                    cancel,
+                )?
+            } else {
+                let mut active_indices = Vec::new();
+                let mut active_params = Vec::new();
+                for (idx, (script, hash)) in scripts.iter().zip(&hashes).enumerate() {
+                    if !script["status"].is_null() {
+                        active_indices.push(idx);
+                        active_params.push(json!([hash]));
+                    }
+                }
+                let mut out = vec![json!([]); hashes.len()];
+                if !active_params.is_empty() {
+                    let fetched_utxos = calls(
+                        &mut client,
+                        "blockchain.scripthash.listunspent",
+                        &active_params,
+                        deadline,
+                        cancel,
+                    )?;
+                    for (idx, unspent) in active_indices.into_iter().zip(fetched_utxos) {
+                        out[idx] = unspent;
+                    }
+                }
+                out
+            };
             let heights: BTreeSet<i64> = utxos
                 .iter()
                 .flat_map(|unspent| unspent.as_array().into_iter().flatten())
                 .filter_map(|utxo| positive_height(&utxo["height"]))
                 .collect();
-            let raw = calls(
-                &mut client,
-                "blockchain.block.header",
-                &heights.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-                deadline,
-                cancel,
-            )?;
-            for (height, header) in heights.iter().zip(raw) {
-                utxo_headers.insert(
-                    height.to_string(),
-                    json!(header_timestamp(header.as_str().ok_or_else(invalid)?)?),
-                );
+            let mut missing_utxo_heights = Vec::new();
+            for &height in &heights {
+                let key = height.to_string();
+                if !replaying {
+                    if let Some(ts) = headers.get(&key) {
+                        utxo_headers.insert(key, ts.clone());
+                        continue;
+                    }
+                }
+                missing_utxo_heights.push(height);
+            }
+            if !missing_utxo_heights.is_empty() {
+                let raw = calls(
+                    &mut client,
+                    "blockchain.block.header",
+                    &missing_utxo_heights
+                        .iter()
+                        .map(|h| json!([h]))
+                        .collect::<Vec<_>>(),
+                    deadline,
+                    cancel,
+                )?;
+                for (height, header) in missing_utxo_heights.iter().zip(raw) {
+                    utxo_headers.insert(
+                        height.to_string(),
+                        json!(header_timestamp(header.as_str().ok_or_else(invalid)?)?),
+                    );
+                }
             }
             // `compatibility_electrum_utxos_for_wallet` decodes each Liquid
             // output's transaction, fetched once over this connection.
@@ -1007,10 +1181,10 @@ mod tests {
         let fetch = |tip: &str, height: &str, previous: Option<&str>| {
             let mut replies = vec![(200, tip.into()), (200, height.into()), (200, tip.into())];
             replies.extend(previous.map(|hash| (200, hash.to_owned())));
+            // mempool_stats.tx_count == 0 skips `/txs/mempool`.
             replies.extend([
                 (200, stats.to_string()),
                 (200, json!([tx.clone()]).to_string()),
-                (200, "[]".into()),
                 (200, stats.to_string()),
                 (200, height.into()),
                 (200, "[]".into()),
@@ -1046,8 +1220,9 @@ mod tests {
         assert_eq!(first["tip_height"], 12);
         assert!(server.requests()[1].starts_with("GET /blocks/tip/height "));
         assert!(server.requests()[2].starts_with("GET /block-height/12 "));
-        assert!(server.requests()[7].starts_with("GET /blocks/tip/height "));
-        assert!(server.requests()[8].contains("/utxo "));
+        assert!(server.requests()[6].starts_with("GET /blocks/tip/height "));
+        assert!(server.requests()[7].contains("/utxo "));
+        assert!(!server.requests().iter().any(|r| r.contains("/txs/mempool")));
         assert_eq!(checkpoint["esplora_tip_height"], 12);
         let a = Acquisition::new_cached(
             scope(),
@@ -1063,10 +1238,10 @@ mod tests {
         assert_eq!(second["scripts_changed"], 0);
         assert_eq!(second["scripts_unchanged"], 1);
         assert_eq!(second["utxos_skipped_unchanged"], true);
-        assert_eq!(server.requests().len(), 11);
+        assert_eq!(server.requests().len(), 10);
         assert_eq!(second["freshness_checkpoint"], *checkpoint);
         for mut saved in [checkpoint.clone(), checkpoint.clone()] {
-            if server.requests().len() > 11 {
+            if server.requests().len() > 10 {
                 saved.as_object_mut().unwrap().remove("esplora_tip_hash");
             }
             let a = Acquisition::new_cached(
@@ -1088,7 +1263,7 @@ mod tests {
             );
             assert_eq!(refreshed["transactions"]["a".repeat(64)], tx);
         }
-        assert_eq!(server.requests().len(), 31);
+        assert_eq!(server.requests().len(), 28);
         let prior = BTreeMap::from([(
             "omitted".into(),
             json!({"txids":["a".repeat(64)],"complete":true}),
@@ -1148,20 +1323,15 @@ mod tests {
             let graph = json!({id.clone():{"txid":id,"vin":[],"vout":[{"script_hex":"51","value_sats":1}],
                 "_kassiber_electrum_graph":{"kind":"bitcoin_electrum","version":2}}});
             let response = |id, result| format!("{}\n", json!({"id":id,"result":result}));
-            let server = FakeElectrum::sessions(vec![
-                vec![
-                    (1, response(1, json!(["fixture", "1.6"]))),
-                    (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                    (1, response(3, json!("status"))),
-                    (1, response(4, history)),
-                    (1, response(5, json!(header))),
-                ],
-                vec![
-                    (1, response(1, json!(["fixture", "1.6"]))),
-                    (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                    (1, response(3, json!([]))),
-                ],
-            ])
+            let server = FakeElectrum::sessions(vec![vec![
+                (1, response(1, json!(["fixture", "1.6"]))),
+                (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
+                (1, response(3, json!("status"))),
+                (1, response(4, history)),
+                (1, response(5, json!(header))),
+                (1, response(6, json!({"height":5,"hex":"00".repeat(80)}))),
+                (1, response(7, json!([]))),
+            ]])
             .unwrap();
             let a = Acquisition::new_cached(
                 scope(),
@@ -1184,7 +1354,7 @@ mod tests {
             );
             assert_eq!(actual["transactions"][&id]["vout"][0]["value"], 1);
             assert_eq!(actual["transactions"][&id]["vout"][0]["scriptpubkey"], "51");
-            assert_eq!(server.requests().len(), 8);
+            assert_eq!(server.requests().len(), 7);
             assert_eq!(actual["tip_height"], 5);
         }
     }

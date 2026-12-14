@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
 };
 use std::time::Instant;
 
@@ -68,30 +68,84 @@ impl Control for Cancellation {
     }
 }
 
+pub(crate) fn fetch_pool<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    control: &dyn Control,
+    fetch: impl Fn(&T, &dyn Control) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    let workers = workers.clamp(1, items.len().max(1));
+    if let Some(parallel) = control
+        .parallel()
+        .filter(|_| items.len() > 1 && workers > 1)
+    {
+        let next = AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            let fetch = &fetch;
+            let next = &next;
+            let failed = &failed;
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    threads.spawn(move || -> Result<Vec<(usize, R)>> {
+                        let mut local = Vec::new();
+                        loop {
+                            if failed.load(Ordering::Relaxed) {
+                                return Ok(local);
+                            }
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(item) = items.get(idx) else {
+                                return Ok(local);
+                            };
+                            match fetch(item, parallel) {
+                                Ok(value) => local.push((idx, value)),
+                                Err(err) => {
+                                    failed.store(true, Ordering::Relaxed);
+                                    return Err(err);
+                                }
+                            }
+                        }
+                    })
+                })
+                .collect();
+            let mut ordered: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
+            let mut first_err: Option<AppError> = None;
+            for handle in handles {
+                match handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                {
+                    Ok(batch) => {
+                        for (idx, value) in batch {
+                            ordered[idx] = Some(value);
+                        }
+                    }
+                    Err(err) => {
+                        if first_err.is_none() {
+                            first_err = Some(err);
+                        }
+                    }
+                }
+            }
+            if let Some(err) = first_err {
+                return Err(err);
+            }
+            Ok(ordered
+                .into_iter()
+                .map(|slot| slot.expect("every work-queue item completed"))
+                .collect())
+        })
+    } else {
+        items.iter().map(|item| fetch(item, control)).collect()
+    }
+}
+
 pub(crate) fn fetch_group<T: Sync, R: Send>(
     items: &[T],
     control: &dyn Control,
     fetch: impl Fn(&T, &dyn Control) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
-    if let Some(parallel) = control.parallel().filter(|_| items.len() > 1) {
-        std::thread::scope(|threads| {
-            let fetch = &fetch;
-            let handles: Vec<_> = items
-                .iter()
-                .map(|item| threads.spawn(move || fetch(item, parallel)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                })
-                .collect()
-        })
-    } else {
-        items.iter().map(|item| fetch(item, control)).collect()
-    }
+    fetch_pool(items, items.len(), control, fetch)
 }
 impl Cancellation {
     pub fn cancel(&self) {
@@ -160,6 +214,18 @@ fn unsupported() -> AppError {
         "not_implemented",
         "Compatibility discovery supports Bitcoin and Liquid descriptor wallets over Esplora and Electrum only",
     )
+}
+
+/// Discovery output with live protocol observations retained for immediate
+/// reuse by `Acquisition`, avoiding duplicate scripthash polls and extra
+/// Electrum TCP/TLS handshakes within the same wallet fetch.
+pub(crate) struct DiscoveredTargets {
+    pub targets: Vec<Value>,
+    pub esplora_tip_hash: Option<Option<String>>,
+    pub esplora_stats: HashMap<String, Value>,
+    pub electrum_client: Option<ElectrumClient>,
+    pub electrum_tip: Option<(Option<String>, Option<u32>)>,
+    pub electrum_statuses: HashMap<String, Value>,
 }
 
 impl CompatibilityDiscovery {
@@ -262,8 +328,59 @@ impl CompatibilityDiscovery {
         deadline: Instant,
         cancel: &dyn Control,
         pool: Option<Arc<kassiber_net::HttpPool>>,
-        mut progress: impl FnMut(Value),
+        progress: impl FnMut(Value),
     ) -> Result<Value> {
+        let discovered = self.run_inner(
+            gate,
+            current_scope,
+            consent,
+            deadline,
+            cancel,
+            pool,
+            false,
+            progress,
+        )?;
+        Ok(json!({"targets": discovered.targets, "history_cache": {}}))
+    }
+
+    /// Run discovery for an immediately following `Acquisition`, retaining the
+    /// live Esplora stats (anchored by a pre-scan tip read) or open Electrum
+    /// connection and subscribed statuses so acquisition does not duplicate them.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_for_fetch(
+        &self,
+        gate: &Gate,
+        current_scope: &Scope,
+        consent: Option<&DiscoveryConsent>,
+        deadline: Instant,
+        cancel: &dyn Control,
+        pool: Option<Arc<kassiber_net::HttpPool>>,
+        progress: impl FnMut(Value),
+    ) -> Result<DiscoveredTargets> {
+        self.run_inner(
+            gate,
+            current_scope,
+            consent,
+            deadline,
+            cancel,
+            pool,
+            !kassiber_net::is_taped(),
+            progress,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_inner(
+        &self,
+        gate: &Gate,
+        current_scope: &Scope,
+        consent: Option<&DiscoveryConsent>,
+        deadline: Instant,
+        cancel: &dyn Control,
+        pool: Option<Arc<kassiber_net::HttpPool>>,
+        retain_for_acquisition: bool,
+        mut progress: impl FnMut(Value),
+    ) -> Result<DiscoveredTargets> {
         cancel.check(deadline)?;
         if current_scope != &self.scope {
             return Err(AppError::new(
@@ -292,6 +409,11 @@ impl CompatibilityDiscovery {
                 "Wallet discovery consent was already used",
             ));
         }
+        let mut esplora_tip_hash = None;
+        let mut esplora_stats = HashMap::new();
+        let mut electrum_client = None;
+        let mut electrum_tip = None;
+        let mut electrum_statuses = HashMap::new();
         let targets = match self.kind {
             Kind::Esplora => {
                 let mut client =
@@ -299,8 +421,17 @@ impl CompatibilityDiscovery {
                 if let Some(pool) = pool {
                     client = client.with_pool(pool);
                 }
+                if retain_for_acquisition {
+                    cancel.check(deadline)?;
+                    esplora_tip_hash = Some(client.esplora_tip_hash_checked(
+                        Some(&proof.transport),
+                        deadline,
+                        &|| cancel.check(deadline),
+                    ));
+                }
                 let workers = self.backend.batch_size().clamp(1, 8);
-                scan_plan(
+                let captured = Mutex::new(HashMap::new());
+                let targets = scan_plan(
                     &self.plan,
                     &self.checkpoint,
                     workers,
@@ -327,10 +458,21 @@ impl CompatibilityDiscovery {
                                 &|| control.check(deadline),
                             )?;
                             control.check(deadline)?;
-                            has_history(&stats)
+                            let used = has_history(&stats)?;
+                            if retain_for_acquisition {
+                                captured
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(hash, stats);
+                            }
+                            Ok(used)
                         })
                     },
-                )?
+                )?;
+                if retain_for_acquisition {
+                    esplora_stats = captured.into_inner().unwrap_or_else(|e| e.into_inner());
+                }
+                targets
             }
             Kind::Electrum => {
                 let mut client = ElectrumClient::connect_checked(
@@ -340,12 +482,17 @@ impl CompatibilityDiscovery {
                     deadline,
                     &|| cancel.check(deadline),
                 )?;
+                if retain_for_acquisition {
+                    cancel.check(deadline)?;
+                    electrum_tip = Some(client.tip_anchor(deadline));
+                }
                 let mut statuses: HashMap<String, Value> = self.checkpoint
                     ["electrum_scripthash_statuses"]
                     .as_object()
                     .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
-                scan_plan(
+                let mut live_statuses: HashMap<String, Value> = HashMap::new();
+                let targets = scan_plan(
                     &self.plan,
                     &self.checkpoint,
                     self.backend.batch_size(),
@@ -378,6 +525,9 @@ impl CompatibilityDiscovery {
                                 })?;
                             cancel.check(deadline)?;
                             for (hash, status) in missing.into_iter().zip(replies) {
+                                if retain_for_acquisition {
+                                    live_statuses.insert(hash.clone(), status.clone());
+                                }
                                 statuses.insert(hash, status);
                             }
                         }
@@ -386,11 +536,23 @@ impl CompatibilityDiscovery {
                             .map(|hash| statuses.get(hash).is_some_and(|v| !v.is_null()))
                             .collect())
                     },
-                )?
+                )?;
+                if retain_for_acquisition {
+                    electrum_client = Some(client);
+                    electrum_statuses = live_statuses;
+                }
+                targets
             }
         };
         cancel.check(deadline)?;
-        Ok(json!({"targets":targets,"history_cache":{}}))
+        Ok(DiscoveredTargets {
+            targets,
+            esplora_tip_hash,
+            esplora_stats,
+            electrum_client,
+            electrum_tip,
+            electrum_statuses,
+        })
     }
 }
 

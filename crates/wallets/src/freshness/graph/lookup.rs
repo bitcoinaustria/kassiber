@@ -207,26 +207,31 @@ impl Lookup<'_> {
                 let mut raw = core_graph(&decoded);
                 let client = self.core.take().expect("core client");
                 let check = self.check;
-                let call = |txid: &str| {
-                    client.call(
-                        "getrawtransaction",
-                        Some(&json!([txid, true])),
-                        None,
-                        Some(&consent),
-                        deadline,
-                    )
-                };
                 // A pruned or missing parent (`-5`) does not make the others
                 // useless; any other failure stops asking the backend.
                 let attached =
                     self.attach(&mut raw, now, deadline, &mut |missing| {
+                        check()?;
+                        if missing.is_empty() || Instant::now() >= deadline {
+                            return Ok(Vec::new());
+                        }
+                        let reqs: Vec<(&str, Value)> = missing
+                            .iter()
+                            .map(|id| ("getrawtransaction", json!([id, true])))
+                            .collect();
+                        let replies = match client.batch_call_checked(
+                            &reqs,
+                            None,
+                            Some(&consent),
+                            deadline,
+                            check,
+                        ) {
+                            Ok(replies) => replies,
+                            Err(_) => return Ok(Vec::new()),
+                        };
                         let mut fetched = Vec::new();
-                        for id in missing {
-                            check()?;
-                            if Instant::now() >= deadline {
-                                break;
-                            }
-                            match call(id) {
+                        for (id, reply) in missing.iter().zip(replies) {
+                            match reply {
                                 Ok(previous) if previous.is_object() => {
                                     fetched.push((id.clone(), core_graph(&previous)))
                                 }
