@@ -111,6 +111,23 @@ pub fn execute(
             "attachments",
             Value::Int(count(conn, "SELECT COUNT(*) FROM attachments WHERE profile_id = ? AND transaction_id IS NULL", &pid)?.into()),
         );
+        if kassiber_store::optional::present(conn, kassiber_store::optional::SHARED_ANSWERS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let active = count(
+                conn,
+                "SELECT COUNT(*) FROM shared_transaction_answers a
+                 WHERE profile_id=? AND action='answer'
+                   AND revision=(SELECT MAX(revision) FROM shared_transaction_answers b
+                                 WHERE b.profile_id=a.profile_id AND b.txid=a.txid)",
+                &pid,
+            )?;
+            replace(
+                &mut kept_in_place,
+                "shared_transaction_answers",
+                Value::Int(active.into()),
+            );
+        }
         removed = dict(
             DERIVED_COUNTS
                 .iter()

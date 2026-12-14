@@ -476,7 +476,7 @@ fn next_steps(row: &Focus<'_>) -> Vec<Py> {
                             ("expected_input_version", version.clone()),
                         ]),
                         &["operations[].classification", "operations[].reason"],
-                        "Ask the owner what the difference covered. For external_payment or service_fee, give the amount paid as an exact amount_msat string. The rest is the mining fee. A suggested network_fee always needs confirmation. An external_loss resolves custody but leaves a non_sale_disposal_kind tax hold for separate review.",
+                        "Ask the owner what the difference covered. For external_payment or service_fee, give the amount paid as an exact amount_msat string. The rest is the mining fee. A suggested network_fee always needs confirmation. An external_loss resolves custody and leaves a non_sale_disposal_kind tax hold. The owner must review the tax treatment outside Kassiber.",
                     ));
                 }
             }

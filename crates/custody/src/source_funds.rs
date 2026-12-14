@@ -138,7 +138,8 @@ impl Resolved {
 
 struct Deriver<'a> {
     resolved: &'a Resolved,
-    via: HashMap<MemoKey, BTreeSet<String>>,
+    // Store immediate predecessors only. A long remix chain must not cache every prefix.
+    predecessors: HashMap<MemoKey, Vec<String>>,
     rows: &'a [Value],
     scopes: Vec<Option<Scope>>,
     groups: BTreeMap<Scope, Vec<usize>>,
@@ -206,7 +207,7 @@ impl<'a> Deriver<'a> {
             scopes,
             groups,
             resolved,
-            via: HashMap::new(),
+            predecessors: HashMap::new(),
             blocked,
             owned: inventory,
             memo: HashMap::new(),
@@ -219,18 +220,7 @@ impl<'a> Deriver<'a> {
             .as_ref()
             .and_then(|s| self.resolved.rounds.get(&s.2))
         {
-            // Several outputs of the same round may be spent together.
-            // Check the sweep and apportion once for their combined value.
-            let mut parents = BTreeMap::new();
-            for leg in round
-                .inputs
-                .iter()
-                .filter(|leg| leg.wallet == row["wallet_id"])
-            {
-                let parent = leg.outpoint.split_once(':')?.0;
-                *parents.entry(parent.to_owned()).or_default() += leg.msat;
-            }
-            return Some(parents.into_iter().collect());
+            return Self::round_inputs(round, &codec::text(&row["wallet_id"]));
         }
         let parsed = graph::parse(&row["raw_json"]).ok()??;
         let entries = parsed["inputs"].as_array()?;
@@ -282,6 +272,42 @@ impl<'a> Deriver<'a> {
         Some(result)
     }
 
+    fn round_inputs(round: &crate::onchain::Shared, wallet: &str) -> Option<Vec<(String, i128)>> {
+        // Combine outputs of one parent before testing for a complete sweep.
+        let mut parents = BTreeMap::new();
+        for leg in round.inputs.iter().filter(|leg| leg.wallet == wallet) {
+            let parent = leg.outpoint.split_once(':')?.0;
+            *parents.entry(parent.to_owned()).or_default() += leg.msat;
+        }
+        Some(parents.into_iter().collect())
+    }
+
+    fn shared_path(
+        &self,
+        wallet: &str,
+        chain: &str,
+        network: &str,
+        txid: &str,
+    ) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![txid.to_owned()];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(parents) = self.predecessors.get(&(
+                wallet.to_owned(),
+                chain.to_owned(),
+                network.to_owned(),
+                id,
+            )) {
+                stack.extend(parents.iter().cloned());
+            }
+        }
+        seen.retain(|id| self.resolved.rounds.contains_key(id));
+        seen
+    }
+
     fn ancestors(
         &mut self,
         txid: String,
@@ -295,7 +321,6 @@ impl<'a> Deriver<'a> {
             inputs: Option<Vec<(String, i128)>>,
             next: usize,
             carried: BTreeMap<usize, i128>,
-            via: BTreeSet<String>,
         }
         let key = |txid: &str| {
             (
@@ -313,8 +338,8 @@ impl<'a> Deriver<'a> {
             inputs: None,
             next: 0,
             carried: BTreeMap::new(),
-            via: BTreeSet::new(),
         };
+        let mut visiting = BTreeSet::from([txid.clone()]);
         let mut stack = vec![frame(txid.clone())];
         while let Some(current) = stack.last_mut() {
             let finish;
@@ -340,15 +365,21 @@ impl<'a> Deriver<'a> {
                     // A gain row represents only the extra value. Its own
                     // inputs continue alongside that receipt. A change or
                     // remix output has only the wallet's inputs upstream.
-                    current.via.insert(current.txid.clone());
-                    let &i = inbound.first().or_else(|| outbound.first())?;
-                    if !authoritative(&self.rows[i]) || !round.nets.contains_key(wallet) {
+                    let delta = *round.nets.get(wallet)?;
+                    if chain != "bitcoin" || round.network != network || candidates.is_empty() {
                         return None;
                     }
-                    if !inbound.is_empty() && amount(&self.rows[i]) > 0 {
-                        current.carried.insert(i, amount(&self.rows[i]));
+                    if let Some(&i) = inbound.first().or_else(|| outbound.first()) {
+                        if !authoritative(&self.rows[i]) {
+                            return None;
+                        }
+                        if !inbound.is_empty() && amount(&self.rows[i]) > 0 {
+                            current.carried.insert(i, amount(&self.rows[i]));
+                        }
+                    } else if delta != 0 {
+                        return None;
                     }
-                    current.inputs = Some(self.inputs(i, chain, network)?);
+                    current.inputs = Some(Self::round_inputs(round, wallet)?);
                     continue;
                 } else if let Some(&i) = inbound.first() {
                     finish = Some(
@@ -371,7 +402,7 @@ impl<'a> Deriver<'a> {
             {
                 let parent_key = key(&parent);
                 if !self.memo.contains_key(&parent_key) {
-                    if stack.iter().any(|f| f.txid == parent) {
+                    if !visiting.insert(parent.clone()) {
                         self.memo.insert(parent_key.clone(), None);
                     } else {
                         stack.push(frame(parent));
@@ -379,9 +410,6 @@ impl<'a> Deriver<'a> {
                     }
                 }
                 let current = stack.last_mut().unwrap();
-                if let Some(via) = self.via.get(&parent_key) {
-                    current.via.extend(via.iter().cloned());
-                }
                 if let Some(upstream) = self.memo[&parent_key].as_ref() {
                     let required = if self.resolved.rounds.contains_key(&current.txid) {
                         self.resolved.sweep_demand(&parent, wallet, msat, upstream)
@@ -408,8 +436,12 @@ impl<'a> Deriver<'a> {
             }
             if let Some(result) = finish {
                 let current = stack.pop().unwrap();
-                if !current.via.is_empty() {
-                    self.via.insert(key(&current.txid), current.via);
+                visiting.remove(&current.txid);
+                if let (Some(_), Some(inputs)) = (&result, current.inputs) {
+                    self.predecessors.insert(
+                        key(&current.txid),
+                        inputs.into_iter().map(|(id, _)| id).collect(),
+                    );
                 }
                 self.memo.insert(key(&current.txid), result);
             }
@@ -482,7 +514,7 @@ fn derive(
     let mut deriver = Deriver::new(rows, owned, resolved);
     let mut pairs = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if row["direction"] != "outbound" || !authoritative(row) {
+        if row["direction"] != "outbound" || amount(row) <= 0 || !authoritative(row) {
             continue;
         }
         let Some(scope) = deriver.scopes[i].clone() else {
@@ -518,21 +550,14 @@ fn derive(
                 complete = false;
                 break;
             };
-            let path = deriver.via.get(&(
-                wallet.clone(),
-                scope.0.clone(),
-                scope.1.clone(),
-                txid.clone(),
-            ));
+            let path = deriver.shared_path(&wallet, &scope.0, &scope.1, txid);
             let required = resolved.sweep_demand(txid, &wallet, *gross, &upstream);
             for ((parent, _), share) in upstream.iter().zip(weighted(
                 &upstream.iter().map(|p| p.1).collect::<Vec<_>>(),
                 required,
             )) {
                 if share > 0 {
-                    if let Some(path) = path {
-                        via.entry(*parent).or_default().extend(path.iter().cloned());
-                    }
+                    via.entry(*parent).or_default().extend(path.iter().cloned());
                     parents
                         .entry(codec::text(&rows[*parent]["id"]))
                         .or_insert((*parent, 0))
@@ -540,17 +565,14 @@ fn derive(
                 }
             }
         }
-        if !complete
-            || parents.is_empty()
-            || parents.values().any(|&(j, n)| n > amount(&rows[j]))
-            || amount(row) <= 0
-        {
+        if !complete || parents.is_empty() || parents.values().any(|&(j, n)| n > amount(&rows[j])) {
             continue;
         }
         let passthrough = parents.values().any(|&(j, _)| {
             !contributions.contains_key(&codec::text(&rows[j]["external_id"]).py_lower())
         });
         let weights = parents.values().map(|p| p.1).collect::<Vec<_>>();
+        let shares = weighted(&weights, amount(row));
         let mut gross_parts = weights.clone();
         let total: i128 = contributions.values().sum();
         if deduct_change && scope.0 == "bitcoin" {
@@ -581,10 +603,24 @@ fn derive(
                 if change != Some(total - debit) {
                     continue;
                 }
-                gross_parts = weighted(&weights, debit);
+                // Largest remainders are not monotone. Allocate the fee only
+                // out of the remaining capacity of each contributing source.
+                let available: Vec<_> = weights
+                    .iter()
+                    .zip(&shares)
+                    .map(|(w, s)| if *s > 0 { w - s } else { 0 })
+                    .collect();
+                let fee = debit - amount(row);
+                if fee > available.iter().sum::<i128>() {
+                    continue;
+                }
+                gross_parts = shares
+                    .iter()
+                    .zip(weighted(&available, fee))
+                    .map(|(share, extra)| share + extra)
+                    .collect();
             }
         }
-        let shares = weighted(&weights, amount(row));
         for (((parent, (j, original)), share), gross) in
             parents.into_iter().zip(shares).zip(gross_parts)
         {

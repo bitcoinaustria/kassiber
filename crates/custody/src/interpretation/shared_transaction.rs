@@ -215,7 +215,11 @@ pub(super) fn compile(
     for (txid, judged) in judged {
         let shared = match judged {
             Ok(shared) => shared,
-            Err(shared::Unjudged::Hold(members, required_for)) => {
+            Err(shared::Unjudged::Hold(members, required_for, missing)) => {
+                let mut detail = json!({"required_for": required_for});
+                if !missing.is_empty() {
+                    detail["missing_source_wallet_ids"] = json!(missing);
+                }
                 for at in members {
                     let row = &rows[at];
                     let id = codec::text(&row["id"]);
@@ -226,7 +230,7 @@ pub(super) fn compile(
                         row,
                         &id,
                         "privacy_hop_unresolved",
-                        &json!({"required_for": required_for}),
+                        &detail,
                     )?);
                     result.blocked.insert(id.clone());
                     result.touched.insert(id);

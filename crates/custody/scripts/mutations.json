@@ -6062,8 +6062,8 @@
   {
     "id": "R2c-receipt-loader-shared",
     "file": "crates/custody/src/interpretation/mod.rs",
-    "find": ".filter(|txid| receipts.contains(txid))",
-    "replace": ".filter(|_| true)",
+    "find": "receipts.intersection(&excluded).cloned().collect()",
+    "replace": "excluded.clone()",
     "expect_failing": [
       "excluded_txids_include_only_shared_transactions"
     ],

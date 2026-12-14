@@ -875,12 +875,22 @@ fn shared_answer_history_survives_reset_and_blocks_partition_until_wiped() {
         ]);
         partition::plan(conn, &pid, &args)
     };
-    reset(false);
+    let retained = |result: &Value| {
+        member(
+            member(member(result, "decisions"), "kept_in_place"),
+            "shared_transaction_answers",
+        )
+        .clone()
+    };
+    assert_eq!(retained(&reset(false)), Value::Int(0.into()));
     assert!(plan().unwrap_err().message.contains("shared transactions"));
+    conn.execute_batch("INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,own_inputs_json,residual_msat,classification,created_at)
+        SELECT 'again',workspace_id,id,lower(hex(zeroblob(32))),3,'answer','[\"own:0\"]',300000,'network_fee','2026' FROM profiles;").unwrap();
+    assert_eq!(retained(&reset(false)), Value::Int(1.into()));
     let result = reset(true);
     assert_eq!(
         member(member(&result, "removed"), "shared_transaction_answers"),
-        &Value::Int(2.into())
+        &Value::Int(3.into())
     );
     assert!(plan().is_ok());
 }

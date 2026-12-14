@@ -609,10 +609,13 @@ fn shared_operation(
         ]));
         for row in sql::rows(
             &lock,
-            "SELECT id FROM transactions WHERE profile_id=? AND lower(external_id)=? ORDER BY id",
+            "SELECT id,external_id FROM transactions WHERE profile_id=?
+             AND instr(lower(external_id),?)>0 ORDER BY id",
             [scope.profile_id, txid.as_str()],
         )? {
-            ids.push(value(&row, "id"));
+            if kassiber_pytext::strip(&text(&row, "external_id")).eq_ignore_ascii_case(&txid) {
+                ids.push(value(&row, "id"));
+            }
         }
     }
     lock.commit().map_err(sql::error)?;

@@ -10555,8 +10555,8 @@
   {
     "id": "sof-producer-wallet-memo",
     "file": "crates/custody/src/source_funds.rs",
-    "find": "wallet.to_owned(),",
-    "replace": "String::new(),",
+    "find": "let key = |txid: &str| {\n            (\n                wallet.to_owned(),",
+    "replace": "let key = |txid: &str| {\n            (\n                String::new(),",
     "expect_failing": [
       "source_funds_structural_lineage_preserves_ancestors_authority_and_all_tables"
     ],

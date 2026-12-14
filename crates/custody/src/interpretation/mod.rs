@@ -83,13 +83,29 @@ pub fn excluded_receipt_txids<'a>(
     if receipts.is_empty() {
         return Vec::new();
     }
-    excluded
+    let excluded: BTreeSet<_> = excluded
         .into_iter()
         .map(privacy::receipt_txid)
-        .filter(|txid| receipts.contains(txid))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut matched: BTreeSet<_> = receipts.intersection(&excluded).cloned().collect();
+    // An unmarked sibling can share a provider ID with an excluded row.
+    // Carry its physical ID so every member sees the same veto.
+    if !excluded.is_empty() {
+        for row in loaded {
+            if excluded.contains(&privacy::receipt_txid(crate::fields::Fields::at(
+                row,
+                "external_id",
+            ))) {
+                if let Some((_, _, txid, _)) = crate::graph::record_scope(row) {
+                    if receipts.contains(&txid) {
+                        matched.insert(txid);
+                    }
+                }
+            }
+        }
+    }
+    matched.into_iter().collect()
 }
 
 /// Python loads channel context before materializing components.

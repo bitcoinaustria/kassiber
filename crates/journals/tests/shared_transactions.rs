@@ -633,6 +633,8 @@ fn an_unobserved_wallet_or_excluded_provider_row_prevents_a_false_receipt() {
             holds.iter().any(|(id, reason, detail)| id == "maker"
                 && reason == "privacy_hop_unresolved"
                 && detail["required_for"] == required
+                && (required != "complete_wallet_history"
+                    || detail["missing_source_wallet_ids"] == json!(["w-b"]))
                 && detail["classifiable_receipt"].is_null()),
             "{holds:?}"
         );
@@ -686,6 +688,17 @@ fn an_unobserved_wallet_or_excluded_provider_row_prevents_a_false_receipt() {
     );
     conn.execute("UPDATE transactions SET excluded=1 WHERE id='excluded'", [])
         .unwrap();
+    held("included_chain_observations");
+    conn.execute(
+        "UPDATE transactions SET external_id=?1, raw_json='{}' WHERE id='excluded'",
+        ["provider-payment-43"],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE transactions SET external_id='provider-payment-43' WHERE id='maker'",
+        [],
+    )
+    .unwrap();
     held("included_chain_observations");
 }
 
@@ -916,11 +929,16 @@ fn conflicting_parent_keeps_hold() {
         false,
     );
     run_journals(&conn);
-    assert!(
-        !quarantines(&conn).is_empty(),
-        "conflicting parent released: {:?}",
-        entries(&conn)
-    );
+    let held = quarantines(&conn);
+    for id in ["mix-a", "mix-b"] {
+        assert!(
+            held.iter().any(|(row, reason, detail)| row == id
+                && reason == "privacy_hop_unresolved"
+                && detail["required_for"] == "consistent_chain_observations"),
+            "{held:?}"
+        );
+        assert!(!entries(&conn).iter().any(|(row, _, _)| row == id));
+    }
 }
 
 fn review_shared(
@@ -949,6 +967,11 @@ fn review_shared(
 fn shared_review_binds_the_live_question_and_undo_reopens_it() {
     let conn = seed();
     mix_between_wallets(&conn);
+    conn.execute(
+        "UPDATE transactions SET external_id=' ' || upper(external_id) || ' ' WHERE id='mix-b'",
+        [],
+    )
+    .unwrap();
     let review = |kind, args: Value| review_shared(&conn, kind, args);
     let cases = review("review.cases", json!({})).unwrap();
     let questions = cases["cases"]
@@ -997,7 +1020,23 @@ fn shared_review_binds_the_live_question_and_undo_reopens_it() {
             json!({"artifact":artifact,"idempotency_key":key}),
         )
     };
+    // Fail after the nested shared-answer savepoint has been released.
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON review_workflow_receipts
+         BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END;",
+    )
+    .unwrap();
+    assert!(apply(&artifact, "service-fee").is_err());
+    assert!(shared_answers::history(&conn, "p", TX_MIX)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        review("review.cases", json!({})).unwrap()["input_version"],
+        cases["input_version"]
+    );
+    conn.execute_batch("DROP TRIGGER fail_receipt;").unwrap();
     let receipt = apply(&artifact, "service-fee").unwrap();
+    assert_eq!(receipt["transaction_ids"], json!(["mix-a", "mix-b"]));
     assert_eq!(apply(&artifact, "service-fee").unwrap(), receipt);
     assert!(apply(&artifact, "second-key").is_err());
     let answered = review("review.cases", json!({})).unwrap();

@@ -257,7 +257,12 @@ pub(super) fn load(conn: &Connection, profile: &str, active: &[Value]) -> Result
                 )
             })?;
         for (txid, round) in rounds {
-            if excluded.contains(&txid) {
+            if excluded.contains(&txid)
+                || round.rows.iter().any(|&i| {
+                    kassiber_custody::interpretation::observation_ids(&raw[i])
+                        .any(|id| excluded.contains(&id))
+                })
+            {
                 continue;
             }
             // A balanced graph alone cannot clear a hold. Reconcile every

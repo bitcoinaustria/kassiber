@@ -99,3 +99,96 @@ fn repeated_fee_shares_follow_a_full_sweep_across_a_free_remix() {
     assert_eq!(partial.allocation, 69_500_000);
     assert_eq!(partial.from_allocation, partial.allocation);
 }
+
+#[test]
+fn a_rowless_balanced_wallet_traces_a_long_chain_through_the_other_wallet() {
+    let source = "e".repeat(64);
+    let mut rows = vec![observed(
+        "fund",
+        &source,
+        100,
+        false,
+        json!([]),
+        json!([{"scriptpubkey":OWN,"value":100}]),
+    )];
+    let mut previous = source;
+    let count = 1000;
+    for n in 1..=count {
+        let txid = format!("{n:064x}");
+        let mut row = observed(
+            &txid,
+            &txid,
+            0,
+            true,
+            json!([input(&previous,0,100),{"txid":"a".repeat(64),"vout":n,"prevout":{"scriptpubkey":OTHER,"value":100}},{"txid":"b".repeat(64),"vout":n}]),
+            json!([{"scriptpubkey":OWN,"value":100},{"scriptpubkey":OTHER,"value":100}]),
+        );
+        row["wallet_id"] = json!("second");
+        row["observation_quantity_hash"] = json!(evidence::observed_hash(&row).unwrap().0);
+        rows.push(row);
+        previous = txid;
+    }
+    rows.push(observed(
+        "spend",
+        &"c".repeat(64),
+        -100,
+        false,
+        json!([input(&previous, 0, 100)]),
+        json!([{"scriptpubkey":"51","value":100}]),
+    ));
+    let index = json!({"by_script":{(OWN):[{"wallet_id":"w","chain":"bitcoin","network":"main"}],(OTHER):[{"wallet_id":"second","chain":"bitcoin","network":"main"}]}});
+    let rounds = onchain::shared_transactions(&rows, &index, &[]).unwrap();
+    assert_eq!(rounds.len(), count);
+    let mut resolved = source_funds::Resolved {
+        rounds,
+        ..Default::default()
+    };
+    let pairs = source_funds::resolved_pairs(&rows, &[], &resolved);
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].from, "fund");
+    assert_eq!(pairs[0].shared.len(), count);
+    resolved
+        .rounds
+        .get_mut(&previous)
+        .unwrap()
+        .nets
+        .insert("w".into(), -1);
+    assert!(source_funds::resolved_pairs(&rows, &[], &resolved).is_empty());
+}
+
+#[test]
+fn allocating_a_fee_cannot_reduce_the_debit_below_principal() {
+    let mut rows = Vec::new();
+    let mut vin = Vec::new();
+    for (n, sats) in [400060, 599939, 1].into_iter().enumerate() {
+        let id = format!("{:064x}", n + 1);
+        rows.push(observed(
+            &id,
+            &id,
+            sats,
+            false,
+            json!([]),
+            json!([{"scriptpubkey":OWN,"value":sats}]),
+        ));
+        vin.push(input(&id, 0, sats));
+    }
+    let mut spend = observed(
+        "send",
+        &"f".repeat(64),
+        -491000,
+        false,
+        json!(vin),
+        json!([{"scriptpubkey":OWN,"value":508999},{"scriptpubkey":OTHER,"value":491000}]),
+    );
+    spend["fee"] = json!(1000);
+    spend["observation_quantity_hash"] = json!(evidence::observed_hash(&spend).unwrap().0);
+    rows.push(spend);
+    let pairs = source_funds::resolved_pairs(&rows, &[], &source_funds::Resolved::default());
+    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs.iter().map(|p| p.allocation).sum::<i128>(), 491000000);
+    assert_eq!(
+        pairs.iter().map(|p| p.from_allocation).sum::<i128>(),
+        491001000
+    );
+    assert!(pairs.iter().all(|p| p.from_allocation >= p.allocation));
+}

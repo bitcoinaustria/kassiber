@@ -163,7 +163,7 @@ pub(crate) enum Unjudged {
     /// several wallets.
     Evidence,
     /// Incomplete or conflicting observations must also block row-local fallback.
-    Hold(Vec<usize>, &'static str),
+    Hold(Vec<usize>, &'static str, Vec<String>),
     /// The book's rows do not state each wallet's net movement.
     RowMismatch,
 }
@@ -300,14 +300,25 @@ fn judge_index<R: Row>(
         Ok(graph)
     };
     let coverage = coverage(wallets);
+    let excluded: BTreeSet<_> = excluded
+        .iter()
+        .map(|id| id.py_strip().py_lower())
+        .filter(|id| !id.is_empty())
+        .collect();
     for (txid, (scope, members)) in groups {
-        if excluded
-            .iter()
-            .any(|id| id.trim().eq_ignore_ascii_case(&txid))
+        if excluded.contains(&txid)
+            || (!excluded.is_empty()
+                && members.iter().any(|&i| {
+                    excluded.contains(&text(rows[i].at("external_id")).py_strip().py_lower())
+                }))
         {
             result.insert(
                 txid,
-                Err(Unjudged::Hold(members, "included_chain_observations")),
+                Err(Unjudged::Hold(
+                    members,
+                    "included_chain_observations",
+                    Vec::new(),
+                )),
             );
             continue;
         }
@@ -333,6 +344,7 @@ fn judge_index<R: Row>(
                 Ok(Err(Unjudged::Hold(
                     members.clone(),
                     "consistent_chain_observations",
+                    Vec::new(),
                 )))
             };
             if graphs.iter().any(|g| truth(&g["evidence_conflicts"])) {
@@ -454,9 +466,11 @@ fn judge_index<R: Row>(
             // The address index includes the entire fixed list, even before
             // its scan birthday. A missing prevout cannot use this shortcut.
             // A descriptor's derived scripts are only a bounded sample.
-            if foreign > 0
-                && coverage.iter().any(|covered| {
-                    covered.network == scope.1
+            let mut missing: BTreeSet<String> = coverage
+                .iter()
+                .filter(|covered| {
+                    foreign > 0
+                        && covered.network == scope.1
                         && !members
                             .iter()
                             .any(|&i| rows[i].at("wallet_id") == &covered.wallet)
@@ -473,10 +487,13 @@ fn judge_index<R: Row>(
                                 || (covered.address_list && outside_scripts_known)))
                         })
                 })
-            {
+                .map(|covered| covered.wallet.clone())
+                .collect();
+            if !missing.is_empty() {
                 return Ok(Err(Unjudged::Hold(
                     members.clone(),
                     "complete_wallet_history",
+                    missing.into_iter().collect(),
                 )));
             }
             let mut own_outputs = Vec::new();
@@ -515,12 +532,16 @@ fn judge_index<R: Row>(
             for leg in &own_outputs {
                 *nets.entry(leg.wallet.clone()).or_default() += leg.msat;
             }
-            if nets.iter().any(|(wallet, delta)| {
-                *delta != 0 && !members.iter().any(|&i| rows[i].at("wallet_id") == wallet)
-            }) {
+            for (wallet, delta) in &nets {
+                if *delta != 0 && !members.iter().any(|&i| rows[i].at("wallet_id") == wallet) {
+                    missing.insert(wallet.clone());
+                }
+            }
+            if !missing.is_empty() {
                 return Ok(Err(Unjudged::Hold(
                     members.clone(),
                     "complete_wallet_history",
+                    missing.into_iter().collect(),
                 )));
             }
             if own_inputs.is_empty() || foreign == 0 {

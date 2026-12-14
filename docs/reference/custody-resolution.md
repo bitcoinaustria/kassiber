@@ -821,7 +821,7 @@ wallet records or supporting documents to choose the answer.
 | `network_fee` | All of it as the owner's share of the mining fee. |
 | `service_fee` | The stated coordinator or maker payment as a disposal and the remainder as a mining fee. |
 | `external_payment` | The stated payment as a disposal and the remainder as a mining fee. |
-| `external_loss` | All of it as a reviewed custody loss. The tax journal keeps a `non_sale_disposal_kind` hold. |
+| `external_loss` | All of it as a reviewed custody loss. The tax journal keeps a `non_sale_disposal_kind` hold. Review the tax treatment outside Kassiber. |
 
 A payment or service fee must be positive and at most the residual. The
 other two answers take no amount. The owner's mining fee share cannot
