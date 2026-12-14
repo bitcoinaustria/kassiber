@@ -710,6 +710,18 @@ def run_story(out: Path, scenario: dict, *, core: dict | None = None, electrum_u
     return results
 
 
+def claim_output(out: Path) -> None:
+    """Reserve an empty destination before building a chain or copying a replay."""
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise ValueError(f"Coinjoin story output {out} must be empty")
+    try:
+        # Two runs can both see an empty directory. Only one can create this file.
+        (out / ".coinjoin-story").touch(exist_ok=False)
+    except FileExistsError as exc:
+        raise ValueError(f"Coinjoin story output {out} is already in use") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build the story on the node `KASSIBER_REGTEST_CORE_URL` names and keep
     the books under `--out` (`<out>/<backend>/<lane>/data`, the synced book
@@ -725,9 +737,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.lane:
         args.lane = list(dict.fromkeys(args.lane))
-    if args.out.exists() and any(args.out.iterdir()):
-        parser.error(f"--out {args.out} is not empty")
-    args.out.mkdir(parents=True, exist_ok=True)
+    try:
+        claim_output(args.out)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     if args.replay_from:
         # Everything after the sync is local; prove it.
         os.environ["KASSIBER_NO_EGRESS"] = "1"

@@ -55,9 +55,7 @@ class CoinjoinStoryTest(unittest.TestCase):
         cls.keep = bool(kept)
         if not cls.keep:
             cls.addClassCleanup(shutil.rmtree, cls.out)
-        cls.out.mkdir(parents=True, exist_ok=True)
-        if any(cls.out.iterdir()):
-            raise ValueError(f"Coinjoin story output {cls.out} must be empty")
+        story.claim_output(cls.out)
         rpc = chain.Rpc(cls.core["url"], cls.core["user"], cls.core["password"])
         cls.scenario = chain.build(rpc, _lanes())
         (cls.out / "scenario.json").write_text(json.dumps(cls.scenario, indent=1))

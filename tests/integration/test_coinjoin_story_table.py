@@ -1,13 +1,45 @@
 """The coinjoin story's accounting, evidence and privacy targets without a node."""
 from __future__ import annotations
 
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
 from tests.integration import coinjoin_chain as chain
 from tests.integration import coinjoin_story as story
 
 
 class CoinjoinStoryTableTest(unittest.TestCase):
+    def test_only_one_run_can_claim_an_empty_story_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root)
+            both_read = Barrier(2, timeout=5)
+            listing = Path.iterdir
+
+            def same_snapshot(path):
+                entries = list(listing(path))
+                if path == out:
+                    both_read.wait()
+                return iter(entries)
+
+            def claim():
+                try:
+                    story.claim_output(out)
+                except ValueError:
+                    return False
+                return True
+
+            with patch.object(Path, "iterdir", same_snapshot), ThreadPoolExecutor(2) as pool:
+                attempts = [pool.submit(claim) for _ in range(2)]
+                self.assertEqual(sum(f.result() for f in attempts), 1)
+            (out / "scenario.json").write_text("original")
+            with self.assertRaises(ValueError):
+                story.claim_output(out)
+            self.assertEqual((out / "scenario.json").read_text(), "original")
+
     def test_core_transport_and_clock_cleanup(self):
         for endpoint in ("http://127.0.0.1:18443", "http://[::1]:18443", "https://node.example"):
             chain.Rpc(endpoint, "", "")

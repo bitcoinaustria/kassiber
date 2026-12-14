@@ -771,7 +771,9 @@ when the live test could not collect measurements. A passing run produces `{}`.
 arithmetic without a node.
 
 Use an empty output directory. The harness checks it before starting
-Compose. The test checks it again before building the chain.
+Compose. Live runs and replays exclusively create a `.coinjoin-story`
+marker in the empty directory before building a chain or copying a book.
+If a run stops early, use a fresh directory for the next run.
 Each book is kept right after its sync as `synced` beside `data`.
 A replay preserves that snapshot so the output can serve as the next input. Later
 work replays everything after the sync on copies of those, without Docker
