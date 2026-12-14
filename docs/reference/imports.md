@@ -203,6 +203,14 @@ snapshot update until the range completes.
 
 ## Generic transaction imports
 
+The [extension SDK](extensions.md#produce-a-crypto-draft) can prepare generic
+JSON for fee-free crypto deposits and withdrawals. Review the asset, account,
+direction, amount and provenance before importing. Other instruments stay in
+the extension preview. The normal wallet scope and import checks still apply.
+Draft IDs include the package digest by default. Before importing from a new
+build, [check source continuity](extensions.md#produce-a-crypto-draft) to avoid
+counting an observation twice.
+
 Generic wallet imports accept JSON arrays or CSV files with these fields:
 
 - `occurred_at`

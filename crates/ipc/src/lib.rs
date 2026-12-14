@@ -27,6 +27,7 @@
 pub mod descriptor;
 pub mod poll;
 pub mod process;
+pub mod sandbox;
 pub mod signal;
 pub mod stdio;
 #[cfg(unix)]

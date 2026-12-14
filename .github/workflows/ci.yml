@@ -155,6 +155,15 @@ jobs:
           cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
           cargo test -p kassiber --features test-harness --locked
 
+      - name: Build and validate an empty SDK project
+        run: |
+          rustup target add wasm32-unknown-unknown
+          project="$(mktemp -d)/extension"
+          target/debug/kassiber ext new --directory "$project" --sdk crates/extension-sdk
+          cargo test --manifest-path "$project/Cargo.toml"
+          cargo build --manifest-path "$project/Cargo.toml" --release --target wasm32-unknown-unknown
+          target/debug/kassiber ext validate --file "$project/target/wasm32-unknown-unknown/release/hello_kassiber.wasm"
+
       # The freshness scheduler replays need the wallets harness, which no
       # other pass enables.
       - name: Run wallet freshness replays

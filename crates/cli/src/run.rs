@@ -265,7 +265,6 @@ pub fn run(
         }
     };
     let globals = globals(&namespace);
-
     // resolve_output_format: a bad combination is reported in table form.
     let format = if globals.machine {
         match globals.format.as_deref() {
@@ -444,6 +443,7 @@ pub fn run(
         && globals.selection.env_file.is_none()
         && !matches!(path.first(), Some(&"commands") | Some(&"verify-download"))
         && dotted != REPLAY_VERIFY
+        && !crate::extensions::direct(&dotted)
         && path[..] != ["backup", "import"]
         && !(path.first() == Some(&"operator")
             && matches!(
@@ -736,6 +736,8 @@ pub fn run(
                 })
             }
         }
+        command if crate::extensions::direct(command) => crate::extensions::execute(command, &namespace, stdin.as_mut())
+            .and_then(|payload| emit(&mut sink, format, command, payload)),
         "commands.describe" => describe_command(&namespace, &globals.selection)
             .and_then(|catalog| emit(&mut sink, format, &kind, catalog)),
         // Static catalogs on no-database paths: the runtime layout is
@@ -1071,6 +1073,9 @@ fn book_command(
                 ("attachments_root", s(p.attachments_root.as_str())),
                 ("env_file", s(p.env_file.as_str())),
             ]));
+        }
+        if operation == "ext.report" {
+            return emit(crate::extensions::report(book.as_mut(), namespace)?);
         }
         if operation == "transactions.list" {
             return emit(crate::transactions::execute(book.as_mut(), namespace)?);
