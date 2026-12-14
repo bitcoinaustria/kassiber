@@ -136,14 +136,28 @@ fn purchase_price(conn: &Connection, profile: &str, node: &Value) -> Result<Opti
     if text(node, "fiat_currency") != "EUR" {
         return Ok(None);
     }
+    // Round only the statement projection. The journal retains the exact price.
+    let price = |raw: String| -> Result<Option<String>> {
+        let value = raw.parse::<Decimal>().map_err(arithmetic)?;
+        Ok(Some(
+            value
+                .quantize(-2, &Context::new(32, Rounding::HalfUp))
+                .map_err(arithmetic)?
+                .to_string(),
+        ))
+    };
     if let Some(id) = text(node, "source_id").strip_prefix("journal:") {
         let row = super::source_funds_report::transaction(conn, profile, id)?
             .ok_or_else(|| invalid("Missing purchase transaction"))?;
         if truthy(value(&row, "fiat_value_exact")) {
-            return Ok(Some(text(&row, "fiat_value_exact")));
+            return price(text(&row, "fiat_value_exact"));
         }
     }
-    Ok(truthy(value(node, "fiat_value")).then(|| text(node, "fiat_value")))
+    if truthy(value(node, "fiat_value")) {
+        price(text(node, "fiat_value"))
+    } else {
+        Ok(None)
+    }
 }
 fn day(raw: &str) -> Option<&str> {
     let d = raw.get(..10)?;
@@ -396,16 +410,42 @@ pub(super) fn plan(
             let mut reuse = to_json(previous);
             if let Some(fields) = reuse.as_object_mut() {
                 fields.remove("previous_case");
+                if let Some(J::Array(rows)) = fields.get_mut("purchases") {
+                    rows.retain(|row| {
+                        row["source_id"]
+                            .as_str()
+                            .and_then(|id| purchases.get(id))
+                            .is_some_and(|(price, _, currency)| {
+                                matches!(currency.as_str(), "EUR" | "" | "None")
+                                    && funding(row, price.as_deref()).is_ok()
+                            })
+                    });
+                }
+                if text(value(report, "purpose"), "type") != "existing_transaction" {
+                    fields.remove("sale");
+                }
+                let has_sale = fields.contains_key("sale");
                 if let Some(J::Array(rows)) = fields.get_mut("documents") {
                     rows.retain(|doc| {
-                        doc["attachment_id"].as_str().is_some_and(|id| {
-                            evidence.iter().any(|a| {
-                                text(a, "id") == id
-                                    && file(a)
-                                    && value(a, "sha256")
-                                        == value(value(&prior, "holder_digests"), id)
+                        let Some(subject) = doc["subject"].as_str() else {
+                            return false;
+                        };
+                        let compatible = match doc["role"].as_str() {
+                            Some("purchase" | "funding") => purchases.contains_key(subject),
+                            Some("sale") => has_sale && subject == target,
+                            Some("receipt") => subject == target,
+                            Some("transfer" | "swap") => txs.contains(subject),
+                            _ => false,
+                        };
+                        compatible
+                            && doc["attachment_id"].as_str().is_some_and(|id| {
+                                evidence.iter().any(|a| {
+                                    text(a, "id") == id
+                                        && file(a)
+                                        && value(a, "sha256")
+                                            == value(value(&prior, "holder_digests"), id)
+                                })
                             })
-                        })
                     });
                     for row in rows {
                         row["release"] = json!("internal");

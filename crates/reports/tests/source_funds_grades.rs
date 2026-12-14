@@ -347,8 +347,24 @@ fn summary_review_binds_the_target_only_exception_and_ignores_broader_overrides(
                 .unwrap();
         kassiber_custody::codec::to_json(&response)
     };
+    let provider_id = preview("minimal", "show");
+    for key in ["txids", "explorer_links"] {
+        assert_eq!(provider_id["report"]["disclosure_preview"][key], json!([]));
+    }
+    book.connection()
+        .execute("UPDATE transactions SET external_id_kind='txid'", [])
+        .unwrap();
     let limited = preview("full", "show");
     let target = preview("minimal", "show");
+    assert_eq!(
+        target["report"]["disclosure_preview"]["txids"],
+        preview(" Minimal ", "show")["report"]["disclosure_preview"]["txids"]
+    );
+    let bad=kassiber_pytext::loads(&json!({"target_transaction":"t","reveal_mode":"unsupported","report_options":{"omit_sections":["identifying_details"]}}).to_string()).unwrap();
+    assert!(
+        kassiber_reports::execute(book.connection(), "ui.source_funds.review_context", &bad)
+            .is_err()
+    );
     assert_eq!(limited["report"]["report_options"]["mask_recipient"], true);
     assert_ne!(limited["review_fingerprint"], target["review_fingerprint"]);
     assert_eq!(
@@ -606,6 +622,17 @@ fn managed_mail_funding_split_review_and_selective_export() {
     let save = |a: &serde_json::Value| {
         execute(conn, "ui.source_funds.cases.save", &from_json(a).unwrap()).map(|r| to_json(&r))
     };
+    conn.execute_batch("SAVEPOINT precise_price; UPDATE source_funds_sources SET fiat_value=1000.005 WHERE id='sa'").unwrap();
+    assert!(review(&args).is_err());
+    let mut rounded = args.clone();
+    rounded["statement"]["purchases"][0]["eur"] = json!("1000.01");
+    rounded["statement"]["purchases"][0]["origins"][1]["eur"] = json!("300.01");
+    assert_eq!(
+        review(&rounded).unwrap()["requirements"]["purchases"][0]["eur"],
+        "1000.01"
+    );
+    conn.execute_batch("ROLLBACK TO precise_price; RELEASE precise_price")
+        .unwrap();
     let preview = review(&args).unwrap();
     let disclosed = &preview["report"]["disclosure_preview"];
     assert_eq!(disclosed["statement"]["documents"][0]["kind"], "email");
@@ -674,6 +701,21 @@ fn managed_mail_funding_split_review_and_selective_export() {
         .remove("expected_review_fingerprint");
     args["statement"]["previous_case"] = json!(case);
     args["statement"]["sale"]["share"] = json!(true);
+    conn.execute_batch(
+        "SAVEPOINT revised; UPDATE source_funds_sources SET source_type='income' WHERE id='sa'",
+    )
+    .unwrap();
+    let compare=review(&json!({"target_transaction":"t","evidence_grades":true,"report_options":args["report_options"],"statement":{"previous_case":case}})).unwrap();
+    assert_eq!(
+        compare["requirements"]["local_reuse"]["purchases"],
+        json!([])
+    );
+    assert_eq!(
+        compare["requirements"]["local_reuse"]["documents"],
+        json!([])
+    );
+    conn.execute_batch("ROLLBACK TO revised; RELEASE revised")
+        .unwrap();
     let follow = review(&args).unwrap();
     let reusable = &follow["requirements"]["local_reuse"];
     assert_eq!(reusable["documents"][0]["release"], "internal");
@@ -852,4 +894,53 @@ fn an_old_review_including_change_needs_a_deliberate_source_amount_edit() {
         "{}",
         after["explain_gates"]
     );
+}
+
+#[test]
+fn reviewed_recipe_refuses_conflicting_flags_and_renders_inside_the_save() {
+    use kassiber_custody::codec::{from_json, to_json};
+    use serde_json::json;
+    let (dir, book) = open("");
+    let conn = book.connection();
+    let recipe =
+        json!({"report_options":{"omit_sections":["identifying_details"]},"evidence_grades":true});
+    let path = dir.path().join("recipe.json");
+    std::fs::write(&path, recipe.to_string()).unwrap();
+    let mut preview = recipe.clone();
+    preview["target_transaction"] = json!("t");
+    let context = to_json(
+        &kassiber_reports::execute(
+            conn,
+            "ui.source_funds.review_context",
+            &from_json(&preview).unwrap(),
+        )
+        .unwrap(),
+    );
+    let base = json!({"recipe_file":path,"target_transaction":"t","expected_review_fingerprint":context["review_fingerprint"],"save_case":true});
+    let save = |v: &serde_json::Value| {
+        kassiber_reports::execute(conn, "reports.source-funds", &from_json(v).unwrap())
+    };
+    let count = || {
+        conn.query_row("SELECT count(*) FROM source_funds_cases", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let initial = count();
+    for (key, v) in [
+        ("target_amount", json!("0.001")),
+        ("mask_recipient", json!(true)),
+        ("reveal_mode", json!("full")),
+    ] {
+        let mut conflict = base.clone();
+        conflict[key] = v;
+        assert!(save(&conflict).is_err());
+        assert_eq!(count(), initial);
+    }
+    for format in ["table", "plain"] {
+        let mut args = base.clone();
+        args["format"] = json!(format);
+        assert!(matches!(save(&args).unwrap(), Value::Str(_)));
+    }
+    assert_eq!(count(), initial + 2);
 }

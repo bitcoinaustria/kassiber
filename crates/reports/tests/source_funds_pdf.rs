@@ -307,6 +307,10 @@ fn statement_separates_purchase_evidence_from_route_amounts_and_preserves_units(
                     t.id,
                     "levels" | "graded_links" | "graph_nodes" | "flow_links"
                 ));
+                if t.id == "origin_summary" {
+                    assert!(matches!(t.rows[0][1], report_design::Cell::Fiat(_)));
+                    assert_eq!(t.rows[0][2].csv(), "EUR");
+                }
                 for r in t.rows.iter().chain(t.total.iter()) {
                     displayed.push_str(&t.display_row(r, doc.lang).join(" "));
                 }
@@ -317,8 +321,8 @@ fn statement_separates_purchase_evidence_from_route_amounts_and_preserves_units(
     }
     for part in [
         "Exchange record",
-        "− 4,104",
-        "− 50,000",
+        "−4,104",
+        "−50,000",
         "2,445,896",
         "0.001",
         "Gap declared by the owner",
@@ -453,6 +457,12 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     };
     assert_eq!(balance.rows.len(), 3);
     assert_eq!(balance.rows[0][1].display(doc.lang), "0.00000008001");
+    assert_eq!(balance.rows[0][1].csv(), "0.00000008001");
+    assert_eq!(balance.rows[2][1].csv(), "-0.00000001");
+    assert!(matches!(
+        balance.rows[0][1],
+        report_design::Cell::Fraction { .. }
+    ));
     assert_eq!(balance.rows[1][1].display(doc.lang), "0.00000001999");
     assert_eq!(
         balance.total.as_ref().unwrap()[1].display(doc.lang),
@@ -705,6 +715,8 @@ fn explorer_targets_are_bound_to_disclosed_ids_and_the_saved_network() {
     assert_eq!(rows(&id, vec![explorer("signet", &signet)]), signet);
     let custom = format!("https://explorer.example/path/tx/{id}");
     assert_eq!(rows(&id, vec![explorer("main", &custom)]), custom);
+    assert_eq!(rows(&id, vec![explorer("regtest", &custom)]), custom);
+    assert_eq!(rows(&id, vec![explorer("unknown", &custom)]), hidden);
     assert_eq!(rows(&other, vec![explorer("main", &public)]), hidden);
     assert_eq!(
         rows(
@@ -775,6 +787,9 @@ fn payment_path_prints_only_selected_references_and_groups_rounds() {
     let pdf = report_design::rendered_pdf(&statement(report.clone())).unwrap();
     assert!(!String::from_utf8_lossy(&pdf.bytes).contains("mempool.space"));
     report["disclosure_preview"]["txids"] = json!([]);
+    let without_ids = format!("{:?}", statement(report.clone()));
+    assert!(without_ids.contains("Shared transactions"));
+    assert!(!without_ids.contains(&first) && !without_ids.contains(&last));
     report["disclosure_preview"]["payment_path"]["shared"] = json!(false);
     let hidden = format!("{:?}", statement(report));
     assert!(!hidden.contains(&first) && !hidden.contains("Shared transactions"));

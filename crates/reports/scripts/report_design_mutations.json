@@ -474,8 +474,8 @@
   {
     "id": "csv-btc-cell-rule",
     "file": "crates/reports/src/report_design/mod.rs",
-    "find": "            Cell::Btc(d) => btc_text(d),",
-    "replace": "            Cell::Btc(d) => plain(d),",
+    "find": "            } => btc_text(d),",
+    "replace": "            } => plain(d),",
     "expect_failing": ["display_rounding_and_csv_text_come_from_one_exact_value"],
     "rule": "Every design CSV writes BTC cells by the BTC text rule."
   },

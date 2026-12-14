@@ -1091,7 +1091,10 @@ fn grade_paragraphs(grades: &Value, target: &Value) -> Result<Vec<String>> {
             ));
         }
         if sources.len() > 4 {
-            shares.push(format!("the rest to {} more sources", sources.len() - 4));
+            shares.push(format!(
+                "a further share to {} more sources",
+                sources.len() - 4
+            ));
         }
         let last = shares.pop().expect("share");
         paragraphs.push(format!(

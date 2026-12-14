@@ -200,7 +200,9 @@ pub fn source_funds(model: &Value) -> Document {
             "gross_source_requirement",
         ))
         .any(|n| present(value(n, "asset")) && text(n, "asset") != asset);
-    let sats = text(options, "amount_precision") == "sats" && asset == "BTC" && !mixed;
+    let sats = text(options, "amount_precision") == "sats"
+        && matches!(asset.as_str(), "BTC" | "LBTC" | "L-BTC")
+        && !mixed;
     let unit = if sats { "sats" } else { &asset };
     let mask = truthy(value(options, "mask_recipient"));
     let omitted: Vec<String> = list(options, "omit_sections").iter().map(py_str).collect();
@@ -226,18 +228,15 @@ pub fn source_funds(model: &Value) -> Document {
             None => Cell::Empty,
             Some(d) if sats => d
                 .mul(&Decimal::from(100_000_000), &DECIMAL)
-                .ok()
-                .and_then(|d| d.to_fixed_places(0, Rounding::HalfEven).ok())
-                .and_then(|t| t.parse::<i64>().ok())
-                .map(Cell::Count)
+                .map(|d| quantity_cell(d, true))
                 .unwrap_or(Cell::Empty),
-            Some(d) => Cell::Btc(d),
+            Some(d) => quantity_cell(d, false),
         }
     };
     let quantity = |row: &Value, key: &str| {
         let msat = value(row, &format!("{key}_msat"));
         if present(msat) {
-            exact_quantity(msat, sats, lang)
+            exact_quantity(msat, sats)
         } else {
             amt(value(row, key))
         }
@@ -636,15 +635,8 @@ pub fn source_funds(model: &Value) -> Document {
         let rows = roots
             .iter()
             .map(|root| {
-                let cost = match fiat_cell(value(root, "fiat_value")) {
-                    Cell::Empty => Cell::Empty,
-                    v => Cell::Text(format!(
-                        "{} {}",
-                        v.display(lang),
-                        txt_or(root, "fiat_currency").display(lang)
-                    )),
-                };
-                let mut cells = vec![Cell::Text(named(root)), cost];
+                let cost = fiat_cell(value(root, "fiat_value"));
+                let mut cells = vec![Cell::Text(named(root)), cost, txt_or(root, "fiat_currency")];
                 if show_shares {
                     cells.push(
                         attribution
@@ -660,6 +652,7 @@ pub fn source_funds(model: &Value) -> Document {
         let mut cols = vec![
             col("source", t("sof.col.source"), Kind::Text, 1.8),
             col("cost", t("sof.col.original_fiat"), Kind::Fiat, 1.0),
+            col("currency", t("sof.col.currency"), Kind::Text, 0.5),
         ];
         if show_shares {
             cols.push(col("share", t("sof.col.share"), Kind::Percent, 1.0));
@@ -719,7 +712,9 @@ pub fn source_funds(model: &Value) -> Document {
                     amount_kind,
                     1.0,
                 ),
+                col("asset", t("col.asset"), Kind::Text, 0.55),
                 col("original_fiat", t("sof.col.original_fiat"), Kind::Fiat, 1.0),
+                col("currency", t("sof.col.currency"), Kind::Text, 0.5),
             ],
             roots
                 .iter()
@@ -743,19 +738,10 @@ pub fn source_funds(model: &Value) -> Document {
                         Cell::Text(kind_label(&text(node, "source_type"))),
                         when(value(node, "acquired_at")),
                         Cell::Text(support),
-                        if mixed {
-                            Cell::Text(format!("{} {}", amount.display(lang), text(node, "asset")))
-                        } else {
-                            amount
-                        },
-                        match fiat_cell(value(node, "fiat_value")) {
-                            Cell::Empty => Cell::Empty,
-                            cell => Cell::Text(format!(
-                                "{} {}",
-                                cell.display(lang),
-                                txt_or(node, "fiat_currency").display(lang)
-                            )),
-                        },
+                        amount,
+                        txt_or(node, "asset"),
+                        fiat_cell(value(node, "fiat_value")),
+                        txt_or(node, "fiat_currency"),
                     ]
                 })
                 .collect(),
@@ -845,7 +831,15 @@ pub fn source_funds(model: &Value) -> Document {
                                 })
                                 .into(),
                             ),
-                            Cell::Text(format!("− {}", quantity(explanation, key).display(lang))),
+                            match quantity(explanation, key) {
+                                Cell::Btc(v) => Cell::Btc(v.copy_negate()),
+                                Cell::Count(v) => Cell::Count(-v),
+                                Cell::Fraction { amount, sats } => Cell::Fraction {
+                                    amount: amount.copy_negate(),
+                                    sats,
+                                },
+                                _ => Cell::Empty,
+                            },
                         ]);
                     }
                 }
@@ -1898,18 +1892,8 @@ pub fn source_funds(model: &Value) -> Document {
                     if inbound { Cell::Empty } else { amount },
                     fee,
                     txt_or(node, "asset"),
-                    match fiat_cell(fiat_value) {
-                        Cell::Empty => Cell::Empty,
-                        cell => Cell::Text(
-                            format!(
-                                "{} {}",
-                                cell.display(lang),
-                                txt_or(node, "fiat_currency").display(lang)
-                            )
-                            .trim()
-                            .to_owned(),
-                        ),
-                    },
+                    fiat_cell(fiat_value),
+                    txt_or(node, "fiat_currency"),
                     txt_or(node, "external_id"),
                     Cell::Text(origin),
                 ]);
@@ -1944,6 +1928,7 @@ pub fn source_funds(model: &Value) -> Document {
                         col("fee", amount_label("col.fee"), amount_kind, 0.9),
                         col("asset", t("col.asset"), Kind::Text, 0.5),
                         col("fiat", t("sof.fiat_value"), Kind::Fiat, 0.9),
+                        col("currency", t("sof.col.currency"), Kind::Text, 0.5),
                         col("reference", t("sof.id_or_ref"), Kind::Code, 1.6),
                         col("data_source", t("sof.col.provenance"), Kind::Text, 0.7),
                     ],
@@ -2475,7 +2460,7 @@ fn attribution_chart(rows: &[Value], reference: &impl Fn(&str) -> String) -> Opt
 
 /// Proportional shares can carry fractions of a satoshi. Read the
 /// stored integer directly to avoid rounding two shares away from the target.
-fn exact_quantity(raw: &Value, sats: bool, lang: Lang) -> Cell {
+fn exact_quantity(raw: &Value, sats: bool) -> Cell {
     let Some(msat) = exact(raw) else {
         return Cell::Empty;
     };
@@ -2483,10 +2468,22 @@ fn exact_quantity(raw: &Value, sats: bool, lang: Lang) -> Cell {
     let Ok(d) = msat.div(&Decimal::from(divisor), &DECIMAL) else {
         return Cell::Empty;
     };
+    quantity_cell(d, sats)
+}
+fn quantity_cell(d: Decimal, sats: bool) -> Cell {
     let places = plain(&d)
         .split_once('.')
-        .map_or(0, |(_, f)| f.trim_end_matches('0').len() as u32);
-    Cell::Text(lang.number(&d, places.max(if sats { 0 } else { 8 })))
+        .map_or(0, |(_, f)| f.trim_end_matches('0').len());
+    if places > if sats { 0 } else { 8 } {
+        Cell::Fraction { amount: d, sats }
+    } else if sats {
+        d.to_fixed_places(0, Rounding::HalfEven)
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .map_or(Cell::Empty, Cell::Count)
+    } else {
+        Cell::Btc(d)
+    }
 }
 
 fn compact_label(raw: &str, limit: usize) -> String {

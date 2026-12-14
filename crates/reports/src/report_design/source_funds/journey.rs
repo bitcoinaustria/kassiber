@@ -360,7 +360,7 @@ pub(super) fn overview(
         vec![
             Cell::Text(endpoint(l.from)),
             Cell::Text(endpoint(l.to)),
-            exact_quantity(value(l.edge, "amount_msat"), sats, lang),
+            exact_quantity(value(l.edge, "amount_msat"), sats),
             Cell::Text(caption(l.style).into()),
         ]
     });
@@ -389,7 +389,7 @@ pub(super) fn overview(
                         let wallet = compact_label(&name(if incoming { l.from } else { l.to }), 32);
                         wallets.insert(wallet.clone());
                         let amount =
-                            exact_quantity(value(l.edge, "amount_msat"), sats, lang).display(lang);
+                            exact_quantity(value(l.edge, "amount_msat"), sats).display(lang);
                         format!("{wallet} ({amount} {unit})")
                     })
                     .collect();
@@ -488,7 +488,7 @@ pub(super) fn compact(
     }
     let display = |key| {
         if weighted {
-            let amount = exact_quantity(value(amounts, key), sats, lang).display(lang);
+            let amount = exact_quantity(value(amounts, key), sats).display(lang);
             format!("{amount} {}", if sats { "sats" } else { "BTC" })
         } else {
             String::new()

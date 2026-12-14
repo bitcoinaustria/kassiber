@@ -145,7 +145,7 @@ fn document(bytes: &[u8], deadline: Instant) -> Option<String> {
         .and_then(|b| ocr(&b, deadline))
         {
             out.push_str(&t);
-        } else {
+        } else if Instant::now() >= deadline {
             break;
         }
         out.push('\n');
@@ -227,42 +227,44 @@ fn numeric(raw: &str, scale: usize) -> Option<i64> {
 fn candidates(body: &str) -> Candidates {
     let mut out = Candidates::default();
     let normalized = body.replace('€', " EUR ");
-    let tokens = normalized
-        .split(|c: char| c.is_whitespace() || ";:()[]".contains(c))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    for (i, t) in tokens.iter().enumerate() {
-        let t = t.trim_matches(['"', '\'', ',']);
-        if t.len() > 30 || !t.starts_with(|c: char| c.is_ascii_digit()) {
-            continue;
-        }
-        let mut date = t.to_string();
-        let parts = t.split('.').collect::<Vec<_>>();
-        if let [d, m, y] = parts.as_slice() {
-            date = format!("{y}-{m}-{d}");
-        }
-        if date.len() == 10
-            && kassiber_pytext::iso_datetime(&date).is_some_and(|v| v.date() == date)
-        {
-            out.dates.insert(date);
-            continue;
-        }
-        let currency = |s: &str| {
-            [
-                i.checked_sub(1).and_then(|n| tokens.get(n)),
-                tokens.get(i + 1),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|v| v.eq_ignore_ascii_case(s))
-        };
-        if currency("EUR") && !currency("BTC") {
-            if let Some(n) = numeric(t, 2) {
-                out.amounts.insert(n);
+    for field in normalized.split(['\n', '\r', '\t', ';']) {
+        let tokens = field
+            .split(|c: char| c.is_whitespace() || ";:()[]".contains(c))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        for (i, t) in tokens.iter().enumerate() {
+            let t = t.trim_matches(['"', '\'', ',']);
+            if t.len() > 30 || !t.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
             }
-        } else if currency("BTC") && !currency("EUR") {
-            if let Some(n) = numeric(t, 11) {
-                out.btc.insert(n);
+            let mut date = t.to_string();
+            let parts = t.split('.').collect::<Vec<_>>();
+            if let [d, m, y] = parts.as_slice() {
+                date = format!("{y}-{m}-{d}");
+            }
+            if date.len() == 10
+                && kassiber_pytext::iso_datetime(&date).is_some_and(|v| v.date() == date)
+            {
+                out.dates.insert(date);
+                continue;
+            }
+            let currency = |s: &str| {
+                [
+                    i.checked_sub(1).and_then(|n| tokens.get(n)),
+                    tokens.get(i + 1),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|v| v.eq_ignore_ascii_case(s))
+            };
+            if currency("EUR") && !currency("BTC") {
+                if let Some(n) = numeric(t, 2) {
+                    out.amounts.insert(n);
+                }
+            } else if currency("BTC") && !currency("EUR") {
+                if let Some(n) = numeric(t, 11) {
+                    out.btc.insert(n);
+                }
             }
         }
     }
@@ -425,6 +427,13 @@ pub fn inspect(conn: &Connection, root: &Path, args: &Value, cli: bool) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_fields_do_not_borrow_adjacent_currency_labels() {
+        let c = candidates("2025-01-01\n450.00 EUR\n0.10000000 BTC");
+        assert!(c.amounts.contains(&45000));
+        assert!(c.btc.contains(&10_000_000_000));
+    }
+
     #[test]
     fn mail_parts_are_decoded_offline_without_promoting_ambiguous_values() {
         let raw=b"From: ab@example.invalid\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=example\r\n\r\n--example\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nMS4wMDAsMDAgRVVS\r\n--example\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=untrusted\r\n\r\nnot an image\r\n--example--\r\n";

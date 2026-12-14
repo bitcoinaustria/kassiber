@@ -470,7 +470,10 @@ pub(super) fn purchase_counts(nodes: &[Value]) -> (usize, usize) {
     let mut purchases = 0;
     let mut linked = 0;
     for node in nodes {
-        if text(node, "node_type") == "source" && text(node, "source_type") == "fiat_purchase" {
+        if text(node, "node_type") == "source"
+            && text(node, "source_type") == "fiat_purchase"
+            && get(node, "required_amount_msat").is_none_or(truthy)
+        {
             purchases += 1;
             if matches!(value(node, "bank_evidence"), Value::List(lines) if !lines.is_empty()) {
                 linked += 1;
@@ -571,7 +574,7 @@ mod tests {
 
     #[test]
     fn two_bank_entries_for_one_purchase_count_once_and_do_not_upgrade_a_declaration() {
-        let nodes = [dict([
+        let mut nodes = [dict([
             ("node_type", s("source")),
             ("source_type", s("fiat_purchase")),
             (
@@ -595,6 +598,8 @@ mod tests {
         assert_eq!(text(&rows[0], "grade"), "owner_confirmed");
         assert_eq!(value(&summary, "allocated_in_full"), &Value::Bool(true));
         assert!(!format!("{summary:?}").contains("private"));
+        replace(&mut nodes[0], "required_amount_msat", Value::Int(n(0)));
+        assert_eq!(purchase_counts(&nodes), (0, 0));
     }
 
     #[test]

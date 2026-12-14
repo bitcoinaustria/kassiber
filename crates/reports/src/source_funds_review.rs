@@ -674,6 +674,7 @@ pub(super) fn save_reviewed_case(
     conn: &Connection,
     profile: &Value,
     args: &Value,
+    cli: Option<&Value>,
     label: Option<&str>,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
@@ -717,6 +718,12 @@ pub(super) fn save_reviewed_case(
         .remove(0);
         let mut report = value(&context, "report").clone();
         super::source_funds_svg::attach(&mut report)?;
-        super::source_funds_cases::save_report(conn, &workspace, &current, report, label, sources)
+        let saved = super::source_funds_cases::save_report(
+            conn, &workspace, &current, report, label, sources,
+        )?;
+        match cli {
+            Some(args) => super::source_funds_report::render("reports.source-funds", args, saved),
+            None => Ok(saved),
+        }
     })
 }

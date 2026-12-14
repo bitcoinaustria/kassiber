@@ -127,7 +127,11 @@ pub(super) fn pdf_url(entry: &Value, id: &str) -> Option<String> {
     if chain == "bitcoin" && text(entry, "asset") != "BTC" {
         return None;
     }
-    let public = public_explorer(&chain, &network)?;
+    if normalize_chain(&chain).ok()? != chain
+        || normalize_network(&chain, &network).ok()? != network
+    {
+        return None;
+    }
     let host = base
         .split_once("://")?
         .1
@@ -136,7 +140,9 @@ pub(super) fn pdf_url(entry: &Value, id: &str) -> Option<String> {
         .split(':')
         .next()?
         .trim_end_matches('.');
-    if matches!(host, "mempool.space" | "liquid.network") && base != public.1 {
+    if matches!(host, "mempool.space" | "liquid.network")
+        && base != public_explorer(&chain, &network)?.1
+    {
         return None;
     }
     Some(url)

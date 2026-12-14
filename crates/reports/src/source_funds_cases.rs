@@ -90,6 +90,53 @@ pub fn handles(command: &str, args: &Value) -> bool {
         || (command == "reports.source-funds" && truthy(value(args, "save_case")))
 }
 
+fn check_recipe_flags(args: &Value, recipe: &Value) -> Result<()> {
+    for key in [
+        "target_amount",
+        "purpose",
+        "planned_destination",
+        "planned_note",
+        "reveal_mode",
+        "recipient",
+        "max_depth",
+        "evidence_grades",
+        "diagram_detail",
+        "amount_precision",
+        "mask_recipient",
+        "omit_section",
+        "reveal_override",
+    ] {
+        let supplied = value(args, key);
+        if *supplied == Value::Null {
+            continue;
+        }
+        let options = value(recipe, "report_options");
+        let matches = match key {
+            "purpose" => supplied == value(recipe, "report_purpose"),
+            "diagram_detail" | "amount_precision" | "mask_recipient" => {
+                supplied == value(options, key)
+            }
+            "omit_section" => supplied == value(options, "omit_sections"),
+            "reveal_override" => {
+                let mut overrides = dict::<String>([]);
+                for item in artifact_csv::list(supplied) {
+                    let raw = py_str(item);
+                    let Some((id, decision)) = raw.split_once('=') else {
+                        return Err(AppError::new("validation", "Invalid reveal override"));
+                    };
+                    replace(&mut overrides, id, s(decision));
+                }
+                overrides == *value(options, "reveal_overrides")
+            }
+            _ => supplied == value(recipe, key),
+        };
+        if !matches {
+            return Err(AppError::new("validation",format!("--{} differs from the reviewed recipe. Review the revised recipe before saving.",key.replace('_',"-"))));
+        }
+    }
+    Ok(())
+}
+
 pub fn execute(
     conn: &Connection,
     command: &str,
@@ -99,6 +146,7 @@ pub fn execute(
     if command == "reports.source-funds" && truthy(value(args, "recipe_file")) {
         let (_, profile) = kassiber_setup::references::scope(conn, args)?;
         let mut recipe = super::source_funds_review::read_recipe(value(args, "recipe_file"))?;
+        check_recipe_flags(args, &recipe)?;
         for key in ["target_transaction", "expected_review_fingerprint"] {
             replace(&mut recipe, key, value(args, key).clone());
         }
@@ -106,6 +154,7 @@ pub fn execute(
             conn,
             &profile,
             &recipe,
+            Some(args),
             label(args),
             sources,
         );
@@ -134,6 +183,7 @@ pub fn execute(
                 conn,
                 &profile,
                 args,
+                None,
                 label(args),
                 sources,
             );

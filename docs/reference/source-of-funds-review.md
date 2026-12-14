@@ -100,6 +100,8 @@ saving another PDF-only case.
 
 On the CLI, add `--omit-section identifying_details` when reviewing and saving
 the case. Add `--reveal-mode minimal` to that option only for the target ID.
+The target must have a recorded on-chain TXID. A provider's own reference
+cannot qualify by looking like a transaction hash.
 The omission forces evidence grades and recipient masking. Individual
 `show` overrides and broader reveal modes cannot expand the summary. A
 `hide` override still suppresses the target ID. The saved investigation and
@@ -153,6 +155,11 @@ and `explorer_links` before saving. Bitcoin Regtest cases carry a test-data
 label and no public explorer links in either compact edition.
 
 ### Records and holder statements
+
+The statement rounds recorded EUR purchase prices to cents, rounding a
+half cent up. Funding portions must sum to that price. The journal keeps
+the exact recorded value. Reusing an earlier case keeps only purchases
+compatible with the current route and price. Review disclosure again.
 
 In the report step, review the files already attached to the target, upstream
 transactions, links and sources. Add an email, scan or other file to the target
@@ -230,7 +237,9 @@ kassiber --machine reports export-source-funds-pdf --case CASE_ID --file stateme
 ```
 
 Read `requirements.purchases`, `requirements.gaps`, the disclosure preview and
-the fingerprint before saving. For selected originals use
+the fingerprint before saving. Save the reviewed recipe as-is. Conflicting
+command-line options stop the save. To change the amount or disclosure,
+review the revised recipe and use its new fingerprint. For selected originals use
 `reports export-source-funds-bundle` with a ZIP destination instead.
 Keep the recipe, review and machine output private.
 
@@ -285,7 +294,9 @@ transaction details when included. Short hashes also link to the register.
 The title on later pages returns to the cover.
 
 An explorer link marked ↗ opens the explorer recorded in the saved
-case. Regtest IDs stay inside the document. Opening an external explorer
+case. Compact editions keep Regtest IDs inside the document. A technical
+appendix can link to a configured Regtest explorer. Check for private
+hostnames and paths before sharing it. Opening an external explorer
 link exposes the transaction ID to that explorer. Check
 the destination before following any external link. Exporting the PDF or
 bundle makes no explorer request.

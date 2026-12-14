@@ -337,25 +337,23 @@ pub fn build(
         HashSet::new()
     };
     let purpose = disclosure::report_purpose(value(args, "report_purpose"))?;
-    let external = text(&target, "external_id");
-    let show_target = explicit == &s("minimal")
+    let requested = disclosure::reveal_mode(if truthy(explicit) {
+        explicit
+    } else {
+        recipient
+            .as_ref()
+            .map(|r| value(r, "default_reveal_mode"))
+            .unwrap_or(&Value::Null)
+    })?;
+    let show_target = truthy(explicit)
+        && requested == "minimal"
         && purpose == "existing_transaction"
-        && !hidden.contains(&external.to_ascii_lowercase())
-        && (!path || super::source_funds_path::eligible(&target, &hidden))
-        && external.len() == 64
-        && external.bytes().all(|c| c.is_ascii_hexdigit())
+        && super::source_funds_path::eligible(&target, &hidden)
         && text(value(&options, "reveal_overrides"), &text(&target, "id")) != "hide";
     let mode = if limited && !show_target {
         "labels_only".to_owned()
     } else {
-        disclosure::reveal_mode(if truthy(explicit) {
-            explicit
-        } else {
-            recipient
-                .as_ref()
-                .map(|r| value(r, "default_reveal_mode"))
-                .unwrap_or(&Value::Null)
-        })?
+        requested
     };
     // Payment-path selections apply only to the separate list of references.
     // Never pass them into the graph, round or outpoint disclosure machinery.

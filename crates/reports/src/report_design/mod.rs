@@ -54,6 +54,11 @@ pub enum Cell {
     Fiat(Decimal),
     /// A BTC-denominated amount, exact.
     Btc(Decimal),
+    /// A proportional allocation that includes a fraction of a satoshi.
+    Fraction {
+        amount: Decimal,
+        sats: bool,
+    },
     /// Integer millisatoshi beside a BTC amount.
     Msat(kassiber_pyjson::BigInt),
     Count(i64),
@@ -519,6 +524,12 @@ impl Cell {
             Cell::Date(t) => lang.date(t),
             Cell::Fiat(d) => lang.number(d, 2),
             Cell::Btc(d) => lang.number(d, 8),
+            Cell::Fraction { amount, sats } => {
+                let places = plain(amount)
+                    .split_once('.')
+                    .map_or(0, |(_, f)| f.trim_end_matches('0').len() as u32);
+                lang.number(amount, places.max(if *sats { 0 } else { 8 }))
+            }
             Cell::Msat(n) => n
                 .to_string()
                 .parse::<i128>()
@@ -532,7 +543,9 @@ impl Cell {
     /// A zero amount; sparse columns show it as `–`.
     fn is_zero(&self) -> bool {
         match self {
-            Cell::Fiat(d) | Cell::Btc(d) | Cell::Percent(d) => d.is_zero(),
+            Cell::Fiat(d) | Cell::Btc(d) | Cell::Fraction { amount: d, .. } | Cell::Percent(d) => {
+                d.is_zero()
+            }
             Cell::Count(n) => *n == 0,
             Cell::Msat(n) => n.to_string() == "0",
             Cell::Formula { cached, .. } => cached.is_zero(),
@@ -545,7 +558,15 @@ impl Cell {
             Cell::Empty => String::new(),
             Cell::Text(t) | Cell::Date(t) => t.clone(),
             Cell::Fiat(d) | Cell::Percent(d) => plain(d),
-            Cell::Btc(d) => btc_text(d),
+            Cell::Btc(d)
+            | Cell::Fraction {
+                amount: d,
+                sats: false,
+            } => btc_text(d),
+            Cell::Fraction {
+                amount: d,
+                sats: true,
+            } => plain(d),
             Cell::Msat(n) => n.to_string(),
             Cell::Count(n) => n.to_string(),
             Cell::Formula { cached, .. } => cached.csv(),
@@ -1246,7 +1267,7 @@ pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> 
         .map_err(|e| AppError::new("internal_error", e.to_string()))
 }
 
-fn styles(lang: Lang) -> Vec<Style> {
+fn styles(lang: Lang, with_fractions: bool) -> Vec<Style> {
     let (date, month) = match lang {
         Lang::En => ("yyyy-mm-dd", "yyyy-mm"),
         Lang::De | Lang::DeDe | Lang::DeCh => ("dd.mm.yyyy", "mm.yyyy"),
@@ -1276,6 +1297,10 @@ fn styles(lang: Lang) -> Vec<Style> {
         make(Some(month), false, false, None),
         make(None, true, false, Some(palette::TEAL)),
     ];
+    if with_fractions {
+        formats.push(make(Some("#,##0.00000000###"), false, false, None));
+        formats.push(make(Some("#,##0.###"), false, false, None));
+    }
     formats[TITLE].font_size = Some(15.);
     formats[HEADER].bg_color = Some(palette::HEADER.into());
     for i in [FIAT_TOTAL, BTC_TOTAL, TEXT_TOTAL] {
@@ -1296,6 +1321,8 @@ const FIAT_TOTAL: usize = 9;
 const BTC_TOTAL: usize = 10;
 const MONTH: usize = 11;
 const TEXT_TOTAL: usize = 12;
+const FRACTION_BTC: usize = 13;
+const FRACTION_SATS: usize = 14;
 
 fn number(d: &Decimal) -> f64 {
     d.to_canonical().parse().unwrap_or(0.0)
@@ -1345,6 +1372,10 @@ fn xlsx_cell(cell: &Cell, total: bool) -> (XCell, usize) {
         Cell::Btc(d) => (
             XCell::Number(number(d)),
             if total { BTC_TOTAL } else { BTC },
+        ),
+        Cell::Fraction { amount, sats } => (
+            XCell::Number(number(amount)),
+            if *sats { FRACTION_SATS } else { FRACTION_BTC },
         ),
         // Above 2^53 a double cannot hold the integer; keep the exact text.
         Cell::Msat(v) => match i64::try_from(v.clone()) {
@@ -1506,7 +1537,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
             .lang
             .tf("doc.input_version", &[("version", &doc.version_text())]),
         created: doc.generated_at.clone(),
-        formats: styles(doc.lang),
+        formats: styles(doc.lang, doc.kind == "source_funds"),
         sheets: all,
         names: vec![],
     }
@@ -1663,7 +1694,8 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
     }
     let unit = |c: &Cell| match c {
         Cell::Fiat(_) => doc.fiat.clone(),
-        Cell::Btc(_) => "BTC".into(),
+        Cell::Btc(_) | Cell::Fraction { sats: false, .. } => "BTC".into(),
+        Cell::Fraction { sats: true, .. } => "sats".into(),
         Cell::Msat(_) => "msat".into(),
         Cell::Percent(_) => "percent".into(),
         _ => String::new(),
