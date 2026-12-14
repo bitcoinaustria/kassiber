@@ -37,6 +37,7 @@ pub(crate) struct Process {
     handle: RawHandle,
     pid: u32,
     status: Option<ExitStatus>,
+    _profile: Option<crate::sandbox::windows::Profile>,
 }
 
 impl Process {
@@ -381,6 +382,9 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
     if created == 0 {
         return Err(last_error("CreateProcessW failed"));
     }
+    // The attribute list borrows the security capabilities. Release it
+    // before freeing the SID and moving the profile into the child guard.
+    drop(_list);
     // SAFETY: the thread handle is ours and unused.
     unsafe {
         CloseHandle(information.hThread);
@@ -394,6 +398,7 @@ pub(crate) fn spawn(command: &ChildCommand) -> io::Result<Child> {
             handle: RawHandle(information.hProcess),
             pid: information.dwProcessId,
             status: None,
+            _profile: container.map(|container| container.profile),
         },
     })
 }

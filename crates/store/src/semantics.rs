@@ -311,6 +311,27 @@ const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t 
       AND lower(trim(coalesce(json_extract(t.raw_json, '$.part'), ''))) = 'principal' \
       AND lower(trim(coalesce(json_extract(t.raw_json, '$.kind'), ''))) IN ('send-onchain', 'offboard', 'onchain-send', 'onchain-receive') \
       AND length(trim(coalesce(json_extract(t.raw_json, '$.transaction_hash'), ''))) = 64)";
+const RESIDUAL_NETWORK_FEE: &str = "reviewed-residual-network-fee-v1";
+/// Profile `?1` holds an active custody component with a fee leg the owner
+/// attested (`reviewed_residual:network_fee`: a guided gap bridge's
+/// `classify_residual network_fee`, or a pair's attested shortfall) beside a
+/// source leg anchored to an active row that records a miner fee. Since
+/// 2026-12-07 the tax projection books that attested fee in addition to the
+/// row's own miner fee, where earlier builds booked it in place of the miner
+/// fee and left the miner fee in the source wallet. Wider than the rule (any
+/// asset, fee amount or component state of the legs), never narrower.
+const RESIDUAL_NETWORK_FEE_ROW_SQL: &str = "EXISTS (SELECT 1 FROM custody_components c \
+    JOIN custody_component_legs f ON f.component_id = c.id \
+    JOIN custody_component_legs s ON s.component_id = c.id \
+    JOIN transactions t ON t.id = coalesce(s.transaction_id, s.anchor_transaction_id) \
+    WHERE c.profile_id = ?1 \
+      AND c.state = 'active' \
+      AND f.role = 'fee' \
+      AND f.notes = 'reviewed_residual:network_fee' \
+      AND s.role = 'source' \
+      AND t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND coalesce(t.fee, 0) != 0)";
 const EXCHANGE_TXID_DECISION_SQL: &str = "EXISTS (SELECT 1 FROM journal_custody_decisions d \
     WHERE d.profile_id = ?1 \
       AND d.state = 'internal_verified' \
@@ -391,6 +412,8 @@ pub(crate) fn migrate_with_observer(
     platform_lightning_off_chain(conn, observer)?;
     own_lightning_hash(conn, observer)?;
     bark_custody_parity(conn, observer)?;
+    residual_network_fee(conn, observer)?;
+    shared_transactions(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -983,6 +1006,28 @@ const BARK_CUSTODY_PARITY_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with Bark links under the exchange rules.",
 };
 
+const SHARED_TRANSACTIONS: OneTime = OneTime {
+    name: "shared-transactions-v1",
+    requires: Some("chain_observation_provenance"),
+    row_sql: "EXISTS (SELECT 1 FROM transactions t \
+                JOIN chain_observation_provenance o ON o.transaction_id=t.id \
+                WHERE t.profile_id=?1 AND t.excluded=0 AND upper(trim(t.asset))='BTC' \
+                AND (replace(lower(trim(t.privacy_boundary)), '-', '_') \
+                IN ('collaborative','coinjoin','payment_in_coinjoin','payjoin') \
+                OR (t.direction='outbound' AND t.amount=0 AND COALESCE(t.fee,0)=0 \
+                AND o.fee_attribution='implicit_wallet_delta')))",
+    explanation: "Rebuild shared Bitcoin transactions using observations across the book, including free remixes and already classified receipts.",
+    current_explanation: "Shared Bitcoin transactions were checked across the book.",
+};
+
+const RESIDUAL_NETWORK_FEE_LINKS: OneTime = OneTime {
+    name: RESIDUAL_NETWORK_FEE,
+    requires: Some("custody_component_legs"),
+    row_sql: RESIDUAL_NETWORK_FEE_ROW_SQL,
+    explanation: "Marks previously processed books with an active custody component whose owner-attested network fee comes from a source row that records its own miner fee stale so journals rebuild with both fees booked: the attested fee no longer replaces the miner fee, which earlier builds left in the source wallet.",
+    current_explanation: "Recorded after rebuilding journals with attested network fees booked beside the source's miner fee.",
+};
+
 const COINBASE_NETWORK: OneTime = OneTime {
     name: COINBASE_NETWORK_SCOPE,
     requires: None,
@@ -1080,6 +1125,36 @@ pub(crate) fn bark_custody_parity(
 /// a profile it selects, like `mark_binance_onchain_scope_current`.
 pub fn mark_bark_custody_parity_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &BARK_CUSTODY_PARITY_LINKS)
+}
+
+pub(crate) fn shared_transactions(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &SHARED_TRANSACTIONS)
+}
+
+/// Avoid invalidating journals first built with the book-wide rule.
+pub fn mark_shared_transactions_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &SHARED_TRANSACTIONS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// component whose attested network fee comes from a source row with its
+/// own miner fee (`RESIDUAL_NETWORK_FEE_ROW_SQL`). Earlier builds booked the
+/// attested fee in place of the miner fee, so the miner fee stayed in the
+/// source wallet; this build books both. Like `binance_onchain_scope`.
+pub(crate) fn residual_network_fee(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &RESIDUAL_NETWORK_FEE_LINKS)
+}
+
+/// Record `reviewed-residual-network-fee-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_residual_network_fee_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &RESIDUAL_NETWORK_FEE_LINKS)
 }
 
 /// One-time invalidation for previously processed books holding an active
@@ -2288,6 +2363,124 @@ mod tests {
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_own_lightning_hash_current(&book.connection, "affected").unwrap());
         assert!(!mark_own_lightning_hash_current(&book.connection, "lonely").unwrap());
+    }
+
+    #[test]
+    fn shared_transactions_invalidate_only_observed_active_profiles_once() {
+        let version = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (root, book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        for (profile, boundary, excluded, observed) in [
+            ("affected", "collaborative", 0, true),
+            ("remix", "coinjoin", 0, true),
+            ("electrum", "", 0, true),
+            ("plain", "", 0, true),
+            ("import", "collaborative", 0, false),
+            ("excluded", "payjoin", 1, true),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{version},{version},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w-{profile}','ws','{profile}','Main','descriptor','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,privacy_boundary,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','w-{profile}','f-{profile}','fixed','outbound','BTC',0,'{boundary}',{excluded},'fixed');"
+            ));
+            if observed {
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance VALUES('tx-{profile}','ws','{profile}','w-{profile}',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed');"
+                ));
+            }
+        }
+        sql.push_str("UPDATE chain_observation_provenance SET fee_attribution='exact' WHERE profile_id='plain';");
+        book.connection.execute_batch(&sql).unwrap();
+        drop(book);
+        let mut versions = None;
+        for _ in 0..2 {
+            let book =
+                crate::Book::open_migrating(root.path(), crate::OpenOptions::default(), true)
+                    .unwrap();
+            let stale: Vec<String> = book
+                .connection
+                .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            assert_eq!(stale, ["affected", "electrum", "remix"]);
+            let version: i64 = book
+                .connection
+                .query_row("SELECT SUM(journal_input_version) FROM profiles", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(*versions.get_or_insert(version), version);
+            assert!(!mark_shared_transactions_current(&book.connection, "affected").unwrap());
+        }
+    }
+
+    /// `reviewed-residual-network-fee-v1` invalidates, once, the processed
+    /// books with an active component whose attested network fee leg comes
+    /// from a source row that records a miner fee, also when the source leg
+    /// keeps only its anchor id. A draft component, a plain observed-fee leg,
+    /// a source without a fee, and an excluded source are left alone.
+    #[test]
+    fn residual_network_fee_invalidates_books_with_an_attested_fee_beside_a_miner_fee_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (root, book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        let (attested, observed) = ("reviewed_residual:network_fee", "observed_network_fee");
+        // (profile, component state, fee leg notes, source fee, excluded, anchor only).
+        for (profile, state, notes, fee, excluded, anchor_only) in [
+            ("affected", "active", attested, 1_000_000, 0, false),
+            ("anchored", "active", attested, 1_000_000, 0, true),
+            ("draft", "draft", attested, 1_000_000, 0, false),
+            ("observed", "active", observed, 1_000_000, 0, false),
+            ("feeless", "active", attested, 0, 0, false),
+            ("excluded", "active", attested, 1_000_000, 1, false),
+        ] {
+            let (leg_tx, leg_anchor) = if anchor_only {
+                ("NULL".to_owned(), format!("'tx-{profile}'"))
+            } else {
+                (format!("'tx-{profile}'"), format!("'tx-{profile}'"))
+            };
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w-{profile}','ws','{profile}','Main','descriptor','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','w-{profile}','f-{profile}','fixed','outbound','BTC',2499000000,{fee},{excluded},'fixed');
+                 INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at) VALUES('c-{profile}','c-{profile}','ws','{profile}',1,'manual_bridge','{state}','fixed');
+                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,notes,created_at) VALUES
+                   ('s-{profile}','c-{profile}','ws','{profile}',0,'source','bitcoin','BTC','bitcoin','msat',2500000000,{leg_tx},{leg_anchor},NULL,'fixed'),
+                   ('f-{profile}','c-{profile}','ws','{profile}',1,'fee','bitcoin','BTC','bitcoin','msat',2000000,NULL,NULL,'{notes}','fixed');"
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        drop(book);
+        // The product open path runs the step (`compat::ordered`), once.
+        let open = || {
+            crate::Book::open_migrating(root.path(), crate::OpenOptions::default(), true).unwrap()
+        };
+        let book = open();
+        let state = |book: &crate::Book| -> (Vec<String>, i64) {
+            let stale = book
+                .connection
+                .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            let versions = book
+                .connection
+                .query_row("SELECT SUM(journal_input_version) FROM profiles", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            (stale, versions)
+        };
+        let first = state(&book);
+        assert_eq!(first.0, ["affected", "anchored"]);
+        assert!(!mark_residual_network_fee_current(&book.connection, "affected").unwrap());
+        drop(book);
+        assert_eq!(state(&open()), first);
     }
 
     /// Only processed books holding an active Bark on-chain principal row

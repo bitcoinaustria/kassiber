@@ -92,6 +92,7 @@ impl Gate {
                         "excluded_txids",
                         "bark_sync_provenance",
                         "payment_hash_provenance",
+                        "shared_answers",
                         "gap_reviews",
                         "pair_dismissals",
                         "gap_worklist",
@@ -438,7 +439,15 @@ pub fn load_read_snapshot(
     let transactions = transaction_rows(conn, &mut reader, &profile_id)?;
     confirmation_quantity_refusals(&transactions)?;
     reader.capacity = 0;
-    let wallets = reader.rows(conn,"wallets[]","SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=?",[&profile_id],true)?;
+    // Keep wallet configuration private. Only shared movements need the
+    // last successful sync time of wallets absent from a transaction.
+    let shared = kassiber_custody::interpretation::has_shared_candidates(&transactions);
+    let coverage = if shared && table_exists(conn, "freshness_source_states")? {
+        format!(",{}", kassiber_wallets::completeness::OBSERVATION_WINDOW)
+    } else {
+        String::new()
+    };
+    let wallets = reader.rows(conn,"wallets[]",&format!("SELECT w.id,w.label,w.kind,w.config_json,w.account_id AS wallet_account_id,COALESCE(a.code,'treasury') AS account_code,COALESCE(a.label,'Treasury') AS account_label{coverage} FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=?"),[&profile_id],true)?;
     let (owned, warnings) = ownership::load(conn, &profile_id, &transactions)?;
     let mut components = vec![];
     let mut anchor_ids = BTreeSet::new();
@@ -730,15 +739,16 @@ pub fn load_read_snapshot(
             .ordered
             .insert("provider_hold_quarantines", holds);
     }
-    // Excluded rows are not loaded, but a collaborative receipt is released
-    // only as its transaction's single row; only while one shares it.
-    let mut statement = conn.prepare_cached(
-        "SELECT external_id FROM transactions WHERE profile_id=? AND (excluded IS NULL OR excluded<>0) AND external_id IS NOT NULL",
-    )?;
-    let excluded = statement
-        .query_map([&profile_id], |row| row.get::<_, rusqlite::types::Value>(0))?
-        .map(|value| scalar(ValueRef::from(&value?)))
-        .collect::<Result<Vec<J>>>()?;
+    // Excluded rows are not loaded. A shared transaction also named by
+    // an excluded row cannot be resolved across the book automatically.
+    let mut excluded = Vec::new();
+    if shared {
+        for row in reader.rows(conn, "excluded_observations[]",
+            "SELECT t.id,t.asset,t.external_id,t.external_id_kind,t.raw_json,t.payment_hash,w.kind AS wallet_kind,w.config_json FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND (t.excluded IS NULL OR t.excluded<>0)",
+            [&profile_id],true)? {
+            excluded.extend(kassiber_custody::interpretation::observation_ids(&J::Object(row.into_map())).map(J::String));
+        }
+    }
     let excluded_txids =
         kassiber_custody::interpretation::excluded_receipt_txids(&snapshot.transactions, &excluded);
     if !excluded_txids.is_empty() {
@@ -763,6 +773,16 @@ pub fn load_read_snapshot(
             .gate
             .ordered
             .insert("payment_hash_provenance", records);
+    }
+    // The owner's active shared-transaction answers; only while the book
+    // holds one, so other books' inputs are unchanged.
+    let answers =
+        kassiber_transfers::shared_answers::active(conn, &profile_id).map_err(app_refusal)?;
+    if !answers.is_empty() {
+        let records =
+            kassiber_custody::codec::from_json(&J::Array(answers)).map_err(Error::Invalid)?;
+        snapshot.shared_answers = Some(native_rows(records.clone())?);
+        reader.gate.ordered.insert("shared_answers", records);
     }
     snapshot.gap_reviews = gap_reviews;
     snapshot.pair_dismissals = reader.rows(

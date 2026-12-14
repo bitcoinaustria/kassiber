@@ -59,8 +59,7 @@ pub(super) fn publish(
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new(".")),
     )?;
-    let bytes = kassiber_xlsx::render(&document(report, created, lang)?)
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let bytes = report_design::render_workbook(&document(report, created, lang)?)?;
     export::write_synced(path, &bytes).map_err(|e| export::io_error(e, Some(path)))?;
     let absolute =
         kassiber_paths::canonicalize(path).map_err(|e| export::io_error(e, Some(path)))?;

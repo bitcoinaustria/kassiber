@@ -86,3 +86,43 @@ fn review_operations_match_python_normalization_digests_bounds_and_refusals() {
     }
     assert!(successes > 30 && failures > 100);
 }
+
+#[test]
+fn shared_answers_bind_an_explicit_bounded_set_and_exact_amounts() {
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let op = serde_json::json!({"type":"shared_residual_classification","txids":[b,a.to_uppercase()],"classification":"service_fee","amount_msat":"00034000","reason":"Confirmed maker fees"});
+    let normalize_json =
+        |ops: &serde_json::Value| normalize(&kassiber_pytext::loads(&ops.to_string()).unwrap());
+    let clean = normalize_json(&serde_json::json!([op])).unwrap();
+    let clean: serde_json::Value = serde_json::from_str(&canonical(&clean).unwrap()).unwrap();
+    assert_eq!(clean[0]["amount_msat"], "34000");
+    assert_eq!(clean[0]["txids"], serde_json::json!([a, b]));
+    for bad in [
+        serde_json::json!({"txids":[]}),
+        serde_json::json!({"txids":[a,a.to_uppercase()]}),
+        serde_json::json!({"txids":vec![&a;101]}),
+        serde_json::json!({"txids":["in:0"]}),
+        serde_json::json!({"amount_msat":null}),
+        serde_json::json!({"amount_msat":1}),
+        serde_json::json!({"amount_msat":"0"}),
+        serde_json::json!({"amount_msat":"1.0"}),
+        serde_json::json!({"amount_msat":"10000000000000000000"}),
+        serde_json::json!({"classification":"network_fee"}),
+        serde_json::json!({"own_inputs":["claimed:0"]}),
+        serde_json::json!({"reason":" "}),
+    ] {
+        let mut edited = op.clone();
+        edited
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert!(
+            normalize_json(&serde_json::json!([edited])).is_err(),
+            "{bad}"
+        );
+    }
+    let undo = serde_json::json!({"type":"undo_shared_residual","txids":[a],"reason":"Undo"});
+    assert!(normalize_json(&serde_json::json!([undo])).is_ok());
+    assert!(normalize_json(&serde_json::json!([op, undo])).is_err());
+}

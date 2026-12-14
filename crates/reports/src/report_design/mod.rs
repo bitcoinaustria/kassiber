@@ -34,6 +34,7 @@ pub use cross_check::cross_check;
 pub use exit::exit_tax;
 pub use full::full;
 pub use locale::Lang;
+pub use source_funds::journey::Sankey;
 pub use source_funds::source_funds;
 pub(crate) use summary::prepare as prepare_summary;
 pub use summary::{summary, summary_model};
@@ -53,6 +54,11 @@ pub enum Cell {
     Fiat(Decimal),
     /// A BTC-denominated amount, exact.
     Btc(Decimal),
+    /// A proportional allocation that includes a fraction of a satoshi.
+    Fraction {
+        amount: Decimal,
+        sats: bool,
+    },
     /// Integer millisatoshi beside a BTC amount.
     Msat(kassiber_pyjson::BigInt),
     Count(i64),
@@ -220,44 +226,8 @@ pub enum Block {
     Kpis(Vec<Kpi>),
     Table(Table),
     Chart(Chart),
-    Flow(Flow),
+    Sankey(Sankey),
     Note { text: String, accent: bool },
-}
-
-/// A flow diagram: columns of boxes left to right and directed links
-/// between them. Only the PDF draws it; its data is in the report's tables.
-#[derive(Clone, Debug, Default)]
-pub struct Flow {
-    pub columns: Vec<FlowColumn>,
-    pub links: Vec<FlowLink>,
-    pub legend: Vec<Legend>,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowColumn {
-    pub title: String,
-    pub nodes: Vec<FlowNode>,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowNode {
-    pub id: String,
-    pub label: String,
-    pub detail: String,
-    pub amount: String,
-    /// `target`, `source`, `attested`, `hop`, `privacy` or `omitted`.
-    pub style: &'static str,
-}
-
-#[derive(Clone, Debug)]
-pub struct FlowLink {
-    pub from: String,
-    pub to: String,
-    pub label: String,
-    /// `plain`, `swap` or `privacy` (dashed).
-    pub style: &'static str,
-    /// Stroke width in points.
-    pub weight: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -334,6 +304,9 @@ impl Document {
     ) {
         self.privacy_mode = true;
         let lang = self.lang;
+        // Workspace and profile labels are private too. The book caption
+        // is reused in page headers, workbook properties and CSV manifests.
+        self.book = lang.t("privacy.compact").into();
         let self_custody = lang.t("privacy.self_custody");
         let platform = lang.t("privacy.platform");
         let custody_col = lang.t("privacy.col.custody");
@@ -473,6 +446,7 @@ impl Document {
                     true
                 }
                 Block::Facts(facts) => {
+                    facts.retain(|f| f.key != "book");
                     for f in facts.iter_mut() {
                         if matches!(f.key, "wallets" | "wallets_used" | "wallet_scope") {
                             let already_redacted = matches!(
@@ -550,6 +524,12 @@ impl Cell {
             Cell::Date(t) => lang.date(t),
             Cell::Fiat(d) => lang.number(d, 2),
             Cell::Btc(d) => lang.number(d, 8),
+            Cell::Fraction { amount, sats } => {
+                let places = plain(amount)
+                    .split_once('.')
+                    .map_or(0, |(_, f)| f.trim_end_matches('0').len() as u32);
+                lang.number(amount, places.max(if *sats { 0 } else { 8 }))
+            }
             Cell::Msat(n) => n
                 .to_string()
                 .parse::<i128>()
@@ -563,7 +543,9 @@ impl Cell {
     /// A zero amount; sparse columns show it as `–`.
     fn is_zero(&self) -> bool {
         match self {
-            Cell::Fiat(d) | Cell::Btc(d) | Cell::Percent(d) => d.is_zero(),
+            Cell::Fiat(d) | Cell::Btc(d) | Cell::Fraction { amount: d, .. } | Cell::Percent(d) => {
+                d.is_zero()
+            }
             Cell::Count(n) => *n == 0,
             Cell::Msat(n) => n.to_string() == "0",
             Cell::Formula { cached, .. } => cached.is_zero(),
@@ -576,7 +558,15 @@ impl Cell {
             Cell::Empty => String::new(),
             Cell::Text(t) | Cell::Date(t) => t.clone(),
             Cell::Fiat(d) | Cell::Percent(d) => plain(d),
-            Cell::Btc(d) => btc_text(d),
+            Cell::Btc(d)
+            | Cell::Fraction {
+                amount: d,
+                sats: false,
+            } => btc_text(d),
+            Cell::Fraction {
+                amount: d,
+                sats: true,
+            } => plain(d),
             Cell::Msat(n) => n.to_string(),
             Cell::Count(n) => n.to_string(),
             Cell::Formula { cached, .. } => cached.csv(),
@@ -990,7 +980,16 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                                     "value",
                                     s(f.display.clone().unwrap_or_else(|| f.value.display(lang))),
                                 ),
-                                ("tone", s(if f.accent { "accent" } else { "ink" })),
+                                (
+                                    "tone",
+                                    s(if f.accent {
+                                        "accent"
+                                    } else if f.key == "purchase_total" {
+                                        "total"
+                                    } else {
+                                        "ink"
+                                    }),
+                                ),
                             ])
                         })
                         .collect(),
@@ -1023,6 +1022,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
             };
             obj([
                 ("t", s("table")),
+                ("id", s(t.id)),
                 ("title", s(t.title.as_str())),
                 (
                     "columns",
@@ -1032,6 +1032,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                             .map(|i| {
                                 let c = &t.columns[*i];
                                 obj([
+                                    ("key", s(c.key)),
                                     ("label", s(c.label.as_str())),
                                     ("align", s(if c.kind.right() { "right" } else { "left" })),
                                     ("mono", Value::Bool(c.kind.mono())),
@@ -1123,71 +1124,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                 ),
             ])
         }
-        Block::Flow(f) => obj([
-            ("t", s("flow")),
-            (
-                "columns",
-                Value::List(
-                    f.columns
-                        .iter()
-                        .map(|c| {
-                            obj([
-                                ("title", s(c.title.as_str())),
-                                (
-                                    "nodes",
-                                    Value::List(
-                                        c.nodes
-                                            .iter()
-                                            .map(|nd| {
-                                                obj([
-                                                    ("id", s(nd.id.as_str())),
-                                                    ("label", s(nd.label.as_str())),
-                                                    ("detail", s(nd.detail.as_str())),
-                                                    ("amount", s(nd.amount.as_str())),
-                                                    ("style", s(nd.style)),
-                                                ])
-                                            })
-                                            .collect(),
-                                    ),
-                                ),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "links",
-                Value::List(
-                    f.links
-                        .iter()
-                        .map(|l| {
-                            obj([
-                                ("from", s(l.from.as_str())),
-                                ("to", s(l.to.as_str())),
-                                ("label", s(l.label.as_str())),
-                                ("style", s(l.style)),
-                                ("weight", n(l.weight)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "legend",
-                Value::List(
-                    f.legend
-                        .iter()
-                        .map(|l| {
-                            obj([
-                                ("label", s(l.label.as_str())),
-                                ("mark", s(l.mark)),
-                                ("tone", s(l.tone)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]),
+        Block::Sankey(map) => map.data(),
         Block::Note { text, accent } => obj([
             ("t", s("note")),
             ("text", s(text.as_str())),
@@ -1201,7 +1138,14 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
     let mut meta = obj([
         ("title", s(doc.title.as_str())),
         ("kicker", s(doc.kicker.as_str())),
-        ("running_title", s(format!("Kassiber  ·  {}", doc.title))),
+        (
+            "running_title",
+            s(if doc.kind == "source_funds" {
+                doc.title.clone()
+            } else {
+                format!("Kassiber  ·  {}", doc.title)
+            }),
+        ),
         ("book", s(doc.book.as_str())),
         ("period", s(doc.period.as_str())),
         (
@@ -1244,6 +1188,16 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             ),
         ),
     ]);
+    if doc.kind == "source_funds" {
+        kassiber_envelope::set(
+            &mut meta,
+            "software_credit",
+            s(lang.t("sof.software_credit")),
+        );
+        if doc.privacy_mode {
+            kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
+        }
+    }
     // Only a preview country's report has the key, so every other PDF keeps
     // its bytes.
     if let Some(notice) = doc.preview_notice() {
@@ -1293,7 +1247,11 @@ pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
     kassiber_pdf::engine::render(kassiber_pdf::engine::Document {
         template: kassiber_pdf::engine::REPORT,
         data: pdf_data(doc, stamp),
-        files: Vec::new(),
+        files: if doc.kind == "source_funds" {
+            source_funds::artwork()
+        } else {
+            Vec::new()
+        },
         created: stamp,
     })
     .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))
@@ -1301,9 +1259,15 @@ pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
 
 // ------------------------------------------------------------------ XLSX
 
+use kassiber_pdf::palette;
 use kassiber_xlsx::{Cell as XCell, Operation, Sheet, Style};
 
-fn styles(lang: Lang) -> Vec<Style> {
+pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> {
+    kassiber_xlsx::render_report(doc, palette::BLUE)
+        .map_err(|e| AppError::new("internal_error", e.to_string()))
+}
+
+fn styles(lang: Lang, with_fractions: bool) -> Vec<Style> {
     let (date, month) = match lang {
         Lang::En => ("yyyy-mm-dd", "yyyy-mm"),
         Lang::De | Lang::DeDe | Lang::DeCh => ("dd.mm.yyyy", "mm.yyyy"),
@@ -1318,20 +1282,31 @@ fn styles(lang: Lang) -> Vec<Style> {
         valign: Some("top".into()),
         ..Default::default()
     };
-    vec![
+    let mut formats = vec![
         make(None, false, false, None),
-        make(None, true, true, Some("#5B6169")),
-        make(None, true, false, None),
+        make(None, true, true, Some(palette::NAVY)),
+        make(None, true, false, Some(palette::NAVY)),
         make(Some("#,##0.00"), false, false, None),
         make(Some("#,##0.00000000"), false, false, None),
         make(Some("#,##0"), false, false, None),
         make(Some("0.0\"%\""), false, false, None),
         make(Some(date), false, false, None),
-        make(None, false, false, Some("#5B6169")),
-        make(Some("#,##0.00"), true, false, None),
-        make(Some("#,##0.00000000"), true, false, None),
+        make(None, false, false, Some(palette::MUTED)),
+        make(Some("#,##0.00"), true, false, Some(palette::TEAL)),
+        make(Some("#,##0.00000000"), true, false, Some(palette::TEAL)),
         make(Some(month), false, false, None),
-    ]
+        make(None, true, false, Some(palette::TEAL)),
+    ];
+    if with_fractions {
+        formats.push(make(Some("#,##0.00000000###"), false, false, None));
+        formats.push(make(Some("#,##0.###"), false, false, None));
+    }
+    formats[TITLE].font_size = Some(15.);
+    formats[HEADER].bg_color = Some(palette::HEADER.into());
+    for i in [FIAT_TOTAL, BTC_TOTAL, TEXT_TOTAL] {
+        formats[i].bg_color = Some(palette::TOTAL.into());
+    }
+    formats
 }
 const TEXT: usize = 0;
 const HEADER: usize = 1;
@@ -1345,6 +1320,9 @@ const MUTED: usize = 8;
 const FIAT_TOTAL: usize = 9;
 const BTC_TOTAL: usize = 10;
 const MONTH: usize = 11;
+const TEXT_TOTAL: usize = 12;
+const FRACTION_BTC: usize = 13;
+const FRACTION_SATS: usize = 14;
 
 fn number(d: &Decimal) -> f64 {
     d.to_canonical().parse().unwrap_or(0.0)
@@ -1376,7 +1354,10 @@ fn address(col: usize, row: usize) -> String {
 fn xlsx_cell(cell: &Cell, total: bool) -> (XCell, usize) {
     match cell {
         Cell::Empty => (XCell::Blank, TEXT),
-        Cell::Text(t) => (XCell::String(t.clone()), if total { TITLE } else { TEXT }),
+        Cell::Text(t) => (
+            XCell::String(t.clone()),
+            if total { TEXT_TOTAL } else { TEXT },
+        ),
         Cell::Date(t) => match excel_date(t) {
             Some(serial) => (
                 XCell::Number(serial),
@@ -1391,6 +1372,10 @@ fn xlsx_cell(cell: &Cell, total: bool) -> (XCell, usize) {
         Cell::Btc(d) => (
             XCell::Number(number(d)),
             if total { BTC_TOTAL } else { BTC },
+        ),
+        Cell::Fraction { amount, sats } => (
+            XCell::Number(number(amount)),
+            if *sats { FRACTION_SATS } else { FRACTION_BTC },
         ),
         // Above 2^53 a double cannot hold the integer; keep the exact text.
         Cell::Msat(v) => match i64::try_from(v.clone()) {
@@ -1423,14 +1408,17 @@ fn sheet_name(id: &str) -> String {
 
 /// The workbook: a Summary sheet of facts, then one sheet per table.
 pub fn xlsx(doc: &Document) -> Result<Vec<u8>> {
-    kassiber_xlsx::render(&xlsx_document(doc))
-        .map_err(|e| AppError::new("internal_error", e.to_string()))
+    render_workbook(&xlsx_document(doc))
 }
 
 /// The workbook before rendering, for exports that append sheets of their
 /// own (the full report's verification appendix).
 pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
     let mut summary = vec![
+        Operation::Row {
+            row: 0,
+            height: 25.,
+        },
         Operation::Column {
             first: 0,
             last: 0,
@@ -1496,7 +1484,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
                 Block::Note { text, .. } => {
                     facts.push((String::new(), Cell::Text(text.clone()), None))
                 }
-                Block::Chart(_) | Block::Flow(_) => (),
+                Block::Chart(_) | Block::Sankey(_) => (),
             }
         }
         if facts.is_empty() {
@@ -1549,14 +1537,17 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
             .lang
             .tf("doc.input_version", &[("version", &doc.version_text())]),
         created: doc.generated_at.clone(),
-        formats: styles(doc.lang),
+        formats: styles(doc.lang, doc.kind == "source_funds"),
         sheets: all,
         names: vec![],
     }
 }
 
 fn table_sheet(table: &Table) -> Sheet {
-    let mut ops = Vec::new();
+    let mut ops = vec![Operation::Row {
+        row: 0,
+        height: 21.,
+    }];
     for (col, column) in table.columns.iter().enumerate() {
         let col = col as u16;
         ops.push(Operation::Column {
@@ -1703,7 +1694,8 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
     }
     let unit = |c: &Cell| match c {
         Cell::Fiat(_) => doc.fiat.clone(),
-        Cell::Btc(_) => "BTC".into(),
+        Cell::Btc(_) | Cell::Fraction { sats: false, .. } => "BTC".into(),
+        Cell::Fraction { sats: true, .. } => "sats".into(),
         Cell::Msat(_) => "msat".into(),
         Cell::Percent(_) => "percent".into(),
         _ => String::new(),

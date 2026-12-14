@@ -32,6 +32,14 @@
     "rule": "Exact authored decimal scale survives normalization and content hashing."
   },
   {
+    "id": "shared-answer-duplicate",
+    "file": "crates/transfers/src/review_operations.rs",
+    "find": "if !seen.insert(id.clone()) {",
+    "replace": "if !seen.insert(id.clone()) && false {",
+    "expect_failing": ["shared_answers_bind_an_explicit_bounded_set_and_exact_amounts"],
+    "rule": "Each shared transaction can receive only one answer or undo in a batch, across operations and case variants."
+  },
+  {
     "id": "classify-pair-residual-fingerprint",
     "file": "crates/journals/src/review_simulation.rs",
     "find": "                if review_cases::pair_fingerprint(conn, &pair)?\n                    != text(operation, \"expected_fingerprint\")\n                {",

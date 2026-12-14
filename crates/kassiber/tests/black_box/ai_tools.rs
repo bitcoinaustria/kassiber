@@ -324,6 +324,57 @@ fn output(record: &Value) -> Value {
 }
 
 #[test]
+fn graded_case_save_requires_the_reviewed_disclosure_and_preserves_exact_amounts() {
+    let sandbox = sandbox("reports");
+    let mut live = Live::start(&sandbox);
+    let mut t = transcript("graded case");
+    let mut invoke = |name, args, call| {
+        output(&live.send(
+            &mut t,
+            &sandbox,
+            tool(name, args, call, state(REMOTE, "reports", json!({}))),
+        ))
+    };
+    let reviewed = invoke(
+        "ui_source_funds_review_context",
+        json!({"target_transaction":"in","reveal_mode":"labels_only","evidence_grades":true}),
+        "inspect",
+    );
+    assert_eq!(reviewed["ok"], true, "{reviewed}");
+    let context = &reviewed["envelope"]["data"];
+    let mut args = context["recipe"].clone();
+    assert_eq!(args["evidence_grades"], true);
+    assert_eq!(args["target_amount"], "1.23456789001");
+    args["target_transaction"] = json!("in");
+    let save = "ui_source_funds_cases_save";
+    let unbound = invoke(save, args.clone(), "unbound");
+    assert_eq!(unbound["reason"], "validation", "{unbound}");
+    args["expected_review_fingerprint"] = context["review_fingerprint"].clone();
+    let mut changed = args.clone();
+    changed["reveal_mode"] = json!("full");
+    let stale = invoke(save, changed, "changed");
+    assert_eq!(stale["ok"], false, "{stale}");
+    assert!(
+        stale.to_string().contains("source_funds_review_stale"),
+        "{stale}"
+    );
+    let saved = invoke(save, args, "save");
+    live.finish();
+    assert_eq!(saved["ok"], true, "{saved}");
+    let report = &saved["envelope"]["data"];
+    assert!(report["case"]["id"].is_string());
+    assert_eq!(report["reveal_mode"], "labels_only");
+    assert_eq!(
+        report["allocations"]["target_amount_msat"],
+        123456789001_i64
+    );
+    assert_eq!(
+        report["evidence_grades"],
+        context["report"]["evidence_grades"]
+    );
+}
+
+#[test]
 fn test_review_apply_flow_matches_python() {
     // The desktop book holds incompatible network histories, which block
     // review: it pins the refusals, the reports book the applied flow.
@@ -1442,4 +1493,96 @@ fn workbook_reference_requires_a_matched_row_and_consent_and_never_fetches() {
         true
     );
     assert_eq!(sandbox.query_strings("SELECT source_url FROM attachments WHERE transaction_id='a' AND source_url LIKE 'https://drive.example/%'"),[url]);
+}
+
+#[test]
+fn managed_evidence_inspection_keeps_mail_local_and_binds_the_agent_plan() {
+    let sandbox = sandbox("reports");
+    let file = sandbox.base.join("Private-filename.eml");
+    std::fs::write(
+        &file,
+        b"From: private@example.test\r\nSubject: Private-subject\r\n\r\n2024-01-01 757.42 EUR",
+    )
+    .unwrap();
+    let run = |argv: &[&str]| {
+        let r = sandbox.run(argv, None);
+        assert_eq!(r.code, 0, "{}", r.text());
+        r.json()["data"].clone()
+    };
+    run(&[
+        "--machine",
+        "attachments",
+        "add",
+        "--transaction",
+        "in",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    let review = run(&[
+        "--machine",
+        "source-funds",
+        "review-context",
+        "--target-transaction",
+        "in",
+    ]);
+    let id = review["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["original_filename"] == "Private-filename.eml")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let local = run(&[
+        "--machine",
+        "source-funds",
+        "review-context",
+        "--target-transaction",
+        "in",
+        "--inspect-attachment",
+        id,
+    ]);
+    assert_eq!(local["local_candidates"]["eur"], json!(["757.42"]));
+    let mut live = Live::start(&sandbox);
+    let mut t = transcript("private evidence");
+    let mut invoke = |name, args, call| {
+        let response = output(&live.send(
+            &mut t,
+            &sandbox,
+            tool(name, args, call, state(REMOTE, "reports", json!({}))),
+        ));
+        assert_eq!(response["ok"], true, "{response}");
+        for hidden in [
+            "local_candidates",
+            "private@example.test",
+            "Private-subject",
+            "Private-filename",
+            "757.42",
+            "holder_review",
+            "holder_digests",
+        ] {
+            assert!(!response.to_string().contains(hidden), "leaked {hidden}");
+        }
+        response["envelope"]["data"].clone()
+    };
+    let inspect = invoke(
+        "ui_source_funds_evidence_inspect",
+        json!({"target_transaction":"in","attachment_id":id}),
+        "inspect",
+    );
+    assert_eq!(inspect["requires_confirmation"], true);
+    let review = invoke(
+        "ui_source_funds_review_context",
+        json!({"target_transaction":"in","evidence_grades":true,"report_options":{"omit_sections":["identifying_details"]},"statement":{"documents":[{"attachment_id":id,"subject":"in","role":"receipt","release":"summary"}]}}),
+        "plan",
+    );
+    let mut args = review["recipe"].clone();
+    args["target_transaction"] = json!("in");
+    args["expected_review_fingerprint"] = review["review_fingerprint"].clone();
+    let saved = invoke("ui_source_funds_cases_save", args, "save");
+    assert_eq!(
+        saved["disclosure_preview"]["statement"]["documents"][0]["kind"],
+        "email"
+    );
+    live.finish();
 }

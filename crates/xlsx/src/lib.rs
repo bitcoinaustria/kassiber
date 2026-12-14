@@ -186,6 +186,16 @@ fn invalid(message: &str) -> XlsxError {
 
 /// Produce complete XLSX bytes, or an error without publishing anything.
 pub fn render(document: &Document) -> Result<Vec<u8>, XlsxError> {
+    render_inner(document, None)
+}
+
+/// Report print furniture and sheet tabs. Do not apply these to the
+/// machine-import templates or to the neutral workbook renderer.
+pub fn render_report(document: &Document, tab_color: &str) -> Result<Vec<u8>, XlsxError> {
+    render_inner(document, Some(tab_color))
+}
+
+fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>, XlsxError> {
     if document.sheets.is_empty() {
         return Err(invalid("workbook must have a sheet"));
     }
@@ -214,6 +224,11 @@ pub fn render(document: &Document) -> Result<Vec<u8>, XlsxError> {
     for sheet in &document.sheets {
         let ws = workbook.add_worksheet();
         ws.set_name(&sheet.name)?;
+        if let Some(color) = tab_color {
+            ws.set_tab_color(color)
+                .set_header("&L&BKassiber&R&A")
+                .set_footer("&R&P / &N");
+        }
         for operation in &sheet.operations {
             match operation {
                 Operation::Cell {

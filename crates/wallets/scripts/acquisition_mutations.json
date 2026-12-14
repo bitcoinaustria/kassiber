@@ -532,12 +532,12 @@
   {
     "id": "anchor-electrum-utxo-reconnect",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "            drop(client);\n            cancel.check(deadline)?;\n            let mut client = ElectrumClient::connect_checked(\n                self.backend.clone(),\n                gate,\n                Some(consent.clone()),\n                deadline,\n                &|| cancel.check(deadline),\n            )?;\n",
-    "replace": "            cancel.check(deadline)?;\n",
+    "find": "            let mut client = if kassiber_net::is_taped() {",
+    "replace": "            let mut client = if true {",
     "expect_failing": [
       "electrum_history_anchors_match_python_requests_and_checkpoints"
     ],
-    "rule": "Electrum UTXOs are listed over a second connection, as Python reads them."
+    "rule": "Electrum UTXOs reuse the open connection on live runs instead of reconnecting."
   },
   {
     "id": "anchor-electrum-utxo-tip",

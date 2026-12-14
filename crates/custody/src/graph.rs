@@ -11,6 +11,7 @@ use std::ops::Deref;
 use std::str::FromStr;
 
 pub(crate) mod ownership;
+pub(crate) mod shared;
 pub(crate) mod stored;
 
 fn graph_integer(value: &Value) -> BigInt {
@@ -856,6 +857,7 @@ pub(crate) fn native_zero_delta_ids<R: crate::fields::Row>(
     snapshot: &Snapshot,
 ) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
+    let mut unproven = BTreeSet::new();
     for row in rows {
         if row.at("direction") != "outbound"
             || row_integer_of(row, "amount")? != BigInt::from(0)
@@ -867,6 +869,17 @@ pub(crate) fn native_zero_delta_ids<R: crate::fields::Row>(
             == Some(BigInt::from(0))
         {
             ids.insert(text(row.at("id")));
+        } else {
+            unproven.insert(text(row.at("id")));
+        }
+    }
+    // A shared transaction the book judges proves a zero row too, without
+    // every outside input's value (a free remix).
+    if !unproven.is_empty() {
+        for id in shared::zero_rows(rows, snapshot)? {
+            if unproven.contains(&id) {
+                ids.insert(id);
+            }
         }
     }
     Ok(ids)

@@ -30,6 +30,7 @@ pub mod review_delta;
 pub mod review_operations;
 pub mod review_reading;
 mod rules;
+pub mod shared_answers;
 #[cfg(not(feature = "test-harness"))]
 mod sql;
 #[cfg(feature = "test-harness")]

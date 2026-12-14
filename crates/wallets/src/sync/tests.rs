@@ -854,14 +854,12 @@ fn sync_service_native_driver_fetches_and_publishes_one_explicit_action() {
         .find(|c| c["name"] == "fixed/esplora/0")
         .unwrap();
     let stats = r#"{"chain_stats":{"tx_count":0},"mempool_stats":{"tx_count":0}}"#;
-    // The tip hash, its height bound to that hash, then the histories.
+    // The tip hash, its height bound to that hash, the stats (tx_count=0 skips
+    // /txs/chain, /txs/mempool, and after), then UTXO depth and /utxo.
     let server = FakeProvider::replies(vec![
         (200, "0".repeat(64)),
         (200, "25".into()),
         (200, "0".repeat(64)),
-        (200, stats.into()),
-        (200, "[]".into()),
-        (200, "[]".into()),
         (200, stats.into()),
         (200, "25".into()),
         (200, "[]".into()),
@@ -899,7 +897,7 @@ fn sync_service_native_driver_fetches_and_publishes_one_explicit_action() {
         .unwrap();
     assert_eq!(get(&result[0], "status"), Some(&s("synced")));
     assert_eq!(get(&result[0], "force_full"), Some(&Value::Bool(true)));
-    assert_eq!(server.requests().len(), 9);
+    assert_eq!(server.requests().len(), 6);
     let cp:String=conn.query_row("SELECT checkpoint_json FROM freshness_source_states WHERE profile_id='p' AND source_key='onchain_wallet:a'",[],|r|r.get(0)).unwrap();
     let cp = serde_json::from_str::<Json>(&cp).unwrap();
     assert_eq!(cp["esplora_tip_hash"], json!("0".repeat(64)));

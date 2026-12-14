@@ -136,10 +136,11 @@
   {
     "id": "A-gate-egress-consent",
     "file": "crates/ai/src/executor.rs",
-    "find": "    if entry.egresses && !consented(runtime.state, &call.call_id) {",
+    "find": "    if entry.requires_consent() && !consented(runtime.state, &call.call_id) {",
     "replace": "    if false {",
     "expect_failing": [
-      "egressing_reads_need_a_consent_bound_to_the_call"
+      "egressing_reads_need_a_consent_bound_to_the_call",
+      "evidence_inspection_needs_consent_for_this_call"
     ],
     "rule": "Egressing reads need a consent bound to the call."
   },
@@ -156,8 +157,8 @@
   {
     "id": "A-auto-read-egress",
     "file": "crates/ai/src/executor.rs",
-    "find": "        if entry.egresses || !advertised.iter().any(|name| name.is(entry.provider_name())) {",
-    "replace": "        if !advertised.iter().any(|name| name.is(entry.provider_name())) {",
+    "find": "        if entry.requires_consent() || !advertised.iter().any(|name| name.is(entry.provider_name()))",
+    "replace": "        if !advertised.iter().any(|name| name.is(entry.provider_name()))",
     "expect_failing": [
       "auto_reads_never_run_egressing_tools"
     ],
