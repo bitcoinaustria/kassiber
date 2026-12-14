@@ -1,15 +1,34 @@
-//! Exercise the release-built example under the strict socket observer.
-//! See docs/reference/extensions.md for the two commands.
+//! Run the real worker against small, fixed-reply Wasm modules under the strict
+//! socket observer. The host owns validation, accounting projections and storage.
 #![cfg(feature = "test-harness")]
 
 use serde_json::{json, Value};
 mod support;
+#[path = "../../extensions/tests/fixtures/wasm.rs"]
+mod wasm;
+
+const HISTORY: &str = include_str!("../../extensions/tests/fixtures/history.json");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../extensions/tests/fixtures/");
+
+fn page_module() -> Vec<u8> {
+    wasm::reply(&json!({
+        "api":1, "id":"test.pages", "publisher":"Test", "version":"1",
+        "actions":[
+            {"name":"statement","description":"File","page":{"title":"Statement"},"input":"file","outputs":["portfolio"]},
+            {"name":"transfers","description":"Draft","input":"file","outputs":["portfolio","crypto_draft"]},
+            {"name":"activity","description":"Report","input":"wallet","wallet_fields":["asset","direction","excluded"],"outputs":["portfolio"]}
+        ]
+    }).to_string(), json!({
+        "assets":[{"key":"token","symbol":"BONK","class":"crypto","decimals":11}],
+        "movements":[
+            {"id":"a","asset":"token","account":"bank","event":"deposit","units":"100000000001","occurred_at":"2026-01-01T10:00:00Z"},
+            {"id":"b","asset":"token","account":"bank","event":"withdrawal","units":"-100000000000","occurred_at":"2026-01-02T10:00:00Z"}
+        ]
+    }))
+}
 
 #[test]
-#[ignore = "requires the wasm32-unknown-unknown example in KASSIBER_EXTENSION_EXAMPLE"]
 fn extension_lifecycle_with_a_disposable_book() {
-    let wasm = std::env::var("KASSIBER_EXTENSION_EXAMPLE").expect("path to portfolio example");
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../extensions/portfolio/");
     let mut desk = support::Desk::with_seed("extensions", None);
     desk.env.remove("KASSIBER_NO_EGRESS");
     desk.env
@@ -24,20 +43,25 @@ fn extension_lifecycle_with_a_disposable_book() {
         assert_eq!(envelope["kind"], args[..args.len().min(2)].join("."));
         envelope["data"].take()
     };
-    let validation = invoke(&["ext", "validate", "--file", &wasm]);
+    let source = desk.base_path().join("test.wasm");
+    std::fs::write(&source, page_module()).unwrap();
+    let wasm = source.to_str().unwrap();
+    let input = desk.base_path().join("input");
+    std::fs::write(&input, b"fixture").unwrap();
+    let validation = invoke(&["ext", "validate", "--file", wasm]);
     let pin = validation["sha256"].as_str().unwrap();
     let installed = invoke(&[
         "ext",
         "install",
         "--file",
-        &wasm,
+        wasm,
         "--directory",
         dir,
         "--sha256",
         pin,
     ]);
     assert_eq!(validation, installed);
-    let run = |action: &str, file: &str| {
+    let run = |action: &str| {
         invoke(&[
             "ext",
             "run",
@@ -48,17 +72,13 @@ fn extension_lifecycle_with_a_disposable_book() {
             "--action",
             action,
             "--input",
-            &format!("{fixtures}{file}"),
+            input.to_str().unwrap(),
         ])
     };
-    let preview = run("statement", "statement.csv");
-    assert_eq!(preview["positions"][1]["market_value"], "175.35");
-    assert_eq!(
-        preview["positions"][2]["quantity"],
-        "1000000000.00000000001"
-    );
+    let preview = run("statement");
+    assert_eq!(preview["positions"][0]["quantity"], "0.00000000001");
     assert!(preview.get("transactions").is_none());
-    let draft = run("transfers", "transfers.csv");
+    let draft = run("transfers");
     assert!(!desk.root.exists());
     let path = desk.base_path().join("draft.json");
     std::fs::write(&path, serde_json::to_vec(&draft["transactions"]).unwrap()).unwrap();
@@ -113,12 +133,12 @@ fn extension_lifecycle_with_a_disposable_book() {
         "--wallet",
         "Demo",
     ]);
+    assert_eq!(report["positions"], preview["positions"]);
+    // Digest of only the two BONK rows (inbound then outbound, both included),
+    // with asset, direction and excluded as the only disclosed fields.
     assert_eq!(
-        report["result"]["tables"][0]["rows"],
-        json!([
-            ["BONK", "inbound", "false", "1"],
-            ["BONK", "outbound", "false", "1"]
-        ])
+        report["request_sha256"],
+        "110571aba9886444f007ef166bf815e07dc0b2904b21bc3ea06c9a4bfd68e032"
     );
     invoke(&["ext", "uninstall", "--directory", dir, "--sha256", pin]);
     assert_eq!(
@@ -128,9 +148,7 @@ fn extension_lifecycle_with_a_disposable_book() {
 }
 
 #[test]
-#[ignore = "requires both business guests in the portfolio Wasm directory"]
-fn encrypted_invoice_to_ledger_without_a_book() {
-    let wasm = std::path::PathBuf::from(std::env::var("KASSIBER_EXTENSION_EXAMPLE").unwrap());
+fn encrypted_records_delivery_upgrade_and_erasure_without_a_book() {
     let mut desk = support::Desk::with_seed("extension-apps", None);
     desk.env.remove("KASSIBER_NO_EGRESS");
     desk.env
@@ -147,8 +165,9 @@ fn encrypted_invoice_to_ledger_without_a_book() {
         }
         reply["data"].take()
     };
-    let install = |app: &str| {
-        let path = wasm.with_file_name(format!("kassiber_{app}.wasm"));
+    let wasm = desk.base_path().join("history.wasm");
+    std::fs::write(&wasm, wasm::reply(HISTORY, json!({}))).unwrap();
+    let install = |path: &std::path::Path| {
         let file = path.to_str().unwrap();
         let data = run(&["ext", "validate", "--file", file], true);
         let pin = data["sha256"].as_str().unwrap();
@@ -167,12 +186,9 @@ fn encrypted_invoice_to_ledger_without_a_book() {
         );
         pin.to_owned()
     };
-    let invoice = install("invoicing");
-    let ledger = install("accounting");
+    let invoice = install(&wasm);
     let bills = desk.base_path().join("bills.age");
-    let books = desk.base_path().join("ledger.age");
-    let manifest: kassiber_extension_sdk::Manifest =
-        serde_json::from_str(include_str!("../../../extensions/invoicing/extension.json")).unwrap();
+    let manifest: kassiber_extension_sdk::Manifest = serde_json::from_str(HISTORY).unwrap();
     let schema = manifest.records.unwrap();
     let command = |pin: &str,
                    state: &std::path::Path,
@@ -224,12 +240,9 @@ fn encrypted_invoice_to_ledger_without_a_book() {
         assert_eq!(applied["result"], preview["result"]);
         applied
     };
-    let issue = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../extensions/invoicing/issue.json"
-    );
-    let partial = "extensions/invoicing/partial.json";
-    let select = "extensions/invoicing/select.json";
+    let issue = &*format!("{FIXTURES}issue.json");
+    let partial = &*format!("{FIXTURES}partial.json");
+    let select = &*format!("{FIXTURES}select.json");
     let preview = command(&invoice, &bills, "issue", issue, None, true);
     assert_eq!(
         preview["proposed"]["data"]["customer"],
@@ -252,7 +265,7 @@ fn encrypted_invoice_to_ledger_without_a_book() {
         .insert("KASSIBER_TEST_NO_EGRESS".into(), "strict".into());
     native.root = native.base_path().join("no-book");
     let mut daemon = support::Daemon::spawn(&native, &[]);
-    let mut args = json!({"module_base64":encode(&wasm.with_file_name("kassiber_invoicing.wasm")),"sha256":invoice,"action":"issue","state":bills,"input_base64":encode(issue.as_ref()),"passphrase_secret":"disposable history secret"});
+    let mut args = json!({"module_base64":encode(&wasm),"sha256":invoice,"action":"issue","state":bills,"input_base64":encode(issue.as_ref()),"passphrase_secret":"disposable history secret"});
     daemon.request("ui.extensions.preview", "pre", Some(&args.to_string()));
     let response: Value = serde_json::from_str(&daemon.terminal("pre")).unwrap();
     assert_eq!(response["data"], preview, "{response}");
@@ -279,7 +292,7 @@ fn encrypted_invoice_to_ledger_without_a_book() {
     let terms = desk.base_path().join("terms.json");
     std::fs::write(
         &terms,
-        include_bytes!("../../../extensions/invoicing/confirm-terms.json"),
+        include_bytes!("../../extensions/tests/fixtures/confirm-terms.json"),
     )
     .unwrap();
     let mut print = vec![
@@ -328,26 +341,25 @@ fn encrypted_invoice_to_ledger_without_a_book() {
     assert!(bytes.contains("Orchard Books") && !bytes.contains("Unrelated customer"));
     let sealed = std::fs::read(&bills).unwrap();
     assert!(sealed.starts_with(b"age-encryption.org/v1"));
-    command(&ledger, &bills, "statements", "", None, false);
     let preview = command(&invoice, &bills, "receive", partial, None, true);
     let token = preview["approval"].as_str().unwrap();
     command(
         &invoice,
         &bills,
         "receive",
-        "extensions/invoicing/final.json",
+        &format!("{FIXTURES}final.json"),
         Some(token),
         false,
     );
     assert_eq!(std::fs::read(&bills).unwrap(), sealed);
     let applied = command(&invoice, &bills, "receive", partial, Some(token), true);
-    assert_eq!(applied["result"]["tables"][0]["rows"][0][1], "partial");
+    assert_eq!(applied["applied"], true);
     command(&invoice, &bills, "receive", partial, Some(token), false);
     append(
         &invoice,
         &bills,
         "receive",
-        "extensions/invoicing/final.json",
+        &format!("{FIXTURES}final.json"),
     );
     let path = desk.base_path().join("sale.json");
     let mut args = vec![
@@ -393,26 +405,12 @@ fn encrypted_invoice_to_ledger_without_a_book() {
     );
 
     // Same code and self-declared ID, different custom section and hash.
-    let mut candidate = std::fs::read(wasm.with_file_name("kassiber_invoicing.wasm")).unwrap();
+    let mut candidate = std::fs::read(&wasm).unwrap();
     candidate.extend([0, 2, 1, b'x']);
     let new_file = desk.base_path().join("candidate.wasm");
     std::fs::write(&new_file, candidate).unwrap();
-    let file = new_file.to_str().unwrap();
-    let module = run(&["ext", "validate", "--file", file], true);
-    let new_pin = module["sha256"].as_str().unwrap();
-    run(
-        &[
-            "ext",
-            "install",
-            "--directory",
-            dir,
-            "--file",
-            file,
-            "--sha256",
-            new_pin,
-        ],
-        true,
-    );
+    let candidate_pin = install(&new_file);
+    let new_pin = candidate_pin.as_str();
     command(new_pin, &bills, "issue", issue, None, false);
     let upgraded = desk.base_path().join("upgraded.age");
     let mut upgrade = vec![
@@ -451,21 +449,6 @@ fn encrypted_invoice_to_ledger_without_a_book() {
     let committed = run(&upgrade, true);
     assert_ne!(committed["new_history_id"], recovered["history_id"]);
     assert!(upgraded.exists());
-    let file = path.to_str().unwrap();
-    let posted = append(&ledger, &books, "import", file);
-    assert_eq!(
-        posted["result"]["tables"][0]["rows"]
-            .as_array()
-            .unwrap()
-            .len(),
-        7
-    );
-    command(&ledger, &books, "import", file, None, false);
-    let statements = command(&ledger, &books, "statements", "", None, true);
-    assert_eq!(
-        statements["result"]["tables"][2]["rows"],
-        json!([["EUR", "1200.00", "200.00", "0.00", "1000.00", "1000.00"]])
-    );
     // Erase the upgraded copy only. Its parent and receipts must disappear
     // together, without changing the original, the sale or the other key.
     let original = std::fs::read(&bills).unwrap();
@@ -585,7 +568,6 @@ fn worker_refuses_malformed_frames_and_imports_without_a_book() {
 }
 
 #[test]
-#[ignore = "requires the portfolio Wasm package in KASSIBER_EXTENSION_EXAMPLE"]
 fn desktop_pages_use_the_worker_without_opening_a_book() {
     use kassiber_extension_sdk::Input;
     let encode = |bytes: &[u8]| {
@@ -594,11 +576,8 @@ fn desktop_pages_use_the_worker_without_opening_a_book() {
         };
         encoded
     };
-    let module =
-        encode(&std::fs::read(std::env::var("KASSIBER_EXTENSION_EXAMPLE").unwrap()).unwrap());
-    let file = encode(include_bytes!(
-        "../../../extensions/portfolio/statement.csv"
-    ));
+    let module = encode(&page_module());
+    let file = encode(b"private-input");
     let mut desk = support::Desk::with_seed("extension-pages", None);
     desk.env.remove("KASSIBER_NO_EGRESS");
     desk.env
@@ -618,18 +597,14 @@ fn desktop_pages_use_the_worker_without_opening_a_book() {
     assert_eq!(inspect["kind"], "ui.extensions.inspect", "{inspect}");
     assert_eq!(
         inspect["data"]["manifest"]["actions"][0]["page"]["title"],
-        "Portfolio statement"
+        "Statement"
     );
     let pin = &inspect["data"]["sha256"];
     let args =
         json!({"module_base64": module, "input_base64": file, "sha256":pin, "action":"statement"});
     let result = call("ui.extensions.run", "run", args.clone());
     assert_eq!(result["kind"], "ui.extensions.run", "{result}");
-    assert_eq!(result["data"]["positions"][1]["market_value"], "175.35");
-    assert_eq!(
-        result["data"]["positions"][2]["quantity"],
-        "1000000000.00000000001"
-    );
+    assert_eq!(result["data"]["positions"][0]["quantity"], "0.00000000001");
     assert!(result["data"].get("movements").is_none());
     for (key, value) in [
         ("sha256", "changed"),

@@ -1,5 +1,0 @@
-id,account,occurred_at,event,key,symbol,class,decimals,quantity,currency,price,as_of
-t1,exchange,2026-03-01T10:00:00Z,deposit,sol.BONK,BONK,crypto,11,1000000000.00000000001,USD,0.000012,2026-04-30T20:00:00Z
-s1,broker,2026-03-04T15:00:00Z,buy,XNAS.AAPL,AAPL,stock,6,1.125,USD,200.40,2026-04-30T20:00:00Z
-s2,broker,2026-03-05T15:00:00Z,sell,XNAS.AAPL,AAPL,stock,6,-0.25,USD,200.40,2026-04-30T20:00:00Z
-f1,broker,2026-03-06T15:00:00Z,buy,XETR.FUND,FUND,fund,4,0.5,,,

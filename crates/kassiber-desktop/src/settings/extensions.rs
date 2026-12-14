@@ -13,6 +13,7 @@ use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 
+mod import;
 mod manage;
 mod records;
 mod review;
@@ -26,6 +27,7 @@ struct Package {
 
 #[derive(Default)]
 pub(super) struct State {
+    drop_hover: bool,
     manage: Option<manage::Manage>,
     history: records::History,
     module: String,
@@ -42,7 +44,8 @@ pub(super) struct State {
 
 impl State {
     pub fn clear_if_active(&mut self) {
-        if self.manage.is_some()
+        if self.drop_hover
+            || self.manage.is_some()
             || self.picking.is_some()
             || !self.module.is_empty()
             || self.error.is_some()
@@ -166,12 +169,14 @@ fn pick(app: &mut App, tx: &mut Tx, module: bool) {
         || st.ticket.is_some()
         || st.picking.is_some()
         || st.pending.is_some()
-        || (!module && st.package.is_none())
+        || st.manage.is_some()
+        || module == st.package.is_some()
     {
         return;
     }
     let token = Arc::new(());
     let st = &mut app.settings.extensions;
+    st.drop_hover = false;
     st.picking = Some(token.clone());
     st.error = None;
     let opts = FileDialogOptions {
@@ -205,37 +210,27 @@ fn pick(app: &mut App, tx: &mut Tx, module: bool) {
             if matches!(r, Ok(None)) {
                 return;
             }
+            let path = r.ok().flatten();
             if module {
-                *st = State::default();
-                a.settings.select = None;
-            } else {
-                st.history.review = None;
-                st.file = None;
-                st.result = None;
+                import::inspect(a, path.as_slice());
+                return;
             }
-            let limit = if module { MODULE_BYTES } else { FILE_BYTES };
-            let Some((path, bytes)) = r
-                .ok()
-                .flatten()
-                .and_then(|path| read_file(&path, limit).map(|b| (path, b)))
+            st.history.review = None;
+            st.file = None;
+            st.result = None;
+            let Some((path, bytes)) =
+                path.and_then(|path| read_file(&path, FILE_BYTES).map(|b| (path, b)))
             else {
                 st.error = Some("settings:extensions.fileError");
                 return;
             };
-            if module {
-                let ticket =
-                    a.send_ticket("ui.extensions.inspect", json!({"module_base64":bytes}), TAG);
-                a.settings.extensions.module = bytes;
-                a.settings.extensions.ticket = Some(ticket);
-            } else {
-                st.file = Some((
-                    path.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    bytes,
-                ));
-            }
+            st.file = Some((
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                bytes,
+            ));
         },
     );
 }
@@ -317,51 +312,27 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }),
         );
     }
-    if idle && st.package.is_none() {
-        actions.push(
-            button(
-                tk,
-                "ext-inspect",
-                Variant::Default,
-                Size::Sm,
-                Some(&crate::icons::FILE_UP),
-                &t("settings:extensions.inspect"),
-                true,
-            )
-            .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, true)),
-        );
-    }
-    let mut g = if let Some(pkg) = &st.package {
-        group()
-            .row(srow(
-                app,
-                tk,
-                t("settings:extensions.session"),
-                desc(
-                    tk,
-                    format!("{} · {}", pkg.manifest.id, pkg.manifest.version),
-                ),
-                actions,
-            ))
-            .row(review::digest(tk, pkg))
-    } else {
-        group().row(srow(
-            app,
-            tk,
-            t("settings:extensions.local"),
-            desc(tk, t("settings:extensions.limits")),
-            actions,
-        ))
-    };
-    if idle {
-        g = g.row(manage::entry(app, tk));
-    }
     let mut body = col()
         .w_full()
         .gap(tk.r(1.0))
-        .child(review::warning(tk, st.package.is_some()))
-        .child(g.build(app, tk));
+        .child(review::warning(tk, st.package.is_some()));
     if let Some(pkg) = &st.package {
+        let mut g = group().row(srow(
+            app,
+            tk,
+            t("settings:extensions.session"),
+            desc(
+                tk,
+                format!("{} · {}", pkg.manifest.id, pkg.manifest.version),
+            ),
+            actions,
+        ));
+        if idle {
+            g = g.row(manage::entry(app, tk));
+        }
+        body = body
+            .child(g.build(app, tk))
+            .child(review::permissions(app, tk, pkg));
         if let Some(action) = st.record_action() {
             body = body.child(records::view(app, tk, layer, idle, action));
         } else if let Some(action) = st.action() {
@@ -498,12 +469,21 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             body = body.child(para(tk, t("settings:extensions.noPages"), tk.muted_fg));
         }
+    } else if idle {
+        body = body.child(import::drop_zone(app, tk));
+    } else {
+        body = body.child(row().w_full().justify_end().children(actions));
     }
     if st.ticket.is_some() {
         body = body.child(para(tk, t("settings:extensions.loading"), tk.muted_fg));
     }
     if let Some(key) = st.error {
         body = body.child(para(tk, t(key), amber_soft(tk)));
+    }
+    if idle && st.package.is_none() {
+        body = body
+            .child(import::authoring(app, tk))
+            .child(group().row(manage::entry(app, tk)).build(app, tk));
     }
     if let Some(result) = &st.result {
         body = body.child(results(app, tk, result));
@@ -570,7 +550,7 @@ pub(super) fn review_scene(a: &mut App) {
     a.settings.extensions.pending = Some(review::Pending::new(Package {
         sha256: "a7".repeat(32),
         manifest: serde_json::from_str(include_str!(
-            "../../../../extensions/invoicing/extension.json"
+            "../../../extensions/tests/fixtures/history.json"
         ))
         .unwrap(),
     }));
@@ -584,8 +564,10 @@ pub(super) fn form_scene(a: &mut App) {
     st.module = "AA==".into();
     st.package = Some(Package {
         sha256: "a".repeat(64),
-        manifest: serde_json::from_str(include_str!("../../../extensions/template/extension.json"))
-            .unwrap(),
+        manifest: serde_json::from_str(include_str!(
+            "../../../extensions/tests/fixtures/pages.json"
+        ))
+        .unwrap(),
     });
     st.selected = "convert".into();
     for (i, s) in ["Demo", "0.001", "sat", "true"].into_iter().enumerate() {
@@ -623,14 +605,14 @@ pub(super) fn record_scene(a: &mut App) {
     st.package = Some(Package {
         sha256: "b".repeat(64),
         manifest: serde_json::from_str(include_str!(
-            "../../../../extensions/invoicing/extension.json"
+            "../../../extensions/tests/fixtures/history.json"
         ))
         .unwrap(),
     });
     st.selected = "receive".into();
     st.history.path = Some("demo.age".into());
     let Input::File(bytes) = Input::file(include_bytes!(
-        "../../../../extensions/invoicing/partial.json"
+        "../../../extensions/tests/fixtures/partial.json"
     )) else {
         unreachable!()
     };
@@ -658,9 +640,10 @@ mod tests {
         let (id, ticket) = inject_ticket(&mut a, kind, TAG);
         a.settings.extensions.module = "AA==".into();
         a.settings.extensions.ticket = Some(ticket);
-        let manifest: Value =
-            serde_json::from_str(include_str!("../../../extensions/template/extension.json"))
-                .unwrap();
+        let manifest: Value = serde_json::from_str(include_str!(
+            "../../../extensions/tests/fixtures/pages.json"
+        ))
+        .unwrap();
         answer(
             &mut a,
             &id,

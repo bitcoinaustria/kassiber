@@ -1,3 +1,0 @@
-id,account,occurred_at,event,key,symbol,class,decimals,quantity,currency,price,as_of
-r1,exchange,2026-03-01T10:00:00Z,deposit,sol.BONK,BONK,crypto,11,101.00000000001,,,
-r2,exchange,2026-03-02T10:00:00Z,withdrawal,sol.BONK,BONK,crypto,11,-10,,,

@@ -20,7 +20,7 @@ December 2026. Items that only fixed or compared Python were removed.
   [plan 22](docs/plan/22-python-removal.md#rust-blessed-export-goldens-owner-sign-off-required).
 - [ ] Verify the [extension worker](docs/reference/extensions.md#worker-isolation)
   on native macOS and Windows, including IPC denial tests and running
-  the invoicing example from a packaged install.
+  a locally built SDK project from a packaged install.
 - [ ] Rename the `requires_python_migration` error code: no Python migration
   exists any more, but the code is a public contract (desktop, AI references,
   goldens), so the rename needs its callers updated together.

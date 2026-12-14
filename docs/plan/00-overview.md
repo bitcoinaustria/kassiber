@@ -26,9 +26,8 @@ lot/tax calculation path. It replaced RP2 under
 [plan 20](20-kassiber-tax-engine.md); RP2's results remain as frozen test
 fixtures. Wallet buckets and personal tax journals are not double-entry books.
 The opt-in general ledger of
-plans 17/18 was removed on 2026-09-30 under [plan 19](19-extensions.md#removed);
-the [invoicing and double-entry examples](../reference/bitcoin-business.md)
-run as independent local extensions.
+plans 17/18 was removed on 2026-09-30 under [plan 19](19-extensions.md#removed).
+Independent business apps can use the [extension SDK](../reference/extensions.md).
 
 AI assistance extends through scoped local processing and explicitly approved
 remote disclosures under the existing daemon, secret, and consent contracts.

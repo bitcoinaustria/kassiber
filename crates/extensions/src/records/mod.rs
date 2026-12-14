@@ -82,7 +82,7 @@ fn identity() -> Result<String> {
 
 fn path(p: &Path) -> Result<PathBuf> {
     let name = p.file_name().ok_or(READ)?;
-    if name == ".kassiber-history.lock" {
+    if name.eq_ignore_ascii_case(journal::LOCK_NAME) {
         return Err(READ);
     }
     let dir = p

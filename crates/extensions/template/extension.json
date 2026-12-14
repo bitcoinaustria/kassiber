@@ -1,30 +1,19 @@
 {
   "api": 1,
-  "id": "example.hello",
+  "id": "local.untitled",
   "publisher": "Local developer",
   "version": "0.1.0",
   "actions": [
     {
-      "name": "convert",
-      "description": "Convert a Bitcoin amount to exact base units.",
-      "input": "file",
-      "outputs": ["tables"],
+      "name": "main",
+      "description": "Replace this action before use",
+      "input": "none",
+      "outputs": [
+        "tables"
+      ],
       "page": {
-        "title": "Bitcoin units",
-        "fields": [
-          { "id": "label", "label": "Reference", "control": "text" },
-          { "id": "amount", "label": "Amount", "control": { "decimal": { "scale": 11 } } },
-          { "id": "unit", "label": "Unit", "control": { "choice": { "options": ["BTC", "sat"] } } },
-          { "id": "out", "label": "Outgoing", "control": "toggle" }
-        ]
+        "title": "Untitled"
       }
-    },
-    {
-      "name": "count",
-      "page": { "title": "File size" },
-      "description": "Count the bytes in a selected file.",
-      "input": "file",
-      "outputs": ["tables"]
     }
   ]
 }

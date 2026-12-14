@@ -247,21 +247,16 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let state = dir.path().join("old.age");
             let ext = guest(
-                include_str!("../../../../extensions/invoicing/extension.json"),
+                include_str!("../../tests/fixtures/history.json"),
                 serde_json::json!({}),
             );
-            let bill = schema::parse(include_bytes!(
-                "../../../../extensions/invoicing/issue.json"
-            ))
-            .unwrap();
+            let bill = schema::parse(include_bytes!("../../tests/fixtures/issue.json")).unwrap();
             let mut other = bill.clone();
             other["customer"] = "Other".into();
             other["key"] = "other".into();
             other["number"] = "other-1".into();
-            let receipt = schema::parse(include_bytes!(
-                "../../../../extensions/invoicing/partial.json"
-            ))
-            .unwrap();
+            let receipt =
+                schema::parse(include_bytes!("../../tests/fixtures/partial.json")).unwrap();
             let record = |action: &str, data| Record {
                 action: action.into(),
                 data,

@@ -60,13 +60,8 @@ impl Pending {
 
         let mut access = group().title(t("settings:extensions.access"));
         if self.can_open() {
-            let items = disclosures(m)
-                .into_iter()
-                .map(|key| format!("•  {}", t(key)))
-                .collect::<Vec<_>>()
-                .join("\n");
             access = access
-                .row(para(tk, items, tk.fg))
+                .row(summary(tk, m))
                 .footer(t("settings:extensions.sessionOnly"));
         } else {
             access = access.row(para(tk, t("settings:extensions.noPages"), tk.muted_fg));
@@ -143,6 +138,51 @@ pub(super) fn accept(app: &mut App, token: &Arc<()>) {
 
 // Describe desktop capabilities only. No package-supplied descriptions, form
 // labels or action names belong in the host's decision text.
+fn summary(tk: &Tk, m: &Manifest) -> El {
+    let items = disclosures(m)
+        .into_iter()
+        .map(|key| format!("•  {}", t(key)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    para(tk, items, tk.fg)
+}
+
+/// A standing reminder of what this package can request, never a saved grant.
+pub(super) fn permissions(app: &App, tk: &Tk, pkg: &Package) -> El {
+    let mut rows = vec![
+        para(tk, t("settings:extensions.once"), tk.muted_fg),
+        summary(tk, &pkg.manifest),
+    ];
+    if let Some(schema) = &pkg.manifest.records {
+        for read in schema.reads.iter().filter(|r| r.action != "probe") {
+            let scope = t(if read.all {
+                "settings:extensions.scopeAll"
+            } else {
+                "settings:extensions.scopeKey"
+            });
+            rows.push(srow(
+                app,
+                tk,
+                format!("{} · {}", read.action, scope),
+                desc(tk, read.fields.join(", ")),
+                vec![],
+            ));
+        }
+    }
+    rows.push(digest(tk, pkg));
+    super::super::controls::disclosure(
+        app,
+        tk,
+        "ext-permissions",
+        text(t("settings:extensions.permissions"))
+            .font(tk.tsm(500.0))
+            .color(tk.fg),
+        false,
+        rows,
+        None,
+    )
+}
+
 fn disclosures(m: &Manifest) -> Vec<&'static str> {
     let mut keys = vec![];
     let pages = || m.actions.iter().filter(|a| a.page.is_some());
@@ -233,10 +273,13 @@ mod tests {
 
     #[test]
     fn only_desktop_disclosures_are_presented_and_cli_only_packages_stay_closed() {
-        let mut m: Manifest = serde_json::from_str(include_str!(
-            "../../../../../extensions/portfolio/extension.json"
-        ))
-        .unwrap();
+        let mut m: Manifest = serde_json::from_value(json!({
+            "api":1, "id":"test.permissions", "publisher":"Test", "version":"1",
+            "actions":[
+                {"name":"read","description":"File","input":"file","page":{"title":"File"},"outputs":["tables"]},
+                {"name":"report","description":"CLI","input":"wallet","wallet_fields":["asset"],"outputs":["tables"]}
+            ]
+        })).unwrap();
         assert_eq!(disclosures(&m), ["settings:extensions.accessFile"]);
         m.actions.retain(|a| a.page.is_none());
         let candidate = Pending::new(Package {

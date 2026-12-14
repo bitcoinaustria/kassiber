@@ -3,9 +3,9 @@ use crate::tests::guest;
 use serde_json::json;
 use std::fs;
 
-const MANIFEST: &str = include_str!("../../../../extensions/invoicing/extension.json");
-const ISSUE: &[u8] = include_bytes!("../../../../extensions/invoicing/issue.json");
-const SELECT: &[u8] = include_bytes!("../../../../extensions/invoicing/select.json");
+const MANIFEST: &str = include_str!("../../tests/fixtures/history.json");
+const ISSUE: &[u8] = include_bytes!("../../tests/fixtures/issue.json");
+const SELECT: &[u8] = include_bytes!("../../tests/fixtures/select.json");
 const SECRET: &str = "test-only";
 
 fn invoke<'a>(
@@ -66,7 +66,7 @@ fn rejects_ambiguous_commands_and_ungranted_records() {
         &ext,
         &state,
         "receive",
-        include_bytes!("../../../../extensions/invoicing/partial.json"),
+        include_bytes!("../../tests/fixtures/partial.json"),
         None
     )
     .is_err());
@@ -82,15 +82,7 @@ fn rejects_ambiguous_commands_and_ungranted_records() {
         Some(&token)
     )
     .is_err());
-    assert!(Invocation {
-        name: "status",
-        state: &state,
-        input: None,
-        grant: None,
-        approval: None
-    }
-    .execute(&ext, SECRET)
-    .is_err());
+    assert!(path(&dir.path().join(".Kassiber-History.LOCK")).is_err());
     assert!(journal::execute(&ext, "list", &state, None, SECRET, None, false).is_err());
     let malicious = guest(MANIFEST, json!({"artifact":"QQ=="}));
     assert!(invoke(&malicious, &state, "issue", ISSUE, None).is_err());
@@ -108,6 +100,23 @@ fn unrelated_records_do_not_change_requests_or_host_deliverables() {
             json!({"tables":[{"title":"Guest text","columns":["Hello"],"rows":[]}]}),
         );
         append(&ext, &state, "issue", ISSUE);
+        // Vary only the grant on an otherwise valid selected read.
+        for grant in [
+            None,
+            Some("selected:issue.key"),
+            Some("all:issue.key,receive.msat"),
+        ] {
+            let mut input = SELECT;
+            let denied = Invocation {
+                name: "status",
+                state: &state,
+                input: Some(journal::Source::Stream(&mut input)),
+                grant,
+                approval: None,
+            }
+            .execute(&ext, SECRET);
+            assert!(denied.is_err());
+        }
         let before = invoke(&ext, &state, "status", SELECT, None).unwrap();
         let h = recover(&state, SECRET).unwrap();
         let projected = h
@@ -210,7 +219,7 @@ fn candidate_cannot_read_by_id_and_only_a_bound_copy_can_commit() {
             &ext,
             &source,
             "receive",
-            include_bytes!("../../../../extensions/invoicing/partial.json"),
+            include_bytes!("../../tests/fixtures/partial.json"),
         );
         assert!(run(a["access"].as_str(), b["approval"].as_str()).is_err());
         assert!(!dest.exists());

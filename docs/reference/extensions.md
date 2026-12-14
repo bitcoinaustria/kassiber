@@ -3,9 +3,8 @@
 A Kassiber extension is a local WebAssembly file. Authors can parse exchange
 exports and broker statements, model instruments, supply quotes, build custom
 reports, maintain private application histories and produce arbitrary export
-bytes. Try the [Bitcoin invoice to double-entry ledger walkthrough](bitcoin-business.md)
-for two independent applications. The [portfolio example](../../extensions/portfolio/)
-handles a token, fractional stock and an unpriced fund in one statement.
+bytes. This repository ships the SDK and host. Build your application in
+a separate project.
 Extensions run on explicit CLI calls or from [native desktop pages](#native-desktop-pages).
 They have no background jobs, network access, signing facilities, database
 connection, desktop APIs or assistant access.
@@ -50,34 +49,17 @@ book data or conversation history. A filter catches some secrets and unsafe
 formatting. Check the entire prompt before sharing it with another service.
 Normal [chat history rules](ai.md#extension-authoring) still apply.
 
-## Try the example
-
-From a trusted checkout, use the [pinned compiler](../../rust-toolchain.toml).
-Only authors need the additional Rust target. The CLI embeds the interpreter.
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo build --locked -p kassiber
-cargo build --locked -p kassiber-portfolio-example --release --target wasm32-unknown-unknown
-k=target/debug/kassiber
-wasm=target/wasm32-unknown-unknown/release/kassiber_portfolio_example.wasm
-"$k" --machine ext validate --file "$wasm"
-"$k" --machine ext test --file "$wasm" --action statement --input extensions/portfolio/statement.csv
-```
-
-Look at `data.positions`. The two AAPL rows net to `0.875` shares worth
-`175.35` USD at the supplied quote. The fund has a null value. BONK keeps
-all `1000000000.00000000001` units. The host calculates quantities from the
-supplied movements alone. Include an opening movement if the file starts
-mid-history. Market values are in each quote's currency. There is no FX
-conversion, basis calculation, tax classification or estimate for missing data.
-
 ## Native desktop pages
 
-Open **Settings → Extensions → Import extension**. Pick the release Wasm file
-from the example above. Kassiber warns about malicious extensions before you
-select a file and again before opening it. Import reads the package into
-memory and checks its format without running the handler.
+Open **Settings → Extensions**. Drop one local `.wasm` file on the import
+area or choose **Import extension**. Both routes inspect the same bytes
+without running a handler. Kassiber warns about malicious extensions before
+selection and again before opening.
+
+Under **Create with AI**, copy the example bill-splitting request. The
+Assistant version starts with `/extension`. The Claude or Codex version
+includes the public English SDK guide. Edit your copy before sending it.
+Neither button sends a message or copies any book data.
 
 The package supplies its own ID, version and publisher. Anyone can claim a
 familiar name. Compare the SHA-256 calculated by Kassiber with a digest from
@@ -87,11 +69,11 @@ Choose **Cancel** if unsure. **Open despite risk** makes the controls available
 for this session only. It grants no data access and runs no action. A package
 with only CLI actions cannot be opened here.
 
-Select **Portfolio statement**,
-choose [statement.csv](../../extensions/portfolio/statement.csv) and press
-**Run locally**. The host calculates positions and shows them in the desktop.
-Only the selected bytes reach the guest. The filename stays in the picker UI.
-The package's other actions remain CLI-only.
+Expand **Permissions and package details** to revisit the package hash and
+possible disclosures, including exact history fields by action. No permanent
+permission is saved. Check the current input before pressing **Run locally**.
+For a file picker, only the selected bytes reach the guest. The filename
+stays in the picker UI. Choose **End session** to discard the selection.
 
 Packages are session-local. The desktop holds the exact bytes you inspected
 and sends them with the displayed digest on every run. Picking another page
@@ -107,7 +89,7 @@ Kassiber supplies navigation and execution controls. An action can use
 `tables`, `portfolio` or both. Use `input: "none"` for a page without user
 data, or `input: "file"` with no fields for a native file picker. With
 fields, the host encodes their answers as a single UTF-8 JSON object on
-the same file interface. Here is the converter in the generated project.
+the same file interface. For instance, a form action could declare these controls.
 
 ```json
 {
@@ -132,8 +114,8 @@ Use [`request.input.form()?`](../../crates/extension-sdk/src/ui.rs) in your
 for text, decimals and choices, and `Answer::Toggle` for booleans. Use
 `Input::from_form` in native tests. To reproduce a desktop request with
 `ext test --action convert`, supply a file containing
-`{"label":"Coffee","amount":"0.001","unit":"sat","out":true}`. The example
-returns a table with `-1` msat. Your handler must still validate semantics,
+`{"label":"Coffee","amount":"0.001","unit":"sat","out":true}`. Your handler
+must still validate semantics,
 including unit-dependent precision. The host checks both CLI and desktop
 forms before invoking the handler.
 
@@ -153,7 +135,9 @@ forms before invoking the handler.
 
 ## Install, run and remove
 
-Use a private local directory separate from the book. This shell example uses
+Set `k` to the Kassiber executable and `wasm` to your package file. Replace
+action names and input paths below with those for your own package. Use a
+private local directory separate from the book. This shell example uses
 `jq` for JSON selection. For a third-party module, compare the hash from
 `validate` to an independently obtained digest before installing.
 
@@ -162,9 +146,7 @@ dir="$HOME/kassiber-modules"
 pin=$("$k" --machine ext validate --file "$wasm" | jq -er .data.sha256)
 "$k" ext install --file "$wasm" --sha256 "$pin" --directory "$dir"
 "$k" ext list --directory "$dir"
-"$k" --machine ext run --directory "$dir" --sha256 "$pin" --action template
-"$k" --machine ext run --directory "$dir" --sha256 "$pin" --action statement \
-  --input extensions/portfolio/statement.csv
+"$k" --machine ext run --directory "$dir" --sha256 "$pin" --action main
 ```
 
 Installation creates `<sha256>.wasm` without executing code or overwriting
@@ -190,7 +172,7 @@ The observation window accepts the same `--start` and `--end` filters as
 `transactions list`. It refuses windows over 1,000 records to avoid silently
 truncating a report. The host checks that `--fields` matches the action's
 `wallet_fields` exactly, in any order, before requesting observations.
-Only those fields reach the worker. The activity example sees asset, direction
+Only those fields reach the worker. An action with this grant sees asset, direction
 and exclusion flag. It can infer row count and order. The selected records
 include excluded and unconfirmed observations. They do not establish tax
 facts or ownership. This read uses ordinary book unlock and broker read
@@ -313,11 +295,11 @@ In **Settings → Extensions → Manage history**, open a typed history without
 loading a package. Choose invoice HTML, sale JSON, full recovery or erasure.
 Select a new file for any export. Review the exact customer document or sale
 as plain text. For an invoice, select an independently prepared
-[terms file](../../extensions/invoicing/confirm-terms.json) matching the
-remaining amount and payment instructions. Full recovery shows the schema,
+JSON file containing `due_msat` as an integer string and `payment_instructions`
+as text (or null when nothing is due). Both must match the reviewed terms. Full recovery shows the schema,
 record counts and SHA-256 of the entire plaintext file before you save it.
 Desktop management reviews are limited to 512 KiB. Use the CLI for larger
-reviews. **Clear** discards a pending review.
+reviews. **End session** discards a pending review.
 
 Copy the encrypted file to back it up. Restore to a new path and use
 `ext recover --state COPY --passphrase-fd 3` to validate and export the
@@ -374,7 +356,8 @@ projections. Schema versions cannot decrease. Decline by stopping at either
 preview. No staging files are created during review. Keep the original module
 and archive for rollback. Changes made to separate copies do not synchronize.
 
-For the [invoice and sale contracts](bitcoin-business.md), `ext share`
+For the [invoice](../../crates/commerce/src/invoice.rs) and
+[sale](../../crates/commerce/src/lib.rs) contracts, `ext share`
 renders one selected key entirely in the host. Review the exact final text
 and destination before authorizing a new plaintext file. Guest-defined
 artifacts and arbitrary document templates cannot enter this flow.
@@ -401,24 +384,23 @@ validate the proposed `journal.command(name)?` with the same function.
 Return a normal SDK response or a fixed failure. A successful response for
 an append action means the input is acceptable. No guest can supply a
 replacement history. Test the same handler with `Event::new` and synthetic
-history before compiling. See [invoicing](../../extensions/invoicing/src/lib.rs)
-and [accounting](../../extensions/accounting/src/lib.rs).
+history before compiling.
 
 The host never forwards events to another guest by itself. There is no combined wallet and journal permission.
 
 One command can supply 1 MiB. A serialized legacy history can contain up to 4,096
 events and 2 MiB including base64 overhead. Interpreter fuel, memory,
 request and reply budgets may bind earlier. Test real workloads and start
-a fresh history before reaching the limits. The accounting example still uses full legacy replay.
+a fresh history before reaching the limits.
 
 ## Produce a crypto draft
 
-The example's `transfers` action is for one account's fee-free deposits and
-withdrawals. Inspect the complete result before extracting a generic JSON file.
+For a package with a `transfers` action declaring `crypto_draft`, supply one
+account’s fee-free deposits and withdrawals in the expected format. Inspect the complete result before extracting a generic JSON file.
 
 ```sh
 "$k" --machine --output preview.json ext test --file "$wasm" --action transfers \
-  --input extensions/portfolio/transfers.csv
+  --input "$input"
 jq -e '.data.transactions' preview.json > reviewed.json
 ```
 
@@ -442,16 +424,20 @@ import persists those rows. Preview files are ordinary plaintext exports.
 
 ## Write an extension
 
-Generate a fresh out-of-tree crate, with a path dependency on a trusted
-checkout. This command writes source and never invokes Cargo.
+From a trusted checkout, use the [pinned compiler](../../rust-toolchain.toml).
+Only authors need the additional Rust target. The CLI embeds the interpreter.
+Generate a fresh out-of-tree crate. The scaffold has a placeholder action
+that rejects every request with `Unsupported` until you implement it.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked -p kassiber
+k=target/debug/kassiber
 "$k" ext new --directory ../hello-kassiber --sdk crates/extension-sdk
 cargo test --manifest-path ../hello-kassiber/Cargo.toml
 cargo build --manifest-path ../hello-kassiber/Cargo.toml --release --target wasm32-unknown-unknown
-"$k" --machine ext test \
-  --file ../hello-kassiber/target/wasm32-unknown-unknown/release/hello_kassiber.wasm \
-  --action count --input extensions/portfolio/statement.csv
+wasm=../hello-kassiber/target/wasm32-unknown-unknown/release/hello_kassiber.wasm
+"$k" --machine ext validate --file "$wasm"
 ```
 
 Edit `extension.json` and implement `fn handle(request: Request) -> Reply`.
@@ -465,7 +451,7 @@ Pin the SDK checkout and commit your own lockfile for reproducible builds.
 
 The [manifest schema](../../crates/extension-sdk/manifest.schema.json) supports
 editor validation. The host also enforces byte limits, unique action names
-and semantic checks. See the [example manifest](../../extensions/portfolio/extension.json).
+and semantic checks.
 Use API 1, a stable globally distinctive ID, a version, a publisher and 1–64
 actions. IDs, versions, names, movement IDs, event labels, keys, symbols and
 account keys use 1–96 ASCII letters, digits, dots, underscores or hyphens
@@ -558,17 +544,12 @@ can reject a large workload before its nominal input limit.
    details and malformed guest replies. It adds the manifest, module hash,
    request hash and advisory flag to successful previews.
 
-For both host and guest integration tests, build all three modules and run
+Run the host integration suite with a strict socket observer.
 
 ```sh
-cargo build --locked --release --target wasm32-unknown-unknown \
-  -p kassiber-portfolio-example -p kassiber-invoicing -p kassiber-accounting
-wasm=target/wasm32-unknown-unknown/release/kassiber_portfolio_example.wasm
-KASSIBER_EXTENSION_EXAMPLE="$PWD/$wasm" cargo test --locked -p kassiber \
-  --features test-harness --test extensions -- --include-ignored
+cargo test --locked -p kassiber --features test-harness --test extensions
 ```
 
-The tests exercise the compiled guests, desktop inspection and execution,
-import deduplication, wallet report,
-encrypted history and limited handoff with a strict socket observer. The default workspace tests
-also exercise hand-built Wasm guests without needing the authoring target.
+The tests use fixed-reply Wasm fixtures and cover desktop inspection and
+execution, import deduplication, wallet grants, encrypted histories, recovery
+and document delivery. CI also compiles and validates a newly scaffolded project.

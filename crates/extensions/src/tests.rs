@@ -3,56 +3,12 @@ use serde_json::{json, Value};
 
 const MANIFEST: &str = r#"{"api":1,"id":"example","version":"1","publisher":"Local","actions":[{"name":"demo","description":"Example","input":"none","outputs":["portfolio"]}]}"#;
 
-// Minimal real WebAssembly guest for hermetic host tests. No compiler target
-// required. The request starts at 4096 and the response at 0.
-fn length(mut n: usize) -> Vec<u8> {
-    let mut bytes = vec![];
-    while n >= 128 {
-        bytes.push((n as u8 & 127) | 128);
-        n >>= 7;
-    }
-    bytes.push(n as u8);
-    bytes
-}
-fn section(module: &mut Vec<u8>, id: u8, payload: &[u8]) {
-    module.push(id);
-    module.extend(length(payload.len()));
-    module.extend(payload);
-}
-fn module(manifest: &str, reply: &[u8], code: &[u8]) -> Vec<u8> {
-    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-    section(
-        &mut bytes,
-        0,
-        &[b"\x0bkassiber.v1", manifest.as_bytes()].concat(),
-    );
-    section(
-        &mut bytes,
-        1,
-        &[2, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 0, 1, 0x7e],
-    );
-    section(&mut bytes, 3, &[2, 0, 1]);
-    section(&mut bytes, 5, &[1, 0, 1]);
-    section(
-        &mut bytes,
-        7,
-        b"\x03\x06memory\x02\0\x0ekassiber_alloc\0\0\x0ckassiber_run\0\x01",
-    );
-    let mut body = vec![2, 5, 0, 0x41, 0x80, 0x20, 0x0b, (code.len() + 2) as u8, 0];
-    body.extend(code);
-    body.push(0x0b);
-    section(&mut bytes, 10, &body);
-    let mut data = vec![1, 0, 0x41, 0, 0x0b];
-    data.extend(length(reply.len()));
-    data.extend(reply);
-    section(&mut bytes, 11, &data);
-    bytes
-}
+#[path = "../tests/fixtures/wasm.rs"]
+mod wasm;
+use wasm::{module, section};
+
 pub(crate) fn guest(manifest: &str, response: Value) -> Extension {
-    let reply = serde_json::to_vec(&json!({"Ok":response})).unwrap();
-    // Two-byte signed LEB128 for this small fixture length.
-    let code = [0x42, (reply.len() as u8) | 128, (reply.len() >> 7) as u8];
-    Extension::validate(&module(manifest, &reply, &code)).unwrap()
+    Extension::validate(&wasm::reply(manifest, response)).unwrap()
 }
 fn sample() -> Value {
     json!({
@@ -244,6 +200,13 @@ fn journal_requires_declared_scope_approval_and_exact_history() {
             false,
         )
     };
+    assert!(call(
+        &home.path().join(".Kassiber-History.LOCK"),
+        b"first",
+        key,
+        None
+    )
+    .is_err());
     let token = call(&file, b"first", key, None).unwrap().approval.unwrap();
     assert!(call(&other, b"first", key, Some(&token)).is_err());
     assert!(call(&file, b"second", key, Some(&token)).is_err());
@@ -260,18 +223,6 @@ fn journal_requires_declared_scope_approval_and_exact_history() {
     assert!(call(&file, b"first", key, None).is_err());
     assert_eq!(std::fs::read(&file).unwrap(), broken);
     assert!(call(&other, &vec![0; MIB + 1], key, None).is_err());
-}
-
-#[test]
-fn example_manifests_are_valid_and_business_guests_have_no_wallet_access() {
-    for source in [
-        include_str!("../../../extensions/invoicing/extension.json"),
-        include_str!("../../../extensions/accounting/extension.json"),
-    ] {
-        let manifest: Manifest = serde_json::from_str(source).unwrap();
-        validate_manifest(&manifest).unwrap();
-        assert!(manifest.actions.iter().all(|a| a.input == Scope::Journal));
-    }
 }
 
 #[test]
@@ -360,7 +311,7 @@ fn private_artifacts_require_a_separate_grant_on_every_call() {
 
 #[test]
 fn desktop_page_scope_is_monotonic_and_form_is_checked_before_execution() {
-    let source = include_str!("../template/extension.json");
+    let source = include_str!("../tests/fixtures/pages.json");
     let mut manifest: Value = serde_json::from_str(source).unwrap();
     let app = guest(source, json!({}));
     let pin = app.inspect().sha256;
@@ -425,7 +376,7 @@ fn desktop_rejects_non_pages_and_oversized_results_without_truncating() {
     assert!(app
         .run_page(app.inspect().sha256, "demo", Input::None)
         .is_err());
-    let source = include_str!("../template/extension.json");
+    let source = include_str!("../tests/fixtures/pages.json");
     let app = guest(
         source,
         json!({"tables":[{"title":"t","columns":["col"],"rows":vec![vec!["x"];512]}]}),

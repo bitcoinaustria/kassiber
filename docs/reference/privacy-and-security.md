@@ -526,13 +526,19 @@ single-process job and process mitigations. The host fails closed when
 required restrictions cannot be installed. These layers reduce the impact
 of interpreter bugs. They cannot establish that an extension is honest.
 
-In **Settings → Extensions**, the native picker reads one package into memory.
+In **Settings → Extensions**, the native picker and drop area accept a single
+local `.wasm` package. Dropping a file only requests inspection. The two
+**Create with AI** copy buttons write a fixed sample request to the clipboard,
+with the public SDK guide for external agents. No extension data, book content
+or chat history is included. Neither button contacts a provider.
 Kassiber does not endorse packages or scan them for malicious behavior.
 Before any extension forms appear, the desktop separates the package's
 unverified claims from the hash it computes and the access it derives from
 the manifest. The user must explicitly open that selection. The decision
 applies only to this import, grants no access to inputs and never carries
-over to another selection, even of the same file.
+over to another selection, even of the same file. **Permissions and package
+details** lists possible disclosures for the open package. Each action still
+requires its own explicit run.
 The [page protocol](daemon.md#extension-pages) accepts module and input bytes.
 Each run checks the displayed hash. Read-only pages receive either no input,
 the chosen file or form answers. Typed record actions also support a native

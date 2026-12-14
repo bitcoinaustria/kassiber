@@ -2550,16 +2550,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-accounting"
-version = "0.1.0"
-dependencies = [
- "kassiber-commerce",
- "kassiber-extension-sdk",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "kassiber-ai"
 version = "0.1.0"
 dependencies = [
@@ -2771,16 +2761,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-invoicing"
-version = "0.1.0"
-dependencies = [
- "kassiber-commerce",
- "kassiber-extension-sdk",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "kassiber-ipc"
 version = "0.1.0"
 dependencies = [
@@ -2907,15 +2887,6 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
-]
-
-[[package]]
-name = "kassiber-portfolio-example"
-version = "0.1.0"
-dependencies = [
- "csv",
- "kassiber-extension-sdk",
- "serde",
 ]
 
 [[package]]

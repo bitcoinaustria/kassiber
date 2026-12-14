@@ -12,9 +12,7 @@ with a fresh Wasmi store. The parent checks manifests, enforces grants and
 validates responses. The CLI supplies the selected file, module-bound history
 or explicitly selected fields from the transaction reader. An explicit package hash and
 command select an installed action once. No user code is linked into core.
-The [example](../../extensions/portfolio/) builds against the public SDK.
-The [Bitcoin business examples](../reference/bitcoin-business.md) exercise
-approved appends, private history replay and an explicit, limited handoff.
+Authors build applications in their own repositories.
 Individual apps own their data models. The host owns encryption and storage.
 
 Extension assets have namespaced keys and exact integer quantities. The
@@ -31,8 +29,8 @@ same single-use field grants, preview and approval guard. The host assigns
 each encrypted history a random identity and records the authoring hash
 on each append. Legacy journals keep their original full-history reader.
 
-The [invoice example](../reference/bitcoin-business.md) uses selected reads
-for receipts and status, and a separate explicit all-records grant for aging.
+An app can request selected fields for one key or declare a separate read-only
+action for fields across a history.
 Customer documents and bookkeeping handoffs run entirely in the host. A
 module cannot provide invoice HTML, payment codes or external resources.
 Only the user supplies terms and separately confirms them for export.
@@ -149,9 +147,7 @@ books by default. A second country has no seam until this move happens.
   Its domain package separates cleanly, but its selected-financial-context
   disclosure path runs through the daemon chat pipeline, which would make the
   hardest extension hook a v1 requirement. Keep the code on a tag; rebuild as
-  an extension on the stable API if an organization needs it. The new
-  [independent example](../../extensions/accounting/) implements balanced
-  posting and reports without restoring the archived tables. The BTC
+  an extension on the stable API if an organization needs it. The BTC
   subledger export stays core.
 
   Implemented 2026-09-30; the code is on git tag `archive/general-ledger`.

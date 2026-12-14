@@ -13,6 +13,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+pub(crate) const LOCK_NAME: &str = ".kassiber-history.lock";
 const READ: &str = "Cannot unlock this extension history with this package and passphrase";
 const WRITE: &str = "Cannot save encrypted extension history";
 const STALE: &str = "History or proposal changed, preview again";
@@ -52,7 +53,7 @@ pub(crate) fn lock_current(path: &Path, expected: &[u8]) -> Result<fs::File> {
     let dir = path.parent().ok_or(WRITE)?;
     // Keep a stable lock across atomic replacement. Locking the state
     // itself would prevent a second handle from reading it on Windows.
-    let guard = dir.join(".kassiber-history.lock");
+    let guard = dir.join(LOCK_NAME);
     if guard
         .symlink_metadata()
         .is_ok_and(|m| !m.is_file() || m.len() != 0)
@@ -137,7 +138,7 @@ pub fn execute<'a>(
         return Err("Expected a passphrase and an input for each append action");
     }
     let file = path.file_name().ok_or(READ)?;
-    if file == ".kassiber-history.lock" {
+    if file.eq_ignore_ascii_case(LOCK_NAME) {
         return Err(WRITE);
     }
     let dir = path

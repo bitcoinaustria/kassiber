@@ -316,7 +316,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, m: &Manage, idle: bo
     if mode == Upgrade {
         g = g.row(para(tk, t(mode.label()), tk.fg));
         if let Some(pkg) = &st.package {
-            g = g.row(para(tk, format!("SHA-256  {}", pkg.sha256), tk.fg));
+            g = g.row(review::digest(tk, pkg));
         }
     } else {
         let label = t("settings:extensions.action");

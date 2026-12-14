@@ -1,12 +1,12 @@
 {
   "api": 1,
-  "id": "org.kassiber.invoicing",
-  "version": "2.0.0",
-  "publisher": "Kassiber examples",
+  "id": "test.history",
+  "version": "1",
+  "publisher": "Test fixture",
   "actions": [
     {
       "name": "issue",
-      "description": "Issue a line-item invoice payable in Bitcoin",
+      "description": "Test issue",
       "input": "journal",
       "outputs": [
         "append",
@@ -15,7 +15,7 @@
     },
     {
       "name": "receive",
-      "description": "Allocate a reviewed Bitcoin receipt",
+      "description": "Test receive",
       "input": "journal",
       "outputs": [
         "append",
@@ -24,7 +24,7 @@
     },
     {
       "name": "void",
-      "description": "Cancel an unpaid invoice",
+      "description": "Test void",
       "input": "journal",
       "outputs": [
         "append",
@@ -33,7 +33,7 @@
     },
     {
       "name": "list",
-      "description": "Show invoices and aging through an optional reporting date",
+      "description": "Test list",
       "input": "journal",
       "outputs": [
         "tables"
@@ -41,7 +41,7 @@
     },
     {
       "name": "status",
-      "description": "Review just one invoice and its receipts",
+      "description": "Test status",
       "input": "journal",
       "outputs": [
         "tables"
@@ -49,7 +49,7 @@
     },
     {
       "name": "probe",
-      "description": "Check key-only upgrade fixtures",
+      "description": "Test probe",
       "input": "journal",
       "outputs": [
         "tables"
@@ -185,19 +185,7 @@
         "all": false,
         "fields": [
           "issue.key",
-          "issue.number",
-          "issue.issued",
-          "issue.due",
-          "issue.currency",
-          "issue.lines",
-          "issue.due_msat",
-          "receive.key",
-          "receive.reference",
-          "receive.date",
-          "receive.msat",
-          "receive.reviewed",
-          "void.key",
-          "void.date"
+          "receive.msat"
         ]
       },
       {
@@ -205,19 +193,7 @@
         "all": false,
         "fields": [
           "issue.key",
-          "issue.number",
-          "issue.issued",
-          "issue.due",
-          "issue.currency",
-          "issue.lines",
-          "issue.due_msat",
-          "receive.key",
-          "receive.reference",
-          "receive.date",
-          "receive.msat",
-          "receive.reviewed",
-          "void.key",
-          "void.date"
+          "receive.msat"
         ]
       },
       {
@@ -225,19 +201,7 @@
         "all": false,
         "fields": [
           "issue.key",
-          "issue.number",
-          "issue.issued",
-          "issue.due",
-          "issue.currency",
-          "issue.lines",
-          "issue.due_msat",
-          "receive.key",
-          "receive.reference",
-          "receive.date",
-          "receive.msat",
-          "receive.reviewed",
-          "void.key",
-          "void.date"
+          "receive.msat"
         ]
       },
       {
@@ -245,19 +209,7 @@
         "all": true,
         "fields": [
           "issue.key",
-          "issue.number",
-          "issue.issued",
-          "issue.due",
-          "issue.currency",
-          "issue.lines",
-          "issue.due_msat",
-          "receive.key",
-          "receive.reference",
-          "receive.date",
-          "receive.msat",
-          "receive.reviewed",
-          "void.key",
-          "void.date"
+          "receive.msat"
         ]
       },
       {

@@ -389,9 +389,8 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    `kassiber-net` targets (`--lib --test startup`), and lints and tests the
    `kassiber` binary's `test-harness` build, which the
    [Rust shell](rust-shell.md#tests) supervisor-protocol tests need.
-   It also builds the [three extension examples](extensions.md#language-neutral-abi)
-   for `wasm32-unknown-unknown` and runs the harness tests that require the
-   compiled guests. The default local gate needs only the native Rust target.
+   It also builds and validates a fresh, empty [SDK project](extensions.md#write-an-extension)
+   for `wasm32-unknown-unknown`. The default local gate needs only the native Rust target.
    The repository contracts (workflow pins, versions) are the
    `kassiber-repo-checks` tests inside the workspace run.
 2. `Desktop app` fetches only `crates/envelope/tests/data` and runs the desktop

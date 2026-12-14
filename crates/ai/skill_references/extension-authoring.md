@@ -21,8 +21,8 @@ project=../hello-kassiber
 "$k" ext new --directory "$project" --sdk crates/extension-sdk
 ```
 
-Edit the generated extension.json and src/lib.rs. Replace the sample actions
-and tests. Set an original ID, publisher and version. Keep
+Edit the generated extension.json and src/lib.rs. Replace the placeholder action
+and unsupported handler. Add tests. Set an original ID, publisher and version. Keep
 `use kassiber_extension_sdk::*;`, `extension!("../extension.json", handle);`
 and `pub fn handle(request: Request) -> Reply`. Dispatch on request.action.
 Return Ok(Response { tables: vec![...], ..Response::default() }) or a typed
@@ -30,12 +30,11 @@ Failure. Declare only inputs and outputs the handler actually needs.
 
 - Prefer a native page with input "none" or "file" and outputs ["tables"]
   or ["portfolio"]. A file picker supplies request.input.bytes()?.
-  For a form, declare page.fields and use request.input.form()? as in the
-  generated converter. Use Input::from_form in tests. See extensions/portfolio
-  for statement parsing, stock and token positions and missing quotes.
+  For a form, declare page.fields and use request.input.form()? to read answers.
+  Use Input::from_form in tests. For portfolio previews, keep missing prices unknown.
 - For durable records use "journal" actions with a typed schema, minimal
-  record selections and host preview and approval before append. Study
-  extensions/invoicing, extensions/accounting and docs/reference/bitcoin-business.md.
+  record selections and host preview and approval before append. Read the
+  typed histories section in docs/reference/extensions.md.
   Use the desktop history picker or CLI ext preview for review. Test balanced
   entries, duplicates, reversals and numbering where relevant.
 - For read-only wallet reports use CLI "wallet" with exact wallet_fields

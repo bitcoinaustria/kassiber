@@ -1,7 +1,7 @@
-//! Closed financial exchange contracts shared by guests and the trusted renderer.
+//! Closed financial exchange contracts for host-rendered documents and handoffs.
 //! All amounts in the exchange file are canonical integer strings.
 pub mod invoice;
-use kassiber_extension_sdk::{units, Failure, Table};
+use kassiber_extension_sdk::{units, Failure};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use time::{Date, Month};
@@ -39,13 +39,6 @@ pub fn date(s: &str) -> Check<Date> {
     Date::from_calendar_date(year, month, day).map_err(|_| Failure::InvalidInput)
 }
 
-/// A user-selected inclusive reporting date. Guests have no ambient clock.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Cutoff {
-    pub as_of: String,
-}
-
 pub fn scale(currency: &str) -> Check<u8> {
     match currency {
         "BTC" => Ok(11),
@@ -66,13 +59,6 @@ pub fn display(value: i128, currency: &str) -> Check<String> {
     let n = value.unsigned_abs();
     let sign = if value < 0 { "-" } else { "" };
     Ok(format!("{sign}{}.{:0digits$}", n / base, n % base))
-}
-pub fn table(title: &str, columns: &[&str]) -> Table {
-    Table {
-        title: title.into(),
-        columns: columns.iter().map(|s| s.to_string()).collect(),
-        rows: vec![],
-    }
 }
 
 mod integer {

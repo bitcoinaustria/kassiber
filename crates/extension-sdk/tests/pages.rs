@@ -2,8 +2,8 @@ use kassiber_extension_sdk::{ui::*, Input, Manifest};
 use serde_json::json;
 
 #[test]
-fn the_starter_matches_the_v1_form_wire_format() {
-    let source = include_str!("../../extensions/template/extension.json");
+fn the_page_fixture_matches_the_v1_form_wire_format() {
+    let source = include_str!("../../extensions/tests/fixtures/pages.json");
     let manifest: Manifest = serde_json::from_str(source).unwrap();
     assert_eq!(
         json!(manifest),
@@ -57,7 +57,7 @@ fn forms_reject_ambiguous_types_and_multiple_documents() {
 
 #[test]
 fn typed_history_manifest_and_field_grant_round_trip() {
-    let source = include_str!("../../../extensions/invoicing/extension.json");
+    let source = include_str!("../../extensions/tests/fixtures/history.json");
     let m: Manifest = serde_json::from_str(source).unwrap();
     assert_eq!(
         json!(m),

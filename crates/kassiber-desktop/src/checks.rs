@@ -462,6 +462,20 @@ fn scenes_are_accessible_and_translated() {
                 continue 'scenes;
             }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
+            // A failed demo launch can leave a perfectly accessible Welcome
+            // screen in place of the requested extension dialog.
+            if !default_book && name.starts_with("settings-extension") {
+                let expected = match name {
+                    "settings-extensions" => "ext-inspect",
+                    "settings-extension-review" => "ext-open",
+                    "settings-extension-permissions" => "ext-permissions-summary",
+                    _ => "ext-clear",
+                };
+                assert!(
+                    elements.iter().any(|e| e.key.as_deref() == Some(expected)),
+                    "{label}: missing {expected}"
+                );
+            }
             // Not vacuous: every render has a real tree. (A modal dialog or open menu takes the
             // page out of the tree, so a single render can be small; the totals are checked below.)
             let (nodes, named) = tree_size(&tree);

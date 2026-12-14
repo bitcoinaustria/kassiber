@@ -1,0 +1,63 @@
+{
+  "api": 1,
+  "id": "test.form",
+  "publisher": "Test fixture",
+  "version": "0.1.0",
+  "actions": [
+    {
+      "name": "convert",
+      "description": "Test form",
+      "input": "file",
+      "outputs": [
+        "tables"
+      ],
+      "page": {
+        "title": "Form",
+        "fields": [
+          {
+            "id": "label",
+            "label": "Reference",
+            "control": "text"
+          },
+          {
+            "id": "amount",
+            "label": "Amount",
+            "control": {
+              "decimal": {
+                "scale": 11
+              }
+            }
+          },
+          {
+            "id": "unit",
+            "label": "Unit",
+            "control": {
+              "choice": {
+                "options": [
+                  "BTC",
+                  "sat"
+                ]
+              }
+            }
+          },
+          {
+            "id": "out",
+            "label": "Outgoing",
+            "control": "toggle"
+          }
+        ]
+      }
+    },
+    {
+      "name": "count",
+      "page": {
+        "title": "File"
+      },
+      "description": "Test file",
+      "input": "file",
+      "outputs": [
+        "tables"
+      ]
+    }
+  ]
+}
