@@ -134,6 +134,11 @@ fn component_effect(name: &str, arguments: &Value, action: &PyStr) -> Result<PyS
 pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr, AppError> {
     let name = tool.name.as_str();
     Ok(match name {
+        "ui.source_funds.evidence.inspect" => Text::default()
+            .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
+            .py(&stripped(arguments,"attachment_id").unwrap_or_default())
+            .push(" for transaction ")
+            .py(&stripped(arguments,"target_transaction").unwrap_or_default()).done(),
         "ui.review.plan" | "ui.review.apply" => {
             let artifact = if name == "ui.review.apply" {
                 get(arguments, "artifact")

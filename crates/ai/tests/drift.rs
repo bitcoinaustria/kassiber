@@ -211,7 +211,10 @@ fn embedded_catalog_has_every_definition() {
             tool.name
         );
         assert!(
-            tool.requires_consent() == (tool.kind_class == KindClass::Mutating || tool.egresses)
+            tool.requires_consent()
+                == (tool.kind_class == KindClass::Mutating
+                    || tool.egresses
+                    || tool.name == "ui.source_funds.evidence.inspect")
         );
         let definition = tool.to_responses_tool();
         assert_eq!(get(&definition, "strict"), Some(&Value::Bool(false)));

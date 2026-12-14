@@ -354,6 +354,24 @@ fn mutating_and_unknown_tools_never_reach_the_read_executor() {
 }
 
 #[test]
+fn evidence_inspection_needs_consent_for_this_call() {
+    let name = "ui.source_funds.evidence.inspect";
+    let args = || dict([("target_transaction", s("t")), ("attachment_id", s("a"))]);
+    let mut fake = book();
+    for mut state in [
+        empty(),
+        dict([("consented_call_ids", Value::List(vec![s("call_2")]))]),
+    ] {
+        let result = run(&mut fake, &mut state, name, args(), false);
+        assert_eq!(reason(&result).as_deref(), Some("consent_required"));
+        assert_eq!(fake.visits, 0);
+    }
+    let mut state = dict([("consented_call_ids", Value::List(vec![s("call_1")]))]);
+    let _ = run(&mut fake, &mut state, name, args(), false);
+    assert_eq!(fake.visits, 1);
+}
+
+#[test]
 fn egressing_reads_need_a_consent_bound_to_the_call() {
     let arguments = || dict([("connection", s("node"))]);
     for name in [
@@ -813,6 +831,7 @@ fn once_only_grants_are_never_remembered() {
     for (tool, remembered) in [
         ("ui.review.apply", false),
         ("ui.maintenance.configure", false),
+        ("ui.source_funds.evidence.inspect", false),
         ("ui.wallets.sync", true),
     ] {
         assert_eq!(once_only(tool), !remembered);

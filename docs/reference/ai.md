@@ -347,7 +347,8 @@ suggested mining fee needs owner confirmation. The assistant can plan
 the same wallet group and answer. Payment and service fee amounts are exact
 millisatoshi strings. Each plan shows the split between those amounts and
 the mining fee. An `external_loss` settles custody and leaves the tax report
-blocked by `non_sale_disposal_kind` until separate review. The first page
+blocked by `non_sale_disposal_kind`. The owner must review the tax
+treatment outside Kassiber. The first page
 also shows the 100 most recent active answers
 for `undo_shared_residual`. Both operations use the existing version-bound
 `ui.review.plan` and consented `ui.review.apply` workflow. The stored
@@ -2271,7 +2272,8 @@ Reuse the canonical recipe unchanged under `recipe` for
 The same case-save requirement applies to external agents over MCP.
 
 For a [compact statement](source-of-funds-review.md#records-and-holder-statements),
-use `ui_source_funds_evidence_inspect` only for an explicitly selected
+use `ui_source_funds_evidence_inspect` (fresh confirmation on each in-app
+call, even in Full access) only for an explicitly selected
 managed attachment. The local read returns match reasons and conflicts to
 the agent. Extracted amounts, sender, raw text, paths and prior private
 answers stay out of this projection. An agent still sees the book projection

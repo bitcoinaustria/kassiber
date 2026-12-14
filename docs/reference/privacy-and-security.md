@@ -143,7 +143,9 @@ Mitigations, in order of effect:
 reads hash-checked bytes only on demand. The local MIME parser does not run
 HTML or load remote resources. Poppler and Tesseract receive bytes on stdin
 with fixed arguments. No provider or mailbox is contacted. Inspection results
-are candidates. The reviewed assignments, file digests and holder statements
+are candidates. The in-app assistant asks once per document inspection, even
+with full access. A grant covers only that call. Automatic context reads skip
+this tool. The reviewed assignments, file digests and holder statements
 are stored in the local case. An explicitly released original includes its
 entire contents. Sharing a file with chat follows separate provider settings.
 

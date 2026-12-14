@@ -50,9 +50,11 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
-    /// `requires_consent`: it mutates or egresses.
+    /// Mutations, network requests and managed document inspection need consent.
     pub fn requires_consent(&self) -> bool {
-        self.kind_class == KindClass::Mutating || self.egresses
+        self.kind_class == KindClass::Mutating
+            || self.egresses
+            || self.name == "ui.source_funds.evidence.inspect"
     }
 
     /// `to_responses_tool()`.

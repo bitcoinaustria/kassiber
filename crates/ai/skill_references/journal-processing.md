@@ -151,7 +151,8 @@ covers everything the user agreed to:
   to others in each transaction as a decimal integer string in `amount_msat`.
   The rest is the mining fee. For `network_fee` or `external_loss` omit the
   amount. Explain before applying `external_loss` that it resolves custody
-  but leaves a `non_sale_disposal_kind` tax hold for separate review.
+  but leaves a `non_sale_disposal_kind` tax hold. The owner must review
+  the tax treatment outside Kassiber.
   Group at most 100 explicitly confirmed transactions with the same
   `group_key` and answer. Leave unknown amounts open.
 - `undo_shared_residual` takes `txids` and a reason. The first page of
