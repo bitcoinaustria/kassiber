@@ -447,6 +447,13 @@ pub fn emit_with_meta(
     payload: Value,
     meta: Vec<(String, Value)>,
 ) -> Result<(), AppError> {
+    // Extension fields are schema-defined. A literal timestamp in a proposed
+    // or stored record must match the value covered by the approval digest.
+    let payload = if matches!(format, Format::Table | Format::Plain) && !kind.starts_with("ext.") {
+        kassiber_envelope::occurred_at::humanize(payload)
+    } else {
+        payload
+    };
     let io = |error: std::io::Error| AppError::new("internal_error", error.to_string());
     if kind == "ext.prompt" && matches!(format, Format::Plain | Format::Table) {
         if let Some(Value::Str(prompt)) = kassiber_envelope::get(&payload, "prompt") {
@@ -479,9 +486,6 @@ pub fn emit_with_meta(
             }
         }
         Format::Plain => {
-            // Human formats say "unconfirmed" instead of the stored
-            // placeholder time; JSON and CSV keep the stored value.
-            let payload = kassiber_envelope::occurred_at::humanize(payload);
             let text = match &payload {
                 Value::List(items) if items.is_empty() => "(no rows)".to_owned(),
                 Value::List(items) => items
@@ -501,7 +505,6 @@ pub fn emit_with_meta(
             sink.write_text(&text).map_err(io)
         }
         Format::Table => {
-            let payload = kassiber_envelope::occurred_at::humanize(payload);
             let text = match &payload {
                 Value::List(_) => table_text(&rows_of(&payload, "items")?),
                 Value::Dict(pairs) => {
@@ -551,6 +554,48 @@ pub fn emit_error_with_debug(
         let _ = writeln!(sink.stderr, "hint: {hint}");
     }
     let _ = sink.stderr.flush();
+}
+
+#[test]
+fn extension_review_preserves_literal_times_in_human_formats() {
+    use kassiber_envelope::occurred_at::{UNCONFIRMED_LABEL, UNKNOWN};
+    let render = |kind, format, payload| {
+        let mut stdout = Vec::new();
+        let mut sink = Sink {
+            output: None,
+            home: None,
+            stdout: &mut stdout,
+            stderr: &mut std::io::sink(),
+        };
+        emit(&mut sink, format, kind, payload).unwrap();
+        String::from_utf8(stdout).unwrap()
+    };
+    let data = kassiber_pytext::loads(
+        r#"{"occurred_at":"1970-01-01T00:00:00Z","confirmed_at":"1970-01-01T00:00:00Z","rows":[{"item_occurred_at":"1970-01-01T00:00:00Z"}]}"#,
+    )
+    .unwrap();
+    let record = kassiber_envelope::dict([("data", data)]);
+    for format in [Format::Table, Format::Plain] {
+        for (kind, field) in [
+            ("ext.preview", "proposed"),
+            ("ext.apply", "proposed"),
+            ("ext.erase", "affected"),
+            ("ext.recover", "records"),
+        ] {
+            let value = if field == "proposed" {
+                record.clone()
+            } else {
+                Value::List(vec![record.clone()])
+            };
+            let text = render(kind, format, kassiber_envelope::dict([(field, value)]));
+            assert_eq!(text.matches(UNKNOWN).count(), 3, "{kind} {format:?}");
+        }
+        let row = kassiber_envelope::dict([
+            ("occurred_at", Value::from(UNKNOWN)),
+            ("confirmed_at", Value::Null),
+        ]);
+        assert!(render("transactions.list", format, row).contains(UNCONFIRMED_LABEL));
+    }
 }
 
 #[cfg(test)]
