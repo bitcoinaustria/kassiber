@@ -18,6 +18,7 @@ pub mod desktop;
 pub mod dialogs;
 pub mod effects;
 mod extensions;
+pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
 pub mod market;
 pub mod model;
 pub mod network;
@@ -256,6 +257,7 @@ pub struct Ui {
     pub agents: ai::Agents,
     pub terminal: desktop::Terminal,
     extensions: extensions::State,
+    pub(crate) extension_write: Option<extensions::WriteReceipt>,
     pub backend: backend::BackendForm,
     /// The request (kind + arguments) of each backend connection test in flight, oldest first;
     /// kept outside the form, which starts over when it opens.
@@ -1321,6 +1323,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-extension-form", extensions::form_scene),
     #[cfg(test)]
     ("settings-extension-record", extensions::record_scene),
+    #[cfg(test)]
+    ("settings-extension-receipt", extensions::receipt_scene),
     #[cfg(test)]
     ("settings-extension-check-history", |a| {
         extensions::check_file_scene(a, false)

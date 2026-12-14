@@ -79,11 +79,9 @@ fn submit(app: &mut App, apply: bool) {
     } else {
         "ui.extensions.preview"
     };
-    let ticket = app.send_ticket(kind, args, TAG);
-    let st = &mut app.settings.extensions;
-    st.ticket = Some(ticket);
-    st.history.review = None;
-    st.error = None;
+    if write::submit(app, kind, "settings:extensions.apply", args) {
+        app.settings.extensions.history.review = None;
+    }
 }
 
 pub(super) fn select_history(app: &mut App, tx: &mut Tx, new: bool) {
@@ -336,8 +334,7 @@ mod tests {
             submit(&mut a, true);
             let kind = "ui.extensions.apply";
             assert_eq!(a.sent.last().unwrap().1["history_mode"], "create");
-            let (id, ticket) = inject_ticket(&mut a, kind, TAG);
-            a.settings.extensions.ticket = Some(ticket);
+            let id = write::pending_id(&mut a, kind);
             answer_error(&mut a, &id, json!({"code":code,"message":"write error"}));
             a.pump();
             let st = &mut a.settings.extensions;

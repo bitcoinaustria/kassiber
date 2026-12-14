@@ -1173,6 +1173,12 @@ to 512 KiB. All eight operations run before lazy book opening. They have no book
 automatic retries and no AI or MCP exposure. The desktop holds a ticket for
 each operation and excludes their replies from the shared read cache.
 
+Only a final write with an approval uses the desktop's retained
+`settings.extensions.write` ticket. It can finish across a screen close,
+lock or book switch. If the initiating screen is gone, the desktop records
+only the outcome alongside the original operation and path. A lost connection
+leaves the result unknown. Preview tickets still expire with the screen.
+
 If publication succeeds but the directory flush fails, the daemon returns
 the non-retryable error code `extension_durability_uncertain`. The file was
 already created or replaced. Clients must discard the approval and direct

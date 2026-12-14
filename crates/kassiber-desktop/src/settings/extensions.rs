@@ -17,6 +17,10 @@ mod import;
 mod manage;
 mod records;
 mod review;
+mod write;
+#[cfg(test)]
+pub(super) use write::receipt_scene;
+pub(crate) use write::{WRITE_TAG, WriteReceipt};
 const TAG: &str = "settings.extensions";
 
 #[derive(Deserialize)]
@@ -167,6 +171,7 @@ fn read_file(path: &Path, limit: usize) -> Option<String> {
 fn pick(app: &mut App, tx: &mut Tx, module: bool) {
     let st = &app.settings.extensions;
     if !active(app)
+        || app.settings.extension_write.is_some()
         || st.ticket.is_some()
         || st.picking.is_some()
         || st.pending.is_some()
@@ -237,15 +242,21 @@ fn pick(app: &mut App, tx: &mut Tx, module: bool) {
 }
 
 pub(super) fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    if tag != TAG
-        || !active(app)
-        || !app
+    if !matches!(tag, TAG | WRITE_TAG) {
+        return;
+    }
+    let attached = active(app)
+        && app
             .settings
             .extensions
             .ticket
             .as_ref()
-            .is_some_and(|t| t.answers(app))
-    {
+            .is_some_and(|t| t.answers(app));
+    if tag == WRITE_TAG {
+        if !write::complete(app, r, attached) {
+            return;
+        }
+    } else if !attached {
         return;
     }
     let st = &mut app.settings.extensions;
@@ -297,6 +308,11 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         return para(tk, t("settings:extensions.hidden"), tk.muted_fg);
     }
     let st = &app.settings.extensions;
+    if let Some(receipt) = &app.settings.extension_write
+        && st.ticket.is_none()
+    {
+        return receipt.view(app, tk);
+    }
     let idle = st.ticket.is_none() && st.picking.is_none();
     if let Some(m) = &st.manage {
         return manage::view(app, tk, layer, m, idle);

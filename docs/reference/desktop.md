@@ -61,6 +61,13 @@ copy. For an append or erasure, reopen the history and check its records
 before repeating the action. This applies even to the first entry in a new
 history. The previous approval is cleared.
 
+Closing Settings or ending the extension session does not cancel a write
+you already approved. If you leave before it finishes, return to **Settings
+→ Extensions** in the same book to see the action, path and status. Wait for
+the result and check the file before choosing **Dismiss status**. If the
+connection was interrupted, the result can be unknown. In particular, a
+plaintext export might already exist. Quitting the app clears this status.
+
 The desktop UI is bilingual — English and Austrian German (informal `du`) —
 through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
 language is the app preference `lang` (the single source of truth, kept in the

@@ -380,6 +380,7 @@ struct RootSwitch {
 /// orphaned, so they must always hear an answer.
 fn kept_tag(tag: &str) -> bool {
     matches!(tag, "app.lock" | "app.unlock")
+        || tag == crate::settings::EXTENSION_WRITE
         || tag.starts_with("settings.fx")
         || (tag.starts_with("reports.diag.")
             && !tag.starts_with("reports.diag.act.")
@@ -1483,7 +1484,11 @@ impl App {
             std::mem::take(&mut self.settings.fx),
             std::mem::take(&mut self.settings.open),
         );
+        // Only the receipt for a user-approved, book-independent file write
+        // survives a reset. Drop the extension screen and its inputs as usual.
+        let extension_write = self.settings.extension_write.take();
         *self.settings = Default::default();
+        self.settings.extension_write = extension_write;
         self.settings.prefs = prefs;
         self.settings.fx = fx;
         self.settings.open = open;

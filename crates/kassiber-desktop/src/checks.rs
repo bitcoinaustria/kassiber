@@ -468,6 +468,7 @@ fn scenes_are_accessible_and_translated() {
                 let expected = match name {
                     "settings-extensions" => "ext-inspect",
                     "settings-extension-review" => "ext-open",
+                    "settings-extension-receipt" => "ext-dismiss-write",
                     "settings-extension-permissions" => "ext-permissions-summary",
                     _ => "ext-clear",
                 };

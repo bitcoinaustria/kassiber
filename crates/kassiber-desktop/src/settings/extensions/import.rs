@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub(super) fn inspect(app: &mut App, paths: &[PathBuf]) {
     let st = &app.settings.extensions;
     if !active(app)
+        || app.settings.extension_write.is_some()
         || st.manage.is_some()
         || st.pending.is_some()
         || st.package.is_some()

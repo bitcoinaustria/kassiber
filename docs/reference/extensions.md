@@ -293,7 +293,12 @@ in **Settings → Extensions**. Choose an action, create or open a history,
 choose the JSON input, review the scope and enter the history passphrase in
 Kassiber's masked field. Preview before approving. Never enter a passphrase in
 an extension form. Closing the page discards the review but cannot cancel a
-write already submitted.
+write already submitted. If you leave while a write is pending, reopen
+**Settings → Extensions** in the original book to check its status and file
+path. A pending write blocks another operation. Dismissing its final status
+does not undo a change or remove an export. Check the original file before
+retrying if the result is unknown. Status is kept only until dismissal or
+application exit.
 
 ### Recovery, upgrades and sharing
 

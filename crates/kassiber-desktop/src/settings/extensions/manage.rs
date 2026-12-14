@@ -46,7 +46,7 @@ pub(super) struct Manage {
 }
 
 fn enter(app: &mut App, mode: Mode) {
-    if !active(app) {
+    if !active(app) || app.settings.extension_write.is_some() {
         return;
     }
     let st = &mut app.settings.extensions;
@@ -168,10 +168,7 @@ fn submit(app: &mut App) {
     }
     let Some(m) = &st.manage else { return };
     let Some(args) = m.request(st) else { return };
-    let ticket = app.send_ticket(m.mode.kind(), args, TAG);
-    let st = &mut app.settings.extensions;
-    st.ticket = Some(ticket);
-    st.error = None;
+    write::submit(app, m.mode.kind(), m.mode.label(), args);
 }
 
 pub(super) fn reply(st: &mut State, r: &Reply) {
@@ -582,12 +579,11 @@ mod tests {
     use super::*;
     use crate::app::{
         Privacy,
-        tests::{answer, answer_error, inject_ticket, quiet_app},
+        tests::{answer, answer_error, quiet_app},
     };
 
     fn send_reply(a: &mut App, kind: &str, data: Value) {
-        let (id, ticket) = inject_ticket(a, kind, TAG);
-        a.settings.extensions.ticket = Some(ticket);
+        let id = write::pending_id(a, kind);
         answer(a, &id, kind, data);
         a.pump();
         assert!(a.read(kind).is_none());
@@ -611,8 +607,7 @@ mod tests {
             m.terms = (mode == Invoice).then(|| "terms.json".into());
             submit(&mut a);
             assert_eq!(a.sent.last().unwrap().1["approval"], "reviewed");
-            let (id, ticket) = inject_ticket(&mut a, mode.kind(), TAG);
-            a.settings.extensions.ticket = Some(ticket);
+            let id = write::pending_id(&mut a, mode.kind());
             answer_error(
                 &mut a,
                 &id,
@@ -711,8 +706,7 @@ mod tests {
         assert_eq!(args["confirmation"], "confirmation.json");
         assert_eq!(args["approval"], "demo");
         assert!(args.get("module_base64").is_none());
-        let (id, ticket) = inject_ticket(&mut a, Invoice.kind(), TAG);
-        a.settings.extensions.ticket = Some(ticket);
+        let id = write::pending_id(&mut a, Invoice.kind());
         a.prefs.privacy = Privacy::HideAmounts;
         super::super::super::step(&mut a);
         a.prefs.privacy = Privacy::Normal;
@@ -723,5 +717,6 @@ mod tests {
             st.manage.is_none() && st.history.review.is_none() && st.history.pass.text.is_empty()
         );
         assert!(a.read(Invoice.kind()).is_none());
+        assert!(a.settings.extension_write.is_some());
     }
 }

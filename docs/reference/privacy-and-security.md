@@ -633,6 +633,14 @@ or select private key files. Neither package nor result enters the shared
 desktop read cache. Leaving the screen or enabling privacy mode drops its
 session. This does not guarantee erasure of every memory copy.
 
+One approved file write can outlive that screen. The desktop keeps its
+operation, original book data root, affected path and pending ticket or
+completion status in RAM. The status contains no passphrase, approval,
+package, file contents or guest results. If the original screen is gone,
+the details are visible only in Extensions with the same data root unlocked
+and sensitive values visible. The status is cleared on dismissal or app exit.
+Leaving the screen cannot cancel the write or delete an exported file.
+
 A file action receives every byte of the file the user supplies. A wallet
 action receives only explicitly granted fields from one requested window.
 The host requires an exact match between the action's field list and the
