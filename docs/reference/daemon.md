@@ -1173,6 +1173,11 @@ to 512 KiB. All eight operations run before lazy book opening. They have no book
 automatic retries and no AI or MCP exposure. The desktop holds a ticket for
 each operation and excludes their replies from the shared read cache.
 
+If publication succeeds but the directory flush fails, the daemon returns
+the non-retryable error code `extension_durability_uncertain`. The file was
+already created or replaced. Clients must discard the approval and direct
+the user to inspect the original destination before retrying.
+
 ## Request routing
 
 Requests carry a caller-chosen `request_id`, a `kind`, and optional `args`:

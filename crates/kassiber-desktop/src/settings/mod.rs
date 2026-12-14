@@ -1322,6 +1322,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     #[cfg(test)]
     ("settings-extension-record", extensions::record_scene),
     #[cfg(test)]
+    ("settings-extension-check-history", |a| {
+        extensions::check_file_scene(a, false)
+    }),
+    #[cfg(test)]
+    ("settings-extension-check-export", |a| {
+        extensions::check_file_scene(a, true)
+    }),
+    #[cfg(test)]
     ("settings-extension-permissions", |a| {
         extensions::record_scene(a);
         a.settings.open.insert("ext-permissions".into(), true);

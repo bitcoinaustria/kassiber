@@ -23,6 +23,14 @@ fn invalid() -> AppError {
     AppError::new("validation", "Invalid extension page request")
 }
 
+fn refused(message: &'static str) -> AppError {
+    let code = match message {
+        kassiber_extensions::journal::DURABILITY_UNCERTAIN => "extension_durability_uncertain",
+        _ => "extension_error",
+    };
+    AppError::new(code, message)
+}
+
 pub fn handle(kind: &str, args: Option<&Value>) -> Result<Value, AppError> {
     let Some(args @ Value::Dict(pairs)) = args else {
         return Err(invalid());
@@ -84,7 +92,6 @@ pub fn handle(kind: &str, args: Option<&Value>) -> Result<Value, AppError> {
         _ => Err(invalid()),
     };
     let optional = |key| get(args, key).map(|_| string(key)).transpose();
-    let refused = |message| AppError::new("extension_error", message);
     let reply = |v: serde_json::Value| {
         let json = v.to_string();
         if json.len() > 512 * 1024 {
@@ -192,4 +199,15 @@ pub fn handle(kind: &str, args: Option<&Value>) -> Result<Value, AppError> {
         serde_json::to_string(&result)
     };
     kassiber_pytext::loads(&payload.map_err(|_| invalid())?).map_err(|_| invalid())
+}
+
+#[test]
+fn published_writes_have_a_distinct_non_retryable_error() {
+    let published = refused(kassiber_extensions::journal::DURABILITY_UNCERTAIN);
+    assert_eq!(published.code, "extension_durability_uncertain");
+    assert!(!published.retryable);
+    assert_eq!(
+        refused("Cannot save encrypted extension history").code,
+        "extension_error"
+    );
 }

@@ -32,6 +32,8 @@
     "export": "Save plaintext file",
     "erased": "Erased from this history. Older copies are unchanged.",
     "written": "New file saved.",
+    "checkHistory": "Kassiber wrote the history, but a system crash could undo the change. Reopen this history and check its records before repeating the action.",
+    "checkDestination": "Kassiber wrote the file, but a system crash could undo the write. Check this file before creating another copy.",
     "manageError": "Couldn’t complete this step. Check the history, passphrase, selected key, payment terms and destination. Use a new file for the destination.",
     "action": "Record action",
     "history": "Encrypted history",

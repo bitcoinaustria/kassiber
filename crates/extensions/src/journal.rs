@@ -14,6 +14,9 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(crate) const LOCK_NAME: &str = ".kassiber-history.lock";
+/// The rename succeeded. Callers must distinguish this from a refused write.
+pub const DURABILITY_UNCERTAIN: &str =
+    "File published but durability uncertain. Check the destination before retrying";
 const READ: &str = "Cannot unlock this extension history with this package and passphrase";
 const WRITE: &str = "Cannot save encrypted extension history";
 const STALE: &str = "History or proposal changed, preview again";
@@ -100,9 +103,7 @@ pub(crate) fn save(path: &Path, previous: Option<&[u8]>, sealed: &[u8]) -> Resul
     #[cfg(unix)]
     fs::File::open(dir)
         .and_then(|directory| directory.sync_all())
-        .map_err(|_| {
-            "File published but durability uncertain. Check the destination before retrying"
-        })?;
+        .map_err(|_| DURABILITY_UNCERTAIN)?;
     Ok(())
 }
 

@@ -55,6 +55,12 @@ destination and confirm invoice terms separately. For **Upgrade history**,
 inspect a candidate with a synthetic probe and review both the permissions
 and the proposed copy. The original file stays independent.
 
+If Kassiber writes the file but cannot confirm that it will survive a crash,
+the warning shows the affected path. Check that file before making another
+copy. For an append or erasure, reopen the history and check its records
+before repeating the action. This applies even to the first entry in a new
+history. The previous approval is cleared.
+
 The desktop UI is bilingual — English and Austrian German (informal `du`) —
 through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
 language is the app preference `lang` (the single source of truth, kept in the

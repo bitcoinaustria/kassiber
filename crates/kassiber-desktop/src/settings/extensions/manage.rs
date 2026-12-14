@@ -109,6 +109,7 @@ pub(super) fn entry(app: &App, tk: &Tk) -> El {
 impl Manage {
     fn ready(&self, st: &State) -> bool {
         !self.done
+            && !st.history.check_file
             && st.history.path.is_some()
             && !st.history.pass.text.trim().is_empty()
             && (!self.mode.keyed() || !st.edits[0].text.trim().is_empty())
@@ -200,7 +201,7 @@ pub(super) fn reply(st: &mut State, r: &Reply) {
             return;
         }
     }
-    if !m.done {
+    if !m.done && !st.history.check_file {
         st.error = Some("settings:extensions.manageError");
     }
     m.access = None;
@@ -217,6 +218,7 @@ fn pick_file(app: &mut App, tx: &mut Tx, terms: bool) {
         || st.ticket.is_some()
         || st.picking.is_some()
         || m.done
+        || st.history.check_file
         || terms != st.history.review.is_some()
         || (terms && m.mode != Invoice)
     {
@@ -299,6 +301,17 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, m: &Manage, idle: bo
         None,
         vec![clear],
     ));
+    if st.history.check_file {
+        let (key, path) = if mode == Erase {
+            ("settings:extensions.checkHistory", &st.history.path)
+        } else {
+            ("settings:extensions.checkDestination", &m.destination)
+        };
+        return g
+            .row(para(tk, t(key), amber_soft(tk)))
+            .row(para(tk, path.as_deref().unwrap_or_default(), tk.fg))
+            .build(app, tk);
+    }
     if m.done {
         return g
             .row(para(
@@ -569,7 +582,7 @@ mod tests {
     use super::*;
     use crate::app::{
         Privacy,
-        tests::{answer, inject_ticket, quiet_app},
+        tests::{answer, answer_error, inject_ticket, quiet_app},
     };
 
     fn send_reply(a: &mut App, kind: &str, data: Value) {
@@ -578,6 +591,49 @@ mod tests {
         answer(a, &id, kind, data);
         a.pump();
         assert!(a.read(kind).is_none());
+    }
+
+    #[test]
+    fn published_management_writes_keep_the_path_and_retire_the_approval() {
+        for mode in [Erase, Upgrade, Invoice, Sale, Recover] {
+            let mut a = quiet_app();
+            a.prefs.privacy = Privacy::Normal;
+            super::super::record_scene(&mut a);
+            enter(&mut a, mode);
+            let st = &mut a.settings.extensions;
+            st.history.path = Some("original.age".into());
+            st.history.pass = TextEdit::new("temporary");
+            st.history.review = Some(json!({"approval":"reviewed"}));
+            st.edits[0] = TextEdit::new("key");
+            let m = st.manage.as_mut().unwrap();
+            m.destination = (mode != Erase).then(|| "destination".into());
+            m.access = (mode == Upgrade).then(|| "access".into());
+            m.terms = (mode == Invoice).then(|| "terms.json".into());
+            submit(&mut a);
+            assert_eq!(a.sent.last().unwrap().1["approval"], "reviewed");
+            let (id, ticket) = inject_ticket(&mut a, mode.kind(), TAG);
+            a.settings.extensions.ticket = Some(ticket);
+            answer_error(
+                &mut a,
+                &id,
+                json!({
+                    "code":"extension_durability_uncertain","message":"write error"
+                }),
+            );
+            a.pump();
+            let st = &mut a.settings.extensions;
+            let m = st.manage.as_ref().unwrap();
+            assert!(st.history.check_file && st.error.is_none() && !m.done);
+            assert_eq!(st.history.path.as_deref(), Some("original.age"));
+            if mode != Erase {
+                assert_eq!(m.destination.as_deref(), Some("destination"));
+            }
+            assert!(st.history.pass.text.is_empty() && st.history.review.is_none());
+            assert!(m.access.is_none() && m.terms.is_none() && st.edits[0].text.is_empty());
+            st.history.pass = TextEdit::new("temporary");
+            st.edits[0] = TextEdit::new("key");
+            assert!(m.request(st).is_none());
+        }
     }
 
     #[test]

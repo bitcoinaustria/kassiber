@@ -250,6 +250,11 @@ pub(super) fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let st = &mut app.settings.extensions;
     st.ticket = None;
+    // Keep the original path visible and block further writes until the user
+    // reopens the history or ends the management session.
+    if r.error_detail["code"] == "extension_durability_uncertain" {
+        st.history.check_file = true;
+    }
     if st.manage.is_some() {
         manage::reply(st, r);
     } else if st.package.is_none() {
@@ -263,7 +268,8 @@ pub(super) fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
     } else if st.record_action().is_some() {
         if r.error.is_some() {
-            st.error = Some("settings:extensions.historyError");
+            st.error = (!st.history.check_file).then_some("settings:extensions.historyError");
+            st.history.review = None;
             st.history.pass = TextEdit::default();
         } else {
             if r.data["applied"] == true || !r.data["approval"].is_string() {
@@ -331,7 +337,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             ),
             actions,
         ));
-        if idle {
+        if idle && !st.history.check_file {
             g = g.row(manage::entry(app, tk));
         }
         body = body
@@ -586,6 +592,18 @@ pub(super) fn form_scene(a: &mut App) {
         positions: vec![],
     });
 }
+#[cfg(test)]
+pub(super) fn check_file_scene(a: &mut App, export: bool) {
+    if export {
+        manage_scene(a);
+    } else {
+        record_scene(a);
+    }
+    let history = &mut a.settings.extensions.history;
+    history.review = None;
+    history.check_file = true;
+}
+
 #[cfg(test)]
 pub(super) fn manage_scene(a: &mut App) {
     super::open_scene(a, super::EXTENSIONS);

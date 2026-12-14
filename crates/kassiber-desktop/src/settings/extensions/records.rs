@@ -7,6 +7,7 @@ use kassiber_extension_sdk::Output;
 pub(super) struct History {
     pub path: Option<String>,
     pub create: bool,
+    pub check_file: bool,
     pub pass: TextEdit,
     pub review: Option<Value>,
 }
@@ -29,7 +30,8 @@ impl State {
             .as_ref()
             .and_then(|pkg| pkg.manifest.records.as_ref())
             .and_then(|s| s.read(&a.name));
-        self.history.path.is_some()
+        !self.history.check_file
+            && self.history.path.is_some()
             && !self.history.pass.text.trim().is_empty()
             && (self.file.is_some()
                 || (!a.outputs.contains(&Output::Append) && projection.is_none_or(|p| p.all)))
@@ -85,7 +87,7 @@ fn submit(app: &mut App, apply: bool) {
 }
 
 pub(super) fn select_history(app: &mut App, tx: &mut Tx, new: bool) {
-    if !active(app) {
+    if !active(app) || (new && app.settings.extensions.history.check_file) {
         return;
     }
     let token = Arc::new(());
@@ -109,12 +111,17 @@ pub(super) fn select_history(app: &mut App, tx: &mut Tx, new: bool) {
         let st = &mut a.settings.extensions;
         st.picking = None;
         if let Ok(Some(path)) = r {
-            st.history = History::default();
             if new && path.try_exists().unwrap_or(true) || path.to_str().is_none() {
+                if !st.history.check_file {
+                    st.history = History::default();
+                }
                 st.error = Some("settings:extensions.fileError");
             } else {
-                st.history.path = path.to_str().map(str::to_owned);
-                st.history.create = new;
+                st.history = History {
+                    path: path.to_str().map(str::to_owned),
+                    create: new,
+                    ..Default::default()
+                };
                 st.error = None;
             }
         }
@@ -143,7 +150,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, idle: bool, action: 
         &t("settings:extensions.action"),
         &action.name,
         options,
-        idle,
+        idle && !st.history.check_file,
         None,
         |a, name| a.settings.extensions.choose(name),
     );
@@ -159,7 +166,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, idle: bool, action: 
         (false, "settings:extensions.openHistory"),
         (true, "settings:extensions.newHistory"),
     ] {
-        if new && !action.outputs.contains(&Output::Append) {
+        if new && (st.history.check_file || !action.outputs.contains(&Output::Append)) {
             continue;
         }
         let b = button(tk, label, Variant::Outline, Size::Sm, None, &t(label), idle);
@@ -172,6 +179,15 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, idle: bool, action: 
     group = group.row(srow(app, tk, t("settings:extensions.history"), None, paths));
     if let Some(path) = &st.history.path {
         group = group.row(para(tk, path, tk.fg));
+    }
+    if st.history.check_file {
+        return group
+            .row(para(
+                tk,
+                t("settings:extensions.checkHistory"),
+                amber_soft(tk),
+            ))
+            .build(app, tk);
     }
     let choose = button(
         tk,
@@ -302,8 +318,43 @@ mod tests {
     use super::*;
     use crate::app::{
         Privacy,
-        tests::{answer, inject_ticket, quiet_app},
+        tests::{answer, answer_error, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn first_append_distinguishes_refusal_from_a_published_history() {
+        for (code, published) in [
+            ("extension_error", false),
+            ("extension_durability_uncertain", true),
+        ] {
+            let mut a = quiet_app();
+            a.prefs.privacy = Privacy::Normal;
+            super::super::record_scene(&mut a);
+            let st = &mut a.settings.extensions;
+            st.history.create = true;
+            st.history.pass = TextEdit::new("temporary");
+            submit(&mut a, true);
+            let kind = "ui.extensions.apply";
+            assert_eq!(a.sent.last().unwrap().1["history_mode"], "create");
+            let (id, ticket) = inject_ticket(&mut a, kind, TAG);
+            a.settings.extensions.ticket = Some(ticket);
+            answer_error(&mut a, &id, json!({"code":code,"message":"write error"}));
+            a.pump();
+            let st = &mut a.settings.extensions;
+            assert_eq!(st.history.path.as_deref(), Some("demo.age"));
+            assert!(st.history.pass.text.is_empty() && st.history.review.is_none());
+            assert_eq!(st.history.check_file, published);
+            assert_eq!(st.error.is_none(), published);
+            st.history.pass = TextEdit::new("temporary");
+            assert!(st.record_args(true).is_none());
+            if published {
+                assert!(st.record_args(false).is_none());
+            } else {
+                assert_eq!(st.record_args(false).unwrap()["history_mode"], "create");
+            }
+        }
+    }
+
     #[test]
     fn history_review_requires_a_live_ticket_and_never_enters_shared_reads() {
         let mut a = quiet_app();
