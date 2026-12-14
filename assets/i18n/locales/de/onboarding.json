@@ -515,6 +515,7 @@
     "refresh": "Status erneut abfragen",
     "finishPending": "Du kannst jetzt abschließen und es unter Einstellungen → Bitcoin erneut versuchen.",
     "reviewScope": "Watch-only-Daten bleiben außerhalb der Datenbank. Synchronisiere deine Wallets nach der Prüfung.",
+    "keptDefault": "Der Standardserver dieses Ordners bleibt unverändert. Wähle direkt beim Node „Wallet hinzufügen“, um Core zu verwenden.",
     "unknown": "Status von Core unbekannt. Die Node läuft möglicherweise noch.",
     "checkStatus": "Prüfe den Status erneut oder stoppe Core in der Node-Verwaltung.",
     "import": "Dateien importieren",

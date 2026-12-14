@@ -515,6 +515,7 @@
     "refresh": "Retry status",
     "finishPending": "You can finish now and retry in Settings → Bitcoin.",
     "reviewScope": "Watch-only data stays outside the database. Sync your wallets after validation.",
+    "keptDefault": "This folder keeps its default server. Use Add wallet on the node to select Core.",
     "unknown": "Core status unavailable. The node may still be running.",
     "checkStatus": "Retry the status check or stop Core from the node controls.",
     "import": "Import files",

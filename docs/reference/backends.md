@@ -46,8 +46,8 @@ Desktop setup offers four choices. The Sync step waits for an explicit choice.
 - **Connect my existing node** is recommended. Enter an Electrum, Fulcrum,
   Esplora or Core endpoint, or press **Find Bitcoin Core on this computer** and
   select a responding mainnet node to reuse its local authentication.
-  Electrum testing uses the same proxy and certificate settings as the saved
-  backend. TLS verifies against system roots or the selected CA bundle.
+  Electrum testing checks for Bitcoin mainnet with the same proxy and certificate
+  settings as the saved backend. TLS verifies against system roots or the selected CA bundle.
   An incomplete proxy blocks testing and completion. Onion addresses require
   a proxy.
 - **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
@@ -1011,7 +1011,9 @@ A failed status read keeps the stop control available for a running session.
 For a foreground session, stop Core before changing connections during setup.
 **Other connections** leaves a background session running. In an existing book
 choose **Add to this book** to save the endpoint. Existing
-wallet assignments stay in place. Select the local backend for wallets you
+wallet assignments stay in place. Additional books in the same folder can
+reuse the managed backend when its endpoint, network and local cookie match.
+The folder keeps its default server. Select the local backend for wallets you
 want to move. A managed wallet sync waits for mainnet with initial download
 finished and a positive block count matching the known header count. Retry
 the wallet sync after validation. Node progress alone establishes no wallet

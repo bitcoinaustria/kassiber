@@ -567,8 +567,11 @@ fn actions(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
     let can = form.step_complete(ui.step) && !ui.submitting;
-    let later = ui.step == 2 && !form.ai_off && form.ai_choice().is_none();
+    let later =
+        ui.step == 2 && !form.keeps_assistant() && !form.ai_off && form.ai_choice().is_none();
     let label = t(match ui.step {
+        3 if ui.submitting => "chrome:lock.unlocking",
+        3 if form.folder == Folder::Locked => "chrome:lock.unlock",
         _ if ui.submitting => "onboarding:review.creatingBooks",
         4 => "onboarding:review.createLocalBooks",
         _ if ui.editing_review && form.review_complete() => "onboarding:frame.return",
@@ -601,10 +604,16 @@ fn actions(app: &App, tk: &Tk) -> El {
             })
         }
         1 if !can => t("onboarding:frame.endpoint"),
-        1 if form.backend_mode == Some(BackendMode::Skip) => t("onboarding:ai.offlineNote"),
+        1 if form.backend_mode == Some(BackendMode::Skip) && !form.keeps_assistant() => {
+            t("onboarding:ai.offlineNote")
+        }
+        1 if form.folder.has_books() && form.backend_mode != Some(BackendMode::Custom) => {
+            String::new()
+        }
         1 => t("onboarding:frame.setupConnects"),
         2 if !can => t("onboarding:frame.provider"),
         2 if later => t("onboarding:frame.optional"),
+        3 if form.folder.keeps_storage() => String::new(),
         3 if !can && form.db_mode == DbMode::Sqlcipher => {
             m::passphrase_issue(&form.passphrase.text, &form.confirm.text)
                 .map(|p| p.hint())
@@ -961,10 +970,18 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             key: "onb-sync-default",
             active,
             glyph: Some(&I::EARTH),
-            title: t("onboarding:connections.default.title"),
-            description: t("onboarding:connections.default.tradeoff"),
+            title: t(if kept {
+                "onboarding:stepper.summary.keptBackends"
+            } else {
+                "onboarding:connections.default.title"
+            }),
+            description: t(if kept {
+                "onboarding:review.sync.valueKept"
+            } else {
+                "onboarding:connections.default.tradeoff"
+            }),
             detail: None,
-            network: Some(m::Network {
+            network: (!kept).then(|| m::Network {
                 reach: Reach::Internet,
                 label: f::reach_label(Reach::Internet, "sync"),
                 // Open, the card lists its servers itself.
@@ -1738,6 +1755,11 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
     };
     let sync_note = match form.backend_mode {
+        _ if managed && form.folder.has_books() => Some(format!(
+            "{} {}",
+            t("onboarding:node.reviewScope"),
+            t("onboarding:node.keptDefault")
+        )),
         _ if managed => Some(t("onboarding:node.reviewScope")),
         Some(BackendMode::Custom) if form.detected_ref().is_some() => {
             Some(t("onboarding:node.detected"))
@@ -1957,7 +1979,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             network: None,
         },
     ];
-    if encrypting && app.onboarding.can_migrate_credentials && form.migrate_credentials {
+    if encrypting && app.onboarding.can_migrate_credentials {
         rows.push(ReviewRow {
             area: "secrets",
             network_group: false,

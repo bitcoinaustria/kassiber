@@ -683,6 +683,25 @@ fn short_windows_keep_navigation_visible_and_named_in_both_languages() {
 
 #[cfg(test)]
 #[test]
+fn manual_rpc_handoff_uses_the_new_backend_even_beside_an_existing_node() {
+    let mut a = crate::app::tests::quiet_app();
+    rpc_overview(&mut a);
+    a.locked = false;
+    a.onboarding.node.setup_backend = Some("new-node".into());
+    let rows = a.reads.get_mut("ui.backends.settings.list").unwrap().data["backends"]
+        .as_array_mut()
+        .unwrap();
+    let mut new = rows[0].clone();
+    new["name"] = json!("new-node");
+    new["is_default"] = json!(false);
+    rows.push(new);
+    rows.push(json!({"name":"kassiber-core", "kind":"bitcoinrpc", "url":"http://127.0.0.1:38329", "chain":"bitcoin", "network":"main", "has_cookiefile":true}));
+    super::node::add_credentials(&mut a);
+    assert_eq!(a.settings.backend.initial.as_ref().unwrap().id, "new-node");
+}
+
+#[cfg(test)]
+#[test]
 fn manual_rpc_handoff_targets_only_the_unconfigured_default() {
     let mut a = crate::app::tests::quiet_app();
     rpc_overview(&mut a);

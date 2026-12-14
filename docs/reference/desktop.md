@@ -218,7 +218,8 @@ shared URL and any detected Core credential reference. **Back** from a
 connection form returns to the choices before a managed session starts.
 For manually entered Core RPC, Review explains the authentication step.
 **Add RPC credentials** on Overview opens a focused username and password
-form for the saved default node. **Show all connection settings** reveals
+form for the node just saved, even when the folder keeps another server as
+its default. **Show all connection settings** reveals
 the full editor without discarding input. Opening either view does not
 contact the server. **Connect & save** tests the credentials before saving.
 The reminder uses the cached credential flags and disappears once configured.
@@ -246,10 +247,14 @@ Bitcoin**. Setup and the first Overview
 show validation progress and a **Manage node** action. An empty book has
 **Import files** while waiting. After validation, **Add wallet** opens the
 watch-only source picker if there is no Bitcoin wallet, including after a
-file import. **Go to wallets** opens existing wallets. Starting a wallet
+file import. This button preselects managed Core for compatible Bitcoin
+wallets. It leaves the folder's default server unchanged.
+**Go to wallets** opens existing wallets. Starting a wallet
 sync remains a separate action.
 
-Offline skips the assistant and disables update checks. Online, **Set up later**
+In a new folder, Offline skips the assistant and disables update checks.
+Folders with books keep their existing servers, assistant and storage settings.
+Online, **Set up later**
 leaves the assistant unconfigured and **No AI** hides it. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
 provider requests during onboarding. A selected provider becomes the default

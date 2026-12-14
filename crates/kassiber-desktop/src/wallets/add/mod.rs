@@ -274,6 +274,8 @@ pub struct PendingSave {
 
 #[derive(Default)]
 pub struct State {
+    // Only the Add wallet action on the managed node sets this preference.
+    preferred_core: Option<&'static str>,
     pub btcpay: btcpay::State,
     pub coinos: coinos::State,
     pub exchange: exchange::State,
@@ -539,6 +541,14 @@ pub fn submitting(app: &App) -> bool {
 /// Opens the dialog; `initial_source` opens straight on that source's setup step
 /// (`initialSourceId`, with the `xpub` → `descriptor` alias).
 pub fn open(app: &mut App, initial_source: Option<&str>) {
+    open_dialog(app, initial_source, None);
+}
+
+pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
+    open_dialog(app, None, Some(name));
+}
+
+fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Option<&'static str>) {
     // A running submit keeps its dialog, as `close` does: its answers still need the job (an
     // assistant request can open the dialog at any time).
     if submitting(app) {
@@ -555,6 +565,7 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     let coverage_gen = app.wallets.add.coverage_gen + 1;
     let deferred = app.wallets.add.deferred;
     app.wallets.add = State {
+        preferred_core,
         btcpay,
         exchange,
         ledger,
@@ -1370,6 +1381,30 @@ pub fn scoped(app: &App, mut args: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_add_wallet_does_not_inherit_the_folders_public_default() {
+        let mut a = crate::app::tests::quiet_app();
+        let kind = "ui.backends.options";
+        a.reads.insert(kind.into(), Reply {
+            kind: kind.into(),
+            data: json!({"backends":[{"name":"public","chain":"bitcoin","kind":"electrum","is_default":true}]}),
+            error: None, error_detail: Value::Null, elapsed: std::time::Duration::ZERO,
+        });
+        open_for_core(&mut a, "kassiber-core");
+        select_source_for_setup(&mut a, "descriptor");
+        assert!(st(&a).form.backend.is_empty());
+        a.reads.get_mut(kind).unwrap().data["backends"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"kassiber-core","chain":"bitcoin","kind":"bitcoinrpc"}));
+        submit::apply_default_backend(&mut a);
+        assert_eq!(st(&a).form.backend, "kassiber-core");
+        select_source_for_setup(&mut a, "descriptor");
+        assert_eq!(st(&a).form.backend, "kassiber-core");
+        open(&mut a, Some("descriptor"));
+        assert_eq!(st(&a).form.backend, "public");
+    }
 
     #[test]
     fn the_local_zone_comes_from_a_zoneinfo_link_or_name() {

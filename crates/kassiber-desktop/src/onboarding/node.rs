@@ -20,6 +20,8 @@ const TAG: &str = "node.control";
 
 #[derive(Default)]
 pub struct State {
+    // The local name returned by this setup. Never persist it in preferences.
+    pub(super) setup_backend: Option<String>,
     pub setup: bool,
     pub settings: bool,
     pub pruned: bool,
@@ -515,7 +517,7 @@ pub(super) fn status(n: &State) -> String {
     })
 }
 
-// Onboarding saves manual RPC as the default. Use only the local flags already in Settings.
+// Additional books keep the folder's default, which may be a different server.
 fn pending_rpc(app: &App) -> Option<&Value> {
     if app.locked
         || app
@@ -532,7 +534,11 @@ fn pending_rpc(app: &App) -> Option<&Value> {
         .as_array()?
         .iter()
         .find(|row| {
-            row["is_default"] == true
+            app.onboarding
+                .node
+                .setup_backend
+                .as_deref()
+                .map_or_else(|| row["is_default"] == true, |name| row["name"] == name)
                 && row["kind"] == "bitcoinrpc"
                 && row["chain"] == "bitcoin"
                 && row["network"] == "main"
@@ -558,10 +564,9 @@ pub fn overview(app: &App, tk: &Tk) -> Option<El> {
     if app.locked {
         return None;
     }
-    if attached(app) {
-        return Some(summary(app, tk));
+    if pending_rpc(app).is_none() {
+        return attached(app).then(|| summary(app, tk));
     }
-    pending_rpc(app)?;
     Some(
         banner(
             tk,
@@ -659,7 +664,7 @@ pub(super) fn summary(app: &App, tk: &Tk) -> El {
                 "node-add-wallet",
                 "onboarding:node.addWallet",
                 enabled,
-                |a| crate::wallets::add::open(a, None),
+                |a| crate::wallets::add::open_for_core(a, NAME),
             ));
         } else if ready {
             banner = banner.child(action(

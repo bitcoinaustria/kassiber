@@ -111,6 +111,7 @@ struct Finished {
     encrypted: bool,
     /// The books set and book `ui.onboarding.complete` created, as it named them.
     created: Option<(String, String)>,
+    backend_name: Option<String>,
     /// The tax country and currency `ui.onboarding.complete` was sent with: a retry after a
     /// later failure records these, not what the form says by then.
     sent: Option<(String, String)>,
@@ -581,7 +582,9 @@ fn cancel_folder_request(ui: &mut Ui) {
 pub fn go_back(app: &mut App) {
     let ui = &mut app.onboarding;
     cancel_folder_request(ui);
-    if ui.submitting {
+    // The disabled footer prevents ordinary clicks during Finish. If setup is
+    // left anyway, retire its ticket so the reply cannot open the next book.
+    if ui.submitting && ui.finishing.is_none() {
         return;
     }
     ui.select = None;
@@ -731,6 +734,7 @@ fn finish(app: &mut App) -> Result<(), String> {
         touch_id: None,
         encrypted: false,
         created: None,
+        backend_name: None,
         sent: None,
         request: None,
     });
@@ -936,6 +940,7 @@ fn finish_done(app: &mut App) {
     // The passphrase leaves the UI's memory with the form.
     app.onboarding.form = Form::default();
     app.onboarding.node.setup = false;
+    app.onboarding.node.setup_backend = fin.backend_name;
     app.onboarding.node.clear_detection();
     reset_test(app);
     app.onboarding.created = None;
@@ -1222,7 +1227,8 @@ pub fn run_electrum_test(app: &mut App) {
         app.onboarding.test_log = msg;
         return;
     }
-    let mut args = json!({"url": url, "trust_self_signed": false});
+    let mut args =
+        json!({"url": url, "trust_self_signed": false, "chain":"bitcoin", "network":"main"});
     if f.use_ssl && !f.certificate.text.trim().is_empty() {
         args["certificate"] = json!(f.certificate.text.trim());
     }
@@ -1405,6 +1411,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 if let Some(f) = app.onboarding.finishing.as_mut() {
                     f.created = Some(created);
+                    f.backend_name = r.data["backend"]["name"].as_str().map(str::to_owned);
                 }
                 after_complete(app);
             }
@@ -1944,6 +1951,27 @@ mod navigation_tests {
         jump(&mut a, 1);
         go_back(&mut a);
         assert_eq!(a.onboarding.step, 4);
+    }
+
+    #[test]
+    fn electrum_test_checks_the_same_chain_setup_saves() {
+        let mut a = quiet_app();
+        choose_existing(&mut a);
+        model::set_text(&mut a.onboarding.form.backend_host, "electrum.example");
+        model::set_text(&mut a.onboarding.form.backend_port, "50002");
+        run_electrum_test(&mut a);
+        let (_, args) = a
+            .sent
+            .iter()
+            .find(|(k, _)| k == "ui.backends.electrum.test")
+            .unwrap();
+        let saved = a
+            .onboarding
+            .form
+            .complete_args(BackendMode::Custom, 0, "FIFO");
+        for field in ["chain", "network", "url"] {
+            assert_eq!(args[field], saved["backend"][field]);
+        }
     }
 
     #[test]

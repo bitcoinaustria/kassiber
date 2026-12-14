@@ -119,6 +119,16 @@ fn onboarding_binds_the_reference_without_contacting_core() {
     }
     let complete = desk.ask("ui.onboarding.complete", args);
     assert_eq!(kind_of(&complete), "ui.onboarding.complete", "{complete:?}");
+    let second = args.replace("Main", "Second");
+    let mismatch = desk.ask("ui.onboarding.complete", &second.replace("38329", "8332"));
+    assert_eq!(kind_of(&mismatch), "error");
+    let shared = desk.ask("ui.onboarding.complete", &second);
+    assert_eq!(kind_of(&shared), "ui.onboarding.complete", "{shared:?}");
+    assert_eq!(
+        path(&shared, &["data", "backend", "name"]).and_then(text),
+        Some("kassiber-core")
+    );
+    assert!(!format!("{shared:?}").contains(".cookie"));
     let list = desk.ask("ui.backends.settings.list", "{}");
     // The first Overview locates the configured node from the public settings row.
     assert!(
