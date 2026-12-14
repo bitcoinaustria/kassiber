@@ -1260,7 +1260,12 @@ run_coinjoin_story_suite() {
 # shares a node with another lane. KASSIBER_COINJOIN_STORY_OUT keeps the
 # books; KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap runs fewer lanes.
 run_coinjoin_story() {
-  export KASSIBER_REGTEST_COMPOSE_PROJECT="${KASSIBER_REGTEST_COMPOSE_PROJECT:-kassiber-coinjoin-story-$(py -c 'import hashlib, os; print(hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])')}"
+  # Concurrent runs in the same checkout must never reset each other's volumes.
+  if [ -z "${KASSIBER_REGTEST_COMPOSE_PROJECT:-}" ]; then
+    local suffix
+    suffix="$(py -c 'import secrets; print(secrets.token_hex(12))')"
+    export KASSIBER_REGTEST_COMPOSE_PROJECT="kassiber-coinjoin-story-$suffix"
+  fi
   run_with_bitcoin_core run_coinjoin_story_suite
 }
 

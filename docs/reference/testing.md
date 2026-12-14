@@ -719,7 +719,7 @@ KASSIBER_COINJOIN_STORY_LANES=whirlpool,gap ./scripts/integration-harness.sh coi
 ```
 
 The lane starts the regtest Compose stack under its own project
-(`kassiber-coinjoin-story-<worktree hash>` unless
+(`kassiber-coinjoin-story-<random suffix per run>` unless
 `KASSIBER_REGTEST_COMPOSE_PROJECT` names one) and tears it down afterwards.
 `tests/integration/coinjoin_chain.py` builds one chain on Bitcoin Core with
 the node's clock moved block by block (`setmocktime`, ten seconds apart),
@@ -764,7 +764,9 @@ reveal modes. `today.json` lists deviations. A passing run produces `{}`.
 `tests/integration/test_coinjoin_story_table.py` checks the targets and
 arithmetic without a node.
 
-Each book is kept right after its sync as `synced` beside `data`. Later
+Use an empty output directory. Setup refuses a nonempty one before contacting
+the node. Each book is kept right after its sync as `synced` beside `data`.
+A replay preserves that snapshot so the output can serve as the next input. Later
 work replays everything after the sync on copies of those, without Docker
 and with `KASSIBER_NO_EGRESS=1`:
 
