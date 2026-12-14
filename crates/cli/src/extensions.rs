@@ -185,9 +185,11 @@ pub fn execute(
                     registry::input(Path::new(path)).map_err(error)?
                 }
             };
-            let preview = match ns.text("draft_source_sha256") {
-                Some(source) => extension.run_with_draft_source(name, input, source),
-                None => extension.run(name, input),
+            let preview = if ns.supplied("draft_source_sha256") {
+                let source = ns.text("draft_source_sha256").unwrap_or_default();
+                extension.run_with_draft_source(name, input, source)
+            } else {
+                extension.run(name, input)
             };
             payload!(preview.map_err(error)?)
         }
