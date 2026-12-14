@@ -2,11 +2,10 @@
 
 A Kassiber extension is a local WebAssembly file. Authors can parse exchange
 exports and broker statements, model instruments, supply quotes, build custom
-reports, and produce arbitrary export
+reports, maintain private application histories and produce arbitrary export
 bytes. This repository ships the SDK and host. Build your application in
 a separate project.
 Extensions run on explicit CLI calls.
-This host rejects journal actions and record schemas. Their SDK types reserve the wire format for persistent storage.
 They have no background jobs, network access, signing facilities, database
 connection, desktop APIs or assistant access.
 
@@ -69,8 +68,217 @@ or the installed package uses an unsupported ABI. Saved outputs and user-importe
 remain independent. Use [import batch rollback](imports.md#import-runs-and-rolling-one-back)
 for an actual import.
 
-For wallet actions declaring `artifact`, add `--allow-artifact` to each invocation.
-Inspect all output before sharing it.
+## Private application history
+
+Use `ext preview` to run a journal action on a selected history. Pass
+`--directory`, `--sha256`, `--state`, `--action` and `--passphrase-fd`.
+The descriptor carries only the extension passphrase, separate from the
+database unlock. A command may come from `--input FILE` or `--input -`
+for stdin with a separate passphrase descriptor. Omit `--output` and
+`--diagnostics-out` to avoid overwriting history. Both commands use stdout
+only. Command files, decoded artifacts and captured stdout are plaintext.
+
+For wallet and legacy journal actions declaring `artifact`, add `--allow-artifact`
+to each invocation, including the preview and apply of an append. The host
+rejects missing and unnecessary grants. This permits an opaque file in the
+reply. It cannot certify what that file contains. Even a table-only action
+could repeat every private field it received. Inspect outputs before sharing.
+
+An action declaring `append` requires input. It can start a missing history.
+Read the input, proposed result and existing event count. To proceed run
+`ext apply` with the same arguments and `--approval` set to the preview's
+`data.approval`. The host recomputes the SHA-256 approval digest over the
+format, absolute destination, previous ciphertext digest, module identity,
+request digest and preview. It reruns the module, rejects a mismatch, then
+appends the approved command. A view without `append`
+cannot commit. An applied response has `applied: true` and the new event
+count. All results remain advisory for the core book.
+
+The host encrypts the entire history with the backup service's age passphrase
+format in memory. It stages ciphertext beside the destination, creates a new
+file without clobbering, or locks an empty `.kassiber-history.lock` file,
+rechecks the prior bytes and atomically replaces the old file. Use a private
+local directory with reliable locking. Anyone who controls that directory
+can delete or restore an older copy. An approval digest confirms the preview
+contents, it does not authenticate a person or prevent rollback. Treat
+hashes as sensitive. The first apply sets the passphrase. Keep it safe.
+
+### Typed histories
+
+For new stateful apps, add a top-level `records` schema. The same Wasm ABI
+works with the [SDK types](../../crates/extension-sdk/src/records.rs).
+Here is a minimal manifest for tracking a deposit and its corrections.
+
+```json
+{
+  "api": 1, "id": "local.deposit", "version": "1", "publisher": "Local",
+  "actions": [
+    {"name":"deposit","input":"journal","description":"Record deposit","outputs":["append"]},
+    {"name":"adjust","input":"journal","description":"Record correction","outputs":["append"]},
+    {"name":"balance","input":"journal","description":"Review one deposit","outputs":["tables"]},
+    {"name":"probe","input":"journal","description":"Check synthetic keys","outputs":["tables"]}
+  ],
+  "records": {
+    "version": 1,
+    "types": [
+      {"action":"deposit","fields":[{"name":"key","kind":"id"},{"name":"amount","kind":"msat"},{"name":"memo","kind":"text"}]},
+      {"action":"adjust","parent":"deposit","fields":[{"name":"key","kind":"id"},{"name":"amount","kind":"msat"}]}
+    ],
+    "reads": [
+      {"action":"balance","fields":["deposit.amount","adjust.amount"]},
+      {"action":"probe","all":true,"fields":["deposit.key","adjust.key"]}
+    ]
+  }
+}
+```
+
+The host accepts only declared fields. All are required. Root records have a
+unique `key`. A child repeats its parent's key, and the parent must already
+exist. A type's optional `unique` list names additional ID fields, each
+independently unique within the type. The host checks these across the archive
+without granting the guest access to it. Names of types and fields use the
+manifest identifier grammar without dots.
+
+| Field kind | Wire value |
+| --- | --- |
+| `id` | 1–96 ASCII bytes. Start with a letter or digit, then use letters, digits, dots, underscores or hyphens. Invoice numbers and sale keys use this same grammar. |
+| `text` | Nonblank plain text up to 1,024 bytes |
+| `date` | Gregorian YYYY-MM-DD |
+| `flag`, `count` | JSON boolean or unsigned 32-bit integer respectively |
+| `msat` | Canonical signed integer string, up to 64 digits |
+| `{"decimal":{"scale":2}}` | Exact signed decimal string with at most that many fractional digits, scale 0–18 |
+| `{"rows":{"fields":[...]}}` | Up to 128 objects with required scalar fields. A grant shares the entire array. |
+
+For a `deposit` input such as `{"key":"d1","amount":"5000","memo":"private"}`,
+the worker gets only the new command. A `balance` request with input
+`{"key":"d1"}` and `--grant selected:deposit.amount,adjust.amount` gets just
+the amount fields of that deposit and its adjustments in commit order.
+A projection shares the action names, order and number of the matching rows.
+Unselected fields are absent. An append may request a selected projection
+using the key in its command. A read with `"all":true` needs the exact
+`all:` grant and receives the specified fields across the archive. A report's
+optional command is the entire supplied file. Use the manifest's field order.
+Each preview and apply needs its own grant. There are no standing permissions.
+
+The CLI preserves literal extension timestamps in table and plain output.
+For example, an `occurred_at` text field containing `1970-01-01T00:00:00Z`
+keeps that value during review, erasure and recovery. Only book transactions
+use that timestamp to indicate a missing time.
+
+Typed journal actions can declare only `tables` and `append`. The host records
+the validated command as canonical JSON and the authoring SHA-256. It shows
+`proposed`, `destination`, `history_id` and `disclosed_records` separately from
+the guest's `result`. The first approved append creates a random history ID.
+Approval also binds the original input bytes and grant.
+
+### Recovery, upgrades and sharing
+
+Copy the encrypted file to back it up. Restore to a new path and use
+`kassiber --machine ext recover --state COPY --passphrase-fd 3` to validate
+the copy without a guest. The JSON response on stdout contains the
+**entire plaintext archive** in `data`. Keep it out of logs. The archive
+format is `kassiber.extension.records.v2`. It includes the schema, current package,
+history ID, predecessor hashes and ordered records with their original author.
+After erasure, `erased` lists the one-based positions of missing records.
+Each archive holds at most 100,000 lifetime slots, 32 MiB of logical JSON
+and 96 MiB of storage JSON inside the age envelope. Before offering append
+or copy approval the host counts erased slots and reserves space for the largest
+possible encoding of each new key and nonce. Upgrade checks include the new
+schema and predecessor metadata. The host validates the
+whole archive in memory. A worker request still has a 3 MiB limit, so prefer
+selected reads. Uninstall leaves the archive intact.
+
+**Erasure is irreversible in the selected file.** Run
+`ext erase --state FILE --record-key KEY --passphrase-fd 3` and inspect
+`data.affected` in private. Repeat with `--approval` and the returned
+`data.approval` to remove that root and all its children together. For example,
+removing an invoice also removes every receipt and void under its key.
+The host verifies the source revision before replacing it. The
+extension never runs. The preview itself contains plaintext.
+
+The physical `kassiber.extension.records.v3` format uses a fresh random
+XChaCha20-Poly1305 key per slot inside the authenticated age envelope.
+Each slot authenticates the preceding digest. Erasure discards the selected
+keys and preserves the ciphertext chain. Slot positions, lengths and count
+remain visible to someone with the passphrase. Older typed v2 files convert
+on the next approved write. Backups, previous versions, independent copies,
+exports and filesystem remnants can still contain keys or plaintext.
+This operation does not securely wipe a device or reverse a ledger handoff.
+Uniqueness checks cover live records only. Never reuse an erased invoice
+number or sale key. Check retention requirements before erasing records.
+
+For the CLI, install the candidate and run
+`ext upgrade --directory DIR --sha256 NEW --state OLD --destination COPY --passphrase-fd 3`.
+The reserved read action `probe` receives synthetic key-only events. It must
+declare `all: true` and only `type.key` fields. It is unavailable for ordinary
+reads. A successful probe demonstrates that the candidate accepts the fixture.
+It cannot certify the guest's business rules.
+
+1. Inspect both hashes, schemas and requested projections. To authorize the
+   candidate for a separate copy, repeat with `--access` and the returned
+   `data.access`. The host checks compatibility and displays a count and
+   digest of the unchanged records. No real record reaches the candidate.
+2. Check the diff. To create the copy, repeat with both `--access` and
+   `--approval` using the second result's `data.approval`. The source revision
+   and destination must still match. The new history uses the same passphrase,
+   a fresh ID and the candidate pin. Future reads still require explicit grants.
+
+An upgrade can reorder field declarations, including inside rows. Names,
+types and decimal scales must still match.
+The current upgrade path preserves existing fields, parents and uniqueness
+constraints. It allows new record types, stricter uniqueness and changed
+projections. Schema versions cannot decrease. Decline by stopping at either
+preview. No staging files are created during review. Keep the original module
+and archive for rollback. Changes made to separate copies do not synchronize.
+
+For the [invoice](../../crates/commerce/src/invoice.rs) and
+[sale](../../crates/commerce/src/lib.rs) contracts, `ext share`
+renders one selected key entirely in the host. Review the exact final text
+and destination before authorizing a new plaintext file. Guest-defined
+artifacts and arbitrary document templates cannot enter this flow.
+
+Preview with `kassiber --machine ext share --state FILE --record-key KEY --document invoice --destination NEW.html --passphrase-fd 3`.
+Check `data.document` and independently verify the outstanding amount and
+payment instructions against your own records. For the invoice export, repeat
+the command with both `--approval` followed by the value of `data.approval`
+and `--confirm-terms TERMS.json`. Enter the terms yourself in a private JSON
+file. For example, a balance of 5000 msat with agreed instructions could use
+`{"due_msat":"5000","payment_instructions":"Contact us privately to pay."}`.
+The amount is a string and the instructions must match exactly. A paid or
+voided invoice still requires a file with
+`{"due_msat":"0","payment_instructions":null}`. For `--document sale`,
+approve the preview with `--approval` alone. Omit the terms file on all previews.
+
+### Legacy histories
+
+Legacy append previews show the absolute destination and the exact proposed
+event, including its base64 input bytes. Each encrypted file belongs to a single module hash. **Back up the history
+and exact Wasm module together.** Neither book backups nor uninstall manage
+these files. A rebuilt module can have a different hash and cannot open the
+old history. For recovery with a trusted age implementation, the decrypted
+UTF-8 JSON has `format: "kassiber.extension.history.v1"`, `package` (SHA-256)
+and `events` (ordered action names and base64 data). Keep recovered plaintext
+private. There is no automatic migration.
+
+### Journal wire format
+
+Declare `"input":"journal"` and include `"append"` in the outputs of
+mutating actions only. The request input is
+`{"journal":{"history":[{"action":"add","data":"MQ=="}],"command":"Mg=="}}`.
+Typed histories contain the granted projection of earlier inputs. Legacy histories contain every approved input. The optional command is
+base64 or null. Use `Journal::replay` with a deterministic validator, then
+validate the proposed `journal.command(name)?` with the same function.
+Return a normal SDK response or a fixed failure. A successful response for
+an append action means the input is acceptable. No guest can supply a
+replacement history. Test the same handler with `Event::new` and synthetic
+history before compiling.
+
+The host never forwards events to another guest by itself. There is no combined wallet and journal permission.
+
+One command can supply 1 MiB. A serialized legacy history can contain up to 4,096
+events and 2 MiB including base64 overhead. Interpreter fuel, memory,
+request and reply budgets may bind earlier. Test real workloads and start
+a fresh history before reaching the limits.
 
 ## Produce a crypto draft
 
@@ -189,6 +397,7 @@ refuses them instead of silently granting every field.
 | `none` | No user data, useful for templates and static references |
 | `file` | Entire chosen file as standard padded base64, up to 2 MiB. No filename or other files |
 | `wallet` | A single selected observation window, ordered oldest first |
+| `journal` | A typed projection or entire legacy history, plus an optional command |
 
 | Output | Contract |
 | --- | --- |
@@ -196,6 +405,7 @@ refuses them instead of silently granting every field.
 | `tables` | Up to 32 tables with a title, 1–64 columns and up to 10,000 rectangular rows of plain strings each |
 | `artifact` | A single standard base64 payload in `data.result.artifact`. The user chooses where to save it. Treat decoded files as untrusted |
 | `crypto_draft` | Requires `file` and `portfolio`. Requests host-generated `data.transactions` for review |
+| `append` | Requires `journal`. Allows the user to commit the exact input after a successful preview |
 
 Use a key such as a venue plus symbol, an ISIN or a chain plus contract.
 Host position IDs are `ext:<extension>:<key>`. Symbols may coincide across
@@ -271,5 +481,5 @@ Run the host integration suite with a strict socket observer.
 cargo test --locked -p kassiber --features test-harness --test extensions
 ```
 
-The tests use fixed replies and cover worker isolation, wallet grants and import drafts.
+The tests use fixed replies and cover worker isolation, wallet grants and import drafts, as well as encrypted histories and document handoffs.
 CI also compiles and validates a newly scaffolded project.

@@ -2656,6 +2656,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-commerce"
+version = "0.1.0"
+dependencies = [
+ "kassiber-extension-sdk",
+ "serde",
+ "time",
+]
+
+[[package]]
 name = "kassiber-credentials"
 version = "0.1.0"
 dependencies = [
@@ -2743,8 +2752,14 @@ dependencies = [
 name = "kassiber-extensions"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "kassiber-backup",
+ "kassiber-commerce",
  "kassiber-extension-sdk",
  "kassiber-ipc",
+ "kassiber-paths",
  "kassiber-wallets",
  "num-bigint",
  "serde",
@@ -2754,6 +2769,7 @@ dependencies = [
  "time",
  "wasmi",
  "wasmparser",
+ "zeroize",
 ]
 
 [[package]]

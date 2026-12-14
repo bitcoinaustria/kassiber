@@ -31,7 +31,7 @@ Do not use Kassiber as the sole basis for filings or financial decisions.
   Germany, Switzerland, Spain, Ireland, the United Kingdom and Japan, labelled
   preview until a tax professional reviews each.
 - A local [WebAssembly extension SDK](docs/reference/extensions.md) for
-  CLI file actions, portfolio previews, import drafts and scoped wallet reports.
+  CLI actions, portfolio previews, scoped reports and encrypted application histories.
 - An optional AI assistant using local or explicitly authorized remote providers.
 
 ## Install

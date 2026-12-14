@@ -1,12 +1,16 @@
 //! Offline extension host. A module is inert until a caller selects one
 //! declared action with precisely the corresponding input scope.
 pub use kassiber_extension_sdk as sdk;
-use sdk::{Action, Input, Manifest, Reply, Request, Response, Scope, API};
+use sdk::{
+    valid_identifier as identifier, Action, Input, Manifest, Reply, Request, Response, Scope, API,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 mod engine;
 pub mod grants;
+pub mod journal;
 mod portfolio;
+pub mod records;
 pub mod registry;
 pub mod ui;
 pub mod worker;
@@ -48,13 +52,6 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn identifier(s: &str) -> bool {
-    (1..=96).contains(&s.len())
-        && s.as_bytes()[0].is_ascii_alphanumeric()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
 fn plain(s: &str, max: usize) -> bool {
     s.len() <= max
         && !s.chars().any(|c| {
@@ -63,9 +60,7 @@ fn plain(s: &str, max: usize) -> bool {
 }
 
 fn validate_manifest(manifest: &Manifest) -> Result<()> {
-    if manifest.records.is_some() || manifest.actions.iter().any(|a| a.input == Scope::Journal) {
-        return Err(INVALID);
-    }
+    records::validate_manifest(manifest)?;
     if manifest.api != API
         || !identifier(&manifest.id)
         || !identifier(&manifest.version)

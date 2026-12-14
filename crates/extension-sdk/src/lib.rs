@@ -11,6 +11,14 @@ pub const API: u32 = 1;
 /// Cargo version of the Rust SDK, independent of the wire API.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Identifier grammar shared by manifests, typed record IDs and sale handoffs.
+pub fn valid_identifier(s: &str) -> bool {
+    (1..=96).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {

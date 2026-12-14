@@ -1,0 +1,15 @@
+{
+  "number": "2026-0042",
+  "key": "E7WY9QN3",
+  "seller": "River Workshop, Vienna",
+  "customer": "Orchard Books, Graz",
+  "issued": "2026-12-01",
+  "due": "2026-12-15",
+  "currency": "EUR",
+  "lines": [
+    {"description": "Design", "quantity": 2, "unit_price": "350.00", "vat_bps": 2000},
+    {"description": "Installation", "quantity": 1, "unit_price": "300.00", "vat_bps": 2000}
+  ],
+  "due_msat": "1200000000",
+  "payment_instructions": "Request a fresh Bitcoin payment destination from us over our agreed private channel."
+}

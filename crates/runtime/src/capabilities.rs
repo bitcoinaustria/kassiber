@@ -30,7 +30,7 @@ impl Capability {
 }
 
 const CLI_READ_PATHS: &str = "
-    ext.validate ext.test ext.list ext.run ext.report
+    ext.validate ext.test ext.list ext.run ext.report ext.preview ext.recover
     chain-analysis.watches.preview chain-analysis.watches.list chain-analysis.watches.inbox
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview
@@ -73,7 +73,7 @@ const CLI_READ_PATHS: &str = "
 ";
 
 const CLI_OPERATOR_PATHS: &str = "
-    ext.new ext.install
+    ext.new ext.install ext.apply ext.share ext.upgrade
     chain-analysis.watches.create chain-analysis.watches.configure chain-analysis.watches.delete chain-analysis.watches.acknowledge chain-analysis.watches.evaluate
     chain-analysis.sources.authorize chain-analysis.sources.revoke chain-analysis.sources.run
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
@@ -142,7 +142,7 @@ const CLI_ACCOUNTING_DECISION_PATHS: &str = "
 ";
 
 const CLI_ADMIN_PATHS: &str = "
-    ext.uninstall
+    ext.uninstall ext.erase
     daemon init projects.create projects.demo chats.delete chats.clear chats.config mcp.enable
     operator.unlock operator.lock operator.stop operator.mode operator.operation.cancel
     operator.touch-id.enroll operator.touch-id.forget

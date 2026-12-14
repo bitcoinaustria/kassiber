@@ -34,7 +34,7 @@ macro_rules! payload {
 pub fn execute(
     command: &str,
     ns: &Namespace,
-    _stdin: &mut dyn std::io::Read,
+    stdin: &mut dyn std::io::Read,
 ) -> Result<Value, AppError> {
     let dir = || argument(ns, "directory").map(Path::new);
     let file = || argument(ns, "file").map(Path::new);
@@ -62,6 +62,100 @@ pub fn execute(
         "ext.install" => payload!(registry::install(dir()?, file()?, pin()?)
             .map_err(error)?
             .inspect()),
+        "ext.preview" | "ext.apply" | "ext.recover" | "ext.share" | "ext.upgrade" | "ext.erase" => {
+            use kassiber_extensions::records::{self, Invocation, Share, Upgrade};
+            let Some(Value::Int(fd)) = ns.get("passphrase_fd") else {
+                return Err(error("Expected --passphrase-fd"));
+            };
+            let fd =
+                i32::try_from(fd.clone()).map_err(|_| error("Invalid passphrase descriptor"))?;
+            use kassiber_extensions::journal::Source;
+            if ns.text("input") == Some("-") && fd == 0 {
+                return Err(error("Use a separate descriptor for the passphrase"));
+            }
+            // Borrow stdin. Adopting fd 0 would close it before the worker
+            // launch and allow its private pipe to reuse that descriptor.
+            let secret = match fd {
+                0 => kassiber_secrets::read_passphrase(&mut *stdin),
+                3.. => kassiber_secrets::read_passphrase_from_fd(fd),
+                _ => return Err(error("Use stdin or a dedicated passphrase descriptor")),
+            }
+            .map_err(kassiber_secrets::service::storage_error)?;
+            let state = Path::new(argument(ns, "state")?);
+            let destination = || argument(ns, "destination").map(Path::new);
+            if command == "ext.erase" {
+                return payload!(records::erase(
+                    state,
+                    argument(ns, "record_key")?,
+                    secret.expose(),
+                    ns.text("approval")
+                )
+                .map_err(error)?);
+            }
+            if command == "ext.recover" {
+                return payload!(records::recover(state, secret.expose()).map_err(error)?);
+            }
+            if command == "ext.share" {
+                return payload!(Share {
+                    source: state,
+                    destination: destination()?,
+                    key: argument(ns, "record_key")?,
+                    format: argument(ns, "document")?,
+                    confirmation: ns.text("confirm_terms").map(Path::new),
+                    approval: ns.text("approval")
+                }
+                .execute(secret.expose())
+                .map_err(error)?);
+            }
+            let extension = registry::load(dir()?, pin()?).map_err(error)?;
+            if command == "ext.upgrade" {
+                return payload!(Upgrade {
+                    source: state,
+                    destination: destination()?,
+                    candidate: &extension,
+                    access: ns.text("access"),
+                    approval: ns.text("approval")
+                }
+                .execute(secret.expose())
+                .map_err(error)?);
+            }
+            let input = match ns.text("input") {
+                Some("-") => Some(Source::Stream(stdin)),
+                Some(path) => Some(Source::File(Path::new(path))),
+                None => None,
+            };
+            let approval = (command == "ext.apply")
+                .then(|| argument(ns, "approval"))
+                .transpose()?;
+            let grant = ns.text("grant");
+            if extension.inspect().manifest.records.is_some() {
+                if ns.flag("allow_artifact") {
+                    return Err(error("Typed records cannot return arbitrary artifacts"));
+                }
+                return payload!(Invocation {
+                    name: argument(ns, "action")?,
+                    state,
+                    input,
+                    grant,
+                    approval
+                }
+                .execute(&extension, secret.expose())
+                .map_err(error)?);
+            }
+            if grant.is_some() {
+                return Err(error("Legacy journals do not support partial grants"));
+            }
+            payload!(kassiber_extensions::journal::execute(
+                &extension,
+                argument(ns, "action")?,
+                Path::new(argument(ns, "state")?),
+                input,
+                secret.expose(),
+                approval,
+                ns.flag("allow_artifact"),
+            )
+            .map_err(error)?)
+        }
         "ext.run" | "ext.test" => {
             let extension = if command == "ext.test" {
                 registry::inspect(file()?)

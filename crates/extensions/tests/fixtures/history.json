@@ -1,0 +1,226 @@
+{
+  "api": 1,
+  "id": "test.history",
+  "version": "1",
+  "publisher": "Test fixture",
+  "actions": [
+    {
+      "name": "issue",
+      "description": "Test issue",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "receive",
+      "description": "Test receive",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "void",
+      "description": "Test void",
+      "input": "journal",
+      "outputs": [
+        "append",
+        "tables"
+      ]
+    },
+    {
+      "name": "list",
+      "description": "Test list",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Test status",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    },
+    {
+      "name": "probe",
+      "description": "Test probe",
+      "input": "journal",
+      "outputs": [
+        "tables"
+      ]
+    }
+  ],
+  "records": {
+    "version": 1,
+    "types": [
+      {
+        "action": "issue",
+        "unique": [
+          "number"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "number",
+            "kind": "id"
+          },
+          {
+            "name": "seller",
+            "kind": "text"
+          },
+          {
+            "name": "customer",
+            "kind": "text"
+          },
+          {
+            "name": "issued",
+            "kind": "date"
+          },
+          {
+            "name": "due",
+            "kind": "date"
+          },
+          {
+            "name": "currency",
+            "kind": "id"
+          },
+          {
+            "name": "lines",
+            "kind": {
+              "rows": {
+                "fields": [
+                  {
+                    "name": "description",
+                    "kind": "text"
+                  },
+                  {
+                    "name": "quantity",
+                    "kind": "count"
+                  },
+                  {
+                    "name": "unit_price",
+                    "kind": {
+                      "decimal": {
+                        "scale": 11
+                      }
+                    }
+                  },
+                  {
+                    "name": "vat_bps",
+                    "kind": "count"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "due_msat",
+            "kind": "msat"
+          },
+          {
+            "name": "payment_instructions",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "action": "receive",
+        "parent": "issue",
+        "unique": [
+          "reference"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "reference",
+            "kind": "id"
+          },
+          {
+            "name": "date",
+            "kind": "date"
+          },
+          {
+            "name": "msat",
+            "kind": "msat"
+          },
+          {
+            "name": "reviewed",
+            "kind": "flag"
+          }
+        ]
+      },
+      {
+        "action": "void",
+        "parent": "issue",
+        "unique": [
+          "key"
+        ],
+        "fields": [
+          {
+            "name": "key",
+            "kind": "id"
+          },
+          {
+            "name": "date",
+            "kind": "date"
+          }
+        ]
+      }
+    ],
+    "reads": [
+      {
+        "action": "receive",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "receive.msat"
+        ]
+      },
+      {
+        "action": "void",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "receive.msat"
+        ]
+      },
+      {
+        "action": "status",
+        "all": false,
+        "fields": [
+          "issue.key",
+          "receive.msat"
+        ]
+      },
+      {
+        "action": "list",
+        "all": true,
+        "fields": [
+          "issue.key",
+          "receive.msat"
+        ]
+      },
+      {
+        "action": "probe",
+        "all": true,
+        "fields": [
+          "issue.key",
+          "receive.key",
+          "void.key"
+        ]
+      }
+    ]
+  }
+}

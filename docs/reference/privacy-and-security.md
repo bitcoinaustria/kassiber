@@ -602,7 +602,7 @@ of interpreter bugs. They cannot establish that an extension is honest.
 A file action receives every byte of the file the user supplies. A wallet
 action receives only explicitly granted fields from one requested window.
 The host requires an exact match between the action's field list and the
-user's one-time grant. Wallet file outputs require a separate
+user's one-time grant. Wallet and legacy journal file outputs require a separate
 `--allow-artifact` on every invocation. The
 module can repeat or misrepresent those values in its output. Treat the results
 and request hashes as sensitive. Saved previews and drafts are plaintext
@@ -612,6 +612,44 @@ book. Draft IDs default to the package digest. An explicit
 The worker never receives this option. It grants no access to the other
 package or its records. Uninstalling verifies the file digest and removes
 the package alone, without starting a worker.
+
+A [typed history](extensions.md#typed-histories) discloses only the chosen
+command and one explicitly granted projection per run. All-record reports
+are broader than a single key. Rows disclose order, count and action names.
+Plain text can reveal private inputs and guest results can mislead. The
+host renders customer invoices and sale handoffs directly from approved
+records without executing a module. Exports and recovery expose plaintext.
+Compatible upgrades run a synthetic probe and create an independently
+pinned copy only after two decisions. No grants carry over. Old archives
+and backups remain readable with their passphrase.
+
+Typed history writes encrypt each record under a separate random key
+inside the age envelope. The approval covers the full set and the source revision. After a
+private preview, erasing a key group
+removes the decryption keys of the root and all its children from the
+selected file. Encrypted bytes and their positions remain in the chain.
+Old versions, snapshots, staged filesystem remnants, RAM and exports may
+retain recoverable data. Erasure has no effect on separate bookkeeping
+entries or copies. Keep plaintext recovery and confirmation files private.
+
+The host flushes staged histories and exports before publication. On Unix
+it also syncs the containing directory after publication. If that sync fails,
+the new file may already be visible. Check it before retrying. On Windows,
+the host clears the temporary attribute, flushes the file and requests a
+same-volume write-through rename for both creation and replacement. It
+permits replacement only after locking and checking the prior revision.
+Durability depends on the filesystem and storage device honoring flushes.
+
+A legacy [journal action](extensions.md#private-application-history) receives the
+entire selected history and optional command. Only the exact installed hash
+can open that history through the host. A separate descriptor supplies the
+passphrase to the host. Only an explicit preview-bound apply can append
+input. The host writes age ciphertext and an empty coordination file outside
+the book. Use private directories and back these files and packages up
+separately. A local attacker can roll back a file. Output and input files
+may reveal sensitive data even when the history is encrypted. The sale
+handoff omits party names and payment instructions, but dates,
+amounts and repeated keys may be linkable. Nothing is sent automatically.
 
 ## Local storage
 

@@ -8,6 +8,12 @@ publish.workspace = true
 
 [dependencies]
 kassiber-ipc = { path = "../ipc" }
+getrandom = "=0.4.3"
+kassiber-commerce = { path = "../commerce" }
+kassiber-backup = { path = "../backup" }
+zeroize = "1"
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
+base64 = "0.22"
 kassiber-wallets = { path = "../wallets" }
 kassiber-extension-sdk = { path = "../extension-sdk" }
 serde = { version = "1", features = ["derive"] }
@@ -19,5 +25,11 @@ num-bigint = "0.4"
 time = { version = "0.3", features = ["parsing"] }
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+kassiber-paths = { path = "../paths" }
+
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+kassiber-backup = { path = "../backup", features = ["test-hooks"] }
