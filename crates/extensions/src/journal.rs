@@ -77,20 +77,26 @@ pub(crate) fn lock_current(path: &Path, expected: &[u8]) -> Result<fs::File> {
 pub(crate) fn save(path: &Path, previous: Option<&[u8]>, sealed: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or(WRITE)?;
     let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(|_| WRITE)?;
-    staged
-        .write_all(sealed)
-        .and_then(|_| staged.as_file().sync_all())
-        .map_err(|_| WRITE)?;
-    // Keep the replacement lock until the directory entry has been flushed.
+    staged.write_all(sealed).map_err(|_| WRITE)?;
+    #[cfg(not(windows))]
+    staged.as_file().sync_all().map_err(|_| WRITE)?;
+    // Keep the replacement lock through publication and its durability barrier.
     let _lock = previous
         .map(|expected| lock_current(path, expected))
         .transpose()?;
+    #[cfg(windows)]
+    kassiber_paths::durable::publish_write_through(staged, path, previous.is_some()).map_err(
+        |error| match error.kind() {
+            ErrorKind::AlreadyExists if previous.is_none() => STALE,
+            _ => WRITE,
+        },
+    )?;
+    #[cfg(not(windows))]
     if previous.is_some() {
         staged.persist(path).map_err(|_| WRITE)?;
     } else {
         staged.persist_noclobber(path).map_err(|_| STALE)?;
     }
-    // As with backup publication, Windows has no portable directory fsync.
     #[cfg(unix)]
     fs::File::open(dir)
         .and_then(|directory| directory.sync_all())

@@ -2759,6 +2759,7 @@ dependencies = [
  "kassiber-commerce",
  "kassiber-extension-sdk",
  "kassiber-ipc",
+ "kassiber-paths",
  "kassiber-wallets",
  "num-bigint",
  "serde",

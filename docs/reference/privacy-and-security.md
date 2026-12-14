@@ -634,8 +634,11 @@ entries or copies. Keep plaintext recovery and confirmation files private.
 
 The host flushes staged histories and exports before publication. On Unix
 it also syncs the containing directory after publication. If that sync fails,
-the new file may already be visible. Check it before retrying. Windows lacks
-this directory sync step, so a power loss can undo a recent rename.
+the new file may already be visible. Check it before retrying. On Windows,
+the host clears the temporary attribute, flushes the file and requests a
+same-volume write-through rename for both creation and replacement. It
+permits replacement only after locking and checking the prior revision.
+Durability depends on the filesystem and storage device honoring flushes.
 
 A legacy [journal action](extensions.md#private-application-history) receives the
 entire selected history and optional command. Only the exact installed hash
