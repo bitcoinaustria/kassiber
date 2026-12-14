@@ -135,7 +135,10 @@ fn matches_fields(data: &Value, fields: &[Field]) -> bool {
 }
 
 pub(super) fn check(schema: &Schema, records: &[Record]) -> Result<()> {
-    if records.len() > 100_000 || !schema_valid(schema) {
+    if records.len() > MAX_SLOTS {
+        return Err(LIMIT);
+    }
+    if !schema_valid(schema) {
         return Err(BAD);
     }
     let mut roots = HashMap::new();

@@ -6611,7 +6611,7 @@ pub(crate) static PARSERS: [Parser; 445] = [
     ext_parser!("share", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL,
         ext_option(&["--document"],"document","invoice or sale",true),
         ext_option(&["--record-key"],"record_key","Opaque record identifier",true),
-        ext_option(&["--confirm-terms"],"confirm_terms","Independent invoice payment terms JSON file",false)],
+        ext_option(&["--confirm-terms"],"confirm_terms","Independent payment terms JSON file required only when approving an invoice export, even if paid or voided",false)],
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--document",5),("--record-key",6),("--confirm-terms",7)], &[0,1,2,3,4,5,6,7]),
     ext_parser!("upgrade", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL, EXT_DIR, EXT_PIN,
         ext_option(&["--access"],"access","Authorize adopting the exact candidate and schema for this revision",false)],

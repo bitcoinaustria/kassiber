@@ -90,6 +90,41 @@ fn rejects_ambiguous_commands_and_ungranted_records() {
 }
 
 #[test]
+fn dotted_invoice_identifiers_survive_both_host_exports() {
+    kassiber_backup::with_test_work_factor(8, || {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("history.age");
+        let ext = guest(MANIFEST, json!({}));
+        let mut bill = schema::parse(ISSUE).unwrap();
+        let key = format!("invoice.{}", "1".repeat(88));
+        bill["key"] = json!(key);
+        bill["number"] = json!("2026.0042");
+        bill["lines"][0]["description"] = json!("Design: phase 1");
+        append(&ext, &state, "issue", &encode(&bill).unwrap());
+        let preview = |format| {
+            Share {
+                source: &state,
+                destination: &dir.path().join(format),
+                key: &key,
+                format,
+                approval: None,
+                confirmation: None,
+            }
+            .execute(SECRET)
+            .unwrap()
+        };
+        let invoice = preview("invoice");
+        let html = invoice["document"].as_str().unwrap();
+        assert!(html.contains("2026.0042") && html.contains("Design: phase 1"));
+        let sale: Value =
+            serde_json::from_str(preview("sale")["document"].as_str().unwrap()).unwrap();
+        assert_eq!(sale["key"], key);
+        assert!(!dir.path().join("invoice").exists());
+        assert!(!dir.path().join("sale").exists());
+    });
+}
+
+#[test]
 fn unrelated_records_do_not_change_requests_or_host_deliverables() {
     kassiber_backup::with_test_work_factor(8, || {
         let dir = tempfile::tempdir().unwrap();
@@ -182,6 +217,76 @@ fn unrelated_records_do_not_change_requests_or_host_deliverables() {
         }
         .execute(SECRET)
         .is_err());
+    });
+}
+
+#[test]
+fn live_slot_exhaustion_is_a_capacity_error_before_record_validation() {
+    let schema = guest(MANIFEST, json!({})).manifest.records.unwrap();
+    let records = (0..=MAX_SLOTS)
+        .map(|_| Record {
+            action: String::new(),
+            author: String::new(),
+            data: Value::Null,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(schema::check(&schema, &records), Err(LIMIT));
+    assert_eq!(schema::check(&schema, &records[..MAX_SLOTS]), Err(BAD));
+}
+
+#[test]
+fn upgrade_cannot_offer_a_copy_that_exceeds_the_logical_limit() {
+    kassiber_backup::with_test_work_factor(8, || {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.age");
+        let destination = dir.path().join("copy.age");
+        let ext = guest(MANIFEST, json!({}));
+        let candidate = guest(MANIFEST, json!({"tables":[]}));
+        append(&ext, &source, "issue", ISSUE);
+        let mut archive = recover(&source, SECRET).unwrap();
+        // Fill a valid v2 archive to the byte limit using bounded line items.
+        // Even a same-schema copy needs room for its new predecessor.
+        let mut template = archive.records.pop().unwrap().data;
+        let mut line = template["lines"][0].take();
+        line["description"] = json!("");
+        template["lines"] = Value::Array(vec![line; 100]);
+        for i in 0..320 {
+            template["key"] = json!(i.to_string());
+            template["number"] = json!(i.to_string());
+            archive.records.push(Record {
+                action: "issue".into(),
+                author: ext.digest.clone(),
+                data: template.clone(),
+            });
+        }
+        let free = 32 * MIB - encode(&archive).unwrap().len();
+        let lines = archive
+            .records
+            .iter_mut()
+            .flat_map(|r| r.data["lines"].as_array_mut().unwrap());
+        for (i, line) in lines.enumerate() {
+            line["description"] = json!("x".repeat(free / 32_000 + usize::from(i < free % 32_000)));
+        }
+        let bytes = encode(&archive).unwrap();
+        assert_eq!(bytes.len(), 32 * MIB);
+        fs::write(
+            &source,
+            kassiber_backup::seal_with_passphrase(&bytes, SECRET).unwrap(),
+        )
+        .unwrap();
+        let preview = |access| {
+            Upgrade {
+                source: &source,
+                destination: &destination,
+                candidate: &candidate,
+                access,
+                approval: None,
+            }
+            .execute(SECRET)
+        };
+        let first = preview(None).unwrap();
+        assert_eq!(preview(first["access"].as_str()), Err(LIMIT));
+        assert!(!destination.exists());
     });
 }
 
