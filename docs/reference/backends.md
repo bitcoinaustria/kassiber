@@ -925,6 +925,10 @@ the connection, then downloads Core through Tor. Setup shows progress for
 each step. Subsequent starts reuse the verified archive. The private Tor
 client stops with Core. Kassiber never installs a system service.
 
+Neither installer download has a total time limit. A network read that
+receives no data for 30 seconds times out. This limit applies to the Tor
+and Core archives only. Core's initial blockchain sync can take days.
+
 At **5%** Tor is trying to reach its first relay. After 30 seconds at
 that step, the private client retries once using the Tor Project's obfs4
 bridges. A bridge is an alternative entry relay and sees your IP. Kassiber

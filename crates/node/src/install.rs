@@ -98,6 +98,15 @@ fn download(root: &Path, pin: &Release, job: &Job) -> Result<fs::File> {
     fetch(root, job, &url, route, pin.bytes, "downloading")
 }
 
+fn download_options(bytes: usize) -> HttpOptions {
+    // Both archives can take hours over a slow link. Keep the transport's
+    // per-operation timeout, without a deadline for the whole transfer.
+    HttpOptions {
+        max_response_bytes: bytes,
+        ..Default::default()
+    }
+}
+
 pub(super) fn fetch(
     root: &Path,
     job: &Job,
@@ -109,14 +118,7 @@ pub(super) fn fetch(
     let mut stream = HttpRequest::new("GET", url)
         .map_err(|_| "download")?
         .cancellable(&job.cancel)
-        .open(
-            route,
-            HttpOptions {
-                max_response_bytes: bytes,
-                deadline: Some(Instant::now() + Duration::from_secs(600)),
-                ..Default::default()
-            },
-        )
+        .open(route, download_options(bytes))
         .map_err(|_| "download")?;
     if stream.status != 200 {
         return Err("download");
@@ -191,6 +193,57 @@ pub fn prepare(root: &Path, job: &Job, download_allowed: bool) -> Result<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_reads_can_outlast_the_idle_timeout_but_stalls_fail() {
+        use kassiber_net::test_support::{Reply, ScriptedProvider};
+        let server = ScriptedProvider::new().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        server.queue(
+            "GET",
+            "archive",
+            vec![Reply::fed("application/octet-stream", receive)],
+        );
+        let gate = Gate::new(|| Offline::Online, Ledger::default()).with_test_observer(false);
+        let job = Job::new(gate, Network::Direct);
+        let route = job
+            .route(Request::new(
+                Subsystem::Sync,
+                Endpoint::new("127.0.0.1", server.port()).unwrap(),
+                TlsTrust::Plaintext,
+            ))
+            .unwrap();
+        let mut options = download_options(1024);
+        assert_eq!(options.deadline, None);
+        assert_eq!(options.timeout, Duration::from_secs(30));
+        options.timeout = Duration::from_millis(500);
+        let mut stream = HttpRequest::new("GET", &format!("{}/archive", server.base_url()))
+            .unwrap()
+            .cancellable(&job.cancel)
+            .open(route, options)
+            .unwrap();
+        assert_eq!(stream.status, 200);
+        let sender = thread::spawn(move || {
+            for byte in 0..7 {
+                thread::sleep(Duration::from_millis(100));
+                send.send(vec![byte]).unwrap();
+            }
+            send
+        });
+        let mut buf = [0; 1];
+        for byte in 0..7 {
+            assert_eq!(stream.read_body(&mut buf).unwrap(), 1);
+            assert_eq!(buf, [byte]);
+        }
+        // Keep the response open, with no more bytes and no EOF.
+        let _sender = sender.join().unwrap();
+        assert!(matches!(
+            stream.read_body(&mut buf),
+            Err(kassiber_net::Error::Io(e))
+                if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+        ));
+    }
+
     #[test]
     fn installer_never_resolves_or_retries_directly_when_socks_refuses() {
         let (port, server) = kassiber_net::test_support::socks_greeting(false).unwrap();
