@@ -93,9 +93,12 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
         return Ok(instance);
     }
     let (name, server, key) = inline_args(args)?;
+    let network = setup_network(args)?;
     if !create {
         return Ok(Instance {
-            backend: serde_json::json!({"name": name, "kind": "btcpay", "url": server, "token": key}),
+            backend: serde_json::json!({
+                "name": name, "kind": "btcpay", "url": server, "token": key, "network": network
+            }),
             safe: dict([
                 ("name", s(name.as_str())),
                 ("kind", s("btcpay")),
@@ -153,7 +156,6 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
         .with_hint("Pick that saved instance, then choose or discover another store.")
         .with_details(dict([("existing_backend", s(existing_name.as_str()))])));
     }
-    let network = setup_network(args)?;
     let created = book.backends.execute(
         book.conn,
         "backends.create",
@@ -530,10 +532,18 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let mut routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
+    let candidate = resolve(book, args, false)?;
+    setup::fill_declared_network(
+        book.conn,
+        &profile,
+        &mut routes,
+        candidate.backend["network"].as_str(),
+    )?;
     // Reject invalid routes before persisting inline credentials. Both
     // inline and saved backends get the final check inside apply_routes.
-    if !saved {
-        let candidate = resolve(book, args, false)?;
+    let instance = if saved {
+        candidate
+    } else {
         setup::validate_routes(
             book.conn,
             &profile,
@@ -542,14 +552,8 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
             book.backends,
             candidate.backend["url"].as_str(),
         )?;
-    }
-    let instance = resolve(book, args, true)?;
-    setup::fill_declared_network(
-        book.conn,
-        &profile,
-        &mut routes,
-        instance.backend["network"].as_str(),
-    )?;
+        resolve(book, args, true)?
+    };
     let applied = setup::apply_routes(
         book.conn,
         &setup::Scope {

@@ -50,7 +50,7 @@ fn btcpay(hits: Arc<Mutex<Vec<String>>>) -> HandledProvider {
     .unwrap()
 }
 
-fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
+fn kassiber_command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
     command
         .arg("--data-root")
@@ -71,6 +71,11 @@ fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    command
+}
+
+fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
+    let mut command = kassiber_command(root, args);
     let mut child = command.spawn().expect("the binary runs");
     if let Some(text) = stdin {
         use std::io::Write;
@@ -95,6 +100,24 @@ fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
     value["data"].clone()
 }
 
+fn daemon_setup(root: &Path, args: Value) -> Value {
+    use std::io::Write;
+    let request = json!({
+        "request_id": "setup",
+        "kind": "ui.connections.btcpay.create",
+        "args": args,
+    });
+    let mut child = kassiber_command(root, &["daemon"]).spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|response| response["request_id"] == "setup")
+        .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)))
+}
+
 fn method<'a>(plan: &'a Value, store: &str, id: &str) -> &'a Value {
     plan["payment_methods"]
         .as_array()
@@ -104,12 +127,7 @@ fn method<'a>(plan: &'a Value, store: &str, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {store}:{id} in {plan}"))
 }
 
-#[test]
-fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let hits = Arc::new(Mutex::new(Vec::new()));
-    let server = btcpay(hits.clone());
+fn init_book(root: &Path) {
     for args in [
         &["init"][..],
         &["workspaces", "create", "Shop"],
@@ -126,6 +144,9 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     ] {
         kassiber(root, args, None);
     }
+}
+
+fn save_backend(root: &Path, server: &str) {
     kassiber(
         root,
         &[
@@ -135,13 +156,23 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
             "--kind",
             "btcpay",
             "--url",
-            server.base(),
+            server,
             "--network",
             "regtest",
             "--token-stdin",
         ],
         Some(KEY),
     );
+}
+
+#[test]
+fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let server = btcpay(hits.clone());
+    init_book(root);
+    save_backend(root, server.base());
     assert!(hits.lock().unwrap().is_empty(), "configuring asks nothing");
 
     let plan = kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
@@ -195,4 +226,85 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
         !asked.iter().any(|hit| hit.contains("/wallet/transactions")),
         "setup without sync reads no wallet history: {asked:?}"
     );
+}
+
+#[test]
+fn a_store_with_a_lightning_ledger_requires_review_before_adding_bark() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    init_book(root);
+    save_backend(root, server.base());
+    kassiber(
+        root,
+        &[
+            "btcpay",
+            "setup",
+            "--backend",
+            "shop",
+            "--label",
+            "Shop",
+            "--route",
+            "bark:BTC-LN=payment_ledger",
+            "--no-sync",
+        ],
+        None,
+    );
+
+    let plan = kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
+    let bark = method(&plan, "bark", "BTC-ARK");
+    assert_eq!(bark["recommendation"]["action"], "skip", "{bark}");
+    assert_eq!(
+        bark["recommendation"]["reason"],
+        "bark_ledger_review_required"
+    );
+    assert_eq!(
+        method(&plan, "down", "BTC-ARK")["recommendation"]["action"],
+        "payment_ledger"
+    );
+    for action in ["wallet_source", "payment_ledger"] {
+        assert_eq!(bark["actions"][action]["available"], false, "{bark}");
+        let response = daemon_setup(
+            root,
+            json!({
+                "mode": "account",
+                "label": "Shop",
+                "backend": "shop",
+                "sync_provenance": false,
+                "routes": [{"store_id": "bark", "payment_method_id": "BTC-ARK", "action": action}],
+            }),
+        );
+        assert_eq!(response["error"]["code"], "conflict", "{response}");
+        assert_eq!(
+            response["error"]["details"]["reason"], "bark_ledger_review_required",
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn inline_setup_refuses_an_ambiguous_network_before_saving_the_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    init_book(root);
+    let mut args = json!({
+        "mode": "account",
+        "label": "Shop",
+        "backend_label": "shop",
+        "server_url": server.base(),
+        "api_key": KEY,
+        "network": "signet",
+        "sync_provenance": false,
+        "routes": [{"store_id": "bark", "payment_method_id": "BTC-ARK", "action": "wallet_source"}],
+    });
+    let response = daemon_setup(root, args.clone());
+    assert_eq!(
+        response["error"]["code"], "btcpay_network_ambiguous",
+        "{response}"
+    );
+    args["network"] = json!("regtest");
+    let response = daemon_setup(root, args);
+    let source = &response["data"]["wallet_sources"][0];
+    assert_eq!(source["config"]["network"], "regtest", "{response}");
 }

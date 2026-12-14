@@ -686,8 +686,14 @@ inspection checks for the store's Bark wallet if the key can view it. When
 history is available, setup offers the full wallet so later sweeps can be
 reconciled with the receiving wallet. If barkd is temporarily unreachable,
 setup offers a Bark payment ledger that can switch to wallet history later.
-For a Lightning-only server with no address evidence, an unbound book uses
-the Bitcoin network declared on the connection. A bound book keeps its network.
+A store that already has a Lightning payment ledger, including an archived
+ledger, needs a reviewed conversion before setup can add a Bark balance
+source. Invoice provenance can still be kept.
+
+For Bark or Lightning balance routes without address evidence, an unbound
+book can use mainnet or regtest declared on the connection. Setup refuses a
+testnet3, testnet4 or signet balance route because BTCPay cannot tell those
+networks apart. A bound book keeps its network when a route omits it.
 
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the

@@ -41,6 +41,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "import_bark_wallet_history" => "Import the store's whole Bark wallet from BTCPay: payments, sends, refreshes and their fees.",
         "bark_payment_ledger" => "Kassiber books BTCPay's settled Bark payments and completed payouts as the balance. Once the Bark plugin serves wallet history (0.10 or later) to a key that can view the wallet, the next sync switches to the whole Bark wallet and keeps the payments already booked.",
         "bark_wallet_history_unavailable" => "This store's Bark plugin does not serve wallet history: it needs plugin 0.10 or later, and Bark set up for the store.",
+        "bark_ledger_review_required" => "This store already has a Lightning payment ledger. Review the conversion before adding a Bark balance source.",
         "not_ledger_rail" => "Only Lightning and Bitcoin plugin payment methods can be booked from BTCPay's payments.",
         "payouts_permission_missing" => "The key cannot read payouts, so BTCPay's payments alone would overstate the balance. Keep the invoices only, or use a key that can read payouts.",
         "configured_balance_source" => "Kassiber already takes this payment method's balance from a wallet set up here. Archive that wallet to set it up differently.",
@@ -775,6 +776,38 @@ fn lock_configured(actions: &mut Value, own: &[Value], other: &[Value]) {
     }
 }
 
+/// Bark history can adopt rows from an existing Lightning ledger, even an
+/// archived one. Setting up a new Bark balance needs a separate review.
+fn bark_ledger_conflict<'a>(
+    existing: &'a [Value],
+    proposed: &Value,
+    backend: &str,
+    action: &str,
+) -> Option<&'a Value> {
+    if field(proposed, "payment_method_id") != &s(methods::BARK_PAYMENT_METHOD_ID)
+        || !["wallet_source", "payment_ledger"].contains(&action)
+    {
+        return None;
+    }
+    let store = field(proposed, "store_id");
+    let reuses_bark = existing.iter().any(|route| {
+        field(route, "store_id") == store
+            && field(route, "backend") == &s(backend)
+            && field(route, "payment_method_id") == &s(methods::BARK_PAYMENT_METHOD_ID)
+            && field(route, "action") == &s(action)
+            && !truthy(field(route, "deprecated"))
+    });
+    if reuses_bark {
+        return None;
+    }
+    existing.iter().find(|route| {
+        field(route, "store_id") == store
+            && field(route, "action") == &s("payment_ledger")
+            && methods::ledger_group(&text(field(route, "payment_method_id"))).as_deref()
+                == Some("lightning")
+    })
+}
+
 /// `detected_network`: the inspected server's Bitcoin network, if unambiguous.
 pub fn detected_network(public: &Value) -> Value {
     let mut networks: Vec<String> = Vec::new();
@@ -999,6 +1032,17 @@ pub fn plan(
                 || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
+        if bark_method {
+            for action in ["wallet_source", "payment_ledger"] {
+                if bark_ledger_conflict(&existing, method, &backend_key, action).is_some() {
+                    set(
+                        &mut actions,
+                        action,
+                        entry(false, Some("bark_ledger_review_required")),
+                    );
+                }
+            }
+        }
         if !imported_here.is_empty() && truthy(field(field(&actions, "wallet_source"), "available"))
         {
             set(
@@ -1068,6 +1112,12 @@ pub fn plan(
             (action, why) = ("provenance_only", "read_only_key_upgrade");
         } else {
             (action, why) = ("wallet_source", "import_btcpay_wallet_history");
+        }
+        if field(field(field(method, "actions"), action), "reason")
+            == &s("bark_ledger_review_required")
+        {
+            wallet = Value::Null;
+            (action, why) = ("skip", "bark_ledger_review_required");
         }
         // Legacy books may already track the same wallet on two servers.
         // Leave those sources untouched when applying the rest of the plan.
@@ -1212,6 +1262,20 @@ fn opt(v: Option<String>) -> Value {
     v.map_or(Value::Null, s)
 }
 
+fn require_unambiguous_balance_network(action: &str, store: &str, network: &str) -> Result<()> {
+    // BTCPay names testnet3, testnet4 and signet alike.
+    if ["wallet_source", "payment_ledger"].contains(&action)
+        && AMBIGUOUS_NETWORKS.contains(&network)
+    {
+        return Err(AppError::new(
+            "btcpay_network_ambiguous",
+            format!("BTCPay cannot show whether store '{store}' runs on testnet3, testnet4 or signet"),
+        )
+        .with_hint("Keep the store's invoices as provenance only, or map it to a wallet Kassiber already tracks on the right network."));
+    }
+    Ok(())
+}
+
 /// `normalize_setup_routes`.
 pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value>> {
     let items = match raw {
@@ -1276,19 +1340,7 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
                     "Unsupported BTCPay route network '{network}'"
                 )));
             }
-            // BTCPay names testnet3, testnet4 and signet alike; a balance
-            // must not be booked on a guessed one.
-            if ["wallet_source", "payment_ledger"].contains(&action.as_str())
-                && AMBIGUOUS_NETWORKS.contains(&network.as_str())
-            {
-                return Err(AppError::new(
-                    "btcpay_network_ambiguous",
-                    format!(
-                        "BTCPay cannot show whether store '{store}' runs on testnet3, testnet4 or signet"
-                    ),
-                )
-                .with_hint("Keep the store's invoices as provenance only, or map it to a wallet Kassiber already tracks on the right network."));
-            }
+            require_unambiguous_balance_network(&action, &store, network)?;
         }
         let key = (
             store.clone(),
@@ -1351,6 +1403,7 @@ pub(crate) fn fill_declared_network(
             _ => false,
         };
         if needs_bitcoin_network && !truthy(field(route, "network")) {
+            require_unambiguous_balance_network(&action, &text(field(route, "store_id")), network)?;
             set(route, "network", s(network));
         }
     }
@@ -1380,20 +1433,35 @@ pub fn validate_routes(
         .collect();
     let mut names = vec![backend_key.clone()];
     names.extend(siblings.iter().cloned());
-    let existing: Vec<Value> = existing_routes(conn, profile_id, &names)?
-        .into_iter()
-        .filter(|r| !truthy(field(r, "deprecated")))
-        .collect();
+    let existing = existing_routes(conn, profile_id, &names)?;
     for route in routes {
+        let action = text(field(route, "action"));
+        let store = field(route, "store_id");
+        if let Some(ledger) = bark_ledger_conflict(&existing, route, &backend_key, &action) {
+            let code = "bark_ledger_review_required";
+            let wallet = field(ledger, "wallet");
+            return Err(conflict(
+                format!(
+                    "Store {} already has a Lightning payment ledger ('{}')",
+                    text(store),
+                    text(wallet)
+                ),
+                reason(code).unwrap_or_default(),
+                vec![
+                    ("reason", s(code)),
+                    ("existing_wallet", wallet.clone()),
+                    ("existing_backend", field(ledger, "backend").clone()),
+                ],
+            ));
+        }
         for found in existing.iter().filter(|e| {
-            field(e, "store_id") == field(route, "store_id")
+            !truthy(field(e, "deprecated"))
+                && field(e, "store_id") == store
                 && field(e, "payment_method_id") == field(route, "payment_method_id")
         }) {
             let existing_action = text(field(found, "action"));
             let same_key = text(field(found, "backend")) == backend_key;
-            if let Some(code) =
-                balance_conflict(&existing_action, &text(field(route, "action")), same_key)
-            {
+            if let Some(code) = balance_conflict(&existing_action, &action, same_key) {
                 let wallet = field(found, "wallet");
                 let suffix = if truthy(wallet) {
                     format!(" ('{}')", text(wallet))
