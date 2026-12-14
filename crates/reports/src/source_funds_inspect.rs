@@ -224,9 +224,47 @@ fn numeric(raw: &str, scale: usize) -> Option<i64> {
     }
     units(&raw.replace(',', "."), scale)
 }
+// A TSV currency cell can label the amount immediately before or after it.
+// Only pair complete alternating runs. An unmatched label (EUR, 42, BTC)
+// or amount (42, EUR, 43) makes the run ambiguous.
+fn tsv_amounts(row: &str, out: &mut Candidates) {
+    let cells: Vec<_> = row
+        .split('\t')
+        .map(|s| s.trim().trim_matches('"'))
+        .collect();
+    let currency = |s: &str| s.eq_ignore_ascii_case("EUR") || s.eq_ignore_ascii_case("BTC");
+    let amount = |s: &str| s.len() <= 30 && (numeric(s, 11).is_some() || numeric(s, 2).is_some());
+    for run in cells.chunk_by(|a, b| currency(a) && amount(b) || amount(a) && currency(b)) {
+        let (pairs, remainder) = run.as_chunks::<2>();
+        if !remainder.is_empty() {
+            continue;
+        }
+        for pair in pairs {
+            let (unit, raw) = if currency(pair[0]) {
+                (pair[0], pair[1])
+            } else {
+                (pair[1], pair[0])
+            };
+            if unit.eq_ignore_ascii_case("EUR") {
+                if let Some(n) = numeric(raw, 2) {
+                    out.amounts.insert(n);
+                }
+            } else if let Some(n) = numeric(raw, 11) {
+                out.btc.insert(n);
+            }
+        }
+    }
+}
+
 fn candidates(body: &str) -> Candidates {
     let mut out = Candidates::default();
     let normalized = body.replace('€', " EUR ");
+    for row in normalized
+        .split(['\n', '\r', ';'])
+        .filter(|r| r.contains('\t'))
+    {
+        tsv_amounts(row, &mut out);
+    }
     for field in normalized.split(['\n', '\r', '\t', ';']) {
         let tokens = field
             .split(|c: char| c.is_whitespace() || ";:()[]".contains(c))
@@ -429,9 +467,27 @@ mod tests {
     use super::*;
     #[test]
     fn receipt_fields_do_not_borrow_adjacent_currency_labels() {
-        let c = candidates("2025-01-01\n450.00 EUR\n0.10000000 BTC");
-        assert!(c.amounts.contains(&45000));
-        assert!(c.btc.contains(&10_000_000_000));
+        for body in [
+            "2025-01-01\n450.00 EUR\n0.10000000 BTC",
+            "2025-01-01\n450.00\tEUR\n0.10000000\tBTC",
+            "2025-01-01\t450.00\tEUR\t0.10000000\tBTC",
+            "2025-01-01\tEUR\t450.00\tBTC\t0.10000000",
+        ] {
+            let c = candidates(body);
+            assert_eq!(c.amounts, BTreeSet::from([45000]), "{body}");
+            assert_eq!(c.btc, BTreeSet::from([10_000_000_000]), "{body}");
+        }
+        let c = candidates("450.00\tEUR\n455.00\tEUR");
+        assert_eq!(c.amounts, BTreeSet::from([45000, 45500]));
+        for body in [
+            "450.00\nEUR",
+            "450.00\t\tEUR",
+            "EUR\t42\tBTC",
+            "42\tEUR\t43",
+        ] {
+            let c = candidates(body);
+            assert!(c.amounts.is_empty() && c.btc.is_empty(), "{body}");
+        }
     }
 
     #[test]

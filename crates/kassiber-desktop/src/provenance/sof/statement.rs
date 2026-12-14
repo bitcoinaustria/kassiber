@@ -354,11 +354,14 @@ pub(super) fn path_values(amounts: &Value, hidden: bool) -> String {
     )
 }
 
-fn difference(v: &Value, hidden: bool) -> String {
+fn difference(field: &str, v: &Value, hidden: bool) -> String {
+    if hidden && field == "target_amount_msat" {
+        return number("", true);
+    }
     match v {
         Value::Array(values) if !values.is_empty() => values
             .iter()
-            .map(|v| difference(v, hidden))
+            .map(|v| difference(field, v, hidden))
             .collect::<Vec<_>>()
             .join(" / "),
         Value::String(id) => id.clone(),
@@ -853,13 +856,14 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 );
             }
             for change in arr(req, "changes") {
+                let field = s(change, "field");
                 out = out.child(line(
                     tk,
                     format!(
                         "{} · {} → {}",
-                        label(s(change, "field")),
-                        difference(&change["before"], app.prefs.hide_sensitive()),
-                        difference(&change["after"], app.prefs.hide_sensitive())
+                        label(field),
+                        difference(field, &change["before"], app.prefs.hide_sensitive()),
+                        difference(field, &change["after"], app.prefs.hide_sensitive())
                     ),
                 ));
             }
@@ -874,6 +878,16 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_comparison_masks_partial_amounts_but_preserves_references() {
+        for raw in ["12000000", "23500000"] {
+            let amount = json!(raw);
+            assert_eq!(difference("target_amount_msat", &amount, true), "••••");
+            assert_eq!(difference("target_amount_msat", &amount, false), raw);
+            assert_eq!(difference("txids", &json!([raw]), true), raw);
+        }
+    }
 
     #[test]
     fn rejected_entry_restores_the_form_and_the_previous_recipe() {

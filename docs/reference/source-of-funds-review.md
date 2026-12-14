@@ -37,6 +37,12 @@ Stored source, link and case listings refuse fractional or nonfinite
 millisatoshi quantities with `validation`. They do not truncate legacy values
 into a different BTC display amount or rewrite the retained evidence.
 
+For Bitcoin spends the suggested funding links split the payment in integer
+msat. Each link needs a positive payment share. If rounding leaves too little
+input value to cover the debit, the smallest necessary number of additional
+inputs gets one msat each from the largest shares. Fees stay within each
+input's remaining value. If that is impossible, no automatic link is offered.
+
 A report states the gross upstream demand its reviewed routes require, per
 source denomination, and says so explicitly when that gross differs from the
 selected target. The simplified flow gives a link a `share_of_target` only
@@ -172,7 +178,9 @@ Choose **Read and compare locally** for one managed file. Poppler
 (`pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
 data handles PNG, JPEG and scanned pages. Both are optional system tools.
 The MIME reader handles EML, including text from HTML without rendering the
-message. The reader also accepts UTF-8 text, CSV and TSV. It examines up to
+message. The reader also accepts UTF-8 text, CSV and TSV. A TSV amount and
+its EUR or BTC label may occupy adjacent cells in either order on the same
+row. Ambiguous sequences are skipped. The reader examines up to
 three PDF pages and three mail attachments with a 16 MiB file limit, a
 15-second subprocess budget and a bounded text sample. Results may miss
 handwriting, mixed scans, embedded files or unfamiliar number formats.
@@ -238,7 +246,8 @@ kassiber --machine reports export-source-funds-pdf --case CASE_ID --file stateme
 
 Read `requirements.purchases`, `requirements.gaps`, the disclosure preview and
 the fingerprint before saving. Save the reviewed recipe as-is. Conflicting
-command-line options stop the save. To change the amount or disclosure,
+command-line options stop the save. The order of omitted sections or
+per-transaction visibility choices does not matter. To change the amount or disclosure,
 review the revised recipe and use its new fingerprint. For selected originals use
 `reports export-source-funds-bundle` with a ZIP destination instead.
 Keep the recipe, review and machine output private.

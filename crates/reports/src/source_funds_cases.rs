@@ -2,6 +2,7 @@ use super::*;
 use kassiber_setup::Sources;
 use kassiber_store::rusqlite::params;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub struct FrozenCase<'a> {
     pub workspace_id: &'a str,
@@ -90,6 +91,28 @@ pub fn handles(command: &str, args: &Value) -> bool {
         || (command == "reports.source-funds" && truthy(value(args, "save_case")))
 }
 
+fn flag_text(item: &Value) -> Result<&str> {
+    if let Value::Str(raw) = item {
+        if let Some(text) = raw.as_str() {
+            return Ok(text);
+        }
+    }
+    Err(AppError::new(
+        "validation",
+        "Expected a text disclosure option",
+    ))
+}
+
+fn sections(list: &Value) -> Result<BTreeSet<&str>> {
+    let Value::List(items) = list else {
+        return Err(AppError::new(
+            "validation",
+            "Expected a list of omitted sections",
+        ));
+    };
+    items.iter().map(flag_text).collect()
+}
+
 fn check_recipe_flags(args: &Value, recipe: &Value) -> Result<()> {
     for key in [
         "target_amount",
@@ -116,17 +139,29 @@ fn check_recipe_flags(args: &Value, recipe: &Value) -> Result<()> {
             "diagram_detail" | "amount_precision" | "mask_recipient" => {
                 supplied == value(options, key)
             }
-            "omit_section" => supplied == value(options, "omit_sections"),
+            "omit_section" => sections(supplied)? == sections(value(options, "omit_sections"))?,
             "reveal_override" => {
-                let mut overrides = dict::<String>([]);
-                for item in artifact_csv::list(supplied) {
-                    let raw = py_str(item);
-                    let Some((id, decision)) = raw.split_once('=') else {
+                let reviewed = value(options, "reveal_overrides");
+                let (Value::List(items), Value::Dict(fields)) = (supplied, reviewed) else {
+                    return Err(AppError::new("validation", "Invalid reveal overrides"));
+                };
+                let mut ids = BTreeSet::new();
+                for item in items {
+                    let Some((id, decision)) = flag_text(item)?.split_once('=') else {
                         return Err(AppError::new("validation", "Invalid reveal override"));
                     };
-                    replace(&mut overrides, id, s(decision));
+                    if id.is_empty()
+                        || !matches!(decision, "show" | "hide")
+                        || value(reviewed, id) != &s(decision)
+                    {
+                        return Err(AppError::new(
+                            "validation",
+                            "Reveal override differs from the reviewed recipe",
+                        ));
+                    }
+                    ids.insert(id);
                 }
-                overrides == *value(options, "reveal_overrides")
+                ids.len() == fields.len()
             }
             _ => supplied == value(recipe, key),
         };

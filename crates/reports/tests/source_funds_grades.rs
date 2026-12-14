@@ -572,6 +572,34 @@ fn exchange_purchase_needs_the_import_and_the_entire_reconciled_pool() {
 }
 
 #[test]
+fn adjacent_tsv_cells_support_purchase_review_and_preserve_conflicts() {
+    use kassiber_custody::codec::to_json;
+    use kassiber_reports::source_funds_inspect;
+    use sha2::{Digest, Sha256};
+
+    let (dir, book) = open("UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';");
+    let conn = book.connection();
+    for (id, price) in [("matching", "1000.00"), ("conflicting", "990.00")] {
+        let body = format!("2025-12-31\t{price}\tEUR\t0.015\tBTC");
+        std::fs::write(dir.path().join(id), &body).unwrap();
+        let digest = format!("{:x}", Sha256::digest(body));
+        conn.execute("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,original_filename,stored_relpath,sha256,created_at) VALUES(?1,'ws','p','pa','file','Receipt','receipt.tsv',?1,?2,'fixed')",[id, &digest]).unwrap();
+        let args = dict([("target_transaction", s("t")), ("attachment_id", s(id))]);
+        let info = to_json(&source_funds_inspect::inspect(conn, dir.path(), &args, false).unwrap());
+        if id == "matching" {
+            assert_eq!(info["suggested_purchase"], "sa", "{info}");
+        } else {
+            assert!(info["suggested_purchase"].is_null());
+            assert!(info["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["subject"] == "sa" && m["conflicts"] == serde_json::json!(["eur"])));
+        }
+    }
+}
+
+#[test]
 fn managed_mail_funding_split_review_and_selective_export() {
     use kassiber_custody::codec::{from_json, to_json};
     use kassiber_reports::{
@@ -902,8 +930,10 @@ fn reviewed_recipe_refuses_conflicting_flags_and_renders_inside_the_save() {
     use serde_json::json;
     let (dir, book) = open("");
     let conn = book.connection();
-    let recipe =
-        json!({"report_options":{"omit_sections":["identifying_details"]},"evidence_grades":true});
+    let recipe = json!({"report_options":{
+        "omit_sections":["flow_links","graph_nodes","identifying_details"],
+        "reveal_overrides":{"a":"hide","b":"hide"}
+    },"evidence_grades":true});
     let path = dir.path().join("recipe.json");
     std::fs::write(&path, recipe.to_string()).unwrap();
     let mut preview = recipe.clone();
@@ -931,6 +961,12 @@ fn reviewed_recipe_refuses_conflicting_flags_and_renders_inside_the_save() {
         ("target_amount", json!("0.001")),
         ("mask_recipient", json!(true)),
         ("reveal_mode", json!("full")),
+        (
+            "omit_section",
+            json!(["graph_nodes", "identifying_details"]),
+        ),
+        ("reveal_override", json!(["b=hide"])),
+        ("reveal_override", json!(["b=show", "a=hide", "b=hide"])),
     ] {
         let mut conflict = base.clone();
         conflict[key] = v;
@@ -940,6 +976,13 @@ fn reviewed_recipe_refuses_conflicting_flags_and_renders_inside_the_save() {
     for format in ["table", "plain"] {
         let mut args = base.clone();
         args["format"] = json!(format);
+        args["omit_section"] = json!([
+            "graph_nodes",
+            "flow_links",
+            "identifying_details",
+            "flow_links"
+        ]);
+        args["reveal_override"] = json!(["b=hide", "a=hide"]);
         assert!(matches!(save(&args).unwrap(), Value::Str(_)));
     }
     assert_eq!(count(), initial + 2);
