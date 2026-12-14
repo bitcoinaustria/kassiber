@@ -217,8 +217,12 @@ mod platform_tests {
     #[test]
     fn private_file_denied_and_worker_pipes_survive() {
         const MARKER: &str = "KASSIBER_RESTRICTION_FIXTURE";
+        #[cfg(windows)]
+        const PRIVATE: &str = "KASSIBER_RESTRICTION_PRIVATE";
         if let Some(path) = std::env::var_os(MARKER) {
             super::restrict_worker().unwrap();
+            #[cfg(windows)]
+            assert!(std::env::var_os(PRIVATE).is_none());
             let mut input = [0; 4];
             std::io::stdin().read_exact(&mut input).unwrap();
             assert_eq!(&input, b"ping");
@@ -237,7 +241,6 @@ mod platform_tests {
         let mut command = ChildCommand::new(std::env::current_exe().unwrap());
         command
             .env_clear()
-            .env(MARKER, &private)
             .stdio_only()
             .stdin(Stdio::Pipe)
             .stdout(Stdio::Pipe)
@@ -248,7 +251,8 @@ mod platform_tests {
                 "--nocapture",
             ]);
         #[cfg(windows)]
-        command.app_container();
+        command.env(PRIVATE, "excluded").app_container();
+        command.env(MARKER, &private);
         let mut child = command.spawn().unwrap();
         child.stdin.take().unwrap().write_all(b"ping").unwrap();
         let mut output = vec![];

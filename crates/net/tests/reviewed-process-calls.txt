@@ -143,7 +143,7 @@ crates/reports/src/source_funds_inspect.rs|run|let mut child = Command::new(prog
 crates/node/src/lib.rs|spawn|let mut cmd = Command::new(binary);
 crates/node/src/tor.rs|launch|let mut cmd = Command::new(binary);
 crates/node/src/background.rs|launch|let mut cmd = Command::new(exe);
-# The current Kassiber image only, with empty environment and anonymous pipes.
+# Current Kassiber image only, with anonymous pipes and Windows directory variables only.
 crates/extensions/src/worker.rs|isolated|let mut command = ChildCommand::new(&program);
 # Native confinement regression in a disposable copy of the IPC test harness.
 crates/ipc/src/sandbox.rs|native_worker_cannot_open_files_or_query_parent|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
