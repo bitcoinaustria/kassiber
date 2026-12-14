@@ -3,7 +3,7 @@
 //! of a mapped wallet (`enrich_wallet_from_btcpay_provenance`). Every
 //! Greenfield read runs under a grant bound to this explicit sync.
 use crate::btcpay::connect::{deadline, Env};
-use crate::btcpay::{bark, ledger, provenance};
+use crate::btcpay::{bark, ledger, provenance, setup};
 use crate::file_import::{self, RecordImport};
 use crate::publication::row::{field, or_text};
 use kassiber_chain::btcpay::permissions::{MODIFY_STORE_SETTINGS, VIEW_WALLET};
@@ -18,6 +18,7 @@ use serde_json::Value as Json;
 type Result<T> = std::result::Result<T, AppError>;
 
 pub const PAGE_SIZE: i64 = 100;
+const LIGHTNING_LEDGER_REVIEW_REQUIRED: &str = "lightning_ledger_review_required";
 
 /// What the BTCPay routes need from the open book beyond the connection.
 pub struct Context<'a> {
@@ -547,6 +548,23 @@ fn bark_wallet(
     // inside its savepoint, as Python's does.
     nested(conn, || {
         crate::progress::silenced(|| {
+            if migrated.is_some()
+                && setup::bark_ledger_review_required(
+                    conn,
+                    scope.profile_id,
+                    env.backends,
+                    &name,
+                    backend["url"].as_str(),
+                    &store,
+                )?
+            {
+                return Err(AppError::new(
+                    "bark_migration_conflict",
+                    format!("Store {store} already has a Lightning ledger"),
+                )
+                .with_hint("The Bark ledger can continue to sync as a payment ledger until its conversion is reviewed.")
+                .with_details(dict([("reason", s(LIGHTNING_LEDGER_REVIEW_REQUIRED))])));
+            }
             let identities =
                 bark::assign_identities(conn, scope.profile_id, &wallet_id, &store, &mut records)?;
             let mut kept = 0;
@@ -744,15 +762,26 @@ fn payment_ledger(
     if bark::is_bark_ledger(config) {
         // Bark plugin 0.10 and later serve the whole wallet: switch to it and
         // keep what the ledger booked. Older plugins keep the ledger.
-        let (client, grant) =
-            env.client("wallets.sync", &scope.binding(&name, &store), backend, None)?;
-        let reads = fetch::Reads {
-            client: &client,
-            consent: &grant.0,
-            deadline: deadline(),
-            progress: env.progress,
+        bark_status = if setup::bark_ledger_review_required(
+            env.conn,
+            scope.profile_id,
+            env.backends,
+            &name,
+            backend["url"].as_str(),
+            &store,
+        )? {
+            Some(LIGHTNING_LEDGER_REVIEW_REQUIRED)
+        } else {
+            let (client, grant) =
+                env.client("wallets.sync", &scope.binding(&name, &store), backend, None)?;
+            let reads = fetch::Reads {
+                client: &client,
+                consent: &grant.0,
+                deadline: deadline(),
+                progress: env.progress,
+            };
+            fetch::bark_wallet_history_status(reads, &store)?
         };
-        bark_status = fetch::bark_wallet_history_status(reads, &store)?;
         if bark_status.is_none() {
             return bark_wallet(
                 env,

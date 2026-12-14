@@ -693,17 +693,19 @@ inspection checks for the store's Bark wallet if the key can view it. When
 history is available, recommended setup imports the full wallet so later
 sweeps can be reconciled with the receiving wallet. The recommended plan
 keeps Lightning invoices as provenance whether Ark checkout is on or off.
-With Ark checkout on and no wallet history, the recommended plan uses a
-Bark payment ledger for Ark payments and keeps Lightning invoices as provenance.
-Setup refuses to add both balance sources at once.
+With Ark checkout on and no wallet history, the recommended plan books Ark
+and Lightning through their own payment ledgers when both methods are enabled
+and Lightning is not already tracked. Setup refuses to add a Bark history
+source alongside a Lightning ledger in the same plan.
 If a separate wallet settles some of the store's Lightning payments, sync
 Bark first, then add a Lightning ledger for the separate wallet.
 If Ark checkout is off and barkd is temporarily unreachable, the default
 plan follows the listed Lightning methods. Setup still offers a Bark payment
 ledger that can switch to wallet history later.
 A store that already has a Lightning payment ledger, including an archived
-ledger, needs a reviewed conversion before setup can add a Bark balance
-source. Invoice provenance can still be kept.
+ledger, needs a reviewed conversion before setup can add a Bark history
+source. Its Bark payment ledger continues to book Ark payments until that
+review and reports `lightning_ledger_review_required` on sync.
 
 For Bark or Lightning balance routes without address evidence, an unbound
 book can use mainnet or regtest declared on the connection. Setup refuses a
@@ -764,7 +766,8 @@ earlier it could not link to the receipt and would read as a payment out.
 
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
-wallet to the Bark import. Every active row the ledger booked must match
+wallet to the Bark import if the store has no Lightning payment ledger.
+Every active row the ledger booked must match
 exactly one Bark row of the same direction and amount; it is kept with its id,
 notes, tags and reviews, and takes Bark's fee, and an on-chain row takes the
 provenance a synced one carries, so it links like one (2026-12-05). If any cannot be matched, the
