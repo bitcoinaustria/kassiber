@@ -313,7 +313,12 @@ fn electrum_history_anchors_match_python_requests_and_checkpoints() {
         // the first, omit `listunspent` for null-status scripts, and reuse
         // confirmed headers already cached in pass 1.
         let mut null_hashes: BTreeSet<String> = BTreeSet::new();
-        let anchor_valid = !case["freshness_checkpoint"]["electrum_tip_fingerprint"].is_null();
+        let expected_tip_fp = case["freshness_checkpoint"]["electrum_tip_fingerprint"]
+            .as_str()
+            .map(str::to_owned);
+        let expected_tip_height =
+            anchor_height(&case["freshness_checkpoint"]["electrum_tip_height"]);
+        let mut utxo_same_anchor = false;
         let cached_headers: BTreeSet<String> = case["freshness_checkpoint"]["electrum_headers"]
             .as_object()
             .map(|m| m.keys().cloned().collect())
@@ -328,6 +333,14 @@ fn electrum_history_anchors_match_python_requests_and_checkpoints() {
                 continue;
             }
             let method = call["method"].as_str().unwrap_or("");
+            if in_utxo_pass && method == "blockchain.headers.subscribe" {
+                let utxo_fp = kassiber_chain::electrum_header_fingerprint(&call["result"]["hex"]);
+                let utxo_height = anchor_height(&call["result"]["height"]);
+                utxo_same_anchor = expected_tip_fp.is_some()
+                    && expected_tip_height.is_some()
+                    && utxo_fp == expected_tip_fp
+                    && utxo_height == expected_tip_height;
+            }
             if method == "blockchain.scripthash.subscribe" && call["result"].is_null() {
                 if let Some(h) = call["params"][0].as_str() {
                     null_hashes.insert(h.to_owned());
@@ -342,7 +355,7 @@ fn electrum_history_anchors_match_python_requests_and_checkpoints() {
                 continue;
             }
             if in_utxo_pass
-                && anchor_valid
+                && utxo_same_anchor
                 && method == "blockchain.block.header"
                 && call["params"][0]
                     .as_i64()

@@ -229,15 +229,17 @@ impl<'a> Node<'a> {
             })
     }
 
-    /// Batched optional prefetch: preserves completed chunks and maps ordinary
-    /// transport/RPC failures to per-slot `Err` values so callers can degrade
-    /// to unavailable-data fallbacks, while still propagating cancellation,
-    /// stale-context, deadline, offline, and authorization errors.
+    /// Batched optional prefetch: preserves completed chunks and maps
+    /// recoverable outer transport/protocol failures to `None` slots (so
+    /// callers can distinguish per-item RPC errors from unattempted/transport
+    /// failures), while still propagating cancellation, stale-context,
+    /// deadline, offline, gate, validation, and HTTP 401/403 authorization
+    /// errors.
     fn batch_optional(
         &self,
         requests: &[(&str, Value)],
         wallet: Option<&str>,
-    ) -> Result<Vec<Result<Value>>> {
+    ) -> Result<Vec<Option<Result<Value>>>> {
         let mut out = Vec::with_capacity(requests.len());
         let chunk_size = if kassiber_net::is_taped() {
             1
@@ -246,22 +248,25 @@ impl<'a> Node<'a> {
         };
         for chunk in requests.chunks(chunk_size) {
             match self.batch(chunk, wallet) {
-                Ok(replies) => out.extend(replies),
+                Ok(replies) => out.extend(replies.into_iter().map(Some)),
                 Err(error) => {
                     self.control.check(self.deadline)?;
-                    if matches!(
-                        error.code.as_str(),
-                        "cancelled"
-                            | "stale_context"
-                            | "interaction_required"
-                            | "network_egress_disabled"
-                            | "validation"
-                    ) {
+                    let auth_denied = error.code == "app_error"
+                        && (error.message.starts_with("HTTP 401 ")
+                            || error.message.starts_with("HTTP 403 "));
+                    if auth_denied
+                        || matches!(
+                            error.code.as_str(),
+                            "cancelled"
+                                | "stale_context"
+                                | "interaction_required"
+                                | "network_egress_disabled"
+                                | "validation"
+                        )
+                    {
                         return Err(error);
                     }
-                    while out.len() < requests.len() {
-                        out.push(Err(error.clone()));
-                    }
+                    out.resize_with(requests.len(), || None);
                     break;
                 }
             }
@@ -1773,10 +1778,10 @@ fn records(
             let replies = node.batch_optional(&reqs, Some(wallet))?;
             for (txid, reply) in to_fetch.into_iter().zip(replies) {
                 match reply {
-                    Ok(payload) => {
+                    Some(Ok(payload)) => {
                         cache.insert(txid.to_owned(), payload);
                     }
-                    Err(_) => {
+                    Some(Err(_)) | None => {
                         tx_failed.insert(txid.to_owned());
                     }
                 }
@@ -1837,10 +1842,10 @@ fn records(
         let replies = node.batch_optional(&reqs, Some(wallet))?;
         for (parent, reply) in missing_parents.into_iter().zip(replies) {
             match reply {
-                Ok(payload) => {
+                Some(Ok(payload)) => {
                     cache.insert(parent, payload);
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     let code = error
                         .details
                         .as_ref()
@@ -1854,6 +1859,9 @@ fn records(
                     } else {
                         parent_failed.insert(parent);
                     }
+                }
+                None => {
+                    parent_failed.insert(parent);
                 }
             }
         }
@@ -1922,7 +1930,7 @@ fn records(
                 continue;
             };
             match reply {
-                Ok(raw) => match block_inputs(found, &txid, &raw) {
+                Some(Ok(raw)) => match block_inputs(found, &txid, &raw) {
                     Some(valued) => {
                         prevouts_unavailable.remove(&key);
                         enriched_graphs[idx] = Some(valued);
@@ -1931,9 +1939,12 @@ fn records(
                         prevouts_unavailable.insert(key);
                     }
                 },
-                Err(_) => {
+                Some(Err(_)) => {
                     node.control.check(node.deadline)?;
                     prevouts_unavailable.insert(key);
+                }
+                None => {
+                    node.control.check(node.deadline)?;
                 }
             }
         }
@@ -2096,10 +2107,10 @@ fn outputs(
         let replies = node.batch_optional(&reqs, Some(wallet))?;
         for (txid, reply) in missing_utxo_txids.into_iter().zip(replies) {
             match reply {
-                Ok(tx) => {
+                Some(Ok(tx)) => {
                     cache.insert(txid, tx);
                 }
-                Err(_) => {
+                Some(Err(_)) | None => {
                     failed_utxo_txids.insert(txid);
                 }
             }
@@ -2125,7 +2136,7 @@ fn outputs(
             .collect();
         let replies = node.batch_optional(&reqs, None)?;
         for (hash, reply) in missing_hashes.into_iter().zip(replies) {
-            if let Ok(header) = reply {
+            if let Some(Ok(header)) = reply {
                 block_heights.insert(hash, header["height"].clone());
             }
         }

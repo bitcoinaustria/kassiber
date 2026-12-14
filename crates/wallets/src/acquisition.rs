@@ -95,10 +95,8 @@ fn field<'a>(config: &'a Value, name: &str) -> Option<&'a Value> {
 /// open duplicate Electrum connections.
 #[derive(Default)]
 pub(crate) struct Prefetched {
-    pub esplora_tip_hash: Option<Option<String>>,
     pub esplora_stats: HashMap<String, Value>,
     pub electrum_client: Option<ElectrumClient>,
-    pub electrum_tip: Option<(Option<String>, Option<u32>)>,
     pub electrum_statuses: HashMap<String, Value>,
 }
 

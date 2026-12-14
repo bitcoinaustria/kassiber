@@ -838,8 +838,9 @@ fn electrum_address_list_fetch_builds_python_records_and_outputs() {
     let id = tx.compute_txid().to_string();
     let reply = |id: u64, v: Value| format!("{}\n", json!({"id":id,"result":v}));
     let block = header(1_700_000_000);
-    // Histories, graphs, headers, and outputs over one connection, reusing the
-    // already-fetched height-3 block header for the confirmed UTXO.
+    // Histories, graphs, headers, and outputs over one connection. Because the
+    // UTXO phase observes a newer tip (height 6 vs height 5), it fetches a fresh
+    // height-3 header instead of reusing the earlier-phase cache.
     let server = kassiber_net::test_support::FakeElectrum::sessions(vec![vec![
         (1, reply(1, json!(["fixture", "1.6"]))),
         (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
@@ -858,6 +859,7 @@ fn electrum_address_list_fetch_builds_python_records_and_outputs() {
                 json!([{"tx_hash":id,"tx_pos":0,"value":10_000,"height":3}]),
             ),
         ),
+        (1, reply(9, json!(block))),
     ]])
     .unwrap();
     let mut config = backend("electrum");
@@ -875,7 +877,7 @@ fn electrum_address_list_fetch_builds_python_records_and_outputs() {
             100,
         )
         .unwrap();
-    assert_eq!(server.requests().len(), 8);
+    assert_eq!(server.requests().len(), 9);
     let meta = &fetch["adapter_meta"];
     assert_eq!(
         (
@@ -1363,18 +1365,17 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
     let branches = preview.plan.as_ref().unwrap().branches.len();
     let mut session = vec![
         (1, reply(1, json!(["fixture", "1.6"]))),
-        (1, reply(2, json!({"height": 5, "hex": "00".repeat(80)}))),
         // Branch 0 batch 1 (idx 0 used, idx 1 empty), batch 2 (idx 2, 3 empty).
         (
             2,
-            format!("{}{}", reply(3, json!("st0")), reply(4, Value::Null)),
+            format!("{}{}", reply(2, json!("st0")), reply(3, Value::Null)),
         ),
         (
             2,
-            format!("{}{}", reply(5, Value::Null), reply(6, Value::Null)),
+            format!("{}{}", reply(4, Value::Null), reply(5, Value::Null)),
         ),
     ];
-    let mut next_id = 7u64;
+    let mut next_id = 6u64;
     for _ in 1..branches {
         // Each remaining empty branch probes `gap_limit = 2` scripts once.
         session.push((
@@ -1387,7 +1388,13 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
         ));
         next_id += 2;
     }
-    // Acquisition on the SAME single session (zero reconnects, zero re-subscribes):
+    // Acquisition on the SAME single session (zero reconnects, zero re-subscribes),
+    // sampling the fresh tip anchor right after discovery finishes:
+    session.push((
+        1,
+        reply(next_id, json!({"height": 5, "hex": "00".repeat(80)})),
+    ));
+    next_id += 1;
     session.push((1, reply(next_id, json!([{"tx_hash": txid, "height": 3}]))));
     next_id += 1;
     session.push((1, reply(next_id, json!(raw_tx))));
@@ -1641,4 +1648,127 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
         assert_eq!(raw["vout"].as_array().unwrap().len(), 1);
     }
     assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn core_rpc_optional_batch_propagates_http_auth_failures() {
+    for status in [401_u16, 403_u16] {
+        let conn = book();
+        let addr = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='a'",
+            [json!({"addresses": [addr], "network": "main", "backend": "fixture"}).to_string()],
+        )
+        .unwrap();
+        let script = addr
+            .parse::<bitcoin::Address<_>>()
+            .unwrap()
+            .assume_checked()
+            .script_pubkey();
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::from_height(1).unwrap(),
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(100_000),
+                script_pubkey: script,
+            }],
+        };
+        let txid = tx.compute_txid().to_string();
+        let raw_hex = bitcoin::consensus::encode::serialize_hex(&tx);
+        let blk = "a".repeat(64);
+        let decoded = json!({
+            "txid": txid,
+            "vin": [{"coinbase": "00"}],
+            "vout": [{"n": 0, "value": 0.001, "scriptPubKey": {"address": addr, "hex": "0014751e76e8199196d454941c45d1b3a323f1433bd6"}}]
+        });
+        let server = kassiber_net::test_support::HandledProvider::start(move |req| {
+            let payload: Value = serde_json::from_slice(&req.body).unwrap();
+            let is_getblockheader = match &payload {
+                Value::Array(arr) => arr.iter().any(|item| item["method"] == "getblockheader"),
+                _ => payload["method"] == "getblockheader",
+            };
+            if is_getblockheader {
+                return (status, "RPC authentication denied".to_owned());
+            }
+            let handle_one = |item: &Value| -> Value {
+                let id = item["id"].clone();
+                let method = item["method"].as_str().unwrap_or("");
+                let params = item["params"].as_array().cloned().unwrap_or_default();
+                let result = match method {
+                    "getblockchaininfo" => {
+                        json!({"chain": "main", "blocks": 100, "headers": 100, "pruned": false})
+                    }
+                    "getblockhash" => json!("0".repeat(64)),
+                    "getbestblockhash" => json!(blk),
+                    "listwallets" => json!(["w"]),
+                    "getwalletinfo" => json!({"descriptors": true, "private_keys_enabled": false}),
+                    "listdescriptors" => json!({"descriptors": []}),
+                    "getaddressinfo" => json!({"ismine": false, "iswatchonly": true}),
+                    "getdescriptorinfo" => {
+                        let desc = params[0].as_str().unwrap_or("");
+                        json!({"descriptor": format!("{desc}#00000000")})
+                    }
+                    "importdescriptors" => json!([{"success": true}]),
+                    "listtransactions" => json!([
+                        {"txid": txid, "address": addr, "category": "receive", "amount": 0.001, "vout": 0, "confirmations": 5, "time": 1_700_000_000, "blocktime": 1_700_000_000, "blockhash": blk}
+                    ]),
+                    "listsinceblock" => json!({
+                        "transactions": [
+                            {"txid": txid, "address": addr, "category": "receive", "amount": 0.001, "vout": 0, "confirmations": 5, "time": 1_700_000_000, "blocktime": 1_700_000_000, "blockhash": blk}
+                        ],
+                        "lastblock": blk
+                    }),
+                    "gettransaction" => json!({
+                        "txid": txid,
+                        "confirmations": 5,
+                        "time": 1_700_000_000,
+                        "blocktime": 1_700_000_000,
+                        "blockhash": blk,
+                        "hex": raw_hex,
+                        "decoded": decoded
+                    }),
+                    "listunspent" => json!([
+                        {"txid": txid, "vout": 0, "address": addr, "amount": 0.001, "confirmations": 5, "safe": true}
+                    ]),
+                    _ => panic!("unexpected RPC method {method}"),
+                };
+                json!({"result": result, "error": null, "id": id})
+            };
+            if let Value::Array(arr) = payload {
+                (200, Value::Array(arr.iter().map(handle_one).collect()).to_string())
+            } else {
+                (200, handle_one(&payload).to_string())
+            }
+        })
+        .unwrap();
+
+        let config = json!({
+            "name": "fixture",
+            "kind": "bitcoinrpc",
+            "url": server.base(),
+            "username": "u",
+            "password": "p",
+            "wallet": "w"
+        });
+        let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+        let grant = FetchConsent::explicit_trigger(&action);
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        let err = action
+            .run(
+                &gate,
+                action.scope(),
+                Some(&grant),
+                Instant::now() + Duration::from_secs(10),
+                &Cancellation::default(),
+                100,
+            )
+            .expect_err(&format!("HTTP {status} must not be swallowed"));
+        assert_eq!(err.code, "app_error");
+        assert!(
+            err.message.contains(&format!("HTTP {status} ")),
+            "expected HTTP {status} in error message, got: {}",
+            err.message
+        );
+    }
 }

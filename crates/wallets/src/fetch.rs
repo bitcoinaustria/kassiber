@@ -1359,10 +1359,8 @@ impl Fetch {
                     return Ok(Compatible::Skipped(self.skipped(online.len())));
                 }
                 let prefetched = crate::acquisition::Prefetched {
-                    esplora_tip_hash: discovered.esplora_tip_hash,
                     esplora_stats: discovered.esplora_stats,
                     electrum_client: discovered.electrum_client,
-                    electrum_tip: discovered.electrum_tip,
                     electrum_statuses: discovered.electrum_statuses,
                 };
                 (targets, prefetched)

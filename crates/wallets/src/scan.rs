@@ -221,10 +221,8 @@ fn unsupported() -> AppError {
 /// Electrum TCP/TLS handshakes within the same wallet fetch.
 pub(crate) struct DiscoveredTargets {
     pub targets: Vec<Value>,
-    pub esplora_tip_hash: Option<Option<String>>,
     pub esplora_stats: HashMap<String, Value>,
     pub electrum_client: Option<ElectrumClient>,
-    pub electrum_tip: Option<(Option<String>, Option<u32>)>,
     pub electrum_statuses: HashMap<String, Value>,
 }
 
@@ -409,10 +407,8 @@ impl CompatibilityDiscovery {
                 "Wallet discovery consent was already used",
             ));
         }
-        let mut esplora_tip_hash = None;
         let mut esplora_stats = HashMap::new();
         let mut electrum_client = None;
-        let mut electrum_tip = None;
         let mut electrum_statuses = HashMap::new();
         let targets = match self.kind {
             Kind::Esplora => {
@@ -420,14 +416,6 @@ impl CompatibilityDiscovery {
                     HttpClient::new(self.backend.clone(), gate.clone(), &self.product_version);
                 if let Some(pool) = pool {
                     client = client.with_pool(pool);
-                }
-                if retain_for_acquisition {
-                    cancel.check(deadline)?;
-                    esplora_tip_hash = Some(client.esplora_tip_hash_checked(
-                        Some(&proof.transport),
-                        deadline,
-                        &|| cancel.check(deadline),
-                    ));
                 }
                 let workers = self.backend.batch_size().clamp(1, 8);
                 let captured = Mutex::new(HashMap::new());
@@ -482,10 +470,6 @@ impl CompatibilityDiscovery {
                     deadline,
                     &|| cancel.check(deadline),
                 )?;
-                if retain_for_acquisition {
-                    cancel.check(deadline)?;
-                    electrum_tip = Some(client.tip_anchor(deadline));
-                }
                 let mut statuses: HashMap<String, Value> = self.checkpoint
                     ["electrum_scripthash_statuses"]
                     .as_object()
@@ -547,10 +531,8 @@ impl CompatibilityDiscovery {
         cancel.check(deadline)?;
         Ok(DiscoveredTargets {
             targets,
-            esplora_tip_hash,
             esplora_stats,
             electrum_client,
-            electrum_tip,
             electrum_statuses,
         })
     }
