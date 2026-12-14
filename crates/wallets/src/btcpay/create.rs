@@ -527,7 +527,7 @@ fn without_checkpoint(mut value: Value) -> Value {
 /// `_create_btcpay_account_setup_payload`.
 fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let saved = opt_str(args, "backend")?.is_some();
-    let routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
+    let mut routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
     // Reject invalid routes before persisting inline credentials. Both
@@ -544,6 +544,12 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
         )?;
     }
     let instance = resolve(book, args, true)?;
+    setup::fill_declared_network(
+        book.conn,
+        &profile,
+        &mut routes,
+        instance.backend["network"].as_str(),
+    )?;
     let applied = setup::apply_routes(
         book.conn,
         &setup::Scope {
@@ -1094,7 +1100,13 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
     let server = backend["url"].as_str();
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
-    let routes = setup::normalize_routes(&Value::List(routes), true)?;
+    let mut routes = setup::normalize_routes(&Value::List(routes), true)?;
+    setup::fill_declared_network(
+        book.conn,
+        &profile,
+        &mut routes,
+        backend["network"].as_str(),
+    )?;
     let dry_run = get(args, "dry_run").is_some_and(truthy);
     let warnings = match field(&plan, "warnings") {
         v if truthy(v) => v.clone(),

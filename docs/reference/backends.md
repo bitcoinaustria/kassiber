@@ -680,6 +680,15 @@ tell such plugins from older ones; setup then recommends a `wallet_source`.
 Older plugins, stores without Bark set up, and keys that cannot view the
 wallet keep a payment ledger.
 
+When Ark checkout is off, a Bark-capable server may list only Lightning or
+LNURL even though Bark still settles those payments. The explicit setup
+inspection checks for the store's Bark wallet if the key can view it. When
+history is available, setup offers the full wallet so later sweeps can be
+reconciled with the receiving wallet. If barkd is temporarily unreachable,
+setup offers a Bark payment ledger that can switch to wallet history later.
+For a Lightning-only server with no address evidence, an unbound book uses
+the Bitcoin network declared on the connection. A bound book keeps its network.
+
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
 fee included, to the msat:

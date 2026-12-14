@@ -994,6 +994,9 @@ pub fn plan(
         }
         set(method, "shared_with", Value::List(shared_with));
         let bark_method = method_id == methods::BARK_PAYMENT_METHOD_ID;
+        let discovered_bark_wallet = bark_method
+            && (field(method, "wallet_history_available") == &Value::Bool(true)
+                || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
         if !imported_here.is_empty() && truthy(field(field(&actions, "wallet_source"), "available"))
@@ -1031,7 +1034,7 @@ pub fn plan(
             (action, why) = ("skip", "configured_via_other_key");
         } else if !truthy(field(method, "bitcoin_asset")) {
             (action, why) = ("skip", "non_bitcoin_asset");
-        } else if get(method, "enabled").is_some_and(|v| !truthy(v)) {
+        } else if !discovered_bark_wallet && get(method, "enabled").is_some_and(|v| !truthy(v)) {
             (action, why) = ("skip", "disabled");
         } else if lightning_rail {
             (action, why) = if has_lightning {
@@ -1320,6 +1323,38 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
             .with_hint("Choose at least one wallet source, settlement mapping, payment ledger, or provenance-only route."));
     }
     Ok(routes)
+}
+
+/// In an unbound book, a Lightning-only server may offer no address to
+/// identify the network. Its declared Bitcoin network can fill that gap.
+pub(crate) fn fill_declared_network(
+    conn: &Connection,
+    profile: &str,
+    routes: &mut [Value],
+    declared: Option<&str>,
+) -> Result<()> {
+    let Some(network) =
+        declared.filter(|n| ["main", "test", "testnet4", "signet", "regtest"].contains(n))
+    else {
+        return Ok(());
+    };
+    if field(&book_network(conn, profile)?, "state") == &s("bound") {
+        return Ok(());
+    }
+    for route in routes {
+        let method = methods::classify(&text(field(route, "payment_method_id")));
+        let bark = method.payment_method_id == methods::BARK_PAYMENT_METHOD_ID;
+        let action = text(field(route, "action"));
+        let needs_bitcoin_network = match action.as_str() {
+            "wallet_source" => bark,
+            "payment_ledger" => bark || [RAIL_LIGHTNING, RAIL_LNURL].contains(&method.rail),
+            _ => false,
+        };
+        if needs_bitcoin_network && !truthy(field(route, "network")) {
+            set(route, "network", s(network));
+        }
+    }
+    Ok(())
 }
 
 fn conflict(message: String, hint: &str, details: Vec<(&str, Value)>) -> AppError {

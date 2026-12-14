@@ -96,3 +96,7 @@ required-features = ["test-harness"]
 [[test]]
 name = "exchange_swaps"
 required-features = ["test-harness"]
+
+[[test]]
+name = "btcpay_bark_checkout_off"
+required-features = ["test-harness"]
