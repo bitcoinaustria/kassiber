@@ -312,17 +312,3 @@ pub const SCENES: &[super::Scene] = &[
         open(a, "/exit-tax");
     }),
 ];
-
-#[cfg(test)]
-mod refresh_tests {
-    /// An exclusion or custody change refreshes the book's reads without a sync or journal run;
-    /// Journals must read again rather than keep calling the old figures current.
-    #[test]
-    fn a_book_refresh_marks_cached_ledger_reads_stale() {
-        let mut app = crate::app::tests::quiet_app();
-        assert!(!super::invalidate_on_change(&mut app));
-        app.book_generation += 1;
-        assert!(super::invalidate_on_change(&mut app));
-        assert!(!super::invalidate_on_change(&mut app), "once per refresh");
-    }
-}

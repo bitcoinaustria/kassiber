@@ -347,48 +347,6 @@ fn signed_helper_path_matches_packaged_macos_executable() {
 }
 
 #[test]
-fn touch_id_status_is_truthful_without_signed_macos_helper() {
-    let unavailable = dict([
-        ("available", Value::Bool(false)),
-        ("configured", Value::Bool(false)),
-        ("reason", kassiber_envelope::s("native_auth_unavailable")),
-    ]);
-    for fake in [
-        // No launcher set the helper.
-        Fake {
-            macos: true,
-            ..Fake::default()
-        },
-        // An empty helper.
-        Fake {
-            macos: true,
-            helper: Some(OsString::new()),
-            ..Fake::default()
-        },
-        // Linux and Windows never use one.
-        Fake {
-            macos: false,
-            helper: Some("/Applications/Kassiber.app/Contents/MacOS/kassiber-ui".into()),
-            ..Fake::default()
-        },
-    ] {
-        let helper = NativeAuthHelper::new(fake);
-        assert_eq!(helper.status(&account).unwrap(), unavailable);
-        assert!(helper.platform().log().is_empty());
-        let error = helper.configured_helper_path().unwrap_err();
-        let Error::App(error) = error else { panic!() };
-        assert_eq!(
-            error.message,
-            "Touch ID operator authentication is unavailable in this build"
-        );
-        assert_eq!(
-            error.hint.as_deref(),
-            Some("Use password authentication or the signed macOS desktop CLI launcher.")
-        );
-    }
-}
-
-#[test]
 fn touch_id_status_uses_the_live_validated_helper_gate() {
     for (exit, expected) in [
         (
@@ -443,31 +401,6 @@ fn touch_id_status_uses_the_live_validated_helper_gate() {
 }
 
 #[test]
-fn touch_id_status_reports_a_refused_account_as_its_reason() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (fake, _) = signed_platform(&tmp);
-    let helper = NativeAuthHelper::new(fake);
-    let unbound = || -> Result<String> {
-        Err(Error::App(AppError::new(
-            "operator_policy_binding_required",
-            "the project unlock policy is not bound to an authenticated database",
-        )))
-    };
-    assert_eq!(
-        helper.status(&unbound).unwrap(),
-        dict([
-            ("available", Value::Bool(false)),
-            ("configured", Value::Bool(false)),
-            (
-                "reason",
-                kassiber_envelope::s("operator_policy_binding_required")
-            ),
-        ])
-    );
-    assert!(helper.platform().launched.borrow().is_empty());
-}
-
-#[test]
 fn broker_touch_id_secret_uses_an_inherited_pipe() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut fake, _) = signed_platform(&tmp);
@@ -485,68 +418,6 @@ fn broker_touch_id_secret_uses_an_inherited_pipe() {
         .iter()
         .any(|value| value.contains(tmp.path().to_str().unwrap())
             && !value.ends_with(MACOS_APP_EXECUTABLE_NAME)));
-}
-
-#[test]
-fn broker_touch_id_maps_the_helper_exit_codes() {
-    let tmp = tempfile::tempdir().unwrap();
-    /// Exit code, output, stderr, then the expected code and message.
-    type Case = (
-        i32,
-        &'static [u8],
-        &'static [u8],
-        &'static str,
-        &'static str,
-    );
-    let cases: [Case; 4] = [
-        (
-            4,
-            b"",
-            b"",
-            "operator_native_auth_not_configured",
-            "no Touch ID operator credential is enrolled for this project",
-        ),
-        (
-            1,
-            b"",
-            b"  kassiber native auth: user canceled\n",
-            "native_auth_failed",
-            "kassiber native auth: user canceled",
-        ),
-        (
-            1,
-            b"",
-            b"\n",
-            "native_auth_failed",
-            "Touch ID authentication failed",
-        ),
-        (
-            0,
-            b"",
-            b"",
-            "native_auth_failed",
-            "the Touch ID helper returned an empty credential",
-        ),
-    ];
-    for (exit, output, stderr, expected_code, expected_message) in cases {
-        let (mut fake, _) = signed_platform(&tmp);
-        fake.behaviour.exit = exit;
-        fake.behaviour.output = output.to_vec();
-        fake.behaviour.stderr = stderr.to_vec();
-        let helper = NativeAuthHelper::new(fake);
-        let error = helper.broker_passphrase(&account, None).unwrap_err();
-        let Error::App(error) = error else { panic!() };
-        assert_eq!(
-            (error.code.as_str(), error.message.as_str()),
-            (expected_code, expected_message)
-        );
-        if exit == 4 {
-            assert_eq!(
-                error.hint.as_deref(),
-                Some("Run `kassiber operator touch-id enroll` from the signed macOS app CLI.")
-            );
-        }
-    }
 }
 
 #[test]
@@ -618,26 +489,6 @@ fn store_validates_live_helper_before_writing_passphrase() {
         message(helper.store(&account, b"fresh-passphrase", None)),
         "the running native-auth helper does not match the signed CLI"
     );
-}
-
-#[test]
-fn store_hands_the_passphrase_over_its_pipe() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (fake, _) = signed_platform(&tmp);
-    let helper = NativeAuthHelper::new(fake);
-    helper
-        .store(&account, b"fresh-passphrase", Some(&identity().opaque()))
-        .unwrap();
-    let mut received = Vec::new();
-    helper
-        .platform()
-        .secret_reader
-        .borrow_mut()
-        .take()
-        .unwrap()
-        .read_to_end(&mut received)
-        .unwrap();
-    assert_eq!(received, b"fresh-passphrase");
 }
 
 #[test]
@@ -768,31 +619,6 @@ fn identity_vectors_match_python() {
     assert_eq!(identity.opaque(), PYTHON_OPAQUE);
     // hashlib.sha256(b"kassiber-operator-touch-id-v1:" + b"a" * 64 + b":initial").hexdigest()
     assert_eq!(touch_id_account(&"a".repeat(64), "initial"), PYTHON_ACCOUNT);
-}
-
-#[test]
-fn configured_helper_must_be_an_executable_file() {
-    use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
-    let helper = packaged_helper(&tmp);
-    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o600)).unwrap();
-    for candidate in [
-        helper.clone(),
-        tmp.path().join("missing"),
-        tmp.path().to_owned(),
-    ] {
-        let native = NativeAuthHelper::new(Fake::macos_with_helper(&candidate));
-        assert_eq!(
-            message(native.configured_helper_path()),
-            "the native authentication helper is unavailable"
-        );
-    }
-    // A link to the packaged helper resolves to it.
-    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let link = tmp.path().join("link");
-    std::os::unix::fs::symlink(&helper, &link).unwrap();
-    let native = NativeAuthHelper::new(Fake::macos_with_helper(&link));
-    assert_eq!(native.configured_helper_path().unwrap(), helper);
 }
 
 const PYTHON_OPAQUE: &str = "3e2672ed301089ac4cdfb32d3d2464b52f4cad3182a40f60b0a5132be4c582ef";

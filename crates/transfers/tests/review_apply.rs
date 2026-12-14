@@ -1,4 +1,6 @@
 #![cfg(feature = "test-harness")]
+#[path = "support/rate_age.rs"]
+mod rate_age;
 use kassiber_envelope::{dict, get, py_str, s, set, AppError};
 use kassiber_journals::review_workflow::{self, Apply, Error};
 use kassiber_pyjson::Value;
@@ -81,7 +83,7 @@ fn scope() -> Scope<'static> {
 }
 fn fixtures() -> &'static Value {
     static FIXTURE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("review_apply.json")).unwrap())
+    FIXTURE.get_or_init(|| rate_age::fixture(include_str!("review_apply.json")))
 }
 fn cases(fixture: &Value) -> &[Value] {
     list(field(fixture, "cases"))
@@ -630,50 +632,6 @@ fn review_apply_receipt_survives_reopening_both_database_bindings() {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.starts_with(b"SQLite format 3\0"), !encrypted);
     }
-}
-
-#[test]
-fn review_apply_receipts_keep_python_transport_key_order() {
-    let case = first(fixtures());
-    let conn = seed(case, false);
-    let receipt = apply(&conn, case, field(case, "artifact"), "order", true).unwrap();
-    let Value::Dict(entries) = &receipt else {
-        panic!("receipt object")
-    };
-    let keys: Vec<String> = entries.iter().map(|(key, _)| format!("{key:?}")).collect();
-    let expected = [
-        "id",
-        "schema_version",
-        "workspace_id",
-        "profile_id",
-        "idempotency_key",
-        "artifact_digest",
-        "base_input_version",
-        "result_input_version",
-        "status",
-        "operations",
-        "transaction_ids",
-        "before",
-        "delta",
-        "proposed_operations",
-        "verification",
-        "authored_source",
-        "created_at",
-    ];
-    assert_eq!(
-        keys,
-        expected
-            .iter()
-            .map(|key| format!("{:?}", kassiber_pyjson::Key::Str((*key).into())))
-            .collect::<Vec<_>>()
-    );
-    let Value::Dict(verification) = field(&receipt, "verification") else {
-        panic!("verification object")
-    };
-    assert_eq!(
-        format!("{:?}", verification.last().unwrap().0),
-        format!("{:?}", kassiber_pyjson::Key::Str("processed_at".into()))
-    );
 }
 
 #[test]

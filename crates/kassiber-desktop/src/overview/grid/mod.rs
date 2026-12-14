@@ -568,7 +568,7 @@ fn cell(
         });
     }
     // The wiggle: a small turn about the centre, alternating; neighbours turn opposite ways.
-    let angle = if editing && drag.is_none() && !app.ov.reduced.get() {
+    let angle = if editing && drag.is_none() && !app.ov.reduced.get() && !crate::gpu::cpu_safe() {
         let a = 1.6 / (w.max(h) / 2.0);
         if i.is_multiple_of(2) == e.flip { a } else { -a }
     } else {

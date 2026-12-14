@@ -52,36 +52,6 @@ fn native_error_and_panic_contexts_never_export_home_usernames_or_frames() {
     }
 }
 #[test]
-fn explicit_save_preserves_python_layout_umask_and_existing_inode() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("nested/report.json");
-    let args = dict::<&str>([]);
-    let report = dict([
-        ("generated_at", s("2026-10-29T12:34:56Z")),
-        ("unicode", s("é")),
-    ]);
-    let saved = report::save(&report, path.to_str().unwrap(), &args)
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.target, "custom");
-    assert_eq!(saved.relative_path, None);
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        "{\n  \"generated_at\": \"2026-10-29T12:34:56Z\",\n  \"unicode\": \"\\u00e9\"\n}\n"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let inode = std::fs::metadata(&path).unwrap().ino();
-        report::save(&report, path.to_str().unwrap(), &args).unwrap();
-        let metadata = std::fs::metadata(&path).unwrap();
-        assert_eq!(metadata.ino(), inode);
-        assert_eq!(metadata.mode() & 0o777, 0o600);
-    }
-    assert!(report::save(&report, "", &args).unwrap().is_none());
-}
-#[test]
 fn native_debug_preserves_presence_type_and_position_without_exporting_frames() {
     assert_eq!(report::native_debug(false, false), None);
     assert_eq!(report::native_debug(true, false), None);

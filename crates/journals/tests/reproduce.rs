@@ -161,6 +161,13 @@ fn journals_the_reference_wrote_reproduce_natively() {
         "gaps-10-processed",
     ] {
         let (root, book) = book(name);
+        // First prove that the real old stamp blocks verification. Replay
+        // the original journal contents with only the version fields advanced.
+        assert_eq!(check(book.connection(), 3)["status"], "stale", "{name}");
+        assert_eq!(book.connection().execute(
+            "UPDATE profiles SET journal_semantics_version=11, required_journal_semantics_version=11
+             WHERE journal_semantics_version=10 AND required_journal_semantics_version=10", []
+        ).unwrap(), 1);
         let report = check(book.connection(), 3);
         assert_eq!(report["status"], "identical", "{name}: {report:#}");
         drop(book);

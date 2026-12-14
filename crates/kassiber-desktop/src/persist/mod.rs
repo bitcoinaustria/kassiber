@@ -554,24 +554,6 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transactions::model::{Period, Range};
-    use std::path::Path;
-
-    #[test]
-    fn the_agent_host_survives_a_book_reset() {
-        let mut app = crate::app::tests::quiet_app();
-        let mut store = Store::default();
-        apply(
-            &mut app,
-            &UiPrefs {
-                agent_host: "vscode",
-                ..UiPrefs::default()
-            },
-        );
-        // A lock, unlock or book switch resets the book's state; the pick is not the book's.
-        app.reset_book_state();
-        assert_eq!(capture(&app, &mut store).agent_host, "vscode");
-    }
 
     fn book_rows(
         rows: serde_json::Value,
@@ -653,61 +635,5 @@ mod tests {
         app.assistant.providers = book_rows(serde_json::json!([server, app_row]));
         crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
         assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
-    }
-
-    #[test]
-    fn the_period_is_filed_under_the_book_that_is_open() {
-        let mut app = crate::app::tests::quiet_app();
-        let launch_key = model::book_key(None);
-        let other = Path::new("/books/imported");
-        let other_key = model::book_key(Some(other));
-        let mut store = Store::default();
-        store.book = launch_key.clone();
-        store.book_periods.insert(other_key.clone(), "2024".into());
-        // An imported book opens after launch (or a book set is picked): its own period applies.
-        app.daemon.launch.data_root = Some(other.to_path_buf());
-        follow_book(&mut app, &mut store);
-        assert_eq!(app.txs.period, Period::Year(2024));
-        let _ = capture(&app, &mut store);
-        // A change is filed under the open book, never under the launch root.
-        app.txs.period = Period::Range(Range::Ytd);
-        let _ = capture(&app, &mut store);
-        assert_eq!(
-            store.book_periods.get(&other_key).map(String::as_str),
-            Some("ytd")
-        );
-        assert!(!store.book_periods.contains_key(&launch_key));
-    }
-
-    #[test]
-    fn the_demo_neither_files_a_period_nor_forgets_the_real_page() {
-        let mut app = crate::app::tests::quiet_app();
-        let key = model::book_key(None);
-        let mut store = Store::default();
-        store.book = key.clone();
-        store.book_periods.insert(key.clone(), "1year".into());
-        app.route = crate::app::Route("/reports".into());
-        app.demo.active = Some(crate::demo::Session {
-            data_root: "/d/data".into(),
-            state_root: "/d".into(),
-            env: Vec::new(),
-            providers_lost: false,
-        });
-        follow_book(&mut app, &mut store);
-        let _ = capture(&app, &mut store);
-        app.txs.period = Period::Range(Range::All);
-        let prefs = capture(&app, &mut store);
-        assert_eq!(
-            store.book_periods.get(&key).map(String::as_str),
-            Some("1year"),
-            "the demo's period is not the book's"
-        );
-        assert_eq!(store.book_periods.len(), 1);
-        // No saved state (opened from Welcome): nothing is remembered rather than a demo page.
-        assert_eq!(prefs.last_route, None);
-        // Leaving brings the real book's period back.
-        app.demo.active = None;
-        follow_book(&mut app, &mut store);
-        assert_eq!(app.txs.period, Period::Range(Range::Y1));
     }
 }

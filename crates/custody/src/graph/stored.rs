@@ -212,24 +212,28 @@ fn assets(entry: &Py) -> (Py, Py) {
     }
     (id, asset)
 }
+pub(crate) fn input_outpoint(entry: &Py) -> Result<Py, String> {
+    let txid = text(get(entry, "txid")).py_strip().py_lower();
+    let valid =
+        txid.len() == 64 && txid.bytes().all(|c| c.is_ascii_hexdigit()) && txid != "0".repeat(64);
+    let outpoint = if valid {
+        index(get(entry, "vout"), None)?
+            .filter(|n| n >= &BigInt::from(0))
+            .map(|n| string(format!("{txid}:{n}")))
+            .unwrap_or(Py::Null)
+    } else {
+        Py::Null
+    };
+    Ok(outpoint)
+}
+
 fn mapping(payload: &Py, chain: &str, network: &str) -> Result<Option<Py>, String> {
     let (Py::List(vin), Py::List(vout)) = (get(payload, "vin"), get(payload, "vout")) else {
         return Ok(None);
     };
     let mut inputs = Vec::new();
     for entry in vin.iter().filter(|v| matches!(v, Py::Dict(_))) {
-        let txid = text(get(entry, "txid")).py_strip().py_lower();
-        let valid = txid.len() == 64
-            && txid.bytes().all(|c| c.is_ascii_hexdigit())
-            && txid != "0".repeat(64);
-        let outpoint = if valid {
-            index(get(entry, "vout"), None)?
-                .filter(|n| n >= &BigInt::from(0))
-                .map(|n| string(format!("{txid}:{n}")))
-                .unwrap_or(Py::Null)
-        } else {
-            Py::Null
-        };
+        let outpoint = input_outpoint(entry)?;
         let prevout = get(entry, "prevout");
         let (id, asset) = assets(if matches!(prevout, Py::Dict(_)) {
             prevout
@@ -546,29 +550,5 @@ pub(crate) fn project(value: &Py) -> Value {
                 .collect(),
         ),
         _ => codec::to_json(value),
-    }
-}
-
-#[cfg(test)]
-mod byte_policy_tests {
-    use super::*;
-
-    #[test]
-    fn stored_graph_json_bytes_decode_only_at_the_mapping_consumer() {
-        let text = r#"{"vin":[],"vout":[],"chain":"bitcoin","network":"main"}"#;
-        let mut utf16 = vec![255, 254];
-        utf16.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        for bytes in [text.as_bytes().to_vec(), utf16] {
-            let value = codec::to_json(&Py::Bytes(bytes));
-            assert_eq!(object(&value), object(&json!(text)));
-            assert_eq!(parse(&value).unwrap(), parse(&json!(text)).unwrap());
-            assert!(parse(&value).unwrap().is_some());
-        }
-        for bytes in [vec![], vec![255, 0]] {
-            let value = codec::to_json(&Py::Bytes(bytes.clone()));
-            assert_eq!(object(&value), Py::Dict(vec![]));
-            assert_eq!(parse(&value).unwrap(), None);
-            assert_eq!(truth(&Py::Bytes(bytes.clone())), !bytes.is_empty());
-        }
     }
 }

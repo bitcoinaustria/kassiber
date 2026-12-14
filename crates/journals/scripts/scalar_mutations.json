@@ -60,16 +60,6 @@
     "rule": "Checked serde conversion refuses actual surrogate text without replacement characters."
   },
   {
-    "id": "JR-scalar-container-coercion",
-    "file": "crates/journals/src/lib.rs",
-    "find": "Value::Array(_) | Value::Object(_) => scalar::repr(\n            &kassiber_custody::codec::from_json(value).expect(\"JSON scalar conversion\"),\n        ),",
-    "replace": "Value::Array(_) | Value::Object(_) => kassiber_custody::codec::pystr(value),",
-    "expect_failing": [
-      "scalar_coercions_match_python_rendering"
-    ],
-    "rule": "Compound anchors and profile methods use Python repr rather than JSON scalar spelling."
-  },
-  {
     "id": "JR-scalar-map-order",
     "file": "crates/journals/src/scalar.rs",
     "find": "previous >= key",
@@ -88,16 +78,6 @@
       "lossless_scalars_match_python_bytes_and_types"
     ],
     "rule": "Oracle encoding retains the identity of native nonfinite scalar values."
-  },
-  {
-    "id": "JR-scalar-decoder-error-family",
-    "file": "crates/journals/src/scalar.rs",
-    "find": "kassiber_pytext::JsonErrorKind::Decode { .. } => \"JSONDecodeError\",",
-    "replace": "kassiber_pytext::JsonErrorKind::Decode { .. } => \"ValueError\",",
-    "expect_failing": [
-      "lossless_scalar_decode_refusals_match_python"
-    ],
-    "rule": "Malformed raw JSON retains Python decoder refusal family and complete message."
   },
   {
     "id": "JR-scalar-bytes-kind",

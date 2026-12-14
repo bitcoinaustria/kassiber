@@ -36,6 +36,17 @@
       "bodyBoth": "Your own text is back in the composer. Requests made from the other book's pages referred to its data and were cleared.",
       "bodyAttachment": "The file you attached in the other book was removed from this chat."
     },
+    "label": "Queued messages",
+    "held": "Draft · manual send only",
+    "addMessage": "Edit to add a message",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "sendNow": "Send now",
+    "sendNowHelp": "Stop the current answer and send this message now",
+    "sendFirstHelp": "Send this message first",
+    "edit": "Edit message",
+    "remove": "Remove from queue",
+    "moveToFront": "Move to front",
     "bookLoading": {
       "title": "Not sent yet",
       "body": "This book is still loading. Try again in a moment.",
@@ -57,7 +68,6 @@
     "removeAttachmentNamed": "Remove {{filename}}",
     "dropToAttach": "Drop to attach",
     "attachmentUploading": "Attaching…",
-    "attachmentInChat": "Stays with this chat",
     "attachmentLimit": {
       "title": "A chat holds up to {{max}} files",
       "body": "Some files weren't attached. Remove one, or start a new chat for more."
@@ -108,7 +118,7 @@
       },
       "full_access": {
         "label": "Full access",
-        "description": "Never ask. Runs every change without asking, syncs and other network actions included."
+        "description": "Approves changes and network actions automatically. Workbook ownership and private links still need confirmation."
       },
       "notApplied": {
         "title": "Permission mode not changed for this answer",
@@ -140,7 +150,16 @@
     "contextPinned": "Asked about",
     "contextOpen": "Open now",
     "contextChart": "Chart selection",
-    "contextLeftOut": "Left out · click to share"
+    "contextLeftOut": "Left out · click to share",
+    "chatFiles": {
+      "count_one": "{{count}} file in this chat",
+      "count_other": "{{count}} files in this chat",
+      "help": "Files this chat sends with every question",
+      "title": "Files in this chat",
+      "hint": "Sent with every question. Remove one to stop sending it.",
+      "remove": "Remove",
+      "removeNamed": "Remove {{filename}} from this chat"
+    }
   },
   "prompts": {
     "reviewQuarantine": {
@@ -170,6 +189,9 @@
     "generating": "Generating",
     "chatFailed": "Chat failed",
     "stoppedByUser": "Stopped by user.",
+    "paused": "Paused after the round limit. It can pick up where it stopped.",
+    "keepGoing": "Keep going",
+    "keepGoingPrompt": "Keep going: finish the task.",
     "copy": "Copy",
     "copied": "Copied",
     "readAloud": "Read aloud",
@@ -242,7 +264,8 @@
       "next_actions": "next steps"
     },
     "allowed": "Allowed: {{action}}",
-    "denied": "Denied: {{action}}"
+    "denied": "Denied: {{action}}",
+    "note": "Progress note"
   },
   "facts": {
     "asset": "Asset",
@@ -624,6 +647,47 @@
     "continuationDetails": "Continuation details"
   },
   "consent": {
+    "workbook": {
+      "checks": {
+        "no_such_key": "This key reference is missing from the file.",
+        "other_network": "The key belongs to a different Bitcoin network than this book.",
+        "unsupported_script_type": "Use p2pkh, p2sh-p2wpkh, p2wpkh or p2tr for an extended public key.",
+        "script_types_needed": "No address in the file identifies the script type. Choose the type the wallet used.",
+        "script_type_conflict": "The key or descriptor already specifies the script type.",
+        "already_in_book": "The wallet “{{wallet}}” already watches this key.",
+        "overlapping_wallet": "Check for overlap with active or previous wallets. Select only missing branches.",
+        "shares_keys_with_wallet": "Check for shared addresses with “{{wallet}}” to avoid double counting.",
+        "same_wallet_twice": "Two wallets in the plan cover the same branch. Keep only one.",
+        "label_taken": "This wallet name is already in use.",
+        "ambiguous_account": "Several accounts have this name. Use the account code or ID.",
+        "scan_limit": "The scan limit was reached. Check fewer wallets at a time.",
+        "unknown_account": "Choose an existing account in this book.",
+        "wallet_config_refused": "This wallet configuration failed validation.",
+        "checksum_invalid": "The checksum is invalid. Check the original file.",
+        "not_a_valid_descriptor": "The wallet descriptor is invalid.",
+        "not_a_valid_key": "The extended public key is invalid.",
+        "derivation_requires_descriptor": "Use a complete wallet descriptor to watch this derivation path.",
+        "cosigner_key_only": "A single cosigner key is insufficient. Use the complete multisig descriptor.",
+        "not_supported_as_a_wallet": "Kassiber cannot watch this wallet as specified."
+      },
+      "walletTitle": "Add watch-only wallets",
+      "linkTitle": "Keep a document link",
+      "own": "These wallets are mine",
+      "save": "Save link",
+      "ownership": "Confirm only if every wallet listed belongs to you. Kassiber will treat its addresses as yours in future matches and journals. Adding a wallet does not start a sync.",
+      "privacy": "Kassiber will save the entire URL, including any access token, on this transaction. It will not open the link or change the journal.",
+      "hidden": "Show sensitive details to review and confirm.",
+      "host": "Website",
+      "source": "Sheet and cell",
+      "payment": "Payment",
+      "txid": "Transaction hash",
+      "wallet": "Wallet",
+      "account": "Account",
+      "scripts": "Script types",
+      "fingerprint": "Fingerprint",
+      "address": "First receive address",
+      "check": "Check"
+    },
     "arguments": "Arguments",
     "apply": {
       "description": "Review the effects recalculated by Kassiber. This approval covers the complete plan shown below.",

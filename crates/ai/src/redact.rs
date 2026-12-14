@@ -104,6 +104,47 @@ pub fn redact_tool_arguments(value: &Value) -> Value {
     }
 }
 
+/// The paths of the dict keys [`redact_tool_arguments`] blanks in `value`
+/// (`envelope.data.headers`, `rows[].auth_code`), in walk order. The floor
+/// matches substrings, so a result key that merely contains `header`, `auth`,
+/// `token` or `seed` reaches the model as `<redacted>` without any error. A
+/// tool whose result the model has to act on names its keys so this is empty,
+/// and its tests assert that. Nothing below a blanked key is walked: the
+/// floor replaces the whole value.
+pub fn floor_blanked_keys(value: &Value) -> Vec<String> {
+    fn walk(value: &Value, prefix: &str, out: &mut Vec<String>) {
+        match value {
+            Value::Dict(pairs) => {
+                for (key, item) in pairs {
+                    let text = key_text(key);
+                    let name = pyre::lossy(&text);
+                    let path = if prefix.is_empty() {
+                        name
+                    } else {
+                        format!("{prefix}.{name}")
+                    };
+                    if argument_key_is_sensitive(&text) {
+                        out.push(path);
+                    } else {
+                        walk(item, &path, out);
+                    }
+                }
+            }
+            Value::List(items) => {
+                let path = format!("{prefix}[]");
+                for item in items {
+                    walk(item, &path, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, "", &mut out);
+    out.dedup();
+    out
+}
+
 fn scrub_text(text: &str) -> String {
     let Ok(without_urls) = url_pattern()
         .try_replacen(text, 0, REDACTED_URL)

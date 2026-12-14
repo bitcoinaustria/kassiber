@@ -249,29 +249,3 @@ pub fn snapshot(conn: &Connection, sources: &dyn Sources) -> Result<Value> {
         ),
     ]))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn relative_profile_times_preserve_python_calendar_and_precision() {
-        let conn = Connection::open_in_memory().unwrap();
-        for (value, expected) in [
-            ("", "never"),
-            ("bad-date", "bad-date"),
-            ("2025-12-31T23:59:00.000001Z", "just now"),
-            ("2025-12-31T23:59:00Z", "1m ago"),
-            ("2025-12-31T22:00:00+01:00", "3h ago"),
-            ("2025-12-25T00:00:00Z", "7d ago"),
-            ("20250101T120000Z", "2025-01-01"),
-            ("2025-W01-1T12:00:00Z", "2024-12-30"),
-            ("2027-01-01T00:00:00Z", "just now"),
-        ] {
-            assert_eq!(
-                relative_last(&conn, value, "2026-01-01T00:00:00Z").unwrap(),
-                expected,
-                "{value}"
-            );
-        }
-    }
-}

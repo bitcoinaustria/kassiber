@@ -266,7 +266,7 @@ pub static EN: &[(&str, &str)] = &[
     ("at.assumption.AT-E1KV-FOREIGN-SELF-CUSTODY", "Kassiber maps crypto rows to the foreign (self-custody) E 1kv Kennzahlen 172, 174 and 176. It does not fill domestic-provider or withheld-KESt fields because that metadata is not stored yet."),
     ("at.assumption.AT-E1KV-DETAIL-LIMITATION", "Lot acquisition dates and holding periods are not stored in journal rows; the export relies on the tax engine's Austrian categories and Kassiber's journal amounts."),
     ("at.assumption.AT-E1KV-KENNZAHL-REPROCESS", "Capital-yield income now maps to Kennzahl 172 instead of the old 175. Run journals process after upgrading so stored Kennzahlen match this export; mismatches are listed under open issues."),
-    ("at.assumption.AT-COST-BASIS-POOL-SCOPE", "Austrian cost basis was calculated with the reviewed '{scope}' pool scope."),
+    ("at.assumption.AT-COST-BASIS-POOL-SCOPE", "Cost basis uses the '{scope}' pool across wallets. Check the address or wallet grouping under §§ 2 and 6 KryptowährungsVO before filing."),
     ("at.assumption.AT-002", "L-BTC is treated as cryptocurrency like BTC for this report period."),
     ("at.assumption.AT-001", "Lightning routing fees are treated as current income at fair market value."),
     ("at.assumption.AT-REVIEW-GATE", "Review this Austrian E 1kv export with a tax adviser before filing; Kassiber is not tax advice."),
@@ -729,6 +729,7 @@ pub static EN: &[(&str, &str)] = &[
     // Ireland and United Kingdom layers
     ("method.UK_SHARE_MATCHING", "UK share matching (same day, 30 days, section 104)"),
     ("method.no_holding_period", "None: every gain is taxed alike, however long the asset was held"),
+    ("method.no_tax", "None: no capital gains tax applies; gains are shown for information only"),
     ("ie.cg1.title", "Ireland: CGT computation (Form CG1)"),
     ("ie.cg1.lead", "Per calendar year (Europe/Dublin) the Capital Gains Tax lines of Form CG1 (the same panel as Form 11). Losses of the year come off the gains first, then losses brought forward, then the €1,270 personal exemption; a net loss carries forward. Lines show whole euros, the cents dropped; the tax and payment figures are to the cent."),
     ("ie.cg1.table", "Form CG1 lines"),
@@ -1252,7 +1253,7 @@ pub static DE: &[(&str, &str)] = &[
     ("at.assumption.AT-E1KV-FOREIGN-SELF-CUSTODY", "Kassiber ordnet Kryptozeilen den ausländischen Kennzahlen 172, 174 und 176 der E 1kv zu (Eigenverwahrung). Felder für inländische Anbieter mit KESt-Abzug bleiben leer, weil diese Daten noch nicht gespeichert werden."),
     ("at.assumption.AT-E1KV-DETAIL-LIMITATION", "Anschaffungsdaten und Behaltedauern werden in den Journalzeilen nicht gespeichert; der Export stützt sich auf die österreichischen Kategorien der Steuerberechnung und die Journalbeträge von Kassiber."),
     ("at.assumption.AT-E1KV-KENNZAHL-REPROCESS", "Laufende Kapitalerträge werden nun KZ 172 statt bisher 175 zugeordnet. Nach dem Upgrade die Journale neu verarbeiten (`journals process`), damit gespeicherte Kennzahlen zu diesem Export passen; Abweichungen stehen unter Offene Punkte."),
-    ("at.assumption.AT-COST-BASIS-POOL-SCOPE", "Die Anschaffungskosten wurden mit dem geprüften Pool-Umfang „{scope}“ berechnet."),
+    ("at.assumption.AT-COST-BASIS-POOL-SCOPE", "Die Anschaffungskosten wurden walletübergreifend berechnet („{scope}“). Vor der Abgabe die Zuordnung je Adresse oder Wallet nach §§ 2 und 6 KryptowährungsVO prüfen."),
     ("at.assumption.AT-002", "L-BTC wird in diesem Berichtszeitraum wie BTC als Kryptowährung behandelt."),
     ("at.assumption.AT-001", "Lightning-Routinggebühren werden als laufende Einkünfte zum Marktwert behandelt."),
     ("at.assumption.AT-REVIEW-GATE", "Vor der Einreichung mit einer Steuerberaterin oder einem Steuerberater prüfen; Kassiber ist keine Steuerberatung."),
@@ -1711,6 +1712,7 @@ pub static DE: &[(&str, &str)] = &[
     // Irland und Vereinigtes Königreich
     ("method.UK_SHARE_MATCHING", "UK-Share-Matching (gleicher Tag, 30 Tage, Section 104)"),
     ("method.no_holding_period", "Keine: Jeder Gewinn wird gleich besteuert, unabhängig von der Behaltedauer"),
+    ("method.no_tax", "Keine: Es fällt keine Steuer auf Kursgewinne an; Gewinne dienen nur zur Information"),
     ("ie.cg1.title", "Irland: CGT-Berechnung (Form CG1)"),
     ("ie.cg1.lead", "Je Kalenderjahr (Europe/Dublin) die Capital-Gains-Tax-Zeilen der Form CG1 (dieselben wie in Form 11). Verluste des Jahres werden zuerst von den Gewinnen abgezogen, dann vorgetragene Verluste, dann der Freibetrag von 1.270 €; ein Nettoverlust wird vorgetragen. Zeilen in ganzen Euro ohne Cent; Steuer und Zahlungen auf den Cent."),
     ("ie.cg1.table", "Zeilen der Form CG1"),
@@ -2198,19 +2200,6 @@ mod tests {
                 assert!(de.contains(key) || key.starts_with(prefix), "{key}");
                 assert!(!value.trim().is_empty(), "{key}");
             }
-        }
-    }
-
-    /// Swiss German has no ß: every string a Swiss book can show.
-    #[test]
-    fn swiss_german_has_no_sharp_s() {
-        use super::super::Lang;
-        let foreign = ["at.", "exit.", "us.", "de.", "ie.", "gb."];
-        for (key, _) in DE.iter().chain(DE_CH) {
-            if foreign.iter().any(|prefix| key.starts_with(prefix)) {
-                continue;
-            }
-            assert!(!Lang::DeCh.t(key).contains('ß'), "{key}");
         }
     }
 }

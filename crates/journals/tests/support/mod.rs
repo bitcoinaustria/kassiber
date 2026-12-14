@@ -7,6 +7,39 @@ use kassiber_store::rusqlite::{
 };
 use serde_json::{json, Value};
 
+/// These frozen calculations predate the rate-age stamp. Keep their original
+/// current/stale state for the persistence and atomicity tests. Pin the new
+/// stamp explicitly so a subsequent bump still requires review.
+#[allow(dead_code)]
+pub fn rate_age_stamp(dump: &mut Value) {
+    let profiles = &mut dump["profiles"];
+    for field in [
+        "required_journal_semantics_version",
+        "journal_semantics_version",
+    ] {
+        let index = profiles["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|v| v == field)
+            .unwrap();
+        for row in profiles["rows"].as_array_mut().unwrap() {
+            if row[index] == 10 {
+                row[index] = json!(11);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn persistence_cases(data: &str) -> Vec<Value> {
+    let mut cases: Vec<Value> = serde_json::from_str(data).unwrap();
+    for case in &mut cases {
+        rate_age_stamp(&mut case["expected"]);
+    }
+    cases
+}
+
 /// A complete SQLite scalar comparison: distinguish INTEGER from REAL, and
 /// compare every REAL bit. JSON exponent spellings are transport syntax.
 pub fn logical_equal(a: &Value, b: &Value) -> bool {
@@ -195,6 +228,19 @@ pub struct Writes {
     pub fail_at: Option<usize>,
     pub panic_at: Option<usize>,
     pub tables: Vec<&'static str>,
+}
+impl Writes {
+    /// The writes a rollback test injects a failure at: the first and the
+    /// last of every run of writes to one table, so each table's writes
+    /// fail at their start and end without failing at every row.
+    #[allow(dead_code)] // Only the rollback injectors sample.
+    pub fn sampled(&self) -> std::collections::BTreeSet<usize> {
+        let t = &self.tables;
+        (0..t.len())
+            .filter(|&i| i == 0 || i + 1 == t.len() || t[i - 1] != t[i] || t[i + 1] != t[i])
+            .map(|i| i + 1)
+            .collect()
+    }
 }
 impl storage::WriteObserver for Writes {
     fn wrote(&mut self, table: &'static str) -> rusqlite::Result<()> {

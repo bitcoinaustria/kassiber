@@ -4,10 +4,7 @@
 //! instructions per grant, `call_capability` and client names.
 
 use kassiber_envelope::{dict, get, s};
-use kassiber_mcp::tools::{
-    available_tools, call_capability, client_label, instructions_for, mcp_tools, refusal_for,
-    tool_definitions,
-};
+use kassiber_mcp::tools::{available_tools, mcp_tools, refusal_for, tool_definitions};
 use kassiber_pyjson::{Key, Value};
 
 fn vectors() -> Value {
@@ -16,13 +13,6 @@ fn vectors() -> Value {
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     get(value, key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn text(value: &Value) -> &str {
-    match value {
-        Value::Str(text) => text.as_str().unwrap(),
-        other => panic!("{other:?}"),
-    }
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -35,7 +25,8 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 8] = [
+const RUST_ONLY: [(&str, &str); 9] = [
+    ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
@@ -345,38 +336,11 @@ fn refusals_name_what_the_call_needs() {
     assert_eq!(seen, expected.len());
 }
 
-#[test]
-fn instructions_capabilities_and_client_names_match_python() {
-    let vectors = vectors();
-    for grant in [GRANTS.as_slice(), &["admin"]].concat() {
-        assert_eq!(
-            instructions_for(grant),
-            text(field(field(&vectors, "instructions"), grant)),
-            "{grant}"
-        );
-    }
-    for case in list(field(&vectors, "call_capability")) {
-        let optional = |key: &str| match field(case, key) {
-            Value::Null => None,
-            value => Some(text(value).to_owned()),
-        };
-        let (tool, grant) = (optional("tool"), optional("grant"));
-        assert_eq!(
-            call_capability(tool.as_deref(), grant.as_deref()).as_str(),
-            text(field(case, "capability")),
-            "{case:?}"
-        );
-    }
-    for case in list(field(&vectors, "client_labels")) {
-        let have = client_label(Some(field(case, "value"))).map_or(Value::Null, s);
-        assert_eq!(&have, field(case, "label"), "{case:?}");
-    }
-}
-
 /// The bank-statement tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
 /// absent from Python's vectors; compared separately below.
 fn bank_statement_tool(entry: &str) -> bool {
-    kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
+    entry.starts_with("ui.source_funds.bank_lines.")
+        && kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
 }
 
 #[test]

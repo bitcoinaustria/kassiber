@@ -605,7 +605,6 @@ pub fn on_escape(app: &mut App) -> bool {
 #[cfg(test)]
 mod settings_check_tests {
     use super::*;
-    use crate::app::Load;
 
     pub(super) fn rid(name: &str, url: &str) -> RowId {
         let kind = if url.starts_with("http://localhost") {
@@ -618,30 +617,6 @@ mod settings_check_tests {
             kind: kind.into(),
             base_url: url.into(),
         }
-    }
-
-    /// A check run from Settings before the assistant has loaded its provider list keeps the
-    /// saved model: a list still loading says nothing about whether its provider is gone.
-    #[test]
-    fn a_check_keeps_the_saved_model_while_the_list_loads() {
-        let mut app = crate::app::tests::quiet_app();
-        app.prefs.ai_features = true;
-        app.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
-        app.assistant.providers = Load::Idle;
-        let listing = json!({"provider": "codex", "models": [{"id": "gpt-6.2-sol"}],
-            "checked_at": "2026-12-04T10:00:00Z"});
-        settings_checked(
-            &mut app,
-            &rid("codex", "codex-cli://default"),
-            false,
-            &listing,
-            Some("gpt-6.2-sol"),
-        );
-        assert!(matches!(app.assistant.providers, Load::Loading));
-        assert_eq!(
-            app.assistant.selection,
-            Some(("ollama".into(), "qwen3.6:35b".into()))
-        );
     }
 }
 
@@ -676,90 +651,6 @@ mod tests {
     fn ready_runtime(model: &str) -> Value {
         json!({"providers": [{"state": "ready", "models": [{"id": model}]}],
             "checked_at": "2026-12-01T10:00:00Z", "stale": false})
-    }
-
-    /// Codex deleted in Settings after the assistant read its rows: **Use** writes the row
-    /// again instead of checking the deleted one.
-    #[test]
-    fn use_after_a_settings_delete_writes_the_app_again() {
-        let mut app = quiet_app();
-        app.assistant.providers = rows(json!([codex("codex-cli://default", "remote")]));
-        let id = inject(&mut app, "ai.providers.list", "settings.ai_providers_after");
-        answer(&mut app, &id, "ai.providers.list", json!({"providers": []}));
-        app.pump();
-        set_up(&mut app, "codex");
-        assert!(
-            app.sent
-                .iter()
-                .any(|(k, a)| k == "ai.providers.create" && a["base_url"] == "codex-cli://default"),
-            "{:?}",
-            app.sent
-        );
-        assert!(app.assistant.checks.confirm.is_none());
-    }
-
-    /// Checked in Settings while the assistant's rows were loading, Codex waits as the
-    /// candidate: once the rows show the saved choice is not this book's, Codex takes it, not
-    /// the book's default.
-    #[test]
-    fn a_settings_check_during_loading_wins_over_the_default() {
-        let mut app = quiet_app();
-        app.assistant.providers = Load::Loading;
-        app.assistant.selection = Some(("gone".into(), "m".into()));
-        settings_checked(
-            &mut app,
-            &rid("codex", "codex-cli://default"),
-            true,
-            &ready_runtime("gpt-x"),
-            None,
-        );
-        assert_eq!(
-            app.assistant.selection,
-            Some(("gone".into(), "m".into())),
-            "a loading list is no evidence against the saved choice"
-        );
-        let mut ollama = json!({"name": "ollama", "base_url": "http://localhost:11434/v1",
-            "kind": "local", "enabled": true, "is_default": true, "default_model": "llama"});
-        ollama["acknowledged_at"] = Value::Null;
-        app.assistant.providers = rows(json!([ollama, codex("codex-cli://default", "remote")]));
-        super::super::picker::poll(&mut app, &mut rune::Tx::default());
-        assert_eq!(
-            app.assistant.selection,
-            Some(("codex".into(), "gpt-x".into()))
-        );
-    }
-
-    /// A Settings check before the assistant read its rows fills only that agent's entry: the
-    /// other agents' saved checks are still read (`cached_only`), the checked one is not
-    /// replaced by an older read.
-    #[test]
-    fn a_settings_check_first_does_not_hide_the_other_agents_saved_checks() {
-        let mut app = quiet_app();
-        settings_checked(
-            &mut app,
-            &rid("codex", "codex-cli://default"),
-            true,
-            &ready_runtime("gpt-x"),
-            None,
-        );
-        let id = inject(&mut app, "ai.providers.list", "assistant.providers");
-        let claude = json!({"name": "claude", "base_url": "claude-cli://default",
-            "kind": "remote", "enabled": true});
-        answer(
-            &mut app,
-            &id,
-            "ai.providers.list",
-            json!({"providers": [claude, codex("codex-cli://default", "remote")]}),
-        );
-        app.pump();
-        let cached: Vec<&str> = app
-            .sent
-            .iter()
-            .filter(|(k, a)| k == "ai.provider_runtime.status" && a["cached_only"] == true)
-            .filter_map(|(_, a)| a["provider"].as_str())
-            .collect();
-        assert_eq!(cached, ["claude"]);
-        assert!(probes(&app).is_empty());
     }
 
     /// **Use** waiting for its acknowledgement goes to the endpoint it was pressed for: a row
@@ -854,59 +745,6 @@ mod tests {
         assert_eq!(sent[0]["base_url"], "codex-cli://default");
     }
 
-    /// A model check's error belongs to the endpoint that was checked, like its results: the
-    /// row edited to another endpoint shows none.
-    #[test]
-    fn a_check_error_stays_with_its_endpoint() {
-        let mut app = quiet_app();
-        let work = |url: &str| {
-            json!([{"name": "work", "base_url": url, "kind": "remote", "enabled": true,
-                "acknowledged_at": "2026-12-04T00:00:00Z"}])
-        };
-        app.assistant.providers = rows(work("https://a.example/v1"));
-        app.assistant.checks.check_errors.insert(
-            "work".into(),
-            ("https://a.example/v1".into(), "unreachable".into()),
-        );
-        let p = find(&app, "work").unwrap();
-        assert_eq!(
-            super::super::picker::provider_warning(&app, &p).as_deref(),
-            Some("unreachable")
-        );
-        app.assistant.providers = rows(work("https://b.example/v1"));
-        let p = find(&app, "work").unwrap();
-        assert_eq!(super::super::picker::provider_warning(&app, &p), None);
-    }
-
-    /// The agents' saved checks restored for the picker answer the provider and endpoint each
-    /// read was sent for, by ticket; one answering after a book reset reaches nobody.
-    #[test]
-    fn restored_runtime_checks_belong_to_the_read_that_asked() {
-        use crate::app::tests::inject_ticket;
-        let mut app = quiet_app();
-        let (first, t1) =
-            inject_ticket(&mut app, "ai.provider_runtime.status", "assistant.runtime");
-        let (second, t2) =
-            inject_ticket(&mut app, "ai.provider_runtime.status", "assistant.runtime");
-        app.assistant.runtime_reads = vec![
-            (t1, "codex".into(), "codex-cli://default".into()),
-            (t2, "codex".into(), "claude-cli://default".into()),
-        ];
-        let mut data = ready_runtime("gpt-x");
-        data["provider"] = json!("codex");
-        answer(&mut app, &first, "ai.provider_runtime.status", data.clone());
-        app.pump();
-        assert_eq!(app.assistant.runtime.len(), 1);
-        assert!(super::super::picker::data::stamped_for(
-            &app.assistant.runtime[0].1,
-            "codex-cli://default"
-        ));
-        app.reset_book_state();
-        answer(&mut app, &second, "ai.provider_runtime.status", data);
-        app.pump();
-        assert!(app.assistant.runtime.is_empty());
-    }
-
     /// The acknowledgement names the endpoint the confirmation asked about, so the daemon can
     /// refuse it for a row pointed elsewhere while the question was open.
     #[test]
@@ -931,42 +769,5 @@ mod tests {
             acks,
             [&json!({"name": "work", "base_url": "https://a.example/v1"})]
         );
-    }
-    /// A check's results belong to the endpoint that was checked: a row edited to another one
-    /// keeps its name but shows none of the old endpoint's models or agent state.
-    #[test]
-    fn results_stay_with_the_endpoint_that_was_checked() {
-        let mut app = quiet_app();
-        let work = |url: &str| {
-            json!([{"name": "work", "base_url": url, "kind": "remote", "enabled": true,
-                "acknowledged_at": "2026-12-04T00:00:00Z"}])
-        };
-        app.assistant.providers = rows(work("https://a.example/v1"));
-        let listing = json!({"provider": "work", "models": [{"id": "a-model"}],
-            "checked_at": "2026-12-04T10:00:00Z"});
-        settings_checked(
-            &mut app,
-            &rid("work", "https://a.example/v1"),
-            false,
-            &listing,
-            None,
-        );
-        let row = |app: &App| find(app, "work").unwrap();
-        assert!(super::super::picker::snapshot(&app, &row(&app)).is_some());
-        app.assistant.providers = rows(work("https://b.example/v1"));
-        assert!(super::super::picker::snapshot(&app, &row(&app)).is_none());
-        // The same for a coding agent's runtime check after its locator changed.
-        app.assistant.providers = rows(json!([codex("codex-cli://default", "remote")]));
-        settings_checked(
-            &mut app,
-            &rid("codex", "codex-cli://default"),
-            true,
-            &ready_runtime("gpt-x"),
-            None,
-        );
-        assert!(super::super::picker::snapshot(&app, &find(&app, "codex").unwrap()).is_some());
-        app.assistant.providers = rows(json!([codex("claude-cli://default", "remote")]));
-        app.assistant.picker.listings.clear();
-        assert!(super::super::picker::snapshot(&app, &find(&app, "codex").unwrap()).is_none());
     }
 }

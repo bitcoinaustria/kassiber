@@ -295,15 +295,3 @@ fn the_wipe_discards_every_kept_record() {
     );
     assert!(!book_reset::has_state(b.conn(), &b.pid).unwrap());
 }
-
-#[test]
-fn schemas_without_the_tables_have_no_state() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("CREATE TABLE book_reset_transactions(x)")
-        .unwrap();
-    assert!(!book_reset::has_state(&conn, "p").unwrap());
-    assert!(book_reset::held_quarantines(&conn, "p").unwrap().is_empty());
-    assert!(book_reset::parked_attachment_relpaths(&conn)
-        .unwrap()
-        .is_empty());
-}

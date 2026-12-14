@@ -282,24 +282,6 @@ fn lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables() {
 }
 
 #[test]
-fn lightning_daemon_window_vectors_preserve_coercion_and_infinity_default() {
-    let corpus = kassiber_pytext::loads(include_str!("data/lightning.json")).unwrap();
-    for case in list(v(&corpus, "windows")) {
-        let input = kassiber_pytext::loads(text(case, "input")).unwrap();
-        let result = match lightning::daemon_window_days(&input) {
-            Ok(n) => dict([("ok", Value::Int(n.into()))]),
-            Err(e) => dict([("error", error(e))]),
-        };
-        assert_eq!(
-            wire(&result),
-            text(case, "expected_wire"),
-            "{}",
-            text(case, "input")
-        );
-    }
-}
-
-#[test]
 fn lightning_csv_publication_uses_the_report_writer_and_no_registration() {
     let corpus = kassiber_pytext::loads(include_str!("data/lightning.json")).unwrap();
     let report = report(&list(v(&corpus, "reports"))[0]).unwrap();

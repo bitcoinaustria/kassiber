@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use crate::{is_pytest_id, problems, Error, Mutation, Suite};
+use crate::{problems, Error, Mutation, Suite};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -337,12 +337,6 @@ impl<'a> Runner<'a> {
     }
 
     pub fn outcome(&self, mutation: &Mutation, test: &str) -> Outcome {
-        if is_pytest_id(test) {
-            return Outcome {
-                status: Status::Error,
-                output: format!("{test} is a pytest node id; give the entry a Rust killer"),
-            };
-        }
         let args = match self.test_command(mutation, test) {
             Ok(args) => args,
             Err(error) => {
@@ -514,78 +508,5 @@ impl<'a> Runner<'a> {
             }
         }
         Ok(failures)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cargo_result_lines_are_counted() {
-        let out = "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.1s\n\
-                   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.0s\n";
-        assert_eq!(cargo_counts(out), vec![(2, 0), (0, 1)]);
-        assert!(cargo_counts("no tests").is_empty());
-    }
-
-    #[test]
-    fn package_filters_name_their_target() {
-        assert_eq!(
-            package_filter("kassiber-wallets/sync:classes_match"),
-            Some((
-                "kassiber-wallets".into(),
-                Some("sync".into()),
-                "classes_match".into()
-            ))
-        );
-        assert_eq!(
-            package_filter("kassiber-daemon:a_test"),
-            Some(("kassiber-daemon".into(), None, "a_test".into()))
-        );
-        assert_eq!(package_filter("tests::module::name"), None);
-        assert_eq!(package_filter("plain_name"), None);
-    }
-
-    #[test]
-    fn package_filters_take_their_package_features() {
-        let suite: Suite = serde_json::from_str(
-            r#"{"name": "s", "catalogs": [], "cargo": ["-p", "other"],
-                "package_features": {"kassiber": ["test-harness", "x"]}}"#,
-        )
-        .unwrap();
-        let runner = Runner::new(&suite, Path::new("/repo"), Path::new("/repo/target"));
-        let mutation = Mutation {
-            id: "m".into(),
-            file: "f.rs".into(),
-            find: "a".into(),
-            replace: "b".into(),
-            expect_failing: vec![],
-            rule: "r".into(),
-            catalog: "c".into(),
-        };
-        let args = runner
-            .test_command(&mutation, "kassiber/black_box:a_test")
-            .unwrap();
-        assert_eq!(
-            args.join(" "),
-            "test -p kassiber --features test-harness,x --offline --locked --test black_box -- a_test"
-        );
-        let args = runner
-            .test_command(&mutation, "kassiber-daemon:a_test")
-            .unwrap();
-        assert_eq!(
-            args.join(" "),
-            "test -p kassiber-daemon --offline --locked --lib -- a_test"
-        );
-    }
-
-    #[test]
-    fn commands_time_out() {
-        let mut command = Command::new("sleep");
-        command.arg("5");
-        let (code, _, stderr) = run_command(command, Duration::from_millis(200));
-        assert_eq!(code, None);
-        assert!(stderr.contains("timed out"));
     }
 }

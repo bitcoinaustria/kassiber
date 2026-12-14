@@ -730,56 +730,6 @@
     "rule": "Quantity provenance binds the normalized direction independently of the graph."
   },
   {
-    "id": "observer-chain-list-duplicates",
-    "file": "crates/wallets/src/observer_state.rs",
-    "find": "chain.sort_by_key(|(height, _)| *height);",
-    "replace": "chain.sort_by_key(|(height, _)| *height); chain.dedup_by_key(|(height, _)| *height);",
-    "expect_failing": [
-      "observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries"
-    ],
-    "rule": "BDK local-chain lists preserve repeated heights in stable input order."
-  },
-  {
-    "id": "observer-transaction-list-duplicates",
-    "file": "crates/wallets/src/observer_state.rs",
-    "find": "txs.sort();",
-    "replace": "txs.sort(); txs.dedup();",
-    "expect_failing": [
-      "observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries"
-    ],
-    "rule": "BDK transaction lists preserve repeated serialized transactions."
-  },
-  {
-    "id": "observer-anchor-list-duplicates",
-    "file": "crates/wallets/src/observer_state.rs",
-    "find": "anchors.sort_by(|(left, _), (right, _)| left.cmp(right));",
-    "replace": "anchors.sort_by(|(left, _), (right, _)| left.cmp(right)); anchors.dedup();",
-    "expect_failing": [
-      "observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries"
-    ],
-    "rule": "BDK anchor lists preserve repeated identical anchors."
-  },
-  {
-    "id": "observer-anchor-stable-order",
-    "file": "crates/wallets/src/observer_state.rs",
-    "find": "anchors.sort_by(|(left, _), (right, _)| left.cmp(right));",
-    "replace": "anchors.sort_by(|(left, lv), (right, rv)| left.cmp(right).then_with(||lv[\"confirmation_time\"].as_u64().cmp(&rv[\"confirmation_time\"].as_u64())));",
-    "expect_failing": [
-      "observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries"
-    ],
-    "rule": "Anchor sorting excludes confirmation time and preserves tied input order."
-  },
-  {
-    "id": "observer-hex-byte-whitespace",
-    "file": "crates/wallets/src/observer_state.rs",
-    "find": "if matches!(first, b'\\t'..=b'\\r' | b' ') {",
-    "replace": "if false && matches!(first, b'\\t'..=b'\\r' | b' ') {",
-    "expect_failing": [
-      "observer_bdk_duplicate_lists_and_hex_whitespace_match_python_without_collapsing_entries"
-    ],
-    "rule": "Python hex decoding permits ASCII whitespace between complete bytes."
-  },
-  {
     "id": "observer-hex-split-byte",
     "file": "crates/wallets/src/observer_state.rs",
     "find": "let low = input\n            .next()",

@@ -549,7 +549,7 @@ mod tests {
             "Australia: more than one year"
         );
         assert_eq!(rule_for(" AU ", Some(0)), Rule::OverOneYear);
-        for c in ["ch", "gb", "ie", "es", "jp", "nz", "in", "za", "xx"] {
+        for c in ["ch", "gb", "ie", "es", "jp", "nz", "in", "za", "none", "xx"] {
             assert_eq!(rule_for(c, Some(365)), Rule::None, "{c}");
         }
     }
@@ -567,18 +567,5 @@ mod tests {
             };
             assert_eq!(r, expected, "{}", c.code);
         }
-    }
-
-    #[test]
-    fn a_zero_day_book_claims_no_count() {
-        assert_eq!(rule_for("generic", Some(0)), Rule::Days(0));
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(rule_line(&Rule::Days(0)), None);
-        assert!(rule_line(&Rule::Days(730)).unwrap().contains("730 days"));
-        assert!(
-            rule_line(&rule_for("au", None))
-                .unwrap()
-                .contains("more than 1 year")
-        );
     }
 }

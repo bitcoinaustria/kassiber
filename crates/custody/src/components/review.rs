@@ -126,6 +126,8 @@ pub fn matching_output_sats(output: &Value) -> Option<i64> {
     crate::graph::sats(output)
 }
 
+pub use super::time::instant as instant_micros;
+
 pub fn matching_instant(value: &Value) -> Option<f64> {
     time::instant(value).ok().flatten().map(|us| {
         // datetime.timestamp() rounds the complete integer microsecond count.

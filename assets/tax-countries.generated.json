@@ -319,6 +319,34 @@
       "tax_year_editable": false,
       "tax_year_start": "03-01",
       "timezone": "Africa/Johannesburg"
+    },
+    {
+      "code": "none",
+      "default_disposal_order": null,
+      "default_method": "FIFO",
+      "default_pool_scope": "global",
+      "disposal_orders": [],
+      "fiat_currency": null,
+      "long_term": "never",
+      "methods": [
+        "FIFO",
+        "HIFO",
+        "LIFO",
+        "LOFO",
+        "MOVING_AVERAGE"
+      ],
+      "name": {
+        "de": "Keine (kein Steuerwohnsitz)",
+        "en": "None (no tax residence)"
+      },
+      "pool_scopes": [
+        "global",
+        "wallet"
+      ],
+      "preview": false,
+      "tax_year_editable": false,
+      "tax_year_start": "01-01",
+      "timezone": "UTC"
     }
   ],
   "generated": "by crates/tax-countries from its registry; do not edit by hand: run `KASSIBER_UPDATE_TAX_COUNTRIES=1 cargo test -p kassiber-tax-countries`",

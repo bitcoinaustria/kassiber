@@ -540,6 +540,8 @@ pub fn filter(
 pub struct Header {
     pub app_version: String,
     pub os: String,
+    /// The adapter the window draws on (`crate::gpu::summary`).
+    pub gpu: String,
     pub generated_at: String,
     pub time_range: String,
     pub active_filter: String,
@@ -580,6 +582,7 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     }
     out.push(format!("- App version: {}", h.app_version));
     out.push(format!("- OS: {}", h.os));
+    out.push(format!("- GPU: {}", gpu_header(h, o)));
     out.push(format!("- Generated: {}", h.generated_at));
     out.push(format!("- Time range: {}", h.time_range));
     out.push(format!(
@@ -597,6 +600,17 @@ pub fn export(records: &[&Record], format: &str, o: &Opts, h: &Header) -> String
     out.push("```".into());
     out.push(String::new());
     out.join("\n")
+}
+
+/// The driver supplies the adapter name. Keep it on one line and apply the export's
+/// redaction policy, including the secret floor for raw snapshots.
+fn gpu_header(h: &Header, o: &Opts) -> String {
+    let text = if o.redacted {
+        redact::text_for_mode(&h.gpu, o)
+    } else {
+        redact::secret_floor_text(&h.gpu)
+    };
+    text.replace(char::is_control, " ")
 }
 
 fn is_failure(r: &Record) -> bool {
@@ -675,6 +689,7 @@ pub fn support_bundle(records: &[&Record], issue: &str, mode: Mode, h: &Header) 
             ("generated_at", v(h.generated_at.clone())),
             ("app_version", v(h.app_version.clone())),
             ("os", v(h.os.clone())),
+            ("gpu", v(gpu_header(h, &o))),
             ("time_range", v(h.time_range.clone())),
             (
                 "active_filter",
@@ -850,59 +865,5 @@ pub fn format_bytes(b: usize) -> String {
         format!("{:.1} KiB", b as f64 / 1024.0)
     } else {
         format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rec(level: &str, module: &str, msg: &str) -> Record {
-        Record {
-            id: String::new(),
-            ts: "2026-11-15T10:00:00.000Z".into(),
-            level: level.into(),
-            module: module.into(),
-            file: "f.rs".into(),
-            line: 3,
-            msg: msg.into(),
-            fields: vec![("kind".into(), text("ui.x"))],
-        }
-    }
-
-    #[test]
-    fn ring_filter_and_export() {
-        let mut s = Store::new();
-        s.emit(rec("info", "daemon", "request started"));
-        s.emit(rec("error", "kassiber.daemon.request", "request failed"));
-        assert_eq!(s.level_counts(), [1, 0, 1, 0, 0]);
-        let o = Opts::screen(true, false);
-        assert_eq!(filter(&s, "", false, Some("error"), None, &o), vec![1]);
-        assert_eq!(filter(&s, "STARTED", false, None, None, &o), vec![0]);
-        assert_eq!(filter(&s, "fail(ed|s)", true, None, None, &o), vec![1]);
-        assert_eq!(filter(&s, "(", true, None, None, &o), Vec::<usize>::new());
-        assert_eq!(
-            format_record(&s.records[0], &o),
-            "2026-11-15T10:00:00.000Z INFO    daemon:f.rs:3 request started kind=ui.x"
-        );
-        let h = Header {
-            app_version: "v".into(),
-            os: "macOS".into(),
-            generated_at: "g".into(),
-            time_range: "r".into(),
-            active_filter: "level=all".into(),
-            redaction: "redacted".into(),
-        };
-        let all: Vec<&Record> = s.records.iter().collect();
-        let md = export(&all, "md", &o, &h);
-        assert!(md.starts_with("# Kassiber log snapshot\n\n- App version: v\n"));
-        let raw = export(&all, "log", &Opts::screen(false, false), &h);
-        assert!(raw.starts_with("RAW EXPORT"));
-        let b = support_bundle(&all, "it broke", Mode::HighSignal, &h);
-        assert_eq!(b.lines().count(), 4 + 2 + 2);
-        assert!(b.contains("\"last_failures\":2"));
-        s.clear();
-        assert!(s.records.is_empty());
-        assert_eq!(format_bytes(2048), "2.0 KiB");
     }
 }

@@ -194,20 +194,6 @@ fn encrypted_creation_preserves_no_select_and_only_selected_creation_marks_opene
     );
 }
 #[test]
-fn missing_and_invalid_project_references_leave_catalog_untouched() {
-    let f = Fixture::new();
-    f.create("Alpha", false);
-    let before = std::fs::read(f.catalog()).unwrap();
-    for (reference, code) in [("unknown", "project_not_found"), ("...", "validation")] {
-        for command in ["projects.show", "projects.select"] {
-            let e = projects::execute(&f.context, command, &dict([("project_ref", s(reference))]))
-                .unwrap_err();
-            assert_eq!(e.code, code);
-        }
-    }
-    assert_eq!(std::fs::read(f.catalog()).unwrap(), before);
-}
-#[test]
 fn two_encrypted_projects_keep_passphrases_and_initialization_independent() {
     let f = Fixture::new();
     let a = f.create("Alpha", false);

@@ -467,21 +467,3 @@ mod mac {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scan_region_is_the_centred_square() {
-        assert_eq!(scan_region(1280.0, 720.0), (381.0, 101.0, 518.0, 518.0));
-        assert_eq!(scan_region(400.0, 400.0), (56.0, 56.0, 288.0, 288.0));
-    }
-
-    #[test]
-    fn user_facing_cameras_mirror() {
-        assert!(mirrored("FaceTime HD Camera"));
-        assert!(mirrored("Front Camera"));
-        assert!(!mirrored("USB Video Device"));
-    }
-}

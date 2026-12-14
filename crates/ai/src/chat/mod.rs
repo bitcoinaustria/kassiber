@@ -9,8 +9,10 @@ pub mod client;
 pub mod files;
 pub mod history;
 pub mod registry;
+pub mod resume;
 pub mod screen;
 pub mod store;
+mod think;
 pub mod turn;
 
 pub use args::{validate, Validated};

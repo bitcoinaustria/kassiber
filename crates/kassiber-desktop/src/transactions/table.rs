@@ -781,6 +781,15 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     }
     // (key, label key, target)
     let mut loans: Vec<(&str, &str, &'static str)> = Vec::new();
+    let collateral = r.asset != "BTC"
+        || crate::txdetail::collateral::eligible(
+            app,
+            &r.tx_type,
+            r.internal,
+            r.excluded,
+            r.pair.is_some(),
+            Some(r.status),
+        );
     match (&loan, flow) {
         (Some(role), Flow::Outgoing) if role != "loan_principal_repaid" => loans.push((
             "txs-menu-loan-1",
@@ -794,7 +803,9 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
         )),
         (None, Flow::Outgoing) => {
             loans.push(("txs-menu-loan-1", "markPrincipalRepaid", "principal-repaid"));
-            loans.push(("txs-menu-loan-2", "markCollateral", "collateral"));
+            if collateral {
+                loans.push(("txs-menu-loan-2", "markCollateral", "collateral"));
+            }
         }
         (None, Flow::Incoming) => {
             loans.push((
@@ -802,7 +813,9 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
                 "markPrincipalReceived",
                 "principal-received",
             ));
-            loans.push(("txs-menu-loan-2", "markReturned", "returned"));
+            if collateral {
+                loans.push(("txs-menu-loan-2", "markReturned", "returned"));
+            }
         }
         _ => {}
     }
@@ -811,6 +824,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     }
     for (key, label, target) in loans {
         let id = c.clone();
+        let review = r.asset == "BTC" && matches!(target, "collateral" | "returned");
         add(
             &mut p,
             key,
@@ -820,6 +834,11 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
             Box::new(move |e| {
                 let id = id.clone();
                 e.on_press(move |s: &mut App| {
+                    if review {
+                        open_detail(s, &id, "classify");
+                        crate::txdetail::collateral::start(s);
+                        return;
+                    }
                     s.txs.popup = None;
                     s.send(
                         "ui.loans.mark",

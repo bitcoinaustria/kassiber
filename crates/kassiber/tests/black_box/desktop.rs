@@ -105,6 +105,3 @@ pub fn mutating(
 pub fn some(args: Vec<Value>) -> Vec<Option<Value>> {
     args.into_iter().map(Some).collect()
 }
-
-pub const NO_CONTEXT: &str =
-    "DELETE FROM settings WHERE key IN ('context_workspace','context_profile');";

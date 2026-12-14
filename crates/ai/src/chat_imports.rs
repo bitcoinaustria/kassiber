@@ -18,13 +18,19 @@ use kassiber_pyjson::{Key, Value};
 use crate::executor::{assert_scope, Book, ReadHost, Runtime};
 use crate::ToolError;
 
-/// `_IMPORT_ATTACHMENT_REQUEST_FIELDS`.
-const ATTACHMENT_REQUEST_FIELDS: [&str; 5] = [
+/// `_IMPORT_ATTACHMENT_REQUEST_FIELDS`, and where the table is in the file
+/// (`kassiber_wallets::file_import::ledger::Table`): the plan binds these
+/// into its digest, so the apply must send the same ones.
+const ATTACHMENT_REQUEST_FIELDS: [&str; 9] = [
     "wallet",
     "new_wallet",
     "column_map",
     "transfers_only_confirmed",
     "amount_includes_fee",
+    "sheet",
+    "columns_row",
+    "last_row",
+    "non_entry_rows",
 ];
 /// `_IMPORT_ATTACHMENT_EXPECTED_FIELDS`.
 const ATTACHMENT_EXPECTED_FIELDS: [&str; 3] = [
@@ -78,12 +84,26 @@ pub fn import_attachment_for_ai(
     let expected = applying.then(|| expected(arguments, &ATTACHMENT_EXPECTED_FIELDS));
     // `resolve_scope(conn, None, None)` before the import, as Python.
     book.active_profile()?;
-    let payload = book.attachment_import(&source_file, &request, expected.as_ref())?;
-    if crate::executor::full_access(state) {
-        Ok(payload)
+    let payload = match book.attachment_import(&source_file, &request, expected.as_ref()) {
+        Ok(payload) => payload,
+        // A column map naming a column the file lacks lists the file's own.
+        Err(error) => {
+            return Err(crate::file_analysis::name_file_columns(
+                error,
+                state,
+                book,
+                &source_file,
+                &request,
+            ))
+        }
+    };
+    let payload = if crate::executor::full_access(state) {
+        payload
     } else {
-        Ok(withhold_cell_values(&payload))
-    }
+        withhold_cell_values(&payload)
+    };
+    // The plan's column plan under the names the model can read and copy.
+    Ok(crate::file_analysis::for_model(payload))
 }
 
 /// `_chat_document_sessions(runtime)`: a document draft lives with the
@@ -244,11 +264,12 @@ pub fn import_document_for_ai(
 pub const CHANGED_ROWS_WITHHELD: &str = "Some rows look like rows the wallet already holds, under another id or with another amount or fee; their ids and values are withheld from this provider.";
 
 /// `core.attachment_import.withhold_cell_values(payload)`: counts, the column
-/// plan, warnings and blockers stay; dates, amounts and the filename are
-/// values from the file and do not cross to the model, nor does a
-/// changed-rows refusal's example row.
+/// plan, warnings and blockers stay; dates, amounts, the filename and the
+/// name of the sheet that was read are values from the file and do not cross
+/// to the model, nor does a changed-rows refusal's example row.
 pub fn withhold_cell_values(payload: &Value) -> Value {
     let mut projected = payload.clone();
+    crate::file_analysis::withhold_sheet_names(&mut projected);
     if let Some(Value::List(blockers)) = get(payload, "blockers") {
         let blockers = blockers
             .iter()
@@ -581,6 +602,23 @@ mod tests {
             Some(&dict([
                 ("completeness_class", s("manual")),
                 ("warnings", Value::List(vec![s("undated_transactions")])),
+            ]))
+        );
+        // The sheet that was read is named by number only.
+        let located = withhold_values(&dict([(
+            "table",
+            dict([
+                ("sheet", Value::from(2)),
+                ("sheet_name", s("Buchungen Mustermann")),
+                ("columns_row", Value::from(3)),
+            ]),
+        )]));
+        assert_eq!(
+            get(&located, "table"),
+            Some(&dict([
+                ("sheet", Value::from(2)),
+                ("columns_row", Value::from(3)),
+                ("sheet_name_withheld", Value::Bool(true)),
             ]))
         );
         // The attachment keeps its digest; the plan keeps its verdict.

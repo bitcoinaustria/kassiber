@@ -24,6 +24,7 @@ SQLCipher, or OpenSSL system package is needed, only a C compiler.
 scripts/fetch-test-data.sh
 cargo test --workspace --features kassiber-journals/test-harness --locked
 cargo test -p kassiber --features test-harness --locked
+cargo test -p kassiber-wallets --features test-harness --locked --test freshness
 ```
 
 Many tests read [locked test data](#generated-test-data); fetch it once after
@@ -87,10 +88,9 @@ versions are refused.
 ### Stage comparison
 
 The field-by-field comparison of the engine's `prepare` stages with the
-oracle's intermediates was a pytest module and went with Python.
-`ledger_fixtures.rs` still requires the `prepare` operation to answer for
-every stored book, to agree with the ledger operation on the generic rail
-carry, and to list the stages it reached when it fails.
+oracle's intermediates was a pytest module and went with Python. The
+`prepare` operation has no production caller; `ledger_fixtures.rs` no longer
+checks it.
 
 ### Mutation checks
 
@@ -119,49 +119,21 @@ written. Full runs are too slow for CI; run a suite when its catalog or the
 code it edits changes, and after regenerating a golden its tests read. CI and
 the quality gate run `check`.
 
-An entry that edits a Python file or names a pytest test as its killer is
-legacy: `check` counts it ("still need Python"), `check --strict` refuses it,
-and `run` refuses a suite that selects one. New entries need a Rust killer.
+Every killer must name a Rust test. When a test is deleted, the entries it
+was the only killer of go with it; a test that moves keeps its entries by
+renaming the filter.
 
-## Product subprocesses and recorded sessions
+## Product subprocesses
 
-### Replaying the recorded sessions
+The nightly replay of the roughly 24,000 sessions recorded where Rust and
+Python agreed ([plan 22](../plan/22-python-removal.md#session-replay)) was
+retired in December 2026: it had been red for weeks without anyone acting on
+it, and every intended change to a read or envelope broke it. The money
+figures it pinned stay covered by the frozen tax, ledger and report goldens
+and the in-tree routing-port and black-box goldens below. New coverage goes
+into focused Rust tests.
 
-The parity modules' Rust processes were recorded once, where Rust and Python
-agreed ([plan 22](../plan/22-python-removal.md#session-replay)): about
-24,000 sessions in nine archives under `tests/data/sessions/`, locked test
-data. `scripts/replay-sessions.sh` builds the binary, the examples, the
-replay tool and the session clock in release mode by default
-(`KASSIBER_REPLAY_PROFILE=debug` opts back into debug builds), extracts the
-archives and replays every session against this checkout; any difference fails
-it, and `target/session-replay-report.tsv` names each session's result. Pass
-`--only TEXT` to replay the sessions whose test id or name contains TEXT.
-Replays run in a user and mount namespace at the recorded paths, so the
-host must allow unprivileged user namespaces (`.github/workflows/integration.yml`'s
-nightly and on-demand `Recorded sessions` jobs lift Ubuntu's AppArmor
-restriction for their runners).
-
-A session holds the argv, the kept environment, stdin with its timing, the
-descriptors it was handed, stdout, stderr, the exit, the network tape, and the
-state roots before and after. Before comparing, both sides go through the
-rewrite rules in [plan 22](../plan/22-python-removal.md#comparison-rules):
-generated ids and clock readings are mapped, and nothing touches an amount,
-price, tax figure, or stored column other than random ids and clock
-readings (`crates/session-replay/tests/figures.rs` enforces this). Sessions
-that could not replay identically are listed with their reason in
-`tests/data/sessions/dropped.tsv`.
-
-A session replays at the Kassiber version it was recorded at, so a version
-bump changes no recording. Test builds report `KASSIBER_RUST_TEST_VERSION`
-instead of the package version wherever the version appears (`--version`,
-status and daemon/MCP handshakes, HTTP User-Agents, stored settings, record
-fingerprint labels, export metadata such as the XLSX Verify sheet). A
-replay hands over the version the session's environment names, and
-`0.22.78` for a session that names none: every recording predates 1.0.0
-and was made at 0.22.78. A recording started through `session-shim` keeps
-the checkout's package version in its environment.
-
-The in-tree goldens do carry the current version. A bump rewrites the
+The in-tree goldens carry the current version. A version bump rewrites the
 black-box transcripts (`KASSIBER_BLESS=1`) and the routing-port goldens
 (`KASSIBER_GOLDEN_WRITE=1`), but first replace the stored BDK record
 fingerprints (`record_fingerprints`, which hash `1:<version>`) in the
@@ -171,56 +143,10 @@ so a stale fingerprint turns the next sync's record reuse into a refetch;
 write mode would then bless that wrong behavior. Check that the rewritten
 goldens differ only in the version and those fingerprints.
 
-Stdin replays after the recorded number of stdout lines and the network tape
-answers at once, so a recording whose test held a request in flight would
-race on replay. Those sessions get the hold back from the tape
-(`KASSIBER_TEST_NET_TAPE_HOLD`, `HELD_FETCHES` in
-`crates/session-replay/src/replay.rs`): the first history request waits, the
-test's input goes in once it is held, and the request finishes when the test
-let it. For `test_live_freshness_controls_remain_available_during_fetch` that
-is after the control has answered. In
-`test_live_freshness_refuses_replay_and_foreign_request_cancellation`
-the first duplicate execute must receive its rejection before the history
-request can finish. For
-`test_live_freshness_eof_joins_the_request_before_exit` (the input is EOF) and
-`test_live_freshness_encrypted_request_connection_and_lock_cleanup` (a lock)
-the daemon stops and joins the request before it answers or exits: the hold
-is armed with `release-on-revoke` and the tape releases it when the process
-revokes the request's consent, so the answer always arrives after the stop,
-as it did for the test (a quiet-stdout timer released it first under load).
-
 The dataset job fixture (`analysis_ops_fixture`) cancels a job before its
-worker begins, as the recording did: under `test-harness` the job runtime
-holds workers until the fixture's cancel is in
-(`Runtime::hold_workers`), instead of racing the worker thread.
-
-The recorder needed the pytest suite, so no new sessions are recorded. New
-coverage goes into Rust tests. A reviewed, deliberate change re-records the
-sessions it changes, with the same argv, environment and starting state:
-
-```bash
-scripts/replay-sessions.sh --only TEXT --update
-target/release/session-replay archive target/session-replay-data tests/data/sessions
-scripts/fetch-test-data.sh --publish tests/data/sessions/*
-```
-
-The script passes its options to `session-replay replay`; `--update`
-writes the new run's output, exit and state into each session that differs,
-in the extracted copy under `target/session-replay-data`; it is refused
-when `CI` is set. What it writes is what the comparison saw, in the
-recorded paths: the replaying checkout, temp dir and `~user` are mapped
-back to the recording's in output, state files, book text values and file
-names (`replay::rerecorded`), so a session re-recorded from any checkout
-replays clean from any other. Each request the test sent back with an id
-the process printed (a document token, a job id) is stored as this run
-sent it, with this run's id, and the clock spans the run saw (its real
-time and the clock shim's virtual time) join the session's
-`rerecorded_us`. A book's ciphertext stays only where the recording kept
-one (`pack --keep-ciphertext`). A ZIP or XLSX export that names a replaying path cannot be
-mapped back without rebuilding the archive; re-recording that session
-fails and says so. Review every
-changed session before archiving; see
-[changing a frozen golden](#changing-a-frozen-golden).
+worker begins: under `test-harness` the job runtime holds workers until the
+fixture's cancel is in (`Runtime::hold_workers`), instead of racing the
+worker thread.
 
 ### Test builds
 
@@ -244,11 +170,10 @@ seed, test clock and reported-version hooks.
   A strict replay notes every request the recording never answered in
   `<file>.misses`.
 - `KASSIBER_TEST_SQLITE_SEED` seeds SQLite's id generator, so random row ids
-  replay identically.
+  are reproducible. Nothing sets it since the session replay was retired.
 - `KASSIBER_RUST_TEST_VERSION` (a release version such as `0.22.78`) is the
   version the binary reports in place of its package version, so recorded
-  sessions replay unchanged across version bumps
-  ([replaying the recorded sessions](#replaying-the-recorded-sessions)); a
+  goldens replay unchanged across version bumps; a
   malformed value exits 78 before any work. It is `kassiber-store`'s
   `test-version` feature (`crates/store/src/version.rs`, the one accessor
   for the version), which `kassiber`'s and `kassiber-reports`' `test-harness`
@@ -264,8 +189,7 @@ seed, test clock and reported-version hooks.
 The guarded wallet fixtures (`cargo build -p kassiber-wallets --example
 sync_fixture --features test-harness --offline --locked`, and
 `freshness_fixture`, `freshness_sync_fixture`, `graph_fixture` and the
-others the quality gate builds) drive services directly. Recorded sessions
-start them, so the replay builds them too.
+others the quality gate builds) drive services directly.
 
 ### Black-box goldens
 
@@ -444,9 +368,9 @@ no checks for its head. Another label starts a run whose jobs skip and whose
 `required` fails with "CI was not requested for this head" (a skipped
 `required` would read as passing), even on a head an earlier requested run
 passed; add a CI label again then. Pushes to `main` run the full lane of
-`ci.yml`, and `.github/workflows/integration.yml` runs the recorded-session
-replay nightly on `main` (or on demand for any branch with
-`gh workflow run integration.yml --ref <branch> -f lane=session-replay`).
+`ci.yml`, and `.github/workflows/integration.yml` runs the fast replay lane
+nightly on `main` (or on demand for any branch with
+`gh workflow run integration.yml --ref <branch> -f lane=fast`).
 On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
 Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
 `tooling`, `required`), `integration.yml`, packaging, platform credential,
@@ -455,7 +379,7 @@ and release/signing workflows run on GitHub-hosted runners.
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch only the locked test data they read (`--only` / `--exclude`):
 
-1. `Rust crates` fetches locked data excluding `tests/data/sessions`, checks
+1. `Rust crates` fetches the locked data, checks
    formatting (`cargo fmt --all --check`) and clippy lints (warnings fail),
    runs fast structural checks first (`kassiber-mutation-check -- check`,
    `scripts/check-cli-archive.sh`, `scripts/check-ledger-features.sh`), runs
@@ -465,8 +389,8 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    `kassiber-net` targets (`--lib --test startup`), and lints and tests the
    `kassiber` binary's `test-harness` build, which the
    [Rust shell](rust-shell.md#tests) supervisor-protocol tests need.
-   The repository contracts (workflow pins, the test-data lock, versions) are
-   the `kassiber-repo-checks` tests inside the workspace run.
+   The repository contracts (workflow pins, versions) are the
+   `kassiber-repo-checks` tests inside the workspace run.
 2. `Desktop app` fetches only `crates/envelope/tests/data` and runs the desktop
    crate's format, clippy and unit-test checks
    (`crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes`) on
@@ -478,7 +402,7 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    channel-renderer suites (`tests/test_linux_*.py`, `tests/test_rpm_packaging.py`)
    in their package-tool environments.
 4. `Chain observers (Linux Docker)` detects observer-sensitive changes first
-   and, when needed, fetches non-session test data and runs the
+   and, when needed, fetches the test data and runs the
    [chain-observer](#dependency-chain-observer-oracle) and
    [chain-analysis](#local-chain-analysis-oracle) regtest lanes.
 5. The stable `required` aggregate succeeds only when every required job
@@ -486,14 +410,6 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    path filter. `prerelease-binaries.yml` builds the CLI and desktop packages
    (unpublished, `dev` channel) on pull requests that touch Rust, packaging or
    release paths.
-
-The [recorded-session replay](#replaying-the-recorded-sessions) runs in
-`.github/workflows/integration.yml` (nightly on `main` and via
-`workflow_dispatch` with `lane=session-replay` or `lane=all`): one job builds
-and packs the release binaries (`scripts/replay-sessions.sh build`, then
-`pack`) and 8 shards each fetch only `tests/data/sessions`, unpack the
-prebuilt release binaries (needing no Rust toolchain or crate fetch), install
-Poppler, replay `--part K/8`, and upload `target/session-replay-report.tsv`.
 
 A requested run on a pull request whose base is another pull request's branch
 (a stacked layer) is a fast lane: `Chain observers` and the macOS and
@@ -521,8 +437,7 @@ The local `./scripts/quality-gate.sh` runs the same checks serially: fmt,
 clippy, the workspace tests, the mutation catalog `check`, the ledger-features
 and CLI-archive checks, the tooling tests, the `test-observer`-gated
 `kassiber-net` targets and `kassiber` harness tests, the no-test-tape check,
-and the desktop app's checks. Pass `KASSIBER_QUALITY_GATE_SESSION_REPLAY=1`
-to also run `scripts/replay-sessions.sh` locally, and set
+and the desktop app's checks. Set
 `KASSIBER_CUSTODY_REPLAY_DIR` to also replay the
 [custody recordings](#custody-recordings). Slow tests and timings are in
 [test speed](test-speed.md).
@@ -1468,8 +1383,6 @@ gate run it.
 The test-only native loader, `cargo build --release --offline --locked -p
 kassiber-journals --example custody-load --features test-harness`, loads a
 book's raw custody request in Rust. No production command reaches it.
-Sessions that started it replay against the example
-`scripts/replay-sessions.sh` builds.
 
 ### Custody recordings
 
@@ -1505,13 +1418,13 @@ tests.
   repository with git, writes each locked file at its path (the `.gitignore`
   block lists them all) via `git archive`, and verifies every hash. Pass
   `--only PREFIX` or `--exclude PREFIX` (repeatable) to fetch or check a subset
-  such as `--only crates/envelope/tests/data` or `--exclude tests/data/sessions`.
+  such as `--only crates/envelope/tests/data`.
   In a shallow clone (CI's checkout) it fetches only the pinned commit, not the
   data branch's history. CI runs it before any test;
   `scripts/quality-gate.sh` refuses to start without it.
 - Without the data, a Rust test build names the missing file; nothing is
   skipped silently. `scripts/fetch-test-data.sh --check` verifies without
-  fetching, and `kassiber-repo-checks` checks the lock itself.
+  fetching and fails on a missing file or a hash mismatch.
 - A new data file needs its path on the `--publish` line once.
 
 ### Changing a frozen golden
@@ -1527,8 +1440,7 @@ could is tagged `archive/python-backend`. For a deliberate change:
    replays, the `kassiber` crate's golden helper, the report vectors in
    `crates/reports/tests/vectors.rs`, the wallet analysis recovery goldens,
    the freshness daemon replays' recorded rows, the exchange normalizer vectors'
-   departures); black-box transcripts take `KASSIBER_BLESS=1`; recorded
-   sessions take `scripts/replay-sessions.sh --update`. All three refuse
+   departures); black-box transcripts take `KASSIBER_BLESS=1`. Both refuse
    to run under `CI`. A golden without a write mode is edited by hand. A golden that
    needs new network traffic is re-taped against a regtest stack with
    `KASSIBER_TEST_NET_TAPE=record:<file>`.

@@ -13,7 +13,6 @@ use std::str::FromStr;
 pub(super) mod history;
 
 /// Binance.com spot trading launched in July 2017; Python reads from there.
-const START_MS: &str = "1498867200000";
 const START: u64 = 1_498_867_200_000;
 const DAY: u64 = 86_400_000;
 /// A window that is still full at this span cannot be read completely.
@@ -55,6 +54,24 @@ fn logged(path: &str) {
 #[cfg(not(test))]
 fn logged(_path: &str) {}
 
+#[cfg(test)]
+thread_local! {
+    /// A test's history `(start, end)` in ms, in place of Binance's launch
+    /// and now, so its window walks stay a few reads long.
+    pub(super) static SPAN: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The history a sync reads, `(start, end)` in ms: from Binance's launch
+/// until now.
+fn span() -> Result<(u64, u64), AppError> {
+    #[cfg(test)]
+    if let Some(span) = SPAN.get() {
+        return Ok(span);
+    }
+    let end = u64::try_from(now()?.as_millis()).map_err(|_| limit())?;
+    Ok((START, end))
+}
+
 /// What the balance check compares: the spot account's BTC, free plus locked
 /// in open orders (`GET /api/v3/account`); Funding, Earn and other wallets
 /// are not in it.
@@ -85,14 +102,14 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
 };
 
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
-    let end = now()?.as_millis().to_string();
+    let (start, end) = span()?;
     let mut reads = Reads {
         client,
+        start,
         pages: 0,
         rows: 0,
     };
-    let fiat = reads.fiat(&end)?;
-    let end: u64 = end.parse().map_err(|_| limit())?;
+    let fiat = reads.fiat(end)?;
     let btc = [("coin", "BTC")];
     let deposits = reads.offset("/sapi/v1/capital/deposit/hisrec", end, Duration::ZERO, &btc)?;
     let withdrawals = reads.offset(
@@ -159,9 +176,9 @@ fn balance(client: &Client<'_>) -> Result<Balance, AppError> {
 }
 
 /// `[start, end]` windows of at most `span` milliseconds, oldest first,
-/// from Binance's launch to `end`.
-fn windows(end: u64, span: u64) -> Vec<(u64, u64)> {
-    let (mut windows, mut start) = (vec![], START);
+/// from `start` (Binance's launch) to `end`.
+fn windows(start: u64, end: u64, span: u64) -> Vec<(u64, u64)> {
+    let (mut windows, mut start) = (vec![], start);
     while start <= end {
         let stop = (start + span - 1).min(end);
         windows.push((start, stop));
@@ -227,6 +244,8 @@ fn unpaged(path: &str, field: &str) -> AppError {
 /// The bounded windowed reads of one sync.
 struct Reads<'a, 'b> {
     client: &'a Client<'b>,
+    /// Where every history starts (Binance's launch).
+    start: u64,
     pages: usize,
     rows: usize,
 }
@@ -249,8 +268,9 @@ impl Reads<'_, '_> {
     /// Card and bank buys: pages of 500 (Binance's most) until the answer's
     /// `total` is read. An answer without a `total`, or one that ends
     /// before it, refuses.
-    fn fiat(&mut self, end: &str) -> Result<Py, AppError> {
+    fn fiat(&mut self, end: u64) -> Result<Py, AppError> {
         const PATH: &str = "/sapi/v1/fiat/payments";
+        let (start, end) = (self.start.to_string(), end.to_string());
         let mut rows = vec![];
         for page in 1.. {
             let number = page.to_string();
@@ -258,8 +278,8 @@ impl Reads<'_, '_> {
                 PATH,
                 &[
                     ("transactionType", "0"),
-                    ("beginTime", START_MS),
-                    ("endTime", end),
+                    ("beginTime", start.as_str()),
+                    ("endTime", end.as_str()),
                     ("page", number.as_str()),
                     ("rows", "500"),
                 ],
@@ -310,7 +330,7 @@ impl Reads<'_, '_> {
         filter: &[(&str, &str)],
     ) -> Result<Py, AppError> {
         let mut rows = vec![];
-        for (start, stop) in windows(end, 89 * DAY) {
+        for (start, stop) in windows(self.start, end, 89 * DAY) {
             let mut offset = 0usize;
             loop {
                 let (start, stop, at) = (start.to_string(), stop.to_string(), offset.to_string());
@@ -352,7 +372,10 @@ impl Reads<'_, '_> {
         filter: &[(&str, &str)],
     ) -> Result<Py, AppError> {
         let mut rows = vec![];
-        let mut pending: Vec<(u64, u64)> = windows(end, how.span).into_iter().rev().collect();
+        let mut pending: Vec<(u64, u64)> = windows(self.start, end, how.span)
+            .into_iter()
+            .rev()
+            .collect();
         while let Some((start, stop)) = pending.pop() {
             let limit = how.limit.to_string();
             let (from, to) = (start.to_string(), stop.to_string());

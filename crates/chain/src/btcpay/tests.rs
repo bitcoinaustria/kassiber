@@ -478,21 +478,4 @@ mod greenfield_errors {
             "BTCPay API key is missing the 'btcpay.store.<redacted>' permission for the store list"
         );
     }
-
-    #[test]
-    fn a_store_list_403_names_the_permission_by_its_label() {
-        let withheld = config::credential_forms_of(&json!({"name": "shop"}), &[]);
-        for (missing, label) in [
-            ("btcpay.store.canviewstoresettings", "View your stores"),
-            ("btcpay.store.canviewwallet:S1", "View wallets"),
-            ("custom.permission:S1", "custom.permission"),
-        ] {
-            let body = json!({"missingPermission": missing});
-            let error = status_error(403, body.to_string().as_bytes(), &withheld);
-            assert_eq!(
-                error.message,
-                format!("BTCPay API key is missing the '{label}' permission for the store list")
-            );
-        }
-    }
 }

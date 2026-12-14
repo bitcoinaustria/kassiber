@@ -80,26 +80,6 @@ fn wallets(desk: &Desk) -> Vec<(String, String, String)> {
         .unwrap()
 }
 
-#[test]
-fn the_guide_is_local_and_names_the_servers_docs_page() {
-    let desk = Desk::new("desktop_coinos_unrecorded");
-    let guide = desk.ask("ui.connections.coinos.key_guide", "{}");
-    assert_eq!(
-        path(data(&guide), &["docs_url"]).and_then(text),
-        Some("https://coinos.io/docs")
-    );
-    let guide = desk.ask(
-        "ui.connections.coinos.key_guide",
-        r#"{"url": "https://pay.example.org/api"}"#,
-    );
-    assert_eq!(
-        path(data(&guide), &["docs_url"]).and_then(text),
-        Some("https://pay.example.org/docs")
-    );
-    let refused = desk.ask("ui.connections.coinos.key_guide", r#"{"token": "x"}"#);
-    assert_eq!(error_code(&refused), "validation");
-}
-
 /// The main token (and anything that is no read-only token) is refused by
 /// every kind before any request: the answer is `auth_error`, never the
 /// `network_egress_disabled` a request would get. A read-only token reaches

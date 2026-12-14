@@ -6,6 +6,8 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 pub const KINDS: &[&str] = &[
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.backup.export",
     "ui.backup.preview",
     "ui.backup.apply",
@@ -233,6 +235,9 @@ pub trait Host {
     fn unlocked(&self) -> bool;
     fn fingerprint(&self) -> Result<Fingerprint>;
     fn summary(&self) -> Result<Value>;
+    fn checkpoint_counts(&self) -> Result<Value> {
+        Err(checkpoint_error())
+    }
     fn export(&mut self, output: &Path, passphrase: &str) -> Result<Value>;
     fn ensure_owner(&mut self) -> Result<()>;
     // The active desktop lease stays held until this guard is dropped.
@@ -293,6 +298,30 @@ impl Sessions {
             ));
         }
         match kind {
+            "ui.backup.checkpoints" => {
+                checkpoint::inventory(host.data_root()).map_err(|_| checkpoint_error())
+            }
+            "ui.backup.checkpoint_remove" => {
+                if string(args, "confirm") != Some("DELETE") {
+                    return Err(AppError::new(
+                        "backup_confirmation_required",
+                        "Confirm deleting the restore point",
+                    ));
+                }
+                let id = string(args, "checkpoint_id").ok_or_else(checkpoint_error)?;
+                let durable =
+                    checkpoint::remove(host.data_root(), id).map_err(|_| checkpoint_error())?;
+                self.clear();
+                let mut reply = dict([("removed", Value::Bool(true))]);
+                if !durable {
+                    kassiber_envelope::set(
+                        &mut reply,
+                        "warning",
+                        s("checkpoint_directory_sync_failed"),
+                    );
+                }
+                Ok(reply)
+            }
             "ui.backup.export" => {
                 let path = string(args, "path")
                     .map(Path::new)
@@ -322,16 +351,28 @@ impl Sessions {
             }
             "ui.backup.preview" => {
                 self.clear();
-                let archive = string(args, "path")
-                    .map(Path::new)
-                    .filter(|p| p.is_absolute())
-                    .ok_or_else(|| AppError::new("missing_backup", "Choose a backup file"))?;
+                let checkpoint_id = string(args, "checkpoint_id");
+                let path;
+                let archive = if let Some(id) = checkpoint_id {
+                    path = checkpoint::resolve(host.data_root(), id)
+                        .map_err(|_| checkpoint_error())?;
+                    path.as_path()
+                } else {
+                    string(args, "path")
+                        .map(Path::new)
+                        .filter(|p| p.is_absolute())
+                        .ok_or_else(|| AppError::new("missing_backup", "Choose a backup file"))?
+                };
                 let prepare = || -> Result<Preview> {
-                    let imported = import(
-                        archive,
-                        Some(secret(args, "backup_passphrase_secret")?),
-                        None,
-                    )?;
+                    let outer = if checkpoint_id.is_some() {
+                        secret(args, "database_passphrase_secret")?
+                    } else {
+                        secret(args, "backup_passphrase_secret")?
+                    };
+                    let imported = import(archive, Some(outer), None)?;
+                    if let Some(id) = checkpoint_id {
+                        checkpoint::verify(&imported.manifest, host.data_root(), id)?;
+                    }
                     let db = imported.staging().join(DATABASE);
                     if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)? {
                         return Err(AppError::new(
@@ -354,7 +395,10 @@ impl Sessions {
                         ));
                     }
                     // Validate summaries before retaining the capability.
-                    let incoming = summary(&conn)?;
+                    let mut incoming = summary(&conn)?;
+                    if checkpoint_id.is_some() {
+                        kassiber_envelope::set(&mut incoming, "counts", checkpoint::counts(&conn)?);
+                    }
                     conn.close().map_err(|(_, e)| sql_error(e))?;
                     let target = host.fingerprint()?;
                     let digest = digest_tree(&imported.staging())?;
@@ -380,12 +424,25 @@ impl Sessions {
                     .map_err(service::restore_error)?
                     .into_iter()
                     .filter(|(_, p)| p.exists())
-                    .map(|(name, _)| s(name))
+                    .map(|(name, path)| {
+                        if name.starts_with(DATABASE) {
+                            s(path.file_name().and_then(|n| n.to_str()).unwrap_or(name))
+                        } else {
+                            s(name)
+                        }
+                    })
                     .collect();
+                let mut target = host.summary().map_err(|_| invalid_backup())?;
+                if checkpoint_id.is_some() {
+                    kassiber_envelope::set(&mut target, "counts", host.checkpoint_counts()?);
+                    if host.fingerprint()? != preview.target {
+                        return Err(stale());
+                    }
+                }
                 let result = dict([
                     ("token", s(preview.token.as_str())),
                     ("target_data_root", text(&preview.target.root)),
-                    ("target", host.summary().map_err(|_| invalid_backup())?),
+                    ("target", target),
                     ("incoming", preview.incoming.clone()),
                     (
                         "attachments_files",
@@ -498,6 +555,13 @@ fn secret<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
             "Both backup and database passphrases are required",
         )),
     }
+}
+
+fn checkpoint_error() -> AppError {
+    AppError::new(
+        "checkpoint_unavailable",
+        "This restore point is unavailable",
+    )
 }
 
 fn invalid_backup() -> AppError {

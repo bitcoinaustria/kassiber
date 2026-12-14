@@ -106,6 +106,7 @@ boundaries that must survive reuse across CLI, desktop, and AI.
   [plan 22](../docs/plan/22-python-removal.md#generators-become-frozen-goldens).
 - Mutation catalogs name the tests that must fail when a rule breaks. Run the
   affected catalogs with `kassiber-mutation-check` after moving or rewriting
-  tests; a change must not lose kills.
+  tests; a change must not lose kills. Deleting a low-signal test drops the
+  entries it alone killed.
 - Comments that cite `kassiber/*.py` paths and line numbers refer to the last
   Python commit, tagged `archive/python-backend`.

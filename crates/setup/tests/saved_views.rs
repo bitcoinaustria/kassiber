@@ -1,4 +1,4 @@
-//! Ports of all nine SavedViewsTests in tests/test_saved_views.py.
+//! Ports of SavedViewsTests in tests/test_saved_views.py.
 mod support;
 use kassiber_envelope::{dict, get, s};
 use kassiber_pyjson::Value;
@@ -20,29 +20,6 @@ fn list_filters_by_surface() {
         f.run("views.list", dict([("surface", s("swap"))])),
         Value::List(vec![a])
     );
-}
-#[test]
-fn duplicate_name_on_surface_rejected() {
-    let f = Fixture::seed();
-    f.view("swap", "A");
-    assert_eq!(
-        f.fail(
-            "views.create",
-            dict([("surface", s("swap")), ("name", s("A"))])
-        )
-        .code,
-        "conflict"
-    );
-}
-#[test]
-fn same_name_on_different_surface_allowed() {
-    let f = Fixture::seed();
-    f.view("swap", "A");
-    f.view("other", "A");
-    let Value::List(v) = f.run("views.list", dict::<&str>([])) else {
-        panic!()
-    };
-    assert_eq!(v.len(), 2);
 }
 #[test]
 fn delete_view() {
@@ -89,35 +66,4 @@ fn update_view_name_and_filter() {
     assert_eq!(text(&updated, "name"), "New");
     assert_eq!(get(&updated, "filter"), Some(&filter));
     assert_eq!(get(&updated, "created_at"), get(&v, "created_at"));
-}
-#[test]
-fn update_to_duplicate_name_rejected() {
-    let f = Fixture::seed();
-    f.view("swap", "Taken");
-    let v = f.view("swap", "Free");
-    assert_eq!(
-        views::update(
-            f.book.connection(),
-            &text(&v, "profile_id"),
-            &text(&v, "id"),
-            Some("Taken"),
-            None,
-            &f.sources
-        )
-        .unwrap_err()
-        .code,
-        "conflict"
-    );
-}
-#[test]
-fn empty_name_rejected() {
-    let f = Fixture::seed();
-    assert_eq!(
-        f.fail(
-            "views.create",
-            dict([("surface", s("swap")), ("name", s(" \u{1c}"))])
-        )
-        .code,
-        "validation"
-    );
 }

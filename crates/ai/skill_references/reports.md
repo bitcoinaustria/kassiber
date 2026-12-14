@@ -174,6 +174,13 @@ Prefer these rows over summing `capital-gains` output manually.
 
 ## Capital gains
 
+Read the active policy with `ui.profiles.settings`. Pass `pool` (global
+or wallet) and optionally `method` to compare realized gains on processed
+inputs. Explain the year deltas as changes in gross realized gains.
+Tax due depends on separate rules. This read cannot save or activate a
+scenario. Austrian filing calculations still pool across wallets. Ask
+the user to verify their address or wallet boundaries before filing.
+
 Generic books offer global or per-wallet cost basis. For Austrian books,
 `ui.profiles.snapshot` exposes `disposalOrder` and `allowedDisposalOrders`.
 `taxable_first` (default) consumes Neu first in a mixed wallet.
@@ -251,6 +258,15 @@ a Spanish asesor fiscal or a Japanese 税理士 before filing.
   Hard forks cost zero; airdrops and lost coins are quarantined. The full
   report is in Japanese and adds the NTA calculation sheet per coin and
   year, the return figures (第一表 雑・その他) and review flags.
+
+## No tax residence
+
+Books with `tax_country=none` belong to someone with no tax residence: no
+capital gains are taxed. Their gains are computed for information only;
+never present them as taxable or as a filing figure, and do not judge
+whether the user really has no tax residence. `reports capital-gains` and
+`reports summary` show the informational gains; `reports exit-tax` is
+refused.
 
 ## Austrian E 1kv
 

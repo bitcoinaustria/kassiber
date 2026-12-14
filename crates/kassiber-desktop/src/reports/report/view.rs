@@ -215,7 +215,7 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 }
 
 /// The page header in the sibling pages' pattern (Journals, Transfers): the period select on
-/// the left, the running export's status beside it; the page's actions live in the Files card.
+/// the left, the running export's status beside it and a link to the book-wide simulation.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
@@ -267,7 +267,41 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
     if locked {
         left = left.child(lc::inline_status(tk, t("reports:page.exporting")));
     }
-    lc::page_header(tk, left, None)
+    let settings = w::button(
+        tk,
+        "rep-book-settings",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::SLIDERS_HORIZONTAL),
+        &t("settings:nav.section.book.label"),
+        !locked,
+    )
+    .on_press(|a: &mut App| crate::settings::open_section(a, "book"));
+    let optimisation = w::button(
+        tk,
+        "rep-optimisation",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::FLASK_CONICAL),
+        &t("reports:sale.advanced"),
+        !locked,
+    )
+    .on_press(crate::reports::books::settings::optimisation::open);
+    let actions = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .flex_wrap()
+        .child(optimisation)
+        .child(settings);
+    if page_width(app, cx, tk) < tk.r(40.0) {
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(left)
+            .child(actions.w_full())
+    } else {
+        lc::page_header(tk, left, Some(actions))
+    }
 }
 
 /// `TaxCountryPreviewNotice`: `rounded-md border px-3 py-2 text-xs leading-5`.
@@ -416,13 +450,24 @@ fn metrics(
     if r.gain.abs() >= 0.005 {
         gain = gain.ink(gain_ink(tk, r.gain, true));
     }
+    let action = t("reports:sale.open");
     gain = if provisional {
-        gain.line_with(provisional_label.clone(), Some(amber), false)
-            .help(format!("{provisional_help} {includes}."))
+        gain.line_with(
+            format!("{provisional_label} · {action}"),
+            Some(amber),
+            false,
+        )
+        .help(format!("{provisional_help} {includes}."))
+    } else if parts.is_empty() {
+        gain.line(format!("{action}  ↗"))
     } else {
-        gain.line(includes).line_keep_whole(amounts)
+        gain.line(format!("{action} · {includes}"))
+            .line_keep_whole(amounts)
     };
-    stats.push(gain);
+    stats.push(gain.button(
+        format!("{} · {action}", t("transactions:tax.gainLoss")),
+        crate::reports::books::settings::sale::open_report,
+    ));
     if let Some((amount, progressive, notes)) = &r.tax {
         let value = amount
             .map(|c| money(c / 100.0))

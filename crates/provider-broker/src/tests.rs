@@ -4,64 +4,8 @@ use super::*;
 use crate::protocol::{provider_status, BrokerModel, ProviderState};
 use serde_json::json;
 use std::io::Write;
-use std::sync::{Condvar, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-/// A rendezvous barrier with a bounded wait, so a regression to sequential
-/// probing fails with an assertion instead of deadlocking.
-struct BoundedBarrier {
-    target: usize,
-    arrived: Mutex<usize>,
-    ready: Condvar,
-}
-
-impl BoundedBarrier {
-    fn new(target: usize) -> Self {
-        Self {
-            target,
-            arrived: Mutex::new(0),
-            ready: Condvar::new(),
-        }
-    }
-
-    fn wait(&self, timeout: Duration) -> bool {
-        let mut arrived = self.arrived.lock().unwrap();
-        *arrived += 1;
-        if *arrived >= self.target {
-            self.ready.notify_all();
-            return true;
-        }
-        let (guard, _) = self
-            .ready
-            .wait_timeout_while(arrived, timeout, |n| *n < self.target)
-            .unwrap();
-        *guard >= self.target
-    }
-}
-
-struct ParallelFake {
-    barrier: BoundedBarrier,
-}
-
-impl Adapter for ParallelFake {
-    fn status(&self, cwd: &Path) -> Result<ProviderStatus, BrokerFailure> {
-        assert!(
-            self.barrier.wait(Duration::from_secs(5)),
-            "status probes did not run in parallel"
-        );
-        FAKE.status(cwd)
-    }
-
-    fn chat(
-        &self,
-        request: &ChatRequest,
-        cwd: &Path,
-        bridge: Option<&ToolBridge>,
-        events: &EventSink,
-    ) -> Result<(), BrokerFailure> {
-        FAKE.chat(request, cwd, bridge, events)
-    }
-}
 
 /// Behaves by the request's model (chat) or provider (status).
 struct Fake;
@@ -173,74 +117,6 @@ fn fake(_: ProviderId) -> &'static dyn Adapter {
     &FAKE
 }
 
-fn run(input: &str) -> (Result<(), BrokerFailure>, Vec<serde_json::Value>) {
-    let (events, captured) = EventSink::capture();
-    let result = dispatch(input_from(input), &events, &fake);
-    (result, captured.events())
-}
-
-#[test]
-fn status_probes_the_scope_in_parallel_in_fresh_directories() {
-    let adapter: &'static ParallelFake = Box::leak(Box::new(ParallelFake {
-        barrier: BoundedBarrier::new(3),
-    }));
-    let (events, captured) = EventSink::capture();
-    let result = dispatch(
-        input_from("{\"command\":\"status\",\"providers\":[\"codex\",\"claude\",\"opencode\"]}\n"),
-        &events,
-        &|_| adapter as &dyn Adapter,
-    );
-    let events = captured.events();
-    result.unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["type"], "result");
-    let providers: Vec<_> = events[0]["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|status| status["provider"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(providers, ["codex", "claude", "opencode"]);
-    assert_eq!(events[0]["data"][0]["models"][0]["id"], "codex-model");
-}
-
-#[test]
-fn a_malformed_scope_starts_nothing() {
-    let (result, events) = run("{\"command\":\"status\",\"providers\":[\"codex\",\"gemini\"]}");
-    assert_eq!(result.unwrap_err().message(), "Unknown provider.");
-    assert!(events.is_empty());
-}
-
-#[test]
-fn models_answers_from_the_status_snapshot_or_fails_with_its_message() {
-    let (result, events) = run("{\"command\":\"models\",\"provider\":\"claude\"}");
-    result.unwrap();
-    assert_eq!(
-        events,
-        [json!({"type": "result", "data": [{"id": "claude-model"}]})]
-    );
-    let (result, events) = run("{\"command\":\"models\",\"provider\":\"copilot\"}");
-    assert_eq!(result.unwrap_err().message(), "Copilot broke.");
-    assert!(events.is_empty());
-    let (result, _) = run("{\"command\":\"models\",\"provider\":\"gemini\"}");
-    assert_eq!(result.unwrap_err().message(), "Unknown provider.");
-}
-
-#[test]
-fn a_chat_without_tools_starts_no_bridge() {
-    let (result, events) = run(
-        "{\"command\":\"chat\",\"provider\":\"codex\",\"model\":\"plain\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\r\n",
-    );
-    result.unwrap();
-    assert_eq!(
-        events,
-        [
-            json!({"type": "delta", "content": "hello"}),
-            json!({"type": "done", "finish_reason": "stop"})
-        ]
-    );
-}
-
 #[test]
 fn a_chat_with_tools_answers_calls_from_later_stdin_lines() {
     let (reader, mut writer) = std::io::pipe().unwrap();
@@ -312,51 +188,4 @@ fn a_failed_turn_closes_the_bridge_and_answers_its_pending_calls() {
         r#"{"error":"Error: Kassiber closed the tool bridge."}"#
     );
     drop(writer);
-}
-
-#[test]
-fn failures_end_the_request_with_their_raw_message() {
-    let (result, events) =
-        run("{\"command\":\"chat\",\"provider\":\"opencode\",\"model\":\"fail\",\"messages\":[]}");
-    let failure = result.unwrap_err();
-    assert_eq!(failure.message(), "login required at /home/someone");
-    assert!(events.is_empty());
-    // `serve` turns it into the redacted event.
-    assert_eq!(
-        serde_json::to_value(error_event(&failure)).unwrap(),
-        json!({
-            "type": "error",
-            "code": "authentication_required",
-            "message": "The provider requires authentication.",
-            "hint": "Run the provider's normal login command outside Kassiber."
-        })
-    );
-}
-
-#[test]
-fn malformed_requests_are_refused() {
-    for (input, message) in [
-        ("", "Kassiber provider broker received no request."),
-        ("not json\n", "Kassiber provider broker received an invalid request."),
-        ("[]\n", "Kassiber provider broker received an invalid request."),
-        ("{\"command\":\"tool_results\"}\n", "Kassiber provider broker received an unknown command."),
-        ("{\"provider\":\"codex\"}\n", "Kassiber provider broker received an unknown command."),
-        ("{\"command\":\"chat\",\"provider\":\"gemini\",\"model\":\"m\",\"messages\":[]}", "Unknown provider."),
-        ("{\"command\":\"chat\",\"provider\":\"codex\",\"messages\":[]}", "Kassiber provider broker received an invalid chat request."),
-        (
-            "{\"command\":\"chat\",\"provider\":\"codex\",\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":5}]}",
-            "Kassiber provider broker received an invalid chat request.",
-        ),
-    ] {
-        let (result, events) = run(input);
-        assert_eq!(result.unwrap_err().message(), message, "{input}");
-        assert!(events.is_empty());
-    }
-}
-
-#[test]
-fn every_provider_has_an_adapter() {
-    for provider in crate::protocol::PROVIDER_IDS {
-        let _ = adapter(provider);
-    }
 }

@@ -607,7 +607,7 @@ pub(crate) fn encrypt_with_observer(
         secret_literal.as_str()
     ));
     source.execute_batch(&attach).map_err(map_sqlite_error)?;
-    source.execute_batch(&format!("PRAGMA encrypted.cipher_compatibility=4; PRAGMA encrypted.kdf_iter=256000; PRAGMA encrypted.cipher_page_size=4096; PRAGMA encrypted.auto_vacuum={vacuum};")).map_err(map_sqlite_error)?;
+    source.execute_batch(&format!("PRAGMA encrypted.cipher_compatibility=4; PRAGMA encrypted.kdf_iter={}; PRAGMA encrypted.cipher_page_size=4096; PRAGMA encrypted.auto_vacuum={vacuum};", crate::kdf_iter())).map_err(map_sqlite_error)?;
     source
         .query_row("SELECT sqlcipher_export('encrypted')", [], |_| Ok(()))
         .map_err(map_sqlite_error)?;
@@ -972,6 +972,9 @@ mod tests {
 
     #[test]
     fn failed_empty_publication_retains_an_inspectable_candidate() {
+        // The failure points, not the KDF, are under test: a one-iteration
+        // KDF keeps ten container builds cheap.
+        let _kdf = crate::low_kdf();
         for point in [
             "empty.before_candidate_create",
             "empty.after_candidate_create",
@@ -1091,6 +1094,8 @@ mod tests {
     }
     #[test]
     fn every_publication_failure_retains_verified_recoverable_state() {
+        // As above: the boundaries are under test, not the KDF.
+        let _kdf = crate::low_kdf();
         for point in [
             "encryption.after_export",
             "encryption.after_verified_sync",

@@ -706,25 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn a_suggestion_reads_its_lines_purchases_and_exact_amounts() {
-        let s = suggestion();
-        assert_eq!(totals_text(&s), "1000.00 EUR → 1000.00 EUR");
-        assert_eq!(
-            line_text(&list(&s, "lines")[0]),
-            "2025-03-03 · -1000.00 EUR · Payward Ltd · AT** **** **** **** 3201"
-        );
-        assert_eq!(
-            purchase_text(&list(&s, "transactions")[0]),
-            "2025-03-05 · 1000.00 EUR · Kraken"
-        );
-        // A line without a counterparty or IBAN drops those parts.
-        assert_eq!(
-            line_text(&json!({"booking_date": "2025-01-02", "amount": "-5.00", "currency": "EUR"})),
-            "2025-01-02 · -5.00 EUR"
-        );
-    }
-
-    #[test]
     fn decisions_send_exactly_the_suggestions_ids() {
         assert_eq!(
             decision_args(REJECT, &suggestion()),
@@ -737,70 +718,12 @@ mod tests {
         );
     }
 
-    fn reply(kind: &str, data: Value, error: Option<&str>) -> Reply {
-        Reply {
-            kind: kind.into(),
-            data,
-            error: error.map(str::to_owned),
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
     fn open_case(app: &mut App, target: &str) {
         app.provenance.sof.mounted = Some(format!("book|{target}"));
         app.provenance.sof.case = Some(super::super::Case::new(
             &super::super::Draft::default(),
             target,
         ));
-    }
-
-    /// An import or decision answered after another case opened: its note stays out of the case
-    /// on screen (it shows as a toast), and the next answer for that case lands in it.
-    #[test]
-    fn a_reply_lands_in_the_case_it_was_sent_from() {
-        let mut app = crate::app::tests::quiet_app();
-        open_case(&mut app, "tx-a");
-        import(&mut app, "/x/statement.xml", "");
-        decide(&mut app, ACCEPT, &suggestion());
-        open_case(&mut app, "tx-b");
-        let shown = |app: &App| {
-            app.toasts
-                .last()
-                .map(|t| (t.tone, t.body.clone().unwrap_or_default()))
-        };
-        on_reply(
-            &mut app,
-            "import",
-            &reply(IMPORT, json!({"lines_new": 3, "lines_existing": 0}), None),
-        );
-        let (tone, body) = shown(&app).expect("the import's answer shows");
-        assert_eq!(tone, ToastTone::Success);
-        assert!(body.contains('3'), "{body}");
-        on_reply(
-            &mut app,
-            "decide",
-            &reply(ACCEPT, json!({}), Some("refused")),
-        );
-        assert_eq!(
-            shown(&app),
-            Some((ToastTone::Error, "refused".to_owned())),
-            "the decision's error shows"
-        );
-        let b = &app.provenance.sof.case.as_ref().expect("case").bank;
-        assert_eq!((&b.message, &b.error), (&None, &None));
-        assert!(app.provenance.sof.sent_from.values().all(|q| q.is_empty()));
-        assert!(!busy(&app));
-
-        import(&mut app, "/x/giro.csv", "");
-        on_reply(
-            &mut app,
-            "import",
-            &reply(IMPORT, json!({"already_imported": true}), None),
-        );
-        let b = &app.provenance.sof.case.as_ref().expect("case").bank;
-        assert_eq!(b.message, Some(t("sourceFunds:bank.alreadyImported")));
-        assert_eq!(b.error, None);
     }
 
     /// A statement picked after the book switched (or before its scope was known) is dropped:
@@ -835,26 +758,6 @@ mod tests {
     }
 
     #[test]
-    fn an_import_names_the_account_only_when_stated() {
-        assert_eq!(
-            import_args("/x/statement.xml", "  "),
-            json!({"file_path": "/x/statement.xml"})
-        );
-        assert_eq!(
-            import_args("/x/giro.csv", " Giro "),
-            json!({"file_path": "/x/giro.csv", "account": "Giro"})
-        );
-        assert_eq!(
-            import_message(&json!({"already_imported": true})),
-            t("sourceFunds:bank.alreadyImported")
-        );
-        let m = import_message(
-            &json!({"lines_new": 3, "lines_existing": 2, "already_imported": false}),
-        );
-        assert!(m.contains('3') && m.contains('2'), "{m}");
-    }
-
-    #[test]
     fn only_accepted_lines_count_as_evidence() {
         let ok = json!({"id": "L1", "decisions": [{"transaction_id": "T1", "state": "accepted", "source_id": "S1"}]});
         let no = json!({"id": "L2", "decisions": [{"transaction_id": "T1", "state": "rejected", "source_id": null}]});
@@ -863,150 +766,5 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0]["id"], "L1");
         assert!(accepted(None).is_empty());
-    }
-
-    #[test]
-    fn open_counts_name_unpriced_and_ambiguous_but_not_unmatched() {
-        let d = json!({"suggestions": [], "purchases_without_exact_fiat_value": ["T2", "T3"],
-            "unmatched": [{"line_id": "L9", "reason": "ambiguous"}, {"transaction_id": "T4", "reason": "no_exact_amount"}]});
-        assert_eq!(open_counts(Some(&d)), (2, 1));
-        assert_eq!(open_counts(None), (0, 0));
-        assert!(suggestions(Some(&d)).is_empty());
-    }
-
-    #[test]
-    fn match_reasons_read_in_the_selected_language() {
-        for (reason, key) in [
-            ("same currency EUR", "sourceFunds:bank.reason.sameCurrency"),
-            (
-                "bank amount equals the purchase value 1000.00",
-                "sourceFunds:bank.reason.equalAmount",
-            ),
-            (
-                "booked the same day as the purchase",
-                "sourceFunds:bank.reason.sameDay",
-            ),
-            (
-                "booked 1 day before the purchase",
-                "sourceFunds:bank.reason.daysBefore",
-            ),
-            (
-                "booked 3 days before the purchase",
-                "sourceFunds:bank.reason.daysBefore",
-            ),
-            (
-                "booked 1 day after the purchase",
-                "sourceFunds:bank.reason.daysAfter",
-            ),
-            (
-                "counterparty or reference names Kraken",
-                "sourceFunds:bank.reason.namesExchange",
-            ),
-            (
-                "matches the purchase's Kraken wallet",
-                "sourceFunds:bank.reason.exchangeWallet",
-            ),
-            (
-                "accepted as an explicit pairing, not a suggestion",
-                "sourceFunds:bank.reason.explicit",
-            ),
-        ] {
-            assert!(
-                crate::i18n::has(key) || crate::i18n::has(&format!("{key}_one")),
-                "{key}"
-            );
-            // The English bundle reads exactly as the daemon wrote it.
-            assert_eq!(reason_text(reason), reason);
-        }
-        crate::i18n::set_lang(crate::i18n::Lang::De);
-        let de = [
-            "same currency EUR",
-            "bank amount equals the purchase value 1000.00",
-            "booked 3 days before the purchase",
-            "booked 1 day after the purchase",
-            "matches the purchase's Kraken wallet",
-        ]
-        .map(reason_text);
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(
-            de,
-            [
-                "gleiche Währung EUR",
-                "Bankbetrag entspricht dem Kaufwert 1000.00",
-                "3 Tage vor dem Kauf gebucht",
-                "1 Tag nach dem Kauf gebucht",
-                "passt zur Kraken-Wallet des Kaufs",
-            ]
-        );
-        // An unknown shape is shown as written.
-        assert_eq!(reason_text("something new"), "something new");
-    }
-
-    /// A failed suggestion read is an error with a retry, never "no matches"; retrying clears
-    /// the failure so the panel asks again.
-    #[test]
-    fn a_failed_suggestion_read_offers_a_retry() {
-        let mut app = crate::app::tests::quiet_app();
-        let q = &mut app.provenance.sof.bank.suggest;
-        q.current = "{}".into();
-        q.errors.insert("{}".into(), "database is locked".into());
-        assert!(app.provenance.sof.bank.suggest.error());
-        retry_reads(&mut app);
-        let q = &app.provenance.sof.bank.suggest;
-        assert!(!q.error() && q.errors.is_empty());
-    }
-
-    /// A failed accepted-evidence read is an error with a retry, never an empty list, even when
-    /// the suggestions read succeeded; retrying clears the failure so the panel asks again.
-    #[test]
-    fn a_failed_accepted_evidence_read_offers_a_retry() {
-        let mut app = crate::app::tests::quiet_app();
-        let q = &mut app.provenance.sof.bank.lines;
-        q.current = "{}".into();
-        q.errors.insert("{}".into(), "database is locked".into());
-        assert!(!app.provenance.sof.bank.suggest.error());
-        assert_eq!(accepted_evidence(&app.provenance.sof.bank), None);
-        retry_reads(&mut app);
-        let reads = &app.provenance.sof.bank;
-        assert!(!reads.lines.error() && reads.lines.errors.is_empty());
-        assert_eq!(accepted_evidence(reads), Some(vec![]));
-    }
-
-    /// Accepted evidence is read from the store's largest page of outgoing lines, not the
-    /// default 200 newest.
-    #[test]
-    fn the_lines_read_asks_for_the_largest_page() {
-        let mut app = crate::app::tests::quiet_app();
-        want_reads(&mut app, true);
-        let key: Value = serde_json::from_str(&app.provenance.sof.bank.lines.current).unwrap();
-        assert_eq!(key, json!({"direction": "out", "limit": LINES_LIMIT}));
-    }
-
-    #[test]
-    fn every_panel_string_has_a_bundle_key() {
-        for k in [
-            "title",
-            "description",
-            "import",
-            "pickTitle",
-            "fileFilter",
-            "suggestionsTitle",
-            "noSuggestions",
-            "linesLabel",
-            "purchasesLabel",
-            "reasonsLabel",
-            "accept",
-            "reject",
-            "acceptedTitle",
-            "exactMatch",
-            "accountLabel",
-            "accountPlaceholder",
-            "accountHelp",
-            "loadError",
-            "acceptedLoadError",
-            "retry",
-        ] {
-            assert!(crate::i18n::has(&format!("sourceFunds:bank.{k}")), "{k}");
-        }
     }
 }

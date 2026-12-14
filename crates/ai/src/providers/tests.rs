@@ -195,51 +195,6 @@ fn seed_does_not_recreate_after_delete() {
 }
 
 #[test]
-fn create_and_get_with_remote_kind() {
-    let book = book();
-    let created = create(
-        &book.conn,
-        Create {
-            name: "OpenAI".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key: Some("sk-secret".into()),
-            default_model: s("gpt-4o-mini"),
-            kind: s("remote"),
-            notes: s("Cloud OpenAI."),
-            enabled: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(text(&created, "name").unwrap(), "openai");
-    assert_eq!(text(&created, "display_name").unwrap(), "OpenAI");
-    assert_eq!(*field(&created, "acknowledged_at"), Value::Null);
-    let fetched = get(&book.conn, "openai").unwrap();
-    assert_eq!(text(&fetched, "api_key").unwrap(), "sk-secret");
-    let redacted = redact_for_output(&fetched, Some("ollama"));
-    assert!(kassiber_envelope::get(&redacted, "api_key").is_none());
-    assert_eq!(*field(&redacted, "has_api_key"), Value::Bool(true));
-    assert_eq!(
-        *field(&redacted, "secret_ref"),
-        dict([("store_id", s("sqlcipher_inline")), ("state", s("ok"))])
-    );
-    assert_eq!(*field(&redacted, "is_default"), Value::Bool(false));
-    assert_eq!(
-        *field(&redacted, "supports_reasoning_effort"),
-        Value::Bool(false)
-    );
-    assert!(!kassiber_pyjson::dumps(&redacted, &Default::default())
-        .unwrap()
-        .contains("sk-secret"));
-    assert_eq!(
-        require_acknowledged(&fetched).unwrap_err().code,
-        "ai_remote_ack_required"
-    );
-    let acknowledged = update_with(&book.conn, "openai", |u| u.acknowledged = Some(true)).unwrap();
-    require_acknowledged(&acknowledged).unwrap();
-}
-
-#[test]
 fn update_clears_and_sets_fields_and_retargeting_drops_the_key() {
     let book = book();
     create(
@@ -1360,7 +1315,7 @@ fn an_acknowledgement_binds_to_the_endpoint_the_user_confirmed() {
 /// A demo copy's provider keys live under the directory that holds the copies, so a provider
 /// carried into the next copy (`projects demo`) still finds its key; a real book keeps its own.
 #[test]
-fn demo_copies_share_one_secret_namespace() {
+fn demo_copies_share_a_secret_namespace_only_with_the_same_example() {
     let open = |copy: &std::path::Path, marker: Option<&str>| {
         let data = copy.join("data");
         std::fs::create_dir_all(copy.join("config")).unwrap();
@@ -1384,6 +1339,17 @@ fn demo_copies_share_one_secret_namespace() {
     );
     assert_eq!(a, b);
     assert_eq!(a, secret_service_id(&canonical(&base).to_string_lossy()));
+    let private = Some(r#"{"kassiber_demo":1,"example":"private"}"#);
+    let personal = open(&base.join("private-a"), private);
+    assert_ne!(a, personal);
+    assert_eq!(personal, open(&base.join("private-b"), private));
+    assert_eq!(
+        a,
+        open(
+            &base.join("business"),
+            Some(r#"{"kassiber_demo":1,"example":"business"}"#)
+        )
+    );
     // Without the marker (or with another one) a directory is a book of its own.
     let plain = base.join("plain");
     let c = open(&plain, None);

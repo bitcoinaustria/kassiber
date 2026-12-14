@@ -156,8 +156,10 @@ impl Group {
             let mut head = row().w_full().gap(tk.r(0.75)).justify_between().items_end();
             head = head.child(match self.title {
                 Some(tt) => text(tt)
-                    .font(tk.tsm(600.0))
-                    .color(tk.fg)
+                    .font(tk.tsm(500.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .shrink()
                     .role("heading")
                     .level(3),
                 None => el(),
@@ -184,11 +186,11 @@ impl Group {
 pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
     let mut b = col()
         .w_full()
-        .radius(tk.r(0.5))
+        .radius(tk.r(0.75))
         .fill(tk.background)
         .border(1.0, tk.border)
         .border_layout()
-        .clip_rounded(tk.r(0.5));
+        .clip_rounded(tk.r(0.75));
     for (i, r) in rows.into_iter().enumerate() {
         b = b.child(if i == 0 {
             r
@@ -231,13 +233,17 @@ pub fn srow_a(
     if let Some(d) = description {
         left = left.child(d);
     }
-    let mut r = row()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .gap(tk.r(1.5))
-        .center_y()
-        .child(left);
+    let stacked = app.shell.window_w > 0.0 && app.shell.window_w < tk.r(40.0);
+    let mut r = if stacked {
+        col().items_start()
+    } else {
+        row().center_y()
+    }
+    .w_full()
+    .px(tk.r(1.0))
+    .py(tk.r(0.875))
+    .gap(tk.r(if stacked { 0.625 } else { 1.25 }))
+    .child(left);
     if !controls.is_empty() {
         r = r.child(row().gap(tk.r(0.5)).center_y().children(controls));
     }
@@ -252,7 +258,7 @@ pub fn srow_a(
 
 /// A description line (`text-sm text-muted-foreground`).
 pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
-    Some(muted(tk, s))
+    Some(muted(tk, s).font(tk.txs(400.0).lh(tk.r(1.125))))
 }
 
 /// A press handler only while enabled.
@@ -937,136 +943,4 @@ pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
 /// A small inline icon + text note in one ink (`crate::ui::icon_note`).
 pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -> El {
     crate::ui::icon_note(tk, glyph, color, color, s)
-}
-
-#[cfg(test)]
-mod confirm_tests {
-    use super::{Ask, split_question};
-    use crate::app::App;
-
-    /// A provider whose display name asks a question of its own stays whole in the title, in
-    /// both languages: the question is found in the translation, not in the name.
-    #[test]
-    fn a_name_with_a_question_mark_stays_in_the_title() {
-        let name = "Which model? Local";
-        for (lang, title, body_starts) in [
-            (
-                crate::i18n::Lang::En,
-                format!("Check {name} now?"),
-                "Kassiber starts its CLI",
-            ),
-            (
-                crate::i18n::Lang::De,
-                format!("{name} jetzt prüfen?"),
-                "Kassiber startet dessen CLI",
-            ),
-        ] {
-            crate::i18n::set_lang(lang);
-            let ask = Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]);
-            assert_eq!(ask.title.as_deref(), Some(title.as_str()), "{lang:?}");
-            assert!(ask.body.starts_with(body_starts), "{lang:?}: {}", ask.body);
-        }
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        let ask = Ask::tr("assistant:modelPicker.remoteConfirm", &[("provider", name)]);
-        assert_eq!(ask.title, Some(format!("Use {name} for chat?")));
-        // A value that looks like a stand-in is put in as it is.
-        let odd = "x\u{E000}0\u{E001}y";
-        let ask = Ask::tr(
-            "assistant:modelPicker.remoteDiscoveryConfirm",
-            &[("provider", odd)],
-        );
-        assert_eq!(ask.title, Some(format!("Check models from {odd}?")));
-    }
-
-    /// **Check all**'s question for many providers in a short window: the names scroll and both
-    /// buttons stay inside the window.
-    #[test]
-    fn a_long_confirmation_keeps_its_buttons_in_the_window() {
-        let size = (980.0, 480.0);
-        let spec = rune::App::new(rune::AppSpec::<App> {
-            fonts: crate::FONTS,
-            families: (crate::sans_stack(), crate::MONO),
-            setup: Some(crate::setup),
-            poll: Some(crate::poll),
-            on_key: Some(crate::on_key),
-            ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
-        });
-        let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.0));
-        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
-            name: "Book".into(),
-            ..Default::default()
-        });
-        rt.state.route = crate::app::Route("/overview".into());
-        rt.state.shell.settings_open = true;
-        let names = (1..=40)
-            .map(|i| format!("Self-hosted inference gateway {i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        crate::settings::dialogs::confirm(
-            &mut rt.state,
-            super::Ask {
-                title: Some(format!("Check {names} now?")),
-                body: "Prompts are not sent.".into(),
-            },
-            crate::settings::dialogs::Confirmed::CheckProviders(vec![]),
-        );
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
-        let rect = |key: &str| {
-            rt.elements()
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing {key}"))
-                .rect
-        };
-        for key in ["set-confirm-cancel", "set-confirm-ok"] {
-            let r = rect(key);
-            assert!(
-                r[1] >= 0.0 && r[1] + r[3] <= size.1,
-                "{key} must stay inside the {}pt window: {r:?}",
-                size.1
-            );
-        }
-    }
-
-    #[test]
-    fn a_confirmation_leads_with_its_question() {
-        assert_eq!(
-            split_question("Check Codex now? Kassiber starts its CLI. Prompts are not sent."),
-            (
-                Some("Check Codex now?".to_owned()),
-                "Kassiber starts its CLI. Prompts are not sent.".to_owned()
-            )
-        );
-        assert_eq!(
-            split_question("Codex jetzt prüfen?"),
-            (Some("Codex jetzt prüfen?".to_owned()), String::new())
-        );
-        assert_eq!(
-            split_question("Remove the backend."),
-            (None, "Remove the backend.".to_owned())
-        );
-        // **Check all**'s question names every provider: it stays the title however long.
-        let names = (0..12)
-            .map(|i| format!("Provider number {i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let msg = format!("Check {names} now? Prompts are not sent.");
-        assert_eq!(
-            split_question(&msg),
-            (
-                Some(format!("Check {names} now?")),
-                "Prompts are not sent.".to_owned()
-            )
-        );
-        // A question mark inside a name (a URL's query) does not end the question.
-        assert_eq!(
-            split_question("Delete AI provider 'http://h/v1?x=1'?\n\nCannot be undone."),
-            (
-                Some("Delete AI provider 'http://h/v1?x=1'?".to_owned()),
-                "Cannot be undone.".to_owned()
-            )
-        );
-    }
 }

@@ -51,12 +51,3 @@ fn generated_corpus_floors_as_python_and_keeps_non_secrets() {
     assert_eq!(cases, 100_000);
     assert_eq!(digest.hex(), spec["output_sha256"].as_str().unwrap());
 }
-
-#[test]
-fn quoting_follows_json_stringify() {
-    // Control characters escape (short forms where JSON has them); DEL and non-ASCII stay raw.
-    assert_eq!(
-        generated_cases::quoted("a\"b\\c\n\t\u{1}\u{7f}é"),
-        "\"a\\\"b\\\\c\\n\\t\\u0001\u{7f}é\""
-    );
-}

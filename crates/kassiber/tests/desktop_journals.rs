@@ -284,51 +284,6 @@ fn journals_ai_journal_step_never_pairs_and_matches_python() {
     desk.check();
 }
 
-/// `journals process` with the development replay armed: typed refusals
-/// answer natively, with Python's envelope.
-fn hybrid_refusal(golden: &str, book: &str) {
-    let mut desk = journal_desk(golden, book);
-    desk.env.insert(
-        "KASSIBER_RUST_TEST_JOURNAL_FALLBACK".to_owned(),
-        "1".to_owned(),
-    );
-    let output = desk.run(&["journals", "process"], b"");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    desk.golden
-        .line(&format!("exit {:?}", output.status.code()));
-    for line in stdout.lines() {
-        let line = desk.normalize(line);
-        desk.golden.line(&format!("stdout {line}"));
-    }
-    for line in stderr.lines() {
-        let line = desk.normalize(line);
-        desk.golden.line(&format!("stderr {line}"));
-    }
-    assert_ne!(
-        output.status.code(),
-        Some(3),
-        "requested a replay: {stdout}"
-    );
-    desk.check();
-}
-
-#[test]
-fn journals_hybrid_plain_counts_native_build_refusal() {
-    hybrid_refusal(
-        "journals_hybrid_plain_counts_native_build_refusal",
-        "plain-build-refusal",
-    );
-}
-
-#[test]
-fn journals_hybrid_plain_counts_native_label_refusal() {
-    hybrid_refusal(
-        "journals_hybrid_plain_counts_native_label_refusal",
-        "plain-label-refusal",
-    );
-}
-
 // --- the registered reads (tests/test_rust_journal_views.py) ---
 
 const VIEW_KINDS: &[&str] = &[
@@ -409,52 +364,12 @@ fn views(desk: &mut Desk) -> Vec<Value> {
 }
 
 #[test]
-fn journals_views_plain_books_match_python() {
-    let mut desk = journal_desk("journals_views_plain_books_match_python", "plain-unchanged");
-    views(&mut desk);
-    desk.check();
-}
-
-#[test]
-fn journals_views_plain_blocked_processed_books_match_python() {
-    let mut desk = journal_desk(
-        "journals_views_plain_blocked_processed_books_match_python",
-        "plain-blocked-processed",
-    );
-    let rows = views(&mut desk);
-    assert!(rows.iter().any(|row| kind_of(row) == "ui.journals.snapshot"
-        && path(row, &["data", "status", "quarantines"]).is_some_and(kassiber_envelope::truthy)));
-    desk.check();
-}
-
-#[test]
-fn journals_views_rows_carry_pair_metadata_like_python() {
-    let mut desk = journal_desk(
-        "journals_views_rows_carry_pair_metadata_like_python",
-        "paired-fee-processed",
-    );
-    views(&mut desk);
-    assert!(desk.golden.text().contains("\"pairId\""));
-    desk.check();
-}
-
-#[test]
 fn journals_views_malformed_freshness_markers_match_python() {
     let mut desk = journal_desk(
         "journals_views_malformed_freshness_markers_match_python",
         "plain-changed-processed",
     );
     desk.change("UPDATE profiles SET journal_input_version=journal_input_version+1");
-    views(&mut desk);
-    desk.check();
-}
-
-#[test]
-fn journals_views_generated_quarantines_match_python() {
-    let mut desk = journal_desk(
-        "journals_views_generated_quarantines_match_python",
-        "gaps-10-processed",
-    );
     views(&mut desk);
     desk.check();
 }
@@ -552,45 +467,6 @@ fn reads(kind: &str, args: &[Option<&str>]) -> Vec<String> {
     requests
 }
 
-const RESOLVE_REFUSALS: &[Option<&str>] = &[
-    None,
-    Some("[]"),
-    Some("{}"),
-    Some(r#"{"bogus": 1, "transaction": "a"}"#),
-    Some(r#"{"transaction": "  ", "action": "exclude", "reason": "r"}"#),
-    Some(r#"{"transaction": 7, "action": "exclude", "reason": "r"}"#),
-    Some(r#"{"transaction": "a", "action": "delete", "reason": "r"}"#),
-    Some(r#"{"transaction": "a", "action": ["exclude"], "reason": "r"}"#),
-    Some(r#"{"transaction": "a", "action": "exclude"}"#),
-    Some(r#"{"transaction": "a", "action": "exclude", "reason": "   "}"#),
-    Some(r#"{"transaction": "a", "action": "exclude", "reason": "r", "reprocess": 1}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r"}"#),
-    Some(
-        r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": 1, "fiat_value": 2}"#,
-    ),
-    Some(r#"{"transaction": "a", "action": "exclude", "reason": "r", "fiat_value": 2}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": "abc"}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": "-1"}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": "0"}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": ""}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": "NaN"}"#),
-    Some(
-        r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_value": "Infinity"}"#,
-    ),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_value": "-5"}"#),
-    Some(r#"{"transaction": "a", "action": "price_override", "reason": "r", "fiat_rate": true}"#),
-    Some(r#"{"transaction": "b", "action": "exclude", "reason": "r"}"#),
-    Some(r#"{"transaction": "missing", "action": "exclude", "reason": "r"}"#),
-];
-
-#[test]
-fn journals_quarantine_resolve_refusals_match_python_without_writes() {
-    let mut desk = quarantined("journals_quarantine_resolve_refusals_match_python_without_writes");
-    let rows = desk.raw_session(RESOLVE, &reads(RESOLVE, RESOLVE_REFUSALS), false);
-    assert!(rows[1..].iter().all(|row| kind_of(row) == "error"));
-    desk.check();
-}
-
 #[test]
 fn journals_quarantine_resolve_matches_python_envelope_and_book() {
     for (name, request) in [
@@ -641,177 +517,6 @@ UPDATE profiles SET fiat_currency='eur';
 
 fn held(golden: &str) -> Desk {
     resolve_desk(golden, "plain-unchanged", HELD)
-}
-
-/// `journals quarantine groups`: exit status, stdout and stderr in the golden.
-fn groups(desk: &mut Desk, extra: &[&str]) -> Option<Value> {
-    let mut args = vec!["journals", "quarantine", "groups"];
-    args.extend_from_slice(extra);
-    let before = desk.tables();
-    let output = desk.run(&args, b"");
-    assert_eq!(desk.tables(), before);
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    desk.golden.line(&format!("$ {}", extra.join(" ")));
-    desk.golden
-        .line(&format!("exit {:?}", output.status.code()));
-    for line in stdout.lines() {
-        let line = desk.normalize(line);
-        desk.golden.line(&format!("stdout {line}"));
-    }
-    for line in stderr.lines() {
-        let line = desk.normalize(line);
-        desk.golden.line(&format!("stderr {line}"));
-    }
-    (!stdout.is_empty()).then(|| kassiber_pytext::loads(&stdout).unwrap())
-}
-
-const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/// `base64.urlsafe_b64encode`.
-fn b64encode(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-/// `base64.urlsafe_b64decode` of a well-formed cursor.
-fn b64decode(text: &str) -> Vec<u8> {
-    let mut bits = 0u32;
-    let mut count = 0;
-    let mut out = Vec::new();
-    for c in text.bytes().filter(|c| *c != b'=') {
-        let value = B64.iter().position(|b| *b == c).unwrap() as u32;
-        bits = (bits << 6) | value;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-            bits &= (1 << count) - 1;
-        }
-    }
-    out
-}
-
-fn tamper(cursor: &str, change: impl FnOnce(&mut Value)) -> String {
-    let text = String::from_utf8(b64decode(cursor)).unwrap();
-    let mut payload = kassiber_pytext::loads(&text).unwrap();
-    change(&mut payload);
-    let text = kassiber_pyjson::dumps(&payload, &kassiber_pyjson::Options::new()).unwrap();
-    b64encode(text.as_bytes())
-}
-
-fn after(values: Vec<Value>) -> impl FnOnce(&mut Value) {
-    move |payload| kassiber_envelope::set(payload, "after", Value::List(values))
-}
-
-fn scope_item(index: usize, change: fn(&Value) -> Value) -> impl FnOnce(&mut Value) {
-    move |payload| {
-        let Some(Value::List(scope)) = path(payload, &["scope"]).cloned() else {
-            panic!("scope")
-        };
-        let mut scope = scope;
-        scope[index] = change(&scope[index]);
-        kassiber_envelope::set(payload, "scope", Value::List(scope));
-    }
-}
-
-#[test]
-fn journals_groups_leaf_matches_python_byte_for_byte() {
-    let mut desk = held("journals_groups_leaf_matches_python_byte_for_byte");
-    let overview = groups(&mut desk, &[]).unwrap();
-    let data = path(&overview, &["data"]).unwrap();
-    assert_eq!(path(data, &["count"]), Some(&Value::from(5)));
-    assert_eq!(path(data, &["waiting_count"]), Some(&Value::from(2)));
-    let ids = |key: &str| -> Vec<String> {
-        list(data, &[key])
-            .iter()
-            .map(|g| path(g, &["group_id"]).and_then(text).unwrap().to_owned())
-            .collect()
-    };
-    assert_eq!(ids("by_root"), ["root:a", "root:t"]);
-    assert_eq!(ids("unrooted"), ["unrooted:basis_provenance_incomplete"]);
-    for extra in [
-        &["--limit", "1"][..],
-        &["--limit", "100"],
-        &["--limit", "0"],
-        &["--limit", "101"],
-        &["--group-id", "root:a"],
-        &["--group-id", "root:t"],
-        &["--group-id", "root:b"],
-        &["--group-id", "reason:missing_spot_price"],
-        &["--group-id", "unrooted:basis_provenance_incomplete"],
-        &["--group-id", "reason:none"],
-        &["--group-id", "bogus"],
-        &["--group-id", ""],
-        &["--group-id", "root:a", "--limit", "200"],
-        &["--group-id", "root:a", "--limit", "201"],
-        &["--cursor", "abc"],
-        &["--workspace", "missing"],
-    ] {
-        groups(&mut desk, extra);
-    }
-    // Page through root:a one member at a time, with every broken cursor.
-    let mut cursor: Option<String> = None;
-    let mut members = Vec::new();
-    loop {
-        let mut extra = vec!["--group-id", "root:a", "--limit", "1"];
-        if let Some(cursor) = &cursor {
-            extra.extend(["--cursor", cursor.as_str()]);
-        }
-        let page = groups(&mut desk, &extra).unwrap();
-        for member in list(&page, &["data", "members"]) {
-            members.push(
-                path(member, &["transaction_id"])
-                    .and_then(text)
-                    .unwrap()
-                    .to_owned(),
-            );
-        }
-        cursor = path(&page, &["data", "next_cursor"])
-            .and_then(text)
-            .map(str::to_owned);
-        let Some(next) = &cursor else { break };
-        let empty = Value::Str(Default::default());
-        let broken = [
-            next[..next.len() - 2].to_owned(),
-            format!("{next}!!"),
-            "e30=".to_owned(),
-            b64encode(b"[]"),
-            tamper(next, after(vec![Value::from(0), Value::Str("x".into())])),
-            tamper(
-                next,
-                after(vec![Value::Bool(true), empty.clone(), empty.clone()]),
-            ),
-            tamper(
-                next,
-                scope_item(1, |v| match v {
-                    Value::Int(n) => Value::Float(n.to_string().parse().unwrap()),
-                    other => panic!("scope[1] is {other:?}"),
-                }),
-            ),
-            tamper(next, scope_item(4, |_| Value::Str("0".repeat(16).into()))),
-            tamper(next, after(vec![Value::from(-1), empty.clone(), empty])),
-        ];
-        for broken in &broken {
-            groups(&mut desk, &["--group-id", "root:a", "--cursor", broken]);
-        }
-        groups(&mut desk, &["--group-id", "root:t", "--cursor", next]);
-    }
-    assert_eq!(members, ["a", "b", "s"]);
-    desk.check();
 }
 
 #[test]

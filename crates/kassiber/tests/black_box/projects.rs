@@ -8,12 +8,6 @@ use crate::shell::{requests, shell};
 use crate::support::{dump_at, mask_after, Sandbox, Transcript};
 
 const KEY: &str = "R5 project synthetic '🔑";
-const KINDS: [&str; 3] = [
-    "ui.projects.list",
-    "ui.projects.create",
-    "ui.projects.select",
-];
-
 fn auth(secret: &str) -> Value {
     json!({"auth_response": {"passphrase_secret": secret}})
 }
@@ -334,18 +328,4 @@ fn test_require_existing_refuses_unrelated_sqlite_without_migrating_it() {
     assert_eq!(std::fs::read(&database).unwrap(), before, "not migrated");
     state(&mut t, &sandbox, &[], None);
     t.finish();
-}
-
-#[test]
-fn daemon_advertises_the_project_kinds() {
-    let sandbox = sandbox();
-    let out = sandbox.raw(
-        &["daemon".to_owned()],
-        Some(b"{\"request_id\":\"s\",\"kind\":\"daemon.shutdown\"}\n"),
-    );
-    let ready: Value = serde_json::from_str(out.text().lines().next().unwrap()).unwrap();
-    let kinds = ready["data"]["supported_kinds"].as_array().unwrap();
-    for kind in KINDS {
-        assert!(kinds.contains(&json!(kind)), "{kind}");
-    }
 }

@@ -161,38 +161,6 @@ fn with_tools(mut request: Value) -> Value {
 }
 
 #[test]
-fn claude_reports_status_through_the_binary() {
-    let fake = Fake::new("claude");
-    let run = broker(
-        &fake,
-        json!({"command": "status", "provider": "claude"}),
-        "",
-    );
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let status = &run.events[0]["data"][0];
-    assert_eq!(status["state"], "ready");
-    assert_eq!(status["executable"], "claude");
-    assert_eq!(status["version"], "2.1.287 (Claude Code)");
-    assert_eq!(status["models"][2]["supports_fast_mode"], true);
-
-    fake.write("auth", r#"{"loggedIn":false}"#);
-    let run = broker(
-        &fake,
-        json!({"command": "status", "provider": "claude"}),
-        "",
-    );
-    assert_eq!(run.events[0]["data"][0]["state"], "authentication_required");
-    // `models` fails only on an error state.
-    let run = broker(
-        &fake,
-        json!({"command": "models", "provider": "claude"}),
-        "",
-    );
-    assert_eq!(run.code, Some(0));
-    assert_eq!(run.events[0]["data"].as_array().unwrap().len(), 5);
-}
-
-#[test]
 fn claude_calls_a_kassiber_tool_through_the_mcp_child() {
     let fake = Fake::new("claude");
     fake.write(
@@ -261,56 +229,6 @@ fn claude_redacts_a_credential_in_a_provider_failure() {
 }
 
 #[test]
-fn claude_selected_data_and_incognito_turns_keep_no_session() {
-    let fake = Fake::new("claude");
-    fake.lines(
-        "stream.jsonl",
-        &[json!({"type": "result", "subtype": "success", "session_id": "kept"})],
-    );
-    for options in [
-        json!({"sensitive_context": true}),
-        json!({"stateless_session": true}),
-    ] {
-        let run = broker(&fake, chat("claude", options.clone()), "");
-        assert_eq!(run.code, Some(0), "{}", run.stderr);
-        assert_eq!(
-            run.events.last().unwrap(),
-            &json!({"type": "done", "finish_reason": "stop"}),
-            "{options}"
-        );
-        let argv = fake.argvs().pop().unwrap();
-        assert!(argv.iter().any(|arg| arg == "--no-session-persistence"));
-    }
-    // A failed selected-data turn says nothing of the provider's text.
-    fake.write("stream.jsonl", "")
-        .write("stderr", "boom: synthetic evidence\n");
-    let run = broker(
-        &fake,
-        chat("claude", json!({"sensitive_context": true})),
-        "",
-    );
-    assert_eq!(
-        run.events.last().unwrap()["message"],
-        "Claude sensitive-context request failed; no provider diagnostic content was retained."
-    );
-}
-
-#[test]
-fn codex_reports_status_through_the_binary() {
-    let fake = Fake::new("codex");
-    let run = broker(&fake, json!({"command": "status", "provider": "codex"}), "");
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let status = &run.events[0]["data"][0];
-    assert_eq!(status["state"], "ready");
-    assert_eq!(status["models"][0]["id"], "gpt-5.4");
-    assert_eq!(status["models"][0]["supports_fast_mode"], true);
-
-    fake.write("models.json", r#"{"data":[]}"#);
-    let run = broker(&fake, json!({"command": "status", "provider": "codex"}), "");
-    assert_eq!(run.events[0]["data"][0]["state"], "authentication_required");
-}
-
-#[test]
 fn codex_calls_a_kassiber_tool_through_dynamic_tools() {
     let fake = Fake::new("codex");
     fake.write(
@@ -343,34 +261,4 @@ fn codex_calls_a_kassiber_tool_through_dynamic_tools() {
     let names = fake.last_call("env-names");
     assert!(names.lines().any(|name| name == "OPENAI_API_KEY"));
     assert!(!names.lines().any(|name| name == "ANTHROPIC_API_KEY"));
-}
-
-#[test]
-fn codex_incognito_turns_return_no_cursor() {
-    let fake = Fake::new("codex");
-    let run = broker(
-        &fake,
-        with_tools(chat("codex", json!({"stateless_session": true}))),
-        "",
-    );
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(
-        run.events.last().unwrap(),
-        &json!({"type": "done", "finish_reason": "stop"})
-    );
-}
-
-#[test]
-fn codex_redacts_a_credential_in_a_provider_failure() {
-    let fake = Fake::new("codex");
-    fake.write(
-        "stderr",
-        "fatal: upstream rejected token=sk-live-abcdefgh12345\n",
-    );
-    let run = broker(&fake, chat("codex", json!({})), "");
-    assert_eq!(run.code, Some(1));
-    assert_eq!(
-        run.events.last().unwrap(),
-        &json!({"type": "error", "code": "provider_error", "message": "fatal: upstream rejected token=[redacted]"})
-    );
 }

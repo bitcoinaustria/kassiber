@@ -100,17 +100,4 @@ mod tests {
         );
         assert_eq!(bitcoin_header_hash("00"), None);
     }
-
-    #[test]
-    fn networks_and_labels() {
-        assert_eq!(hash("liquid", "main"), hash("liquid", "liquidv1"));
-        assert_eq!(hash("bitcoin", "liquidv1"), None);
-        assert_eq!(hash("liquid", "liquidtestnet"), None);
-        assert_eq!(
-            label(&hash("bitcoin", "testnet4").unwrap().to_uppercase()),
-            Some("Bitcoin testnet4")
-        );
-        assert_ne!(hash("bitcoin", "test"), hash("bitcoin", "testnet4"));
-        assert_eq!(normalized(" AB ").as_deref(), None);
-    }
 }

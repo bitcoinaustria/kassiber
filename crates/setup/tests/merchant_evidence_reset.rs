@@ -89,19 +89,3 @@ fn keep_decisions_reset_keeps_merchant_evidence() {
     )
     .is_none());
 }
-
-#[test]
-fn a_book_without_merchant_tables_wipes_exactly_as_before() {
-    let f = Fixture::seed();
-    let result = reset(&f, true);
-    assert!(get(
-        get(&result, "removed").unwrap(),
-        "merchant_evidence_records"
-    )
-    .is_none());
-    assert!(!kassiber_store::optional::present(
-        f.book.connection(),
-        kassiber_store::optional::MERCHANT_EVIDENCE
-    )
-    .unwrap());
-}

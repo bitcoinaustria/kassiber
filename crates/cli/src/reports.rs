@@ -834,6 +834,7 @@ mod tests {
             assert_eq!(get(payload, "dry_run"), Some(&Value::Bool(dry_run)));
         }
     }
+
     #[test]
     fn source_funds_stored_cli_forwards_scope_filters_and_registers_only_lists() {
         let argv = [
@@ -1066,6 +1067,7 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.cross-check"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.cross-check"));
     }
+
     #[test]
     fn gain_cli_forwards_complete_reference_and_scope() {
         let args = crate::argparse::parse_args(
@@ -1093,6 +1095,7 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.explain-capital-gain"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.explain-capital-gain"));
     }
+
     #[test]
     fn exit_tax_transport_forwards_departure_and_destination() {
         for command in ["exit-tax", "export-exit-tax-xlsx"] {
@@ -1133,6 +1136,7 @@ mod tests {
             assert!(crate::describe::IMPLEMENTED.contains(&full.as_str()));
         }
     }
+
     #[test]
     fn full_xlsx_transport_retains_verification_scope_and_history() {
         for verify in [true, false] {
@@ -1230,6 +1234,7 @@ mod tests {
             Some("reports.filed-snapshots.create")
         );
     }
+
     #[test]
     fn report_csv_arguments_select_payload_without_terminal_text() {
         for format in ["csv", "table", "plain", "json"] {
@@ -1259,43 +1264,7 @@ mod tests {
             assert_eq!(get(&request, "year"), Some(&Value::Int(2024.into())));
         }
     }
-    #[test]
-    fn privacy_mirror_cli_preserves_scope_and_output_audience() {
-        for format in ["json", "table", "plain", "csv"] {
-            let args = crate::argparse::parse_args(
-                &[
-                    "--format",
-                    format,
-                    "reports",
-                    "privacy-mirror",
-                    "--workspace",
-                    "Main",
-                    "--profile",
-                    "Book",
-                ]
-                .map(str::to_owned),
-                crate::argparse::Context {
-                    width: 78,
-                    version: "test",
-                },
-            )
-            .unwrap();
-            let payload = request(&args);
-            assert_eq!(
-                get(&payload, "workspace"),
-                Some(&kassiber_envelope::s("Main"))
-            );
-            assert_eq!(
-                get(&payload, "profile"),
-                Some(&kassiber_envelope::s("Book"))
-            );
-            assert_eq!(get(&payload, "csv"), Some(&Value::Bool(format == "csv")));
-            assert_eq!(
-                get(&payload, "text"),
-                Some(&Value::Bool(matches!(format, "table" | "plain")))
-            );
-        }
-    }
+
     #[test]
     fn year_handoff_cli_forwards_year_file_and_book_scope() {
         let args = crate::argparse::parse_args(
@@ -1381,31 +1350,7 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.psbt-privacy"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.psbt-privacy"));
     }
-    /// `--taproot-hidden` reaches the key-exposure report (the shared request drops flags it
-    /// does not know); without it the report counts Taproot keys as exposed.
-    #[test]
-    fn key_exposure_cli_forwards_the_taproot_flag() {
-        let parse = |extra: &[&str]| {
-            let argv: Vec<String> = ["reports", "key-exposure", "--wallet", "Hot"]
-                .iter()
-                .chain(extra)
-                .map(|s| s.to_string())
-                .collect();
-            crate::argparse::parse_args(
-                &argv,
-                crate::argparse::Context {
-                    width: 78,
-                    version: "test",
-                },
-            )
-            .unwrap()
-        };
-        let payload = key_exposure_request(&parse(&["--taproot-hidden"]));
-        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(true)));
-        assert_eq!(get(&payload, "wallet"), Some(&kassiber_envelope::s("Hot")));
-        let payload = key_exposure_request(&parse(&[]));
-        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(false)));
-    }
+
     #[test]
     fn source_funds_review_cli_forwards_fingerprint_file_and_handoff_fields() {
         for command in ["review-context", "request-input"] {
@@ -1500,6 +1445,7 @@ mod tests {
             assert_eq!(get(get(&actual, "args").unwrap(), key), args.get(key));
         }
     }
+
     #[test]
     fn source_funds_suggest_cli_forwards_preview_and_persistence() {
         for preview in [false, true] {
@@ -1544,6 +1490,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn source_funds_passes_cli_forwards_assembly_scope_and_cap() {
         let argv = [

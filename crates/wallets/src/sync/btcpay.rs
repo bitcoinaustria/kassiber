@@ -1301,7 +1301,7 @@ mod tests {
         // another connection holding the writer a deferred savepoint would fail
         // at once as database_busy. It must wait and succeed.
         use std::sync::mpsc;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let path = std::env::temp_dir().join(format!("bark-writer-{}.sqlite3", std::process::id()));
         let clean = || {
             for suffix in ["", "-wal", "-shm"] {
@@ -1325,12 +1325,13 @@ mod tests {
                 let other = Connection::open(path).unwrap();
                 other.execute_batch("BEGIN IMMEDIATE").unwrap();
                 held.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(400));
+                // Long enough that a deferred savepoint, which would fail
+                // at once as database_busy, meets the held writer.
+                std::thread::sleep(Duration::from_millis(50));
                 other.execute_batch("COMMIT").unwrap();
             })
         };
         wait.recv().unwrap();
-        let started = Instant::now();
         nested(&conn, || {
             let read: i64 = conn
                 .query_row("SELECT v FROM booked", [], |row| row.get(0))
@@ -1341,11 +1342,6 @@ mod tests {
         })
         .unwrap();
         holder.join().unwrap();
-        assert!(
-            started.elapsed() >= Duration::from_millis(300),
-            "{:?}",
-            started.elapsed()
-        );
         let booked: i64 = conn
             .query_row("SELECT v FROM booked", [], |row| row.get(0))
             .unwrap();

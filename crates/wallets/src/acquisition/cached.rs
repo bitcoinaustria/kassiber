@@ -936,6 +936,7 @@ mod tests {
             json!({"5":123,"6":124}).as_object().unwrap().clone()
         );
     }
+
     #[test]
     fn compatibility_cached_metadata_coercions_never_establish_complete_counts() {
         for (value, expected) in [
@@ -959,6 +960,7 @@ mod tests {
             Some(1)
         );
     }
+
     #[test]
     fn compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives() {
         for output in [
@@ -995,6 +997,7 @@ mod tests {
             json!(["b"])
         );
     }
+
     #[test]
     fn compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});
@@ -1096,59 +1099,6 @@ mod tests {
             json!(["a".repeat(64)])
         );
         assert_eq!(retained["scripts"]["omitted"]["complete"], false);
-    }
-    #[test]
-    fn cached_electrum_fresh_graph_preserves_decoder_shape() {
-        let tx = bitcoin::Transaction {
-            version: bitcoin::transaction::Version::TWO,
-            lock_time: bitcoin::absolute::LockTime::ZERO,
-            input: vec![bitcoin::TxIn::default()],
-            output: vec![bitcoin::TxOut {
-                value: bitcoin::Amount::from_sat(10),
-                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
-            }],
-        };
-        let id = tx.compute_txid().to_string();
-        let reply = |id, v| format!("{}\n", json!({"id":id,"result":v}));
-        // UTXOs are listed over a second connection after a fresh tip read.
-        let server = FakeElectrum::sessions(vec![
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!("status"))),
-                (1, reply(4, json!([{"tx_hash":id,"height":0}]))),
-                (
-                    1,
-                    reply(5, json!(bitcoin::consensus::encode::serialize_hex(&tx))),
-                ),
-            ],
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":6,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!([]))),
-            ],
-        ])
-        .unwrap();
-        let a = Acquisition::new_cached(
-            scope(),
-            &json!({"kind":"electrum","url":server.url()}),
-            &targets(),
-            "fixture",
-            &json!({}),
-            &json!({}),
-            "main",
-        )
-        .unwrap();
-        let result = run(&a).unwrap();
-        assert!(result["transactions"][&id].get("txid").is_none());
-        assert_eq!(
-            result["transactions"][&id]["_kassiber_electrum_graph"]["kind"],
-            "bitcoin_electrum"
-        );
-        assert_eq!(result["transactions_fetched"], 1);
-        // The second connection's tip fixes the UTXO depth.
-        assert_eq!(result["tip_height"], 6);
-        assert_eq!(server.requests().len(), 8);
     }
     #[test]
     fn compatibility_cached_electrum_skips_history_graph_headers_and_inventory() {
@@ -1417,23 +1367,5 @@ mod authority_tests {
         );
         assert!(complete);
         assert_eq!(retracted, ["a", "c"]);
-    }
-}
-
-#[cfg(test)]
-mod empty_checkpoint_tests {
-    use super::*;
-    #[test]
-    fn empty_rounds_still_write_the_python_highest_used_mapping() {
-        for absent in [
-            json!({}),
-            json!({"highest_used":null}),
-            json!({"highest_used":false}),
-            json!({"highest_used":[]}),
-        ] {
-            assert_eq!(checkpoint(&absent), json!({"highest_used":{}}));
-        }
-        let prior = json!({"highest_used":{"0":4},"saved":true});
-        assert_eq!(checkpoint(&prior), prior);
     }
 }

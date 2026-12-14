@@ -27,6 +27,10 @@ pub const SUPPORT_LINKS: &[(&str, &Icon, &str)] = &[
     ),
 ];
 
+/// Bitcoin Austria's BTCPay point-of-sale page. Support's "Donate sats" asks first
+/// ([`donate_dialog`]), then hands it to the system browser; Kassiber itself sends nothing.
+pub const DONATE_URL: &str = "https://pay.bitcoin-austria.at/apps/2tg3auteqZ4CmboH97o5AvUc1cMU/pos";
+
 /// Extras rows: (i18n key of the label, icon, route); `None` is the separator.
 pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
     Some(("nav:book.ledger", &I::BOOK_OPEN, "/journals")),
@@ -770,19 +774,20 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .enumerate()
             .map(|(i, (label, glyph, url))| {
                 let url = *url;
-                sub_row(app, tk, format!("sh-support-{i}"), glyph, &t(label), None).on_press(
-                    move |s: &mut App, tx: &mut rune::Tx| {
-                        if tx.open_url(url).is_err() {
-                            s.toast(
-                                crate::app::ToastTone::Error,
-                                &t("settings:marketData.openLinkErrorTitle"),
-                                Some(t("settings:marketData.openLinkErrorBody")),
-                                Some("open-link"),
-                            );
-                        }
-                    },
-                )
+                sub_row(app, tk, format!("sh-support-{i}"), glyph, &t(label), None)
+                    .on_press(move |s: &mut App, tx: &mut rune::Tx| open_link(s, tx, url))
             })
+            .chain(std::iter::once(
+                sub_row(
+                    app,
+                    tk,
+                    "sh-support-donate".into(),
+                    &I::BITCOIN,
+                    &t("chrome:shell.support.donateSats"),
+                    None,
+                )
+                .on_press(|s: &mut App| s.shell.donate_confirm = true),
+            ))
             .collect();
         actions = actions.child(sub_list(tk, rows));
     }
@@ -896,4 +901,61 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .child(content)
         .child(footer)
         .child(rail)
+}
+
+/// Hands `url` to the system browser, with a toast when there is none to take it.
+fn open_link(app: &mut App, tx: &mut rune::Tx, url: &str) {
+    if tx.open_url(url).is_err() {
+        app.toast(
+            crate::app::ToastTone::Error,
+            &t("settings:marketData.openLinkErrorTitle"),
+            Some(t("settings:marketData.openLinkErrorBody")),
+            Some("open-link"),
+        );
+    }
+}
+
+/// "Donate sats" confirmation: names the page and its server before the browser opens it.
+/// Cancel, Escape and the backdrop close it.
+pub fn donate_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    if !app.shell.donate_confirm || app.locked {
+        return;
+    }
+    use crate::ui::button::{Size, Variant, button};
+    let close = |s: &mut App| s.shell.donate_confirm = false;
+    crate::settings::controls::confirm_dialog(
+        app,
+        tk,
+        layer,
+        "sh-donate-dialog",
+        &crate::settings::controls::Ask::tr(
+            "chrome:shell.support.donateConfirm",
+            &[("host", "pay.bitcoin-austria.at")],
+        ),
+        button(
+            tk,
+            "sh-donate-cancel",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("common:actions.cancel"),
+            true,
+        )
+        .on_press(close),
+        button(
+            tk,
+            "sh-donate-open",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &t("chrome:shell.support.donateOpen"),
+            true,
+        )
+        .autofocus()
+        .on_press(|s: &mut App, tx: &mut rune::Tx| {
+            s.shell.donate_confirm = false;
+            open_link(s, tx, DONATE_URL);
+        }),
+        close,
+    );
 }

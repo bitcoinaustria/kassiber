@@ -46,6 +46,7 @@ pub enum Dialog {
         source: Option<String>,
         country: String,
         method: String,
+        pool: String,
     },
     /// Book settings for any book (`settings::Form` holds the fields and the preview step).
     Settings {
@@ -295,12 +296,18 @@ fn scene_settings(a: &mut App) {
 /// Book settings scrolled to `section` (the dialog is taller than the window).
 fn scene_settings_at(a: &mut App, section: &'static str) {
     scene_settings(a);
+    a.reports.books.form.panel = Some(match section {
+        "books-set-sec-year" => settings::Panel::Year,
+        "books-set-sec-review" => settings::Panel::Review,
+        _ => settings::Panel::Basis,
+    });
     a.reports.books.reveal = Some(section.into());
 }
 
 /// Book settings with the tax year set to 1 July, reviewed: the dry run's preview.
 fn scene_settings_preview(a: &mut App) {
     scene_settings(a);
+    a.reports.books.form.panel = Some(settings::Panel::Year);
     settings::choose_year(a, "july");
     settings::review(a);
     super::pump_until(a, |a| a.pending.is_empty());
@@ -312,6 +319,21 @@ fn scene_settings_preview(a: &mut App) {
 fn scene_settings_switched(a: &mut App, country: &str) {
     scene_settings(a);
     settings::set_country(a, country);
+    super::pump_until(a, |a| a.pending.is_empty());
+}
+
+fn scene_sale(a: &mut App) {
+    a.navigate("/reports");
+    super::report::prime(a);
+    settings::sale::open_report(a);
+    super::pump_until(a, |a| a.pending.is_empty());
+}
+
+fn scene_simulation(a: &mut App) {
+    scene_sale(a);
+    settings::show_tab(a, settings::Tab::Scenarios);
+    crate::i18n::set_lang(a.prefs.lang);
+    settings::preview_comparison(a);
     super::pump_until(a, |a| a.pending.is_empty());
 }
 
@@ -357,6 +379,7 @@ pub const SCENES: &[super::Scene] = &[
     }),
     ("reports-books-settings-region", |a| {
         scene_settings(a);
+        a.reports.books.form.panel = Some(settings::Panel::Country);
         a.reports.books.popup = Some("sel:region".into());
     }),
     ("reports-books-settings-year", |a| {
@@ -376,6 +399,40 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-books-settings-review", |a| {
         scene_settings_at(a, "books-set-sec-review")
     }),
+    ("reports-optimisation", |a| {
+        a.navigate("/reports");
+        super::report::prime(a);
+        crate::i18n::set_lang(a.prefs.lang);
+        settings::optimisation::open(a);
+        super::pump_until(a, |a| a.pending.is_empty());
+    }),
+    ("reports-sale", scene_sale),
+    ("reports-sale-trial", |a| {
+        scene_sale(a);
+        settings::sale::select(a, true);
+    }),
+    ("reports-sale-hidden", |a| {
+        scene_sale(a);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
+    ("reports-simulation-comparison", |a| {
+        scene_sale(a);
+        settings::show_tab(a, settings::Tab::Scenarios);
+    }),
+    ("reports-simulation-result", scene_simulation),
+    ("reports-simulation-entries", |a| {
+        scene_simulation(a);
+        settings::toggle_entries(a, 0);
+    }),
+    ("reports-simulation-hidden", |a| {
+        scene_simulation(a);
+        settings::toggle_entries(a, 0);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
+    ("reports-simulation-history", |a| {
+        scene_sale(a);
+        settings::show_tab(a, settings::Tab::History);
+    }),
     ("reports-books-settings-preview", scene_settings_preview),
     ("reports-books-settings-preview-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
@@ -384,11 +441,13 @@ pub const SCENES: &[super::Scene] = &[
     // A region switch shows the region's own choices (a dry run) and its legal, locked tax year.
     ("reports-books-settings-switch", |a| {
         scene_settings_switched(a, "gb");
+        a.reports.books.form.panel = Some(settings::Panel::Year);
         a.reports.books.reveal = Some("books-set-sec-year".into());
     }),
     // The US offers three pool scopes; the dry run's choices list them.
     ("reports-books-settings-us", |a| {
         scene_settings_switched(a, "us");
+        a.reports.books.form.panel = Some(settings::Panel::Basis);
         a.reports.books.reveal = Some("books-set-sec-basis".into());
     }),
     // SYNTHETIC: a refusal the daemon would type for a stale request, shown in plain words.

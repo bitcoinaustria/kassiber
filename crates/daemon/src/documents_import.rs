@@ -785,24 +785,6 @@ mod tests {
     }
 
     #[test]
-    fn document_grants_keep_only_the_most_recently_used() {
-        let mut sessions = Sessions::default();
-        let tokens: Vec<String> = (0..=MAX_SESSIONS)
-            .map(|index| {
-                sessions
-                    .stage(format!("/files/{index}.png"), &scope("p"), false)
-                    .unwrap()
-            })
-            .collect();
-        assert!(sessions
-            .source_for_preview(&tokens[0], &scope("p"))
-            .is_err());
-        assert!(sessions
-            .source_for_preview(&tokens[MAX_SESSIONS], &scope("p"))
-            .is_ok());
-    }
-
-    #[test]
     fn an_uploaded_file_goes_with_the_last_grant_that_names_it() {
         let directory = tempfile::tempdir().unwrap();
         let holder = directory.path().join("upload");

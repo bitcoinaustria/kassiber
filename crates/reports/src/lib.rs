@@ -475,6 +475,10 @@ fn require_context(conn: &Connection, profile: &Value, austrian: bool) -> Result
             .with_hint("Review the custody quantity issues before relying on tax or portfolio reports. Later basis is not final.")
             .with_details(dict([("blocked_from",blocked_from),("issues",Value::List(issues.into_iter().take(20).collect()))])));
     }
+    if kassiber_transactions::loans::needs_review(conn, &id)? {
+        return Err(AppError::new("loan_return_unresolved", "A collateral return needs review.")
+            .with_hint("Check the linked sends and returns in Transactions. Resolve the difference before using final reports."));
+    }
     let active: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM transactions WHERE profile_id=? AND excluded=0",

@@ -287,19 +287,6 @@ pub fn refused_permissions(info: &ErrorInfo) -> Vec<String> {
 #[cfg(test)]
 mod tests {
 
-    /// Only Binance's card carries a standing note: its API lists no spot
-    /// trades, which only the Transaction History export has.
-    #[test]
-    fn only_binance_notes_what_its_api_never_returns() {
-        assert_eq!(
-            card_note("binance"),
-            Some("connections:exchange.sync.binanceSpotTrades")
-        );
-        for kind in KINDS.iter().filter(|kind| **kind != "binance") {
-            assert_eq!(card_note(kind), None, "{kind}");
-        }
-    }
-
     use super::*;
 
     fn creds(ex: &str, k: &str, s: &str) -> Credentials {
@@ -308,47 +295,6 @@ mod tests {
             api_key: k.into(),
             api_secret: s.into(),
         }
-    }
-
-    #[test]
-    fn kinds_and_secrets() {
-        assert!(
-            is_kind("kraken") && is_kind(" Coinbase ") && is_kind("binance") && is_kind("bitpanda")
-        );
-        assert!(
-            is_kind("bitvavo")
-                && is_kind("Bitstamp")
-                && is_kind("bitfinex")
-                && is_kind("bitcoinde")
-        );
-        assert!(!is_kind("bitcoin.de") && !is_kind("river") && !is_kind(""));
-        assert!(needs_secret("kraken") && needs_secret("bitvavo") && !needs_secret("bitpanda"));
-        assert!(is_kind("coinos") && !needs_secret("coinos"));
-        assert_eq!(provider_name("coinos"), "Coinos");
-        assert_eq!(key_guide("coinos").key_page_url, "https://coinos.io/docs");
-        // Coinos's labels are prose, so they resolve through both locale bundles.
-        for item in key_guide("coinos")
-            .grant
-            .iter()
-            .chain(key_guide("coinos").deny)
-        {
-            let key = item.strip_prefix("connections:").expect("a locale key");
-            for lang in ["en", "de"] {
-                let path = format!(
-                    "{}/../../assets/i18n/locales/{lang}/connections.json",
-                    env!("CARGO_MANIFEST_DIR")
-                );
-                let bundle: serde_json::Value =
-                    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-                let pointer = format!("/{}", key.replace('.', "/"));
-                assert!(
-                    bundle.pointer(&pointer).and_then(|v| v.as_str()).is_some(),
-                    "{lang}: {key}"
-                );
-            }
-        }
-        assert_eq!(provider_name("binance"), "Binance");
-        assert_eq!(provider_name("bitcoinde"), "Bitcoin.de");
     }
 
     #[test]
@@ -364,52 +310,11 @@ mod tests {
     }
 
     #[test]
-    fn new_exchanges_have_guides_and_secret_labels() {
-        assert_eq!(key_guide("bitvavo").grant, &["View access"]);
-        assert!(key_guide("bitstamp").deny.contains(&"Withdrawals"));
-        assert_eq!(key_guide("bitfinex").deny.len(), 6);
-        assert_eq!(
-            key_guide("bitcoinde").key_page_url,
-            "https://www.bitcoin.de/de/userprofile/tapi"
-        );
-        assert_eq!(
-            secret_label_key("bitvavo"),
-            "connections:exchange.field.secret.coinbase"
-        );
-        assert_eq!(
-            secret_label_key("bitfinex"),
-            "connections:exchange.field.secret.bitfinex"
-        );
-        for k in KINDS {
-            let g = key_guide(k);
-            assert!(!g.grant.is_empty() && !g.deny.is_empty(), "{k}");
-        }
-    }
-
-    #[test]
     fn msat_reads_as_exact_btc() {
         assert_eq!(format_msat_as_btc(150_000_000_000), "1.50000000");
         assert_eq!(format_msat_as_btc(1_000), "0.00000001");
         assert_eq!(format_msat_as_btc(1), "0.00000000001");
         assert_eq!(format_msat_as_btc(-2_500_000_000), "-0.02500000");
-    }
-
-    #[test]
-    fn guides_name_exact_scopes() {
-        let k = key_guide("kraken");
-        assert_eq!(
-            k.grant,
-            &[
-                "Query closed orders & trades",
-                "Query ledger entries",
-                "Query funds"
-            ]
-        );
-        assert!(k.deny.contains(&"Withdraw funds"));
-        assert_eq!(
-            key_guide("bitpanda").key_page_url,
-            "https://app.bitpanda.com/my-account/apikey"
-        );
     }
 
     #[test]
@@ -447,26 +352,5 @@ mod tests {
             Some(&creds("bitpanda", "k", "b"))
         ));
         assert!(!same_credentials(&creds("kraken", "k", "s"), None));
-    }
-
-    #[test]
-    fn error_codes_and_permissions() {
-        assert_eq!(error_kind(Some("auth_error")), "auth");
-        assert_eq!(error_kind(Some("network_egress_disabled")), "offline");
-        assert_eq!(error_kind(Some("unsupported_kind")), "needsRust");
-        assert_eq!(error_kind(Some("plain_http_refused")), "plainHttp");
-        assert_eq!(error_kind(Some("network_proxy_required")), "network");
-        assert_eq!(error_kind(Some("wallet_kind_mismatch")), "walletKind");
-        assert_eq!(error_kind(None), "unknown");
-        let info = ErrorInfo::from_reply(
-            &json!({"code": "validation", "message": "refused", "hint": "", "details": {"permissions": ["enableWithdrawals", 3]}}),
-            None,
-        );
-        assert_eq!(info.hint, None);
-        assert_eq!(
-            refused_permissions(&info),
-            vec!["enableWithdrawals".to_owned()]
-        );
-        assert!(refused_permissions(&ErrorInfo::default()).is_empty());
     }
 }

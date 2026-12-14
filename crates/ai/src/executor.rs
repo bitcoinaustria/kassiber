@@ -179,8 +179,11 @@ pub fn agent_access_remediation() -> Value {
 
 /// `_AI_TOOL_ERROR_DETAIL_CODES`: codes whose bounded, id-level details the
 /// model needs to act on.
-pub const ERROR_DETAIL_CODES: [&str; 12] = [
+pub const ERROR_DETAIL_CODES: [&str; 13] = [
     "ambiguous_reference",
+    // The file's own columns, for a column map that named another
+    // (`file_analysis::name_file_columns`).
+    crate::file_analysis::COLUMN_NOT_IN_FILE,
     "reference_qualifier_unmatched",
     "custody_component_not_activatable",
     "custody_component_incomplete",
@@ -196,6 +199,16 @@ pub const ERROR_DETAIL_CODES: [&str; 12] = [
 
 /// `_AI_TOOL_ERROR_DETAILS_MAX_CHARS`.
 pub(crate) const ERROR_DETAILS_MAX_CHARS: usize = 12_000;
+
+pub(crate) fn bounded_details(details: Value) -> Option<Value> {
+    let safe = redact_ai_tool_result(&kassiber_envelope::json_ready(details));
+    let encoded = kassiber_pyjson::dumps(
+        &safe,
+        &kassiber_pyjson::Options::new().sort_keys(true).compact(),
+    )
+    .ok()?;
+    (encoded.chars().count() <= ERROR_DETAILS_MAX_CHARS).then_some(safe)
+}
 
 /// `_ai_default_remediation(code, entry)`: code-level remediation for errors
 /// raised without a specific target.
@@ -278,13 +291,7 @@ pub fn tool_result_from_app_error(error: &AppError, entry: Option<&str>) -> Valu
             .cloned()
             .collect();
         if !details.is_empty() {
-            let safe = redact_ai_tool_result(&kassiber_envelope::json_ready(Value::Dict(details)));
-            let encoded = kassiber_pyjson::dumps(
-                &safe,
-                &kassiber_pyjson::Options::new().sort_keys(true).compact(),
-            )
-            .unwrap_or_default();
-            if encoded.chars().count() <= ERROR_DETAILS_MAX_CHARS {
+            if let Some(safe) = bounded_details(Value::Dict(details)) {
                 kassiber_envelope::set(&mut result, "details", safe);
             } else {
                 kassiber_envelope::set(&mut result, "details_truncated", Value::Bool(true));
@@ -335,6 +342,10 @@ pub struct Maintenance {
 /// What a read needs from the open book. Implemented by the daemon; every
 /// method runs on its request loop.
 pub trait Book {
+    /// Opaque local restore point, if this book is encrypted.
+    fn before_write(&mut self) -> Result<Option<String>, ToolError> {
+        Ok(None)
+    }
     /// `_assert_ai_runtime_database_scope`: whether the open database is the
     /// one `data_root` names.
     fn database_in_scope(&mut self, data_root: &str) -> Result<bool, ToolError>;
@@ -374,6 +385,29 @@ pub trait Book {
     /// sample_rows=...)` over the chat's staged attachment.
     fn analyze_file(&mut self, _source_file: &str, _arguments: &Value) -> Result<Value, ToolError> {
         Err(not_native("ui.wallets.analyze_file", "this book").into())
+    }
+    /// The workbook reader over the chat's staged spreadsheet or delimited
+    /// file (`file_import::workbook`): its manifest or a window of rows, the
+    /// artefacts it names, or those artefacts matched against the open book.
+    /// The reader projects the result for `full_access`; restricted is
+    /// structure and counts only.
+    fn workbook(
+        &mut self,
+        view: crate::workbook::View,
+        _source_file: &str,
+        _arguments: &Value,
+        _full_access: bool,
+    ) -> Result<Value, ToolError> {
+        Err(not_native(view.tool(), "this book").into())
+    }
+    fn workbook_action(
+        &mut self,
+        _action: crate::workbook::Action,
+        _path: &str,
+        _args: &Value,
+        _full: bool,
+    ) -> Result<Value, ToolError> {
+        Err(not_native("workbook action", "this book").into())
     }
     /// `core_attachment_import.plan_or_apply(conn, profile, source_file=...,
     /// request=..., expected=...)` over the chat's staged file: the plan
@@ -831,15 +865,13 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
     let Some(Value::List(advertised)) = get(state, "advertised_tools") else {
         unreachable!("checked above");
     };
-    let added: Vec<&ToolEntry> = definitions
-        .iter()
-        .copied()
-        .filter(|tool| {
-            !advertised
-                .iter()
-                .any(|name| matches!(name, Value::Str(name) if name.is(tool.provider_name())))
-        })
-        .collect();
+    let (offered, mut added): (Vec<_>, Vec<_>) = definitions.iter().copied().partition(|tool| {
+        advertised
+            .iter()
+            .any(|name| matches!(name, Value::Str(name) if name.is(tool.provider_name())))
+    });
+    // Only the chat loop with a staged table can grant these tools.
+    added.retain(|tool| !crate::workbook::TOOL_NAMES.contains(&tool.name.as_str()));
     let added_names: Vec<Value> = added.iter().map(|tool| s(tool.provider_name())).collect();
     let mut advertised = advertised.clone();
     advertised.extend(added_names.iter().cloned());
@@ -859,10 +891,7 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
                 dict([
                     ("areas", Value::List(areas)),
                     ("added_tools", Value::List(added_names)),
-                    (
-                        "already_offered",
-                        Value::Int((definitions.len() - added.len()).into()),
-                    ),
+                    ("already_offered", Value::from(offered.len())),
                 ]),
             ),
         ),
@@ -940,6 +969,15 @@ pub fn not_native(name: &str, owner: &str) -> AppError {
 /// redact_ai_tool_result(result)), sort_keys=True, separators=(",", ":"))`.
 pub fn model_output(result: &Value) -> String {
     crate::planner::model_json(&redact_ai_tool_result(result))
+}
+
+/// The model's copy of a tool result, as the chat loop feeds it back to the
+/// provider: the secret floor and the location scrub, a visual reduced to
+/// its digest (its rows are for the screen), then [`model_output`].
+pub fn model_copy(result: &Value) -> String {
+    model_output(&crate::visuals::tool_result_for_model(
+        &redact_ai_tool_result(result),
+    ))
 }
 
 /// `_run_auto_read_tools`: run the planner's reads that are local, read-only

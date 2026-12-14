@@ -112,16 +112,6 @@ fn normalize_year(raw: &Value) -> Result<i64> {
         e
     })
 }
-fn date(raw: &str, cut: Cut<'_>) -> Result<String> {
-    if let Some(book) = &cut.book {
-        return crate::tax_years::book_year(book, raw).map(|(_, date)| date);
-    }
-    if let Some(zone) = cut.zone {
-        calendar::local(raw, zone).map(|(_, d)| d)
-    } else {
-        Ok(raw.chars().take(10).collect())
-    }
-}
 fn sat(n: i64) -> Value {
     if n % 1000 == 0 {
         Value::Int((n / 1000).into())
@@ -313,7 +303,7 @@ pub(super) fn report(
                 gain_explanation::reference(conn, &profile, value(&row, "id"))?,
             ),
             ("acquired", s("")),
-            ("disposed", s(date(&text(&row, "occurred_at"), cut)?)),
+            ("disposed", s(cut.date(&text(&row, "occurred_at"))?)),
             ("sats", austrian::integer(&decimal(&Value::Float(sats))?)?),
             ("costEur", Value::Float(number(&row, "cost_basis"))),
             (
@@ -701,7 +691,7 @@ fn neutral(conn: &Connection, id: &str, year: i64, cut: Cut<'_>) -> Result<Vec<V
             &text(&row, "in_asset"),
         );
         result.push(dict([
-            ("date", s(date(&text(&row, "occurred_at"), cut)?)),
+            ("date", s(cut.date(&text(&row, "occurred_at"))?)),
             ("pairId", value(&row, "pair_id").clone()),
             ("journalEntryId", value(&row, "entry_id").clone()),
             ("transactionId", value(&row, "transaction_id").clone()),

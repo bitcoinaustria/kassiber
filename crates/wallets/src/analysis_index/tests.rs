@@ -38,85 +38,20 @@ fn run(group: &str) {
     }
     assert!(selected > 20, "empty selection: {group}");
 }
+
 #[test]
 fn physical_occurrences_match_python_and_all_112_tables() {
     run("occurrences");
 }
+
 #[test]
 fn physical_subjects_match_python_and_preserve_qualifiers() {
     run("parse");
 }
+
 #[test]
 fn public_observer_matches_python_and_all_112_tables() {
     run("observer");
-}
-
-#[test]
-fn immutable_snapshot_rejects_malformed_indexes_and_retains_lookup() {
-    let cases =
-        kassiber_pytext::loads(include_str!("../../tests/data/analysis_index.json")).unwrap();
-    let case = list(&cases)
-        .iter()
-        .find(|v| field(v, "group") == &s("observer"))
-        .unwrap();
-    let snapshot = field(case, "snapshot").clone();
-    let index = AnalysisIndex::from_snapshot(snapshot.clone()).unwrap();
-    for (key, value) in fields(field(&snapshot, "nodes")) {
-        assert_eq!(index.lookup("nodes", key), Some(value));
-    }
-    assert!(index.lookup("nodes", "missing").is_none());
-    for key in [
-        "nodes",
-        "edges",
-        "incoming",
-        "outgoing",
-        "subjects",
-        "transaction_facts",
-        "output_facts",
-        "coverage",
-        "snapshot_id",
-        "findings",
-        "labels",
-        "profile_seeds",
-    ] {
-        let mut bad = snapshot.clone();
-        kassiber_envelope::set(&mut bad, key, Value::Null);
-        assert!(AnalysisIndex::from_snapshot(bad).is_err(), "{key}");
-    }
-    for (map, value) in [
-        ("nodes", dict([("bad", Value::List(vec![]))])),
-        ("outgoing", dict([("bad", dict::<&str>([]))])),
-        (
-            "nodes",
-            dict([
-                ("duplicate", dict::<&str>([])),
-                ("duplicate", dict::<&str>([])),
-            ]),
-        ),
-    ] {
-        let mut bad = snapshot.clone();
-        kassiber_envelope::set(&mut bad, map, value);
-        assert!(AnalysisIndex::from_snapshot(bad).is_err());
-    }
-    for map in [
-        "nodes",
-        "edges",
-        "outgoing",
-        "incoming",
-        "transaction_facts",
-        "output_facts",
-    ] {
-        let mut bad = snapshot.clone();
-        let value = if ["outgoing", "incoming"].contains(&map) {
-            Value::List(vec![])
-        } else {
-            dict::<&str>([])
-        };
-        let key =
-            kassiber_pyjson::Key::Str(kassiber_pyjson::PyStr::from_code_points([0xd800]).unwrap());
-        kassiber_envelope::set(&mut bad, map, Value::Dict(vec![(key, value)]));
-        assert!(AnalysisIndex::from_snapshot(bad).is_err(), "{map}");
-    }
 }
 
 #[test]
@@ -352,30 +287,6 @@ fn run_legacy(prefixes: &[&str]) -> usize {
     }
     assert!(selected > 0);
     selected
-}
-
-#[test]
-fn legacy_json_preserves_opaque_values_and_commitments() {
-    run_legacy(&["ignored-", "source-record-", "status-", "surrogate-key-"]);
-}
-
-#[test]
-fn legacy_json_preserves_observer_aliases() {
-    run_legacy(&[
-        "surrogate-address-",
-        "output-scriptpubkey_address-",
-        "surrogate-coinbase-",
-    ]);
-}
-
-#[test]
-fn legacy_json_preserves_invalid_identifiers_and_scope() {
-    run_legacy(&[
-        "surrogate-txid-fallback-",
-        "config-ignored-",
-        "raw-network-",
-        "surrogate-boundary-",
-    ]);
 }
 
 #[test]

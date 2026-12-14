@@ -8,6 +8,7 @@ use crate::i18n::{Lang, t};
 
 /// (section index, anchor, label key in `settings:`).
 pub const ENTRIES: &[(usize, &str, &str)] = &[
+    (super::BOOK, "bookName", "bookPage.name"),
     (super::BOOK, "bookCountry", "bookPage.country"),
     (super::BOOK, "bookTaxYear", "bookPage.taxYear"),
     (super::BOOK, "bookCostBasis", "bookPage.costBasis"),
@@ -147,12 +148,16 @@ pub fn anchor_ready(app: &App, anchor: &str) -> bool {
         "bookNetwork" => app.read("ui.networks.binding").is_some(),
         "aiModels" | "externalAgents" | "chatHistory" => app.read("ai.providers.list").is_some(),
         "assistantDock" => app.prefs.ai_features,
-        "bookCountry"
+        "bookName"
+        | "bookCountry"
         | "bookTaxYear"
         | "bookCostBasis"
         | "bookHolding"
         | "coarsePricingReview"
-        | "bitcoinRails" => app.reports.books.form.page && app.reports.books.form.base.is_some(),
+        | "bitcoinRails" => {
+            let b = &app.reports.books;
+            b.form.page && b.form.base.is_some() && b.form.preview.is_none() && !b.submitting
+        }
         _ => true,
     }
 }
@@ -247,6 +252,17 @@ pub fn results(app: &App) -> Vec<Result> {
     out
 }
 
+pub(super) fn matching(app: &App, query: &str) -> Vec<Result> {
+    let query = query.to_lowercase();
+    results(app)
+        .into_iter()
+        .filter(|hit| {
+            let keywords = hit.keywords.to_lowercase();
+            query.split_whitespace().all(|word| keywords.contains(word))
+        })
+        .collect()
+}
+
 /// (section, page anchor, title key) for the palette's sub-page results.
 pub const PAGES: &[(usize, &str, &str)] = &[
     (
@@ -277,14 +293,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_anchor_belongs_to_one_section() {
-        for (sec, a, _) in ENTRIES {
-            assert_eq!(section_of(a), Some(*sec));
-            assert_eq!(anchor_id(a), Some(*a));
-        }
-        assert_eq!(anchor_id("nope"), None);
-        for (sec, a, _) in PAGES {
-            assert!(super::super::subpage::ANCHORS.contains(&(*a, *sec)));
-        }
+    fn local_search_finds_rules_and_respects_developer_mode() {
+        let mut a = crate::app::tests::quiet_app();
+        a.prefs.developer_tools = false;
+        assert!(
+            matching(&a, "FIFO wallet")
+                .iter()
+                .any(|r| r.href == "/settings/book#bookCostBasis")
+        );
+        assert!(
+            !matching(&a, "lightning")
+                .iter()
+                .any(|r| r.href.starts_with("/settings/lightning"))
+        );
+        a.prefs.developer_tools = true;
+        assert!(
+            matching(&a, "lightning")
+                .iter()
+                .any(|r| r.href == "/settings/lightning")
+        );
     }
 }

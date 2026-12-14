@@ -2,6 +2,7 @@
 //! picks (`HoldingsSettingsMenu`); emptied sources fold into one line unless the menu lists or
 //! hides them. The four layouts live in `holdings_layouts.rs`, the rules in `holdings_model.rs`.
 
+use crate::gpu::Privacy;
 use std::rc::Rc;
 
 use rune::{Cx, El, col, el, row, text};
@@ -222,7 +223,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, x: &hm::Extras, 
         .map(|i| i.btc)
         .collect();
     let bar = frame::share_bar(tk, &shares, c.hide_shares);
-    let bar = if hide { bar.blur(3.5) } else { bar };
+    let bar = bar.privacy(hide);
     let gap = tk.r(0.625);
 
     // The foot (Large): what the filter hides and the folded empty sources.

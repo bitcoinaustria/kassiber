@@ -3,9 +3,11 @@
 //! owner and how many only wait, one card per cause with what was seen, what to do and its
 //! transactions or pairs, and on request the rows that only wait on a cause.
 
+use crate::gpu::Privacy;
 use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::Value;
+use std::hash::BuildHasher;
 
 use super::kit;
 use super::model::{self, Group, Item, Snap, s};
@@ -1034,10 +1036,16 @@ fn transaction_list(
     let _ = k;
     let mut ul = col().w_full().role("list");
     for (i, it) in shown.iter().enumerate() {
+        let row_key = app.review.rv.row_keys.hash_one(&it.id);
+        let row_label = if hidden {
+            format!("{} · {}", t("common:state.hidden"), i + 1)
+        } else {
+            model::row_meta(it)
+        };
         let tone = direction_tone(tk, &it.direction, hidden);
         let (gid, gg) = (it.id.clone(), g.clone());
         let open = row()
-            .key(format!("{key_id}-row-{}", it.id))
+            .key(format!("{key_id}-row-{row_key}"))
             .min_w(0.0)
             .grow(1.0)
             .py(tk.r(0.5))
@@ -1046,7 +1054,11 @@ fn transaction_list(
             .radius(tk.r(0.125))
             .hover(tk.muted.alpha(0.4))
             .role("button")
-            .label(format!("{} {}", model::row_meta(it), model::row_amount(it)))
+            .label(if hidden {
+                row_label.clone()
+            } else {
+                format!("{row_label} {}", model::row_amount(it))
+            })
             .focusable(true)
             .on_press(move |a: &mut App| open_root(a, &gg, &gid, None))
             .child(if hidden {
@@ -1059,7 +1071,7 @@ fn transaction_list(
                     tk.r(0.875),
                     tone,
                 )
-                .blur(3.5)
+                .privacy(true)
             } else {
                 ic(
                     if it.direction == "outbound" {
@@ -1073,16 +1085,20 @@ fn transaction_list(
             })
             .child(
                 sensitive(model::row_meta(it), tk.tsm(400.0), tk.muted_fg, hidden)
+                    .a11y_hidden()
                     .truncate_middle()
                     .min_w(0.0)
                     .grow(1.0),
             )
-            .child(sensitive(
-                model::row_amount(it),
-                tk.tsm(400.0).features("'tnum' 1"),
-                tone,
-                hidden,
-            ))
+            .child(
+                sensitive(
+                    model::row_amount(it),
+                    tk.tsm(400.0).features("'tnum' 1"),
+                    tone,
+                    hidden,
+                )
+                .a11y_hidden(),
+            )
             .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg));
         let mut li = row()
             .w_full()
@@ -1105,16 +1121,12 @@ fn transaction_list(
             let label = if cur.is_empty() {
                 tr(
                     "journals:quarantine.price.inputLabelNoCurrency",
-                    &[("unit", &unit), ("row", &model::row_meta(it))],
+                    &[("unit", &unit), ("row", &row_label)],
                 )
             } else {
                 tr(
                     "journals:quarantine.price.inputLabel",
-                    &[
-                        ("unit", &unit),
-                        ("row", &model::row_meta(it)),
-                        ("currency", cur),
-                    ],
+                    &[("unit", &unit), ("row", &row_label), ("currency", cur)],
                 )
             };
             let invalid = st.is_some_and(|c| c.checked)
@@ -1122,26 +1134,30 @@ fn transaction_list(
             let empty = rune::TextEdit::default();
             let edit = st.and_then(|c| c.entries.get(&it.id)).unwrap_or(&empty);
             let (gk, id) = (g.key.clone(), it.id.clone());
-            let input = TextInput::new(edit)
+            let input = TextInput::new(&crate::ui::editor_view(edit, hidden))
                 .label(label)
                 .placeholder(cur.to_owned())
                 .height(tk.r(2.0))
                 .width(Some(tk.r(9.0)))
                 .text_style(tk.tsm(400.0).features("'tnum' 1"))
                 .invalid(invalid)
-                .on_edit(move |a: &mut App| {
+                .on_edit(crate::ui::editor_lens(hidden, move |a: &mut App| {
                     state::card_mut(a, &gk)
                         .entries
                         .entry(id.clone())
                         .or_default()
-                })
+                }))
                 .build(&form)
-                .key(format!("{key_id}-price-{}", it.id))
-                .blur(if hidden { 3.5 } else { 0.0 });
-            let mut cell = col().py(tk.r(0.25)).gap(tk.r(0.125)).items_end().child(
-                crate::txdetail::widgets::field(tk, input)
-                    .border(1.0, if invalid { tk.destructive } else { tk.input }),
-            );
+                .key(format!("{key_id}-price-{row_key}"));
+            let mut input = crate::ui::private_editor(tk, input, edit, hidden).w(tk.r(9.0));
+            if invalid {
+                input = input.border(1.0, tk.destructive);
+            }
+            let mut cell = col()
+                .py(tk.r(0.25))
+                .gap(tk.r(0.125))
+                .items_end()
+                .child(input);
             if rate {
                 cell = cell.child(text(unit).font(tk.t2xs(400.0)).color(tk.muted_fg));
             }
@@ -1163,6 +1179,62 @@ fn transaction_list(
         c = c.child(f);
     }
     c
+}
+
+#[test]
+fn private_price_row_exposes_an_edit_action_without_transaction_data() {
+    use rune::{AppSpec, Env, accesskit::Action};
+    use serde_json::json;
+    fn view(app: &App, _: &mut Cx<App>) -> El {
+        let group = Group::parse(&json!({"key": "missing_price"}));
+        let item = Item::parse(&json!({
+            "transaction_id": "private-id", "wallet": "private-wallet",
+            "external_id": "private-external", "asset": "BTC", "amount_msat": 987000
+        }));
+        transaction_list(
+            app,
+            &app.tk(),
+            &group,
+            "missing_price",
+            &[&item],
+            1,
+            Some(&vec![item.id.clone()]),
+            Some("EUR"),
+            &mut Vec::new(),
+        )
+    }
+    let size = (640.0, 180.0);
+    let mut rt = rune::App::new(AppSpec::new(
+        "price",
+        size,
+        || {
+            let mut app = crate::app::tests::quiet_app();
+            app.prefs.privacy = crate::app::Privacy::HideAmounts;
+            state::card_mut(&mut app, "missing_price")
+                .entries
+                .insert("private-id".into(), rune::TextEdit::new("123.45"));
+            app
+        },
+        view,
+    ))
+    .headless_runtime(size, Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json().to_string();
+    for secret in [
+        "private-id",
+        "private-wallet",
+        "private-external",
+        "987 sats",
+        "123.45",
+    ] {
+        assert!(!tree.contains(secret), "{secret} in accessibility tree");
+    }
+    assert!(
+        rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.supports_action(Action::SetValue) && n.value().is_none())
+    );
 }
 
 fn unit_menu(
