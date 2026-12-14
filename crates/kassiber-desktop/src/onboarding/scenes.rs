@@ -163,6 +163,10 @@ fn import_long_unlocked(a: &mut App) {
 
 pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-start", welcome),
+    ("onboarding-demo-choice", |a| {
+        welcome(a);
+        a.demo.chooser = Some("onb-demo");
+    }),
     ("onboarding-start-light", |a| {
         light(a);
         welcome(a);
@@ -213,6 +217,18 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-sync-default", |a| {
         setup_at(a, 1);
         a.onboarding.form.backend_mode = Some(BackendMode::Default);
+    }),
+    ("onboarding-sync-public-server", |a| {
+        setup_at(a, 1);
+        let f = &mut a.onboarding.form;
+        f.backend_mode = Some(BackendMode::Default);
+        f.public_server = Some("electrum-blockstream");
+        f.include_liquid = true;
+    }),
+    ("onboarding-sync-public-server-list", |a| {
+        setup_at(a, 1);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        a.onboarding.select = Some("onb-public-server".into());
     }),
     ("onboarding-sync-light", |a| {
         light(a);

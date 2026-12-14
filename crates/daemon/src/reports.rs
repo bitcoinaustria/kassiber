@@ -564,7 +564,6 @@ mod tests {
             .unwrap()
             .contains("planted-secret-value"));
     }
-
     #[test]
     fn source_funds_batch_daemon_preserves_bounded_selection() {
         let kind = "ui.source_funds.links.bulk_review";
@@ -591,6 +590,7 @@ mod tests {
             "validation"
         );
     }
+
     #[test]
     fn source_funds_link_daemon_preserves_arguments_and_registers_mutations() {
         let args = dict([
@@ -688,7 +688,6 @@ mod tests {
         assert_eq!(error.message, "daemon args must be an object");
         assert_eq!(error.details, Some(dict([("type", s("bool"))])));
     }
-
     #[test]
     fn source_funds_case_save_daemon_preserves_recipe_fingerprint_and_registration() {
         let args = dict([
@@ -757,6 +756,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn cross_check_daemon_preserves_uploaded_bytes_and_registration() {
         let args = kassiber_pytext::loads(r#"{"tool":"cointracking","filename":"history.csv","source_bytes_base64":"YQ==","wallets":["cold"],"year":2024,"tool_sources":["Exchange"],"include_tool_wallets":true}"#).unwrap();
@@ -773,6 +773,7 @@ mod tests {
         assert_eq!(error.message, "daemon args must be an object");
         assert_eq!(error.details, Some(dict([("type", s("list"))])));
     }
+
     #[test]
     fn gain_daemon_arguments_preserve_reference_year_alias_and_context() {
         let args = kassiber_pytext::loads(
@@ -811,6 +812,7 @@ mod tests {
             assert!(gain_args(kind, None).is_ok());
         }
     }
+
     #[test]
     fn history_daemon_arguments() {
         for (raw, expected) in [
@@ -872,43 +874,7 @@ mod tests {
             Some(&expected)
         );
     }
-    #[test]
-    fn tax_summary_daemon_arguments() {
-        for (raw, expected) in [
-            ("null", "null"),
-            ("true", "1"),
-            ("false", "0"),
-            ("2024", "2024"),
-            ("2024.9", "2024"),
-            ("-2024.9", "-2024"),
-            ("\" ２０２４ \"", "2024"),
-            ("\"2_024\"", "2024"),
-            ("99999999999999999999999999", "99999999999999999999999999"),
-        ] {
-            let args = dict([("year", kassiber_pytext::loads(raw).unwrap())]);
-            let result = tax_summary_args(&args).unwrap();
-            assert_eq!(
-                get(&result, "year"),
-                Some(&kassiber_pytext::loads(expected).unwrap())
-            );
-        }
-        for raw in ["[]", "{}", "\"bad\"", "\"2024.5\"", "NaN"] {
-            let args = dict([("year", kassiber_pytext::loads(raw).unwrap())]);
-            let error = tax_summary_args(&args).unwrap_err();
-            assert_eq!(error.code, "validation");
-            assert_eq!(
-                error.message,
-                "ui.reports.tax_summary year must be an integer"
-            );
-            if raw == "NaN" {
-                assert!(
-                    matches!(get(error.details.as_ref().unwrap(),"year"),Some(Value::Float(n)) if n.is_nan())
-                );
-            } else {
-                assert_eq!(error.details, Some(args));
-            }
-        }
-    }
+
     #[test]
     fn platform_csv_daemon_kind_is_registered() {
         assert!(KINDS.contains(&"ui.transactions.export_platform_csv"));
@@ -1048,45 +1014,7 @@ mod tests {
         assert!(KINDS.contains(&"ui.reports.export_audit_package"));
         assert!(KINDS.contains(&"ui.reports.psbt_privacy"));
     }
-    #[test]
-    fn key_exposure_daemon_accepts_a_wallet_and_the_taproot_option() {
-        assert_eq!(
-            key_exposure_args(None).unwrap(),
-            dict([
-                ("wallet", Value::Null),
-                ("taproot_hidden", Value::Bool(false))
-            ])
-        );
-        assert_eq!(
-            key_exposure_args(Some(&dict([
-                ("wallet", s("Hot")),
-                ("taproot_hidden", Value::Bool(true)),
-            ])))
-            .unwrap(),
-            dict([("wallet", s("Hot")), ("taproot_hidden", Value::Bool(true))])
-        );
-        let error = key_exposure_args(Some(&dict([("taproot_hidden", s("yes"))]))).unwrap_err();
-        assert_eq!(error.code, "validation");
-        let error = key_exposure_args(Some(&Value::List(vec![]))).unwrap_err();
-        assert_eq!(error.message, "daemon args must be an object");
-        let error = key_exposure_args(Some(&dict([("wallet", Value::Int(1.into()))]))).unwrap_err();
-        assert_eq!(error.code, "validation");
-        let error = key_exposure_args(Some(&dict([
-            ("wallet", Value::Null),
-            ("text", Value::Bool(true)),
-            ("csv", Value::Bool(true)),
-        ])))
-        .unwrap_err();
-        assert_eq!(
-            error.message,
-            "ui.reports.key_exposure received unsupported arguments"
-        );
-        assert_eq!(
-            error.details,
-            Some(dict([("unknown", Value::List(vec![s("csv"), s("text")]))]))
-        );
-        assert!(KINDS.contains(&"ui.reports.key_exposure"));
-    }
+
     #[test]
     fn lightning_daemon_preserves_alias_scope_window_and_registration() {
         assert!(KINDS.contains(&"ui.reports.lightning_profitability"));

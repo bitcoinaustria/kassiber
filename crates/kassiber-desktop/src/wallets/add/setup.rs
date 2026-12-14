@@ -35,6 +35,9 @@ fn err(app: &App, key: &str) -> Option<String> {
 fn clear(key: &'static str) -> impl Fn(&mut App) + 'static {
     move |a: &mut App| {
         let s = stm(a);
+        if key == "label" {
+            s.btcpay.label_edited = true;
+        }
         s.errors.remove(key);
         s.required_hint = None;
     }
@@ -150,7 +153,7 @@ fn textarea(
 }
 
 /// shadcn `Checkbox` box.
-fn checkbox_box(tk: &Tk, on: bool) -> El {
+pub(super) fn checkbox_box(tk: &Tk, on: bool) -> El {
     let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(4.0);
     if on {
         b.fill(tk.primary)
@@ -3873,7 +3876,8 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(1.0))
         .role("form")
         .label(tr("connections:add.setupTitle", &[("title", &src.title())]));
-    if let Some(choice) = source_mode_choice(app, tk) {
+    let reviewing = wide && super::btcpay::reviewing(app);
+    if !reviewing && let Some(choice) = source_mode_choice(app, tk) {
         form = form.child(choice);
     }
     for f in fields(app, cx, tk, layer) {
@@ -4059,7 +4063,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     right = right.child(
         col()
-            .key("add-setup-scroll")
+            .key(if reviewing {
+                "btcpay-review-scroll"
+            } else {
+                "add-setup-scroll"
+            })
             .w_full()
             .grow(1.0)
             .min_w(0.0)
@@ -4088,12 +4096,17 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(
-                    col()
-                        .w_full()
-                        .padding(tk.r(1.25))
-                        .child(super::picker::summary_of(app, cx, tk, src)),
-                ),
+                .child(col().w_full().padding(tk.r(1.25)).child(if reviewing {
+                    super::btcpay::summary(
+                        app,
+                        tk,
+                        super::picker::art(app, cx, tk, src, tk.r(2.0), tk.r(2.25), tk.r(1.5)),
+                        label_field(app, tk),
+                        sync_after(app, tk, &t("connections:add.btcpay.refreshWallets")),
+                    )
+                } else {
+                    super::picker::summary_of(app, cx, tk, src)
+                })),
         )
         .child(right)
 }

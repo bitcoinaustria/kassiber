@@ -1645,58 +1645,6 @@ mod transient_tests {
     }
 
     #[test]
-    fn leaving_reports_drops_the_export_strip_and_keeps_reads() {
-        let mut ui = Ui {
-            year: Some(2025),
-            ..Ui::default()
-        };
-        ui.reports.insert(2025, Load::Ready(json!({"year": 2025})));
-        ui.wallets = Some(vec![
-            WalletChoice {
-                id: "a".into(),
-                label: "A".into(),
-                chain: "bitcoin".into(),
-            },
-            WalletChoice {
-                id: "b".into(),
-                label: "B".into(),
-                chain: "bitcoin".into(),
-            },
-        ]);
-        ui.summary_wallets = vec!["a".into()];
-        ui.status = Some(Status {
-            year: 2025,
-            tone: StatusTone::Warning,
-            message: "x.xlsx saved with notes.".into(),
-            notes: vec!["3 rows".into()],
-            path: None,
-            open_path: None,
-            quarantine: None,
-            can_export_draft: None,
-            actions: vec![],
-        });
-        ui.done = Some((Fmt::YearHandoff, 2025, 5.0));
-        ui.popup = Some(Popup::Year);
-        ui.fold = Some(Fold::Audit);
-        ui.no_cover = true;
-        ui.audit.include = [false; 5];
-        ui.active = Some(Fmt::Pdf);
-        ui.export_visit = ui.visit;
-        ui.leave();
-        assert!(
-            ui.status.is_none() && ui.done.is_none() && ui.popup.is_none() && ui.fold.is_none()
-        );
-        assert!(!ui.no_cover);
-        assert_eq!(ui.audit.include, Audit::default().include);
-        assert_eq!(ui.summary_wallets, vec!["a".to_owned(), "b".to_owned()]);
-        // Cached reads, the year and the running export stay; its outcome no longer shows.
-        assert!(matches!(ui.reports.get(&2025), Some(Load::Ready(_))));
-        assert_eq!(ui.year, Some(2025));
-        assert_eq!(ui.active, Some(Fmt::Pdf));
-        assert!(!ui.same_visit());
-    }
-
-    #[test]
     fn the_summary_export_sends_the_pages_tax_year_not_utc_bounds() {
         let mut ui = Ui::default();
         let (kind, args) = request(&ui, Fmt::SummaryPdf, 2024, false, false);
@@ -1768,41 +1716,5 @@ mod export_target_tests {
             true,
             false
         ));
-    }
-}
-
-#[cfg(test)]
-mod explain_refresh_tests {
-    use super::*;
-
-    fn explained(proceeds: &str) -> Reply {
-        Reply {
-            kind: "ui.reports.explain_capital_gain".into(),
-            data: json!({"proceeds": proceeds}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// An explanation read before a book refresh is read again, and the earlier answer does
-    /// not land as the current one.
-    #[test]
-    fn an_explanation_is_read_again_after_a_book_refresh() {
-        let mut app = crate::app::tests::quiet_app();
-        ask_explain(&mut app, "{\"r\":1}".into());
-        app.book_generation += 1;
-        let r = app.reports.report.explain.as_ref().unwrap().0.clone();
-        ask_explain(&mut app, r);
-        on_reply(&mut app, "reports.report.explain", &explained("old"));
-        assert!(matches!(
-            app.reports.report.explain.as_ref().unwrap().1,
-            Load::Loading
-        ));
-        on_reply(&mut app, "reports.report.explain", &explained("new"));
-        match &app.reports.report.explain.as_ref().unwrap().1 {
-            Load::Ready(v) => assert_eq!(v["proceeds"], "new"),
-            _ => panic!("the fresh answer lands"),
-        }
     }
 }

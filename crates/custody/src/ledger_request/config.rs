@@ -201,7 +201,8 @@ fn engine_country(
             | Rules::Australia
             | Rules::NewZealand
             | Rules::India
-            | Rules::SouthAfrica,
+            | Rules::SouthAfrica
+            | Rules::NoTax,
         ) => {
             return Err(app(
                 "configuration",

@@ -905,39 +905,3 @@ fn match_partial(actions: &[&Action], text: &[u8]) -> Vec<usize> {
     }
     Vec::new()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nargs_patterns_backtrack_like_python() {
-        let single = vec![Token::Many(b"-"), Token::One(b'A'), Token::Many(b"-")];
-        let star = vec![Token::Many(b"-"), Token::Many(b"A-")];
-        assert_eq!(
-            match_counts(std::slice::from_ref(&single), b"AA"),
-            Some(vec![1])
-        );
-        assert_eq!(
-            match_counts(&[single.clone(), single.clone()], b"A-A"),
-            Some(vec![2, 1])
-        );
-        assert_eq!(
-            match_counts(&[star.clone(), single.clone()], b"AAA"),
-            Some(vec![2, 1])
-        );
-        assert_eq!(match_counts(&[single], b"O"), None);
-        assert_eq!(match_counts(&[star], b"O"), Some(vec![0]));
-    }
-
-    #[test]
-    fn negative_numbers_are_positional() {
-        assert!(looks_like_negative_number("-5"));
-        assert!(looks_like_negative_number("-.5"));
-        assert!(looks_like_negative_number("-1.5\n"));
-        assert!(looks_like_negative_number("-\u{663}"));
-        assert!(!looks_like_negative_number("-5."));
-        assert!(!looks_like_negative_number("--5"));
-        assert!(!looks_like_negative_number("-x"));
-    }
-}

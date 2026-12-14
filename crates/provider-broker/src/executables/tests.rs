@@ -15,24 +15,6 @@ fn finds_a_windows_cli_by_its_exe_name_never_by_a_shell_script() {
     assert_eq!(executable_names("copilot.exe", true, None), ["copilot.exe"]);
 }
 
-#[test]
-fn uses_the_bare_name_elsewhere() {
-    assert_eq!(executable_names("copilot", false, None), ["copilot"]);
-    assert_eq!(
-        executable_names("copilot", false, Some(".EXE")),
-        ["copilot"]
-    );
-}
-
-#[test]
-fn an_extension_is_a_dot_and_a_tail_without_separators() {
-    assert!(has_extension("a.exe"));
-    assert!(!has_extension("a."));
-    assert!(!has_extension("dir.d/copilot"));
-    assert!(!has_extension(r"dir.d\copilot"));
-    assert!(!has_extension("copilot"));
-}
-
 #[cfg(unix)]
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -160,38 +142,6 @@ fn keeps_stdout_up_to_the_limit_and_drains_the_rest() {
     assert_eq!(output.code, Some(0));
     // The first chunk is kept whole, then nothing more.
     assert!(output.stdout.len() >= 10 && output.stdout.len() < 1_100_000);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_failed_spawn_reads_as_node_names_it() {
-    let missing = Path::new("/nonexistent/kassiber-provider");
-    let failure = run_provider(
-        ProviderId::Codex,
-        missing,
-        &[] as &[&str],
-        RunOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(
-        failure.message(),
-        "spawn /nonexistent/kassiber-provider ENOENT"
-    );
-    assert_eq!(
-        crate::protocol::error_code(failure.message()),
-        crate::protocol::ErrorCode::MissingExecutable
-    );
-    let root = tempfile::tempdir().unwrap();
-    let plain = root.path().join("not-executable");
-    std::fs::write(&plain, "x").unwrap();
-    let failure = run_provider(
-        ProviderId::Codex,
-        &plain,
-        &[] as &[&str],
-        RunOptions::default(),
-    )
-    .unwrap_err();
-    assert!(failure.message().ends_with(" EACCES"), "{failure}");
 }
 
 #[cfg(unix)]

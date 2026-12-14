@@ -2644,13 +2644,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-clock-shim"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "kassiber-commerce"
 version = "0.1.0"
 dependencies = [
@@ -3101,26 +3094,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-session-replay"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "kassiber-ownership",
- "kassiber-paths",
- "kassiber-store",
- "libc",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "zip",
-]
-
-[[package]]
 name = "kassiber-setup"
 version = "0.1.0"
 dependencies = [
@@ -3180,6 +3153,7 @@ dependencies = [
 name = "kassiber-test-support"
 version = "0.1.0"
 dependencies = [
+ "kassiber-xlsx",
  "tempfile",
 ]
 
@@ -3188,6 +3162,7 @@ name = "kassiber-transactions"
 version = "0.1.0"
 dependencies = [
  "fancy-regex 0.20.0",
+ "kassiber-custody",
  "kassiber-envelope",
  "kassiber-paths",
  "kassiber-pydecimal",
@@ -3227,6 +3202,7 @@ dependencies = [
  "bdk_chain",
  "bdk_core",
  "bdk_wallet",
+ "bip39",
  "bitcoin",
  "elements-miniscript",
  "flate2",

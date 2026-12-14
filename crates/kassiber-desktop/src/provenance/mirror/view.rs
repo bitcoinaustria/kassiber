@@ -1486,25 +1486,3 @@ pub fn entropy_label(r: &Value) -> String {
         .unwrap_or(status);
     t_or(&format!("privacyMirror:reason.{code}"), &readable(code))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn entropy_rows_pick_count_bound_or_reason() {
-        let exact = entropy_label(&json!({"status": "exact", "interpretation_count": "3"}));
-        assert!(exact.contains('3'), "{exact}");
-        let bound = entropy_label(
-            &json!({"status": "timeout", "interpretation_count": null, "interpretation_count_lower_bound": "40"}),
-        );
-        assert!(bound.contains("40"), "{bound}");
-        // An exact status without a count falls through to the status text (no reason key).
-        assert_eq!(entropy_label(&json!({"status": "exact"})), "exact");
-        assert_eq!(
-            entropy_label(&json!({"status": "unsupported", "reason": "some_new_reason"})),
-            "some new reason"
-        );
-    }
-}

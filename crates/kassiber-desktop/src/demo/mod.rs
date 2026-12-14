@@ -1,6 +1,7 @@
-//! The bundled demo book (docs/reference/demo.md): **Try the demo** on Welcome and in the book
-//! switcher writes a fresh copy with `kassiber projects demo` (on a worker thread; it unpacks
-//! the book and builds its local analysis index, ~3 s) and restarts the daemon on it with the
+//! The local Private and Business examples (docs/reference/demo.md).
+//! The chooser on Welcome and the lock screen, and the book switcher, start
+//! `kassiber projects demo --example …` on a worker thread. The CLI creates
+//! a fresh book and computes its local index. The desktop starts the daemon with the
 //! demo's own offline and agent-access preference files. While it is open a **Demo** tag sits
 //! beside the book name in the title bar ([`tag`]) and the book switcher offers **Leave demo**
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
@@ -25,7 +26,7 @@
 //!   without it the CLI uses `demo/` under the state root.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -40,9 +41,47 @@ use crate::onboarding::model::Identity;
 use crate::theme::Tk;
 use crate::ui::ic;
 
+/// Created by `projects demo` when it retains the active copy during reset.
+const PENDING_RESET: &str = ".kassiber-demo-reset-pending";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Example {
+    Private,
+    #[default]
+    Business,
+}
+
+impl Example {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Business => "business",
+        }
+    }
+    fn label(self) -> String {
+        t(match self {
+            Self::Private => "chrome:demo.private",
+            Self::Business => "chrome:demo.business",
+        })
+    }
+    fn detail(self) -> String {
+        t(match self {
+            Self::Private => "chrome:demo.privateDetail",
+            Self::Business => "chrome:demo.businessDetail",
+        })
+    }
+    fn glyph(self) -> &'static rune::Icon {
+        match self {
+            Self::Private => &I::USER,
+            Self::Business => &I::RECEIPT,
+        }
+    }
+}
+
 /// What `projects demo` wrote.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
+    pub example: Example,
     pub data_root: PathBuf,
     pub state_root: PathBuf,
     /// The demo's own preference files, passed to the daemon and to agent commands.
@@ -66,9 +105,10 @@ pub struct Saved {
 
 #[derive(Default)]
 pub struct Demo {
+    pub(crate) chooser: Option<&'static str>,
     pub active: Option<Session>,
     /// A `projects demo` run in flight.
-    job: Option<Receiver<Result<Session, String>>>,
+    job: Option<DemoJob>,
     pub error: Option<String>,
     saved: Option<Saved>,
     /// The daemon is switching to or from the demo (the tag's and switcher's spinner).
@@ -83,9 +123,47 @@ pub struct Demo {
     pub preview: bool,
 }
 
+struct DemoJob {
+    session: u64,
+    reset: bool,
+    result: Receiver<Result<(Session, ChildStdin), String>>,
+}
+
+// Changing a provider also covers key moves, the default and acknowledgements.
+fn provider_write(kind: &str) -> bool {
+    kind.starts_with("ai.providers.") && !matches!(kind, "ai.providers.list" | "ai.providers.get")
+        || matches!(
+            kind,
+            "ai.test_connection" | "ai.list_models" | "ai.provider_runtime.status"
+        )
+}
+
 impl Demo {
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.switching
+    }
+
+    pub fn check_request(
+        &self,
+        session: u64,
+        kind: &str,
+        args: &Value,
+    ) -> Result<(), crate::daemon::DaemonError> {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.reset && job.session == session)
+            && provider_write(kind)
+            && !(matches!(kind, "ai.list_models" | "ai.provider_runtime.status")
+                && args["cached_only"] == true)
+        {
+            return Err(crate::daemon::DaemonError::new(
+                "demo_reset_pending",
+                t("chrome:demo.waitForReset"),
+            )
+            .retryable());
+        }
+        Ok(())
     }
 }
 
@@ -131,9 +209,14 @@ fn demo_base() -> Option<String> {
 }
 
 /// The CLI's answer: the copy's roots and preference environment.
-pub fn parse(stdout: &[u8]) -> Result<Session, String> {
-    let v: Value = serde_json::from_slice(stdout)
-        .map_err(|_| "The Kassiber CLI returned no readable answer.".to_owned())?;
+fn parse(stdout: impl std::io::Read) -> Result<Session, String> {
+    // The CLI keeps the demo directory locked after flushing the envelope.
+    // Read one JSON value without waiting for the child to exit.
+    let v = serde_json::Deserializer::from_reader(stdout)
+        .into_iter::<Value>()
+        .next()
+        .and_then(Result::ok)
+        .ok_or("The Kassiber CLI returned no readable answer.")?;
     if v["kind"] == "error" {
         let m = v["error"]["message"]
             .as_str()
@@ -159,6 +242,11 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
         })
         .unwrap_or_default();
     Ok(Session {
+        example: match d["example"].as_str() {
+            Some("private") => Example::Private,
+            Some("business") | None => Example::Business,
+            _ => return Err(t("chrome:demo.unknownExample")),
+        },
         data_root: PathBuf::from(data_root),
         state_root: PathBuf::from(state_root),
         env,
@@ -166,17 +254,30 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
     })
 }
 
-/// Runs `kassiber --machine projects demo [--path …]` and waits for it.
-fn run_create() -> Result<Session, String> {
+fn active_copy(app: &App, example: Example) -> Option<PathBuf> {
+    app.demo
+        .active
+        .as_ref()
+        .filter(|s| s.example == example)
+        .map(|s| s.state_root.clone())
+}
+
+/// The current daemon needs its copy until the replacement reports ready.
+fn run_create(example: Example, keep: Option<&Path>) -> Result<(Session, ChildStdin), String> {
     let cmd = crate::native::cli::kassiber_command().map_err(|(m, _)| m)?;
     let mut c = Command::new(&cmd.program);
-    c.args(["--machine", "projects", "demo"]);
+    c.args(["--machine", "projects", "demo", "--example", example.id()]);
+    c.env_remove("KASSIBER_DEMO_KEEP_ROOT");
+    c.env("KASSIBER_DEMO_HANDOFF", "1");
+    if let Some(root) = keep {
+        c.env("KASSIBER_DEMO_KEEP_ROOT", root);
+    }
     if let Some(base) = demo_base() {
         c.args(["--path", &base]);
     }
     let mut child = c
         .current_dir(&cmd.cwd)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -186,60 +287,90 @@ fn run_create() -> Result<Session, String> {
         .take()
         .ok_or("Could not read the Kassiber CLI.")?;
     let (send, recv) = channel();
+    let lang = crate::i18n::lang();
     std::thread::spawn(move || {
         use std::io::Read;
-        let mut body = Vec::new();
-        let r = stdout.take(MAX_OUTPUT).read_to_end(&mut body).map(|_| body);
-        let _ = send.send(r);
+        crate::i18n::set_lang(lang);
+        let _ = send.send(parse(std::io::BufReader::new(stdout.take(MAX_OUTPUT))));
     });
-    let body = match recv.recv_timeout(TIMEOUT) {
-        Ok(Ok(body)) => body,
+    let result = match recv.recv_timeout(TIMEOUT) {
+        Ok(result) => result,
         _ => {
             let _ = child.kill();
             let _ = child.wait();
             return Err("Writing the demo book took too long.".into());
         }
     };
-    let _ = child.wait();
-    parse(&body)
+    let handoff = child.stdin.take().expect("piped demo stdin");
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    let session = result?;
+    if session.example != example {
+        return Err(t("chrome:demo.differentExample"));
+    }
+    Ok((session, handoff))
 }
 
 /// **Try the demo** / **Reset demo**: a fresh copy on a worker thread.
-pub fn start(app: &mut App) {
+fn start(app: &mut App, example: Example) {
+    app.demo.chooser = None;
     if app.demo.busy() {
         return;
     }
     app.demo.error = None;
     let (send, recv) = channel();
+    let keep = active_copy(app, example);
+    let reset = keep.is_some();
+    if reset
+        && app
+            .pending
+            .values()
+            .any(|(_, kind, _)| provider_write(kind))
+    {
+        fail(app, t("chrome:demo.waitForProvider"));
+        return;
+    }
+    let lang = app.prefs.lang;
     std::thread::spawn(move || {
-        let _ = send.send(run_create());
+        crate::i18n::set_lang(lang);
+        let _ = send.send(run_create(example, keep.as_deref()));
     });
-    app.demo.job = Some(recv);
+    app.demo.job = Some(DemoJob {
+        session: app.session,
+        reset,
+        result: recv,
+    });
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(rx) = &app.demo.job else {
+    poll_job(app, || tx.wake_after(Duration::from_millis(100)))
+}
+
+fn poll_job(app: &mut App, wake: impl FnOnce()) -> bool {
+    let Some(job) = &app.demo.job else {
         return false;
     };
-    match rx.try_recv() {
+    // Keep creation busy even across a book switch. Dropping a stale
+    // response closes its pipe and releases the directory lock.
+    let result = match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
-            tx.wake_after(Duration::from_millis(100));
-            false
+            wake();
+            return false;
         }
-        Err(TryRecvError::Disconnected) => {
+        _ if job.session != app.session => {
             app.demo.job = None;
-            fail(app, "The demo book could not be written.".into());
-            true
+            return true;
         }
-        Ok(result) => {
-            app.demo.job = None;
-            match result {
-                Ok(session) => open(app, session),
-                Err(e) => fail(app, e),
-            }
-            true
-        }
+        Err(TryRecvError::Disconnected) => Err("The demo book could not be written.".into()),
+        Ok(result) => result,
+    };
+    app.demo.job = None;
+    match result {
+        Ok((session, handoff)) => open(app, session, Some(handoff)),
+        Err(e) => fail(app, e),
     }
+    true
 }
 
 fn fail(app: &mut App, message: String) {
@@ -253,11 +384,15 @@ fn fail(app: &mut App, message: String) {
 }
 
 /// The demo book's identity (the bundled book's labels); kept in memory only.
-fn identity() -> Identity {
+fn identity(example: Example) -> Identity {
+    let name = match example {
+        Example::Private => "Demo Private",
+        Example::Business => "Regtest Demo",
+    };
     Identity {
-        name: "Regtest Demo".into(),
-        workspace: "Regtest Demo".into(),
-        profile: "Regtest Demo".into(),
+        name: name.into(),
+        workspace: name.into(),
+        profile: name.into(),
         country: "AT".into(),
         encrypted: false,
         tax_country: Some("at".into()),
@@ -272,11 +407,13 @@ fn identity() -> Identity {
 
 /// Restarts the daemon on the new copy with the demo's preference files (in the background:
 /// the tag and switcher show "Preparing" until it is ready).
-fn open(app: &mut App, session: Session) {
-    let reset = app.demo.active.is_some();
+fn open(app: &mut App, session: Session, handoff: Option<ChildStdin>) {
+    let example = session.example;
+    let replaced = active_copy(app, example).filter(|root| *root != session.state_root);
+    let reset = replaced.is_some();
     // What Leave demo goes back to: the book open now, or (a reset) what the first open saved.
     // The switch ends the copy it replaces (`ended`), so it is carried across.
-    let saved = if reset {
+    let saved = if app.demo.active.is_some() {
         app.demo.saved.clone()
     } else {
         Some(Saved {
@@ -294,6 +431,9 @@ fn open(app: &mut App, session: Session) {
         root,
         env,
         move |app: &mut App, result: Result<(), String>| {
+            // Closing the pipe releases the CLI lock, including if this
+            // continuation is dropped by a superseding switch.
+            let _handoff = handoff;
             app.demo.switching = false;
             if let Err(e) = result {
                 // The book that was open stays; its screens read again.
@@ -303,13 +443,19 @@ fn open(app: &mut App, session: Session) {
                 fail(app, e);
                 return;
             }
+            if let Some(root) = replaced {
+                // A failed or superseded switch must leave its snapshot
+                // behind the current copy when the CLI next carries providers.
+                let _ = std::fs::remove_file(session.state_root.join(PENDING_RESET));
+                remove_copy(&root);
+            }
             app.demo.saved = saved;
             app.demo.active = Some(session);
             app.demo.goal = None;
             // The demo's providers are its own rows: it starts without the real book's model.
             app.assistant.selection = None;
             app.assistant.selection_row = None;
-            crate::onboarding::enter_app(app, identity());
+            crate::onboarding::enter_app(app, identity(example));
             // The one notice: the tag in the title bar marks the demo from here on.
             let (tone, key) = if reset {
                 (ToastTone::Success, "chrome:demo.resetDone")
@@ -372,8 +518,8 @@ pub fn leave_then(app: &mut App, then: Then) {
             app.demo.switching = false;
             if let Err(e) = result {
                 // Still in the demo: back into it, never Welcome on the demo's daemon.
-                if app.demo.active.is_some() {
-                    crate::onboarding::enter_app(app, identity());
+                if let Some(session) = &app.demo.active {
+                    crate::onboarding::enter_app(app, identity(session.example));
                 }
                 app.toast(
                     ToastTone::Error,
@@ -418,14 +564,12 @@ pub fn leave_then(app: &mut App, then: Then) {
     );
 }
 
-/// The daemon left the demo's environment (any switch away from it): the tag and the saved
-/// state go. A Reset (the daemon now runs on a newer copy, which already carries the demo's
-/// providers) removes the replaced copy; any other way out keeps it for the next **Try the
-/// demo** to carry the providers from (`projects demo` removes it then).
+/// Leave and cross-example switches keep the previous demo's providers.
+/// Only a successful reset of the same example can retire its old copy.
 pub fn ended(app: &mut App) {
-    let Some(session) = app.demo.active.take() else {
+    if app.demo.active.take().is_none() {
         return;
-    };
+    }
     // The real book's model choice comes back with its book.
     if let Some(saved) = app.demo.saved.take() {
         app.assistant.selection = saved.selection;
@@ -434,15 +578,6 @@ pub fn ended(app: &mut App) {
     }
     app.demo.error = None;
     app.demo.goal = None;
-    let replaced = app
-        .daemon
-        .data_root()
-        .and_then(Path::parent)
-        .filter(|copy| !copy.as_os_str().is_empty())
-        .is_some_and(|copy| copy.join("config").join("demo.json").is_file());
-    if replaced {
-        remove_copy(&session.state_root);
-    }
 }
 
 /// Removes a demo copy, only when it carries the demo marker (the CLI prunes the rest).
@@ -488,11 +623,110 @@ pub(crate) fn amber(tk: &Tk) -> rune::Color {
     rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex")
 }
 
-/// The book switcher's demo rows (above **Manage books**): **Try the demo book**, or in the demo
-/// **Leave demo** and **Reset demo**.
+/// Opening the menu is local. Only choosing an example creates a copy.
+pub fn chooser(app: &App, tk: &Tk, layer: &mut Vec<El>, blocked: bool, locked: bool) -> El {
+    use crate::ui::button::{Size, Variant, button};
+    use crate::ui::popup::{Popup, TriggerExt};
+    let (key, variant, size) = if locked {
+        ("sh-lock-demo", Variant::Link, Size::Sm)
+    } else {
+        ("onb-demo", Variant::Ghost, Size::Lg)
+    };
+    let enabled = !blocked && !app.demo.busy();
+    let label = t(if app.demo.busy() {
+        "onboarding:start.tryDemo.titleOpening"
+    } else {
+        "onboarding:start.tryDemo.title"
+    });
+    let button = button(
+        tk,
+        key,
+        variant,
+        size,
+        Some(&I::FLASK_CONICAL),
+        &label,
+        enabled,
+    )
+    .help(t("onboarding:start.tryDemo.tooltip"));
+    if !enabled {
+        return button;
+    }
+    let open = app.demo.chooser == Some(key);
+    if open {
+        let mut menu = Popup::menu(key, |a: &mut App| a.demo.chooser = None);
+        for example in [Example::Private, Example::Business] {
+            let item_key = format!("{key}-{}", example.id());
+            let item = row()
+                .key(item_key.clone())
+                .w_full()
+                .padding(tk.r(0.625))
+                .gap(tk.r(0.625))
+                .radius(tk.r(0.375))
+                .center_y()
+                .hover(tk.accent)
+                .focus_highlight(tk.accent)
+                .focusable(true)
+                .role("menuitem")
+                .label(example.label())
+                .child(ic(example.glyph(), tk.r(1.0), tk.muted_fg))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(tk.r(0.125))
+                        .child(text(example.label()).font(tk.tsm(500.0)).color(tk.fg))
+                        .child(
+                            text(example.detail())
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg)
+                                .wrap(),
+                        ),
+                )
+                .on_press(move |a: &mut App| start(a, example));
+            menu.item(item, item_key, example.label(), true, false);
+        }
+        menu.mount(
+            tk,
+            layer,
+            col().w(tk.r(18.5)).padding(tk.r(0.25)).label(label),
+            |l| crate::shell::glass(tk, col().min_h(0.0).child(l)),
+            if locked {
+                rune_kit::Placement::TopEnd
+            } else {
+                rune_kit::Placement::BottomStart
+            },
+            tk.r(0.25),
+        );
+    }
+    button.menu_trigger(open, move |a: &mut App| {
+        a.demo.chooser = (!open).then_some(key)
+    })
+}
+
+/// The book switcher offers both examples. A reset always reopens the current one.
 pub fn switcher_rows(app: &App, tk: &Tk) -> Vec<El> {
-    let mut rows = vec![switcher_row(app, tk)];
-    if app.demo.active.is_some() && !app.demo.busy() {
+    if app.demo.busy() {
+        return vec![
+            menu_row(
+                tk,
+                "sh-books-demo",
+                &I::FLASK_CONICAL,
+                t("chrome:demo.preparing"),
+            )
+            .disabled(true),
+        ];
+    }
+    let mut rows = vec![];
+    let active = app.demo.active.as_ref().map(|session| session.example);
+    if let Some(example) = active {
+        rows.push(
+            menu_row(tk, "sh-books-demo", &I::LOG_OUT, t("chrome:demo.leave")).on_press(
+                |a: &mut App| {
+                    a.shell.popup = None;
+                    leave(a);
+                },
+            ),
+        );
         rows.push(
             menu_row(
                 tk,
@@ -500,18 +734,35 @@ pub fn switcher_rows(app: &App, tk: &Tk) -> Vec<El> {
                 &I::ROTATE_CCW,
                 t("chrome:demo.reset"),
             )
-            .on_press(|s: &mut App| {
-                s.shell.popup = None;
-                start(s);
+            .on_press(move |a: &mut App| {
+                a.shell.popup = None;
+                start(a, example);
             }),
         );
+    }
+    for example in [Example::Private, Example::Business] {
+        if active != Some(example) {
+            rows.push(
+                menu_row(
+                    tk,
+                    &format!("sh-books-demo-{}", example.id()),
+                    example.glyph(),
+                    example.label(),
+                )
+                .help(example.detail())
+                .on_press(move |a: &mut App| {
+                    a.shell.popup = None;
+                    start(a, example);
+                }),
+            );
+        }
     }
     rows
 }
 
 fn menu_row(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
     row()
-        .key(key)
+        .key(key.to_owned())
         .w_full()
         .px(tk.r(0.5))
         .py(tk.r(0.375))
@@ -523,52 +774,6 @@ fn menu_row(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El
         .label(label.clone())
         .child(ic(glyph, tk.r(1.0), tk.muted_fg))
         .child(text(label).font(tk.tsm(400.0)).color(tk.fg))
-}
-
-fn switcher_row(app: &App, tk: &Tk) -> El {
-    let busy = app.demo.busy();
-    let in_demo = app.demo.active.is_some();
-    let label = t(if busy {
-        "chrome:demo.preparing"
-    } else if in_demo {
-        "chrome:demo.leave"
-    } else {
-        "chrome:demo.tryEntry"
-    });
-    let glyph = if in_demo {
-        &I::LOG_OUT
-    } else {
-        &I::FLASK_CONICAL
-    };
-    let mut r = row()
-        .key("sh-books-demo")
-        .w_full()
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.25))
-        .hover(tk.accent)
-        .role("button")
-        .label(label.clone())
-        .disabled(busy)
-        .child(if busy {
-            crate::ui::loading(tk.r(1.0), tk.muted_fg)
-        } else {
-            ic(glyph, tk.r(1.0), tk.muted_fg)
-        })
-        .child(text(label).font(tk.tsm(400.0)).color(tk.fg));
-    if !busy {
-        r = r.on_press(move |s: &mut App| {
-            s.shell.popup = None;
-            if in_demo {
-                leave(s);
-            } else {
-                start(s);
-            }
-        });
-    }
-    r
 }
 
 /// The note under the agent command in Settings → Assistant while the demo is open.
@@ -594,12 +799,16 @@ fn settle(a: &mut App) {
 /// A live demo for headless runs: refuses without `KASSIBER_DEMO_ROOT`, so a scene never
 /// writes under the real state root.
 pub(crate) fn live(a: &mut App) {
+    live_example(a, Example::Business)
+}
+
+fn live_example(a: &mut App, example: Example) {
     if demo_base().is_none() {
         a.demo.error = Some("KASSIBER_DEMO_ROOT is not set".into());
         return;
     }
-    match run_create() {
-        Ok(session) => open(a, session),
+    match run_create(example, active_copy(a, example).as_deref()) {
+        Ok((session, handoff)) => open(a, session, Some(handoff)),
         Err(e) => fail(a, e),
     }
     settle(a);
@@ -616,6 +825,18 @@ fn de(a: &mut App) {
 
 pub static SCENES: &[crate::app::Scene] = &[
     ("demo-live", live),
+    ("demo-private", |a| live_example(a, Example::Private)),
+    ("demo-private-wallets", |a| {
+        live_example(a, Example::Private);
+        a.navigate("/connections");
+        settle(a);
+    }),
+    ("demo-business-stores", |a| {
+        live(a);
+        a.navigate("/connections");
+        a.wallets.list.group_by_store = true;
+        settle(a);
+    }),
     ("demo-live-de", |a| {
         de(a);
         live(a);
@@ -690,16 +911,96 @@ mod tests {
     #[test]
     fn parse_reads_the_copy_and_its_preferences() {
         let out = br#"{"kind":"projects.demo","schema_version":1,"data":{"data_root":"/d/g/data","state_root":"/d/g","preference_environment":{"KASSIBER_OFFLINE_PREFERENCE_FILE":"/d/g/config/offline-mode.json","KASSIBER_AGENT_ACCESS_FILE":"/d/g/config/agent-access.json","OTHER":"x"}}}"#;
-        let s = parse(out).unwrap();
+        let s = parse(&out[..]).unwrap();
         assert_eq!(s.data_root, PathBuf::from("/d/g/data"));
         assert_eq!(s.state_root, PathBuf::from("/d/g"));
         assert_eq!(s.env.len(), 2, "only Kassiber preference variables pass");
         assert!(!s.providers_lost);
         let lost = br#"{"kind":"projects.demo","data":{"data_root":"/d/g/data","state_root":"/d/g","ai_providers_carry_failed":true}}"#;
-        assert!(parse(lost).unwrap().providers_lost);
-        let err = parse(br#"{"kind":"error","error":{"message":"The demo path holds files that are not Kassiber demo copies"}}"#).unwrap_err();
+        assert!(parse(&lost[..]).unwrap().providers_lost);
+        let err = parse(&br#"{"kind":"error","error":{"message":"The demo path holds files that are not Kassiber demo copies"}}"#[..]).unwrap_err();
         assert!(err.contains("not Kassiber demo copies"));
-        assert!(parse(b"garbage").is_err());
+        assert!(parse(&b"garbage"[..]).is_err());
+    }
+
+    #[test]
+    fn provider_edits_and_the_reset_snapshot_cannot_overlap() {
+        let mut app = crate::app::tests::quiet_app();
+        let active = copy("provider-write");
+        app.demo.active = Some(active.clone());
+        crate::app::tests::inject(&mut app, "ai.providers.update", "settings.ai_update");
+        start(&mut app, active.example);
+        assert!(!app.demo.busy());
+        assert_eq!(app.demo.error, Some(t("chrome:demo.waitForProvider")));
+        let (send, result) = channel();
+        app.demo.job = Some(DemoJob {
+            session: app.session,
+            reset: true,
+            result,
+        });
+        for kind in [
+            "ai.providers.update",
+            "ai.providers.set_api_key",
+            "ai.providers.delete",
+            "ai.providers.set_default",
+            "ai.test_connection",
+        ] {
+            assert!(
+                app.demo
+                    .check_request(app.session, kind, &Value::Null)
+                    .is_err()
+            );
+            assert!(
+                app.demo
+                    .check_request(app.session + 1, kind, &Value::Null)
+                    .is_ok()
+            );
+        }
+        assert!(
+            app.demo
+                .check_request(app.session, "ai.providers.list", &Value::Null)
+                .is_ok()
+        );
+        assert!(
+            app.demo
+                .check_request(
+                    app.session,
+                    "ai.list_models",
+                    &serde_json::json!({"cached_only":true})
+                )
+                .is_ok()
+        );
+        send.send(Err("cancelled".into())).unwrap();
+        assert!(poll_job(&mut app, || panic!("already complete")));
+        assert!(
+            app.demo
+                .check_request(app.session, "ai.providers.update", &Value::Null)
+                .is_ok()
+        );
+        remove_copy(&active.state_root);
+    }
+
+    #[test]
+    fn a_late_demo_result_does_not_replace_a_newer_book_selection() {
+        let mut app = crate::app::tests::quiet_app();
+        for stale in [true, false] {
+            let (send, result) = channel();
+            app.demo.job = Some(DemoJob {
+                session: app.session,
+                reset: false,
+                result,
+            });
+            if stale {
+                app.session += 1;
+            }
+            let mut scheduled = false;
+            assert!(!poll_job(&mut app, || scheduled = true));
+            assert!(scheduled && app.demo.busy());
+            send.send(Err("result".into())).unwrap();
+            assert!(poll_job(&mut app, || panic!("already complete")));
+            assert!(!app.demo.busy());
+            assert_eq!(app.demo.error.as_deref(), (!stale).then_some("result"));
+        }
     }
 
     #[test]
@@ -752,6 +1053,7 @@ mod tests {
         std::fs::write(root.join("config/demo.json"), "{}").unwrap();
         let file = |f: &str| root.join("config").join(f).to_string_lossy().into_owned();
         Session {
+            example: Example::Business,
             data_root: root.join("data"),
             env: vec![
                 (
@@ -801,7 +1103,7 @@ mod tests {
             app.assistant.selection = home_model.clone();
             app.assistant.selection_row = Some(home_row.clone());
             let session = copy(&format!("{exit:?}"));
-            open(&mut app, session.clone());
+            open(&mut app, session.clone(), None);
             // Opening never blocks: the banner's spinner shows while the copy's daemon warms.
             assert!(app.demo.busy() && app.switching());
             app.settle(Duration::from_secs(20));
@@ -906,16 +1208,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn changing_example_keeps_both_copies_and_the_way_home() {
+        let mut app = stub_app();
+        let first = copy("business");
+        let mut other = copy("private");
+        other.example = Example::Private;
+        open(&mut app, first.clone(), None);
+        app.settle(Duration::from_secs(20));
+        open(&mut app, other.clone(), None);
+        app.settle(Duration::from_secs(20));
+        assert_eq!(
+            app.onboarding.identity.as_ref().unwrap().name,
+            "Demo Private"
+        );
+        assert!(first.state_root.exists());
+        leave(&mut app);
+        app.settle(Duration::from_secs(20));
+        assert_eq!(app.daemon.data_root(), Some(Path::new("home-book")));
+        assert!(other.state_root.exists());
+        remove_copy(&first.state_root);
+        remove_copy(&other.state_root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_reset_keeps_the_way_back_and_removes_the_old_copy() {
         // `projects demo` already carried the old copy's providers into the new one.
         let mut app = stub_app();
         let first = copy("reset-a");
-        open(&mut app, first.clone());
+        open(&mut app, first.clone(), None);
         app.settle(Duration::from_secs(20));
         let second = copy("reset-b");
-        open(&mut app, second.clone());
+        let pending = second.state_root.join(PENDING_RESET);
+        std::fs::write(&pending, []).unwrap();
+        open(&mut app, second.clone(), None);
+        assert!(pending.is_file());
         app.settle(Duration::from_secs(20));
         assert_eq!(app.demo.active.as_ref(), Some(&second));
+        assert!(!pending.exists());
         assert!(!first.state_root.exists());
         assert_eq!(
             persisted_identity(&app).map(|i| i.name),

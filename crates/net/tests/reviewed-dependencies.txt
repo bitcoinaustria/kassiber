@@ -3,8 +3,9 @@
 # Adding any dependency or alias requires a networking/feature review.
 apple-native-keyring-store keychain
 base64
-chacha20poly1305 alloc
+bip39
 block2
+chacha20poly1305 alloc
 core-foundation
 dirs
 fancy-regex
@@ -30,7 +31,7 @@ kassiber-secrets native-keyring test-hooks
 kassiber-store test-hooks test-version
 kassiber-tax-core
 kassiber-tax-countries
-kassiber-test-support
+kassiber-test-support xlsx
 keyring-core
 libc
 nix user fs feature resource signal

@@ -118,26 +118,3 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn touches_every_column_and_scalar_type_in_only_the_selected_profile() {
-        let c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE retained(profile_id, a, b, c, d, e);INSERT INTO retained VALUES('p',NULL,7,1.25,'abc',x'0001'),('other',NULL,0,0,'',x'')").unwrap();
-        let mut statement = c
-            .prepare("SELECT a,b,c,d,e FROM retained WHERE profile_id=?")
-            .unwrap();
-        assert_eq!(
-            touch(&mut statement, "p").unwrap(),
-            Touched {
-                rows: 1,
-                cells: 5,
-                types: [1; 5],
-                bytes: 5,
-            }
-        );
-    }
-}

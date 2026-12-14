@@ -28,6 +28,21 @@ SCHEMA_MANIFEST = ROOT / "crates" / "store" / "fixtures" / "current-schema.json"
 UUID = re.compile(r"\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b")
 CLOCK = re.compile(r"(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?")
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
+APP_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+
+
+def mask_app_version(value):
+    """Mask the product version wherever an envelope reports it, so a version
+    bump does not fail a golden that compares everything else."""
+    if isinstance(value, dict):
+        return {
+            key: "<version>" if key == "version" and isinstance(item, str) and APP_VERSION.fullmatch(item)
+            else mask_app_version(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return type(value)(mask_app_version(item) for item in value)
+    return value
 # Wall-clock durations; the service oracles normalize them too (rust-shell.md).
 WALL_CLOCK_KEYS = frozenset({"elapsed_ms"})
 

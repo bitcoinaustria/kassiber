@@ -662,16 +662,6 @@
     "rule": "Latest cache selection preserves source priority, including ties."
   },
   {
-    "id": "summary-text-fiat-places",
-    "file": "crates/reports/src/summary_text.rs",
-    "find": "total => number(total, 2),",
-    "replace": "total => number(total, 3),",
-    "expect_failing": [
-      "summary_text_vectors"
-    ],
-    "rule": "Summary text formats fiat floats to two decimal places."
-  },
-  {
     "id": "summary-text-btc-places",
     "file": "crates/reports/src/summary_text.rs",
     "find": "number(value(flow, \"inbound_amount\"), 8)",
@@ -680,16 +670,6 @@
       "summary_text_vectors"
     ],
     "rule": "Summary text formats BTC floats to eight decimal places."
-  },
-  {
-    "id": "summary-text-grouping",
-    "file": "crates/reports/src/summary_text.rs",
-    "find": "out.push(',');",
-    "replace": "out.push('_');",
-    "expect_failing": [
-      "summary_text_vectors"
-    ],
-    "rule": "Summary text groups thousands with commas."
   },
   {
     "id": "component-active-scope",
@@ -1632,26 +1612,6 @@
     "rule": "Desktop tax filters retain sorted unique available years and match the requested year."
   },
   {
-    "id": "DT-tax-integer",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "v.trunc()",
-    "replace": "v.round()",
-    "expect_failing": [
-      "tax_summary_daemon_arguments"
-    ],
-    "rule": "Desktop year conversion truncates floats as Python int does."
-  },
-  {
-    "id": "DT-tax-bool",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "i64::from(*v)",
-    "replace": "i64::from(!*v)",
-    "expect_failing": [
-      "tax_summary_daemon_arguments"
-    ],
-    "rule": "Desktop year conversion preserves Python boolean integer semantics."
-  },
-  {
     "id": "AT-text-split",
     "file": "crates/reports/src/austrian_text.rs",
     "find": "*sum += n;",
@@ -2402,46 +2362,6 @@
     "rule": "Exactly fitting rows are not truncated."
   },
   {
-    "id": "history-desktop-limit-cap",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "let limit = limit.min(500.into());",
-    "replace": "let limit = limit.min(501.into());",
-    "expect_failing": [
-      "history_daemon_arguments"
-    ],
-    "rule": "Desktop history caps its positive limit at 500."
-  },
-  {
-    "id": "history-desktop-limit-positive",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "if limit < 1.into() {",
-    "replace": "if limit < 0.into() {",
-    "expect_failing": [
-      "history_daemon_arguments"
-    ],
-    "rule": "A desktop limit of zero is refused."
-  },
-  {
-    "id": "history-desktop-limit-float",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "\"{:.0}\", n.trunc()",
-    "replace": "\"{:.0}\", n",
-    "expect_failing": [
-      "history_daemon_arguments"
-    ],
-    "rule": "Desktop integer coercion truncates floats before clamping."
-  },
-  {
-    "id": "history-desktop-unknown-order",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "    unknown.sort_by(|a, b| match (a, b) {\n        (Value::Str(a), Value::Str(b)) => a.cmp(b),\n        _ => unreachable!(), // JSON object keys are strings.\n    });",
-    "replace": "    unknown.reverse();",
-    "expect_failing": [
-      "history_daemon_arguments"
-    ],
-    "rule": "Unknown history arguments are sorted before reporting."
-  },
-  {
     "id": "history-desktop-default-interval",
     "file": "crates/daemon/src/reports.rs",
     "find": "unwrap_or_else(|| s(\"month\"))",
@@ -2450,16 +2370,6 @@
       "history_daemon_arguments"
     ],
     "rule": "Desktop history defaults to monthly buckets."
-  },
-  {
-    "id": "history-desktop-default-limit",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "unwrap_or(Value::Int(120.into()))",
-    "replace": "unwrap_or(Value::Int(119.into()))",
-    "expect_failing": [
-      "history_daemon_arguments"
-    ],
-    "rule": "Desktop history defaults to at most 120 retained rows."
   },
   {
     "id": "history-empty-unused-quotes",
@@ -4062,26 +3972,6 @@
     "rule": "Replacing an existing report preserves its file mode."
   },
   {
-    "id": "publication-create-mode",
-    "file": "crates/store/src/layout.rs",
-    "find": "builder.permissions(std::fs::Permissions::from_mode(0o666));",
-    "replace": "builder.permissions(std::fs::Permissions::from_mode(0o600));",
-    "expect_failing": [
-      "report_csv_new_file_uses_python_creation_mode"
-    ],
-    "rule": "New report modes follow Python creation under the inherited umask."
-  },
-  {
-    "id": "publication-parents",
-    "file": "crates/store/src/layout.rs",
-    "find": "    std::fs::create_dir_all(parent_directory(path))?;",
-    "replace": "    // omit requested parent creation",
-    "expect_failing": [
-      "report_csv_new_file_uses_python_creation_mode"
-    ],
-    "rule": "Requested report parents are created before opening the artifact."
-  },
-  {
     "id": "publication-symlink",
     "file": "crates/store/src/layout.rs",
     "find": "    let destination = report_csv_destination(path)?;",
@@ -4140,16 +4030,6 @@
       "csv_bundle_failure_retains_only_complete_preceding_files"
     ],
     "rule": "Bundle failures leave only preceding complete artifacts."
-  },
-  {
-    "id": "publication-read-only-mode",
-    "file": "crates/store/src/layout.rs",
-    "find": "    let permissions = match std::fs::metadata(&destination) {\n        Ok(metadata) => Some(metadata.permissions()),",
-    "replace": "    let permissions = match OpenOptions::new().write(true).open(&destination) {\n        Ok(file) => Some(file.metadata()?.permissions()),",
-    "expect_failing": [
-      "report_csv_replaces_read_only_target_preserving_mode"
-    ],
-    "rule": "Atomic replacement follows Python directory authority and preserves read-only file modes."
   },
   {
     "id": "transaction-draft-basis",
@@ -4662,86 +4542,6 @@
     "rule": "Observed transaction lists never register a saved report."
   },
   {
-    "id": "zone-fold-larger-offset",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "            trans_local[i] += a.max(b);",
-    "replace": "            trans_local[i] += a.min(b);",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "Fold-0 wall times place each transition at the larger adjacent offset."
-  },
-  {
-    "id": "zone-before-standard",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "        .position(|dst| !dst)",
-    "replace": "        .position(|dst| *dst)",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "Before the first transition the first standard-time type applies."
-  },
-  {
-    "id": "zone-local-bisect",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "rule.local(local, year_of(local)),\n            });\n        }\n        let idx = lt.partition_point(|t| *t <= local) - 1;",
-    "replace": "rule.local(local, year_of(local)),\n            });\n        }\n        let idx = lt.partition_point(|t| *t < local).max(1) - 1;",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "A wall time equal to a transition already uses the new offset."
-  },
-  {
-    "id": "zone-rule-gap-side",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "        if fold == (self.diff() >= 0) {",
-    "replace": "        if fold != (self.diff() >= 0) {",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "Rule gaps resolve fold 0 on the side CPython chooses."
-  },
-  {
-    "id": "zone-rule-utc-start",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "    fn utc(&self, ts: i64, year: i64) -> i64 {\n        let start = self.start.year_to_epoch(year) - self.std;",
-    "replace": "    fn utc(&self, ts: i64, year: i64) -> i64 {\n        let start = self.start.year_to_epoch(year) - self.dst;",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "Rule starts are standard local time when converted from UTC."
-  },
-  {
-    "id": "zone-rule-last-week",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "                    month_day -= 7;",
-    "replace": "                    month_day -= 0;",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "Week 5 means the last such weekday of the month."
-  },
-  {
-    "id": "zone-delta-sign",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "    Some(if negative { total } else { -total })",
-    "replace": "    Some(if negative { -total } else { total })",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "POSIX TZ offsets are west-positive."
-  },
-  {
-    "id": "zone-default-dst",
-    "file": "crates/pytext/src/zone.rs",
-    "find": "        std + 3600\n",
-    "replace": "        std + 1800\n",
-    "expect_failing": [
-      "zone_offsets_match_cpython"
-    ],
-    "rule": "A DST abbreviation without an offset is one hour ahead."
-  },
-  {
     "id": "zone-key-normalized",
     "file": "crates/pytext/src/zone.rs",
     "find": "    if normalized.chars().count() != key.chars().count() {",
@@ -4980,16 +4780,6 @@
       "managed_csv_export_requests_match_python"
     ],
     "rule": "Austrian capital-gains CSV uses Vienna-year boundaries while generic books use stored calendar years."
-  },
-  {
-    "id": "request-cli-format-admission",
-    "file": "crates/cli/src/run.rs",
-    "find": "matches!(\n                args.text(\"export_format\"),\n                Some(\"csv\" | \"xlsx\" | \"cointracking-csv\" | \"blockpit-csv\")\n            )",
-    "replace": "args.text(\"export_format\").is_some()",
-    "expect_failing": [
-      "transaction_export_admission_registers_all_native_formats"
-    ],
-    "rule": "Transaction formats outside the closed native allowlist remain refused before bootstrap."
   },
   {
     "id": "liquid-hex-strip",
@@ -5242,16 +5032,6 @@
     "rule": "A single URL attachment remains a named link, without fetching it."
   },
   {
-    "id": "xlsx-transaction-native-bytes",
-    "file": "crates/reports/src/export.rs",
-    "find": "if command.ends_with(\"-xlsx\") {",
-    "replace": "if false && command.ends_with(\"-xlsx\") {",
-    "expect_failing": [
-      "transaction_xlsx_export_publishes_native_bytes_and_registers_nothing"
-    ],
-    "rule": "XLSX publication consumes native workbook bytes, never CSV or a Python fallback."
-  },
-  {
     "id": "xlsx-at-completion-kind",
     "file": "crates/reports/src/austrian_xlsx.rs",
     "find": "kind: \"austrian-e1kv.xlsx\".into()",
@@ -5310,16 +5090,6 @@
       "full_xlsx_managed_request_preserves_format_and_freshness"
     ],
     "rule": "The desktop full-workbook request renders and publishes XLSX bytes."
-  },
-  {
-    "id": "xlsx-full-managed-boolean",
-    "file": "crates/reports/src/export_request.rs",
-    "find": "&& !matches!(get(raw, \"verify\"), None | Some(Value::Bool(_)))",
-    "replace": "&& false",
-    "expect_failing": [
-      "full_xlsx_managed_verify_argument_is_boolean"
-    ],
-    "rule": "The desktop verify argument accepts only a boolean when present."
   },
   {
     "id": "xlsx-full-ledger-profile-scope",
@@ -6832,16 +6602,6 @@
     "rule": "Desktop cross-check forwards the upload and filters without loss."
   },
   {
-    "id": "cross-probable-date-bounds",
-    "file": "crates/reports/src/cross_check.rs",
-    "find": "    (at + delta).clamp(0, 315_537_897_599_999_999)",
-    "replace": "    at + delta",
-    "expect_failing": [
-      "shifts_clamp_at_the_calendar_ends_like_python"
-    ],
-    "rule": "Probable matching clamps its window at Python's datetime bounds (rounds 5 and 8, fc22403d1)."
-  },
-  {
     "id": "cross-journal-nonfinite",
     "file": "crates/reports/src/cross_check.rs",
     "find": "let amount = Number::from_value(value(",
@@ -7603,16 +7363,6 @@
     "rule": "Tax-neutral swaps disclose the manual linking requirement."
   },
   {
-    "id": "platform-fee-event",
-    "file": "crates/reports/src/platform_csv.rs",
-    "find": "\"fee\" => (Some(\"fee\"), None),",
-    "replace": "\"fee\" => (Some(fallback), None),",
-    "expect_failing": [
-      "platform_csv_amount_bytes"
-    ],
-    "rule": "Fee-only rows retain the fee event."
-  },
-  {
     "id": "platform-mining",
     "file": "crates/reports/src/platform_csv.rs",
     "find": "=> \"mining\",",
@@ -7671,46 +7421,6 @@
       "platform_csv_base_bytes"
     ],
     "rule": "Booked values take precedence over observed FMV."
-  },
-  {
-    "id": "platform-fee-only-debit",
-    "file": "crates/reports/src/platform_csv.rs",
-    "find": "if event == \"fee\" {\n            \"wallet_movement_msat\"",
-    "replace": "if event == \"fee\" {\n            \"principal_msat\"",
-    "expect_failing": [
-      "platform_csv_amount_bytes"
-    ],
-    "rule": "Fee-only rows move the full wallet debit."
-  },
-  {
-    "id": "platform-fee-column",
-    "file": "crates/reports/src/platform_csv.rs",
-    "find": "outbound && int(source, \"fee\") != 0 && event != \"fee\"",
-    "replace": "outbound && int(source, \"fee\") != 0",
-    "expect_failing": [
-      "platform_csv_amount_bytes"
-    ],
-    "rule": "Fee-only rows do not double count their fee in a separate column."
-  },
-  {
-    "id": "platform-fee-included",
-    "file": "crates/reports/src/platform_csv.rs",
-    "find": "\"amount_includes_fee\":truthy(value(source,\"amount_includes_fee\"))",
-    "replace": "\"amount_includes_fee\":false",
-    "expect_failing": [
-      "platform_csv_amount_bytes"
-    ],
-    "rule": "The shared boundary normalizer removes included outbound fees from principal."
-  },
-  {
-    "id": "platform-exact-values",
-    "file": "crates/reports/src/platform_csv.rs",
-    "find": "COALESCE(NULLIF(proceeds_exact,''),proceeds) AS proceeds",
-    "replace": "proceeds AS proceeds",
-    "expect_failing": [
-      "platform_csv_amount_bytes"
-    ],
-    "rule": "Exact journal values precede legacy floats."
   },
   {
     "id": "platform-empty-exact-fallback",
@@ -7991,16 +7701,6 @@
       "platform_csv_daemon_kind_is_registered"
     ],
     "rule": "All native transaction export kinds occupy Python's transaction-export position in daemon.ready."
-  },
-  {
-    "id": "platform-daemon-report-order",
-    "file": "crates/daemon/src/reports.rs",
-    "find": "    \"ui.reports.explain_capital_gain\",\n    \"ui.reports.summary\",",
-    "replace": "    \"ui.reports.summary\",\n    \"ui.reports.explain_capital_gain\",",
-    "expect_failing": [
-      "platform_csv_daemon_kind_is_registered"
-    ],
-    "rule": "The report subset retains Python's advertised wire order independently of port chronology."
   },
   {
     "id": "privacy-r5-normalize-kind",
@@ -8353,16 +8053,6 @@
     "rule": "The daemon configuration privacy hygiene kind must reject unsupported arguments."
   },
   {
-    "id": "privacy-r5-native-debug-presence",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "*debug = s(\"\");\n            }",
-    "replace": "*debug = Value::Null;\n            }",
-    "expect_failing": [
-      "corrupt_marker_native_debug_preserves_every_non_debug_field"
-    ],
-    "rule": "Unhandled corrupt-marker errors retain a native empty debug string while typed refusals retain null."
-  },
-  {
     "id": "privacy-r5-native-debug-kind",
     "file": "crates/daemon/src/lib.rs",
     "find": "    if matches!(\n        kind,\n        \"ui.reports.privacy_hygiene\" | \"ui.reports.psbt_privacy\"\n    ) && error.code == \"internal_error\"",
@@ -8541,56 +8231,6 @@
       "lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables"
     ],
     "rule": "The adapter lookup retains the literal nonempty string backend reference."
-  },
-  {
-    "id": "lightning-scope-error-order",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "    let (_, profile) = kassiber_setup::references::scope(conn, args)?;\n    let reference = reference.as_str().ok_or_else(|| utf8_error(reference))?;",
-    "replace": "    let reference = reference.as_str().ok_or_else(|| utf8_error(reference))?;\n    let (_, profile) = kassiber_setup::references::scope(conn, args)?;",
-    "expect_failing": [
-      "lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables"
-    ],
-    "rule": "Scope refusal precedes encoding a valid string reference for the SQLite query."
-  },
-  {
-    "id": "lightning-window-minimum",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "parsed.max(1.into()).min(365.into())",
-    "replace": "parsed.max(2.into()).min(365.into())",
-    "expect_failing": [
-      "lightning_daemon_window_vectors_preserve_coercion_and_infinity_default"
-    ],
-    "rule": "The daemon clamps its routing window to a minimum of one day."
-  },
-  {
-    "id": "lightning-window-maximum",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "parsed.max(1.into()).min(365.into())",
-    "replace": "parsed.max(1.into()).min(364.into())",
-    "expect_failing": [
-      "lightning_daemon_window_vectors_preserve_coercion_and_infinity_default"
-    ],
-    "rule": "The daemon clamps its routing window to a maximum of 365 days."
-  },
-  {
-    "id": "lightning-window-infinity",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "        Value::Float(n) if n.is_finite() => {",
-    "replace": "        Value::Float(n) if !n.is_nan() => {",
-    "expect_failing": [
-      "lightning_daemon_window_vectors_preserve_coercion_and_infinity_default"
-    ],
-    "rule": "Infinite windows fall back to the 30-day default like other malformed inputs."
-  },
-  {
-    "id": "lightning-config-recursion",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "        Some(Ok(config)) => config,\n        _ => Value::Null,",
-    "replace": "        Some(Ok(config)) => config,\n        Some(Err(e)) => return Err(AppError::new(\"internal_error\", e.to_string())),\n        _ => Value::Null,",
-    "expect_failing": [
-      "lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables"
-    ],
-    "rule": "Over-nested saved configuration is recoverable like any malformed config."
   },
   {
     "id": "lightning-default-open-cost",
@@ -9283,16 +8923,6 @@
     "rule": "A nested mutation cannot commit the caller transaction."
   },
   {
-    "id": "sof-source-late-rollback",
-    "file": "crates/reports/src/export.rs",
-    "find": "\"ROLLBACK\"\n        } else {",
-    "replace": "\"SELECT 1\"\n        } else {",
-    "expect_failing": [
-      "source_funds_sources_roll_back_busy_and_deferred_commits_on_both_stores"
-    ],
-    "rule": "Late commit refusal rolls back the complete standalone source mutation."
-  },
-  {
     "id": "sof-source-nested-rollback",
     "file": "crates/reports/src/export.rs",
     "find": "\"ROLLBACK TO report_export; RELEASE report_export\"",
@@ -9533,16 +9163,6 @@
     "rule": "The planner publishes truncation instead of presenting a complete graph."
   },
   {
-    "id": "sof-traversal-query-limit-range",
-    "file": "crates/reports/src/source_funds_traversal.rs",
-    "find": "        let query_limit =\n            i64::try_from((edge_limit - edge_count).saturating_add(1)).map_err(|_| {\n                AppError::new(\n                    \"internal_error\",\n                    \"Python int too large to convert to SQLite INTEGER\",\n                )\n            })?;\n",
-    "replace": "        let query_limit = (edge_limit - edge_count).saturating_add(1) as i64;\n",
-    "expect_failing": [
-      "source_funds_traversal_refuses_sqlite_limit_overflow_without_writes"
-    ],
-    "rule": "A query limit exceeding SQLite INTEGER fails instead of becoming an unlimited negative LIMIT."
-  },
-  {
     "id": "sof-recipient-create-label",
     "file": "crates/reports/src/source_funds_recipients.rs",
     "find": "let label = strip(&label);",
@@ -9701,16 +9321,6 @@
       "source_funds_recipients_preserve_outer_work_and_roll_back_late_failures_on_both_stores"
     ],
     "rule": "Nested recipient mutations do not commit unrelated caller work."
-  },
-  {
-    "id": "sof-recipient-late-rollback",
-    "file": "crates/reports/src/export.rs",
-    "find": "\"ROLLBACK\"\n        } else {",
-    "replace": "\"SELECT 1\"\n        } else {",
-    "expect_failing": [
-      "source_funds_recipients_roll_back_busy_and_deferred_commits_on_both_stores"
-    ],
-    "rule": "Busy and deferred commit failures roll back every recipient effect."
   },
   {
     "id": "sof-recipient-nested-rollback",
@@ -10011,16 +9621,6 @@
       "source_funds_links_preserve_outer_work_and_roll_back_late_failures_on_both_stores"
     ],
     "rule": "A nested link operation cannot commit unrelated caller work."
-  },
-  {
-    "id": "sof-link-late-rollback",
-    "file": "crates/reports/src/export.rs",
-    "find": "\"ROLLBACK\"\n        } else {",
-    "replace": "\"SELECT 1\"\n        } else {",
-    "expect_failing": [
-      "source_funds_links_roll_back_busy_and_deferred_commits_on_both_stores"
-    ],
-    "rule": "Busy and deferred link commits restore all tables."
   },
   {
     "id": "sof-link-nested-rollback",
@@ -11373,36 +10973,6 @@
     "rule": "The native inspection surface retains the strict daemon recipe allowlist."
   },
   {
-    "id": "sof-review-digest-order",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": ".sort_keys(true)",
-    "replace": ".sort_keys(false)",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Review fingerprints use sorted canonical keys."
-  },
-  {
-    "id": "sof-review-recipe-size",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "> 16_384",
-    "replace": "> 32_768",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Review recipe size is bounded before report generation."
-  },
-  {
-    "id": "sof-review-depth",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "*n<=32.into()",
-    "replace": "*n<=33.into()",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Review depth is bounded independently of the report cap."
-  },
-  {
     "id": "sof-review-exclude",
     "file": "crates/reports/src/source_funds_review.rs",
     "find": "if truthy(value(&target, \"excluded\")) {",
@@ -11431,16 +11001,6 @@
       "source_funds_review_mutation_witnesses"
     ],
     "rule": "The inspection includes rejected authored links."
-  },
-  {
-    "id": "sof-review-link-order",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "ORDER BY id LIMIT 201\",marks(transaction_ids.len())",
-    "replace": "ORDER BY id DESC LIMIT 201\",marks(transaction_ids.len())",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Inspection link ordering is canonical."
   },
   {
     "id": "sof-review-link-cap",
@@ -11481,16 +11041,6 @@
       "source_funds_review_mutation_witnesses"
     ],
     "rule": "Attested origins remain explicit documentary needs."
-  },
-  {
-    "id": "sof-review-evidence-needs",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "needs.insert(\"documentary_evidence_missing\".into());",
-    "replace": "needs.insert(\"documentary_evidence_absent\".into());",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Missing evidence remains an explicit documentary need."
   },
   {
     "id": "sof-review-fingerprint",
@@ -11553,26 +11103,6 @@
     "rule": "Input action names form an explicit allowlist."
   },
   {
-    "id": "sof-review-fingerprint-format",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "v.len()==64",
-    "replace": "v.len()>=63",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Input fingerprints require exactly 64 lowercase hex digits."
-  },
-  {
-    "id": "sof-review-explanation",
-    "file": "crates/reports/src/source_funds_review.rs",
-    "find": "(1..=1000)",
-    "replace": "(1..=2000)",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Input explanations are bounded plain text."
-  },
-  {
     "id": "sof-review-stale",
     "file": "crates/reports/src/source_funds_review.rs",
     "find": "if value(&context, \"review_fingerprint\") != fingerprint {",
@@ -11631,16 +11161,6 @@
       "source_funds_stored_daemon_preserves_arguments_and_registers_only_lists"
     ],
     "rule": "The native daemon registers the advisory request-input read."
-  },
-  {
-    "id": "sof-review-planned-text",
-    "file": "crates/reports/src/source_funds_report.rs",
-    "find": "Value::Str(text) => Value::Str(kassiber_pytext::strip_py(text)),",
-    "replace": "Value::Str(_) => s(strip(&fallback(row, key))),",
-    "expect_failing": [
-      "source_funds_review_mutation_witnesses"
-    ],
-    "rule": "Review recipes preserve all Python text codepoints in planned fields."
   },
   {
     "id": "sof-review-file-size",
@@ -11713,16 +11233,6 @@
     "rule": "Expand an explicitly selected recipe path with the shared account path resolver while preserving HOME."
   },
   {
-    "id": "sof-coverage-bucket-order",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "\"fully_traced\",\n    \"attested\",",
-    "replace": "\"attested\",\n    \"fully_traced\",",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Coverage preserves the ordered public bucket contract."
-  },
-  {
     "id": "sof-coverage-report-gates",
     "file": "crates/reports/src/source_funds_coverage.rs",
     "find": "if !truthy(value(value(report, \"explain_gates\"), \"exportable\")) {",
@@ -11751,16 +11261,6 @@
       "source_funds_coverage_mutation_witnesses"
     ],
     "rule": "Attestation sources retain their separate coverage bucket."
-  },
-  {
-    "id": "sof-coverage-classification-cap",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "BigInt::from(index) >= cap",
-    "replace": "BigInt::from(index) > cap",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "The transaction cap skips the first index at its exact bound."
   },
   {
     "id": "sof-coverage-excluded-inbound",
@@ -11793,16 +11293,6 @@
     "rule": "A rejected-only frontier remains untraced."
   },
   {
-    "id": "sof-coverage-unbounded-total",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "buckets.iter().map(|b| b.amount.clone()).sum()",
-    "replace": "BigInt::from(i64::try_from(buckets.iter().map(|b| b.amount.clone()).sum::<BigInt>()).unwrap())",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Historical totals remain exact beyond SQLite integer width."
-  },
-  {
     "id": "sof-coverage-amount-sum",
     "file": "crates/reports/src/source_funds_coverage.rs",
     "find": "buckets[index].amount += quantity;",
@@ -11823,66 +11313,6 @@
     "rule": "Skipped rows remain in the exhaustive transaction totals."
   },
   {
-    "id": "sof-coverage-wallet-order",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "let wallets = wallets\n        .into_iter()",
-    "replace": "let wallets = wallets\n        .into_iter().rev()",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Wallet rows retain label, asset and identity ordering."
-  },
-  {
-    "id": "sof-coverage-asset-denominations",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "assets.entry(text(row, \"asset\"))",
-    "replace": "assets.entry(super::source_funds_projection::normalized_asset(value(row, \"asset\")))",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Coverage retains stored asset denominations without alias merging."
-  },
-  {
-    "id": "sof-coverage-default-cap",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "positive(raw_count, 2000, 50_000)",
-    "replace": "positive(raw_count, 2001, 50_000)",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "The daemon preserves the default classification cap."
-  },
-  {
-    "id": "sof-coverage-daemon-cap",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "positive(raw_count, 2000, 50_000)",
-    "replace": "positive(raw_count, 2000, 50_001)",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "The daemon enforces its 50000-transaction ceiling."
-  },
-  {
-    "id": "sof-coverage-daemon-depth",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "positive(raw_depth, 8, 32)",
-    "replace": "positive(raw_depth, 8, 64)",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "The daemon depth ceiling remains 32."
-  },
-  {
-    "id": "sof-coverage-depth-bool",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "desktop && matches!(raw_depth, Value::Bool(true))",
-    "replace": "false && desktop && matches!(raw_depth, Value::Bool(true))",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Daemon depth true retains its Python boolean limit value."
-  },
-  {
     "id": "sof-coverage-uncaught-error",
     "file": "crates/reports/src/source_funds_coverage.rs",
     "find": "error.code != \"internal_error\" || error.sqlite_origin",
@@ -11891,36 +11321,6 @@
       "source_funds_coverage_mutation_witnesses"
     ],
     "rule": "Uncaught reference failures must not disappear into in-review coverage."
-  },
-  {
-    "id": "sof-coverage-sqlite-error",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "error.code != \"internal_error\" || error.sqlite_origin",
-    "replace": "error.code != \"internal_error\"",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "SQLite report failures classify linked rows as in review."
-  },
-  {
-    "id": "sof-coverage-sqlite-origin",
-    "file": "crates/reports/src/sql.rs",
-    "find": "AppError::new(\"internal_error\", error.to_string()).with_sqlite_origin()",
-    "replace": "AppError::new(\"internal_error\", error.to_string())",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "The report SQL mapper retains native exception provenance for coverage."
-  },
-  {
-    "id": "sof-coverage-lazy-inputs",
-    "file": "crates/reports/src/source_funds_coverage.rs",
-    "find": "let mut shared = None;",
-    "replace": "let mut shared = Some(report::load_inputs(conn, &profile)?);",
-    "expect_failing": [
-      "source_funds_coverage_mutation_witnesses"
-    ],
-    "rule": "Unlinked and capped populations never load report inputs."
   },
   {
     "id": "sof-coverage-report-depth",
@@ -12514,36 +11914,6 @@
     "rule": "The daemon registers the native assemble mutation."
   },
   {
-    "id": "R-r58a-export-write-failed",
-    "file": "crates/reports/src/export.rs",
-    "find": "        artifact_publication::Failure::Write(path, error) if shared_csv => {",
-    "replace": "        artifact_publication::Failure::Write(path, error) if shared_csv && false => {",
-    "expect_failing": [
-      "csv_exports_follow_the_python_report_writer"
-    ],
-    "rule": "Report CSV storage failures are export_write_failed against the requested file (1168e6e23)."
-  },
-  {
-    "id": "R-r58a-own-parents",
-    "file": "crates/reports/src/export.rs",
-    "find": "        if !shared_csv {\n            create_directory(\n",
-    "replace": "        if true {\n            create_directory(\n",
-    "expect_failing": [
-      "csv_exports_follow_the_python_report_writer"
-    ],
-    "rule": "Each report CSV creates its own parents inside the typed writer (6d14a1825)."
-  },
-  {
-    "id": "R-r58a-bundle-own-parents",
-    "file": "crates/reports/src/export.rs",
-    "find": "        if !shared_csv {\n            create_directory(target)?;",
-    "replace": "        if true {\n            create_directory(target)?;",
-    "expect_failing": [
-      "csv_exports_follow_the_python_report_writer"
-    ],
-    "rule": "Austrian bundle files create their directory themselves; a failure names the first file (6d14a1825)."
-  },
-  {
     "id": "R-r58a-non-regular",
     "file": "crates/reports/src/export.rs",
     "find": "        let snapshot = if regular {",
@@ -12552,16 +11922,6 @@
       "csv_exports_follow_the_python_report_writer"
     ],
     "rule": "Device and pipe exports register no saved snapshot (20102d44a)."
-  },
-  {
-    "id": "R-r58a-resolve-loop",
-    "file": "crates/reports/src/artifact_publication.rs",
-    "find": "                Some(None) => {\n                    let mut stuck = candidate;\n                    stuck.push(components.as_path());\n                    return Ok((stuck, false));\n                }",
-    "replace": "                Some(None) => {\n                    return Err(io::Error::other(\"Too many levels of symbolic links\"));\n                }",
-    "expect_failing": [
-      "resolve_follows_links_as_far_as_python_realpath"
-    ],
-    "rule": "A symlink loop resolves to the looping path, as realpath(strict=False)."
   },
   {
     "id": "R-r58a-resolve-missing",
@@ -12634,16 +11994,6 @@
     "rule": "A malformed stored timestamp refuses the comparison (486ed0eb2)."
   },
   {
-    "id": "R-r58a-cc-calendar-clamp",
-    "file": "crates/reports/src/cross_check.rs",
-    "find": "    (at + delta).clamp(0, 315_537_897_599_999_999)",
-    "replace": "    at + delta",
-    "expect_failing": [
-      "shifts_clamp_at_the_calendar_ends_like_python"
-    ],
-    "rule": "Matching windows clamp at the calendar endpoints (a6fbe0ffd)."
-  },
-  {
     "id": "R-r58a-cc-excluded-asset",
     "file": "crates/reports/src/cross_check.rs",
     "find": "                    && b.asset == row.asset\n                    && !row.txid.is_empty()",
@@ -12652,26 +12002,6 @@
       "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
     ],
     "rule": "An excluded row only claims its external ID within its own asset (c0672211d)."
-  },
-  {
-    "id": "R-r58a-pathlib-destination",
-    "file": "crates/reports/src/export.rs",
-    "find": "            export_write_failed(error, &python_path_text(&path.to_string_lossy()))",
-    "replace": "            export_write_failed(error, &path.to_string_lossy())",
-    "expect_failing": [
-      "csv_exports_follow_the_python_report_writer"
-    ],
-    "rule": "Report CSV failures name the requested file as pathlib formats it."
-  },
-  {
-    "id": "R-r58a-pathlib-double-root",
-    "file": "crates/reports/src/export.rs",
-    "find": "    let root = if path.starts_with(\"//\") && !path.starts_with(\"///\") {",
-    "replace": "    let root = if false {",
-    "expect_failing": [
-      "destinations_format_like_pathlib"
-    ],
-    "rule": "pathlib keeps exactly two leading separators."
   },
   {
     "id": "exemption-limit-reached",

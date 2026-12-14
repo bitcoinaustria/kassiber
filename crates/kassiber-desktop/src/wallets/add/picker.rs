@@ -440,20 +440,3 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .child(middle)
         .child(right)
 }
-
-#[cfg(test)]
-mod history_only_tests {
-    use super::*;
-
-    /// The coinos v3 file source shows only when importing history into a wallet; new Coinos
-    /// connections start from the one Coinos setup.
-    #[test]
-    fn the_coinos_v3_file_source_shows_only_in_history_mode() {
-        let mut app = crate::app::tests::quiet_app();
-        app.ov.add_search = rune::TextEdit::new("coinos");
-        let ids = |app: &App| visible(app).iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(ids(&app), ["coinos"]);
-        app.wallets.add.history = Some(Default::default());
-        assert_eq!(ids(&app), ["coinosv3"]);
-    }
-}

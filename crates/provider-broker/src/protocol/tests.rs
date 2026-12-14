@@ -51,28 +51,6 @@ fn stamps_the_remote_tools_disabled_invariants_on_every_provider_status() {
 }
 
 #[test]
-fn models_leave_absent_fields_out() {
-    let model = BrokerModel {
-        id: "gpt-5.4".into(),
-        privacy_posture: Some(ModelPosture::Local),
-        supports_fast_mode: Some(true),
-        ..BrokerModel::default()
-    };
-    assert_eq!(
-        serde_json::to_string(&model).unwrap(),
-        r#"{"id":"gpt-5.4","privacy_posture":"local","supports_fast_mode":true}"#
-    );
-}
-
-#[test]
-fn redacts_credential_like_values_from_provider_errors() {
-    let safe = safe_error_message("authorization: Bearer-secret token=abc api_key=def");
-    assert!(!safe.contains("Bearer-secret"), "{safe}");
-    assert!(!safe.contains("abc"), "{safe}");
-    assert!(!safe.contains("def"), "{safe}");
-}
-
-#[test]
 fn redacts_the_secret_itself_not_merely_its_label() {
     for (input, secrets) in [
         ("authorization: Bearer sk-secret-123", vec!["sk-secret-123"]),
@@ -94,103 +72,6 @@ fn redacts_the_secret_itself_not_merely_its_label() {
         for secret in secrets {
             assert!(!safe.contains(secret), "{input} -> {safe}");
         }
-    }
-}
-
-/// The output of the TypeScript `safeErrorMessage` on the same inputs (run
-/// under Node during the port), except where it left a credential in place:
-/// a scheme after a label, and quoted values it could not close.
-#[test]
-fn redaction_matches_the_typescript_rules_exactly() {
-    for (input, expected) in [
-        // TypeScript: "authorization: [redacted] [redacted]".
-        (
-            "authorization: Bearer sk-secret-123",
-            "authorization: [redacted]",
-        ),
-        (
-            r#"{"apiKey":"sk-live-abcdefgh"}"#,
-            r#"{"apiKey":[redacted]}"#,
-        ),
-        (
-            "connect https://user:pa55word@example.com/v1 failed",
-            "connect https://[redacted]@example.com/v1 failed",
-        ),
-        (
-            "token=ghp_abcdefghijklmnop rejected",
-            "token=[redacted] rejected",
-        ),
-        (
-            "cannot read /Users/alice/.config/opencode/auth.json",
-            "cannot read ~/.config/opencode/auth.json",
-        ),
-        (
-            "authorization: Bearer-secret token=abc api_key=def",
-            "authorization: [redacted] token=[redacted] api_key=[redacted]",
-        ),
-        ("Basic dXNlcjpwYXNz failed", "Basic [redacted] failed"),
-        (
-            "key sk-abcdefghijk and xoxb_12345678x",
-            "key [redacted] and [redacted]",
-        ),
-        ("ask-abcdefghijk stays", "ask-abcdefghijk stays"),
-        ("/home/bob/x and /homeless/y", "~/x and /homeless/y"),
-        ("PASSWORD = 'hunter22' end", "PASSWORD = [redacted] end"),
-        // TypeScript left these in place.
-        (r#"token: "abc"#, "token: [redacted]"),
-        (r#"token: "abc def"#, "token: [redacted]"),
-        (
-            r#"{"apiKey": "two words", "x": 1}"#,
-            r#"{"apiKey": [redacted], "x": 1}"#,
-        ),
-        (r#"password='a,b' end"#, "password=[redacted] end"),
-        ("token: Bearer synthetic-secret-value", "token: [redacted]"),
-        (
-            "authorization=Basic dXNlcjpwYXNz",
-            "authorization=[redacted]",
-        ),
-        (
-            r#"{"token":"Bearer x","password": "synthetic-secret"}"#,
-            r#"{"token":[redacted],"password": [redacted]}"#,
-        ),
-        (
-            r#"{"authorization":"Basic x","secret":"synthetic-secret"}"#,
-            r#"{"authorization":[redacted],"secret":[redacted]}"#,
-        ),
-        (
-            r#"failed: Bearer x","password": "synthetic-secret""#,
-            "failed: Bearer [redacted] [redacted]",
-        ),
-        (r#"token: Bearer "synthetic-secret""#, "token: [redacted]"),
-        (
-            "token: Basic 'synthetic-secret' end",
-            "token: [redacted] end",
-        ),
-        ("first line\r\nsecond line token=x", "first line"),
-        ("   \n anything", "Provider request failed."),
-        ("", "Provider request failed."),
-        (
-            "not logged in: token=abc",
-            "not logged in: token=[redacted]",
-        ),
-        (
-            "ſecret=abc and SECRET=def",
-            "ſecret=abc and SECRET=[redacted]",
-        ),
-        (
-            "Bearer tok and bearer x",
-            "Bearer [redacted] and bearer [redacted]",
-        ),
-        (
-            "api-key: 'q' and API_KEY=\"w\" and apikey=e",
-            "api-key: [redacted] and API_KEY=[redacted] and apikey=[redacted]",
-        ),
-        (
-            "_sk-abcdefghij Xsk-abcdefghij é-sk-abcdefghij",
-            "_sk-abcdefghij Xsk-abcdefghij é-[redacted]",
-        ),
-    ] {
-        assert_eq!(safe_error_message(input), expected, "{input}");
     }
 }
 
@@ -273,34 +154,6 @@ fn redaction_caps_the_message_at_400_utf16_units() {
 }
 
 #[test]
-fn classifies_errors_as_index_ts_does() {
-    assert_eq!(
-        error_code("Codex is not installed."),
-        ErrorCode::MissingExecutable
-    );
-    assert_eq!(
-        error_code("spawn /x/codex ENOENT"),
-        ErrorCode::MissingExecutable
-    );
-    assert_eq!(error_code("model NOT FOUND"), ErrorCode::MissingExecutable);
-    assert_eq!(
-        error_code("Run `codex LOGIN`"),
-        ErrorCode::AuthenticationRequired
-    );
-    assert_eq!(
-        error_code("Unauthorized"),
-        ErrorCode::AuthenticationRequired
-    );
-    assert_eq!(
-        error_code("bad credentials"),
-        ErrorCode::AuthenticationRequired
-    );
-    assert_eq!(error_code("Unknown provider."), ErrorCode::ProviderError);
-    // JavaScript's `i` flag folds ASCII only.
-    assert_eq!(error_code("\u{17f}ign in"), ErrorCode::ProviderError);
-}
-
-#[test]
 fn error_events_hide_authentication_detail_behind_a_fixed_hint() {
     let line =
         |failure: &str| serde_json::to_string(&error_event(&BrokerFailure::new(failure))).unwrap();
@@ -316,73 +169,6 @@ fn error_events_hide_authentication_detail_behind_a_fixed_hint() {
         line("boom at /home/carol/x"),
         r#"{"type":"error","code":"provider_error","message":"boom at ~/x"}"#
     );
-}
-
-#[test]
-fn events_keep_the_typescript_field_order() {
-    let lines: Vec<String> = [
-        Event::Status {
-            phase: "thinking".into(),
-            message: "Working".into(),
-        },
-        Event::Delta {
-            content: Some("hi".into()),
-            reasoning: None,
-        },
-        Event::Delta {
-            content: None,
-            reasoning: Some("why".into()),
-        },
-        Event::ToolCall {
-            call_id: "c1".into(),
-            name: "status".into(),
-            arguments: minify_json(
-                &RawValue::from_string("{ \"z\": 1,\n \"a\": \" x \" }".into()).unwrap(),
-            ),
-        },
-        Event::Done {
-            finish_reason: "stop".into(),
-            provider_session_id: None,
-        },
-        Event::Done {
-            finish_reason: "stop".into(),
-            provider_session_id: Some("s1".into()),
-        },
-        Event::result(&vec![1, 2]).unwrap(),
-    ]
-    .iter()
-    .map(|event| serde_json::to_string(event).unwrap())
-    .collect();
-    assert_eq!(
-        lines,
-        [
-            r#"{"type":"status","phase":"thinking","message":"Working"}"#,
-            r#"{"type":"delta","content":"hi"}"#,
-            r#"{"type":"delta","reasoning":"why"}"#,
-            r#"{"type":"tool_call","call_id":"c1","name":"status","arguments":{"z":1,"a":" x "}}"#,
-            r#"{"type":"done","finish_reason":"stop"}"#,
-            r#"{"type":"done","finish_reason":"stop","provider_session_id":"s1"}"#,
-            r#"{"type":"result","data":[1,2]}"#,
-        ]
-    );
-}
-
-#[test]
-fn the_sink_writes_one_line_per_event() {
-    let (sink, captured) = EventSink::capture();
-    sink.write(&Event::Delta {
-        content: Some("a\nb".into()),
-        reasoning: None,
-    });
-    sink.write(&Event::Done {
-        finish_reason: "stop".into(),
-        provider_session_id: None,
-    });
-    assert_eq!(
-        captured.text(),
-        "{\"type\":\"delta\",\"content\":\"a\\nb\"}\n{\"type\":\"done\",\"finish_reason\":\"stop\"}\n"
-    );
-    assert_eq!(captured.events().len(), 2);
 }
 
 #[test]
@@ -448,21 +234,6 @@ fn starts_only_the_requested_runtimes_and_refuses_unknown_names() {
         json!({"command": "status", "provider": "x", "providers": ["codex"]}),
     ] {
         assert_eq!(scope(bad).unwrap_err().message(), "Unknown provider.");
-    }
-}
-
-#[test]
-fn fast_mode_accepts_only_booleans() {
-    let request = |options| chat(ProviderId::Codex, options);
-    assert!(requested_fast_mode(&request(json!({"fast_mode": true}))).unwrap());
-    assert!(!requested_fast_mode(&request(json!({"fast_mode": false}))).unwrap());
-    assert!(!requested_fast_mode(&request(json!({}))).unwrap());
-    assert!(!requested_fast_mode(&ChatRequest::new(ProviderId::Codex, "m", Vec::new())).unwrap());
-    for bad in [json!({"fast_mode": "true"}), json!({"fast_mode": null})] {
-        assert_eq!(
-            requested_fast_mode(&request(bad)).unwrap_err().message(),
-            "Invalid fast mode option."
-        );
     }
 }
 

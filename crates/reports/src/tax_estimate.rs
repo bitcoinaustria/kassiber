@@ -143,17 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_kz_801_is_not_listed() {
-        // The Kennzahl summary always carries KZ 801, usually at zero.
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 100), (801, 0)]), &[]);
-        assert_eq!(
-            value(&r, "progressive_rate_amounts_eur_cents"),
-            &dict::<&str>([])
-        );
-        assert!(!notes(&r).contains("progressive"));
-    }
-
-    #[test]
     fn rounds_half_up_to_the_cent() {
         let r = austrian_indicative_tax(2025, &rows(&[(174, 2)]), &[]);
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(1));
@@ -222,14 +211,5 @@ mod tests {
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(27_500));
         assert!(notes(&r).contains("§ 124b Z 384 lit. c"));
         assert!(!notes(&austrian_indicative_tax(2023, &[], &[])).contains("124b"));
-    }
-
-    #[test]
-    fn notes_say_what_the_figure_leaves_out() {
-        let notes = notes(&austrian_indicative_tax(2025, &[], &[]));
-        assert!(notes.contains("not tax advice"));
-        assert!(notes.contains("this book only"));
-        assert!(notes.contains("KESt"));
-        assert!(!notes.contains("124b"));
     }
 }

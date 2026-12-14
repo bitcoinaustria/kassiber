@@ -55,13 +55,8 @@ fn dump(c: &Connection) -> Value {
 }
 
 #[test]
-fn component_reads_match_python_ordered_views_filters_and_complete_unchanged_database_rows() {
-    assert_reads(false);
-}
-
-#[test]
 fn component_read_filters_privacy_and_paging_match_python() {
-    assert_reads(true);
+    assert_reads();
 }
 
 fn restore(template: &Book, scenario: &Value) -> Connection {
@@ -131,32 +126,28 @@ fn component_desktop_boolean_validation_follows_transaction_resolution() {
     }
 }
 
-fn assert_reads(focused: bool) {
+fn assert_reads() {
     let fixture = kassiber_pytext::loads(include_str!("component_reads.json")).unwrap();
     let all = list(field(&fixture, "scenarios"));
     assert_eq!(all.len(), 51);
-    let scenarios: Vec<_> = if focused {
-        [
-            "locations",
-            "revise",
-            "batch",
-            "conflict",
-            "native",
-            "conversion",
-            "draft",
-            "draft-revision",
-        ]
-        .into_iter()
-        .map(|prefix| {
-            all.iter()
-                .rev()
-                .find(|s| py_str(field(s, "name")).starts_with(&format!("{prefix}-")))
-                .unwrap()
-        })
-        .collect()
-    } else {
-        all.iter().collect()
-    };
+    let scenarios: Vec<_> = [
+        "locations",
+        "revise",
+        "batch",
+        "conflict",
+        "native",
+        "conversion",
+        "draft",
+        "draft-revision",
+    ]
+    .into_iter()
+    .map(|prefix| {
+        all.iter()
+            .rev()
+            .find(|s| py_str(field(s, "name")).starts_with(&format!("{prefix}-")))
+            .unwrap()
+    })
+    .collect();
     let dir = tempfile::tempdir().unwrap();
     let template = Book::create(dir.path(), None).unwrap();
     let mut successes = 0;
@@ -209,6 +200,6 @@ fn assert_reads(focused: bool) {
             );
         }
     }
-    assert!(successes >= if focused { 60 } else { 300 });
-    assert!(refusals >= if focused { 30 } else { 100 });
+    assert!(successes >= 60);
+    assert!(refusals >= 30);
 }

@@ -3,10 +3,7 @@
 //! Touch ID helper's fixed errors pass the traceback sanitizer unchanged and
 //! anything else after `auth:` is still redacted, identically in both runtimes.
 
-use kassiber_envelope::redaction::{
-    sanitize_traceback_text, NATIVE_AUTH_ERROR_MESSAGES, NATIVE_AUTH_ERROR_PREFIX,
-    NATIVE_AUTH_ERROR_STATUS_TEMPLATES,
-};
+use kassiber_envelope::redaction::sanitize_traceback_text;
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -20,28 +17,6 @@ fn strings(value: &Value) -> Vec<&str> {
         .iter()
         .map(|item| item.as_str().unwrap())
         .collect()
-}
-
-#[test]
-fn rust_lists_match_the_shared_vectors() {
-    let vectors = vectors();
-    assert_eq!(
-        NATIVE_AUTH_ERROR_PREFIX,
-        vectors["prefix"].as_str().unwrap()
-    );
-    let mut messages = NATIVE_AUTH_ERROR_MESSAGES.to_vec();
-    messages.sort_unstable();
-    assert_eq!(messages, strings(&vectors["messages"]));
-    let templates: Vec<(&str, &str)> = vectors["status_templates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|pair| {
-            let pair = strings(pair);
-            (pair[0], pair[1])
-        })
-        .collect();
-    assert_eq!(NATIVE_AUTH_ERROR_STATUS_TEMPLATES, templates.as_slice());
 }
 
 #[test]

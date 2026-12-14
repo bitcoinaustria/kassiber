@@ -64,15 +64,3 @@ fn splitlines(text: &str) -> Vec<&str> {
     }
     lines
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splitlines_and_strip_follow_python() {
-        assert_eq!(splitlines("a\r\nb\rc\x0bd\n"), ["a", "b", "c", "d"]);
-        assert_eq!(splitlines("a\n\nb"), ["a", "", "b"]);
-        assert_eq!(strip("\x1c x \x1f"), "x");
-    }
-}

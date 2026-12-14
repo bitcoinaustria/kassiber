@@ -68,6 +68,11 @@ impl Backend {
             TlsTrust::ExplicitInsecure
         } else if let Some(cert) = value(&config, &["certificate"]).filter(|s| !s.is_empty()) {
             backend_certificate_trust(Path::new(cert)).map_err(|e| e.app_error())?
+        } else if let Some(shipped) = electrum
+            .then(|| crate::shipped_certificates::trust(&host, port))
+            .flatten()
+        {
+            shipped.map_err(|e| e.app_error())?
         } else if secure {
             TlsTrust::python_default().map_err(|e| e.app_error())?
         } else {

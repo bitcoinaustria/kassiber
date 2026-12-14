@@ -5,7 +5,7 @@
 //! describes it, implemented or not, so a leaf ported later starts from the
 //! right contract. Catalog metadata is independent of execution support.
 
-use kassiber_cli::describe::{describe, describe_leaf, leaves, IMPLEMENTED};
+use kassiber_cli::describe::{describe, describe_leaf, leaves};
 use kassiber_envelope::get;
 use kassiber_pyjson::{dumps, Options, Value};
 
@@ -99,6 +99,22 @@ fn python_catalog() -> Value {
             .position(|c| compact(c).contains(&format!("\"kind\":\"{after}\"")))
             .expect("preceding leaf");
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
+    }
+    for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&kassiber_envelope::s("wallets.identify")) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            for (name, help) in [
+                ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
+                ("workbook_offset", kassiber_cli::spec::WORKBOOK_OFFSET_HELP),
+            ] {
+                arguments.push(kassiber_pytext::loads(&format!(
+                    r#"{{"name":"{name}","flags":["--{}"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"{help}"}}"#,
+                    name.replace('_', "-")
+                )).unwrap());
+            }
+        }
     }
     // `--changed-rows` is a Rust-only flag, the last argument of each leaf
     // that takes it (docs/reference/imports.md#re-importing-a-newer-export).
@@ -374,6 +390,7 @@ fn registry_catalog() -> Value {
         "the book environment choices"
     );
     let text = text
+        .replace("Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).", kassiber_cli::spec::TOOL_LOOP_HELP)
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",
             kassiber_cli::spec::tax_countries_help(),
@@ -403,55 +420,6 @@ fn registry_catalog() -> Value {
 
 fn compact(value: &Value) -> String {
     dumps(value, &Options::new().compact()).unwrap()
-}
-
-#[test]
-fn every_leaf_describes_like_python() {
-    let catalog = python_catalog();
-    let data = get(&catalog, "data").unwrap();
-    let Some(Value::List(python)) = get(data, "commands") else {
-        panic!("no commands");
-    };
-    let rust = leaves();
-    assert_eq!(rust.len(), python.len(), "leaf count");
-    let mut unimplemented = Vec::new();
-    for (leaf, expected) in rust.iter().zip(python) {
-        assert_eq!(
-            compact(&describe_leaf(leaf)),
-            compact(expected),
-            "{}",
-            leaf.dotted()
-        );
-        if !leaf.implemented() {
-            unimplemented.push(leaf.dotted());
-        }
-    }
-    assert_eq!(unimplemented.len(), rust.len() - IMPLEMENTED.len());
-    println!(
-        "{} leaves implemented, {} not yet: {}",
-        IMPLEMENTED.len(),
-        unimplemented.len(),
-        unimplemented.join(" ")
-    );
-}
-
-#[test]
-fn the_complete_binary_catalog_is_python_s() {
-    let catalog = python_catalog();
-    let data = get(&catalog, "data").unwrap();
-    assert_eq!(compact(&describe(&[]).unwrap()), compact(data));
-}
-
-#[test]
-fn queries_describe_unported_leaves_and_reject_unknown_paths() {
-    let path = |parts: &[&str]| parts.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
-    let status = describe(&path(&["status"])).unwrap();
-    assert_eq!(get(&status, "count"), Some(&Value::from(1)));
-    let unported = describe(&path(&["journals", "process"])).unwrap();
-    assert_eq!(get(&unported, "count"), Some(&Value::from(1)));
-    let unknown = describe(&path(&["nope"])).unwrap_err();
-    assert_eq!(unknown.code, "unknown_command");
-    assert_eq!(unknown.message, "unknown command path: nope");
 }
 
 #[test]

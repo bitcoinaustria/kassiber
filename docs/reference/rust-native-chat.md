@@ -227,8 +227,8 @@ the consent bound to their call id.
   connection that cannot write, so Rust answered with the mirror all along.
   Round 13 gives Python the same skip; merged here, both runtimes answer
   identically. `wire-mcp-analysis-reads-skip-reservation` (the AI mutation
-  catalog) drops Rust's `query_only` skip and is killed by
-  `test_every_grant_lists_and_runs_what_it_covers`.
+  catalog) dropped Rust's `query_only` skip; the December 2026 test purge
+  removed the entry together with its only killer.
 - `tests/test_cli_chat.py` through the hybrid candidate with a Rust daemon:
   43 of 43 pass, all 232 calls served by Rust (R6-7 recorded 39 of 41).
   The AI tests of `tests/test_daemon_smoke.py` with a Rust daemon: 87 of 87,

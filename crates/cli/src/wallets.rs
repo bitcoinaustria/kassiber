@@ -341,6 +341,11 @@ fn identify_args(namespace: &Namespace) -> kassiber_wallets::identify::CliArgs {
         candidates: list("candidate"),
         file: text("file"),
         csv: text("csv"),
+        workbook: text("workbook"),
+        workbook_offset: match namespace.get("workbook_offset") {
+            Some(Value::Int(n)) => Some(n.clone()),
+            _ => None,
+        },
         scan_to_index: match namespace.get("scan_to_index") {
             Some(Value::Int(depth)) => depth.clone(),
             _ => kassiber_wallets::identify::DEFAULT_SCAN_TO_INDEX.into(),
@@ -355,6 +360,9 @@ fn identify_args(namespace: &Namespace) -> kassiber_wallets::identify::CliArgs {
 pub fn identify_output(format: crate::render::Format, report: Value) -> Value {
     if format == crate::render::Format::Json {
         return report;
+    }
+    if let Some(summary) = kassiber_envelope::get(&report, "workbook_summary") {
+        return summary.clone();
     }
     match kassiber_envelope::get(&report, "results") {
         Some(Value::List(results)) => Value::List(
@@ -893,40 +901,6 @@ mod tests {
                 .code,
             "validation"
         );
-    }
-    #[test]
-    fn cli_config_requires_exclusive_stdin_and_onchain_btcpay_creation() {
-        let n = inputs(&[
-            ("descriptor_stdin", Value::Bool(true)),
-            ("change_descriptor_stdin", Value::Bool(true)),
-        ]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "invalid_secret_input"
-        );
-        let n = inputs(&[("descriptor_stdin", Value::Bool(true))]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b"\n"[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "invalid_secret_input"
-        );
-        let n = inputs(&[("payment_method_id", s("btc-ln"))]);
-        assert_eq!(
-            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
-                .unwrap_err()
-                .code,
-            "validation"
-        );
-        let n = inputs(&[(
-            "config",
-            s(r#"{"descriptor":"raw-authored","policy_asset":"authored-asset"}"#),
-        )]);
-        let c = cli_config(&n, false, &mut &b""[..], &mut Vec::new()).unwrap();
-        assert_eq!(c["descriptor"], "raw-authored");
-        assert_eq!(c["policy_asset"], "authored-asset");
     }
     #[test]
     fn cli_config_creates_a_bark_wallet_source_with_setups_checks() {

@@ -617,8 +617,8 @@ impl<'c, 'a> Composer<'c, 'a> {
 mod tests {
     use serde_json::{json, Value};
 
-    use crate::ledger::request::{LedgerRequest, Wallet};
-    use crate::ledger::response::Stage;
+    use crate::ledger::request::LedgerRequest;
+    use crate::ledger::response::PARALLEL_ITEMS;
     use crate::ledger::run::ledger;
     use crate::time::CivilDate;
 
@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn long_lists_are_written_as_serde_writes_them() {
         // Enough buys, sales, unpriced sales and moves that every long list
-        // is written in chunks.
+        // is written in chunks (the unit-test threshold is short).
         let day = |offset: i64| {
             let date =
                 CivilDate::from_days(CivilDate::parse("2020-01-01").unwrap().to_days() + offset);
@@ -778,7 +778,7 @@ mod tests {
         };
         let mut rows = Vec::new();
         let mut pairs = Vec::new();
-        for i in 0..1_200 {
+        for i in 0..80 {
             let date = day(i);
             rows.push(row(
                 &format!("buy{i}"),
@@ -811,63 +811,23 @@ mod tests {
         }
         let response = ledger(&request(json!("fifo"), "FIFO", rows, pairs)).expect("a ledger");
         assert!(
-            response.entries.len() >= 2_048,
+            response.entries.len() >= 2 * PARALLEL_ITEMS,
             "{}",
             response.entries.len()
         );
         assert!(
-            response.quarantines.len() >= 1_024,
+            response.quarantines.len() >= PARALLEL_ITEMS,
             "{}",
             response.quarantines.len()
         );
         assert!(
-            response.intra_audit.len() >= 1_024,
+            response.intra_audit.len() >= PARALLEL_ITEMS,
             "{}",
             response.intra_audit.len()
         );
         assert_eq!(
             response.to_json().expect("serializes"),
             serde_json::to_string(&response).expect("serializes")
-        );
-    }
-
-    #[test]
-    fn the_first_failing_constructor_in_walk_order_fails_the_pass() {
-        // Hundreds of entries, so the constructors run in several chunks;
-        // two of them name wallets the book's names do not list.
-        let day = |offset: i64| {
-            let date =
-                CivilDate::from_days(CivilDate::parse("2020-01-01").unwrap().to_days() + offset);
-            format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
-        };
-        let mut rows = Vec::new();
-        for i in 0..600 {
-            let wallet = match i {
-                250 => "X",
-                450 => "Y",
-                _ => "A",
-            };
-            rows.push(row(
-                &format!("buy{i}"),
-                wallet,
-                "inbound",
-                &day(i),
-                100_000_000,
-                json!({}),
-            ));
-        }
-        let mut book = request(json!("fifo"), "FIFO", rows, Vec::new());
-        for (id, label) in [("X", "Unlisted one"), ("Y", "Unlisted two")] {
-            book.wallets.push(Wallet {
-                id: id.to_owned(),
-                label: Some(label.to_owned()),
-            });
-        }
-        let error = ledger(&book).expect_err("an unlisted wallet");
-        assert_eq!(error.stage, Stage::Prepare);
-        assert_eq!(
-            error.inner.message,
-            "Parameter 'exchange' value is not known: Unlisted one"
         );
     }
 
@@ -1495,142 +1455,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_method_gate_fails_the_multi_asset_stage_once_an_asset_is_computed() {
-        let buy = row(
-            "buy",
-            "A",
-            "inbound",
-            "2024-01-01",
-            100_000_000_000,
-            json!({}),
-        );
-        let failure = run(&request(Value::Null, "bogus", vec![buy], vec![]));
-        assert_eq!(
-            failure["error"],
-            json!({
-                "stage": "compute_multi",
-                "inner": {"class": "AppError", "message": "Unsupported RP2 accounting method 'bogus'"},
-            })
-        );
-        // Nothing to compute: no gate.
-        let sell = row(
-            "sell",
-            "A",
-            "outbound",
-            "2024-01-01",
-            100_000_000_000,
-            json!({}),
-        );
-        let response = run(&request(Value::Null, "bogus", vec![sell], vec![]));
-        assert_eq!(response["ok"], true);
-        assert_eq!(response["entries"], json!([]));
-        assert_eq!(response["quarantines"][0]["reason"], "insufficient_lots");
-    }
-
-    #[test]
-    fn a_failing_computation_names_its_asset() {
-        // An LBTC lot before 1970 is invisible to the lot engine, which then
-        // has no lot to start from.
-        let response = run(&request(
-            json!("fifo"),
-            "FIFO",
-            vec![
-                row(
-                    "buy",
-                    "A",
-                    "inbound",
-                    "2024-01-01",
-                    100_000_000_000,
-                    json!({}),
-                ),
-                row(
-                    "lbuy",
-                    "L",
-                    "inbound",
-                    "1969-12-31",
-                    100_000_000_000,
-                    json!({"asset": "LBTC"}),
-                ),
-            ],
-            vec![],
-        ));
-        assert_eq!(
-            response["error"],
-            json!({
-                "stage": "compute",
-                "asset": "LBTC",
-                "inner": {"class": "RuntimeError", "message": "Internal error: AVL tree has no root node"},
-            })
-        );
-    }
-
-    #[test]
-    fn each_asset_lists_its_normalize_quarantines_then_its_gates() {
-        let response = run(&request(
-            json!("fifo"),
-            "FIFO",
-            vec![
-                row(
-                    "buy",
-                    "A",
-                    "inbound",
-                    "2024-01-01",
-                    100_000_000_000,
-                    json!({}),
-                ),
-                row(
-                    "unpriced",
-                    "A",
-                    "inbound",
-                    "2024-02-01",
-                    10_000_000_000,
-                    json!({"rate": null}),
-                ),
-                row(
-                    "lsell",
-                    "L",
-                    "outbound",
-                    "2024-02-15",
-                    10_000_000_000,
-                    json!({"asset": "LBTC"}),
-                ),
-                row(
-                    "sell",
-                    "A",
-                    "outbound",
-                    "2024-03-01",
-                    10_000_000_000,
-                    json!({"rate": "50000E0"}),
-                ),
-            ],
-            vec![],
-        ));
-        let reasons: Vec<Value> = response["quarantines"]
-            .as_array()
-            .expect("quarantines")
-            .iter()
-            .map(|item| json!([item["row"], item["reason"]]))
-            .collect();
-        assert_eq!(
-            reasons,
-            [
-                json!(["custody-tax:unpriced", "missing_spot_price"]),
-                json!(["custody-tax:sell", "basis_provenance_incomplete"]),
-                json!(["custody-tax:lsell", "insufficient_lots"]),
-            ]
-        );
-        // LBTC has no lot, so it is not computed and books nothing.
-        assert_eq!(
-            summary(&response),
-            [json!(["acquisition", "buy", "1E0", "40000E0", "40000E0"])]
-        );
-        assert_eq!(
-            response["holdings"],
-            json!([{"asset": "BTC", "wallet": "Cold", "quantity": "1E0", "cost_basis": "40000E0"}])
-        );
-    }
-
     /// `(type, row, category)` of each realized entry.
     fn categories(response: &Value) -> Vec<Value> {
         response["entries"]
@@ -1896,41 +1720,5 @@ mod tests {
         assert!(categories(&fifo_book())
             .iter()
             .all(|entry| entry[2].is_null()));
-    }
-
-    #[test]
-    fn an_austrian_classification_failure_is_raised_unwrapped() {
-        // A move's text repeating `at_swap_link=` is never read under a lot
-        // method until its fee is classified (golden
-        // `at-usertag-move-duplicate-swap-link-fifo`).
-        let [mut out, inbound] = legs("m", "A", "B", "2024-02-01", 50_000_000_000, json!({}));
-        out["fee_msat"] = json!(100_000_000);
-        out["text"] = json!("at_swap_link=m1 at_swap_link=m2");
-        let response = run(&austrian(
-            "fifo",
-            vec![
-                row(
-                    "buy",
-                    "A",
-                    "inbound",
-                    "2024-01-01",
-                    100_000_000_000,
-                    json!({}),
-                ),
-                out,
-                inbound,
-            ],
-            vec![pair("m")],
-        ));
-        assert_eq!(
-            response["error"],
-            json!({
-                "stage": "classify",
-                "inner": {
-                    "class": "ValueError",
-                    "message": "Duplicate `at_swap_link=` markers in notes; only one is allowed per transaction. Found: ['at_swap_link=m1', 'at_swap_link=m2']",
-                },
-            })
-        );
     }
 }

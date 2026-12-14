@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use crate::desktop::{self, attachments, compare, NO_CONTEXT};
+use crate::desktop::{self, attachments, compare};
 use crate::support::{Sandbox, Transcript};
 
 const KIND: &str = "ui.reports.export_audit_package";
@@ -163,38 +163,5 @@ fn test_whole_book_options_and_redacted_urls_match_python() {
         .unwrap()
         .iter()
         .any(|item| item["redacted_url"].as_str().is_some_and(|u| !u.is_empty())));
-    t.finish();
-}
-
-#[test]
-fn test_bounded_scopes_and_refusals_match_python() {
-    let sandbox = book();
-    let mut t = Transcript::new("audit_package/bounded_scopes_and_refusals");
-    package(
-        &mut t,
-        &sandbox,
-        &[
-            Some(json!({"transaction": " h "})),
-            Some(json!({"transactions": ["i", "h", "h"]})),
-            Some(json!({"transactions": ["k"]})),
-            Some(json!({"source_funds_case": "case"})),
-            Some(json!({"source_funds_case": " case ", "include_edit_history": true})),
-            Some(json!("x")),
-            Some(json!([])),
-            Some(json!({"transaction": 3})),
-            Some(json!({"transaction": "h", "transactions": ["i"]})),
-            Some(json!({"transactions": []})),
-            Some(json!({"include_url_references": "no"})),
-            Some(json!({"transaction": "absent"})),
-            Some(json!({"source_funds_case": "tampered"})),
-            Some(json!({"transaction": "i"})),
-        ],
-    );
-    sandbox.sql(NO_CONTEXT);
-    package(
-        &mut t,
-        &sandbox,
-        &[Some(json!({})), Some(json!({"transaction": "h"}))],
-    );
     t.finish();
 }

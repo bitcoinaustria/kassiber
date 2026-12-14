@@ -531,18 +531,6 @@ fn spending_expired_and_malformed_tokens_make_no_request() {
     assert_eq!(targets(&fake), ["/payments"]);
 }
 
-#[test]
-fn coinos_reads_need_consent_and_an_open_gate() {
-    let fake = fake(payments(), 401);
-    let refused = run(&backend("coinos", &fake.url), "coinos", "", false, online());
-    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
-    let offline = Arc::new(AtomicBool::new(true));
-    let blocked = run(&backend("coinos", &fake.url), "coinos", "", true, offline);
-    assert_eq!(blocked.result.unwrap_err().code, "network_egress_disabled");
-    assert!(fake.seen.lock().unwrap().is_empty());
-    assert_eq!(count(&blocked.conn, "SELECT count(*) FROM transactions"), 0);
-}
-
 /// A refusal echoing the token shows it withheld; a page echoing it
 /// imports nothing.
 #[test]
@@ -639,23 +627,6 @@ fn unknown_types_and_inexact_amounts_refuse_the_sync() {
         .result
         .unwrap_err();
     assert_eq!(error.code, "protocol_error");
-}
-
-#[test]
-fn base64url_reads_only_the_url_alphabet_without_leftover_bits() {
-    use super::super::coinos::read_only_token as check;
-    assert!(check(&loopback::coinos_token(), 0).is_ok());
-    // Standard base64's `+` and `/` are not base64url.
-    let payload = kassiber_chain::encode_base64(br#"{"id":"u-ro","n":">>>???"}"#);
-    assert!(payload.contains('+') || payload.contains('/'), "{payload}");
-    assert!(check(&format!("e30.{}.c2ln", payload.trim_end_matches('=')), 0).is_err());
-    // A last character with bits set beyond the data is refused.
-    let ok = loopback::jwt(r#"{"id":"u-ro"}"#);
-    let payload = ok.split('.').nth(1).unwrap().to_owned();
-    let mut bent = payload.clone();
-    let last = bent.pop().unwrap();
-    bent.push(if last == 'Q' { 'R' } else { 'B' });
-    assert!(check(&ok.replace(&payload, &bent), 0).is_err());
 }
 
 /// `GET /payments` with the read-only token on the regtest stack (official

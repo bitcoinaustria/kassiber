@@ -755,14 +755,14 @@ pub fn summary(model: &Value) -> Document {
             t("method.long_term_rule"),
             Cell::Text(t(&format!("{}.long_term_rule", entry.code)).into()),
         ));
-    } else if kassiber_tax_countries::lookup(&country)
-        .is_some_and(|entry| entry.long_term == kassiber_tax_countries::LongTerm::Never)
+    } else if let Some(entry) = kassiber_tax_countries::lookup(&country)
+        .filter(|entry| entry.long_term == kassiber_tax_countries::LongTerm::Never)
     {
         // Nor has a country without a holding period.
         method.push(fact(
             "long_term_rule",
             t("method.long_term_rule"),
-            Cell::Text(t("method.no_holding_period").into()),
+            Cell::Text(t(no_holding_period_key(entry)).into()),
         ));
     } else {
         method.push(fact(
@@ -1031,9 +1031,32 @@ fn timeframe_value(timeframe: &Value, key: &str) -> Value {
     value(timeframe, key).clone()
 }
 
+/// The method text of a country without a holding period: a book with no
+/// tax residence shows its gains for information, not as taxed alike.
+fn no_holding_period_key(entry: &kassiber_tax_countries::Country) -> &'static str {
+    if entry.rules == kassiber_tax_countries::Rules::NoTax {
+        "method.no_tax"
+    } else {
+        "method.no_holding_period"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_book_without_tax_residence_says_its_gains_are_untaxed() {
+        let lookup = |code| kassiber_tax_countries::lookup(code).unwrap();
+        assert_eq!(no_holding_period_key(lookup("none")), "method.no_tax");
+        assert_eq!(
+            no_holding_period_key(lookup("nz")),
+            "method.no_holding_period"
+        );
+        let text = super::super::Lang::En.t("method.no_tax");
+        assert!(text.contains("information only"), "{text}");
+        assert!(!text.contains("taxed alike"), "{text}");
+    }
 
     #[test]
     fn a_tax_year_shows_its_local_days_and_a_range_its_utc_dates() {

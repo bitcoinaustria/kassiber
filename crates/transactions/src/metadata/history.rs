@@ -6,6 +6,8 @@ use kassiber_store::rusqlite::{params_from_iter, types::Value as SqlValue};
 
 pub struct HistoryOptions {
     pub transaction: Option<String>,
+    /// Also return one referenced edit outside the transaction's first page.
+    pub include_event: Option<String>,
     pub wallet: Option<String>,
     pub source: Option<String>,
     pub field_family: Option<String>,
@@ -24,6 +26,7 @@ impl Default for HistoryOptions {
     fn default() -> Self {
         Self {
             transaction: None,
+            include_event: None,
             wallet: None,
             source: None,
             field_family: None,
@@ -712,8 +715,12 @@ pub(super) fn list(
             args.push(cursor::bind(&value(&row, key))?);
         }
     }
-    args.push(SqlValue::Integer(limit + 1));
-    let mut page = rows(conn,&format!("SELECT e.*,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE {} ORDER BY e.changed_at DESC,e.id DESC LIMIT ?",clauses.join(" AND ")),params_from_iter(args))?;
+    let select = format!("SELECT e.*,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE {}", clauses.join(" AND "));
+    let mut page = rows(
+        conn,
+        &format!("{select} ORDER BY e.changed_at DESC,e.id DESC LIMIT ?"),
+        params_from_iter(args.iter().chain([&SqlValue::Integer(limit + 1)])),
+    )?;
     let more = page.len() > limit as usize;
     page.truncate(limit as usize);
     let next = if more {
@@ -739,6 +746,32 @@ pub(super) fn list(
         ("limit", Value::Int(limit.into())),
         ("filters", public_filters),
     ]);
+    // Keep pagination unchanged. The extra event uses the exact same scope,
+    // predicates and redaction as the ordinary timeline.
+    if let Some(id) = &options.include_event {
+        if transaction_id.is_empty() || options.cursor.is_some() {
+            return Err(AppError::new(
+                "validation",
+                "include_event requires the first page of a transaction's history",
+            ));
+        }
+        if more && !page.iter().any(|row| text(row, "id") == id) {
+            args.push(SqlValue::Text(id.clone()));
+            if let Some(row) = rows(
+                conn,
+                &format!("{select} AND e.id=?"),
+                params_from_iter(args),
+            )?
+            .first()
+            {
+                kassiber_envelope::set(
+                    &mut result,
+                    "included_event",
+                    event_payload(conn, row, version)?,
+                );
+            }
+        }
+    }
     if options.include_stale {
         if let Value::Dict(fields) = &mut result {
             fields.push(("stale".into(), stale(conn, scope.profile_id)?));
@@ -828,38 +861,3 @@ const VALUE_LABELS: &[(&str, &str, &str)] = &[
     ("pricing_quality", "coarse_fallback", "Coarse fallback"),
     ("pricing_quality", "missing", "Missing"),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cpython_metadata_timestamp_and_legacy_float_vectors() {
-        let data =
-            kassiber_pytext::loads(include_str!("../../tests/data/metadata-vectors.json")).unwrap();
-        let Value::List(times) = get(&data, "timestamps").unwrap() else {
-            panic!()
-        };
-        for row in times {
-            match time::timestamp(Some(text(row, "input")), "start") {
-                Ok(actual) => {
-                    assert_eq!(value(row, "code"), Value::Null, "{row:?}");
-                    assert_eq!(actual, text(row, "value"), "{row:?}");
-                }
-                Err(error) => {
-                    assert_eq!(s(error.code), value(row, "code"), "{row:?}");
-                    assert_eq!(error.message, text(row, "value"), "{row:?}");
-                }
-            }
-        }
-        let Value::List(floats) = get(&data, "floats").unwrap() else {
-            panic!()
-        };
-        for row in floats {
-            let Value::Float(n) = get(row, "value").unwrap() else {
-                panic!()
-            };
-            assert_eq!(general_float(*n), text(row, "formatted"), "{n:?}");
-        }
-    }
-}

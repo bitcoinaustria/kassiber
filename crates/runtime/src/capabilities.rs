@@ -176,7 +176,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.checkpoints.list
-    ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list
+    ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
     ui.reports.privacy_hygiene ui.reports.privacy_mirror ui.reports.key_exposure
@@ -272,7 +272,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
 
 const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "
     ui.profiles.update ui.transactions.metadata.update
-    ui.transactions.history.revert ui.loans.link ui.loans.mark ui.loans.unmark
+    ui.transactions.history.revert ui.loans.link ui.loans.mark ui.loans.unmark ui.loans.apply
     ui.source_funds.cases.save ui.source_funds.links.review
     ui.source_funds.links.bulk_review ui.btcpay.provenance.review
     ui.source_funds.bank_lines.accept ui.source_funds.bank_lines.reject
@@ -289,6 +289,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.backends.delete ui.backends.certificate.trust
     ui.workspace.delete ui.profiles.reset_data ui.projects.create
     ui.projects.select ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
+    ui.backup.checkpoints ui.backup.checkpoint_remove
     ui.secrets.init ui.secrets.change_passphrase
     ui.secrets.forget_cli_unlock ui.wallets.delete ui.imports.rollback daemon.lock daemon.unlock
     ui.documents.rollback_statement

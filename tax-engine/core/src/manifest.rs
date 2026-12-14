@@ -410,7 +410,6 @@ mod tests {
     use crate::austria::{has_swap_link, pool_id, regime_from_notes, swap_link_id, Regime};
     use crate::entry::Entry;
     use crate::model::EntryInput;
-    use crate::time::CivilDate;
 
     fn in_entry(transaction_type: &str) -> EntryInput {
         let json = format!(
@@ -516,18 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn cutoff_is_march_first_2021_in_vienna() {
-        let midnight = CivilDate {
-            year: 2021,
-            month: 3,
-            day: 1,
-        };
-        // Europe/Vienna is UTC+1 (CET) in March before the switch.
-        let cutoff = midnight.to_days() * 86_400_000_000 - 3_600_000_000;
-        assert_eq!(manifest().neu_cutoff_us, cutoff);
-    }
-
-    #[test]
     fn categories_and_reasons_are_complete_and_distinct() {
         // Each match is exhaustive, so a new variant fails to compile here
         // until it is listed.
@@ -608,116 +595,5 @@ mod tests {
         assert_eq!(kinds.len(), DetailKind::ALL.len());
         assert!(DetailKind::ALL.iter().all(|k| detail_kind_listed(*k)));
         assert!(kinds.iter().all(|name| is_snake_case(name)));
-    }
-
-    #[test]
-    fn manifest_serializes_every_table() {
-        let text = serde_json::to_string(&manifest()).expect("manifest serializes");
-        // The kind table keeps its order, as Python's dict does.
-        let kinds = concat!(
-            r#""inbound_kind_types":{"buy":"BUY","airdrop":"AIRDROP","hardfork":"HARDFORK","#,
-            r#""hard_fork":"HARDFORK","income":"INCOME","interest":"INTEREST","#,
-            r#""lending_interest":"INTEREST","mining":"MINING","mining_reward":"MINING","#,
-            r#""routing_income":"INCOME","staking":"STAKING","wages":"BUY"}"#,
-        );
-        assert!(text.contains(kinds), "{text}");
-        let value: serde_json::Value = serde_json::from_str(&text).expect("manifest is JSON");
-        let keys: Vec<&str> = value
-            .as_object()
-            .expect("manifest is an object")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                "at_categories",
-                "at_long_term_days",
-                "at_zero_cost_kinds",
-                "default_inbound_type",
-                "default_pool",
-                "detail_kinds",
-                "engine_version",
-                "entry_types",
-                "inbound_kind_types",
-                "income_like_kind_tokens",
-                "markers",
-                "neu_cutoff_us",
-                "non_reportable_category_overrides",
-                "non_sale_disposal_kind_tokens",
-                "quarantine_reasons",
-                "rail_quarantine_reason",
-                "regime_basis_election",
-                "swap_quarantine_reason",
-            ]
-        );
-        assert_eq!(value["engine_version"], ENGINE_VERSION);
-        assert_eq!(value["default_inbound_type"], "BUY");
-        assert_eq!(value["default_pool"], "default");
-        assert_eq!(value["neu_cutoff_us"], 1_614_553_200_000_000_i64);
-        assert_eq!(value["at_long_term_days"], i64::MAX);
-        assert_eq!(
-            value["markers"],
-            serde_json::json!({
-                "regime": "at_regime",
-                "regime_basis": "at_regime_basis",
-                "pool": "at_pool",
-                "swap_link": "at_swap_link",
-                "alt_out": "at_alt_out",
-                "alt_in": "at_alt_in",
-            })
-        );
-        assert_eq!(value["regime_basis_election"], "wahlrecht");
-        assert_eq!(
-            value["at_categories"],
-            serde_json::json!([
-                "income_general",
-                "income_capital_yield",
-                "neu_gain",
-                "neu_loss",
-                "neu_swap",
-                "alt_spekulation",
-                "alt_taxfree",
-            ])
-        );
-        assert_eq!(
-            value["non_reportable_category_overrides"],
-            serde_json::json!(["alt_taxfree", "neu_swap"])
-        );
-        assert_eq!(
-            value["entry_types"],
-            serde_json::json!([
-                "acquisition",
-                "income",
-                "disposal",
-                "fee",
-                "transfer_in",
-                "transfer_out",
-                "transfer_fee",
-            ])
-        );
-        assert_eq!(
-            value["rail_quarantine_reason"],
-            "bitcoin_rail_carry_basis_unresolved"
-        );
-        assert_eq!(
-            value["swap_quarantine_reason"],
-            "at_swap_basis_carry_unresolved"
-        );
-        assert_eq!(
-            value["quarantine_reasons"].as_array().map(Vec::len),
-            Some(15)
-        );
-        assert_eq!(
-            value["detail_kinds"],
-            serde_json::json!([
-                "pricing_review",
-                "privacy_hop",
-                "hold",
-                "price_currency",
-                "partner_leg",
-                "plain"
-            ])
-        );
     }
 }

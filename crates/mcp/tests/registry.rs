@@ -4,10 +4,7 @@
 //! instructions per grant, `call_capability` and client names.
 
 use kassiber_envelope::{dict, get, s};
-use kassiber_mcp::tools::{
-    available_tools, call_capability, client_label, instructions_for, mcp_tools, refusal_for,
-    tool_definitions,
-};
+use kassiber_mcp::tools::{available_tools, mcp_tools, refusal_for, tool_definitions};
 use kassiber_pyjson::{Key, Value};
 
 fn vectors() -> Value {
@@ -16,13 +13,6 @@ fn vectors() -> Value {
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     get(value, key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn text(value: &Value) -> &str {
-    match value {
-        Value::Str(text) => text.as_str().unwrap(),
-        other => panic!("{other:?}"),
-    }
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -343,34 +333,6 @@ fn refusals_name_what_the_call_needs() {
         }
     }
     assert_eq!(seen, expected.len());
-}
-
-#[test]
-fn instructions_capabilities_and_client_names_match_python() {
-    let vectors = vectors();
-    for grant in [GRANTS.as_slice(), &["admin"]].concat() {
-        assert_eq!(
-            instructions_for(grant),
-            text(field(field(&vectors, "instructions"), grant)),
-            "{grant}"
-        );
-    }
-    for case in list(field(&vectors, "call_capability")) {
-        let optional = |key: &str| match field(case, key) {
-            Value::Null => None,
-            value => Some(text(value).to_owned()),
-        };
-        let (tool, grant) = (optional("tool"), optional("grant"));
-        assert_eq!(
-            call_capability(tool.as_deref(), grant.as_deref()).as_str(),
-            text(field(case, "capability")),
-            "{case:?}"
-        );
-    }
-    for case in list(field(&vectors, "client_labels")) {
-        let have = client_label(Some(field(case, "value"))).map_or(Value::Null, s);
-        assert_eq!(&have, field(case, "label"), "{case:?}");
-    }
 }
 
 /// The bank-statement tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),

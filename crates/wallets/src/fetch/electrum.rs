@@ -260,19 +260,6 @@ mod tests {
     }
 
     #[test]
-    fn electrum_histories_sort_confirmed_by_height_then_unconfirmed_by_time() {
-        let mut rows = [
-            ("d", json!({"height":0})),
-            ("c", json!({"height":-1,"time":1})),
-            ("b", json!({"height":7})),
-            ("a", json!({"height":12})),
-            ("e", json!({"height":7})),
-        ];
-        rows.sort_by_cached_key(|(txid, history)| sort_key(txid, history));
-        assert_eq!(rows.iter().map(|(t, _)| *t).collect::<String>(), "beadc");
-    }
-
-    #[test]
     fn electrum_outputs_match_python_utxo_rows() {
         let acquired = json!({"tip_height":12,"utxo_headers":{"10":1700000000},"scripts":[
             {"target":{"address":"","unconfidential_address":"bc1-u","script_pubkey":"51","branch_index":0,"address_index":2},

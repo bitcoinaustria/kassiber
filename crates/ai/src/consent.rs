@@ -19,7 +19,9 @@ const POLL: Duration = Duration::from_millis(250);
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`: tools whose "allow for this chat" means
 /// "allow once".
-pub const ONCE_ONLY_CONSENT: [&str; 13] = [
+pub const ONCE_ONLY_CONSENT: [&str; 15] = [
+    "ui.chat_files.wallets.apply",
+    "ui.chat_files.reference.apply",
     "ui.chain_analysis.acquire.apply",
     "ui.chain_analysis.datasets.import",
     "ui.chain_analysis.datasets.import.start",
@@ -43,9 +45,17 @@ pub fn once_only(tool: &str) -> bool {
     ONCE_ONLY_CONSENT.contains(&tool)
 }
 
+/// These decisions assert ownership or retain a potentially private share link.
+pub fn explicit_confirmation(tool: &str) -> bool {
+    matches!(
+        tool,
+        "ui.chat_files.wallets.apply" | "ui.chat_files.reference.apply"
+    )
+}
+
 /// `AI_PERMISSION_MODES`: who approves a consented call. `approval` asks
 /// every time; `auto` approves a reversible tool that stays on this machine;
-/// `full_access` approves everything. An absent mode is `approval`.
+/// `full_access` approves ordinary calls except explicit confirmations. An absent mode is `approval`.
 pub const PERMISSION_MODES: [&str; 3] = ["approval", "auto", "full_access"];
 
 /// `AI_SESSION_ALLOWS_MAX`: chat sessions whose "allow for this chat" the
@@ -128,6 +138,9 @@ impl ConsentState {
         reversible: bool,
         egresses: bool,
     ) -> Option<&'static str> {
+        if explicit_confirmation(tool) {
+            return None;
+        }
         let state = self.lock();
         if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {
             return Some(decision);
@@ -209,13 +222,16 @@ impl ConsentState {
     ) -> String {
         let deadline = Instant::now() + timeout;
         let mut state = self.lock();
-        if self.allows().contains(tool) {
+        if self.has_session_allow(tool) {
             return "allow_session".to_owned();
         }
         state.pending.insert(call_id.to_owned());
-        state
-            .pending_risk
-            .push((call_id.to_owned(), (reversible, egresses)));
+        // Mode switches only release entries in pending_risk.
+        if !explicit_confirmation(tool) {
+            state
+                .pending_risk
+                .push((call_id.to_owned(), (reversible, egresses)));
+        }
         let outcome = loop {
             if cancelled.load(Ordering::SeqCst) {
                 break "cancelled".to_owned();
@@ -229,8 +245,11 @@ impl ConsentState {
                 }
                 break decision;
             }
-            if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {
-                break decision.to_owned();
+            if !explicit_confirmation(tool) {
+                if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses)
+                {
+                    break decision.to_owned();
+                }
             }
             let now = Instant::now();
             if now >= deadline {
@@ -247,5 +266,44 @@ impl ConsentState {
         state.pending_risk.retain(|(id, _)| id != call_id);
         state.decisions.remove(call_id);
         outcome
+    }
+}
+
+#[test]
+fn workbook_confirmations_never_inherit_permission() {
+    for name in [
+        "ui.chat_files.wallets.apply",
+        "ui.chat_files.reference.apply",
+    ] {
+        let state = ConsentState::default();
+        state.allows().insert(name.into());
+        for mode in PERMISSION_MODES {
+            state.set_permission_mode(mode);
+            assert!(state.preapproval(name, true, false).is_none());
+            assert_eq!(
+                state.wait(
+                    "call",
+                    name,
+                    &AtomicBool::new(false),
+                    Duration::ZERO,
+                    true,
+                    false
+                ),
+                "consent_timeout"
+            );
+            state.expect("call");
+            assert!(state.record("call", "allow_once"));
+            assert_eq!(
+                state.wait(
+                    "call",
+                    name,
+                    &AtomicBool::new(false),
+                    Duration::ZERO,
+                    true,
+                    false
+                ),
+                "allow_once"
+            );
+        }
     }
 }

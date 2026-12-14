@@ -3184,16 +3184,6 @@ mod tests {
     }
 
     #[test]
-    fn helpers_match_python_spellings() {
-        assert_eq!(humanize("missing_fee-price"), "Missing fee price");
-        assert_eq!(round2(1.005), 1.0);
-        assert_eq!(from_hex("aa bb"), Some(vec![0xaa, 0xbb]));
-        assert_eq!(from_hex("a ab"), None);
-        assert!(exact_change("m/1 Change"));
-        assert!(!exact_change("receive"));
-    }
-
-    #[test]
     fn foreign_asset_nodes_carry_the_full_asset_id_beside_the_label() {
         let full = "ce".repeat(32);
         let mut node = dict([

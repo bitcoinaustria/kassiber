@@ -297,6 +297,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn compatibility_cache_explicit_times_match_python_recheck_policy() {
         for value in [
@@ -332,6 +333,7 @@ mod tests {
             json!([{"tx_hash":"a", "height":0, "timestamp":"malformed", "blocktime":1700000000}]);
         assert!(!changed_entries(&h, &json!({})).unwrap().2);
     }
+
     #[test]
     fn compatibility_cache_binds_membership_source_and_dirty_history() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});

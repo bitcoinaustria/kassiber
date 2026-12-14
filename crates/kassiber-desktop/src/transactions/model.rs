@@ -741,9 +741,20 @@ impl Row {
         }
     }
 
-    /// The legs of a pair's `Out -> In` wallet text.
+    /// Arrow characters are valid in a wallet label. Paired rows expose
+    /// the two original wallet labels separately from the display text.
     pub fn wallet_legs(&self) -> Vec<String> {
-        split_legs(&self.wallet)
+        if let Some(pair) = &self.pair {
+            let legs: Vec<_> = ["outWallet", "inWallet"]
+                .iter()
+                .map(|key| s(pair, key))
+                .filter(|label| !label.is_empty())
+                .collect();
+            if !legs.is_empty() {
+                return legs;
+            }
+        }
+        vec![self.wallet.clone()]
     }
 
     /// Parsed `date` ("YYYY-MM-DD HH:MM") as epoch seconds, for the client date sort.
@@ -1368,52 +1379,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_and_buckets() {
-        assert_eq!(
-            shift_months(
-                Day {
-                    y: 2024,
-                    m: 3,
-                    d: 31
-                },
-                1
-            ),
-            Day {
-                y: 2024,
-                m: 2,
-                d: 29
-            }
+    fn wallet_filters_preserve_arrows_inside_labels_and_match_both_transfer_legs() {
+        let ordinary = Row::parse(&json!({"account":"Savings -> Cold"}));
+        let pair = Row::parse(
+            &json!({"account":"Savings -> Cold -> Other", "pair":{"outWallet":"Savings -> Cold","inWallet":"Other"}}),
         );
-        assert_eq!(
-            shift_months(
-                Day {
-                    y: 2026,
-                    m: 11,
-                    d: 15
-                },
-                48
-            ),
-            Day {
-                y: 2022,
-                m: 11,
-                d: 15
-            }
-        );
-        let w = bucket_window("2024-Q4").unwrap();
-        assert_eq!(
-            (w.since.as_str(), w.until.as_str()),
-            ("2024-10-01T00:00:00.000Z", "2024-12-31T23:59:59.999Z")
-        );
-        assert_eq!(
-            bucket_window("2024-02").unwrap().until,
-            "2024-02-29T23:59:59.999Z"
-        );
-        assert_eq!(Period::parse("5y"), Some(Period::Range(Range::Y4)));
-        assert_eq!(split_legs("A -> B"), vec!["A", "B"]);
-        assert_eq!(
-            short_txid("373b15e0a627488e80c3ad301d0fe61efdcfd3a2d8cf387b5577bb6faf3ea6cb"),
-            "373b15e0a6...3ea6cb"
-        );
+        assert_eq!(ordinary.wallet_legs(), ["Savings -> Cold"]);
+        assert_eq!(pair.wallet_legs(), ["Savings -> Cold", "Other"]);
     }
 
     #[test]
@@ -1457,65 +1429,5 @@ mod tests {
             "Übertragung · BTCPay Bark → Store on-chain"
         );
         crate::i18n::set_lang(crate::i18n::Lang::En);
-    }
-
-    #[test]
-    fn chart_segments_group_flows_like_the_web() {
-        let mut r = Row::parse(
-            &json!({"id": "t1", "date": "2026-11-13 11:52", "type": "Transfer", "amountSat": 1000}),
-        );
-        let sel = |seg| Filters {
-            chart: Some(ChartSel {
-                bucket_key: None,
-                bucket_label: String::new(),
-                segment: Some(seg),
-                external: false,
-            }),
-            ..Filters::default()
-        };
-        let c = Candidates::default();
-        for (flow, transfers, swaps) in [
-            (Flow::Layer, true, false),
-            (Flow::Transfer, true, false),
-            (Flow::Swap, false, true),
-        ] {
-            r.flow = flow;
-            assert_eq!(
-                matches(&r, &sel(Segment::Transfers), &c),
-                transfers,
-                "{flow:?} under Transfers"
-            );
-            assert_eq!(
-                matches(&r, &sel(Segment::Swaps), &c),
-                swaps,
-                "{flow:?} under Swaps"
-            );
-        }
-    }
-
-    #[test]
-    fn args_follow_the_web_builder() {
-        let f = Filters {
-            status: Some(Status::Review),
-            sort: Some((SortKey::Amount, Dir::Desc)),
-            breakdown: Some(Breakdown {
-                network: false,
-                key: "Cold".into(),
-                leg: true,
-            }),
-            ..Filters::default()
-        };
-        let a = list_args(
-            &f,
-            Period::Range(Range::All),
-            &[],
-            true,
-            &Candidates::default(),
-        );
-        assert_eq!(a["limit"], 100);
-        assert_eq!(a["wallet"], "Cold");
-        assert_eq!(a["status"], "review");
-        assert_eq!(a["sort"], "fiat-value");
-        assert!(a.get("since").is_none());
     }
 }

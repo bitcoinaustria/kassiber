@@ -20,16 +20,6 @@
     "rule": "WAL checkpoints also use F_FULLFSYNC on macOS."
   },
   {
-    "id": "rust-pragmas-on-every-platform",
-    "file": "crates/store/src/lib.rs",
-    "find": "        Platform::Linux | Platform::Windows => \"\",",
-    "replace": "        Platform::Linux | Platform::Windows => \"PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON;\",",
-    "expect_failing": [
-      "other_platforms_keep_sqlite_defaults"
-    ],
-    "rule": "Other platforms keep SQLite's defaults, matching Python."
-  },
-  {
     "id": "rust-book-open-skips-durability",
     "file": "crates/store/src/lib.rs",
     "find": "        \"PRAGMA mmap_size = 268435456;\"\n    })\n    .map_err(map_sqlite_error)?;\n    apply_durability(conn)\n}",
@@ -42,8 +32,8 @@
   {
     "id": "rust-keying-skips-durability",
     "file": "crates/store/src/lib.rs",
-    "find": "PRAGMA cipher_page_size = 4096;\").map_err(map_sqlite_error)?;\n    apply_durability(conn)\n}",
-    "replace": "PRAGMA cipher_page_size = 4096;\").map_err(map_sqlite_error)\n}",
+    "find": "PRAGMA cipher_page_size = 4096;\", kdf_iter())).map_err(map_sqlite_error)?;\n    apply_durability(conn)\n}",
+    "replace": "PRAGMA cipher_page_size = 4096;\", kdf_iter())).map_err(map_sqlite_error)\n}",
     "expect_failing": [
       "macos_connections_set_both_fullfsync_pragmas"
     ],

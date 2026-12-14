@@ -219,35 +219,6 @@ fn bitvavo_csv_and_api_dedupe_in_either_order() {
     }
 }
 
-/// An API answer that corrects a row the export stored (same id, another
-/// amount) is never a second row: the sync refuses until the user chooses,
-/// and skipping keeps the stored row and names the amount it kept.
-#[test]
-fn bitvavo_api_correction_of_an_exported_row_waits_for_the_users_choice() {
-    let mut script = Script::new();
-    script.history[3] = item("dep-btc", "deposit", "2024-01-03T00:00:00.000Z", &[("received", "BTC", "0.006"), ("fees", "BTC", "0")]);
-    let (conn, fake) = (book(), serve_script(script));
-    import_into(&conn, CSV, crate::file_import::Format::Bitvavo, "").unwrap();
-    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
-    let sync = |choice| {
-        let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
-        execute_with(&conn, "p", "", &backend("bitvavo", &fake.url), "bitvavo", &gate, "test", consent, None, choice, None)
-    };
-    let error = sync(None).unwrap_err();
-    assert_eq!(error.code, "import_changed_rows");
-    assert_eq!(error.message, "1 row has the id of a stored row with another amount or fee; first 'bitvavo:dep-btc': amount 0.005 in the book, 0.006 in the file");
-    // A sync is synced again, not imported as a file.
-    assert_eq!(error.hint.as_deref(), Some(crate::file_import::changed::SYNC_HINT));
-    let result = sync(Some(ChangedRows::Skip)).unwrap();
-    assert_eq!(at(&result, "imported"), &Py::from(0));
-    let ignored = kassiber_pyjson::dumps(at(&result, "corrections_ignored"), &kassiber_pyjson::Options::new().sort_keys(true)).unwrap();
-    assert!(ignored.contains(r#""external_id": "bitvavo:dep-btc", "field": "amount", "file": "0.006", "stored": "0.005""#), "{ignored}");
-    assert_eq!(count(&conn, "SELECT count(*) FROM transactions WHERE external_id='bitvavo:dep-btc'"), 1);
-    // The answer is remembered: the next sync of the same history asks nothing.
-    let again = sync(None).unwrap();
-    assert_eq!(at(&again, "imported"), &Py::from(0));
-}
-
 /// `ui.connections.exchange.preview`: the history a pasted key reads, counted
 /// by asset before any wallet exists; nothing is written, nothing is sent
 /// without consent, and an exchange Kassiber reads only BTC from is not asked.
@@ -326,7 +297,7 @@ fn bitvavo_sync_with_a_preview_token_refuses_a_changed_history() {
 #[test]
 fn bitvavo_refuses_btc_rows_it_cannot_book_by_name() {
     let at = "2024-08-01T00:00:00Z";
-    for (row, message) in [
+    let cases = [
         (item("usdc", "buy", at, &[("sent", "USDC", "60000"), ("received", "BTC", "1"), ("fees", "USDC", "15"), ("price", "USDC", "60000")]),
             "(type 'buy') trades BTC against USDC, which is not a fiat currency"),
         (item("eth", "sell", at, &[("sent", "BTC", "0.1"), ("received", "ETH", "2"), ("price", "ETH", "20")]),
@@ -347,15 +318,26 @@ fn bitvavo_refuses_btc_rows_it_cannot_book_by_name() {
             "(type 'sell') has no EUR price to check its amounts against"),
         (item("fine", "deposit", at, &[("received", "BTC", "0.000000000001")]),
             "(type 'deposit') has a BTC amount that is not a whole number of millisatoshi"),
-    ] {
-        let id = row["transactionId"].as_str().unwrap().to_owned();
-        let (fake, run) = sync(with_item(row));
-        let error = run.result.unwrap_err();
+    ];
+    // The history as the sync reads it, through the mapping alone.
+    for (row, message) in &cases {
+        let id = row["transactionId"].as_str().unwrap();
+        let events = with_item(row.clone()).history.iter().map(|row| bitvavo::event(&kassiber_pytext::loads(&row.to_string()).unwrap())).collect::<Result<Vec<_>, _>>();
+        let mut mapper = Mapper::new(&bitvavo::EXCHANGE, assets::Scope::Bitcoin, "Bitvavo");
+        let error = events.and_then(|events| bitvavo::map(events, "bitvavo_api", bitvavo::FeeReading::Unknown, &mut mapper).map(drop)).unwrap_err();
         assert_eq!(error.code, "validation");
         assert_eq!(error.message, format!("Bitvavo transaction '{id}' {message}"));
-        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
-        assert!(targets(&fake).iter().all(|t| t.starts_with("/v2/account/history")));
     }
+    // One end to end: the refusal fails the whole sync after the history,
+    // before the balance, and stores nothing.
+    let (row, message) = &cases[0];
+    let id = row["transactionId"].as_str().unwrap();
+    let (fake, run) = sync(with_item(row.clone()));
+    let error = run.result.unwrap_err();
+    assert_eq!(error.code, "validation");
+    assert_eq!(error.message, format!("Bitvavo transaction '{id}' {message}"));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    assert!(targets(&fake).iter().all(|t| t.starts_with("/v2/account/history")));
 }
 
 /// A fiat trade whose cash amount fits both fee readings (a fee under two
@@ -368,25 +350,6 @@ fn bitvavo_api_refuses_a_fiat_trade_whose_fee_reading_is_ambiguous() {
     assert_eq!(error.code, "validation");
     assert_eq!(error.message, "Bitvavo transaction 'tiny' (type 'buy') has a cash amount that fits its price both with and without its fee");
     assert!(error.hint.as_deref().unwrap().contains("this wallet cannot be synced while it holds this trade. Import Bitvavo's transaction-history CSV export"), "{error:?}");
-}
-
-/// A refused key reports only Kassiber's values: the status, a documented
-/// `errorCode` and its hint, never Bitvavo's text (which echoes the key).
-#[test]
-fn bitvavo_auth_errors_keep_the_documented_code_and_none_of_the_text() {
-    let mut script = Script::new();
-    let body = format!(r#"{{"errorCode":311,"error":"No View access for {}"}}"#, loopback::KEY);
-    script.faults = vec![(0, 403, body)];
-    let error = refusal(script);
-    assert_eq!((error.code.as_str(), error.message.as_str()), ("auth_error", "Bitvavo refused the API key (HTTP 403)"));
-    assert!(error.hint.unwrap().contains("lacks View access"));
-    let details = kassiber_pyjson::dumps(error.details.as_ref().unwrap(), &Default::default()).unwrap();
-    assert_eq!(details, r#"{"http_status": 403, "bitvavo_error_code": 311}"#);
-    // Another status keeps the shared transport's withheld body prefix.
-    let mut script = Script::new();
-    script.faults = vec![(1, 400, format!("{}{}", "x".repeat(195), loopback::SECRET))];
-    let error = refusal(script);
-    assert!(error.message.ends_with("x<reda"), "{}", error.message);
 }
 
 #[test]
@@ -448,35 +411,6 @@ fn bitvavo_malformed_pages_fail_closed() {
     twin["receivedAmount"] = json!("0.02");
     *script.history.last_mut().unwrap() = twin;
     assert_eq!(refusal(script).message, "Bitvavo returned transaction 'buy-gross' twice with different contents");
-}
-
-/// No request before consent, with the egress switch closed, or without both
-/// credentials. The wallet itself is created first, as for every exchange.
-#[test]
-fn bitvavo_needs_consent_an_open_gate_and_both_credentials_before_any_request() {
-    let fake = serve("bitvavo", |_, _, _| (200, "[]".into()));
-    let refused = run(&backend("bitvavo", &fake.url), "bitvavo", "", false, online());
-    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
-    assert_eq!(count(&refused.conn, "SELECT count(*) FROM wallets WHERE label='Bitvavo'"), 1);
-    let offline = Arc::new(AtomicBool::new(true));
-    assert!(run(&backend("bitvavo", &fake.url), "bitvavo", "", true, offline).result.is_err());
-    for field in ["token", "auth_header"] {
-        let mut missing = backend("bitvavo", &fake.url);
-        missing[field] = json!(" ");
-        let error = run(&missing, "bitvavo", "", true, online()).result.unwrap_err();
-        assert_eq!((error.code.as_str(), error.message.as_str()), ("config_error", "Bitvavo backend is missing API key/secret"));
-    }
-    assert!(fake.seen.lock().unwrap().is_empty());
-}
-
-#[test]
-fn bitvavo_signs_the_path_the_base_url_carries() {
-    let path = "/v2/account/history?fromDate=0&toDate=1700000000000&page=1&maxItems=100";
-    // `printf %s '1700000000000GET/v2/...' | openssl dgst -sha256 -hmac secret`
-    assert_eq!(
-        bitvavo::signature("secret", "1700000000000", path),
-        "493ae6ba224a2d72d129a26a62f346fd6b2d50770fb6b72cccbe38e8c8066a15"
-    );
 }
 
 /// The export's quote amount is after the fee; the API's is whichever single

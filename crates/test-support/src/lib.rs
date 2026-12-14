@@ -1,3 +1,6 @@
+#[cfg(feature = "xlsx")]
+pub mod xlsx;
+
 use std::io;
 #[cfg(unix)]
 use std::io::Write;

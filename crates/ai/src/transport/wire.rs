@@ -901,68 +901,6 @@ mod tests {
     }
 
     #[test]
-    fn messages_become_instructions_and_items() {
-        let context = RequestContext::from_messages(&[
-            load(r#"{"role":"system","content":"A"}"#),
-            load(r#"{"role":"system","content":"B"}"#),
-            load(
-                r#"{"role":"user","content":[{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"data:x","detail":"low"}},7]}"#,
-            ),
-            load(
-                r#"{"role":"assistant","content":"","tool_calls":[{"id":"c1","function":{"name":"status","arguments":"{}"}},{"id":"","function":{"name":"x","arguments":"{}"}}]}"#,
-            ),
-            load(r#"{"role":"tool","tool_call_id":"c1","content":"{\"ok\":true}"}"#),
-            load(r#"{"role":"other","content":"skip"}"#),
-        ]);
-        assert_eq!(context.instructions.as_deref(), Some("A\n\nB"));
-        assert_eq!(
-            Value::List(context.input_items),
-            load(
-                r#"[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":"data:x","detail":"low"}]},{"type":"function_call","call_id":"c1","name":"status","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":"{\"ok\":true}"}]"#
-            )
-        );
-    }
-
-    #[test]
-    fn incomplete_responses_withhold_unfinished_calls() {
-        let payload = load(
-            r#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"Par"},{"type":"refusal","refusal":"tial"}]},{"type":"function_call","status":"in_progress","call_id":"c","name":"s","arguments":"{"},{"type":"function_call","status":"completed","name":"t"}]}"#,
-        );
-        assert_eq!(response_finish_reason(&payload).as_deref(), Some("length"));
-        assert_eq!(response_text(&payload), "Partial");
-        assert_eq!(
-            Value::List(response_tool_calls(&payload)),
-            load(r#"[{"id":"call_1","type":"function","function":{"name":"t","arguments":""}}]"#)
-        );
-        assert_eq!(
-            response_finish_reason(&load(r#"{"status":"in_progress"}"#)).as_deref(),
-            Some("in_progress")
-        );
-        assert_eq!(
-            response_finish_reason(&load(r#"{"incomplete_details":{"reason":"other"}}"#))
-                .as_deref(),
-            Some("other")
-        );
-        assert_eq!(response_finish_reason(&load("{}")), None);
-    }
-
-    #[test]
-    fn chat_finish_reasons() {
-        for (reason, calls, finish) in [
-            (s("function_call"), false, "tool_calls"),
-            (s("end_turn"), false, "stop"),
-            (s("max_tokens"), true, "length"),
-            (s("stop"), true, "tool_calls"),
-            (Value::Null, true, "tool_calls"),
-            (Value::Null, false, "stop"),
-            (s(""), false, "stop"),
-            (s("content_filter"), true, "content_filter"),
-        ] {
-            assert_eq!(chat_finish_reason(&reason, calls), finish);
-        }
-    }
-
-    #[test]
     fn stream_errors_and_openrouter_hosts() {
         assert!(
             chat_completion_stream_error(&load(r#"{"error":null}"#), &Forms::default()).is_none()

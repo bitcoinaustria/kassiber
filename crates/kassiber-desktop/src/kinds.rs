@@ -201,6 +201,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.projects.list",
     "ui.projects.create",
     "ui.projects.select",
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.backup.export",
     "ui.backup.preview",
     "ui.backup.apply",
@@ -220,6 +222,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.remove",
     "ui.privacy_hygiene.snapshot",
     "ui.loans.list",
+    "ui.loans.review",
+    "ui.loans.apply",
     "ui.loans.link",
     "ui.loans.mark",
     "ui.loans.unmark",
@@ -438,6 +442,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.egress.snapshot"
             | "ui.freshness.status"
             | "ui.logs.snapshot"
+            | "ui.loans.review"
             | "ui.network.offline"
             | "ui.next_actions"
             | "ui.overview.snapshot"

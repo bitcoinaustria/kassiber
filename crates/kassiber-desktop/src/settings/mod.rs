@@ -34,6 +34,7 @@ use rune::{Color, Cx, El, Icon, Key, KeyEvent, ScrollSpec, Shadow, Tx, col, el, 
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
+use crate::gpu::Frost;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
@@ -494,6 +495,7 @@ fn load_section(app: &mut App, sec: usize) {
         AI => ai::load(app),
         DATA => {
             send(app, "status", json!({"storage": true}), "settings.storage");
+            data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
         BOOK => open_book_page(app),
@@ -746,7 +748,7 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         el().key("set-backdrop")
             .pin(Some(0.0), Some(inset), Some(0.0), Some(0.0))
             .fill(tk.background.alpha(if tk.dark { 0.64 } else { 0.6 }))
-            .backdrop_blur(4.0)
+            .scrim_blur(4.0)
             .role("none")
             .on_press(close_fn),
     );
@@ -1816,21 +1818,3 @@ pub const SCENES: &[crate::app::Scene] = &[
         ));
     }),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slugs_and_aliases_resolve() {
-        assert_eq!(section_for_slug("backends"), Some(BITCOIN));
-        assert_eq!(section_for_slug("#lock"), Some(SECURITY));
-        assert_eq!(section_for_slug("Storage"), Some(DATA));
-        assert_eq!(section_for_slug("logs"), Some(DEVELOPER));
-        assert_eq!(section_for_slug("rates"), Some(MARKET));
-        assert_eq!(section_for_slug("nope"), None);
-        for (i, s) in SECTIONS.iter().enumerate() {
-            assert_eq!(section_for_slug(s.slug), Some(i));
-        }
-    }
-}

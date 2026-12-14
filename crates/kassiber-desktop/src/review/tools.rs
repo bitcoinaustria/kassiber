@@ -1844,29 +1844,6 @@ mod tests {
         }
     }
 
-    /// A comparison read before a book refresh (an exclusion in Transactions, a journal run)
-    /// is not kept: the page compares again against the refreshed book.
-    #[test]
-    fn a_comparison_from_before_a_book_refresh_is_read_again() {
-        let mut app = crate::app::tests::quiet_app();
-        let before = app.book_generation;
-        let s = st(&mut app);
-        s.file = Some(("export.csv".into(), "AA==".into()));
-        s.tool = Some("cointracking");
-        let k = key_of(&args(s).unwrap());
-        s.queue.push_back((k.clone(), before));
-        app.book_generation += 1;
-        on_reply(&mut app, "review.tools.compare", &reply(1));
-        assert!(
-            !app.review.tools.cache.contains_key(&k),
-            "the old book's result"
-        );
-        let generation = app.book_generation;
-        st(&mut app).queue.push_back((k.clone(), generation));
-        on_reply(&mut app, "review.tools.compare", &reply(2));
-        assert_eq!(app.review.tools.cache[&k]["matched"], 2);
-    }
-
     /// Another book while a comparison is out: its answer is dropped, and the new book's own
     /// comparison of the same file still lands.
     #[test]

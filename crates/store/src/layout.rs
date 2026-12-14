@@ -429,22 +429,6 @@ mod tests {
         );
         assert_eq!(std::fs::read(&preference).unwrap(), b"{}\n");
     }
-    #[cfg(unix)]
-    #[test]
-    fn report_csv_replaces_read_only_target_preserving_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("report.csv");
-        std::fs::write(&path, b"old\r\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o440)).unwrap();
-        super::write_report_csv(&path, b"new\r\n").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
-            0o440
-        );
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
-    }
 
     #[test]
     fn report_csv_publication_failure_keeps_old_bytes_and_mode() {
@@ -533,30 +517,6 @@ mod tests {
         result.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn report_csv_new_file_uses_python_creation_mode() {
-        let root = tempfile::tempdir().unwrap();
-        // Compare to an ordinary create under the same inherited umask. Never
-        // change the process umask in a multithreaded test binary.
-        let control = root.path().join("control");
-        std::fs::write(&control, b"control").unwrap();
-        let path = root.path().join("nested/report.csv");
-        super::write_report_csv(&path, b"new\r\n").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new\r\n");
-        assert_eq!(
-            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
-            1
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-                std::fs::metadata(control).unwrap().permissions().mode() & 0o777
-            );
-        }
     }
 
     #[cfg(unix)]

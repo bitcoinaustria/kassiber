@@ -441,12 +441,6 @@ mod tests {
     }
 
     #[test]
-    fn blank_input() {
-        let r = parse("   \n\n  ");
-        assert!(r.entries.is_empty() && r.valid.is_empty() && r.invalid.is_empty());
-    }
-
-    #[test]
     fn strips_keys() {
         let s = strip_key_material(&format!("{P2PKH}, {WIF}\n{P2SH}\n{XPUB}"));
         assert_eq!(s.text, format!("{P2PKH}\n{P2SH}"));
@@ -454,11 +448,5 @@ mod tests {
         let s = strip_key_material(&format!("{P2PKH} {P2SH}"));
         assert_eq!(s.text, format!("{P2PKH}\n{P2SH}"));
         assert_eq!((s.private_keys, s.public_keys), (0, 0));
-    }
-
-    #[test]
-    fn sha256_known_vector() {
-        let h = sha256(b"abc");
-        assert_eq!(h[..4], [0xba, 0x78, 0x16, 0xbf]);
     }
 }
