@@ -579,15 +579,26 @@ fn adjacent_tsv_cells_support_purchase_review_and_preserve_conflicts() {
 
     let (dir, book) = open("UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';");
     let conn = book.connection();
-    for (id, price) in [("matching", "1000.00"), ("conflicting", "990.00")] {
-        let body = format!("2025-12-31\t{price}\tEUR\t0.015\tBTC");
+    for (id, price, extra) in [
+        ("matching", "1000.00", ""),
+        ("conflicting", "990.00", ""),
+        ("ambiguous", "1000.00", "\n455.00\tEUR\t460.00"),
+    ] {
+        let body = format!("2025-12-31\t{price}\tEUR\t0.015\tBTC{extra}");
         std::fs::write(dir.path().join(id), &body).unwrap();
         let digest = format!("{:x}", Sha256::digest(body));
         conn.execute("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,original_filename,stored_relpath,sha256,created_at) VALUES(?1,'ws','p','pa','file','Receipt','receipt.tsv',?1,?2,'fixed')",[id, &digest]).unwrap();
         let args = dict([("target_transaction", s("t")), ("attachment_id", s(id))]);
         let info = to_json(&source_funds_inspect::inspect(conn, dir.path(), &args, false).unwrap());
+        assert_eq!(info["multiple_values"], id == "ambiguous", "{info}");
         if id == "matching" {
             assert_eq!(info["suggested_purchase"], "sa", "{info}");
+        } else if id == "ambiguous" {
+            assert!(info["suggested_purchase"].is_null(), "{info}");
+            assert_eq!(
+                info["local_candidates"]["eur"],
+                serde_json::json!(["1000.00"])
+            );
         } else {
             assert!(info["suggested_purchase"].is_null());
             assert!(info["matches"]

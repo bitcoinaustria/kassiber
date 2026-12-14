@@ -140,8 +140,10 @@ can identify a useful reference without naming a protocol. For example, choose
 the preparation transaction or a later spend. Together they can link the two
 sides of a CoinJoin. Each ID also exposes public neighbours. Leave the boxes
 clear unless that disclosure is intended. The destination has a separate switch.
-Changing editions clears releases and requires another review. Original files
-can independently reveal any of these details.
+Changing editions clears releases and requires another review. If an entry is
+still being checked, it returns to the editor as a private draft. Apply it
+again in a compact edition. Original files can independently reveal any of
+these details.
 
 On the CLI use both `--omit-section identifying_details` and
 `--omit-section intermediate_details`. In a recipe put both strings in
@@ -180,7 +182,9 @@ data handles PNG, JPEG and scanned pages. Both are optional system tools.
 The MIME reader handles EML, including text from HTML without rendering the
 message. The reader also accepts UTF-8 text, CSV and TSV. A TSV amount and
 its EUR or BTC label may occupy adjacent cells in either order on the same
-row. Ambiguous sequences are skipped. The reader examines up to
+row. An ambiguous currency sequence prevents a purchase suggestion even
+when another row matches. **Hide amounts** masks EUR and BTC amounts in
+the local inspection results. The reader examines up to
 three PDF pages and three mail attachments with a 16 MiB file limit, a
 15-second subprocess budget and a bounded text sample. Results may miss
 handwriting, mixed scans, embedded files or unfamiliar number formats.

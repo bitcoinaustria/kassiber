@@ -206,6 +206,7 @@ struct Candidates {
     amounts: BTreeSet<i64>,
     btc: BTreeSet<i64>,
     dates: BTreeSet<String>,
+    ambiguous_currency: bool,
 }
 // A single separator is decimal. Only discard grouping separators if
 // both are present and the thousands groups are unambiguous.
@@ -237,6 +238,9 @@ fn tsv_amounts(row: &str, out: &mut Candidates) {
     for run in cells.chunk_by(|a, b| currency(a) && amount(b) || amount(a) && currency(b)) {
         let (pairs, remainder) = run.as_chunks::<2>();
         if !remainder.is_empty() {
+            // A skipped currency run can conceal a conflicting amount even
+            // when the rest of the receipt matches just one purchase.
+            out.ambiguous_currency |= run.iter().any(|cell| currency(cell));
             continue;
         }
         for pair in pairs {
@@ -245,12 +249,15 @@ fn tsv_amounts(row: &str, out: &mut Candidates) {
             } else {
                 (pair[1], pair[0])
             };
-            if unit.eq_ignore_ascii_case("EUR") {
-                if let Some(n) = numeric(raw, 2) {
-                    out.amounts.insert(n);
-                }
-            } else if let Some(n) = numeric(raw, 11) {
-                out.btc.insert(n);
+            let (values, scale) = if unit.eq_ignore_ascii_case("EUR") {
+                (&mut out.amounts, 2)
+            } else {
+                (&mut out.btc, 11)
+            };
+            if let Some(n) = numeric(raw, scale) {
+                values.insert(n);
+            } else {
+                out.ambiguous_currency = true;
             }
         }
     }
@@ -373,7 +380,8 @@ pub fn inspect(conn: &Connection, root: &Path, args: &Value, cli: bool) -> Resul
     let lower = body.to_ascii_lowercase();
     let mut matches = vec![];
     let nodes = artifact_csv::list(value(value(value(&review, "report"), "graph"), "nodes"));
-    let multiple_values = c.amounts.len() > 1 || c.btc.len() > 1 || c.dates.len() > 1;
+    let multiple_values =
+        c.ambiguous_currency || c.amounts.len() > 1 || c.btc.len() > 1 || c.dates.len() > 1;
     let mut suggestions = BTreeSet::new();
     for node in nodes.iter().take(200) {
         let mut reasons = vec![];
@@ -474,11 +482,16 @@ mod tests {
             "2025-01-01\tEUR\t450.00\tBTC\t0.10000000",
         ] {
             let c = candidates(body);
+            assert!(!c.ambiguous_currency, "{body}");
             assert_eq!(c.amounts, BTreeSet::from([45000]), "{body}");
             assert_eq!(c.btc, BTreeSet::from([10_000_000_000]), "{body}");
         }
         let c = candidates("450.00\tEUR\n455.00\tEUR");
         assert_eq!(c.amounts, BTreeSet::from([45000, 45500]));
+        assert!(candidates("455.00\tEUR\t460.00").ambiguous_currency);
+        assert!(candidates("BTC\t0.015\tEUR").ambiguous_currency);
+        assert!(candidates("1.234\tEUR").ambiguous_currency);
+        assert!(!candidates("2025-01-01\tReceipt\t450.00\tEUR").ambiguous_currency);
         for body in [
             "450.00\nEUR",
             "450.00\t\tEUR",

@@ -25,7 +25,16 @@ pub(super) struct Panel {
 }
 impl Panel {
     pub(super) fn clear_releases(&mut self) {
-        let mut recipe = std::mem::take(&mut self.recipe);
+        // The new edition has a different preview. Roll back an unvalidated
+        // submission and let the holder reapply the draft with fresh consent.
+        let (mut recipe, mut edit) = match self.pending.take() {
+            Some((before, draft)) => (before, Some(draft)),
+            None => (std::mem::take(&mut self.recipe), self.edit.take()),
+        };
+        if let Some(draft) = &mut edit {
+            draft.share = false;
+            draft.release = "internal".into();
+        }
         if let Some(rows) = recipe.get_mut("purchases").and_then(Value::as_array_mut) {
             for row in rows {
                 row["share"] = Value::Bool(false);
@@ -41,6 +50,7 @@ impl Panel {
         }
         *self = Self {
             recipe,
+            edit,
             ..Self::default()
         };
     }
@@ -407,6 +417,27 @@ fn part_label(v: &Value, hidden: bool) -> String {
         number(s(v, "eur"), hidden)
     )
 }
+fn inspection_hints(local: &Value, hidden: bool) -> String {
+    let mut hints = vec![label("candidate")];
+    for key in ["sender", "date"] {
+        if !s(local, key).is_empty() {
+            hints.push(s(local, key).to_owned());
+        }
+    }
+    hints.extend(
+        arr(local, "dates")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(date),
+    );
+    for (key, unit) in [("eur", "EUR"), ("btc_msat", "msat")] {
+        for raw in arr(local, key).iter().filter_map(Value::as_str) {
+            hints.push(format!("{} {unit}", number(raw, hidden)));
+        }
+    }
+    hints.join(" · ")
+}
+
 fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Value) -> El {
     let mut out = col().w_full().gap(tk.r(0.65));
     let target = s(&ctx["target"], "transaction_id");
@@ -443,19 +474,10 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
         }
         if p.inspected.is_object() {
             out = out.child(line(tk, label("partial")));
-            let local = &p.inspected["local_candidates"];
-            let mut hints = vec![label("candidate")];
-            for key in ["sender", "date"] {
-                if !s(local, key).is_empty() {
-                    hints.push(s(local, key).to_string())
-                }
-            }
-            for (key, unit) in [("dates", ""), ("eur", " EUR"), ("btc_msat", " msat")] {
-                for v in arr(local, key) {
-                    hints.push(format!("{}{unit}", v.as_str().unwrap_or("")));
-                }
-            }
-            out = out.child(line(tk, hints.join(" · ")));
+            out = out.child(line(
+                tk,
+                inspection_hints(&p.inspected["local_candidates"], app.prefs.hide_sensitive()),
+            ));
             for item in arr(&p.inspected, "matches").iter().take(6) {
                 let mut words = vec![super::model::short_id(s(item, "subject"))];
                 for k in ["reasons", "conflicts"] {
@@ -878,6 +900,57 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_editions_restores_pending_work_without_restoring_consent() {
+        use super::super::{Case, Draft, Edition, preview_args};
+
+        let mut case = Case::new(&Draft::default(), "tx");
+        let mut draft = Edit::new("document", "source");
+        draft.attachment = "receipt".into();
+        draft.release = "original".into();
+        draft.share = true;
+        case.statement.pending = Some((
+            json!({
+                "purchases":[{"share":true,"eur":"900"}],
+                "documents":[{"release":"original"}],
+                "sale":{"share":true}
+            }),
+            draft,
+        ));
+        case.statement.recipe =
+            json!({"documents":[{"attachment_id":"receipt","release":"original"}]});
+        case.change_edition(Edition::Technical);
+        assert!(preview_args(&case).get("statement").is_none());
+        case.change_edition(Edition::PaymentPath);
+        case.statement.validated(false);
+        let restored = &case.statement;
+        assert!(restored.pending.is_none());
+        assert_eq!(
+            restored.recipe["purchases"][0],
+            json!({"share":false,"eur":"900"})
+        );
+        assert_eq!(restored.recipe["sale"]["share"], false);
+        assert_eq!(
+            restored.recipe["documents"],
+            json!([{"release":"internal"}])
+        );
+        let edit = restored.edit.as_ref().unwrap();
+        assert_eq!(edit.attachment, "receipt");
+        assert!(!edit.share);
+        assert_eq!(edit.entry()["release"], "internal");
+    }
+
+    #[test]
+    fn inspected_currency_amounts_follow_the_current_privacy_setting() {
+        let local = json!({"sender":"Example", "dates":["2025-01-01"],
+            "eur":["9876.54"],"btc_msat":["50000000000"]});
+        let hidden = inspection_hints(&local, true);
+        assert!(hidden.contains("Example") && hidden.contains(&date("2025-01-01")));
+        assert!(!hidden.contains("9876") && !hidden.contains("50000000000"));
+        let visible = inspection_hints(&local, false);
+        assert!(visible.contains("9876") && visible.contains("50000000000"));
+    }
 
     #[test]
     fn case_comparison_masks_partial_amounts_but_preserves_references() {
