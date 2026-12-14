@@ -44,6 +44,74 @@ pub struct CoreClient {
     http: HttpClient,
     auth_cache: Mutex<CachedAuth>,
 }
+fn is_replay_safe(method: &str) -> bool {
+    [
+        "getblockchaininfo",
+        "getnetworkinfo",
+        "listwallets",
+        "getbestblockhash",
+        "getblockfilter",
+        "getblockhash",
+        "getblockheader",
+        "getblock",
+        "getrawtransaction",
+        "decoderawtransaction",
+        "gettransaction",
+        "getaddressinfo",
+        "getdescriptorinfo",
+        "listtransactions",
+        "listsinceblock",
+        "listunspent",
+        "getwalletinfo",
+        "gettxout",
+        // Network state for the user's explicit backend questions
+        // (`ui.backends.query`); none of them reads or changes a wallet.
+        "getmempoolinfo",
+        "getmempoolentry",
+        "estimatesmartfee",
+        "getmininginfo",
+    ]
+    .contains(&method)
+}
+
+fn is_rpc_item_error(error: &AppError) -> bool {
+    error
+        .details
+        .as_ref()
+        .and_then(|d| kassiber_envelope::get(d, "rpc_error_code"))
+        .is_some()
+}
+
+fn parse_rpc_envelope(method: &str, http_status: u16, envelope: &Value) -> Result<Value> {
+    if !envelope.is_object() {
+        return Err(app(format!(
+            "Bitcoin Core RPC {method} returned an unexpected payload"
+        )));
+    }
+    if let Some(error) = envelope.get("error").filter(|e| truthy(e)) {
+        let code = error.get("code").and_then(Value::as_i64).ok_or_else(|| {
+            app(format!(
+                "Bitcoin Core RPC {method} returned an invalid error"
+            ))
+        })?;
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let rescan = (!matches!(http_status, 400 | 404 | 500)
+            && error.get("category").and_then(Value::as_str) == Some("rescan failed"))
+            || (message.contains("rescan")
+                && (message.contains("fail") || message.contains("prun")));
+        return Err(app(format!(
+            "Bitcoin Core RPC {method} failed ({code}){}",
+            if rescan { ": rescan failed" } else { "" }
+        ))
+        .with_details(details(json!({"rpc_method":method,"rpc_error_code":code}))));
+    }
+    Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
+}
+
 impl CoreClient {
     pub fn new(backend: Backend, gate: Gate, version: &str) -> Self {
         Self {
@@ -79,33 +147,7 @@ impl CoreClient {
         deadline: Instant,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Value> {
-        let replay_safe = [
-            "getblockchaininfo",
-            "getnetworkinfo",
-            "listwallets",
-            "getbestblockhash",
-            "getblockfilter",
-            "getblockhash",
-            "getblockheader",
-            "getblock",
-            "getrawtransaction",
-            "decoderawtransaction",
-            "gettransaction",
-            "getaddressinfo",
-            "getdescriptorinfo",
-            "listtransactions",
-            "listsinceblock",
-            "listunspent",
-            "getwalletinfo",
-            "gettxout",
-            // Network state for the user's explicit backend questions
-            // (`ui.backends.query`); none of them reads or changes a wallet.
-            "getmempoolinfo",
-            "getmempoolentry",
-            "estimatesmartfee",
-            "getmininginfo",
-        ]
-        .contains(&method);
+        let replay_safe = is_replay_safe(method);
         if !replay_safe && method != "scantxoutset" && !watch_only_admin(method, params)? {
             return Err(AppError::new(
                 "validation",
@@ -177,33 +219,177 @@ impl CoreClient {
         } else {
             http::decode_json(&response.body)?
         };
-        if !envelope.is_object() {
-            return Err(app(format!(
-                "Bitcoin Core RPC {method} returned an unexpected payload"
-            )));
+        parse_rpc_envelope(method, response.status, &envelope)
+    }
+
+    /// Batched read-only JSON-RPC 2.0 requests for Bitcoin Core.
+    ///
+    /// Only replay-safe read methods are allowed; transport/gate/cancellation
+    /// failures abort the whole batch, while per-item JSON-RPC errors (such as
+    /// `-5` for a missing transaction) are returned per slot so callers can
+    /// handle them identically to sequential `call_checked`.
+    pub fn batch_call_checked(
+        &self,
+        requests: &[(&str, Value)],
+        wallet: Option<&str>,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<Result<Value>>> {
+        if requests.is_empty() {
+            return Ok(vec![]);
         }
-        if let Some(error) = envelope.get("error").filter(|e| truthy(e)) {
-            let code = error.get("code").and_then(Value::as_i64).ok_or_else(|| {
-                app(format!(
-                    "Bitcoin Core RPC {method} returned an invalid error"
-                ))
-            })?;
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_lowercase();
-            let rescan = (!matches!(response.status, 400 | 404 | 500)
-                && error.get("category").and_then(Value::as_str) == Some("rescan failed"))
-                || (message.contains("rescan")
-                    && (message.contains("fail") || message.contains("prun")));
-            return Err(app(format!(
-                "Bitcoin Core RPC {method} failed ({code}){}",
-                if rescan { ": rescan failed" } else { "" }
-            ))
-            .with_details(details(json!({"rpc_method":method,"rpc_error_code":code}))));
+        for (method, _) in requests {
+            if !is_replay_safe(method) {
+                return Err(AppError::new(
+                    "validation",
+                    "Unsupported watch-only Bitcoin Core RPC method",
+                ));
+            }
         }
-        Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
+        let backend = &self.http.backend;
+        check()?;
+        self.http
+            .gate
+            .authorize(backend.request.clone(), consent.cloned())
+            .map_err(|e| e.app_error())?;
+        if requests.len() == 1 || kassiber_net::is_taped() {
+            let mut out = Vec::with_capacity(requests.len());
+            for (method, params) in requests {
+                match self.call_checked(method, Some(params), wallet, consent, deadline, check) {
+                    Ok(value) => out.push(Ok(value)),
+                    Err(err) if is_rpc_item_error(&err) => out.push(Err(err)),
+                    Err(err) => return Err(err),
+                }
+            }
+            return Ok(out);
+        }
+        let url = wallet
+            .filter(|w| !w.is_empty())
+            .map(|w| config::append_path(&backend.url, &format!("wallet/{}", segment(w))))
+            .transpose()?
+            .unwrap_or_else(|| backend.url.clone());
+        let auth = self.cached_auth()?;
+        let chunk_size = backend.batch_size().clamp(1, 100);
+        let mut results = Vec::with_capacity(requests.len());
+        for chunk in requests.chunks(chunk_size) {
+            self.batch_chunk(
+                chunk,
+                wallet,
+                &url,
+                &auth,
+                consent,
+                deadline,
+                check,
+                &mut results,
+            )?;
+        }
+        Ok(results)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn batch_chunk(
+        &self,
+        chunk: &[(&str, Value)],
+        wallet: Option<&str>,
+        url: &str,
+        auth: &str,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        check: &dyn Fn() -> Result<()>,
+        results: &mut Vec<Result<Value>>,
+    ) -> Result<()> {
+        if chunk.len() == 1 {
+            let (method, params) = &chunk[0];
+            match self.call_checked(method, Some(params), wallet, consent, deadline, check) {
+                Ok(value) => {
+                    results.push(Ok(value));
+                    return Ok(());
+                }
+                Err(err) if is_rpc_item_error(&err) => {
+                    results.push(Err(err));
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        check()?;
+        let payload: Vec<Value> = chunk
+            .iter()
+            .enumerate()
+            .map(|(idx, (method, params))| {
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": method,
+                    "params": params,
+                })
+            })
+            .collect();
+        let payload_bytes = serde_json::to_vec(&payload)
+            .map_err(|_| app("Bitcoin Core batch request could not be encoded"))?;
+        let response = match self.http.retry_checked(
+            url,
+            consent,
+            deadline,
+            http::StatusPolicy::Core,
+            || {
+                HttpRequest::new("POST", url)
+                    .and_then(|r| r.header("Accept", "application/json"))
+                    .and_then(|r| r.header("Content-Type", "application/json"))
+                    .and_then(|r| {
+                        r.header("User-Agent", &format!("kassiber/{}", self.http.version))
+                    })
+                    .and_then(|r| r.header("Authorization", auth))
+                    .map(|r| r.body(payload_bytes.clone()).retry_read_only_rpc())
+                    .map_err(|e| e.app_error())
+            },
+            CORE_HISTORY_LIMIT,
+            check,
+        ) {
+            Ok(response) => response,
+            Err(error) if error.code == "response_too_large" && chunk.len() > 1 => {
+                let mid = chunk.len() / 2;
+                let (left, right) = chunk.split_at(mid);
+                self.batch_chunk(left, wallet, url, auth, consent, deadline, check, results)?;
+                self.batch_chunk(right, wallet, url, auth, consent, deadline, check, results)?;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let decoded = http::decode_json(&response.body)?;
+        let Some(items) = decoded.as_array() else {
+            return Err(app("Bitcoin Core batch RPC returned an unexpected payload"));
+        };
+        if items.len() != chunk.len() {
+            return Err(app(
+                "Bitcoin Core batch RPC returned an unexpected response count",
+            ));
+        }
+        let mut ordered: Vec<Option<Result<Value>>> = (0..chunk.len()).map(|_| None).collect();
+        for item in items {
+            let Some(idx) = item
+                .get("id")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&i| i < chunk.len())
+            else {
+                return Err(app(
+                    "Bitcoin Core batch RPC returned an invalid response id",
+                ));
+            };
+            if ordered[idx].is_some() {
+                return Err(app(
+                    "Bitcoin Core batch RPC returned a duplicate response id",
+                ));
+            }
+            let (method, _) = chunk[idx];
+            ordered[idx] = Some(parse_rpc_envelope(method, response.status, item));
+        }
+        for slot in ordered {
+            results.push(slot.ok_or_else(|| app("Bitcoin Core batch RPC omitted a response"))?);
+        }
+        Ok(())
     }
 
     fn cached_auth(&self) -> Result<String> {
