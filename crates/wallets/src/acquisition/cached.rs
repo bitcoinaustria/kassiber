@@ -265,7 +265,12 @@ impl Acquisition {
         let mut observations: Vec<Option<(&Value, String, Value)>> =
             (0..total).map(|_| None).collect();
         let mut missing_stats: Vec<(usize, &Value, &String)> = Vec::new();
-        let mut prefetched_stats = prefetched.esplora_stats;
+        let mut prefetched_stats =
+            if prefetched.esplora_tip_hash.is_some() && prefetched.esplora_tip_hash == tip_hash {
+                prefetched.esplora_stats
+            } else {
+                HashMap::new()
+            };
         for (idx, (target, hash)) in self.targets.iter().zip(&hashes).enumerate() {
             if !replaying {
                 if let Some(before) = prefetched_stats.remove(hash) {
@@ -681,7 +686,16 @@ impl Acquisition {
             .iter()
             .map(|t| script_hash(t["script_pubkey"].as_str().ok_or_else(invalid)?))
             .collect::<Result<Vec<_>>>()?;
-        let mut prefetched_statuses = prefetched.electrum_statuses;
+        let live_tip = tip_fingerprint
+            .as_ref()
+            .zip(tip_anchor)
+            .map(|(fp, h)| (fp.clone(), h));
+        let mut prefetched_statuses =
+            if prefetched.electrum_tip.is_some() && prefetched.electrum_tip == live_tip {
+                prefetched.electrum_statuses
+            } else {
+                HashMap::new()
+            };
         let statuses = if prefetched_statuses.is_empty() || kassiber_net::uses_legacy_tape() {
             calls(
                 &mut client,
@@ -1620,6 +1634,7 @@ mod tests {
         .unwrap();
         let consent = AcquisitionConsent::explicit_trigger(&a);
         let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip),
             esplora_stats: HashMap::from([(hash, before_stats)]),
             ..Prefetched::default()
         };
@@ -1698,6 +1713,7 @@ mod tests {
         .unwrap();
         let consent = AcquisitionConsent::explicit_trigger(&a);
         let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip),
             esplora_stats: HashMap::from([(hash, before_stats)]),
             ..Prefetched::default()
         };
@@ -1804,6 +1820,155 @@ mod tests {
             1_700_000_000
         );
         assert_eq!(actual["utxo_headers"]["5"], 1_700_000_600);
+    }
+
+    #[test]
+    fn esplora_tip_change_after_discovery_discards_prefetched_empty_stats() {
+        let txid = "ee".repeat(32);
+        let tip_old = "11".repeat(32);
+        let tip_new = "22".repeat(32);
+        let hash = esplora_query_hash("51").unwrap();
+        let empty_stats = json!({
+            "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let confirmed_stats = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let confirmed_tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 8_000}],
+            "status": {"confirmed": true, "block_height": 13, "block_time": 1_700_000_000}
+        });
+        // Discovery saw empty stats under `tip_old`, then block 13 (`tip_new`)
+        // confirmed a payment before acquisition started. Because the live
+        // acquisition tip differs from `prefetched.esplora_tip_hash`,
+        // acquisition must discard the prefetched empty stats and poll live.
+        let server = FakeProvider::replies(vec![
+            (200, tip_new.clone()),
+            (200, "13".into()),
+            (200, tip_new.clone()),
+            (200, confirmed_stats.to_string()),
+            (200, json!([confirmed_tx.clone()]).to_string()),
+            (200, confirmed_stats.to_string()),
+            (200, "13".into()),
+            (
+                200,
+                json!([{"txid": txid, "vout": 0, "value": 8_000, "status": {"confirmed": true, "block_height": 13}}])
+                    .to_string(),
+            ),
+        ])
+        .unwrap();
+        let backend = json!({"kind": "esplora", "name": "fixture", "url": server.base()});
+        let a = Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip_old),
+            esplora_stats: HashMap::from([(hash.clone(), empty_stats)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(actual["transactions"][&txid], confirmed_tx);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["txid"], txid);
+        assert!(server
+            .requests()
+            .iter()
+            .any(|r| r.contains(&format!("/scripthash/{hash}"))));
+    }
+
+    #[test]
+    fn electrum_tip_change_after_discovery_discards_prefetched_statuses() {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(6_000),
+                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
+            }],
+        };
+        let txid = tx.compute_txid().to_string();
+        let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+        let hash = script_hash("51").unwrap();
+        let header_new = format!("{}{}{}", "02".repeat(68), "00f15365", "00".repeat(8));
+        let response =
+            |id: u64, result: Value| format!("{}\n", json!({"id": id, "result": result}));
+        let server = FakeElectrum::sessions(vec![vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (1, response(2, json!({"height": 6, "hex": header_new}))),
+            // Must re-subscribe live because tip changed from height 5 -> 6.
+            (1, response(3, json!("status-new"))),
+            (1, response(4, json!([{"tx_hash": txid, "height": 6}]))),
+            (1, response(5, json!(raw_tx))),
+            (1, response(6, json!(header_new))),
+            (1, response(7, json!({"height": 6, "hex": header_new}))),
+            (
+                1,
+                response(
+                    8,
+                    json!([{"tx_hash": txid, "tx_pos": 0, "value": 6_000, "height": 6}]),
+                ),
+            ),
+        ]])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind": "electrum", "url": server.url()}),
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            electrum_tip: Some(("old-tip-fingerprint".to_owned(), 5)),
+            electrum_statuses: HashMap::from([(hash, Value::Null)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert!(actual["transactions"][&txid].is_object());
+        assert_eq!(actual["scripts"][0]["utxos"][0]["tx_hash"], txid);
+        assert!(server
+            .requests()
+            .iter()
+            .any(|r| r.contains("blockchain.scripthash.subscribe")));
     }
 }
 

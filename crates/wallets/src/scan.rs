@@ -221,8 +221,10 @@ fn unsupported() -> AppError {
 /// Electrum TCP/TLS handshakes within the same wallet fetch.
 pub(crate) struct DiscoveredTargets {
     pub targets: Vec<Value>,
+    pub esplora_tip_hash: Option<String>,
     pub esplora_stats: HashMap<String, Value>,
     pub electrum_client: Option<ElectrumClient>,
+    pub electrum_tip: Option<(String, u32)>,
     pub electrum_statuses: HashMap<String, Value>,
 }
 
@@ -407,8 +409,10 @@ impl CompatibilityDiscovery {
                 "Wallet discovery consent was already used",
             ));
         }
+        let mut esplora_tip_hash = None;
         let mut esplora_stats = HashMap::new();
         let mut electrum_client = None;
+        let mut electrum_tip = None;
         let mut electrum_statuses = HashMap::new();
         let targets = match self.kind {
             Kind::Esplora => {
@@ -419,6 +423,7 @@ impl CompatibilityDiscovery {
                 }
                 let workers = self.backend.batch_size().clamp(1, 8);
                 let captured = Mutex::new(HashMap::new());
+                let captured_tip: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
                 let targets = scan_plan(
                     &self.plan,
                     &self.checkpoint,
@@ -439,6 +444,16 @@ impl CompatibilityDiscovery {
                             {
                                 return Ok(true);
                             }
+                            if retain_for_acquisition {
+                                captured_tip.get_or_init(|| {
+                                    client.esplora_tip_hash_checked(
+                                        Some(&proof.transport),
+                                        deadline,
+                                        &|| control.check(deadline),
+                                    )
+                                });
+                                control.check(deadline)?;
+                            }
                             let stats = client.get_json_checked(
                                 &format!("scripthash/{hash}"),
                                 Some(&proof.transport),
@@ -458,6 +473,7 @@ impl CompatibilityDiscovery {
                     },
                 )?;
                 if retain_for_acquisition {
+                    esplora_tip_hash = captured_tip.into_inner().flatten();
                     esplora_stats = captured.into_inner().unwrap_or_else(|e| e.into_inner());
                 }
                 targets
@@ -470,6 +486,7 @@ impl CompatibilityDiscovery {
                     deadline,
                     &|| cancel.check(deadline),
                 )?;
+                let mut sampled_tip = false;
                 let mut statuses: HashMap<String, Value> = self.checkpoint
                     ["electrum_scripthash_statuses"]
                     .as_object()
@@ -497,6 +514,13 @@ impl CompatibilityDiscovery {
                             .cloned()
                             .collect();
                         if !missing.is_empty() {
+                            if retain_for_acquisition && !sampled_tip {
+                                sampled_tip = true;
+                                if let (Some(fp), Some(height)) = client.tip_anchor(deadline) {
+                                    electrum_tip = Some((fp, height));
+                                }
+                                cancel.check(deadline)?;
+                            }
                             let requests = missing
                                 .iter()
                                 .map(|hash| {
@@ -531,8 +555,10 @@ impl CompatibilityDiscovery {
         cancel.check(deadline)?;
         Ok(DiscoveredTargets {
             targets,
+            esplora_tip_hash,
             esplora_stats,
             electrum_client,
+            electrum_tip,
             electrum_statuses,
         })
     }

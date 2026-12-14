@@ -1250,12 +1250,13 @@ fn esplora_compatibility_fetch_reuses_discovery_stats_and_skips_empty_and_spent_
         .unwrap();
 
     let reqs = recorded.lock().unwrap();
-    // Pre-scan tip hash was read once and reused by acquisition.
+    // Discovery sampled the pre-scan tip hash and acquisition validated that
+    // the tip remained unchanged before reusing discovery stats.
     assert_eq!(
         reqs.iter()
             .filter(|r| r.as_str() == "/blocks/tip/hash")
             .count(),
-        1,
+        2,
         "{reqs:?}"
     );
     // Neither script had mempool activity, so zero `/txs/mempool` calls were made.
@@ -1365,17 +1366,19 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
     let branches = preview.plan.as_ref().unwrap().branches.len();
     let mut session = vec![
         (1, reply(1, json!(["fixture", "1.6"]))),
+        // Pre-discovery tip anchor used to validate prefetched statuses.
+        (1, reply(2, json!({"height": 5, "hex": "00".repeat(80)}))),
         // Branch 0 batch 1 (idx 0 used, idx 1 empty), batch 2 (idx 2, 3 empty).
         (
             2,
-            format!("{}{}", reply(2, json!("st0")), reply(3, Value::Null)),
+            format!("{}{}", reply(3, json!("st0")), reply(4, Value::Null)),
         ),
         (
             2,
-            format!("{}{}", reply(4, Value::Null), reply(5, Value::Null)),
+            format!("{}{}", reply(5, Value::Null), reply(6, Value::Null)),
         ),
     ];
-    let mut next_id = 6u64;
+    let mut next_id = 7u64;
     for _ in 1..branches {
         // Each remaining empty branch probes `gap_limit = 2` scripts once.
         session.push((
@@ -1389,7 +1392,7 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
         next_id += 2;
     }
     // Acquisition on the SAME single session (zero reconnects, zero re-subscribes),
-    // sampling the fresh tip anchor right after discovery finishes:
+    // validating that the live acquisition tip still matches the discovery anchor:
     session.push((
         1,
         reply(next_id, json!({"height": 5, "hex": "00".repeat(80)})),
