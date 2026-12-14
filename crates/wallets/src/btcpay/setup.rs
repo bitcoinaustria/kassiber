@@ -37,6 +37,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "lightning_settles_elsewhere" => "A Lightning node is already connected to this book, so Kassiber keeps these invoices as provenance and links them by payment hash. Choose the payment ledger if that node is not this store's.",
         "lightning_payment_ledger" => "Kassiber cannot watch this store's Lightning node or wallet directly, so it books BTCPay's settled payments and completed payouts as the balance.",
         "lightning_bark_provenance" => "Kassiber can import this store's Bark wallet. Keep its Lightning invoices for reconciliation.",
+        "lightning_bark_ledger_provenance" => "The recommended Bark ledger books Ark payments. Keep Lightning invoices as provenance while full wallet history is unavailable.",
         "plugin_payment_ledger" => "Plugin payment method: Kassiber books BTCPay's settled payments and completed payouts as the balance.",
         "plugin_rail" => "Plugin payment method in an unknown currency; invoices are kept as provenance.",
         "import_bark_wallet_history" => "Import the store's whole Bark wallet from BTCPay: payments, sends, refreshes and their fees.",
@@ -937,7 +938,7 @@ pub fn plan(
     // A ledger or Bark source takes the server's on-chain network (see the routes).
     let ambiguous_store = ambiguous_network(&s("bitcoin"), &detected_network(&public));
     let mut planned: Vec<String> = Vec::new();
-    let mut bark_history_stores = std::collections::BTreeSet::new();
+    let mut bark_balances = std::collections::BTreeMap::new();
     for index in order {
         let method = &mut methods_list[index];
         let store_id = text(field(method, "store_id"));
@@ -1152,11 +1153,10 @@ pub fn plan(
             }
         }
         if bark_method
-            && !truthy(field(method, "enabled"))
-            && action == "wallet_source"
+            && ["wallet_source", "payment_ledger"].contains(&action)
             && truthy(field(field(field(method, "actions"), action), "available"))
         {
-            bark_history_stores.insert(store_id);
+            bark_balances.insert(store_id, action);
         }
         set(
             method,
@@ -1167,15 +1167,22 @@ pub fn plan(
     // Keep an explicit ledger choice for a store that settles some Lightning
     // elsewhere. The default must not ask two routes to book the same payments.
     for method in &mut methods_list {
-        if field(field(method, "recommendation"), "reason") == &s("lightning_payment_ledger")
-            && bark_history_stores.contains(&text(field(method, "store_id")))
-        {
-            set(
-                method,
-                "recommendation",
-                recommendation("provenance_only", Value::Null, "lightning_bark_provenance"),
-            );
+        if field(field(method, "recommendation"), "reason") != &s("lightning_payment_ledger") {
+            continue;
         }
+        let Some(&bark_action) = bark_balances.get(&text(field(method, "store_id"))) else {
+            continue;
+        };
+        let why = if bark_action == "wallet_source" {
+            "lightning_bark_provenance"
+        } else {
+            "lightning_bark_ledger_provenance"
+        };
+        set(
+            method,
+            "recommendation",
+            recommendation("provenance_only", Value::Null, why),
+        );
     }
     set(&mut public, "payment_methods", Value::List(methods_list));
     let own_existing: Vec<&Value> = existing

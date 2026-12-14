@@ -691,13 +691,16 @@ When Ark checkout is off, a Bark-capable server may list only Lightning or
 LNURL even though Bark still settles those payments. The explicit setup
 inspection checks for the store's Bark wallet if the key can view it. When
 history is available, recommended setup imports the full wallet so later
-sweeps can be reconciled with the receiving wallet. It keeps Lightning
-invoices as provenance. Setup refuses to add both balance sources at once.
+sweeps can be reconciled with the receiving wallet. The recommended plan
+keeps Lightning invoices as provenance whether Ark checkout is on or off.
+With Ark checkout on and no wallet history, the recommended plan uses a
+Bark payment ledger for Ark payments and keeps Lightning invoices as provenance.
+Setup refuses to add both balance sources at once.
 If a separate wallet settles some of the store's Lightning payments, sync
 Bark first, then add a Lightning ledger for the separate wallet.
-If barkd is temporarily unreachable,
-the default plan follows the listed Lightning methods. Setup still offers
-a Bark payment ledger that can switch to wallet history later.
+If Ark checkout is off and barkd is temporarily unreachable, the default
+plan follows the listed Lightning methods. Setup still offers a Bark payment
+ledger that can switch to wallet history later.
 A store that already has a Lightning payment ledger, including an archived
 ledger, needs a reviewed conversion before setup can add a Bark balance
 source. Invoice provenance can still be kept.

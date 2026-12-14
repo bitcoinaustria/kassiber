@@ -13,9 +13,21 @@ use std::sync::{Arc, Mutex};
 
 const KEY: &str = "synthetic-btcpay-key";
 
-/// A BTCPay 2.4 server supporting Bark whose stores take only Lightning:
+/// A BTCPay 2.4 server supporting Lightning and optional Ark checkout.
 /// `bark` serves its Bark wallet, `down` answers 503 (barkd unreachable).
-fn btcpay(hits: Arc<Mutex<Vec<String>>>) -> HandledProvider {
+fn btcpay(hits: Arc<Mutex<Vec<String>>>, ark_checkout: bool) -> HandledProvider {
+    let payment_methods = |lnurl| {
+        let mut methods = vec![json!({"paymentMethodId": "BTC-LN", "enabled": true})];
+        if lnurl {
+            methods.push(json!({"paymentMethodId": "BTC-LNURL", "enabled": true}));
+        }
+        if ark_checkout {
+            methods.push(json!({"paymentMethodId": "BTC-ARK", "enabled": true}));
+        }
+        json!(methods)
+    };
+    let bark_methods = payment_methods(true);
+    let down_methods = payment_methods(false);
     HandledProvider::start(move |request| {
         let target = request.target.as_str();
         hits.lock().unwrap().push(target.to_owned());
@@ -34,13 +46,10 @@ fn btcpay(hits: Arc<Mutex<Vec<String>>>) -> HandledProvider {
             ),
             "/api/v1/stores/bark/payment-methods?onlyEnabled=true" => (
                 200,
-                json!([
-                    {"paymentMethodId": "BTC-LN", "enabled": true},
-                    {"paymentMethodId": "BTC-LNURL", "enabled": true}
-                ]),
+                bark_methods.clone(),
             ),
             "/api/v1/stores/down/payment-methods?onlyEnabled=true" => {
-                (200, json!([{"paymentMethodId": "BTC-LN", "enabled": true}]))
+                (200, down_methods.clone())
             }
             "/api/v1/stores/bark/payment-methods/BTC-ARK/wallet" => (
                 200,
@@ -176,7 +185,7 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let hits = Arc::new(Mutex::new(Vec::new()));
-    let server = btcpay(hits.clone());
+    let server = btcpay(hits.clone(), false);
     init_book(root);
     save_backend(root, server.base());
     assert!(hits.lock().unwrap().is_empty(), "configuring asks nothing");
@@ -281,10 +290,50 @@ fn a_store_with_ark_checkout_off_sets_up_its_bark_wallet() {
 }
 
 #[test]
+fn a_store_with_ark_checkout_on_recommends_one_balance_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())), true);
+    init_book(root);
+    save_backend(root, server.base());
+
+    let applied = kassiber(
+        root,
+        &[
+            "btcpay",
+            "setup",
+            "--backend",
+            "shop",
+            "--label",
+            "Shop",
+            "--recommended",
+            "--no-sync",
+        ],
+        None,
+    );
+    let sources = applied["wallet_sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 1, "{applied}");
+    assert_eq!(sources[0]["config"]["store_id"], "bark", "{applied}");
+    assert_eq!(
+        sources[0]["config"]["payment_method_id"], "BTC-ARK",
+        "{applied}"
+    );
+    let ledgers = applied["payment_ledgers"].as_array().unwrap();
+    assert_eq!(ledgers.len(), 1, "{applied}");
+    assert_eq!(ledgers[0]["config"]["store_id"], "down", "{applied}");
+    assert_eq!(
+        ledgers[0]["config"]["payment_method_id"], "BTC-ARK",
+        "{applied}"
+    );
+    let account_routes = applied["account_routes"].as_array().unwrap();
+    assert_eq!(account_routes.len(), 3, "{applied}");
+}
+
+#[test]
 fn a_store_with_a_lightning_ledger_requires_review_before_adding_bark() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())), false);
     init_book(root);
     save_backend(root, server.base());
     kassiber(
@@ -342,7 +391,7 @@ fn a_store_with_a_lightning_ledger_requires_review_before_adding_bark() {
 fn inline_setup_refuses_an_ambiguous_network_before_saving_the_backend() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())), false);
     init_book(root);
     let mut args = json!({
         "mode": "account",
