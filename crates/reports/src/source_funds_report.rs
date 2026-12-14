@@ -1192,11 +1192,11 @@ pub fn build(
     for item in &mut findings {
         let code = text(item, "code");
         let mut hint = value(&hints, &code).clone();
-        if let Some((net, old, debit)) = change_reviews
+        if let Some((allocation, old, debit)) = change_reviews
             .get(&text(item, "ref"))
             .filter(|_| code == "stale_structural_lineage")
         {
-            replace(item, "expected_allocation_amount_msat", q(*net));
+            replace(item, "expected_allocation_amount_msat", q(*allocation));
             replace(item, "expected_from_allocation_amount_msat", q(old.clone()));
             replace(item, "suggested_from_allocation_amount_msat", q(*debit));
             replace(&mut hint, "action", s("open_link_review"));

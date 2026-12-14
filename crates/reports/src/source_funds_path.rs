@@ -333,7 +333,7 @@ fn summary(report: &Value, evidence: &Value) -> Option<(Route, Option<Value>)> {
             return None;
         }
         let fee = units(row, "fee_msat")?;
-        let (mut shared, mut ordinary, mut net) = (0i128, 0i128, 0i128);
+        let (mut shared, mut ordinary, mut allocated) = (0i128, 0i128, 0i128);
         for edge in parents {
             if text(edge, "method") != "utxo_spend" || text(edge, "evidence_grade") != "proven" {
                 return None;
@@ -342,7 +342,7 @@ fn summary(report: &Value, evidence: &Value) -> Option<(Route, Option<Value>)> {
             if amount == 0 {
                 return None;
             }
-            net = net.checked_add(units(edge, "allocation_amount_msat")?)?;
+            allocated = allocated.checked_add(units(edge, "allocation_amount_msat")?)?;
             let slot = match via(edge, routes[&text(edge, "from")]) {
                 Route::Shared => &mut shared,
                 Route::Ordinary => &mut ordinary,
@@ -352,7 +352,7 @@ fn summary(report: &Value, evidence: &Value) -> Option<(Route, Option<Value>)> {
         }
         if shared == 0
             || ordinary == 0
-            || net != total
+            || allocated != total
             || shared.checked_add(ordinary)? != total.checked_add(fee)?
         {
             return None;
@@ -371,10 +371,10 @@ mod tests {
     use super::*;
     use serde_json::{json, Value as Json};
 
-    fn edge(from: &str, to: &str, input: u64, net: u64) -> Json {
+    fn edge(from: &str, to: &str, input: u64, allocated: u64) -> Json {
         json!({"from":from,"to":to,"asset":"BTC","from_asset":"BTC",
             "link_type":"self_transfer","method":"utxo_spend","evidence_grade":"proven",
-            "from_allocation_amount_msat":input,"allocation_amount_msat":net})
+            "from_allocation_amount_msat":input,"allocation_amount_msat":allocated})
     }
 
     fn parallel() -> Json {
