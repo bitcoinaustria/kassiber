@@ -859,6 +859,9 @@ impl Fetch {
     pub fn captured_config(&self) -> &str {
         &self.captured_config
     }
+    pub(crate) fn overlap_fingerprint(&self) -> [u8; 32] {
+        self.overlap.profile_fingerprint()
+    }
     pub(crate) fn force_full(&self) -> bool {
         self.force_full
     }

@@ -16,6 +16,7 @@ use crate::{
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::{types::Value as Sql, Connection};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -49,6 +50,7 @@ struct Descriptor {
 /// Profile-wide ownership evidence captured once and shared across every wallet
 /// prepared in the same sync or freshness batch.
 pub(crate) struct ProfileOverlap {
+    fingerprint: [u8; 32],
     counts: HashMap<String, i64>,
     lists: Vec<Source>,
     inventory: Vec<Source>,
@@ -184,24 +186,118 @@ fn deprecated(config: &Value) -> Result<bool> {
     config::boolean(config.get("deprecated"))
 }
 
-impl ProfileOverlap {
-    pub(crate) fn capture(conn: &Connection, profile: &str) -> Result<Arc<Self>> {
-        let counts: HashMap<String, i64> = query(
+struct RawEvidence {
+    counts: Vec<Vec<Sql>>,
+    wallets: Vec<Vec<Sql>>,
+    inventory: Vec<Vec<Sql>>,
+    utxo_maxes: Vec<Vec<Sql>>,
+    checkpoints: Vec<Vec<Sql>>,
+}
+
+fn hash_sql_table(hasher: &mut Sha256, tag: &[u8], rows: &[Vec<Sql>]) {
+    hasher.update(tag);
+    hasher.update((rows.len() as u64).to_le_bytes());
+    for row in rows {
+        hasher.update((row.len() as u64).to_le_bytes());
+        for col in row {
+            match col {
+                Sql::Null => hasher.update([0u8]),
+                Sql::Integer(n) => {
+                    hasher.update([1u8]);
+                    hasher.update(n.to_le_bytes());
+                }
+                Sql::Real(f) => {
+                    hasher.update([2u8]);
+                    hasher.update(f.to_bits().to_le_bytes());
+                }
+                Sql::Text(s) => {
+                    hasher.update([3u8]);
+                    hasher.update((s.len() as u64).to_le_bytes());
+                    hasher.update(s.as_bytes());
+                }
+                Sql::Blob(b) => {
+                    hasher.update([4u8]);
+                    hasher.update((b.len() as u64).to_le_bytes());
+                    hasher.update(b);
+                }
+            }
+        }
+    }
+}
+
+impl RawEvidence {
+    fn load(conn: &Connection, profile: &str) -> Result<Self> {
+        let counts = query(
             conn,
-            "SELECT wallet_id, COUNT(*) AS count FROM transactions WHERE profile_id = ? AND excluded = 0 GROUP BY wallet_id",
+            "SELECT wallet_id, COUNT(*) AS count FROM transactions WHERE profile_id = ? AND excluded = 0 GROUP BY wallet_id ORDER BY wallet_id ASC",
             profile,
             2,
-        )?
-        .iter()
-        .map(|row| (column(&row[0]), integer(&row[1]).unwrap_or(0)))
-        .collect();
-        let count = |wallet: &str| *counts.get(wallet).unwrap_or(&0);
+        )?;
         let wallets = query(
             conn,
             "SELECT id, label, kind, config_json FROM wallets WHERE profile_id = ? ORDER BY label ASC, id ASC",
             profile,
             4,
         )?;
+        let inventory = query(
+            conn,
+            "SELECT DISTINCT wallet_id, chain, network, address, script_pubkey, branch_label, branch_index, address_index, raw_json FROM wallet_utxos WHERE profile_id = ? ORDER BY wallet_id, chain, network, address, script_pubkey, branch_label, branch_index, address_index, raw_json",
+            profile,
+            9,
+        )?;
+        let utxo_maxes = query(
+            conn,
+            "SELECT wallet_id, branch_index, MAX(address_index) AS max_index FROM wallet_utxos WHERE profile_id = ? AND branch_index IS NOT NULL AND address_index IS NOT NULL GROUP BY wallet_id, branch_index ORDER BY wallet_id, branch_index",
+            profile,
+            3,
+        )?;
+        let checkpoints = query(
+            conn,
+            "SELECT source_key, checkpoint_json FROM freshness_source_states WHERE profile_id = ? AND source_key LIKE 'onchain_wallet:%' ORDER BY source_key ASC",
+            profile,
+            2,
+        )?;
+        Ok(Self {
+            counts,
+            wallets,
+            inventory,
+            utxo_maxes,
+            checkpoints,
+        })
+    }
+
+    fn fingerprint(&self) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hash_sql_table(&mut hasher, b"counts", &self.counts);
+        hash_sql_table(&mut hasher, b"wallets", &self.wallets);
+        hash_sql_table(&mut hasher, b"inventory", &self.inventory);
+        hash_sql_table(&mut hasher, b"utxo_maxes", &self.utxo_maxes);
+        hash_sql_table(&mut hasher, b"checkpoints", &self.checkpoints);
+        hasher.finalize().into()
+    }
+}
+
+impl ProfileOverlap {
+    /// Lightweight digest of the SQLite ownership evidence that affects
+    /// overlap results, without deriving descriptors or decoding addresses.
+    pub(crate) fn evidence_fingerprint(conn: &Connection, profile: &str) -> Result<[u8; 32]> {
+        Ok(RawEvidence::load(conn, profile)?.fingerprint())
+    }
+
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+
+    pub(crate) fn capture(conn: &Connection, profile: &str) -> Result<Arc<Self>> {
+        let raw = RawEvidence::load(conn, profile)?;
+        let fingerprint = raw.fingerprint();
+        let counts: HashMap<String, i64> = raw
+            .counts
+            .iter()
+            .map(|row| (column(&row[0]), integer(&row[1]).unwrap_or(0)))
+            .collect();
+        let count = |wallet: &str| *counts.get(wallet).unwrap_or(&0);
+        let wallets = raw.wallets;
         struct WalletMeta {
             label: String,
             kind: String,
@@ -257,12 +353,7 @@ impl ProfileOverlap {
             wallet_configs.push((id, raw_label, kind, config, is_deprecated));
         }
         let mut inventory = Vec::new();
-        for row in query(
-            conn,
-            "SELECT DISTINCT wallet_id, chain, network, address, script_pubkey, branch_label, branch_index, address_index, raw_json FROM wallet_utxos WHERE profile_id = ?",
-            profile,
-            9,
-        )? {
+        for row in raw.inventory {
             let id = column(&row[0]);
             let Some(script) = script_hex(&column(&row[4]))
                 .or_else(|| {
@@ -276,9 +367,7 @@ impl ProfileOverlap {
             let owner = by_id.get(&id);
             let (chain, network) = scope(&column(&row[1]), &column(&row[2]));
             inventory.push(Source {
-                label: owner
-                    .map(|w| w.label.clone())
-                    .unwrap_or_else(|| id.clone()),
+                label: owner.map(|w| w.label.clone()).unwrap_or_else(|| id.clone()),
                 kind: owner.map(|w| w.kind.clone()).unwrap_or_default(),
                 chain,
                 network,
@@ -299,22 +388,12 @@ impl ProfileOverlap {
             let entry = maxes.entry((wallet, branch)).or_insert(-1);
             *entry = (*entry).max(value);
         };
-        for row in query(
-            conn,
-            "SELECT wallet_id, branch_index, MAX(address_index) AS max_index FROM wallet_utxos WHERE profile_id = ? AND branch_index IS NOT NULL AND address_index IS NOT NULL GROUP BY wallet_id, branch_index",
-            profile,
-            3,
-        )? {
+        for row in raw.utxo_maxes {
             if let (Some(branch), Some(max)) = (integer(&row[1]), integer(&row[2])) {
                 merge(column(&row[0]), branch, max);
             }
         }
-        for row in query(
-            conn,
-            "SELECT source_key, checkpoint_json FROM freshness_source_states WHERE profile_id = ? AND source_key LIKE 'onchain_wallet:%'",
-            profile,
-            2,
-        )? {
+        for row in raw.checkpoints {
             let key = column(&row[0]);
             let checkpoint = wallet_config(&column(&row[1]));
             if let Some(highest) = checkpoint["highest_used"].as_object() {
@@ -346,6 +425,7 @@ impl ProfileOverlap {
             });
         }
         Ok(Arc::new(Self {
+            fingerprint,
             counts,
             lists,
             inventory,
@@ -402,6 +482,10 @@ impl ProfileOverlap {
 }
 
 impl Overlap {
+    pub(crate) fn profile_fingerprint(&self) -> [u8; 32] {
+        self.profile.fingerprint()
+    }
+
     /// `wallet` is the routed row Python passes to the filter: its label,
     /// kind and `deprecated` flag describe the candidate's sync targets.
     pub(crate) fn capture(

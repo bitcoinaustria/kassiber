@@ -229,6 +229,46 @@ impl<'a> Node<'a> {
             })
     }
 
+    /// Batched optional prefetch: preserves completed chunks and maps ordinary
+    /// transport/RPC failures to per-slot `Err` values so callers can degrade
+    /// to unavailable-data fallbacks, while still propagating cancellation,
+    /// stale-context, deadline, offline, and authorization errors.
+    fn batch_optional(
+        &self,
+        requests: &[(&str, Value)],
+        wallet: Option<&str>,
+    ) -> Result<Vec<Result<Value>>> {
+        let mut out = Vec::with_capacity(requests.len());
+        let chunk_size = if kassiber_net::is_taped() {
+            1
+        } else {
+            self.client.backend().batch_size().clamp(1, 100)
+        };
+        for chunk in requests.chunks(chunk_size) {
+            match self.batch(chunk, wallet) {
+                Ok(replies) => out.extend(replies),
+                Err(error) => {
+                    self.control.check(self.deadline)?;
+                    if matches!(
+                        error.code.as_str(),
+                        "cancelled"
+                            | "stale_context"
+                            | "interaction_required"
+                            | "network_egress_disabled"
+                            | "validation"
+                    ) {
+                        return Err(error);
+                    }
+                    while out.len() < requests.len() {
+                        out.push(Err(error.clone()));
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn name(&self) -> String {
         descriptors::text(&self.backend["name"])
     }
@@ -1730,7 +1770,7 @@ fn records(
                 .iter()
                 .map(|txid| ("gettransaction", json!([txid, true, true])))
                 .collect();
-            let replies = node.batch(&reqs, Some(wallet))?;
+            let replies = node.batch_optional(&reqs, Some(wallet))?;
             for (txid, reply) in to_fetch.into_iter().zip(replies) {
                 match reply {
                     Ok(payload) => {
@@ -1794,7 +1834,7 @@ fn records(
             .iter()
             .map(|parent| ("gettransaction", json!([parent, true, true])))
             .collect();
-        let replies = node.batch(&reqs, Some(wallet))?;
+        let replies = node.batch_optional(&reqs, Some(wallet))?;
         for (parent, reply) in missing_parents.into_iter().zip(replies) {
             match reply {
                 Ok(payload) => {
@@ -1875,7 +1915,7 @@ fn records(
             .iter()
             .map(|(_, txid, blockhash)| ("getrawtransaction", json!([txid, 2, blockhash])))
             .collect();
-        let replies = node.batch(&reqs, None)?;
+        let replies = node.batch_optional(&reqs, None)?;
         for ((idx, txid, _), reply) in prevout_targets.into_iter().zip(replies) {
             let key = txid.to_lowercase();
             let Some(found) = enriched_graphs[idx].as_ref() else {
@@ -2053,7 +2093,7 @@ fn outputs(
             .iter()
             .map(|txid| ("gettransaction", json!([txid, true])))
             .collect();
-        let replies = node.batch(&reqs, Some(wallet))?;
+        let replies = node.batch_optional(&reqs, Some(wallet))?;
         for (txid, reply) in missing_utxo_txids.into_iter().zip(replies) {
             match reply {
                 Ok(tx) => {
@@ -2083,7 +2123,7 @@ fn outputs(
             .iter()
             .map(|hash| ("getblockheader", json!([hash])))
             .collect();
-        let replies = node.batch(&reqs, None)?;
+        let replies = node.batch_optional(&reqs, None)?;
         for (hash, reply) in missing_hashes.into_iter().zip(replies) {
             if let Ok(header) = reply {
                 block_heights.insert(hash, header["height"].clone());

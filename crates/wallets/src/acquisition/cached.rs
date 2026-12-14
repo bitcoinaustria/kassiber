@@ -977,7 +977,7 @@ impl Acquisition {
             let mut missing_utxo_heights = Vec::new();
             for &height in &heights {
                 let key = height.to_string();
-                if !replaying {
+                if !replaying && tip_fingerprint.is_some() {
                     if let Some(ts) = headers.get(&key) {
                         utxo_headers.insert(key, ts.clone());
                         continue;

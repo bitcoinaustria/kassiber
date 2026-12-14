@@ -209,13 +209,23 @@ impl Lookup<'_> {
                 let check = self.check;
                 // A pruned or missing parent (`-5`) does not make the others
                 // useless; any other failure stops asking the backend.
-                let attached =
-                    self.attach(&mut raw, now, deadline, &mut |missing| {
+                let attached = self.attach(&mut raw, now, deadline, &mut |missing| {
+                    check()?;
+                    if missing.is_empty() || Instant::now() >= deadline {
+                        return Ok(Vec::new());
+                    }
+                    let chunk_size = if kassiber_net::is_taped() {
+                        1
+                    } else {
+                        client.backend().batch_size().clamp(1, 100)
+                    };
+                    let mut fetched = Vec::new();
+                    'chunks: for chunk in missing.chunks(chunk_size) {
                         check()?;
-                        if missing.is_empty() || Instant::now() >= deadline {
-                            return Ok(Vec::new());
+                        if Instant::now() >= deadline {
+                            break;
                         }
-                        let reqs: Vec<(&str, Value)> = missing
+                        let reqs: Vec<(&str, Value)> = chunk
                             .iter()
                             .map(|id| ("getrawtransaction", json!([id, true])))
                             .collect();
@@ -227,10 +237,9 @@ impl Lookup<'_> {
                             check,
                         ) {
                             Ok(replies) => replies,
-                            Err(_) => return Ok(Vec::new()),
+                            Err(_) => break,
                         };
-                        let mut fetched = Vec::new();
-                        for (id, reply) in missing.iter().zip(replies) {
+                        for (id, reply) in chunk.iter().zip(replies) {
                             match reply {
                                 Ok(previous) if previous.is_object() => {
                                     fetched.push((id.clone(), core_graph(&previous)))
@@ -240,11 +249,12 @@ impl Lookup<'_> {
                                     if error.details.as_ref().and_then(|d| {
                                         kassiber_envelope::get(d, "rpc_error_code")
                                     }) == Some(&kassiber_pyjson::Value::Int((-5).into())) => {}
-                                Err(_) => break,
+                                Err(_) => break 'chunks,
                             }
                         }
-                        Ok(fetched)
-                    });
+                    }
+                    Ok(fetched)
+                });
                 self.core = Some(client);
                 attached?;
                 raw

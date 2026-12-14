@@ -315,17 +315,19 @@ impl Sync {
                     wallet::require_supported(&row)?;
                     let resolved = backend(conn, &backend_name);
                     match resolved {
-                        Ok(resolved) => {
+                        Ok(resolved) => 'resolve: {
                             let overlap = match &shared_overlap {
                                 Some(shared) => Arc::clone(shared),
-                                None => {
-                                    let captured = crate::source_overlap::ProfileOverlap::capture(
-                                        conn,
-                                        request.profile_id,
-                                    )?;
-                                    shared_overlap = Some(Arc::clone(&captured));
-                                    captured
-                                }
+                                None => match crate::source_overlap::ProfileOverlap::capture(
+                                    conn,
+                                    request.profile_id,
+                                ) {
+                                    Ok(captured) => {
+                                        shared_overlap = Some(Arc::clone(&captured));
+                                        captured
+                                    }
+                                    Err(e) => break 'resolve (Some(resolved), Err(e)),
+                                },
                             };
                             let fetch = Fetch::new_with_overlap(
                                 conn,

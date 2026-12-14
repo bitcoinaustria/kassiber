@@ -199,7 +199,9 @@ pub(super) struct Native<'a, B> {
     backend: B,
     prefetched: std::collections::BTreeMap<String, Result<Prepared>>,
     prepared_fetches: std::collections::HashMap<(String, String, bool), Fetch>,
-    profile_overlaps: std::collections::HashMap<String, Arc<crate::source_overlap::ProfileOverlap>>,
+    profile_overlaps:
+        std::collections::HashMap<String, ([u8; 32], Arc<crate::source_overlap::ProfileOverlap>)>,
+    overlap_fp_cache: std::collections::HashMap<String, ((i64, u64), [u8; 32])>,
 }
 
 impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
@@ -269,6 +271,7 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
             prefetched: Default::default(),
             prepared_fetches: Default::default(),
             profile_overlaps: Default::default(),
+            overlap_fp_cache: Default::default(),
         })
     }
 
@@ -278,6 +281,23 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
     ) -> Self {
         self.prepared_fetches = fetches;
         self
+    }
+
+    fn overlap_fingerprint(&mut self, conn: &Connection, profile: &str) -> Result<[u8; 32]> {
+        let data_version: i64 = conn
+            .prepare_cached("PRAGMA data_version")
+            .and_then(|mut statement| statement.query_row([], |row| row.get(0)))
+            .map_err(crate::database_error)?;
+        let stamp = (data_version, conn.total_changes());
+        if let Some(&(cached_stamp, fp)) = self.overlap_fp_cache.get(profile) {
+            if cached_stamp == stamp {
+                return Ok(fp);
+            }
+        }
+        let fp = crate::source_overlap::ProfileOverlap::evidence_fingerprint(conn, profile)?;
+        self.overlap_fp_cache
+            .insert(profile.to_owned(), (stamp, fp));
+        Ok(fp)
     }
 
     fn source(&self, job: &Value) -> Result<Source> {
@@ -335,26 +355,29 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         ]))?;
         let force_full = truthy(field(field(job, "payload"), "force_full"));
         let expected_config = or_text(field(&selected.wallet, "config_json"));
+        let current_overlap_fp = self.overlap_fingerprint(conn, &selected.profile)?;
         let reused = self
             .prepared_fetches
             .remove(&(selected.profile.clone(), wallet_id.clone(), force_full))
             .filter(|action| {
                 action.given_backend() == backend
                     && action.captured_config() == expected_config
+                    && action.overlap_fingerprint() == current_overlap_fp
                     && action.revalidate(conn).is_ok()
             });
         let action = match reused {
             Some(action) => action,
             None => {
                 let overlap = match self.profile_overlaps.get(&selected.profile) {
-                    Some(shared) => Arc::clone(shared),
-                    None => {
+                    Some((fp, shared)) if *fp == current_overlap_fp => Arc::clone(shared),
+                    _ => {
                         let captured = crate::source_overlap::ProfileOverlap::capture(
                             conn,
                             &selected.profile,
                         )?;
+                        let fp = captured.fingerprint();
                         self.profile_overlaps
-                            .insert(selected.profile.clone(), Arc::clone(&captured));
+                            .insert(selected.profile.clone(), (fp, Arc::clone(&captured)));
                         captured
                     }
                 };

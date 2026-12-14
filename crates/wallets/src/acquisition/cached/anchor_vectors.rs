@@ -313,6 +313,7 @@ fn electrum_history_anchors_match_python_requests_and_checkpoints() {
         // the first, omit `listunspent` for null-status scripts, and reuse
         // confirmed headers already cached in pass 1.
         let mut null_hashes: BTreeSet<String> = BTreeSet::new();
+        let anchor_valid = !case["freshness_checkpoint"]["electrum_tip_fingerprint"].is_null();
         let cached_headers: BTreeSet<String> = case["freshness_checkpoint"]["electrum_headers"]
             .as_object()
             .map(|m| m.keys().cloned().collect())
@@ -341,6 +342,7 @@ fn electrum_history_anchors_match_python_requests_and_checkpoints() {
                 continue;
             }
             if in_utxo_pass
+                && anchor_valid
                 && method == "blockchain.block.header"
                 && call["params"][0]
                     .as_i64()

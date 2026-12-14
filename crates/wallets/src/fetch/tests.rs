@@ -1527,22 +1527,31 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
                 }),
                 "gettransaction" => {
                     let id = params[0].as_str().unwrap();
-                    let (hex, blk, height, time) = if id == tx1_c {
-                        (&hex1, &blk1_c, 100, 1_700_000_000)
+                    let (hex, blk, height, time, btc) = if id == tx1_c {
+                        (&hex1, &blk1_c, 100, 1_700_000_000, 0.0001)
                     } else if id == tx2_c {
-                        (&hex2, &blk2_c, 101, 1_700_000_600)
+                        (&hex2, &blk2_c, 101, 1_700_000_600, 0.0002)
                     } else {
-                        (&hex3, &blk2_c, 101, 1_700_000_600)
+                        (&hex3, &blk2_c, 101, 1_700_000_600, 0.0003)
                     };
                     json!({
                         "txid": id,
                         "hex": hex,
+                        "decoded": {
+                            "txid": id,
+                            "vin": [{"txid": "cc".repeat(32), "vout": 0}],
+                            "vout": [{
+                                "n": 0,
+                                "value": btc,
+                                "scriptPubKey": {"hex": crate::fetch::hex(script.as_bytes())}
+                            }]
+                        },
                         "blockhash": blk,
                         "blockheight": height,
                         "blocktime": time,
                         "time": time,
                         "confirmations": 10,
-                        "details": [{"category": "receive", "address": address, "amount": 0.0001, "vout": 0}]
+                        "details": [{"category": "receive", "address": address, "amount": btc, "vout": 0}]
                     })
                 }
                 "listunspent" => json!([
@@ -1601,16 +1610,35 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
         .unwrap();
 
     let calls = batch_sizes.lock().unwrap();
-    // All 3 `gettransaction` calls went in ONE batched HTTP POST, and both
-    // unique `getblockheader` calls went in ONE batched HTTP POST.
-    assert!(
-        calls.contains(&("gettransaction".to_owned(), 3)),
-        "expected batched gettransaction(3): {calls:?}"
+    // All 3 `gettransaction` calls went in ONE batched HTTP POST (no singleton
+    // cache-miss fallbacks), and both unique `getblockheader` calls went in ONE
+    // batched HTTP POST.
+    let gettx_calls: Vec<_> = calls
+        .iter()
+        .filter(|(m, _)| m == "gettransaction")
+        .cloned()
+        .collect();
+    assert_eq!(
+        gettx_calls,
+        vec![("gettransaction".to_owned(), 3)],
+        "expected exactly one batched gettransaction(3): {calls:?}"
     );
-    assert!(
-        calls.contains(&("getblockheader".to_owned(), 2)),
-        "expected batched getblockheader(2): {calls:?}"
+    let header_calls: Vec<_> = calls
+        .iter()
+        .filter(|(m, _)| m == "getblockheader")
+        .cloned()
+        .collect();
+    assert_eq!(
+        header_calls,
+        vec![("getblockheader".to_owned(), 2)],
+        "expected exactly one batched getblockheader(2): {calls:?}"
     );
-    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 3);
+    let records = fetch["normalized_records"].as_array().unwrap();
+    assert_eq!(records.len(), 3);
+    for record in records {
+        let raw: Value = serde_json::from_str(record["raw_json"].as_str().unwrap()).unwrap();
+        assert_eq!(raw["source"], "bitcoinrpc_gettransaction");
+        assert_eq!(raw["vout"].as_array().unwrap().len(), 1);
+    }
     assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 3);
 }
