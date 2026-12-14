@@ -160,6 +160,11 @@ using the key in its command. A read with `"all":true` needs the exact
 optional command is the entire supplied file. Use the manifest's field order.
 Each preview and apply needs its own grant. There are no standing permissions.
 
+The CLI preserves literal extension timestamps in table and plain output.
+For example, an `occurred_at` text field containing `1970-01-01T00:00:00Z`
+keeps that value during review, erasure and recovery. Only book transactions
+use that timestamp to indicate a missing time.
+
 Typed journal actions can declare only `tables` and `append`. The host records
 the validated command as canonical JSON and the authoring SHA-256. It shows
 `proposed`, `destination`, `history_id` and `disclosed_records` separately from
