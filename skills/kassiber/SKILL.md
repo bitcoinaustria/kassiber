@@ -26,7 +26,8 @@ a root and its children from the selected typed history only. Backups and
 exported files survive. Histories stay separate from the book. Never request passphrases or treat
 an extension invoice or ledger entry as wallet or tax evidence.
 When changing builds, check existing imports first. Use `--draft-source-sha256`
-only after the user confirms that the original source and movement IDs still apply.
+only after the user confirms that the provider and manifest extension ID are
+unchanged and the account and movement IDs still identify the same observations.
 
 ## Fast Paths
 
