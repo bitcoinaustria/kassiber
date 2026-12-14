@@ -687,6 +687,36 @@ tell such plugins from older ones; setup then recommends a `wallet_source`.
 Older plugins, stores without Bark set up, and keys that cannot view the
 wallet keep a payment ledger.
 
+When Ark checkout is off, a Bark-capable server may list only Lightning or
+LNURL even though Bark still settles those payments. The explicit setup
+inspection checks for the store's Bark wallet if the key can view it. When
+history is available, recommended setup imports the full wallet so later
+sweeps can be reconciled with the receiving wallet. The recommended plan
+keeps Lightning invoices as provenance whether Ark checkout is on or off.
+An unreadable response from an unlisted wallet leaves its history availability
+unknown and adds a warning for that store. Setup can still use the other results.
+With Ark checkout on and no wallet history, the recommended plan books Ark
+and Lightning through their own payment ledgers when both methods are enabled
+and Lightning is not already tracked. Setup refuses to add a Bark history
+source alongside a Lightning ledger in the same plan.
+If a separate wallet settles some of the store's Lightning payments, sync
+Bark first, then add a Lightning ledger for the separate wallet.
+If Ark checkout is off and barkd is temporarily unreachable, the default
+plan follows the listed Lightning methods. Setup still offers a Bark payment
+ledger that can switch to wallet history later.
+A store that already has a Lightning payment ledger, including an archived
+ledger, needs a reviewed conversion before setup can add a Bark history
+source. Its Bark payment ledger continues to book Ark payments until that
+review and reports `lightning_ledger_review_required` on sync.
+
+For Bark or Lightning balance routes without address evidence, an unbound
+book can use mainnet or regtest supplied with inline setup, or regtest from
+a saved connection. Saved mainnet values can come from older setup defaults,
+so those values leave the route's network implicit unless there is address
+evidence or the route names its network. Setup refuses a
+testnet3, testnet4 or signet balance route because BTCPay cannot tell those
+networks apart. A bound book keeps its network when a route omits it.
+
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
 fee included, to the msat:
@@ -741,7 +771,8 @@ earlier it could not link to the receipt and would read as a payment out.
 
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
-wallet to the Bark import. Every active row the ledger booked must match
+wallet to the Bark import if the store has no Lightning payment ledger.
+Every active row the ledger booked must match
 exactly one Bark row of the same direction and amount; it is kept with its id,
 notes, tags and reviews, and takes Bark's fee, and an on-chain row takes the
 provenance a synced one carries, so it links like one (2026-12-05). If any cannot be matched, the

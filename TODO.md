@@ -2900,12 +2900,10 @@ Remaining:
   Remove store stays enabled when the store's only Lightning method belongs
   to an imported wallet; `wallets update --config` can write
   `btcpay_lightning` without the attach checks or its invoice route.
-- [ ] BTCPay Lightning served by the Bark plugin with Ark checkout off: the
-  store lists only `BTC-LN`, so discovery cannot tell Bark is behind it and
-  setup offers a payment ledger (the 2026-11-27 double count). Probe the
-  store's Bark wallet during discovery, offer importing it, and show the Bark
-  mark on the store's Lightning; converting an existing payment ledger to a
-  linked wallet changes journals and needs a reviewed plan.
+- [ ] Show the Bark settlement mark on the store's Lightning method and offer
+  a reviewed conversion plan for an existing Lightning payment ledger after
+  Ark-checkout-off discovery finds its Bark wallet. Conversion can change the
+  journals and needs confirmation.
 - [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
   role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
   a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
