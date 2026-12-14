@@ -785,10 +785,10 @@
       "cycle": 69,
       "from": "external",
       "to": "cold",
-      "amount_btc": "0.01190000",
+      "amount_btc": "0.01200000",
       "loan_id": "regtest-loan-1",
       "counterparty": "lender",
-      "note": "Collateral returned by the lender."
+      "note": "The lender returns the full collateral principal."
     },
     {
       "id": "loan_principal_received",
