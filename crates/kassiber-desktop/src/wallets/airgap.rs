@@ -363,6 +363,7 @@ pub(crate) struct Scan {
     collector: Collector,
     surface: Option<rune::NativeSurface>,
     camera: Option<camera::Camera>,
+    started: bool,
 
     inbox: camera::Inbox,
     pub error: Option<String>,
@@ -385,11 +386,17 @@ impl Scan {
         let changed = !events.is_empty();
         for event in events {
             match event {
-                camera::Event::Failed(_) => {
+                camera::Event::Started(_) => self.started = true,
+                camera::Event::Failed(error) => {
                     self.camera = None;
 
                     self.surface = None;
-                    self.error = Some(t("connections:pro.noCamera"));
+                    self.error = Some(t(if error == camera::DENIED {
+                        "connections:scanner.messages.cameraDenied"
+                    } else {
+                        "connections:pro.noCamera"
+                    }));
+                    break;
                 }
                 camera::Event::Decoded(value) if value != self.last => {
                     self.last = value;
@@ -409,7 +416,12 @@ impl Scan {
     }
     pub fn panel(&self, tk: &Tk) -> El {
         let mut body = col().w_full().gap(tk.r(0.65));
-        if let Some(surface) = &self.surface {
+        if self.camera.is_some() && !self.started {
+            body = body.child(super::detail::ui::helper(
+                tk,
+                &t("connections:scanner.status.startingCamera"),
+            ));
+        } else if let Some(surface) = &self.surface {
             let side = tk.r(17.0);
             body = body.child(
                 row().w_full().center().child(
@@ -557,6 +569,22 @@ mod tests {
             e.u8(8).unwrap().u32(123).unwrap();
         }
         ur::try_encode(&b, &ur::Type::Custom("crypto-account")).unwrap()
+    }
+
+    #[test]
+    fn denied_camera_drops_preview_and_offers_recovery() {
+        let mut scan = Scan {
+            surface: Some(rune::NativeSurface::new()),
+            ..Default::default()
+        };
+        scan.inbox
+            .push(camera::Event::Failed(camera::DENIED.to_owned()));
+        assert_eq!(scan.poll(Purpose::Payment), (true, None));
+        assert!(scan.surface.is_none() && scan.camera.is_none());
+        assert_eq!(
+            scan.error,
+            Some(t("connections:scanner.messages.cameraDenied"))
+        );
     }
 
     #[test]
