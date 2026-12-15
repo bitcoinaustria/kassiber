@@ -431,13 +431,8 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
             .child(right),
     );
     if merged && e.members.len() > 1 {
-        let mut members: Vec<&Pt> = e.members.iter().collect();
-        members.sort_by(|a, b| {
-            b.ev.as_ref()
-                .unwrap()
-                .size
-                .total_cmp(&a.ev.as_ref().unwrap().size)
-        });
+        let mut members: Vec<_> = e.members.iter().collect();
+        members.sort_by(|a, b| b.size.total_cmp(&a.size));
         let mut list = col()
             .key(format!("chart-tip-list-{}", c.view as usize))
             .w_full()
@@ -451,8 +446,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                     .color(tk.muted_fg),
             );
         let shown = max_rows.clamp(1, MAX_ROWS);
-        for m in members.iter().take(shown) {
-            let me = m.ev.as_ref().unwrap();
+        for me in members.iter().take(shown) {
             let who = me
                 .counter
                 .clone()

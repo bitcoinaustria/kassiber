@@ -83,6 +83,12 @@ pub struct State {
     pub(super) md_cache: RefCell<md::Cache>,
 }
 
+impl State {
+    pub(crate) fn take_markdown(&mut self) -> impl Send + use<> {
+        std::mem::take(self.md_cache.get_mut())
+    }
+}
+
 /// The thread column's laid-out width; before its first layout, the page's or panel's usual one.
 pub(crate) fn width(app: &App, page: bool) -> f32 {
     let w = app.assistant.thread.width[if page { 0 } else { 1 }];

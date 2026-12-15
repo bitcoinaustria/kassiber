@@ -377,6 +377,14 @@ pub(crate) struct Cache {
     pub(crate) parse_count: usize,
 }
 
+impl Cache {
+    pub(crate) fn take_unique(&mut self) -> Option<Vec<Conn>> {
+        self.key = None;
+        let old = std::mem::take(&mut self.conns);
+        Rc::try_unwrap(old).ok()
+    }
+}
+
 /// Every connection of the current overview snapshot (raw reply), cached across frames until the
 /// snapshot read or demo freeze flag changes.
 pub fn cached_all(app: &App) -> Rc<Vec<Conn>> {

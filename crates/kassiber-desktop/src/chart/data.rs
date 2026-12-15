@@ -2,6 +2,8 @@
 //! activity events and their flows, treasury points, marker anchoring, the marker view, brush
 //! normalization and marker bucketing.
 
+use std::sync::Arc;
+
 use crate::format::{self, Day};
 use crate::model::{self, Snapshot, Tx, TxStatus};
 
@@ -129,6 +131,7 @@ pub fn flow_for(tx: &Tx) -> AFlow {
 #[derive(Clone, Debug)]
 pub struct Event {
     pub t_ms: f64,
+    /// Original position in activity_rows, before filtering or time sorting.
     pub seq: usize,
     pub signed: f64,
     pub fee: f64,
@@ -138,14 +141,6 @@ pub struct Event {
     pub value_eur: f64,
     pub flow: AFlow,
     pub volume: f64,
-    pub tx_type: String,
-    pub account: String,
-    pub counter: String,
-    pub tag: String,
-    pub status: TxStatus,
-    pub conf: f64,
-    pub event_id: String,
-    pub tx_id: String,
 }
 
 /// `parseOverviewTxDate`, in ms.
@@ -162,13 +157,17 @@ fn tx_time_ms(tx: &Tx) -> Option<f64> {
     format::parse_ts(raw).map(|s| s * 1000.0)
 }
 
-/// `activityTxs`.
-pub fn events(s: &Snapshot) -> Vec<Event> {
-    let src = if s.activity_txs.is_empty() {
+fn activity_rows(s: &Snapshot) -> &[Tx] {
+    if s.activity_txs.is_empty() {
         &s.txs
     } else {
         &s.activity_txs
-    };
+    }
+}
+
+/// `activityTxs`. Leave the tooltip strings in the transaction until building the point.
+pub fn events(s: &Snapshot) -> Vec<Event> {
+    let src = activity_rows(s);
     let rate = s.rate();
     let mut out: Vec<Event> = src
         .iter()
@@ -215,24 +214,6 @@ pub fn events(s: &Snapshot) -> Vec<Event> {
                 value_eur,
                 flow,
                 volume,
-                tx_type: tx.tx_type.clone(),
-                account: tx.account.clone(),
-                counter: tx.counter.clone(),
-                tag: tx.tag.clone(),
-                status: model::tx_status(tx),
-                conf: tx.conf,
-                event_id: tx
-                    .explorer_id
-                    .clone()
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or_else(|| {
-                        if tx.external_id.is_empty() {
-                            tx.id.clone()
-                        } else {
-                            tx.external_id.clone()
-                        }
-                    }),
-                tx_id: tx.id.clone(),
             })
         })
         .collect();
@@ -369,17 +350,20 @@ pub fn resolve(s: &Snapshot, evs: &[Event], p: Period) -> Period {
         return Period::Y1;
     }
     let (lo, latest) = history_bounds(s, evs);
-    let meaningful: Vec<&Event> = evs.iter().filter(|e| e.volume >= 0.00001).collect();
-    if meaningful.is_empty() {
+    // Each candidate ends at the newest event or later. Checking the third
+    // newest meaningful event is enough, even for a book with years of activity.
+    let Some(required) = evs
+        .iter()
+        .rev()
+        .filter(|e| e.volume >= 0.00001)
+        .take(3)
+        .last()
+    else {
         return Period::Y1;
-    }
-    let target = meaningful.len().min(3);
+    };
     for cand in auto_candidates(history_years(lo, latest)) {
-        let visible = meaningful
-            .iter()
-            .filter(|e| in_period(e.t_ms, latest, cand))
-            .count();
-        if visible < target {
+        let start = period_start(latest, cand).unwrap_or(f64::NEG_INFINITY);
+        if required.t_ms < start {
             continue;
         }
         let mut values: Vec<f64> = s
@@ -388,11 +372,8 @@ pub fn resolve(s: &Snapshot, evs: &[Event], p: Period) -> Period {
             .filter(|p| in_period(day_ms(&p.date), latest, cand))
             .map(|p| p.balance_btc)
             .collect();
-        values.extend(
-            evs.iter()
-                .filter(|e| in_period(e.t_ms, latest, cand))
-                .filter_map(|e| e.post_balance),
-        );
+        let first = evs.partition_point(|e| e.t_ms < start);
+        values.extend(evs[first..].iter().filter_map(|e| e.post_balance));
         if meaningful_range(&values) {
             return cand;
         }
@@ -452,6 +433,8 @@ pub struct Ev {
     pub signed: f64,
     pub fee: f64,
     pub fiat: f64,
+    /// Index into the daily balance line. Intraday markers use the event itself.
+    pub daily_anchor: Option<usize>,
     pub marker_bal: f64,
     pub event_price: f64,
     pub tx_type: Option<String>,
@@ -463,16 +446,16 @@ pub struct Ev {
     pub id: Option<String>,
     pub tx_id: Option<String>,
     pub count: usize,
-    pub mixed: bool,
-    /// The events a merged dot stands for.
-    pub members: Vec<Pt>,
+    /// Pie slices for a mixed dot, computed once when the window changes.
+    pub shares: Vec<(AFlow, f64)>,
+    /// Share the underlying events with the series, in navigation order.
+    pub members: Vec<Arc<Ev>>,
 }
 
 /// `TreasuryChartPoint`.
 #[derive(Clone, Debug)]
 pub struct Pt {
     pub date: String,
-    pub month: String,
     pub detail: String,
     pub balance: f64,
     pub value_eur: f64,
@@ -488,7 +471,7 @@ pub struct Pt {
     pub brush_bal: f64,
     pub sort_ms: f64,
     pub power_days: f64,
-    pub ev: Option<Box<Ev>>,
+    pub ev: Option<Arc<Ev>>,
 }
 
 impl Pt {
@@ -555,19 +538,9 @@ pub fn sample_indices(display: &[Pt], r: Range, max: usize) -> Vec<usize> {
     out
 }
 
-/// Everything the chart derives from one snapshot and one period: the whole history.
-pub struct Series {
-    pub resolved: Period,
-    /// `enrichTreasuryChartData`, sorted.
-    pub points: Vec<Pt>,
-}
-
-/// `getDataForPeriod` + `enrichTreasuryChartData` over the whole history: the period picks
-/// the window on it (`chip_win`), the formats and whether the line runs through activity.
-/// The plot samples its window (`sample_indices`); nothing is dropped here, so the range
-/// navigator and every zoom work on the full-resolution history.
-pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
-    let resolved = resolve(s, evs, period);
+/// Intraday line stops and daily marker anchors share one set of event details.
+/// The caller indexes these by display column once, independently of the visible window.
+pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
     let from = basis_from_ms(s);
     let rate = s.rate();
     // Base points.
@@ -575,17 +548,11 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
     series.sort_by(|a, b| a.date.cmp(&b.date));
     let point = |day: Day, balance: f64, value: f64, basis: f64, price: f64| {
         let date = day.iso();
-        let month = if resolved == Period::D30 {
-            day.month_day_ui()
-        } else {
-            day.month_year_ui()
-        };
         let incomplete = incomplete_on_day(from, &date);
         let avg = (!incomplete && balance > 0.0 && basis > 0.0).then(|| basis / balance);
         let sort_ms = day.epoch_days() as f64 * DAY_MS + DAY_MS - 1.0;
         Pt {
             date,
-            month,
             detail: day.long_ui(),
             balance,
             value_eur: value,
@@ -624,18 +591,22 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
     // would move the line (and the navigator) only on the next rate day, after its dot. Such a
     // day gets a point from the activity's running balance (the same book deltas) after the
     // day's last transaction, priced at that transaction's rate.
-    let mut last_of_day: std::collections::BTreeMap<i64, &Event> = Default::default();
-    for e in evs {
-        last_of_day.insert(day_of_ms(e.t_ms).epoch_days(), e);
-    }
-    let known: std::collections::HashSet<String> = base.iter().map(|p| p.date.clone()).collect();
+    // Events are time ordered. Use the final one in each run, without building
+    // an ordered map or formatting a date string for every lookup.
+    let known: std::collections::HashSet<Day> =
+        base.iter().filter_map(|p| Day::parse(&p.date)).collect();
     let mut filled: Vec<Pt> = Vec::new();
-    for (days, e) in last_of_day {
-        let day = Day::from_epoch_days(days);
+    let epoch = |e: &Event| (e.t_ms / DAY_MS).floor() as i64;
+    for group in evs.chunk_by(|a, b| epoch(a) == epoch(b)) {
+        // An earlier running balance cannot stand in for the close if a
+        // later transaction has no reported balance.
+        let e = group.last().unwrap();
         let Some(balance) = e.post_balance.filter(|b| b.is_finite()) else {
             continue;
         };
-        if known.contains(&day.iso()) {
+        let days = epoch(e);
+        let day = Day::from_epoch_days(days);
+        if known.contains(&day) {
             continue;
         }
         let end = days as f64 * DAY_MS + DAY_MS - 1.0;
@@ -648,16 +619,15 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
         let basis = e.post_basis.or(before.map(|p| p.cost_basis)).unwrap_or(0.0);
         filled.push(point(day, balance, balance * price, basis, price));
     }
-    if !filled.is_empty() {
-        base.extend(filled);
-        base.sort_by(|a, b| a.sort_ms.total_cmp(&b.sort_ms));
-    }
+    base.extend(filled);
+    base.sort_by(|a, b| a.sort_ms.total_cmp(&b.sort_ms));
 
-    let draw_lines = resolved == Period::D30;
     let latest_balance = s.latest_balance_btc();
-    let mut by_day: std::collections::HashMap<&str, usize> = Default::default();
+    let mut by_day = std::collections::HashMap::with_capacity(base.len());
     for (i, p) in base.iter().enumerate() {
-        by_day.insert(p.date.as_str(), i);
+        if let Some(day) = Day::parse(&p.date) {
+            by_day.insert(day, i);
+        }
     }
     let nearest = |t: f64| -> Option<usize> {
         // Last base point at or before t, else the first.
@@ -670,23 +640,21 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
             Some(0)
         }
     };
-    let mut event_points: Vec<Pt> = Vec::new();
+    let mut event_points = Vec::with_capacity(evs.len() + base.len());
+    let rows = activity_rows(s);
     for e in evs {
+        let tx = &rows[e.seq];
+        let eday = day_of_ms(e.t_ms);
         let anchor = nearest(e.t_ms).map(|i| &base[i]);
-        let marker_anchor = if draw_lines {
-            None
-        } else {
-            let day = day_of_ms(e.t_ms).iso();
-            by_day
-                .get(day.as_str())
-                .copied()
-                .or_else(|| {
-                    let i = base.partition_point(|p| p.sort_ms < e.t_ms);
-                    (i < base.len()).then_some(i)
-                })
-                .or_else(|| nearest(e.t_ms))
-                .map(|i| &base[i])
-        };
+        let daily_anchor = by_day
+            .get(&eday)
+            .copied()
+            .or_else(|| {
+                let i = base.partition_point(|p| p.sort_ms < e.t_ms);
+                (i < base.len()).then_some(i)
+            })
+            .or_else(|| nearest(e.t_ms));
+        let marker_anchor = daily_anchor.map(|i| &base[i]);
         let balance = e
             .post_balance
             .or(anchor.map(|a| a.balance))
@@ -702,28 +670,19 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
         };
         let incomplete = incomplete_at(from, e.t_ms);
         let avg = (!incomplete && balance > 0.0 && basis > 0.0).then(|| basis / balance);
-        let eday = day_of_ms(e.t_ms);
-        let event_key = format!(
-            "{}#{}",
-            iso_ms(e.t_ms),
-            if e.tx_id.is_empty() {
-                e.seq.to_string()
-            } else {
-                e.tx_id.clone()
-            }
-        );
-        let date = if draw_lines {
-            event_key.clone()
+        // The date prefix feeds the crosshair. The source position disambiguates
+        // equal timestamps, without allocating a second copy of the transaction ID.
+        let (date, detail) = if let Some(&i) = by_day.get(&eday) {
+            (
+                format!("{}#{}", base[i].date, e.seq),
+                base[i].detail.clone(),
+            )
         } else {
-            marker_anchor
-                .map(|a| a.date.clone())
-                .unwrap_or(event_key.clone())
+            (format!("{}#{}", eday.iso(), e.seq), eday.long_ui())
         };
-        let month_day = Day::parse(&date).unwrap_or(eday);
         event_points.push(Pt {
-            month: month_day.month_year_ui(),
             date,
-            detail: eday.long_ui(),
+            detail,
             balance,
             value_eur: value,
             cost_basis: basis,
@@ -731,38 +690,50 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
             basis_incomplete: incomplete,
             price: e.price,
             avg_cost: avg,
-            l_bal: draw_lines.then_some(balance),
-            l_val: draw_lines.then_some(value),
+            l_bal: Some(balance),
+            l_val: Some(value),
             l_price: None,
-            l_avg: if draw_lines { avg } else { None },
+            l_avg: avg,
             brush_bal: balance,
             sort_ms: e.t_ms + e.seq as f64 / 1000.0,
             power_days: power_days(e.t_ms),
-            ev: Some(Box::new(Ev {
+            ev: Some(Arc::new(Ev {
                 flow: e.flow,
                 size: e.volume.max(e.fee),
                 activity_btc: e.volume,
                 signed: e.signed,
                 fee: e.fee,
                 fiat: e.value_eur,
+                daily_anchor,
                 marker_bal: marker_anchor.map(|a| a.balance).unwrap_or(balance),
                 event_price: e.price,
-                tx_type: Some(e.tx_type.clone()),
-                account: Some(e.account.clone()).filter(|v| !v.is_empty()),
-                counter: Some(e.counter.clone()).filter(|v| !v.is_empty()),
-                tag: Some(e.tag.clone()).filter(|v| !v.is_empty()),
-                status: Some(e.status),
-                conf: Some(e.conf),
-                id: Some(e.event_id.clone()),
-                tx_id: Some(e.tx_id.clone()),
+                tx_type: Some(tx.tx_type.clone()),
+                account: Some(tx.account.clone()).filter(|v| !v.is_empty()),
+                counter: Some(tx.counter.clone()).filter(|v| !v.is_empty()),
+                tag: Some(tx.tag.clone()).filter(|v| !v.is_empty()),
+                status: Some(model::tx_status(tx)),
+                conf: Some(tx.conf),
+                id: Some(
+                    tx.explorer_id
+                        .as_ref()
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or(if tx.external_id.is_empty() {
+                            &tx.id
+                        } else {
+                            &tx.external_id
+                        })
+                        .clone(),
+                ),
+                tx_id: Some(tx.id.clone()),
                 count: 1,
-                mixed: false,
+                shares: vec![],
                 members: vec![],
             })),
         });
     }
-    let mut points = base;
-    points.extend(event_points);
+    // The activity array is usually the larger allocation.
+    let mut points = event_points;
+    points.extend(base);
     points.sort_by(|a, b| {
         a.sort_ms
             .total_cmp(&b.sort_ms)
@@ -772,23 +743,7 @@ pub fn build(s: &Snapshot, evs: &[Event], period: Period) -> Series {
                 _ => a.date.cmp(&b.date),
             })
     });
-    Series { resolved, points }
-}
-
-/// `toISOString()` of an ms timestamp.
-fn iso_ms(ms: f64) -> String {
-    let d = day_of_ms(ms);
-    let rem = ms - d.epoch_days() as f64 * DAY_MS;
-    let secs = (rem / 1000.0).floor() as i64;
-    let millis = (rem - secs as f64 * 1000.0).round() as i64;
-    format!(
-        "{}T{:02}:{:02}:{:02}.{:03}Z",
-        d.iso(),
-        secs / 3600,
-        secs / 60 % 60,
-        secs % 60,
-        millis.min(999)
-    )
+    Arc::new(points)
 }
 
 // ---- Windows ----------------------------------------------------------------------------------
@@ -985,18 +940,14 @@ fn dominant(group: &[&Pt]) -> AFlow {
 fn merged(group: &[&Pt]) -> Pt {
     let anchor = group[0];
     let last = group[group.len() - 1];
-    let ev = |p: &Pt| p.ev.as_deref().unwrap().clone();
     let sum = |f: &dyn Fn(&Ev) -> f64| {
         group
             .iter()
             .map(|p| f(p.ev.as_deref().unwrap()))
             .sum::<f64>()
     };
-    let flows: std::collections::HashSet<AFlow> =
-        group.iter().map(|p| p.ev.as_ref().unwrap().flow).collect();
     let mut out = last.clone();
     out.date = anchor.date.clone();
-    out.month = anchor.month.clone();
     out.detail = if anchor.detail == last.detail {
         anchor.detail.clone()
     } else {
@@ -1004,8 +955,9 @@ fn merged(group: &[&Pt]) -> Pt {
     };
     out.sort_ms = anchor.sort_ms;
     out.power_days = anchor.power_days;
-    let a = ev(anchor);
-    out.ev = Some(Box::new(Ev {
+    let a = anchor.ev.as_ref().unwrap();
+    let mixed = group.iter().any(|p| p.ev.as_ref().unwrap().flow != a.flow);
+    out.ev = Some(Arc::new(Ev {
         flow: dominant(group),
         size: group
             .iter()
@@ -1019,6 +971,7 @@ fn merged(group: &[&Pt]) -> Pt {
         signed: sum(&|e| e.signed),
         fee: sum(&|e| e.fee),
         fiat: sum(&|e| e.fiat),
+        daily_anchor: a.daily_anchor,
         marker_bal: a.marker_bal,
         event_price: last.ev.as_ref().unwrap().event_price,
         tx_type: None,
@@ -1030,51 +983,44 @@ fn merged(group: &[&Pt]) -> Pt {
         id: None,
         tx_id: None,
         count: group.len(),
-        mixed: flows.len() > 1,
-        members: group.iter().map(|p| (*p).clone()).collect(),
+        shares: if mixed { flow_shares(group) } else { vec![] },
+        members: group
+            .iter()
+            .map(|p| Arc::clone(p.ev.as_ref().unwrap()))
+            .collect(),
     }));
     out
 }
 
 /// `bucketActivityMarkers`: merges markers closer than `len / target` columns.
-pub fn bucket(markers: Vec<Pt>, display: &[Pt], target: usize) -> Vec<Pt> {
-    if markers.len() < 2 {
-        return markers;
-    }
-    let target = target.max(1);
-    let mut index: std::collections::HashMap<&str, usize> = Default::default();
-    for (i, p) in display.iter().enumerate() {
-        index.entry(p.date.as_str()).or_insert(i);
-    }
-    let col = |p: &Pt| index.get(p.date.as_str()).copied().unwrap_or(0);
-    let gap = display.len().div_ceil(target).max(1);
-    let mut ordered: Vec<&Pt> = markers.iter().collect();
-    ordered.sort_by(|a, b| col(a).cmp(&col(b)).then(a.sort_ms.total_cmp(&b.sort_ms)));
-    let mut groups: Vec<Vec<&Pt>> = Vec::new();
-    let mut anchor_col: i64 = i64::MIN / 2;
-    for m in ordered {
-        let c = col(m) as i64;
-        if c - anchor_col >= gap as i64 {
-            groups.push(vec![m]);
-            anchor_col = c;
-        } else if let Some(g) = groups.last_mut() {
-            g.push(m);
-        }
-    }
-    groups
-        .into_iter()
-        .map(|g| {
-            if g.len() == 1 {
-                g[0].clone()
-            } else {
-                merged(&g)
+pub fn bucket(markers: &[(usize, &Pt)], display: &[Pt], target: usize, intraday: bool) -> Vec<Pt> {
+    let gap = display.len().div_ceil(target.max(1)).max(1);
+    let mut remaining = markers;
+    let mut out = Vec::new();
+    while let Some(&(col, anchor)) = remaining.first() {
+        let n = remaining.iter().take_while(|(i, _)| *i - col < gap).count();
+        let mut dot = if n == 1 {
+            anchor.clone()
+        } else {
+            merged(&remaining[..n].iter().map(|(_, p)| *p).collect::<Vec<_>>())
+        };
+        if intraday {
+            // The dot sits on this event's running balance, even in a merged group.
+            let ev = dot.ev.as_mut().unwrap();
+            if ev.marker_bal != anchor.balance {
+                Arc::make_mut(ev).marker_bal = anchor.balance;
             }
-        })
-        .collect()
+        } else {
+            dot.date.clone_from(&display[col].date);
+        }
+        out.push(dot);
+        remaining = &remaining[n..];
+    }
+    out
 }
 
 /// `activityFlowShares`: slices of a merged dot in a stable order.
-pub fn flow_shares(members: &[Pt]) -> Vec<(AFlow, f64)> {
+fn flow_shares(members: &[&Pt]) -> Vec<(AFlow, f64)> {
     let mut totals = [0.0f64; 4];
     let mut seen = [false; 4];
     for p in members {
@@ -1097,13 +1043,18 @@ pub fn flow_shares(members: &[Pt]) -> Vec<(AFlow, f64)> {
 }
 
 /// `balanceRangeChange` in integer msat: (delta msat, percent).
-pub fn range_change(points: &[&Pt]) -> Option<(i128, Option<f64>)> {
+pub fn range_change(points: &[Pt]) -> Option<(i128, Option<f64>)> {
     if points.len() < 2 {
         return None;
     }
     let msat = |btc: f64| -> Option<i128> { btc.is_finite().then(|| btc_to_msat(btc)) };
-    let start = msat(points[0].balance)?;
-    let end = msat(points[points.len() - 1].balance)?;
+    let mut daily = points.iter().filter(|p| !p.is_event());
+    let (a, b) = match (daily.next(), daily.next_back()) {
+        (Some(a), Some(b)) => (a, b),
+        _ => (&points[0], &points[points.len() - 1]),
+    };
+    let start = msat(a.balance)?;
+    let end = msat(b.balance)?;
     let delta = end - start;
     let pct = (start > 0).then(|| delta as f64 / start as f64 * 100.0);
     Some((delta, pct))
@@ -1128,6 +1079,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_dots_keep_event_order_and_original_balances_after_rebasing() {
+        let s = Snapshot::parse(&serde_json::json!({
+            "activityTxs":[
+                {"id":"out","counter":"Shop","date":"2026-03-02 12:00","amountSat":-100000000,"balanceBtc":2},
+                {"id":"in","counter":"Client","date":"2026-03-02 10:00","amountSat":300000000,"balanceBtc":3}
+            ]
+        }))
+        .unwrap();
+        let series = build(&s, &events(&s));
+        let display: Vec<_> = series.iter().filter(|p| !p.is_event()).cloned().collect();
+        let events: Vec<_> = series.iter().filter(|p| p.is_event()).collect();
+        let grouped = bucket(&[(0, events[0]), (0, events[1])], &display, 1, false);
+        let dot = grouped[0].ev.as_ref().unwrap();
+        let ids: Vec<_> = dot
+            .members
+            .iter()
+            .filter_map(|m| m.tx_id.as_deref())
+            .collect();
+        assert_eq!(ids, ["in", "out"]);
+        assert_eq!(dot.members[0].counter.as_deref(), Some("Client"));
+        assert_eq!(dot.members[1].counter.as_deref(), Some("Shop"));
+        assert_eq!(
+            dot.shares,
+            [(AFlow::Incoming, 0.75), (AFlow::Outgoing, 0.25)]
+        );
+        let mut single = bucket(&[(0, events[0])], &display, 1, false);
+        super::super::rebase_percent(&mut display.clone(), &mut single);
+        assert_eq!(single[0].ev.as_ref().unwrap().marker_bal, 0.0);
+        assert_eq!(events[0].ev.as_ref().unwrap().marker_bal, 2.0);
+    }
+
+    #[test]
     fn msat_is_exact() {
         assert_eq!(btc_to_msat(98.58445804), 9_858_445_804_000);
         assert_eq!(btc_to_msat(-0.00000001), -1000);
@@ -1144,7 +1127,10 @@ mod tests {
             ],
         }))
         .unwrap();
-        let ids: Vec<String> = events(&s).into_iter().map(|e| e.tx_id).collect();
+        let ids: Vec<String> = events(&s)
+            .into_iter()
+            .map(|e| activity_rows(&s)[e.seq].id.clone())
+            .collect();
         assert_eq!(ids, vec!["c".to_owned()]);
     }
 
@@ -1164,9 +1150,8 @@ mod tests {
         }))
         .unwrap();
         let evs = events(&s);
-        let series = build(&s, &evs, Period::Y1);
+        let series = build(&s, &evs);
         let line: Vec<(&str, f64)> = series
-            .points
             .iter()
             .filter(|p| !p.is_event())
             .map(|p| (p.date.as_str(), p.balance))
@@ -1179,12 +1164,14 @@ mod tests {
                 ("2026-09-28", 0.165)
             ]
         );
-        let dot = series.points.iter().find(|p| p.is_event()).unwrap();
-        assert_eq!(dot.date, "2026-09-15");
+        let dot = series.iter().find(|p| p.is_event()).unwrap();
+        assert_eq!(
+            line[dot.ev.as_ref().unwrap().daily_anchor.unwrap()].0,
+            "2026-09-15"
+        );
         assert_eq!(dot.ev.as_ref().unwrap().marker_bal, 0.165);
         // Priced at the transaction's own rate.
         let filled = series
-            .points
             .iter()
             .find(|p| !p.is_event() && p.date == "2026-09-15");
         assert!((filled.unwrap().price - 71_000.0 / 1.065).abs() < 1e-6);
@@ -1199,7 +1186,6 @@ mod tests {
                 let b = if d < 202 { 1.0 } else { 0.5 };
                 Pt {
                     date: String::new(),
-                    month: String::new(),
                     detail: String::new(),
                     balance: b,
                     value_eur: 0.0,

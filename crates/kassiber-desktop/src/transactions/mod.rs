@@ -234,6 +234,15 @@ impl TxUi {
         self.wallet_labels.take();
     }
 
+    /// Detaches large transaction storage for off-thread retirement on reload / book switch.
+    pub(crate) fn take_heavy(&mut self) -> (usize, impl Send + use<>) {
+        let count = self.rows.len();
+        let rows = std::mem::take(&mut self.rows);
+        let row_ids = std::mem::take(&mut self.row_ids);
+        let filtered = std::mem::take(&mut self.filtered);
+        (count, (rows, row_ids, filtered))
+    }
+
     /// Filter options of the Wallet submenu: the distinct legs of loaded rows' wallets.
     pub fn wallet_options(&self) -> Vec<String> {
         let mut v = self
