@@ -109,13 +109,11 @@ only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
 closed shows a launcher of them instead. Each launcher row answers to a
 single key (A for the assistant, Q for the review queue, H for Changes, L for
 Logs, D for the latest detail) while no field, dialog or menu has the
-keyboard; a row that cannot open says why. The **Appearance** menu shows and
-hides the panel and keeps all its tabs, including transaction details and
-their unsaved edits, for when it reopens; explicitly closing a detail that
-opened the panel closes it again. Reopening does not repeat a public graph
-lookup: it needs another explicit ask. Mod+I shows the panel with the
-assistant in front, brings it forward from another tab, or hides the panel
-while the assistant is in view. The tab bar's maximize button gives the
+keyboard; a row that cannot open says why. Use the rightmost title-bar button
+or **⌘I** (**Ctrl+I** on Windows and Linux) to show or hide the panel.
+It restores the last active tab and keeps unsaved edits. With no tabs open,
+it opens the assistant. Closing a detail that opened the panel closes it
+again. Reopening does not repeat a public graph lookup. The tab bar's maximize button gives the
 panel the whole page column; the page stays mounted underneath. Details
 remember one width and the assistant and the surfaces another, dragged from
 the panel's left edge. Below 1024px the panel is a sheet over the page instead: it slides in
@@ -129,7 +127,7 @@ assistant asks for is a row in the conversation; it opens the panel once, and
 if the panel is closed again a notice under the page keeps it one click away
 until it is answered (see [AI](ai.md#tool-use)). The expanded Transactions
 table holds the whole column: the panel (unless a detail opened from the
-table) and bar stay out of view there, and the shortcut, the Appearance menu toggle,
+table) and bar stay out of view there, and the shortcut, the title-bar button,
 Ask about this, a page's handoff, a tool approval or a failed turn (whose error
 shows only in the panel) leave the expanded table and show the panel. Opening
 or mounting it reads only
@@ -193,8 +191,8 @@ override applies to installed-app CLI forwarding.
 The shell draws one 40pt title bar carrying the nav toggle, history buttons,
 book breadcrumb, alpha chip, and shell actions, over a flush side nav and an
 inset page panel (`src/shell/titlebar.rs`). The sliders icon opens **Appearance**
-with theme, display currency (BTC or the book's currency) and side panel
-controls. Privacy, network and lock remain directly accessible.
+with theme and display currency (BTC or the book's currency).
+Privacy, network, lock and the right panel have dedicated buttons.
 On macOS the window uses an overlay
 title bar with the traffic lights in that row; only the bar's empty stretches
 move the window and take the double-click zoom, so its buttons keep their own

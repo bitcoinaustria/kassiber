@@ -499,26 +499,6 @@ fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 true,
                 false,
             ));
-            if crate::assistant::toggle_available(app) {
-                let shown = crate::assistant::panel_shown(app);
-                let label = t(if shown {
-                    "chrome:shell.hidePanel"
-                } else {
-                    "chrome:shell.showPanel"
-                });
-                let icon = if shown {
-                    &I::PANEL_RIGHT_CLOSE
-                } else {
-                    &I::PANEL_RIGHT_OPEN
-                };
-                let panel = menu_row(tk, "sh-side-panel", Some(icon), &label, None).on_press(
-                    |a: &mut App| {
-                        a.shell.popup = None;
-                        crate::assistant::toggle_side_panel(a);
-                    },
-                );
-                rows = rows.child(p.prepare(panel, "sh-side-panel", label, true, false));
-            }
         }
         let menu = col()
             .w(tk.r(if task { 11. } else { 16. }))
@@ -697,6 +677,24 @@ fn leading_pad(tk: &Tk) -> f32 {
     }
 }
 
+fn panel_button(app: &App, tk: &Tk) -> Option<El> {
+    if !crate::assistant::toggle_available(app) {
+        return None;
+    }
+    let open = crate::assistant::panel_shown(app);
+    let (icon, label) = if open {
+        (&I::PANEL_RIGHT_CLOSE, t("chrome:shell.hidePanel"))
+    } else {
+        (&I::PANEL_RIGHT_OPEN, t("chrome:shell.showPanel"))
+    };
+    Some(
+        bar_button(tk, "sh-side-panel", icon, &label, open)
+            .help(format!("{label} · {}", shortcut("I", false)))
+            .expanded(open)
+            .on_press(crate::assistant::toggle_side_panel),
+    )
+}
+
 fn lock_button(tk: &Tk) -> El {
     bar_button(
         tk,
@@ -856,7 +854,8 @@ pub fn view(
         .child(theme_menu(app, tk, layer))
         .child(privacy_menu(app, tk, layer))
         .child(network::button(app, tk, layer))
-        .child(lock_button(tk));
+        .child(lock_button(tk))
+        .children(panel_button(app, tk));
 
     row()
         .key("titlebar")

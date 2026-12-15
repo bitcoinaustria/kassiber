@@ -773,22 +773,24 @@ mod tests {
     }
 
     #[test]
-    fn display_controls_are_local_menu_actions_and_the_empty_bell_is_absent() {
+    fn title_bar_toggles_the_panel_directly_and_keeps_currency_in_appearance() {
         let mut rt = bar_runtime();
-        for key in ["sh-bell", "sh-currency", "sh-side-panel"] {
+        for key in ["sh-bell", "sh-currency"] {
             assert!(rt.find(key).is_none(), "{key}");
         }
-        let currency = rt.state.prefs.currency;
-        press(&mut rt, "sh-theme");
-        assert!(rt.find("sh-side-panel").is_some());
-        press(&mut rt, "sh-currency");
-        assert_ne!(rt.state.prefs.currency, currency);
-        assert!(rt.state.shell.popup.is_none());
         let shown = crate::assistant::panel_shown(&rt.state);
-        press(&mut rt, "sh-theme");
         press(&mut rt, "sh-side-panel");
         assert_ne!(crate::assistant::panel_shown(&rt.state), shown);
+        press(&mut rt, "sh-side-panel");
+        assert_eq!(crate::assistant::panel_shown(&rt.state), shown);
+        let currency = rt.state.prefs.currency;
+        press(&mut rt, "sh-theme");
+        press(&mut rt, "sh-currency");
+        assert_ne!(rt.state.prefs.currency, currency);
         assert!(rt.state.shell.popup.is_none() && rt.state.sent.is_empty());
+        rt.update(|a, _| a.prefs.ai_features = false);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-side-panel").is_none());
     }
 
     #[test]
