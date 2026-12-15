@@ -186,7 +186,7 @@ pub(super) fn annotate(
             format!("{n} B"),
         );
         let target = network
-            .and_then(|net| Address::from_script(script, net).ok())
+            .and_then(|network| Address::from_script(script, network).ok())
             .map(|address| match address.address_type() {
                 Some(kind) => format!("{} · {address}", kind.to_string().to_uppercase()),
                 None => address.to_string(),

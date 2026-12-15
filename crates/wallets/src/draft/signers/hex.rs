@@ -49,22 +49,31 @@ pub fn inspect(conn: &Connection, args: &Value, grant: Option<(&Config, &Gate)>)
         let raw: Value =
             serde_json::from_str(raw.as_deref().unwrap_or("{}")).map_err(|_| stale())?;
         network::guard_import(conn, &profile, &kind, &config, &raw, "BTC")?;
-        let (chain, net) = kassiber_custody::evidence::scope(&json!({
+        let (chain, chain_network) = kassiber_custody::evidence::scope(&json!({
             "wallet_kind":kind, "asset":"BTC", "config_json":config,
             "raw_json":{"chain":raw["chain"],"network":raw["network"]}
         }))
         .map_err(|_| stale())?;
-        if chain != "bitcoin" || bitcoin::Network::from_core_arg(&net).is_err() {
+        if chain != "bitcoin" || bitcoin::Network::from_core_arg(&chain_network).is_err() {
             return Ok(None);
         }
         let mut tx = stored(&raw, id)?;
         if tx.is_none() && kind == "descriptor" {
-            tx = historical_tx(conn, &workspace, &profile, &wallet, &config_json, &net, id)?;
+            tx = historical_tx(
+                conn,
+                &workspace,
+                &profile,
+                &wallet,
+                &config_json,
+                &chain_network,
+                id,
+            )?;
         }
         let source = if let Some(tx) = tx {
             Source::Local(tx)
         } else if let Some((backends, gate)) = grant.filter(|_| lookup.is_some()) {
-            let Some(backend) = own_server(conn, backends, &kind, &config_json, &config, &net)
+            let Some(backend) =
+                own_server(conn, backends, &kind, &config_json, &config, &chain_network)
             else {
                 return Ok(None);
             };
@@ -72,9 +81,9 @@ pub fn inspect(conn: &Connection, args: &Value, grant: Option<(&Config, &Gate)>)
         } else {
             return Ok(None);
         };
-        Ok(Some((source, net, raw)))
+        Ok(Some((source, chain_network, raw)))
     })?;
-    let Some((source, net, raw)) = observation else {
+    let Some((source, chain_network, raw)) = observation else {
         return Ok(json!({"supported":false}));
     };
     // Drop the database snapshot before connecting. The server sees only
@@ -82,7 +91,7 @@ pub fn inspect(conn: &Connection, args: &Value, grant: Option<(&Config, &Gate)>)
     let (tx, remote) = match source {
         Source::Local(tx) => (tx, false),
         Source::Electrum(backend, gate) => {
-            let Ok(hex) = fetch(&backend, gate, &net, id) else {
+            let Ok(hex) = fetch(&backend, gate, &chain_network, id) else {
                 return Ok(json!({"supported":false, "reason":"electrum_failed"}));
             };
             (decode(&hex)?, true)
@@ -105,7 +114,7 @@ pub fn inspect(conn: &Connection, args: &Value, grant: Option<(&Config, &Gate)>)
             return Err(stale());
         }
     }
-    let mut data = json!({"supported":true,"row":row,"network":net,"txid":id.to_string(),
+    let mut data = json!({"supported":true,"row":row,"network":chain_network,"txid":id.to_string(),
             "wtxid":witness,"transaction_hex":encode::serialize_hex(&tx)});
     if remote {
         data["source"] = json!("wallet_electrum");
@@ -121,7 +130,7 @@ fn historical_tx(
     profile: &str,
     wallet: &str,
     config_json: &str,
-    net: &str,
+    chain_network: &str,
     id: Txid,
 ) -> Result<Option<Transaction>> {
     let observer = observer_state::instance_id(wallet, wallet, "descriptor:default");
@@ -131,15 +140,21 @@ fn historical_tx(
          WHERE id=?1 AND workspace_id=?2 AND profile_id=?3
            AND source_wallet_id=?4 AND logical_wallet_id=?4 AND source_key='descriptor:default'
            AND observer_kind='bdk' AND state_version=1 AND chain='bitcoin' AND network=?5",
-            params![observer, workspace, profile, wallet, net],
+            params![observer, workspace, profile, wallet, chain_network],
             |r| r.get(0),
         )
         .optional()
         .map_err(database_error)?;
     let Some(state) = state else { return Ok(None) };
     let instance = network::binding(conn, profile)?.and_then(|(_, instance)| instance);
-    let loaded = checked_config(conn, profile, config_json, net, instance.as_deref())
-        .and_then(|config| restore(&state, net, &config));
+    let loaded = checked_config(
+        conn,
+        profile,
+        config_json,
+        chain_network,
+        instance.as_deref(),
+    )
+    .and_then(|config| restore(&state, chain_network, &config));
     match loaded {
         Ok(w) => Ok(w.tx_graph().get_tx(id).map(|tx| (*tx).clone())),
         Err(e) if e.code == "draft_unsupported" => Ok(None),
@@ -153,7 +168,7 @@ fn own_server(
     kind: &str,
     config_json: &str,
     config: &Value,
-    net: &str,
+    chain_network: &str,
 ) -> Option<Value> {
     if !matches!(kind, "address" | "descriptor" | "xpub")
         || [
@@ -172,15 +187,16 @@ fn own_server(
     if backend["kind"] != "electrum"
         || backend["infrastructure_owner"] != "self"
         || backend["chain"].as_str().unwrap_or("bitcoin") != "bitcoin"
-        || kassiber_custody::evidence::network("bitcoin", &backend["network"]).ok()? != net
+        || kassiber_custody::evidence::network("bitcoin", &backend["network"]).ok()?
+            != chain_network
     {
         return None;
     }
     Some(backend)
 }
 
-fn fetch(backend: &Value, gate: &Gate, net: &str, id: Txid) -> Result<Value> {
-    let expected = genesis::hash("bitcoin", net).ok_or_else(stale)?;
+fn fetch(backend: &Value, gate: &Gate, chain_network: &str, id: Txid) -> Result<Value> {
+    let expected = genesis::hash("bitcoin", chain_network).ok_or_else(stale)?;
     let deadline = Instant::now() + Duration::from_secs(6);
     let backend = Backend::new(backend, true)?;
     let consent = Consent::narrowly_scoped(backend.request());

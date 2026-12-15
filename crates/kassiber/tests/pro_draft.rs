@@ -83,13 +83,13 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     sweep["send_max"] = json!(true);
     sweep["additional"] = json!([args["outpoint"].as_str().unwrap().replace(":0", ":1")]);
     let quote = ask(&desk, &sweep);
-    let net = &quote["data"];
-    assert_eq!(net["input_sat"], 250000, "{quote}");
+    let payout = &quote["data"];
+    assert_eq!(payout["input_sat"], 250000, "{quote}");
     assert_eq!(
-        net["amount_sat"].as_u64().unwrap() + net["fee_sat"].as_u64().unwrap(),
+        payout["amount_sat"].as_u64().unwrap() + payout["fee_sat"].as_u64().unwrap(),
         250000
     );
-    assert_eq!(net["change_sat"], 0);
+    assert_eq!(payout["change_sat"], 0);
     let review = ask(&desk, &args);
     assert_eq!(review["kind"], "ui.wallets.draft", "{review}");
     let review = &review["data"];
