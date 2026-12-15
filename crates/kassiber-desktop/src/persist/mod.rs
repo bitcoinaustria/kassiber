@@ -451,7 +451,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
 }
 
 /// Comparing typed preferences avoids rebuilding a JSON tree on every animation tick.
-/// Only the worker and the final close path need to serialize them.
+/// Only saves need to serialize them.
 #[derive(PartialEq)]
 struct Document {
     prefs: UiPrefs,
@@ -476,6 +476,23 @@ fn document(app: &App, store: &mut Store, clock: Option<f64>) -> Document {
     Document {
         prefs,
         window: store.window,
+    }
+}
+
+impl UiPrefs {
+    /// An unexpected stop after a settled edit must not restore an older policy.
+    fn policy_changed(&self, old: &Self) -> bool {
+        self.lock != old.lock
+            || self.permission_mode != old.permission_mode
+            || self.chat_modes != old.chat_modes
+            || self.tool_profiles != old.tool_profiles
+            || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
+            || self.privacy != old.privacy
+            || self.hide_on_unlock != old.hide_on_unlock
+            || self.hide_on_screen_share != old.hide_on_screen_share
+            || self.clear_clipboard != old.clear_clipboard
+            || self.exclude_unencrypted_backups != old.exclude_unencrypted_backups
+            || self.desktop_notifications != old.desktop_notifications
     }
 }
 
@@ -538,22 +555,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if std::mem::take(&mut store.adopt_first) {
         store.written = Some(Arc::new(doc));
         store.pending = None;
-    } else if store.written.is_none() {
-        store.submit(doc);
     } else if store.written.as_deref() == Some(&doc) {
         store.pending = None;
-    } else {
+    } else if let Some(previous) = store.written.as_deref() {
         let due = match &store.pending {
             Some((pending, due)) if *pending == doc => *due,
             _ => app.clock + DEBOUNCE,
         };
-        // A settled lock policy must be on disk before the UI proceeds.
-        if app.clock >= due
-            && store
-                .written
-                .as_ref()
-                .is_some_and(|prev| prev.prefs.lock != doc.prefs.lock)
-        {
+        if app.clock >= due && doc.prefs.policy_changed(&previous.prefs) {
             store.flush_latest(doc);
         } else if app.clock >= due && store.writing.is_none() {
             store.submit(doc);
@@ -561,6 +570,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             store.pending = Some((doc, due));
             tx.wake_after(Duration::from_secs_f64((due - app.clock).max(0.02)));
         }
+    } else {
+        store.submit(doc);
     }
     app.persist = store;
     false
@@ -798,16 +809,23 @@ mod tests {
         assert!(app.persist.pending.is_none());
         flush(&mut app);
         assert!(!path.exists());
+        let mut settle = |app: &mut App| {
+            poll(app, &mut tx);
+            assert!(app.persist.pending.is_some());
+            app.clock += DEBOUNCE + 0.1;
+            poll(app, &mut tx);
+            assert!(app.persist.writing.is_none());
+            UiPrefs::read(&file::read(&path).unwrap())
+        };
         app.wallets.list.sort = None;
         app.settings.prefs.lock_on_close = true;
-        poll(&mut app, &mut tx);
-        assert!(app.persist.pending.is_some());
-        app.clock += DEBOUNCE + 0.1;
-        poll(&mut app, &mut tx);
-        assert!(app.persist.writing.is_none());
-        let saved = UiPrefs::read(&file::read(&path).unwrap());
+        let saved = settle(&mut app);
         assert!(saved.lock.lock_on_close);
         assert_eq!(saved.table_sorts["wallets"], None);
+        app.settings.prefs.permission_mode = "approval";
+        assert_eq!(settle(&mut app).permission_mode, "approval");
+        app.settings.prefs.explorer_fallbacks_allowed = false;
+        assert!(!settle(&mut app).explorer_fallbacks_allowed);
     }
 
     #[test]
