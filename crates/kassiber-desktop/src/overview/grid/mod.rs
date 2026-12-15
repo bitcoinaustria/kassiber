@@ -342,7 +342,7 @@ pub fn tile(
             h - frame::pad_top(tk) - frame::pad_bottom(tk),
             cx.layout_size("btc-activity").map(|m| m[1]),
         ));
-        return shell.child(crate::chart::view(app, cx, tk, s, layer));
+        return shell.child(crate::chart::view(app, cx, tk, s, tk.card, layer));
     }
     let x = super::holdings_model::Extras::parse(app.read("ui.overview.snapshot"));
     let body = match id {

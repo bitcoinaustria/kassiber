@@ -862,6 +862,7 @@ mod tests {
                 vis: app.chart.vis,
                 active: None,
                 cur: "EUR",
+                backing: tk.card,
             };
             super::event_card(&c, m, super::MAX_ROWS).key("card")
         })

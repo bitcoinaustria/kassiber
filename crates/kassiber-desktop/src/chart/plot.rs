@@ -93,6 +93,40 @@ pub fn dashed(points: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
+/// `color` composited over the opaque `bg` it is drawn on, as one opaque colour.
+///
+/// Rune draws an opaque polyline as GPU segment instances but expands a translucent one on the
+/// CPU into a single non-overlapping triangulation (`expand_stroke` → `triangulate_compound`).
+/// For a series of a few thousand points (the dotted price line, or any series the legend
+/// dims) that took up to a second a frame and made the Overview lag on every hover. Blending
+/// here, in the sRGB-encoded space Rune's windows composite in, keeps the series' look; where
+/// two series cross, the later one now covers the earlier instead of letting it show through.
+pub fn over_card(color: Color, bg: Color) -> Color {
+    fn encode(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    }
+    fn decode(c: f32) -> f32 {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let a = color.a.clamp(0.0, 1.0);
+    let ch = |top: f32, under: f32| decode(encode(top) * a + encode(under) * (1.0 - a));
+    Color {
+        r: ch(color.r, bg.r),
+        g: ch(color.g, bg.g),
+        b: ch(color.b, bg.b),
+        a: 1.0,
+    }
+}
+
 fn stroke_dashed(
     mut s: Shape,
     pts: &[[f32; 2]],
@@ -163,6 +197,8 @@ pub struct Ctx<'a> {
     pub vis: Visible,
     pub active: Option<SeriesKey>,
     pub cur: &'a str,
+    /// The opaque colour behind the plot, which its lines are composited over.
+    pub backing: Color,
 }
 
 /// The series the plot draws: the fiat ones only when the history has a fiat figure (no rate
@@ -400,7 +436,7 @@ pub fn plot(
             &step_after(&xy),
             None,
             c.width(SeriesKey::PortfolioValue, 2.15, 3.0),
-            col,
+            over_card(col, c.backing),
         );
     }
     if c.vis.price {
@@ -414,7 +450,7 @@ pub fn plot(
             &xy,
             Some((3.0, 5.0)),
             c.width(SeriesKey::Price, 1.6, 2.4),
-            col,
+            over_card(col, c.backing),
         );
     }
     if c.vis.basis {
@@ -425,7 +461,7 @@ pub fn plot(
             &step_after(&xy),
             Some((5.0, 5.0)),
             c.width(SeriesKey::Basis, 2.0, 3.0),
-            col,
+            over_card(col, c.backing),
         );
     }
     if c.vis.primary {
@@ -436,7 +472,7 @@ pub fn plot(
             &step_after(&xy),
             None,
             c.width(SeriesKey::Primary, 2.5, 3.0),
-            col,
+            over_card(col, c.backing),
         );
     }
 

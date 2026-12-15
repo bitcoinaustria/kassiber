@@ -670,7 +670,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, ws: &str, layer: &mut Vec<El>)
             || !snap.txs.is_empty()
             || !snap.activity_txs.is_empty())
     {
-        out = out.child(crate::chart::view(app, cx, tk, snap, layer));
+        out = out.child(crate::chart::view(app, cx, tk, snap, tk.background, layer));
     }
     if let Some(rs) = s.recent.as_deref()
         && let Some(table) = recent_table(app, tk, d, rs)

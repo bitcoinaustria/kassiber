@@ -8,7 +8,7 @@
 //! the plot following every frame; a plot zoom or pan moves the window; the range chips put it
 //! at their period, and Reset zoom or a double-click returns it there.
 
-use rune::{Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, canvas, el, row, text};
+use rune::{Color, Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, canvas, el, row, text};
 
 use super::data::{BRUSH_MIN_WINDOW_MS, DAY_MS, Win};
 use super::interact::pan_win;
@@ -16,6 +16,9 @@ use super::{BrushDrag, BrushPart, Geo, View, strings};
 use crate::app::App;
 use crate::format::Day;
 use crate::theme::Tk;
+
+/// The navigator track's muted tint.
+const TRACK_TINT: f32 = 0.28;
 
 /// The navigator's height, the same in the card and the full-window chart.
 pub const H: f32 = 36.0;
@@ -188,7 +191,7 @@ impl Nav {
 }
 
 /// The navigator: track, mini line, window and limiters.
-pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
+pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing: Color) -> El {
     let v = view as usize;
     let key = if view == View::Expanded {
         "chart-brush-x"
@@ -258,12 +261,18 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
             line.push([tw, y]);
         }
     }
+    // Opaque, or Rune triangulates the whole line on the CPU each frame (`plot::over_card`):
+    // composited over the track's tint on the surface behind it.
+    let track_bg = super::plot::over_card(tk.muted.alpha(TRACK_TINT), backing);
     shape = shape.stroke_with(
         line,
         false,
         1.0,
         rune::LineCap::Butt,
-        tk.chart_btc.alpha(0.55),
+        super::plot::over_card(
+            tk.chart_btc.alpha(0.55),
+            super::plot::over_card(area, track_bg),
+        ),
     );
     let mut labels: Vec<El> = Vec::new();
     let scale_ink = tk.muted_fg.alpha(0.75);
@@ -317,7 +326,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         .absolute(x0, 0.0)
         .size(tw, H)
         .radius(RADIUS)
-        .fill(tk.muted.alpha(0.28))
+        .fill(tk.muted.alpha(TRACK_TINT))
         .border(1.0, tk.border)
         .clip_rounded(RADIUS)
         .inert()

@@ -788,10 +788,19 @@ pub fn on_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// The compact card on the Overview; the expanded dialog mounts into `layer`.
-pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, layer: &mut Vec<El>) -> El {
+/// `backing` is the opaque colour the compact chart sits on (the Overview card, a page): its lines are
+/// composited over it (`plot::over_card`).
+pub fn view(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    s: &Snapshot,
+    backing: Color,
+    layer: &mut Vec<El>,
+) -> El {
     let has_data =
         !s.portfolio_series.is_empty() || with_cache(&app.chart, s, |c| !c.events.is_empty());
-    let card = card(app, cx, tk, s, View::Compact, has_data, layer);
+    let card = card(app, cx, tk, s, View::Compact, has_data, backing, layer);
     if app.chart.expanded {
         let mut inner: Vec<El> = Vec::new();
         let dialog = expanded::dialog(app, cx, tk, s, has_data, &mut inner);
@@ -801,6 +810,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, layer: &mut Vec<
     card
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn card(
     app: &App,
     cx: &mut Cx<App>,
@@ -808,6 +818,7 @@ pub(crate) fn card(
     s: &Snapshot,
     view: View,
     has_data: bool,
+    backing: Color,
     layer: &mut Vec<El>,
 ) -> El {
     let expanded = view == View::Expanded;
@@ -901,6 +912,7 @@ pub(crate) fn card(
         vis: plot::drawn_series(app.chart.vis, g.has_fiat),
         active: app.chart.active,
         cur: &cur,
+        backing,
     };
     let hover = app.chart.hover[view as usize];
     // The hover card lives in the window layer, beside the pointer: what it needs measured.
@@ -938,7 +950,7 @@ pub(crate) fn card(
     }
     let mut block = col().w_full().min_w(0.0).child(plot_el);
     if brush_on {
-        block = block.child(brush::brush(app, cx, tk, &g, view));
+        block = block.child(brush::brush(app, cx, tk, &g, view, backing));
     }
     let toolbar = toolbar::toolbar(app, tk, &g, view, layer);
     let body = if expanded {
