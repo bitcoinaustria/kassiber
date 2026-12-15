@@ -5,6 +5,8 @@
 //! The shared `model::Connection` keeps only what the Overview needs, so this area parses the
 //! raw snapshot reply (`app.read("ui.overview.snapshot")`) itself.
 
+use std::rc::Rc;
+
 use rune::Color;
 use serde_json::Value;
 
@@ -366,13 +368,45 @@ pub fn source_format_label(fmt: &str) -> Option<&'static str> {
     })
 }
 
-/// Every connection of the current overview snapshot (raw reply), in the daemon's order.
-pub fn all(app: &App) -> Vec<Conn> {
-    app.read("ui.overview.snapshot")
+/// Cached parsed connections from the raw `ui.overview.snapshot` reply.
+#[derive(Default)]
+pub(crate) struct Cache {
+    key: Option<(u64, bool)>,
+    conns: Rc<Vec<Conn>>,
+    #[cfg(test)]
+    pub(crate) parse_count: usize,
+}
+
+/// Every connection of the current overview snapshot (raw reply), cached across frames until the
+/// snapshot read or demo freeze flag changes.
+pub fn cached_all(app: &App) -> Rc<Vec<Conn>> {
+    let key = (
+        app.reads.revision("ui.overview.snapshot"),
+        crate::wallets::coverage::frozen(app),
+    );
+    let mut cache = app.wallets.conn_cache.borrow_mut();
+    if cache.key == Some(key) {
+        return Rc::clone(&cache.conns);
+    }
+    let parsed: Vec<Conn> = app
+        .read("ui.overview.snapshot")
         .and_then(|d| d.get("connections"))
         .and_then(Value::as_array)
         .map(|a| a.iter().map(|v| shown(app, v)).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let conns = Rc::new(parsed);
+    cache.key = Some(key);
+    cache.conns = Rc::clone(&conns);
+    #[cfg(test)]
+    {
+        cache.parse_count += 1;
+    }
+    conns
+}
+
+/// Every connection of the current overview snapshot (raw reply), in the daemon's order.
+pub fn all(app: &App) -> Vec<Conn> {
+    (*cached_all(app)).clone()
 }
 
 /// A snapshot row as this book shows it: in the demo, coverage as of the sample's end
@@ -389,12 +423,7 @@ fn shown(app: &App, v: &Value) -> Conn {
 
 /// The connection with `id`, from the current snapshot.
 pub fn find(app: &App, id: &str) -> Option<Conn> {
-    app.read("ui.overview.snapshot")?
-        .get("connections")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
-        .map(|v| shown(app, v))
+    cached_all(app).iter().find(|c| c.id == id).cloned()
 }
 
 /// The raw overview snapshot (`data`), if loaded.

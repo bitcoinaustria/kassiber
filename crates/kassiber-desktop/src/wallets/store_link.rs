@@ -136,8 +136,7 @@ fn settlement(method: &str) -> &'static str {
 fn stores(app: &App) -> Vec<Group> {
     app.wallets
         .list
-        .groups
-        .as_ref()
+        .groups()
         .map(groups::parse)
         .unwrap_or_default()
 }

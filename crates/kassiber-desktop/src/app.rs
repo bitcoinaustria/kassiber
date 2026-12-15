@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -200,6 +201,63 @@ pub struct Reply {
     pub elapsed: Duration,
 }
 
+/// A successful reply must be readable by kind while it is being dispatched. Share
+/// the same allocation with the handlers, even for an entire book's activity history.
+#[derive(Default)]
+pub struct ReadCache {
+    map: HashMap<String, (u64, Rc<Reply>)>,
+    generation: u64,
+}
+
+impl ReadCache {
+    /// Each kind has its own revision. Zero always means the reply is absent.
+    pub fn revision(&self, kind: &str) -> u64 {
+        self.map.get(kind).map_or(0, |(rev, _)| *rev)
+    }
+
+    pub fn get(&self, kind: &str) -> Option<&Reply> {
+        self.map.get(kind).map(|(_, r)| r.as_ref())
+    }
+
+    pub fn insert(&mut self, kind: String, reply: Reply) {
+        self.insert_rc(kind, Rc::new(reply));
+    }
+
+    pub(crate) fn insert_rc(&mut self, kind: String, reply: Rc<Reply>) {
+        self.generation += 1;
+        self.map.insert(kind, (self.generation, reply));
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    pub fn contains_key(&self, kind: &str) -> bool {
+        self.map.contains_key(kind)
+    }
+
+    pub fn remove(&mut self, kind: &str) -> Option<Reply> {
+        self.map.remove(kind).map(|(_, r)| Rc::unwrap_or_clone(r))
+    }
+
+    // Scene fixtures can edit the cached copy without changing an in-flight reply.
+    pub fn get_mut(&mut self, kind: &str) -> Option<&mut Reply> {
+        let (rev, reply) = self.map.get_mut(kind)?;
+        self.generation += 1;
+        *rev = self.generation;
+        Some(Rc::make_mut(reply))
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Reply> {
+        self.generation += 1;
+        let generation = self.generation;
+        self.map.values_mut().map(move |(rev, reply)| {
+            *rev = generation;
+            Rc::make_mut(reply)
+        })
+    }
+}
+
 /// Data loading state of one read.
 #[derive(Clone, Debug, Default)]
 pub enum Load<T> {
@@ -248,7 +306,7 @@ pub struct App {
     /// request_id → (tag, kind, sent at).
     pub pending: HashMap<String, (&'static str, String, Instant)>,
     /// Latest successful reply per kind (`ui.review.badges`, `ui.profiles.snapshot`, …).
-    pub reads: HashMap<String, Reply>,
+    pub reads: ReadCache,
     pub overview: Load<Snapshot>,
     pub badges: Option<Badges>,
     pub prefs: Prefs,
@@ -544,7 +602,7 @@ impl App {
             daemon_error,
             daemon_ready: None,
             pending: HashMap::new(),
-            reads: HashMap::new(),
+            reads: ReadCache::default(),
             overview: Load::Idle,
             badges: None,
             prefs: Prefs::default(),
@@ -1222,13 +1280,14 @@ impl App {
             self.encrypted = reply.data["database_encrypted"] == true;
         }
         self.on_reply(tag, &reply);
+        let reply = Rc::new(reply);
         // Packages and page results live only in the open extension screen.
         if reply.error.is_none() && tag != "app.revision" && !kind.starts_with("ui.extensions.") {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
-            self.reads.insert(kind, reply.clone());
+            self.reads.insert_rc(kind, Rc::clone(&reply));
         }
         crate::shell::on_reply(self, tag, &reply);
         crate::overview::on_reply(self, tag, &reply);
