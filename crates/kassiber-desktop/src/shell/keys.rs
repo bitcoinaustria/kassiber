@@ -18,7 +18,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     if app.locked {
-        return false;
+        return super::overlays::on_lock_key(app, ev);
     }
     match &ev.key {
         Key::Escape if app.shell.donate_confirm => {

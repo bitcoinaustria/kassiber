@@ -395,7 +395,7 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
     if opacity <= 0.0 {
         return None;
     }
-    const MARK_CELL: f32 = 4.0;
+    const MARK_CELL: f32 = crate::shell::overlays::LOCK_MARK_CELL;
     let mark_w = crate::shell::wordmark::COLUMNS as f32 * MARK_CELL;
     let mark_h = crate::shell::wordmark::ROWS as f32 * MARK_CELL;
     let (mx, my) = match app.dawn.mark {
