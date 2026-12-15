@@ -978,3 +978,29 @@ fn technical_details_show_lookup_information_only_when_needed() {
         );
     }
 }
+
+#[test]
+fn graphless_lookup_exposes_its_targets_before_consent() {
+    use serde_json::json;
+    fn render(a: &App, cx: &mut rune::Cx<App>) -> El {
+        let record =
+            json!({"id":"row","chain":"bitcoin","network":"main","explorerId":"ab".repeat(32)});
+        col().children(super::section(a, cx, &a.tk(), &record, &mut Vec::new()))
+    }
+    let size = (640., 600.);
+    let spec = rune::AppSpec::new("Details", size, crate::app::tests::quiet_app, render);
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        let p = Payload::parse(&json!({"supportLevel":"graphless"})).unwrap();
+        super::scene_local(a, "row", Entry::Ready(std::rc::Rc::new(p)));
+    });
+    rt.frame(1. / 60.);
+    rt.click("graph-tech-toggle");
+    rt.frame(1. / 60.);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("graph-src-lookup"))
+    );
+    assert!(rt.state.sent.is_empty());
+}

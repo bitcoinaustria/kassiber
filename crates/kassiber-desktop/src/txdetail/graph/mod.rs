@@ -698,11 +698,21 @@ fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
 }
 
 /// The header actions apply to the open transaction, even when the graph shows another swap leg.
-pub(super) fn analysis_action(app: &App, tk: &Tk, record_id: &str) -> Option<El> {
+pub(super) fn analysis_action(app: &App, tk: &Tk, record: &Value) -> Option<El> {
+    let record_id = record["id"].as_str()?;
     let (entry, _, _) = pick(&app.graph, record_id, app.graph.public_for(record_id));
     let Entry::Ready(payload) = entry? else {
         return None;
     };
+    // A book row can carry Bitcoin as its default chain even for a Lightning payment hash.
+    if !payload.drawable()
+        && !matches!(
+            record["paymentMethod"].as_str(),
+            Some("On-chain" | "Liquid")
+        )
+    {
+        return None;
+    }
     let tx = payload.transaction.as_ref()?;
     let chain = tx.chain.as_deref()?;
     let network = tx.network.as_deref()?;
@@ -726,6 +736,30 @@ pub(super) fn analysis_action(app: &App, tk: &Tk, record_id: &str) -> Option<El>
         )
         .on_press(move |a: &mut App| a.navigate(&href)),
     )
+}
+
+#[test]
+fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
+    let mut app = crate::app::tests::quiet_app();
+    let hash = "ab".repeat(32);
+    let payload = Payload::parse(&json!({
+        "transaction":{"externalId":hash,"chain":"bitcoin","network":"main"},
+        "supportLevel":"graphless"
+    }))
+    .unwrap();
+    scene_local(&mut app, "row", Entry::Ready(Rc::new(payload)));
+    for (method, available) in [
+        ("Lightning", false),
+        ("Exchange", false),
+        ("On-chain", true),
+    ] {
+        let record = json!({"id":"row","chain":"bitcoin","explorerId":hash,"paymentMethod":method});
+        assert_eq!(
+            analysis_action(&app, &app.tk(), &record).is_some(),
+            available,
+            "{method}"
+        );
+    }
 }
 
 /// The graph card with its sources fold, or None when the record has no graph and nothing on
@@ -863,9 +897,8 @@ pub fn section(
                 && !lookup_failed
                 && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
             if quiet {
-                // No graph, nothing to fix: no card, no "No graph for this source", no sources
-                // fold, no Chain Analysis link and none of the graph's own warnings (ownership
-                // marks, partial values: nothing to say without a graph). An on-chain row whose
+                // A graphless row needs no graph card. Keep the lookup targets inspectable
+                // before the user authorizes an offered request. An on-chain row whose
                 // graph the wallet's backend fills in on open shows nothing either; only when
                 // that can't happen does one line say why: offline mode (no button: it would be
                 // disabled), or no backend of the wallet's own (what "Look up on-chain" would
@@ -900,6 +933,9 @@ pub fn section(
                             .children(note)
                             .children(offer.then(lookup)),
                     );
+                }
+                if offer && !plain {
+                    out = out.children(sources::technical_details(&c, record, &sh, &state, true));
                 }
                 return Some(out);
             }

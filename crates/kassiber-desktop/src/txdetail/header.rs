@@ -354,7 +354,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     let mut actions = Vec::new();
     #[cfg(feature = "pro")]
     actions.extend(super::bump::action(app, tk, o));
-    actions.extend(super::graph::analysis_action(app, tk, s(r, "id")));
+    actions.extend(super::graph::analysis_action(app, tk, r));
     if !actions.is_empty() {
         top = top.child(row().grow(1.)).child(
             row()

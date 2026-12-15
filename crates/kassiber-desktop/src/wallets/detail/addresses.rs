@@ -315,7 +315,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
         .child(
             crate::ui::button::icon_button(
                 tk,
-                &format!("wa-jump-{branch}"),
+                format!("wa-jump-{branch}"),
                 Variant::Outline,
                 tk.r(2.1),
                 &I::ARROW_RIGHT,
@@ -328,7 +328,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
         tools = tools.child(
             crate::ui::button::icon_button(
                 tk,
-                &format!("wa-csv-{branch}"),
+                format!("wa-csv-{branch}"),
                 Variant::Ghost,
                 tk.r(2.1),
                 &I::FILE_DOWN,
