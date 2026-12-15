@@ -222,7 +222,7 @@
   {
     "id": "metadata-revert-forward-append",
     "file": "crates/transactions/src/metadata/history.rs",
-    "find": "append_fields(conn, scope, &tx, &changes, &source, reason)",
+    "find": "append_fields(conn, scope, &tx, &changes, &source, reason, true)",
     "replace": "Ok(event.to_owned())",
     "expect_failing": [
       "reverts_append_one_forward_event_and_repeating_is_a_noop"
@@ -232,8 +232,8 @@
   {
     "id": "metadata-revert-grouped-source",
     "file": "crates/transactions/src/metadata/history.rs",
-    "find": "append_fields(conn, scope, &tx, &changes, &source, reason)",
-    "replace": "append_fields(conn, scope, &tx, &changes, \"cli\", reason)",
+    "find": "append_fields(conn, scope, &tx, &changes, &source, reason, true)",
+    "replace": "append_fields(conn, scope, &tx, &changes, \"cli\", reason, true)",
     "expect_failing": [
       "grouped_revert_restores_tax_pricing_tags_and_rolls_back_invalidation_failure"
     ],

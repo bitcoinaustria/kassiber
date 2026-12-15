@@ -592,8 +592,8 @@
   {
     "id": "D-preview-encrypted",
     "file": "crates/backup/src/desktop.rs",
-    "find": "if kassiber_paths::looks_like_plaintext(&db)",
-    "replace": "if !kassiber_paths::looks_like_plaintext(&db)",
+    "find": "if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)?",
+    "replace": "if !kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)?",
     "expect_failing": [
       "preview_validates_encryption_integrity_summaries_counts_and_redaction"
     ],
@@ -632,8 +632,8 @@
   {
     "id": "D-preview-book-count",
     "file": "crates/backup/src/desktop.rs",
-    "find": "SELECT count(*) FROM profiles",
-    "replace": "SELECT count(*)+1 FROM profiles",
+    "find": "\"SELECT count(*) FROM profiles\"",
+    "replace": "\"SELECT count(*)+1 FROM profiles\"",
     "expect_failing": [
       "preview_validates_encryption_integrity_summaries_counts_and_redaction"
     ],
@@ -1012,8 +1012,8 @@
   {
     "id": "D-preview-count-only",
     "file": "crates/backup/src/desktop.rs",
-    "find": "                            \"attachments_files\",\n                        )\n                        .cloned()",
-    "replace": "                            \"incorrect_count\",\n                        )\n                        .cloned()",
+    "find": "get(&preview.imported.manifest, \"entries\").unwrap_or(&Value::Null),\n                    \"attachments_files\"",
+    "replace": "get(&preview.imported.manifest, \"entries\").unwrap_or(&Value::Null),\n                    \"incorrect_count\"",
     "expect_failing": [
       "preview_validates_encryption_integrity_summaries_counts_and_redaction"
     ],
