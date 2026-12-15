@@ -244,7 +244,7 @@ mod tests {
 
     const KIND: &str = "ui.overview.snapshot";
 
-    fn large(app: &mut App) -> (String, mpsc::Receiver<()>) {
+    fn large(app: &mut App, price: u32) -> (String, mpsc::Receiver<()>) {
         let (wake, ready) = mpsc::channel();
         app.set_waker(Arc::new(move || {
             let _ = wake.send(());
@@ -254,7 +254,12 @@ mod tests {
             json!({"id":"old", "date":"2026-03-01", "amountSat":100, "balanceBtc":1});
             MIN_ROWS
         ];
-        answer(app, &id, KIND, json!({"priceEur": 1, "activityTxs":rows}));
+        answer(
+            app,
+            &id,
+            KIND,
+            json!({"priceEur": price, "activityTxs":rows}),
+        );
         (id, ready)
     }
 
@@ -264,7 +269,7 @@ mod tests {
         let (send, recv) = mpsc::sync_channel(2);
         drop(recv);
         app.worker.queue = Some(send);
-        let (id, ready) = large(&mut app);
+        let (id, ready) = large(&mut app, 1);
         app.pump();
         assert!(app.worker.waiting(&id));
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -276,7 +281,7 @@ mod tests {
     #[test]
     fn preparing_keeps_tag_order_and_survives_a_later_daemon_exit() {
         let mut app = quiet_app();
-        let (first, ready) = large(&mut app);
+        let (first, ready) = large(&mut app, 1);
         app.meta.get_mut(&first).unwrap().pgen = 7;
         let second = inject(&mut app, KIND, "app.overview");
         answer(&mut app, &second, KIND, json!({"priceEur": 2}));
@@ -295,8 +300,11 @@ mod tests {
     #[test]
     fn reset_discards_even_a_completed_but_unpolled_snapshot() {
         let mut app = quiet_app();
-        let (id, ready) = large(&mut app);
+        let (id, ready) = large(&mut app, 1);
+        let later = inject(&mut app, KIND, "app.overview");
+        answer(&mut app, &later, KIND, json!({"priceEur": 2}));
         app.pump();
+        assert!(app.parked.contains_key(&later));
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
         app.reset_book_state();
         app.pump();
@@ -304,6 +312,7 @@ mod tests {
         assert!(app.snapshot().is_none());
         assert!(app.read(KIND).is_none());
         assert!(!app.orphaned.contains_key(&id));
+        assert!(!app.orphaned.contains_key(&later));
     }
 
     #[test]
@@ -311,7 +320,7 @@ mod tests {
         let mut app = quiet_app();
         app.cycle.phase = Phase::Refetch;
         app.cycle.holding = true;
-        let (_, ready) = large(&mut app);
+        let (_, ready) = large(&mut app, 1);
         app.pump();
         assert_eq!(app.cycle.phase, Phase::Refetch);
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -329,7 +338,7 @@ mod tests {
     fn expanded_chart_is_prepared_during_refresh_when_open() {
         let mut app = quiet_app();
         app.chart.expanded = true;
-        let (_, ready) = large(&mut app);
+        let (_, ready) = large(&mut app, 1);
         app.pump();
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
         app.pump();
@@ -354,23 +363,12 @@ mod tests {
         }
 
         let mut app = quiet_app();
-        // First job wakes with a panicking waker.
-        let (seen_wake, wake_rx) = mpsc::channel();
+        let (_, wake_rx) = large(&mut app, 10);
+        let wake = app.worker.wake.take().unwrap();
         app.set_waker(Arc::new(move || {
-            let _ = seen_wake.send(());
+            wake();
             panic!("synthetic wake panic");
         }));
-        let first = inject(&mut app, KIND, "app.overview");
-        let rows = vec![
-            json!({"id":"old", "date":"2026-03-01", "amountSat":100, "balanceBtc":1});
-            MIN_ROWS
-        ];
-        answer(
-            &mut app,
-            &first,
-            KIND,
-            json!({"priceEur": 10, "activityTxs": rows}),
-        );
         app.pump();
         wake_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         app.pump();
@@ -380,7 +378,7 @@ mod tests {
         app.worker.retire(PanicOnDrop);
 
         // Worker must remain alive and serve another large overview reply cleanly.
-        let (second, ready) = large(&mut app);
+        let (second, ready) = large(&mut app, 1);
         app.pump();
         assert!(app.worker.waiting(&second));
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -391,14 +389,14 @@ mod tests {
     #[test]
     fn book_switch_cancels_in_flight_work_retires_old_state_and_serves_next_book() {
         let mut app = quiet_app();
-        let (first, ready1) = large(&mut app);
+        let (_, ready1) = large(&mut app, 1);
         app.pump();
         ready1.recv_timeout(Duration::from_secs(10)).unwrap();
         app.pump();
         assert_eq!(app.snapshot().unwrap().price_eur, 1.0);
 
         // Start a second refresh on book 1, then immediately switch books via begin_book_session.
-        let (stale, _ready_stale) = large(&mut app);
+        let (stale, _ready_stale) = large(&mut app, 1);
         app.pump();
         assert!(app.worker.waiting(&stale));
         app.begin_book_session();
@@ -407,33 +405,18 @@ mod tests {
         assert!(app.read(KIND).is_none());
 
         // New book loads cleanly on the same worker without hitting channel-full fallback.
-        let (wake, ready2) = mpsc::channel();
-        app.set_waker(Arc::new(move || {
-            let _ = wake.send(());
-        }));
-        let next_id = inject(&mut app, KIND, "app.overview");
-        let rows = vec![
-            json!({"id":"new", "date":"2026-04-01", "amountSat":200, "balanceBtc":2});
-            MIN_ROWS
-        ];
-        answer(
-            &mut app,
-            &next_id,
-            KIND,
-            json!({"priceEur": 42, "activityTxs": rows}),
-        );
+        let (next_id, ready2) = large(&mut app, 42);
         app.pump();
         assert!(app.worker.waiting(&next_id));
         ready2.recv_timeout(Duration::from_secs(10)).unwrap();
         app.pump();
         assert_eq!(app.snapshot().unwrap().price_eur, 42.0);
-        let _ = first;
     }
 
     #[test]
     fn lock_session_clears_book_state_immediately_and_stops_worker() {
         let mut app = quiet_app();
-        let (_, ready) = large(&mut app);
+        let (_, ready) = large(&mut app, 1);
         app.pump();
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
         app.pump();

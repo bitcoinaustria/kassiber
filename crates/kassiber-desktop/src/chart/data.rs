@@ -450,6 +450,7 @@ pub struct Ev {
     pub shares: Vec<(AFlow, f64)>,
     /// Share the underlying events with the series, in navigation order.
     pub members: Vec<Arc<Ev>>,
+    pub tooltip_rows: Box<[usize]>,
 }
 
 /// `TreasuryChartPoint`.
@@ -728,6 +729,7 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
                 count: 1,
                 shares: vec![],
                 members: vec![],
+                tooltip_rows: Box::default(),
             })),
         });
     }
@@ -957,6 +959,19 @@ fn merged(group: &[&Pt]) -> Pt {
     out.power_days = anchor.power_days;
     let a = anchor.ev.as_ref().unwrap();
     let mixed = group.iter().any(|p| p.ev.as_ref().unwrap().flow != a.flow);
+    // Rank only the rows a tooltip can display. Keep the members in navigation order.
+    let mut members: Vec<Arc<Ev>> = Vec::with_capacity(group.len());
+    let limit = super::tooltip::MAX_ROWS;
+    let mut top = Vec::with_capacity(limit.min(group.len()));
+    for p in group {
+        let ev = p.ev.as_ref().unwrap();
+        let rank = top.partition_point(|&i: &usize| !members[i].size.total_cmp(&ev.size).is_lt());
+        if rank < limit {
+            top.truncate(limit - 1);
+            top.insert(rank, members.len());
+        }
+        members.push(Arc::clone(ev));
+    }
     out.ev = Some(Arc::new(Ev {
         flow: dominant(group),
         size: group
@@ -984,10 +999,8 @@ fn merged(group: &[&Pt]) -> Pt {
         tx_id: None,
         count: group.len(),
         shares: if mixed { flow_shares(group) } else { vec![] },
-        members: group
-            .iter()
-            .map(|p| Arc::clone(p.ev.as_ref().unwrap()))
-            .collect(),
+        members,
+        tooltip_rows: top.into_boxed_slice(),
     }));
     out
 }
@@ -1098,6 +1111,13 @@ mod tests {
             .filter_map(|m| m.tx_id.as_deref())
             .collect();
         assert_eq!(ids, ["in", "out"]);
+        let mut many = vec![events[1]; 10];
+        many.push(events[0]);
+        let ranked = merged(&many);
+        assert_eq!(
+            &*ranked.ev.unwrap().tooltip_rows,
+            &[10, 0, 1, 2, 3, 4, 5, 6]
+        );
         assert_eq!(dot.members[0].counter.as_deref(), Some("Client"));
         assert_eq!(dot.members[1].counter.as_deref(), Some("Shop"));
         assert_eq!(

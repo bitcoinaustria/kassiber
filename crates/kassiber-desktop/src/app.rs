@@ -1564,11 +1564,10 @@ impl App {
         for id in ids {
             let (_, kind, _) = self.pending.remove(&id).expect("pending");
             let pgen = self.meta.remove(&id).map(|m| m.pgen).unwrap_or(0);
-            self.parked.remove(&id);
             if self.worker.waiting(&id) {
                 // Its terminal record has already arrived.
                 self.worker.cancel();
-            } else {
+            } else if self.parked.remove(&id).is_none() {
                 self.orphaned.insert(id, (kind, pgen));
             }
         }
@@ -1635,11 +1634,6 @@ impl App {
         self.assistant.tab_open = a.tab_open;
         self.assistant.surfaces = a.surfaces;
         self.assistant.front = a.front;
-        let old_assistant_msgs = if retire_async {
-            std::mem::take(&mut a.messages)
-        } else {
-            Vec::new()
-        };
         let (prefs, fx, open) = (
             std::mem::take(&mut self.settings.prefs),
             std::mem::take(&mut self.settings.fx),
@@ -1663,7 +1657,7 @@ impl App {
         self.chart.log_x = c.log_x;
         self.chart.fit = c.fit;
         self.chart.show_last = c.show_last;
-        let old_chart = retire_async.then(|| c.detach_caches());
+        let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
         let sh = &mut self.shell;
         sh.popup = None;
@@ -1688,7 +1682,7 @@ impl App {
             && (matches!(old_overview, Load::Ready(_))
                 || old_txs_count >= 256
                 || !old_reads.is_empty()
-                || !old_assistant_msgs.is_empty())
+                || !a.messages.is_empty())
         {
             self.worker.start();
             self.worker.retire((
@@ -1699,7 +1693,7 @@ impl App {
                 old_conns,
                 old_groups,
                 old_period,
-                old_assistant_msgs,
+                a.messages,
                 a.thread.take_markdown(),
             ));
         }

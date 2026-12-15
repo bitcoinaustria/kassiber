@@ -507,14 +507,6 @@ impl ChartUi {
             .is_some_and(|(k, _)| *k == expected)
     }
 
-    /// Detach cached chart series and uniquely-owned plot geometry for off-thread retirement.
-    pub(crate) fn detach_caches(&mut self) -> impl Send + use<> {
-        let old_geo = std::mem::take(self.geo.get_mut())
-            .map(|slot| slot.and_then(|(_, g)| Rc::try_unwrap(g).ok()));
-        let old_cache = self.cache.get_mut().take();
-        (old_cache, old_geo)
-    }
-
     /// Preserve the worker's revision, language and plot settings for validity checks.
     pub(crate) fn install(
         &mut self,
