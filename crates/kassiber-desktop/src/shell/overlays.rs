@@ -10,8 +10,8 @@ use crate::app::{App, ToastTone};
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
@@ -88,7 +88,7 @@ fn ink2(tk: &Tk) -> Color {
 /// book's own state, the Touch ID notes, and the ways out at the bottom.
 pub fn lock_screen(app: &App, tk: &Tk) -> El {
     const MARK_CELL: f32 = 4.0;
-    const FORM_W: f32 = super::wordmark::COLUMNS as f32 * MARK_CELL;
+    let form_w = super::wordmark::columns(app.prefs.experimental_pro) as f32 * MARK_CELL;
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
@@ -109,7 +109,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
 
     let mut form = col()
         .key("sh-lock-form")
-        .w(FORM_W)
+        .w(form_w)
         .items_center()
         .gap(tk.r(0.75));
     let main = if l.touch_submitting {
@@ -172,9 +172,8 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             .child(reveal)
             .children(touch_id_button(app, tk, busy))
             .child(submit);
-        let mut k = form_kit(tk);
-        k.c.text_faint = tk.muted_fg;
-        let mut input = TextInput::new(&l.passphrase)
+        let k = form_kit(tk);
+        let input = TextInput::new(&l.passphrase)
             .label(t("chrome:lock.passphrase"))
             .placeholder(t("chrome:lock.passphrase"))
             .height(tk.r(2.75))
@@ -192,9 +191,6 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             .on_submit(|a: &mut App, _tx: &mut rune::Tx| unlock(a))
             .build(&k)
             .key("sh-lock-passphrase");
-        if busy {
-            input = input.opacity(0.5);
-        }
         field(tk, input).w_full()
     } else {
         // A plaintext book: the app's primary button.
@@ -241,7 +237,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(tk.destructive)
                     .wrap_anywhere()
-                    .max_w(FORM_W - tk.r(1.5)),
+                    .max_w(form_w - tk.r(1.5)),
             ),
         None => {
             let mut b = row()
@@ -297,7 +293,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     };
     let center = col()
         .key("sh-lock-center")
-        .w(FORM_W)
+        .w(form_w)
         .items_center()
         .gap(tk.r(2.25))
         .py(tk.r(3.0))
@@ -391,7 +387,7 @@ fn book_name(app: &App) -> Option<String> {
 /// indeterminate "opening" bar has no frame to show in.
 pub fn import_root_screen(app: &App, tk: &Tk) -> El {
     const MARK_CELL: f32 = 4.0;
-    const MARK_WIDTH: f32 = super::wordmark::COLUMNS as f32 * MARK_CELL;
+    let mark_width = super::wordmark::columns(app.prefs.experimental_pro) as f32 * MARK_CELL;
     let error = app.onboarding.import_root_error.clone().unwrap_or_default();
     let header = col()
         .items_center()
@@ -419,7 +415,7 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
     // `LockError`: `flex items-start justify-center gap-1.5 text-xs leading-5 text-destructive`.
     let alert = row()
         .key("sh-import-root-error")
-        .w(MARK_WIDTH)
+        .w(mark_width)
         .gap(tk.r(0.375))
         .justify_center()
         .role("alert")
@@ -430,7 +426,7 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                 .color(tk.destructive)
                 .wrap_anywhere()
-                .max_w(MARK_WIDTH - tk.r(1.5)),
+                .max_w(mark_width - tk.r(1.5)),
         );
     let center = col()
         .key("sh-import-root-center")

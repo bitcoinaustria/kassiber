@@ -20,11 +20,12 @@ const TITLES: [&str; 4] = [
 ];
 
 pub(in crate::wallets) fn payment_active(a: &App) -> bool {
-    a.wallets
-        .detail
-        .draft
-        .as_ref()
-        .is_some_and(|f| !f.receiving)
+    a.prefs.experimental_pro
+        && a.wallets
+            .detail
+            .draft
+            .as_ref()
+            .is_some_and(|f| !f.receiving)
         && super::super::signers::visible(a)
         && super::super::current(a).is_some()
 }
@@ -51,7 +52,9 @@ pub(in crate::wallets) fn payment_page(
         .or(wallet.network.as_deref())
         .unwrap_or_default();
     let step = f.step();
-    let key = if f.batch.importing() {
+    let key = if f.peer.is_some() {
+        "wd-peer"
+    } else if f.batch.importing() {
         "wd-batch-editor"
     } else if f.leaving.is_some() {
         "wd-leave"
@@ -64,14 +67,111 @@ pub(in crate::wallets) fn payment_page(
     } else {
         ["wd-compose", "wd-review", "wd-sign", "wd-broadcast"][step]
     };
-    let layout = Layout::transaction(a, cx, tk);
+    let mut layout = Layout::transaction(a, cx, tk);
+    if key == "wd-compose" && f.payment.bump.is_none() {
+        layout = layout.composer(tk);
+    }
+    let mut preview = None;
     let mut actions = vec![];
     let pending = f.pending.is_some() || f.usb.is_some() || d.queue.pending.is_some();
     let mut content = col().w_full().gap(tk.r(0.9));
     if let Some(error) = &f.error {
         content = content.child(crate::ui::error_line(tk, error));
     }
-    if let Some(review) = &f.review {
+    if let Some(panel) = &f.peer {
+        actions.push(return_button(tk, "wd-peer-back"));
+        let side = peer::view(a, tk, panel);
+        content = content.child(if let Some(review) = &f.review {
+            let summary = diagram::receipt(a, cx, tk, review, f.graph.as_ref(), f);
+            let receipt = diagram::details(a, tk, review, f, summary);
+            if layout.split {
+                layout.columns(tk, receipt, side)
+            } else {
+                layout.columns(tk, side, receipt)
+            }
+        } else {
+            row()
+                .w_full()
+                .justify_center()
+                .child(side.max_w(tk.r(36.)).mt(tk.r(1.2)))
+        });
+    } else if let Some(scan) = &f.scan
+        && f.scan_recipient.is_some()
+    {
+        actions.push(return_button(tk, "scan-address-back"));
+        content = content
+            .child(workspace::heading(tk, &t("connections:advanced.scan")))
+            .child(scan.panel(tk));
+    } else if f.opening {
+        if pending {
+            content = content.child(progress(tk, f));
+        } else {
+            actions.push(return_button(tk, "wd-open-back"));
+            if let Some(scan) = &f.scan {
+                content = content.child(scan.panel(tk));
+            } else {
+                let transfer = |id: &str, icon, title, sub| {
+                    pro::view::tile(tk, id, icon, &t(title), &t(sub), false)
+                        .w_full()
+                        .grow(0.)
+                };
+                content = content.child(
+                    row().w_full().justify_center().child(
+                        col()
+                            .w_full()
+                            .max_w(tk.r(36.))
+                            .gap(tk.r(0.8))
+                            .mt(tk.r(1.2))
+                            .child(workspace::heading(tk, &t("connections:advanced.open")))
+                            .child(ui::helper(tk, &t("connections:advanced.externalHelp")))
+                            .child(
+                                transfer(
+                                    "wd-open-file",
+                                    &I::FILE_UP,
+                                    "connections:pro.openFile",
+                                    "connections:advanced.fileDetail",
+                                )
+                                .on_press(import),
+                            )
+                            .child(
+                                transfer(
+                                    "wd-open-qr",
+                                    &I::SCAN_LINE,
+                                    "connections:draft.qrInput",
+                                    "connections:advanced.qrDetail",
+                                )
+                                .on_press(|a: &mut App| {
+                                    if ImportBinding::current(a).is_some()
+                                        && let Some(f) = &mut a.wallets.detail.draft
+                                        && f.opening
+                                    {
+                                        f.scan = Some(airgap::Scan::start());
+                                    }
+                                }),
+                            )
+                            .child(
+                                transfer(
+                                    "wd-open-paste",
+                                    &I::CLIPBOARD_LIST,
+                                    "connections:advanced.paste",
+                                    "connections:advanced.pasteDetail",
+                                )
+                                .on_press(paste_psbt),
+                            )
+                            .children(a.prefs.experimental_sharing.then(|| {
+                                transfer(
+                                    "wd-open-lan",
+                                    &I::NETWORK,
+                                    "connections:peer.receive",
+                                    "connections:peer.local",
+                                )
+                                .on_press(peer::receive)
+                            })),
+                    ),
+                );
+            }
+        }
+    } else if let Some(review) = &f.review {
         let summary = diagram::receipt(a, cx, tk, review, f.graph.as_ref(), f);
         let receipt = diagram::details(a, tk, review, f, summary);
         let side = if pending {
@@ -105,17 +205,24 @@ pub(in crate::wallets) fn payment_page(
         content = content.child(progress(tk, f));
     } else {
         fiat::mount(a, tk, layer, f);
-        content = content.child(compose::form(a, cx, tk, layout, f, &mut actions));
+        compose::mount_units(a, tk, layer, f);
+        let (fields, side) = compose::form(a, cx, tk, layout, f, &mut actions);
+        content = content.child(fields);
+        preview = side;
     }
     Some(
         Page {
             key,
-            title: if f.batch.importing() {
+            title: if f.peer.is_some() && f.opening {
+                t("connections:peer.receive")
+            } else if f.batch.importing() {
                 t("connections:draft.batch")
             } else if step == 0
                 && let Some(b) = &f.payment.bump
             {
-                t(if b.child() {
+                t(if b.source["method"] == "cancel" {
+                    "connections:advanced.cancel"
+                } else if b.child() {
                     "connections:bump.cpfpTitle"
                 } else {
                     "connections:bump.rbfTitle"
@@ -135,7 +242,7 @@ pub(in crate::wallets) fn payment_page(
                 }
             },
         }
-        .render(tk, layout),
+        .render_with_preview(tk, layout, preview),
     )
 }
 
@@ -217,7 +324,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             ui::helper(tk, &t("connections:draft.external")),
         ];
         actions.push(return_button(tk, "export-back"));
-        exchange::menu(tk, f, &mut items, actions);
+        exchange::menu(tk, f, a.prefs.experimental_sharing, &mut items, actions);
         return side.children(items);
     }
     if f.step() == 2 {
@@ -237,9 +344,29 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
                 .on_press(previous),
             );
             actions.push(rune::el().grow(1.));
+            if a.prefs.experimental_sharing {
+                actions.push(
+                    button(
+                        tk,
+                        "wd-request-signature",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::ARROW_UP_RIGHT),
+                        &t("chrome:signing.request"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        open_export(a);
+                        peer::send(a)
+                    }),
+                );
+            }
             actions.push(queue_button(tk));
         }
-        let primary = if let Some(fp) = &f.target {
+        let primary = if r["taproot"] == true {
+            side.child(diagram::approvals(tk, r, false))
+                .child(ui::helper(tk, &t("connections:advanced.taproot")))
+        } else if let Some(fp) = &f.target {
             let name = r["names"][fp].as_str().unwrap_or_default();
             side.child(
                 row()
@@ -286,7 +413,11 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             .w_full()
             .gap(tk.r(if layout.split { 1.5 } else { 1. }))
             .child(primary)
-            .child(external(tk, layout.compact_row(tk)));
+            .child(external(
+                tk,
+                layout.compact_row(tk),
+                a.prefs.experimental_sharing,
+            ));
     }
     if f.step() != 3 {
         side = side.child(diagram::approvals(tk, r, false));
@@ -335,7 +466,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             crate::ui::error_line(tk, t("connections:draft.unknown"))
         });
     }
-    if a.wallets.detail.queue.saved.is_none() {
+    if f.saved_revision.is_null() && r["external"] != true {
         actions.push(
             button(
                 tk,
@@ -374,7 +505,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
     } else {
         actions.push(rune::el().grow(1.));
     }
-    if f.step() < 3 {
+    if f.step() < 3 && !r["confirmation"].is_string() && !r["sync_partial"].is_array() {
         actions.push(queue_button(tk));
     }
     actions.push(
@@ -390,6 +521,9 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
         .on_press(open_export),
     );
     side = side.child(workspace::divider(tk));
+    if r["waiting_height"] == true && r["confirmation"].is_string() {
+        return side.child(ui::helper(tk, &t("connections:advanced.waitingHeight")));
+    }
     if !f.signing {
         actions.push(
             button(
@@ -398,7 +532,13 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
                 Variant::Default,
                 Size::Sm,
                 Some(&I::ARROW_RIGHT),
-                &t("connections:draft.finalize"),
+                &t(if r["sync_partial"].is_array() {
+                    "settings:devices.queueVerify"
+                } else if r["confirmation"].is_string() {
+                    "connections:advanced.reviewBroadcast"
+                } else {
+                    "connections:draft.finalize"
+                }),
                 true,
             )
             .on_press(begin_signing),
@@ -454,12 +594,49 @@ fn open_export(a: &mut App) {
     {
         f.target = None;
         f.exporting = true;
+        f.more_formats = false;
         f.slider = slider::State::default();
         f.error = None;
     }
 }
 
-fn external(tk: &Tk, compact: bool) -> El {
+pub(super) fn choice(
+    tk: &Tk,
+    key: String,
+    icon: &'static rune::Icon,
+    title: &str,
+    detail: &str,
+) -> El {
+    row()
+        .w_full()
+        .key(key)
+        .role("button")
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .label(format!("{title} · {detail}"))
+        .center_y()
+        .gap(tk.r(0.7))
+        .padding(tk.r(0.7))
+        .radius(tk.r(0.5))
+        .hover(tk.accent)
+        .child(ic(icon, tk.r(1.15), tk.chart_btc))
+        .child(
+            text(title.to_owned())
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .grow(1.)
+                .w(0.)
+                .wrap(),
+        )
+        .child(
+            text(detail.to_owned())
+                .font(tk.txs(450.).mono())
+                .color(tk.muted_fg),
+        )
+        .child(ic(&I::CHEVRON_RIGHT, tk.r(0.95), tk.muted_fg))
+}
+
+fn external(tk: &Tk, compact: bool, sharing: bool) -> El {
     let transfer = |id: &str, icon, title, sub| {
         let tile = pro::view::tile(tk, id, icon, &t(title), &t(sub), false);
         if compact {
@@ -540,7 +717,22 @@ fn external(tk: &Tk, compact: bool) -> El {
                         back(a);
                         paste_psbt(a, tx)
                     }),
-                ),
+                )
+                .children(sharing.then(|| {
+                    button(
+                        tk,
+                        "wd-receive-peer",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::NETWORK),
+                        &t("connections:peer.receive"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        back(a);
+                        peer::receive(a)
+                    })
+                })),
         )
 }
 
@@ -577,6 +769,8 @@ pub(super) mod tests {
 
     pub(in crate::wallets::detail::draft) fn payment() -> App {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
+        a.prefs.experimental_sharing = true;
         a.locked = false;
         a.prefs.privacy = Privacy::Normal;
         a.back.push(Route("/transactions".into()));
@@ -591,6 +785,8 @@ pub(super) mod tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         };
+        a.overview =
+            crate::app::Load::Ready(crate::model::Snapshot::parse(&snapshot.data).unwrap());
         a.reads.insert(snapshot.kind.clone(), snapshot);
         scene(&mut a, 2);
         a
@@ -605,6 +801,43 @@ pub(super) mod tests {
             elapsed: Default::default(),
         };
         a.reads.insert(reply.kind.clone(), reply);
+    }
+
+    #[test]
+    fn switching_modes_refreshes_only_the_local_policy_and_drops_stale_pro_replies() {
+        let mut a = payment();
+        a.wallets.detail.draft = None;
+        a.sent.clear();
+        let change = crate::wallets::detail::mode_changed;
+        a.prefs.experimental_pro = false;
+        change(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, "ui.wallets.inspection");
+        assert_eq!(a.sent[0].1["action"], "summary");
+        super::super::start_payment(&mut a);
+        assert!(a.wallets.detail.draft.is_none());
+        a.prefs.experimental_pro = true;
+        change(&mut a);
+        assert_eq!(a.sent.len(), 2);
+        assert_eq!(a.sent[1].0, "ui.wallets.policy");
+        assert_eq!(a.sent[1].1["include_queue"], true);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, kind, _))| kind == "ui.wallets.policy")
+            .unwrap()
+            .0
+            .clone();
+        a.prefs.experimental_pro = false;
+        change(&mut a);
+        crate::app::tests::answer(
+            &mut a,
+            &id,
+            "ui.wallets.policy",
+            json!({"wallet":"w","required":2,"total":2,"queued":{"revision":"test"}}),
+        );
+        a.pump();
+        assert!(a.wallets.detail.queue.saved.is_none());
     }
 
     #[test]
@@ -667,7 +900,14 @@ pub(super) mod tests {
         let mut layer = Vec::new();
         let tk = a.tk();
         let page = crate::wallets::view(a, cx, &tk, &mut layer);
-        assert!(layer.is_empty());
+        assert!(
+            layer.is_empty()
+                || a.wallets
+                    .detail
+                    .draft
+                    .as_ref()
+                    .is_some_and(|f| f.unit_menu.is_some())
+        );
         rune_kit::root(col().w_full().h_full().key("sh-root").child(page), layer)
     }
 
@@ -682,6 +922,10 @@ pub(super) mod tests {
                     a.prefs.scale = 1.2;
                     scene(a, 1);
                     scene_pair(a, signing);
+                    if !signing {
+                        a.wallets.detail.draft.as_mut().unwrap().options_open = true;
+                        a.wallets.detail.draft.as_mut().unwrap().graph_open = Some(true);
+                    }
                 });
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
@@ -771,6 +1015,278 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn scrolling_a_batch_keeps_the_fee_confirmation_next_to_the_total() {
+        let size = (1340., 720.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-batch", size, payment, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.shell.window_w = size.0;
+            scene(a, 1);
+            scene_fees(a, "batch");
+            a.wallets.detail.draft.as_mut().unwrap().fee_open = true;
+        });
+        let rect = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        };
+        for _ in 0..5 {
+            rt.frame(1. / 60.);
+        }
+        let confirm = rect(&rt, "wd-review-fee");
+        let debit = rect(&rt, "wd-debit");
+        let fees = rect(&rt, "wd-fee-toggle");
+        let [x, y, w, h] = rect(&rt, "wd-compose-body");
+        assert!(confirm[0] >= x + w && confirm[1] + confirm[3] < size.1);
+        assert!(confirm[0] + confirm[2] <= debit[0] + debit[2]);
+        let sent = rt.state.sent.len();
+        for _ in 0..15 {
+            rt.wheel(x + w / 2., y + h / 2., -250.);
+            rt.frame(1. / 60.);
+        }
+        assert!(rect(&rt, "wd-fee-toggle")[1] < fees[1]);
+        assert_eq!(rect(&rt, "wd-review-fee"), confirm);
+        assert_eq!(rect(&rt, "wd-debit"), debit);
+        assert_eq!(rt.state.sent.len(), sent);
+        let [x, y, w, h] = confirm;
+        rt.pointer_move(x + w / 2., y + h / 2.);
+        rt.pointer_down(x + w / 2., y + h / 2.);
+        rt.pointer_up(x + w / 2., y + h / 2.);
+        rt.frame(1. / 60.);
+        let f = rt.state.wallets.detail.draft.as_ref().unwrap();
+        assert_eq!(f.pending_large_fee, Some(12630));
+        assert!(!f.sending);
+    }
+
+    #[test]
+    fn amount_frame_stays_put_across_units_and_automatic_modes_hide_coin_rows() {
+        for size in [(800., 740.), (1440., 1000.)] {
+            let mut rt = rune::App::new(rune::AppSpec::new("wallet-unit", size, payment, view))
+                .headless_runtime(size, rune::Env::new(true, 1.));
+            let mut frames = Vec::new();
+            for step in [0, 1, 2] {
+                rt.update(|a, _| {
+                    a.shell.window_w = size.0;
+                    scene(a, if step == 2 { 9 } else { 0 });
+                    if step == 1 {
+                        assert!(
+                            a.wallets
+                                .detail
+                                .draft
+                                .as_mut()
+                                .unwrap()
+                                .payment
+                                .switch(true)
+                        );
+                    }
+                });
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                let els = rt.elements();
+                let rect = |key: &str| {
+                    els.iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .map(|e| e.rect)
+                };
+                frames.push(rect("wd-draft-amount").unwrap());
+                assert!(rect("wd-draft-recipient").unwrap()[1] < frames[step][1]);
+                for key in [
+                    "wd-mode-privacy",
+                    "wd-coin-rows",
+                    "wd-fee-rbf",
+                    "wd-draft-rate",
+                    "wd-graph-view",
+                    "wd-rules",
+                    "wd-deduct-0",
+                ] {
+                    assert!(rect(key).is_none(), "{key}");
+                }
+                for key in ["wd-unit-0", "wd-draft-review", "wd-scan-address-0"] {
+                    assert!(rect(key).is_some(), "{key}");
+                }
+                assert_eq!(rect("wd-draft-cancel").is_some(), size.0 == 800.);
+                for key in [
+                    "wd-options",
+                    "wd-add-payee",
+                    "wd-batch-open",
+                    "wd-fee-toggle",
+                ] {
+                    assert_eq!(rect(key).is_some(), step != 2, "{key}");
+                }
+                for key in ["wd-graph-toggle", "wd-debit"] {
+                    assert_eq!(rect(key).is_some(), step == 0, "{key}");
+                }
+                for key in ["wd-price-apply", "wd-price-cancel"] {
+                    assert_eq!(rect(key).is_some(), step == 2, "{key}");
+                }
+                for key in ["wd-EUR-0", "wd-USD-0", "wd-BTC-0", "wd-sat-0"] {
+                    assert!(rect(key).is_none());
+                }
+                assert_eq!(rect("wd-fiat-value-field").is_some(), step == 2);
+            }
+            assert_eq!(frames[0], frames[1]);
+            assert_eq!(frames[0], frames[2]);
+        }
+    }
+
+    #[test]
+    fn amount_menu_only_offers_the_books_supported_currency() {
+        let size = (1340., 920.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-unit-menu", size, payment, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        for (currency, expected) in [
+            ("usd", Some("USD")),
+            ("GBP", None),
+            ("EUR", Some("EUR")),
+            ("loading", None),
+        ] {
+            rt.update(|a, _| {
+                a.shell.window_w = size.0;
+                scene(a, 0);
+                a.overview =
+                    if currency == "loading" {
+                        crate::app::Load::Loading
+                    } else {
+                        crate::app::Load::Ready(crate::model::Snapshot::parse(&json!({
+                        "fiat":{"fiatCurrency":currency}, "marketRate":{"fiatCurrency":"EUR"}
+                    })).unwrap())
+                    };
+                a.wallets.detail.draft.as_mut().unwrap().unit_menu = Some(0);
+            });
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            let items = rt.elements();
+            for code in ["sat", "BTC", "EUR", "USD", "GBP"] {
+                let key = format!("wd-{code}-0");
+                assert_eq!(
+                    items
+                        .iter()
+                        .any(|e| !e.exiting && e.key.as_deref() == Some(&key)),
+                    matches!(code, "sat" | "BTC") || expected == Some(code),
+                    "{currency} {code}"
+                );
+            }
+            assert!(rt.state.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn disclosures_and_fiat_clicks_do_not_submit_the_payment() {
+        let size = (1340., 1020.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-options", size, payment, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        let settle = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..6 {
+                rt.frame(1. / 60.);
+            }
+        };
+        let rect = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+        };
+        let click = |rt: &mut rune::Runtime<App>, key: &str| {
+            let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+            let (x, y) = (x + w / 2., y + h / 2.);
+            assert!(y > 0. && y < size.1, "{key} at {y}");
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        rt.update(|a, _| {
+            a.shell.window_w = size.0;
+            offline(a);
+            scene(a, 0);
+        });
+        settle(&mut rt);
+        let sent = rt.state.sent.len();
+        let amount = rect(&rt, "wd-draft-amount").unwrap();
+        let debit = rect(&rt, "wd-debit").unwrap();
+        assert!(debit[0] > amount[0] + amount[2]);
+        assert!(rect(&rt, "wd-graph-view").is_none());
+        let graph_toggle = rect(&rt, "wd-graph-toggle");
+        let review = rect(&rt, "wd-draft-review");
+        click(&mut rt, "wd-graph-toggle");
+        assert!(rect(&rt, "wd-graph-view").is_some());
+        assert_eq!(graph_toggle, rect(&rt, "wd-graph-toggle"));
+        assert_eq!(rect(&rt, "wd-debit"), Some(debit));
+        assert_eq!(rect(&rt, "wd-draft-review"), review);
+        click(&mut rt, "wd-graph-toggle");
+        assert!(rect(&rt, "wd-graph-view").is_none());
+        for (toggle, keys) in [
+            ("wd-options", &["wd-mode-privacy", "wd-fee-rbf"][..]),
+            ("wd-fee-toggle", &["wd-deduct-0", "wd-draft-rate"][..]),
+        ] {
+            let origin = rect(&rt, toggle).unwrap();
+            click(&mut rt, toggle);
+            assert_eq!(rect(&rt, toggle).unwrap(), origin);
+            assert_eq!(rect(&rt, "wd-debit").unwrap(), debit);
+            assert!(rect(&rt, "wd-coin-rows").is_none());
+            for k in keys {
+                assert!(rect(&rt, k).is_some(), "{k}");
+            }
+            click(&mut rt, toggle);
+            for k in keys {
+                assert!(rect(&rt, k).is_none(), "{k}");
+            }
+        }
+        click(&mut rt, "wd-fee-toggle");
+        click(&mut rt, "wd-deduct-0");
+        assert!(rect(&rt, "wd-debit").is_none());
+        assert!(rect(&rt, "wd-graph-view").is_none());
+        click(&mut rt, "wd-fee-toggle");
+        assert_eq!(
+            rt.state
+                .wallets
+                .detail
+                .draft
+                .as_ref()
+                .unwrap()
+                .payment
+                .deduct,
+            Some(0)
+        );
+        click(&mut rt, "wd-unit-0");
+        assert!(rect(&rt, "wd-USD-0").is_none());
+        click(&mut rt, "wd-EUR-0");
+        click(&mut rt, "wd-draft-review");
+        assert!(
+            rt.state
+                .wallets
+                .detail
+                .draft
+                .as_ref()
+                .unwrap()
+                .fiat
+                .is_some()
+        );
+        assert_eq!(rect(&rt, "wd-draft-amount").unwrap(), amount);
+        assert!(rect(&rt, "wd-fiat-bps-field").is_none());
+        click(&mut rt, "wd-customize-price");
+        assert!(rect(&rt, "wd-fiat-bps-field").is_some());
+        assert!(rect(&rt, "wd-fiat-time-field").is_none());
+        click(&mut rt, "wd-fiat-then");
+        assert!(rect(&rt, "wd-fiat-time-field").is_some());
+        click(&mut rt, "wd-price-cancel");
+        for (key, expected) in [("wd-price-cancel", "125000"), ("wd-price-apply", "111111")] {
+            rt.update(|a, _| scene(a, 9));
+            settle(&mut rt);
+            click(&mut rt, key);
+            let f = rt.state.wallets.detail.draft.as_ref().unwrap();
+            assert!(f.fiat.is_none() && f.review.is_none() && f.pending.is_none());
+            assert_eq!(f.payment.payees[0].amount.text, expected);
+            assert!(rect(&rt, "wd-draft-review").is_some());
+        }
+        assert_eq!(rt.state.sent.len(), sent);
+    }
+
+    #[test]
     fn entered_values_follow_the_theme_instead_of_defaulting_to_white() {
         use crate::app::ThemeMode;
         let size = (1440., 962.);
@@ -793,6 +1309,7 @@ pub(super) mod tests {
                     a.shell.window_w = size.0;
                     a.prefs.theme = theme;
                     scene(a, step);
+                    a.wallets.detail.draft.as_mut().unwrap().fee_open = true;
                 });
                 for _ in 0..4 {
                     rt.frame(1. / 60.);
@@ -806,6 +1323,42 @@ pub(super) mod tests {
                     assert_eq!(value.text_color, Some(rt.state.tk().fg), "{key}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn export_choices_keep_advanced_encodings_separate_and_reset_when_reopened() {
+        let size = (950., 810.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-formats", size, payment, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.shell.window_w = size.0;
+            scene(a, 4);
+        });
+        for expanded in [false, true, false] {
+            rt.update(|a, _| {
+                if expanded {
+                    a.wallets.detail.draft.as_mut().unwrap().more_formats = true;
+                } else {
+                    back(a);
+                    open_export(a);
+                }
+            });
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            let has = |key: &str| {
+                els.iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+            };
+            for k in ["binary", "copyPsbt", "qr", "ur", "receipt", "more"] {
+                assert!(has(&format!("export-{k}")), "{k}");
+            }
+            for k in ["v2", "base64", "hex"] {
+                assert_eq!(has(&format!("export-{k}")), expanded);
+            }
+            assert!(!has("export-raw") && !has("wd-send"));
         }
     }
 
@@ -884,7 +1437,19 @@ pub(super) mod tests {
                     assert!(rect[1] > 0. && rect[1] + rect[3] <= size.1 + 1.);
                 }
                 assert!(!has("wd-confirm"));
-                assert_eq!(has("wallet-task-progress"), size.0 >= rt.state.tk().r(57.));
+                let tk = rt.state.tk();
+                let nav = if step != 0 {
+                    0.
+                } else if size.0 < 1100. {
+                    tk.r(3.)
+                } else {
+                    tk.r(3. + crate::wallets::tree::WIDTH)
+                };
+                assert_eq!(
+                    has("wallet-task-progress"),
+                    size.0 - nav >= tk.r(if step == 0 { 42. } else { 57. }),
+                    "{size:?} step {step}"
+                );
                 if step == 7 {
                     let rect = |key: &str| {
                         els.iter()
@@ -912,4 +1477,23 @@ pub(super) mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn refresh_keeps_unfinished_review_and_runs_when_editor_closes() {
+    let mut a = tests::payment();
+    let before = a.book_generation;
+    let review = a.wallets.detail.draft.as_ref().unwrap().review.clone();
+    a.sent.clear();
+    a.refresh_book(false);
+    a.refresh_reads();
+    a.pump();
+    assert!(a.sent.is_empty());
+    assert_eq!(a.book_generation, before);
+    assert_eq!(a.wallets.detail.draft.as_ref().unwrap().review, review);
+    super::close(&mut a);
+    a.pump();
+    assert!(a.refreshing_book());
+    assert_eq!(a.sent[0].0, "status");
 }

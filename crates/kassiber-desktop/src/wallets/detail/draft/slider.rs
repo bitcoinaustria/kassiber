@@ -1,4 +1,4 @@
-//! A consequential action must start on the handle and finish on the far
+//! Broadcast must start on the handle and finish on the far
 //! end. Clicking the track, hovering, a cancelled drag or a key alone cannot
 //! confirm. Keyboard and assistive users can advance ten steps, then Enter.
 use super::*;
@@ -138,15 +138,11 @@ impl Binding {
     }
 
     fn state<'a>(&self, a: &'a mut App) -> Option<&'a mut State> {
-        if Self::current(a, self.target).as_ref() != Some(self) {
+        if self.target != Target::Broadcast || Self::current(a, self.target).as_ref() != Some(self)
+        {
             return None;
         }
-        let d = &mut a.wallets.detail;
-        let s = if self.target == Target::Remove {
-            &mut d.queue.slider
-        } else {
-            &mut d.draft.as_mut()?.slider
-        };
+        let s = &mut a.wallets.detail.draft.as_mut()?.slider;
         // Rune updates callbacks between events. A fresh callback must
         // never inherit a gesture that began on another proposal.
         if s.bound.as_ref() != Some(self) {
@@ -159,15 +155,17 @@ impl Binding {
     }
 
     fn confirm(&self, a: &mut App) {
-        if !self.state(a).is_some_and(|s| s.completed) {
+        if Self::current(a, self.target).as_ref() != Some(self)
+            || (self.target == Target::Broadcast && !self.state(a).is_some_and(|s| s.completed))
+        {
             return;
         }
         match self.target {
             Target::Broadcast => request(a, Action::Broadcast),
-            Target::LargeFee(_, _) => request(a, Action::Review),
+            Target::LargeFee(sat, _) => request_with_fee(a, Action::Review, Some(sat)),
             Target::Leave(Leave::Edit) => edit(a),
             Target::Leave(Leave::Close) => close(a),
-            Target::Remove => queue::discard(a),
+            Target::Remove => queue::discard(a, Some(&self.commitment)),
         }
         if let Some(state) = self.state(a) {
             *state = State::default();
@@ -178,25 +176,35 @@ impl Binding {
 pub(super) fn control(a: &App, tk: &Tk, target: Target) -> El {
     let (key, label) = match target {
         Target::Broadcast => ("wd-send", "slideSend"),
-        Target::LargeFee(_, _) => ("wd-review-fee", "slideFee"),
-        Target::Leave(Leave::Edit) => ("wd-discard", "slideEdit"),
-        Target::Leave(Leave::Close) | Target::Remove => ("wd-discard", "slideDiscard"),
+        Target::LargeFee(_, _) => ("wd-review-fee", "reviewFee"),
+        Target::Leave(Leave::Edit) => ("wd-discard", "discardToEdit"),
+        Target::Leave(Leave::Close) | Target::Remove => ("wd-discard", "discardProposal"),
     };
     let binding = Binding::current(a, target);
-    let status = if target == Target::Remove {
-        Some(&a.wallets.detail.queue.slider)
-    } else {
-        a.wallets.detail.draft.as_ref().map(|f| &f.slider)
-    };
-    let value = status
-        .filter(|s| binding.is_some() && s.bound == binding)
-        .map_or(0., |s| s.progress);
     let label = match target {
         Target::LargeFee(sat, _) => {
-            crate::i18n::tr("connections:draft.slideFee", &[("fee", &sats(sat))])
+            crate::i18n::tr("connections:draft.reviewFee", &[("fee", &sats(sat))])
         }
         _ => t(&format!("connections:draft.{label}")),
     };
+    if target != Target::Broadcast {
+        let variant = if matches!(target, Target::LargeFee(..)) {
+            Variant::Default
+        } else {
+            Variant::Destructive
+        };
+        return button(tk, key, variant, Size::Sm, None, &label, binding.is_some()).on_press(
+            move |a: &mut App| {
+                if let Some(b) = &binding {
+                    b.confirm(a);
+                }
+            },
+        );
+    }
+    let status = a.wallets.detail.draft.as_ref().map(|f| &f.slider);
+    let value = status
+        .filter(|s| binding.is_some() && s.bound == binding)
+        .map_or(0., |s| s.progress);
     let caption = if value >= 0.96 {
         t(if status.is_some_and(|s| s.dragging) {
             "connections:draft.release"
@@ -207,16 +215,8 @@ pub(super) fn control(a: &App, tk: &Tk, target: Target) -> El {
         label.clone()
     };
     let h = tk.r(2.6);
-    let w = tk.r(if matches!(target, Target::LargeFee(..)) {
-        22.
-    } else {
-        18.
-    });
-    let accent = if matches!(target, Target::Broadcast | Target::LargeFee(..)) {
-        tk.chart_btc
-    } else {
-        ui::red_text(tk)
-    };
+    let w = tk.r(18.);
+    let accent = tk.chart_btc;
     let thumb = (w - h) * value;
     let mut rail = row()
         .key(key)
@@ -331,8 +331,6 @@ mod tests {
             let binding = Binding::current(&a, target).unwrap();
             request(&mut a, Action::Review);
             assert!(a.pending.is_empty());
-            binding.state(&mut a).unwrap().advance();
-            assert!(binding.state(&mut a).unwrap().enter());
             let f = a.wallets.detail.draft.as_mut().unwrap();
             match case {
                 "fee" => f.payment.rate = TextEdit::new("3.1"),
@@ -397,15 +395,10 @@ mod tests {
         q.saved = Some(json!({"revision":"before"}));
         q.removing = true;
         let old = Binding::current(&a, Target::Remove).unwrap();
-        old.state(&mut a).unwrap().advance();
         a.wallets.detail.queue.saved = Some(json!({"revision":"after"}));
         old.confirm(&mut a);
         let new = Binding::current(&a, Target::Remove).unwrap();
-        assert!(!new.state(&mut a).unwrap().enter());
-        new.confirm(&mut a);
         assert!(a.pending.is_empty());
-        new.state(&mut a).unwrap().advance();
-        assert!(new.state(&mut a).unwrap().enter());
         new.confirm(&mut a);
         assert!(a.wallets.detail.queue.pending.is_some());
         new.confirm(&mut a);

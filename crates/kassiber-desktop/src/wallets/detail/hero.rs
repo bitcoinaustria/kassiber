@@ -1,4 +1,4 @@
-//! The page header (back, asset badge, name, kind · network, status, Refresh, More actions) and
+//! The page header (back, asset badge, name, kind · network, status, More actions) and
 //! the hero card: the balance with its fact list beside the balance history.
 
 use rune::{Cx, El, col, row, text};
@@ -10,7 +10,7 @@ use crate::app::{App, Currency};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Size, Variant, button_busy, icon_button};
+use crate::ui::button::{Variant, icon_button};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 use crate::ui::sensitive;
@@ -49,7 +49,14 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
     let kind = if super::signers::available(app, c)
         && let super::signers::Policy::Ready { total, .. } = app.wallets.detail.policy
     {
-        if total == 1 { "P2WPKH" } else { "P2WSH" }.to_owned()
+        if app.wallets.detail.taproot {
+            "P2TR"
+        } else if total == 1 {
+            "P2WPKH"
+        } else {
+            "P2WSH"
+        }
+        .to_owned()
     } else {
         super::overview::kind(&c.kind)
     };
@@ -74,7 +81,9 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
     .then(|| crate::wallets::sources::coverage_warning(app, c))
     .flatten();
     // An archived wallet is not expected to keep up: no Behind beside its name.
-    if !archived
+    if let Some(live) = super::super::watch::status(app, tk) {
+        meta = meta.child(live);
+    } else if !archived
         && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, warning.is_some())
     {
         meta = meta.child(p);
@@ -158,7 +167,10 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .children((!super::overview::active(c)).then_some(back))
+        .children(
+            (!super::overview::active(c) && !crate::wallets::tree::visible(app, cx))
+                .then_some(back),
+        )
         .child(crate::wallets::common::asset_badge(
             app, cx, tk, c, None, true,
         ))
@@ -175,7 +187,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
                         .color(tk.fg)
                         .role("heading")
                         .shrink();
-                    if super::overview::active(c) {
+                    if super::overview::active(c) && !crate::wallets::tree::visible(app, cx) {
                         row()
                             .key("wd-switch")
                             .role("button")
@@ -202,35 +214,6 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
                 })
                 .child(meta.mt(tk.r(0.25))),
         );
-    let running = super::sync_running(app);
-    let refresh_label = tr(
-        "connections:detail.refreshAction",
-        &[
-            (
-                "action",
-                &t(if running {
-                    "connections:detail.refreshing"
-                } else {
-                    "connections:detail.refresh"
-                }),
-            ),
-            ("label", &c.label),
-        ],
-    );
-    let mut refresh = button_busy(
-        tk,
-        "wd-refresh",
-        Variant::Outline,
-        Size::Sm,
-        running,
-        Some(&I::REFRESH_CW),
-        &t("connections:detail.refresh"),
-        !running,
-    )
-    .label(refresh_label);
-    if !running {
-        refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
-    }
     let more = icon_button(
         tk,
         "wd-more",
@@ -261,7 +244,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         .justify_between()
         .flex_wrap()
         .child(left)
-        .child(actions.child(refresh).child(more))
+        .child(actions.child(more))
 }
 
 /// The UTXO fact (`utxoMetric`): value and detail.

@@ -35,6 +35,7 @@ if [ "$static" -eq 1 ]; then
   run cargo fmt --check
   run cargo clippy --locked --all-targets -- -D warnings
   run cargo clippy --locked --all-targets --no-default-features -- -D warnings
+  run cargo clippy --locked --all-targets --no-default-features --features pro -- -D warnings
   run cargo test --locked --release
 fi
 

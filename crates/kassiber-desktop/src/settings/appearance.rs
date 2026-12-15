@@ -112,6 +112,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
     );
     let main = group()
+        .title(t("settings:groups.display"))
         .row(srow_a(
             app,
             tk,

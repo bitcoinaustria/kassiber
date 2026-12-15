@@ -7,7 +7,7 @@
   "birdsEye": {
     "badge": "Bücher-Set",
     "mixedFiatBadge": "Gemischte Fiatwährungen",
-    "refresh": "Bücher-Set aktualisieren",
+    "refresh": "Aktives Buch aktualisieren",
     "booksLink": "Bücher",
     "readonlyNote": "Schreibgeschützte Ansicht über alle Bücher. Beim Öffnen eines Buchs oder einer Transaktion wird zuerst zu diesem Buch gewechselt.",
     "couldNotLoad": "Bücher-Set-Übersicht konnte nicht geladen werden.",

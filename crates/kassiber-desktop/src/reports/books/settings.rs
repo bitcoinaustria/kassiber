@@ -24,8 +24,7 @@ use rune_kit::TextInput;
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    self, dialog_header, error_box, labelled, note, preview_badge, section, select_menu,
-    select_trigger,
+    self, dialog_header, error_box, labelled, note, preview_badge, select_menu, select_trigger,
 };
 use super::model::{self, LongTerm};
 use super::settings_model::{self as sm, Consequence, Preview, ScopeState, Settings, YearChoice};
@@ -33,8 +32,10 @@ use super::{Dialog, error_text};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
+use crate::settings::controls::{desc, group, srow};
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, field, form_kit, spinner};
+use crate::txdetail::widgets::{Size, Variant, button, spinner};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 
 /// The custom-date choice's option value in the tax-year select.
@@ -692,7 +693,38 @@ fn toggle_sel(a: &mut App, which: &str) {
     };
 }
 
-/// A full-width select field: label, trigger, its listbox when open.
+/// The compact book editor keeps stacked fields. In full-window Settings
+/// use the same section and row layout as the other preference pages.
+fn book_section(app: &App, tk: &Tk, key: &str, title: &str, first: bool, fields: Vec<El>) -> El {
+    if !app.reports.books.form.page {
+        return kit::section(tk, key, title, None, first, fields);
+    }
+    group()
+        .title(title)
+        .rows(fields)
+        .build(app, tk)
+        .key(key.to_owned())
+}
+
+fn book_field(app: &App, tk: &Tk, label: &str, help: Option<String>, field: El) -> El {
+    if app.reports.books.form.page {
+        srow(app, tk, label, help.and_then(|s| desc(tk, s)), vec![field])
+    } else {
+        labelled(tk, label, field).children(help.map(|s| note(tk, &s).mt(tk.r(0.25))))
+    }
+}
+
+/// Keep related content together between the page's row dividers.
+fn book_block(tk: &Tk, f: &Form, content: El, help: Option<String>) -> El {
+    col()
+        .w_full()
+        .py(if f.page { tk.r(0.9375) } else { 0. })
+        .gap(tk.r(if f.page { 0.5 } else { 0.75 }))
+        .child(content)
+        .children(help.map(|s| note(tk, &s)))
+}
+
+/// A labelled select and its listbox.
 #[allow(clippy::too_many_arguments)]
 fn select(
     app: &App,
@@ -700,6 +732,7 @@ fn select(
     layer: &mut Vec<El>,
     which: &'static str,
     label: &str,
+    help: Option<String>,
     value: &str,
     badge: bool,
     options: Vec<(String, String, bool)>,
@@ -731,7 +764,20 @@ fn select(
     if open {
         select_menu(tk, layer, &key, tk.r(20.0), options, current, choose);
     }
-    labelled(tk, label, trig)
+    if which.starts_with("custom-") {
+        return labelled(tk, label, trig);
+    }
+    let control = if app.reports.books.form.page {
+        trig.w(tk.r(if matches!(which, "year" | "method" | "zone") {
+            20.
+        } else {
+            12.
+        }))
+        .h(tk.r(2.))
+    } else {
+        trig
+    };
+    book_field(app, tk, label, help, control)
 }
 
 /// A read-only fact: `text-sm` in a muted box (a locked setting).
@@ -840,6 +886,7 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
         layer,
         "region",
         &t("onboarding:books.renameProfile.regionLabel"),
+        None,
         &model::region_label(&f.country),
         model::is_preview(&f.country),
         regions,
@@ -853,7 +900,9 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
             t("common:taxCountry.previewBadge"),
             t("common:taxCountry.previewNotice")
         );
-        fields.push(
+        fields.push(book_block(
+            tk,
+            f,
             col()
                 .w_full()
                 .px(tk.r(0.75))
@@ -869,22 +918,34 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
                         .wrap()
                         .w_full(),
                 ),
-        );
+            None,
+        ));
     }
     let cur_label = t("onboarding:essentials.fiatCurrency");
     if c.fiat_currency_locked {
-        fields.push(fact(
-            tk,
-            "books-set-currency-fixed",
-            &cur_label,
-            &tr(
-                "onboarding:books.settings.currency.locked",
-                &[
-                    ("country", &model::region_label(&f.country)),
-                    ("currency", &c.fiat_currency),
+        let why = tr(
+            "onboarding:books.settings.currency.locked",
+            &[
+                ("country", &model::region_label(&f.country)),
+                ("currency", &c.fiat_currency),
+            ],
+        );
+        fields.push(if f.page {
+            srow(
+                app,
+                tk,
+                &cur_label,
+                desc(tk, why),
+                vec![
+                    text(c.fiat_currency.clone())
+                        .font(tk.tsm(500.))
+                        .color(tk.fg),
                 ],
-            ),
-        ));
+            )
+            .key("books-set-currency-fixed")
+        } else {
+            fact(tk, "books-set-currency-fixed", &cur_label, &why)
+        });
     } else {
         let cur = f.currency.text.trim().to_ascii_uppercase();
         let mut codes: Vec<&str> = model::PROFILE_FIAT.to_vec();
@@ -901,6 +962,7 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
             layer,
             "currency",
             &cur_label,
+            Some(t("onboarding:books.settings.currency.note")),
             &cur,
             false,
             opts,
@@ -914,13 +976,12 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
                 a.reports.books.popup = None;
             },
         ));
-        fields.push(note(tk, &t("onboarding:books.settings.currency.note")));
     }
-    section(
+    book_section(
+        app,
         tk,
         "books-set-sec-country",
         &t("onboarding:books.settings.sections.country"),
-        None,
         false,
         fields,
     )
@@ -967,6 +1028,7 @@ fn tax_year_section(
             layer,
             "year",
             &start_label,
+            None,
             &shown,
             false,
             opts,
@@ -989,6 +1051,7 @@ fn tax_year_section(
                 fields.push(
                     row()
                         .key("books-set-custom")
+                        .py(if f.page { tk.r(0.9375) } else { 0. })
                         .w_full()
                         .gap(tk.r(0.75))
                         .items_start()
@@ -999,6 +1062,7 @@ fn tax_year_section(
                                 layer,
                                 "custom-month",
                                 &month_label,
+                                None,
                                 model::month_long(m),
                                 false,
                                 months,
@@ -1019,6 +1083,7 @@ fn tax_year_section(
                                 layer,
                                 "custom-day",
                                 &day_label,
+                                None,
                                 &d.to_string(),
                                 false,
                                 days,
@@ -1048,6 +1113,7 @@ fn tax_year_section(
                 layer,
                 "zone",
                 &zone_label,
+                Some(t("onboarding:books.settings.taxYear.zoneNote")),
                 &f.zone,
                 false,
                 zones,
@@ -1055,10 +1121,11 @@ fn tax_year_section(
                 !busy,
                 set_zone,
             ));
-            fields.push(note(tk, &t("onboarding:books.settings.taxYear.zoneNote")));
         }
         if let Some(ex) = start.as_deref().and_then(year_example) {
-            fields.push(
+            fields.push(book_block(
+                tk,
+                f,
                 text(ex)
                     .key("books-set-year-example")
                     .font(tk.txs(500.0))
@@ -1066,7 +1133,8 @@ fn tax_year_section(
                     .wrap()
                     .w_full()
                     .role("status"),
-            );
+                None,
+            ));
         }
     } else {
         let start = &c.tax_year_start;
@@ -1077,12 +1145,7 @@ fn tax_year_section(
                 ("to", &year_end(start)),
             ],
         );
-        fields.push(fact(
-            tk,
-            "books-set-year-fixed",
-            &start_label,
-            &format!("{span} · {}", c.timezone),
-        ));
+        let period = format!("{span} · {}", c.timezone);
         let why = if switched {
             t("onboarding:books.settings.afterSwitch")
         } else {
@@ -1091,13 +1154,33 @@ fn tax_year_section(
                 &[("country", &region)],
             )
         };
-        fields.push(note(tk, &why));
+        if f.page {
+            fields.push(
+                srow(
+                    app,
+                    tk,
+                    &start_label,
+                    desc(tk, why),
+                    vec![
+                        text(period)
+                            .font(tk.tsm(400.))
+                            .color(tk.fg)
+                            .max_w(tk.r(20.))
+                            .wrap(),
+                    ],
+                )
+                .key("books-set-year-fixed"),
+            );
+        } else {
+            fields.push(fact(tk, "books-set-year-fixed", &start_label, &period));
+            fields.push(note(tk, &why));
+        }
     }
-    section(
+    book_section(
+        app,
         tk,
         "books-set-sec-year",
         &t("onboarding:books.settings.sections.taxYear"),
-        None,
         false,
         fields,
     )
@@ -1258,6 +1341,7 @@ fn cost_basis_section(
         layer,
         "method",
         &t("onboarding:books.renameProfile.methodLabel"),
+        (f.country == "at").then(|| t("onboarding:books.renameProfile.austrianMethodNote")),
         &model::method_label(&f.method),
         false,
         opts,
@@ -1265,12 +1349,6 @@ fn cost_basis_section(
         !busy && methods.len() > 1,
         set_method,
     )];
-    if f.country == "at" {
-        fields.push(note(
-            tk,
-            &t("onboarding:books.renameProfile.austrianMethodNote"),
-        ));
-    }
     // Every pool is shown; the ones the country's rules don't offer say so, and a country with
     // one legal pool marks it as the default.
     let states = sm::all_scope_states(c, &f.method);
@@ -1295,8 +1373,12 @@ fn cost_basis_section(
             legal.as_deref() == Some(s.as_str()),
         ));
     }
-    fields.push(labelled(tk, &pool_label, group));
-    fields.push(note(tk, &t("onboarding:books.settings.pool.perCoin")));
+    fields.push(book_block(
+        tk,
+        f,
+        labelled(tk, &pool_label, group),
+        Some(t("onboarding:books.settings.pool.perCoin")),
+    ));
     if c.disposal_orders.iter().any(|o| o == TAX_FREE_FIRST) {
         let (label, desc) = order_strings(&f.country);
         fields.push(switch_row(
@@ -1309,11 +1391,11 @@ fn cost_basis_section(
             flip_order,
         ));
     }
-    section(
+    book_section(
+        app,
         tk,
         "books-set-sec-basis",
         &t("onboarding:books.settings.sections.costBasis"),
-        None,
         first,
         fields,
     )
@@ -1353,9 +1435,11 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
     let region = model::region_label(&f.country);
     let mut fields = Vec::new();
     if c.long_term_days_editable && !switched {
-        fields.push(labelled(
+        fields.push(book_field(
+            app,
             tk,
             &label,
+            Some(t("onboarding:books.settings.holding.note")),
             input(
                 app,
                 tk,
@@ -1369,7 +1453,6 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
                 "days",
             ),
         ));
-        fields.push(note(tk, &t("onboarding:books.settings.holding.note")));
     } else {
         let rule = match model::country(&f.country).map(|x| x.long_term) {
             Some(LongTerm::MoreThanOneYear) => tr(
@@ -1386,23 +1469,24 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
                 &[("country", &region)],
             ),
         };
-        fields.push(
+        fields.push(book_block(
+            tk,
+            f,
             text(rule)
                 .key("books-set-holding-rule")
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
                 .wrap()
                 .w_full(),
-        );
-        if switched && c.long_term_days_editable {
-            fields.push(note(tk, &t("onboarding:books.settings.afterSwitch")));
-        }
+            (switched && c.long_term_days_editable)
+                .then(|| t("onboarding:books.settings.afterSwitch")),
+        ));
     }
-    section(
+    book_section(
+        app,
         tk,
         "books-set-sec-holding",
         &t("onboarding:books.settings.sections.holding"),
-        None,
         false,
         fields,
     )
@@ -1429,6 +1513,16 @@ fn switch_row(
     } else {
         sw.on_press(move |a: &mut App| flip(a))
     };
+    if app.reports.books.form.page {
+        return srow(
+            app,
+            tk,
+            label,
+            crate::settings::controls::desc(tk, desc),
+            vec![sw],
+        )
+        .key(key.to_owned());
+    }
     row()
         .key(key.to_owned())
         .w_full()
@@ -1485,11 +1579,11 @@ fn review_section(app: &App, tk: &Tk, f: &Form) -> El {
             },
         ),
     ];
-    section(
+    book_section(
+        app,
         tk,
         "books-set-sec-review",
         &t("onboarding:books.settings.sections.review"),
-        None,
         false,
         fields,
     )
@@ -1906,25 +2000,41 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
     };
     let wide = !page && win_w >= tk.r(66.0);
     let width = if wide { tk.r(62.0) } else { width };
-    let mut body = col().w_full().gap(tk.r(1.25)).child(header(&title, &desc));
+    let mut body = col().w_full().gap(tk.r(if page { 1.5 } else { 1.25 }));
+    if !page {
+        body = body.child(header(&title, &desc));
+    }
     let name_label = t("onboarding:books.renameProfile.nameLabel");
-    // The name needs no section heading of its own ("Book" over "Book name").
-    let name_field = col().key("books-set-sec-book").w_full().child(labelled(
+    let name = input(
+        app,
         tk,
+        "books-set-name",
         &name_label,
-        input(
-            app,
-            tk,
-            "books-set-name",
-            &name_label,
-            &b.name,
-            None,
-            bad(app, "name"),
-            None,
-            |a| &mut a.reports.books.name,
-            "name",
-        ),
-    ));
+        &b.name,
+        None,
+        bad(app, "name"),
+        page.then_some(tk.r(20.)),
+        |a| &mut a.reports.books.name,
+        "name",
+    );
+    let name_field = if page {
+        group()
+            .title(t("settings:nav.group.book"))
+            .row(srow(
+                app,
+                tk,
+                name_label,
+                crate::settings::controls::desc(tk, desc.clone()),
+                vec![name.h(tk.r(2.))],
+            ))
+            .build(app, tk)
+            .key("books-set-sec-book")
+    } else {
+        col()
+            .key("books-set-sec-book")
+            .w_full()
+            .child(labelled(tk, &name_label, name))
+    };
     // On Settings › Book a search result scrolls to its section (`settings::search`).
     let anchored = |anchor: &str, e: El| -> El {
         if page {
@@ -1934,7 +2044,7 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         }
     };
     let left = col()
-        .gap(tk.r(1.25))
+        .gap(tk.r(if page { 1.5 } else { 1.25 }))
         .child(name_field)
         .child(anchored(
             "bookCountry",
@@ -1963,7 +2073,7 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
         body = body.child(left.w_full()).child(
             col()
                 .w_full()
-                .gap(tk.r(1.25))
+                .gap(tk.r(if page { 1.5 } else { 1.25 }))
                 .child(anchored(
                     "bookCostBasis",
                     cost_basis_section(app, tk, inner, f, &c, false),
@@ -2026,11 +2136,10 @@ pub fn page_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut inner: Vec<El> = Vec::new();
     let (_, desc, body, _) = build(app, tk, &mut inner, true);
     layer.extend(inner);
-    let mut page = col()
-        .key("books-settings-page")
-        .w_full()
-        .gap(tk.r(1.25))
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    let mut page = col().key("books-settings-page").w_full().gap(tk.r(1.25));
+    if app.reports.books.form.preview.is_some() {
+        page = page.child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    }
     // Rows priced from a coarse daily rate while the review is off: worth knowing before
     // turning it on (the count Market data showed when the switch lived there).
     let coarse = app

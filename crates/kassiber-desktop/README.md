@@ -31,21 +31,23 @@ run either command at the repository root. Both create isolated temporary
 books, build the paired binaries and block network requests in the app.
 
 ```bash
-bash crates/kassiber-desktop/scripts/run.sh --pro --demo-signet --lang de  # Single-sig and 2-of-2, PSBT drafts, RBF and CPFP
-bash crates/kassiber-desktop/scripts/run.sh --pro --demo --lang de         # The full sample book and history
+bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de  # Single-sig and 2-of-2, PSBT drafts, RBF and CPFP
+bash crates/kassiber-desktop/scripts/run.sh --demo --lang de         # The full sample book and history
 ```
 
-For the opt-in [Kassiber Pro experiment](../../docs/reference/kassiber-pro.md),
-use `scripts/run.sh --pro --data-root /path/to/copy/data`. This builds the
-paired desktop and daemon with external Bitcoin signing, PSBT exchange and
-explicit broadcast. Use test funds only. Both editions support public account
-import using Rust USB drivers and QR codes. Both can [group Bitcoin accounts](../../docs/reference/kassiber-pro.md#group-accounts-under-a-wallet)
+Open **Settings → Experimental → Kassiber Pro** to turn on
+[external Bitcoin signing, PSBT exchange and explicit broadcast](../../docs/reference/kassiber-pro.md).
+Use test funds only. Each demo starts in watch-only mode with fresh preferences.
+**Device sync** enables **Sync & devices** independently of Pro. **Share
+transactions** adds local PSBT exchange in Pro. The offline demos cannot connect.
+Both modes support public account import using Rust USB drivers and QR codes.
+You can [group Bitcoin accounts](../../docs/reference/kassiber-pro.md#group-accounts-under-a-wallet)
 and inspect [local signature history](../../docs/reference/kassiber-pro.md#signers-and-history)
 from an outgoing transaction. All Linux desktop builds
 need libudev and libusb development files (Debian `libudev-dev` and
 `libusb-1.0-0-dev`), libclang and Linux headers for V4L2 capture (Debian
 `libclang-dev` and `linux-libc-dev`). USB permissions depend on the vendor's udev rules.
-The regular launcher and packaged builds stay watch-only.
+The launcher and packaged app use the same opt-in setting.
 
 ```bash
 cargo build --release -p kassiber              # from the repository root: the daemon
@@ -76,7 +78,7 @@ packaging/ci/rune-checks.sh --kassiber-bin ../../target/debug/kassiber   # + the
 ```
 
 - `cargo fmt --check`, then `cargo clippy --all-targets -- -D warnings` with default features
-  (agent tooling) and with `--no-default-features` (the shipped configuration).
+  (agent tooling) and with `--no-default-features --features pro` (the shipped configuration).
 - `cargo test --release`: the unit tests. They use disposable roots and make no network calls. The redaction test reads the backend's scanner corpus, locked test data that `scripts/fetch-test-data.sh` (repository root) puts in place.
 - The scene check (`src/checks.rs`, `#[ignore]`d in plain test runs) renders the scenes
   headless against a disposable book and fails on accessibility-tree problems and missing
@@ -96,7 +98,7 @@ limits it to named scenes, and each render is logged as `scene check: <name> (<l
 ## Headless tooling
 
 Builds with the `tooling` feature (the default, and every debug build) take Rune's agent
-arguments; shipped builds (`--no-default-features`) refuse them.
+arguments; shipped builds (`--no-default-features --features pro`) refuse them.
 
 ```bash
 bin=target/release/kassiber-desktop
@@ -133,7 +135,7 @@ last measured results in [docs/parity.md](docs/parity.md).
 | `packaging/linux/build-packages.sh` | the `kassiber` .deb and an AppImage |
 | `packaging/windows/build-installers.sh` | the MSI and NSIS installers |
 
-Each installs the app, built with `--no-default-features`, as `kassiber-ui` beside the
+Each installs the app, built with `--no-default-features --features pro`, as `kassiber-ui` beside the
 `kassiber` sidecar and terminal launcher; the macOS and Windows scripts also check that the
 binary refuses headless arguments. `packaging/licenses/inventory.sh` lists every locked package with its licence from
 local data only. See [Rust packaging](../../docs/reference/rust-packaging.md) and

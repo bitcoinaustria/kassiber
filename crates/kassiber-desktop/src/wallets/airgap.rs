@@ -10,8 +10,16 @@ pub(super) mod linux;
 pub(super) mod output;
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Purpose {
+pub(crate) enum Purpose {
     Payment,
+    #[cfg(feature = "pro")]
+    Address,
+    #[cfg(feature = "pro")]
+    Invitation,
+    #[cfg(feature = "pro")]
+    Books,
+    #[cfg(feature = "pro")]
+    Queue,
     Wallet,
     Single,
     Multi,
@@ -42,6 +50,36 @@ impl Collector {
         let payment = purpose == Purpose::Payment;
         let v = value.trim();
         if v.is_empty() || v.len() > 4096 || !v.is_ascii() {
+            return Err(());
+        }
+        #[cfg(feature = "pro")]
+        if purpose == Purpose::Queue {
+            return (v.len() <= 512 && v.starts_with("kassiber-queue:1:"))
+                .then(|| Some(v.as_bytes().to_vec()))
+                .ok_or(());
+        }
+        #[cfg(feature = "pro")]
+        if purpose == Purpose::Books {
+            return (v.len() <= 512
+                && (v.starts_with("kassiber-setup:2:") || v.starts_with("kassiber-books:1:")))
+            .then(|| Some(v.as_bytes().to_vec()))
+            .ok_or(());
+        }
+        #[cfg(feature = "pro")]
+        if purpose == Purpose::Invitation {
+            return (v.len() <= 160 && v.starts_with("kassiber-psbt:1:"))
+                .then(|| Some(v.as_bytes().to_vec()))
+                .ok_or(());
+        }
+        #[cfg(feature = "pro")]
+        if purpose == Purpose::Address {
+            if v.get(..8)
+                .is_some_and(|s| s.eq_ignore_ascii_case("bitcoin:"))
+                || v.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                    .is_ok()
+            {
+                return Ok(Some(v.as_bytes().to_vec()));
+            }
             return Err(());
         }
         let lower = v.to_ascii_lowercase();
@@ -321,7 +359,7 @@ fn public_key(input: &[u8], root: Option<u32>, purpose: Purpose) -> Result<Strin
 }
 
 #[derive(Default)]
-pub(super) struct Scan {
+pub(crate) struct Scan {
     collector: Collector,
     surface: Option<rune::NativeSurface>,
     camera: Option<camera::Camera>,

@@ -5,6 +5,7 @@ use crate::{i18n::tr, ui::ic, wallets::detail::signers};
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) index: Option<u64>,
     pub(super) location: Option<Value>,
     pub(super) checking: bool,
     pub(super) displayed: bool,
@@ -12,7 +13,7 @@ pub(super) struct State {
 }
 
 pub(super) use crate::wallets::address_text::{Comparison, compare};
-fn valid(r: &Value) -> bool {
+pub(super) fn valid(r: &Value) -> bool {
     use bitcoin::Network;
     let network = match r["network"].as_str() {
         Some("main") => Network::Bitcoin,
@@ -34,7 +35,7 @@ fn valid(r: &Value) -> bool {
     a.to_string() == address
         && r["index"].as_u64().is_some_and(|n| n < 1 << 31)
         && matches!((r["total"].as_u64(),r["required"].as_u64()),(Some(n),Some(k)) if (1..=15).contains(&n) && (1..=n).contains(&k)
-        && if n == 1 { a.script_pubkey().is_p2wpkh() } else { a.script_pubkey().is_p2wsh() })
+        && if n==1 && r["taproot"]==true{a.script_pubkey().is_p2tr() && r["device_display"]!=true}else if n == 1 { a.script_pubkey().is_p2wpkh() } else { a.script_pubkey().is_p2wsh() })
 }
 
 pub(super) fn device_button(a: &App, tk: &Tk, model: usb::Device, signing: bool) -> El {
@@ -79,6 +80,8 @@ fn display(a: &mut App, model: usb::Device, signing: bool) {
     let mut args = json!({"wallet":d.wallet,"display_address":r["address"],"index":r["index"],"network":r["network"]});
     if let Some(location) = &f.receive.location {
         args["inspect"] = location.clone();
+    } else if let Some(i) = f.receive.index {
+        args["receive_index"] = json!(i);
     }
     if signing {
         let Some(m) = &f.message else { return };
@@ -118,7 +121,11 @@ pub(super) fn reply(f: &mut Form, r: &Reply, wallet: &str) {
                         .iter()
                         .all(|k| v[*k] == requested[*k])
             }
-            None => v["inspected"] != true && v["branch"] == 0,
+            None => {
+                v["inspected"] != true
+                    && v["branch"] == 0
+                    && f.receive.index.is_none_or(|i| v["index"] == i)
+            }
         };
     if let Some(model) = f.device.take() {
         if ok
@@ -160,6 +167,53 @@ pub(super) fn reply(f: &mut Form, r: &Reply, wallet: &str) {
     }
 }
 
+fn next(a: &mut App) {
+    if !signers::visible(a) {
+        return;
+    }
+    let d = &a.wallets.detail;
+    let Some(f) = &d.draft else { return };
+    let Some(r) = &f.review else { return };
+    let Some(i) = r["next_index"].as_u64() else {
+        return;
+    };
+    if !f.receiving
+        || f.receive.location.is_some()
+        || f.receive.checking
+        || f.pending.is_some()
+        || f.usb.is_some()
+        || r["wallet"] != d.wallet
+        || !valid(r)
+        || i <= r["index"].as_u64().unwrap_or(i)
+        || i >= 1 << 31
+    {
+        return;
+    }
+    let ticket = a.send_ticket(
+        pro::POLICY,
+        json!({"wallet":d.wallet,"receive_index":i}),
+        TAG,
+    );
+    if let Some(f) = &mut a.wallets.detail.draft {
+        f.receive = State {
+            index: Some(i),
+            ..Default::default()
+        };
+        f.pending = Some(ticket);
+        f.review = None;
+        f.error = None;
+    }
+}
+
+fn copy_target(tk: &Tk, key: &str, el: El) -> El {
+    el.key(key.to_owned())
+        .role("button")
+        .label(t("connections:draft.copy"))
+        .focusable(true)
+        .focus_highlight(tk.accent)
+        .on_press(copy)
+}
+
 fn copy(a: &mut App, tx: &mut Tx) {
     if signers::visible(a)
         && let Some(f) = a.wallets.detail.draft.as_ref()
@@ -172,6 +226,12 @@ fn copy(a: &mut App, tx: &mut Tx) {
         && let Some(address) = r["address"].as_str()
     {
         crate::osleaks::clipboard::copy(a, tx, address);
+        a.toast(
+            ToastTone::Success,
+            &t("connections:draft.addressCopied"),
+            None,
+            None,
+        );
     }
 }
 
@@ -325,9 +385,8 @@ fn can_pay(a: &App, r: &Value) -> bool {
     let d = &a.wallets.detail;
     !super::super::sync_running(a)
         && d.queue.pending.is_none()
-        && d.queue.saved.is_none()
         && d.utxos.ready().is_some_and(available)
-        && spendable(r).next().is_some()
+        && spendable(r).any(|(op, _)| !d.queue.blocked(op))
 }
 
 fn select_action(a: &mut App, pay: bool) {
@@ -360,6 +419,7 @@ fn select_action(a: &mut App, pay: bool) {
             ..Default::default()
         });
     } else if !pay
+        && r["taproot"] != true
         && r["total"] == 1
         && let Some(f) = &mut a.wallets.detail.draft
     {
@@ -396,7 +456,9 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
         .child(rune::el().grow(1.));
     if let Some(r) = &f.review {
         let address = r["address"].as_str().unwrap_or_default();
-        let kind = if r["total"] == 1 {
+        let kind = if r["taproot"] == true {
+            "P2TR".to_owned()
+        } else if r["total"] == 1 {
             "P2WPKH".to_owned()
         } else {
             format!(
@@ -431,14 +493,18 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
         if !f.receive.checking
             && let Some(qr) = exchange::Frames::address(tk, address)
         {
-            content = content.child(row().w_full().center().child(qr));
+            content = content.child(row().w_full().center().child(copy_target(
+                tk,
+                "wd-copy-qr",
+                col().child(qr),
+            )));
         }
-        content = content.child(address_block(
-            tk,
-            r,
-            address,
-            compare(&f.receive.comparison.text, address),
-        ));
+        let block = address_block(tk, r, address, compare(&f.receive.comparison.text, address));
+        content = content.child(if f.receive.checking {
+            block
+        } else {
+            copy_target(tk, "wd-copy-address", block)
+        });
         if f.receive.checking {
             content = content
                 .child(ui::helper(tk, &t("connections:draft.compareHint")))
@@ -461,7 +527,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                         .on_press(|a: &mut App| select_action(a, true)),
                     );
                 }
-                if r["total"] == 1 {
+                if r["total"] == 1 && r["taproot"] != true {
                     actions = actions.child(
                         button(
                             tk,
@@ -480,6 +546,20 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                 if r["total"] != 1 {
                     content = content.child(ui::helper(tk, &t("connections:explorer.multisig")));
                 }
+            }
+            if f.receive.location.is_none() && r["next_index"].is_u64() {
+                content = content.child(
+                    button(
+                        tk,
+                        "wd-next-address",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::ARROW_RIGHT),
+                        &t("connections:draft.nextAddress"),
+                        true,
+                    )
+                    .on_press(next),
+                );
             }
             content = content
                 .child(ui::helper(
@@ -558,6 +638,26 @@ mod tests {
         );
         json!({"wallet":"w","address":address.to_string(),"network":"signet","index":12,
            "total":3,"required":2,"device_display":true})
+    }
+
+    #[test]
+    fn stepped_address_rejects_an_old_reply() {
+        let mut f = Form {
+            receiving: true,
+            ..Default::default()
+        };
+        f.receive.index = Some(13);
+        let mut data = review();
+        data["branch"] = json!(0);
+        let r = Reply {
+            kind: pro::POLICY.into(),
+            data,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        reply(&mut f, &r, "w");
+        assert!(f.review.is_none() && f.error.is_some());
     }
 
     #[test]

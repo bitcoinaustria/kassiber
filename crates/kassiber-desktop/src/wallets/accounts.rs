@@ -23,6 +23,8 @@ mod scenes;
 pub(super) use editor::mount;
 pub(super) use home::{header, tone, view};
 pub(super) use scenes::SCENES;
+#[cfg(feature = "pro")]
+pub(super) use scenes::scene_tree;
 
 #[derive(Clone, Deserialize, Default)]
 pub(super) struct Account {
@@ -96,7 +98,7 @@ pub(super) struct State {
 }
 
 impl State {
-    fn current(&self, a: &App) -> bool {
+    pub(super) fn current(&self, a: &App) -> bool {
         self.generation == Some(a.book_generation)
             && !a.locked
             && a.read("ui.profiles.snapshot").is_some_and(|p| {

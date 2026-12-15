@@ -26,7 +26,10 @@ pub(super) fn active(c: &Conn) -> bool {
 }
 #[cfg(feature = "pro")]
 pub(super) fn eligible(app: &App, c: &Conn) -> bool {
-    active(c) && signers::available(app, c) && !actions::is_deprecated(app, c)
+    app.prefs.experimental_pro
+        && active(c)
+        && signers::available(app, c)
+        && !actions::is_deprecated(app, c)
 }
 
 pub(super) fn select(a: &mut App, tab: Tab) {
@@ -42,6 +45,10 @@ pub(super) fn select(a: &mut App, tab: Tab) {
 
 fn go(next: impl Fn(&mut App)) -> impl Fn(&mut App, &mut rune::Tx) {
     move |a, tx| {
+        #[cfg(feature = "pro")]
+        if super::composing(a) {
+            draft::close(a);
+        }
         next(a);
         tx.scroll_to_instant("app-main", 0., 0.);
     }
@@ -57,10 +64,22 @@ pub(super) fn kind(kind: &str) -> String {
 
 pub(crate) fn sidebar(a: &App, tk: &Tk, folded: bool, pad: f32) -> Option<El> {
     let c = super::current(a).filter(active)?;
+    Some(menu(a, tk, &c, folded, pad, false))
+}
+
+pub(in crate::wallets) fn tree_menu(a: &App, tk: &Tk, c: &Conn) -> El {
+    menu(a, tk, c, false, 0., true)
+}
+
+fn menu(a: &App, tk: &Tk, c: &Conn, folded: bool, pad: f32, nested: bool) -> El {
+    let workspace = active(c);
     let d = &a.wallets.detail;
     let managing = signers::inline(a);
-    let available = signers::available(a, &c);
+    let available = workspace && signers::available(a, c);
     let item = |id: &str, icon, label: &str, on| {
+        if nested {
+            return crate::wallets::tree::link(tk, format!("wd-tab-{id}"), icon, t(label), on);
+        }
         crate::shell::sidebar::nav_button(
             tk,
             format!("wd-tab-{id}"),
@@ -88,16 +107,28 @@ pub(crate) fn sidebar(a: &App, tk: &Tk, folded: bool, pad: f32) -> Option<El> {
     if folded {
         menu = menu.items_center();
     }
+    if nested {
+        menu = menu.py(0.).gap(tk.r(0.06));
+    }
     let tab = |tab: Tab, icon, label: &str| {
-        item(tab.key(), icon, label, !managing && d.tab == tab)
-            .on_press(go(move |a: &mut App| select(a, tab)))
+        item(
+            tab.key(),
+            icon,
+            label,
+            !super::composing(a)
+                && !managing
+                && (d.tab == tab
+                    || (!workspace && d.tab == Tab::Overview && tab == Tab::Transactions)),
+        )
+        .on_press(go(move |a: &mut App| select(a, tab)))
     };
     let mut transactions = tab(
         Tab::Transactions,
         &I::ARROW_LEFT_RIGHT,
         "connections:detail.tabs.transactions",
     );
-    if !folded
+    if !nested
+        && !folded
         && !a.prefs.hide_sensitive()
         && let Some(n) = c.transaction_count
     {
@@ -107,32 +138,47 @@ pub(crate) fn sidebar(a: &App, tk: &Tk, folded: bool, pad: f32) -> Option<El> {
                 .color(tk.sidebar_muted_fg),
         );
     }
-    menu = menu
-        .child(
-            item("back", &I::ARROW_LEFT, "connections:workspace.all", false)
-                .on_press(|a: &mut App| a.navigate("/connections")),
-        )
-        .child(section(c.label.clone()))
-        .child(tab(
+    if !nested {
+        menu = menu
+            .child(
+                item("back", &I::ARROW_LEFT, "connections:workspace.all", false)
+                    .on_press(|a: &mut App| a.navigate("/connections")),
+            )
+            .child(section(c.label.clone()));
+    }
+    if workspace {
+        menu = menu.child(tab(
             Tab::Overview,
             &I::LAYOUT_DASHBOARD,
             "connections:workspace.overview",
-        ))
-        .child(transactions)
-        .child(section(t("connections:workspace.holdings")));
+        ));
+    }
+    menu = menu.child(transactions);
+    if super::composing(a) {
+        menu = menu.child(item(
+            "send",
+            &I::ARROW_UP_RIGHT,
+            "connections:draft.createNav",
+            true,
+        ));
+    }
+    if !nested {
+        menu = menu.child(section(t("connections:workspace.holdings")));
+    }
     if available {
         menu = menu.child(
             item(
                 "addresses",
                 &I::BOOK_OPEN,
                 "connections:explorer.title",
-                !managing && d.tab == Tab::Addresses,
+                !super::composing(a) && !managing && d.tab == Tab::Addresses,
             )
             .on_press(go(super::addresses::open)),
         );
     }
     let mut coins = tab(Tab::Coins, &I::COINS, "connections:detail.metric.utxos");
-    if !folded
+    if !nested
+        && !folded
         && !a.prefs.hide_sensitive()
         && d.wallet == c.id
         && let Some(n) = d.utxos.ready().and_then(super::hero::active_count)
@@ -143,20 +189,30 @@ pub(crate) fn sidebar(a: &App, tk: &Tk, folded: bool, pad: f32) -> Option<El> {
                 .color(tk.sidebar_muted_fg),
         );
     }
-    menu = menu
-        .child(coins)
-        .child(section(t("connections:workspace.manage")));
+    if workspace
+        || d.tab == Tab::Coins
+        || (d.wallet == c.id
+            && d.utxos.ready().is_some_and(|v| {
+                v["support"]["supported"] == true
+                    || v["utxos"].as_array().is_some_and(|rows| !rows.is_empty())
+            }))
+    {
+        menu = menu.child(coins);
+    }
+    if !nested {
+        menu = menu.child(section(t("connections:workspace.manage")));
+    }
     if available {
         menu = menu.child(
             item("keys", &I::KEY_ROUND, "connections:pro.keys", managing)
                 .on_press(go(signers::manage)),
         );
     }
-    Some(menu.child(tab(
+    menu.child(tab(
         Tab::Details,
         &I::SETTINGS_2,
         "connections:detail.tabs.details",
-    )))
+    ))
 }
 
 fn choices(app: &App, wallets: Vec<Conn>, current: &str, query: &str) -> Vec<(Conn, String)> {
@@ -402,7 +458,7 @@ pub(super) fn payments(app: &App, tk: &Tk, c: &Conn, actions: El) -> El {
         .gap(tk.r(0.5))
         .flex_wrap()
         .child(draft::receive(tk));
-    if d.queue.saved.is_none() && draft::spendable(inv).next().is_some() {
+    if draft::spendable(inv).any(|(op, _)| !d.queue.blocked(op)) {
         group = group.child(draft::send(tk, inv, "wd-send-bitcoin", false));
     }
     actions.child(group)

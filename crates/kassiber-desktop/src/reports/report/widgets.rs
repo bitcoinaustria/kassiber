@@ -27,10 +27,7 @@ pub fn tnum(s: rune::TextStyle) -> rune::TextStyle {
     s.features("'tnum' 1")
 }
 
-/// A form select field (`SelectTrigger` at `h-8`, `text-xs`): `gap-2 rounded-md border
-/// border-input px-3 shadow-xs`, `dark:bg-input/30`, the value and a 50 % chevron. It sits in a
-/// form under its label, so it keeps the field look (a toolbar menu is `button::trigger`). Named
-/// by `label` (its `aria-label`), or by the value.
+/// Form select with a trailing chevron.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
@@ -40,33 +37,12 @@ pub fn select_trigger(
     enabled: bool,
     open: bool,
 ) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, Color::TRANSPARENT)
-    };
     let font = tnum(tk.txs(400.0));
-    let mut r = row()
+    let mut r = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .h(tk.r(2.0))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
-        .hover(hover)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
         .role("combobox")
         .label(label.unwrap_or(value).to_owned())
         .a11y_value(value.to_owned())

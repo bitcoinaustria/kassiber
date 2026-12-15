@@ -118,11 +118,6 @@ fn textarea(
     if key == "connection-address-list" {
         f = f.replace_ranges(crate::ui::address::list_ranges(&edit.text));
     }
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
     let scroll = col()
         .key(format!("{key}-scroll"))
         .w_full()
@@ -134,23 +129,8 @@ fn textarea(
             stick_bottom: false,
         })
         .child(f);
-    col()
-        // The box the validation bubble hangs under (`<key>-box`).
-        .key(format!("{key}-box"))
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, if edit.focused { tk.ring } else { tk.input })
-        .border_layout()
-        .fill(fill)
-        .clip_rounded(tk.r(0.375))
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..rune::Shadow::default()
-        })
-        .child(scroll)
+    // The validation bubble anchors to the frame, independently of text scrolling.
+    crate::ui::fields::editor(tk, col().key(format!("{key}-box")).w_full()).child(scroll)
 }
 
 /// shadcn `Checkbox` box.

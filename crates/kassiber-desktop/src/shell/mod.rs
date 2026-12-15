@@ -40,6 +40,8 @@ pub enum Popup {
     Books,
     UserMenu,
     RefreshMenu,
+    RailSupport,
+    RailExtras,
     Notifications,
     Network,
     Theme,
@@ -102,7 +104,7 @@ pub struct ShellUi {
     pub switching_profile: Option<String>,
     pub books_error: Option<String>,
     pub settings_open: bool,
-    /// The Settings modal's selected section (index into `settings::SECTIONS`).
+    /// The Settings page's selected section (index into `settings::SECTIONS`).
     pub settings_section: usize,
     pub recent: Vec<Recent>,
     /// The open book's key (`app::book_key`), None while it is unknown (a switch, the lock).
@@ -336,12 +338,11 @@ pub fn route_guard(app: &App, path: &str) -> Option<String> {
 }
 
 /// The web router's redirects (`routeTree.tsx`), applied by `App::navigate`: the target to land
-/// on instead, or None to navigate as asked. `/settings[/<slug>]` opens the Settings modal over
-/// the Overview, as `openSettingsOverOverview` does.
+/// on instead, or None to navigate as asked. Settings keeps the return route intact.
 pub fn redirect(app: &mut App, to: &str) -> Option<String> {
     let path = to.split(['?', '#']).next().unwrap_or(to);
     let query = &to[path.len()..];
-    // The guards first (`/settings/lightning` is the Settings modal's own to refuse).
+    // The guards first (`/settings/lightning` is the Settings page's own to refuse).
     if !path.starts_with("/settings")
         && let Some(target) = route_guard(app, path)
     {
@@ -364,7 +365,7 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
         "/diagnostics" => Some("/logs".into()),
         p if p == "/settings" || p.starts_with("/settings/") => {
             // `<slug>`, `<slug>#<anchor>` (a setting-level search result) or a legacy `#<slug>`;
-            // the page under the modal stays (`useSettingsModalNavigation`).
+            // the return route stays out of the history stack.
             crate::settings::open_section(
                 app,
                 to.strip_prefix("/settings")
@@ -429,10 +430,11 @@ pub fn go(app: &mut App, href: &str) {
 /// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
 /// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
-    if app.prefs.nav_collapsed {
-        return true;
+    if narrow(app, cx) {
+        !app.shell.nav_peek
+    } else {
+        app.prefs.nav_collapsed
     }
-    narrow(app, cx) && !app.shell.nav_peek
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
@@ -1046,11 +1048,24 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     // opens without an autofocus control focuses itself. Rune's default is AppKit's, where
     // Return only presses rows, links and the default button.
     cx.web_focus();
+    if crate::settings::showing(app) {
+        return frame(app, cx, tk, page, None, layer);
+    }
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
     let folded = nav_folded(app, cx);
     let task = crate::wallets::focused(app);
-    let (body, bar) = if task {
+    let (body, bar) = if task && crate::wallets::detail::composing(app) {
+        (
+            row()
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .child(sidebar::view(app, cx, tk, folded, layer))
+                .child(page.w(0.).min_w(0.).grow(1.)),
+            titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer),
+        )
+    } else if task {
         (
             page,
             titlebar::wallet_task(app, tk, cx.chrome_insets(), layer),
@@ -1061,7 +1076,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer),
         )
     };
-    frame(app, cx, tk, body, bar, layer)
+    frame(app, cx, tk, body, Some(bar), layer)
 }
 
 fn page_body(
@@ -1165,7 +1180,7 @@ fn page_body(
     layer.extend(crate::art::sunrise_overlay(app, tk));
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
-        body = body.child(sidebar::view(app, tk, folded, layer));
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
     } else {
         body = body.pl(tk.r(0.375));
     }
@@ -1189,7 +1204,14 @@ fn page_body(
     body
 }
 
-fn frame(app: &App, cx: &mut Cx<App>, tk: &Tk, body: El, bar: El, layer: &mut Vec<El>) -> El {
+fn frame(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    body: El,
+    bar: Option<El>,
+    layer: &mut Vec<El>,
+) -> El {
     // A press outside a non-modal popover (on anything that isn't a control) closes it; only
     // while one is open, so the window isn't a pressable group otherwise.
     let non_modal_open = matches!(
@@ -1206,7 +1228,7 @@ fn frame(app: &App, cx: &mut Cx<App>, tk: &Tk, body: El, bar: El, layer: &mut Ve
             s.shell.window_h = r[3];
         })
         .child(skip_link(app, tk, layer))
-        .child(bar)
+        .children(bar)
         .child(body);
     // The mouse's Back and Forward buttons go back and forward anywhere (`crate::nav`). That
     // makes the root pressable: named "Close" while a press on it closes a popover, otherwise
@@ -1230,9 +1252,6 @@ fn frame(app: &App, cx: &mut Cx<App>, tk: &Tk, body: El, bar: El, layer: &mut Ve
     }
     if !app.locked {
         search::mount(app, tk, layer);
-    }
-    if app.shell.settings_open {
-        crate::settings::modal(app, cx, tk, layer);
     }
     overlays::toasts(app, tk, layer);
     root

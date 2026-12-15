@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::kit;
@@ -889,21 +889,20 @@ fn comparison(
     let views = crate::ui::segmented(tk, items)
         .role("radiogroup")
         .label(t("review:reconcile.tools.views.label"));
-    let fk = crate::txdetail::widgets::form_kit(tk);
-    let search = crate::txdetail::widgets::field(
+    let fk = crate::ui::fields::form_kit(tk);
+    let search = crate::ui::fields::field(
         tk,
-        TextInput::new(&s.query)
-            .label(t("review:reconcile.tools.search"))
-            .placeholder(t("review:reconcile.tools.search"))
-            .height(tk.r(2.0))
-            .width(None)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.review.tools.query)
-            .on_change(|a: &mut App, _tx: &mut Tx| a.review.tools.limit = PAGE)
-            .build(&fk)
-            .key("rc-tools-search"),
+        crate::ui::fields::search(
+            tk,
+            &s.query,
+            |a: &mut App| &mut a.review.tools.query,
+            Some(|a: &mut App| a.review.tools.limit = PAGE),
+        )
+        .label(t("review:reconcile.tools.search"))
+        .placeholder(t("review:reconcile.tools.search"))
+        .width(None)
+        .build(&fk)
+        .key("rc-tools-search"),
     );
     top = top.child(
         row()

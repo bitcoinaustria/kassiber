@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build and open the desktop app against a Kassiber book.
 #
-#   crates/kassiber-desktop/scripts/run.sh [--pro] --data-root /path/to/book/data [rune args…]
-#   crates/kassiber-desktop/scripts/run.sh --pro --demo [--lang de]
-#   crates/kassiber-desktop/scripts/run.sh --pro --demo-signet [--lang de]
-# --pro builds the matching experimental desktop and daemon in target/pro.
+#   crates/kassiber-desktop/scripts/run.sh --data-root /path/to/book/data [rune args…]
+#   crates/kassiber-desktop/scripts/run.sh --demo [--lang de]
+#   crates/kassiber-desktop/scripts/run.sh --demo-signet [--lang de]
+# Enable Pro in Settings → Experimental in the running app.
 # --demo creates a fresh offline copy of the bundled book in a private directory.
 # --demo-signet creates a tiny offline book with spendable synthetic observations.
 #
@@ -20,14 +20,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
-pro=false
-if [[ ${1:-} == --pro ]]; then
-  pro=true
-  shift
-fi
-
 demo=
-if $pro && [[ ${1:-} == --demo || ${1:-} == --demo-signet ]]; then
+if [[ ${1:-} == --demo || ${1:-} == --demo-signet ]]; then
   demo=$1
   shift
   for arg in "$@"; do
@@ -39,8 +33,8 @@ if $pro && [[ ${1:-} == --demo || ${1:-} == --demo-signet ]]; then
   done
   export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 elif ! printf '%s\n' "$@" | grep -qx -- '--data-root' || printf '%s\n' "$@" | grep -Exq -- '--demo(-signet)?'; then
-  echo "usage: $0 [--pro] --data-root <book data root> [rune args…]" >&2
-  echo "       $0 --pro (--demo | --demo-signet) [--lang de]" >&2
+  echo "usage: $0 --data-root <book data root> [rune args…]" >&2
+  echo "       $0 (--demo | --demo-signet) [--lang de]" >&2
   echo "  (pass a disposable copy: the daemon opens and can write that book)" >&2
   exit 2
 fi
@@ -56,11 +50,11 @@ fi
 
 desktop_build=(--release)
 profile=release
-if $pro; then
-  export CARGO_TARGET_DIR="$repo/target/pro"
+if [[ -n $demo ]]; then
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target/demo}"
   profile=debug
-  desktop_build=(--locked --features pro)
-  "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber --locked --features pro
+  desktop_build=(--locked)
+  "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber --locked
   if [[ $demo == --demo-signet ]]; then
     # Only the generator needs the BDK test hook. Keep the full test harness
     # and its separately downloaded fixtures out of a fresh checkout.

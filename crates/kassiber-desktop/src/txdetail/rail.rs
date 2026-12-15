@@ -110,7 +110,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         let is_url = super::actions::is_url(a);
         let renaming = o.rename.as_ref().filter(|r| r.0 == id);
         let row_el: El = if let Some((_, err)) = renaming {
-            let k = tk.kit();
+            let k = crate::ui::fields::form_kit(tk);
             let input = TextInput::new(&app.detail.rename)
                 .label(tr(
                     "transactions:attachments.linkTextAria",
@@ -137,7 +137,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .child(input)
+                    .child(crate::ui::fields::field(tk, input))
                     .child(
                         super::widgets::icon_button(
                             tk,

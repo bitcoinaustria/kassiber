@@ -16,6 +16,14 @@ fn amount(value: &Value) -> String {
     value.as_u64().map(sats).unwrap_or_else(|| "—".to_owned())
 }
 
+pub(super) fn debit(r: &Value) -> Option<u64> {
+    r["acceleration"]["extra_fee_sat"].as_u64().or_else(|| {
+        r["amount_sat"]
+            .as_u64()?
+            .checked_add(r["fee_sat"].as_u64()?)
+    })
+}
+
 pub(super) fn receipt(
     a: &App,
     cx: &rune::Cx<App>,
@@ -24,19 +32,53 @@ pub(super) fn receipt(
     graph: Option<&crate::txdetail::graph::Proposal>,
     form: &Form,
 ) -> El {
-    let expanded = form.graph_open;
+    let composing = form.review.is_none() && form.payment.bump.is_none();
+
     let count = r["recipients"].as_array().map_or(1, Vec::len);
     let mut totals = col()
         .w_full()
         .key("wd-bdk-preview")
         .gap(tk.r(0.65))
-        .child(workspace::divider(tk));
-    if count > 1 {
-        let title = super::batch::count(count);
+        .children((!composing).then(|| workspace::divider(tk)));
+    if let Some(height) = r["lock_height"].as_u64() {
+        totals = totals.child(ui::detail_row(
+            tk,
+            &t("connections:advanced.firstBlock"),
+            &format!("#{}", height + 1),
+            ui::Val::Number,
+            None,
+        ));
+        if r["waiting_height"] == true {
+            totals = totals.child(ui::helper(tk, &t("connections:advanced.waitingHeight")));
+        }
+    }
+    if r["external"] == true {
+        totals = totals.child(ui::helper(tk, &t("connections:advanced.externalReview")));
+    }
+    if count > 1 || (composing && r["subtract_fee_from"].is_null()) {
+        let title = if count > 1 {
+            super::batch::count(count)
+        } else {
+            t("connections:draft.paymentAmount")
+        };
         totals = totals.child(ui::detail_row(
             tk,
             &title,
             &amount(&r["amount_sat"]),
+            ui::Val::Number,
+            None,
+        ));
+    }
+    if let Some(i) = r["subtract_fee_from"].as_u64() {
+        let recipient_amount = if count == 1 {
+            &r["amount_sat"]
+        } else {
+            &r["recipients"][i as usize]["amount_sat"]
+        };
+        totals = totals.child(ui::detail_row(
+            tk,
+            &format!("{} {}", t("connections:draft.payTo"), i + 1),
+            &amount(recipient_amount),
             ui::Val::Number,
             None,
         ));
@@ -47,8 +89,10 @@ pub(super) fn receipt(
     let child = r["fee_bump"]["method"] == "cpfp";
     let fee = if child {
         t("connections:bump.childFee")
-    } else if r["fee_bump"]["method"] == "rbf" {
+    } else if matches!(r["fee_bump"]["method"].as_str(), Some("rbf" | "cancel")) {
         t("connections:bump.newFee")
+    } else if composing && rate.is_some() {
+        t("connections:draft.miner")
     } else if let Some(n) = rate {
         format!(
             "{} · {} sat/vB",
@@ -62,24 +106,6 @@ pub(super) fn receipt(
             t("connections:draft.fixed")
         )
     };
-    let sent = r["acceleration"]["extra_fee_sat"].as_u64().or_else(|| {
-        r["amount_sat"]
-            .as_u64()
-            .and_then(|v| v.checked_add(r["fee_sat"].as_u64()?))
-    });
-    let mut facts = Vec::new();
-    if let Some(v) = r["vbytes"].as_u64() {
-        facts.push(format!("{v} vB"));
-    } else if let Some(v) = r["max_vbytes"].as_u64() {
-        facts.push(format!("≤ {v} vB"));
-    }
-    if let Some(replaceable) = r["rbf"].as_bool() {
-        facts.push(t(if replaceable {
-            "connections:draft.withRbf"
-        } else {
-            "connections:draft.withoutRbf"
-        }));
-    }
     totals = totals.child(ui::detail_row(
         tk,
         &fee,
@@ -102,22 +128,7 @@ pub(super) fn receipt(
                 .w_full(),
         );
     }
-    if r["change_sat"] != 0
-        && (form.review.is_none() && form.payment.bump.is_none()
-            || r["change"].as_str().is_none_or(str::is_empty))
-    {
-        totals = totals.child(
-            ui::detail_row(
-                tk,
-                &t("connections:draft.return"),
-                &amount(&r["change_sat"]),
-                ui::Val::Number,
-                None,
-            )
-            .key("output:change"),
-        );
-    }
-    if let Some(n) = sent {
+    if !composing && let Some(n) = debit(r) {
         totals = totals.child(
             row()
                 .w_full()
@@ -142,11 +153,52 @@ pub(super) fn receipt(
                 ),
         );
     }
-    if let Some(graph) = graph {
+    if !composing {
+        totals = totals.child(breakdown(a, cx, tk, r, graph, form));
+    }
+    totals
+}
+
+pub(super) fn breakdown(
+    a: &App,
+    cx: &rune::Cx<App>,
+    tk: &Tk,
+    r: &Value,
+    graph: Option<&crate::txdetail::graph::Proposal>,
+    form: &Form,
+) -> El {
+    let expanded = form.graph_expanded();
+    let mut totals = col().w_full().gap(tk.r(0.65));
+    let composing = form.review.is_none() && form.payment.bump.is_none();
+    let show_details = !composing || expanded || graph.is_none();
+    let mut facts = Vec::new();
+    if let Some(i) = r["subtract_fee_from"].as_u64() {
+        facts.push(format!(
+            "{} · {} {}",
+            t("connections:draft.inclusive"),
+            t("connections:draft.payTo"),
+            i + 1
+        ));
+    }
+    if let Some(v) = r["vbytes"].as_u64() {
+        facts.push(format!("{v} vB"));
+    } else if let Some(v) = r["max_vbytes"].as_u64() {
+        facts.push(format!("≤ {v} vB"));
+    }
+    if let Some(replaceable) = r["rbf"].as_bool() {
+        facts.push(t(if replaceable {
+            "connections:draft.withRbf"
+        } else {
+            "connections:draft.withoutRbf"
+        }));
+    }
+
+    if graph.is_some() {
         let label = t("connections:draft.txFlow");
         totals = totals.child(workspace::divider(tk)).child(
             row()
                 .key("wd-graph-toggle")
+                .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .expanded(expanded)
                 .focusable(true)
@@ -166,13 +218,13 @@ pub(super) fn receipt(
                         .grow(1.)
                         .wrap(),
                 )
-                .child(
+                .children(show_details.then(|| {
                     text(facts.join("  ·  "))
                         .font(tk.txs(440.))
                         .color(tk.muted_fg)
                         .shrink()
-                        .wrap(),
-                )
+                        .wrap()
+                }))
                 .child(ic(
                     if expanded {
                         &I::CHEVRON_UP
@@ -184,12 +236,46 @@ pub(super) fn receipt(
                 ))
                 .on_press(|a: &mut App| {
                     if let Some(form) = &mut a.wallets.detail.draft {
-                        form.graph_open = !form.graph_open;
+                        form.graph_open = Some(!form.graph_expanded());
                     }
                 }),
         );
+    }
+    if composing && show_details {
+        totals = totals.child(
+            ui::detail_row(
+                tk,
+                &crate::i18n::tc("connections:draft.inputCount", form.selected.len(), &[]),
+                &amount(&r["input_sat"]),
+                ui::Val::Number,
+                None,
+            )
+            .key("wd-preview-inputs"),
+        );
+    }
+    if show_details
+        && r["change_sat"] != 0
+        && (composing || r["change"].as_str().is_none_or(str::is_empty))
+    {
+        totals = totals.child(
+            ui::detail_row(
+                tk,
+                &t("connections:draft.return"),
+                &amount(&r["change_sat"]),
+                ui::Val::Number,
+                None,
+            )
+            .key("output:change"),
+        );
+    }
+    if let Some(graph) = graph {
         if expanded {
-            totals = totals.child(graph.view(a, cx, tk));
+            totals = totals.child(
+                col()
+                    .w_full()
+                    .key("wd-graph-view")
+                    .child(graph.view(a, cx, tk)),
+            );
             if graph.folded() {
                 totals = totals.child(ui::helper(tk, &t("connections:draft.groupedGraph")));
             }
@@ -270,7 +356,7 @@ fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
         if n > 0 {
             card = card.child(workspace::divider(tk));
         }
-        let child = r["fee_bump"]["method"] == "cpfp";
+        let child = matches!(r["fee_bump"]["method"].as_str(), Some("cpfp" | "cancel"));
         let mut label = t(if child {
             "connections:bump.self"
         } else {
@@ -286,6 +372,13 @@ fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
         {
             label = format!("{label} · {name}");
         }
+        if f.privacy["seen"].as_array().is_some_and(|indices| {
+            indices
+                .binary_search_by_key(&(i as u64), |v| v.as_u64().unwrap_or(u64::MAX))
+                .is_ok()
+        }) {
+            label = format!("{label} · {}", t("connections:advanced.seen"));
+        }
         if !child && r["wallet_outputs"][i] == true {
             label = format!("{} · {}", label, t("connections:draft.ownAddress"));
         }
@@ -296,10 +389,17 @@ fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
             &payee["amount_sat"],
             child,
         ));
-        if let Some(price) = row
-            .and_then(|row| row.conversion.as_ref())
-            .filter(|v| !f.payment.max && v["amount_sat"] == payee["amount_sat"])
-        {
+        if let Some(price) = row.and_then(|row| row.conversion.as_ref()).filter(|v| {
+            !f.payment.max
+                && v["amount_sat"].as_u64()
+                    == payee["amount_sat"].as_u64().and_then(|n| {
+                        n.checked_add(if r["subtract_fee_from"] == i {
+                            r["fee_sat"].as_u64()?
+                        } else {
+                            0
+                        })
+                    })
+        }) {
             card = card.child(super::fiat::annotation(tk, price));
         }
     }
@@ -410,6 +510,48 @@ pub(super) fn details(a: &App, tk: &Tk, r: &Value, f: &Form, summary: El) -> El 
         ui::Val::Name,
         None,
     ));
+    if f.step() == 1 && f.pending.is_none() {
+        details = details.children(super::organize::note(a, tk, r));
+        if f.privacy.is_null() {
+            details = details.child(
+                button(
+                    tk,
+                    "wd-check-privacy",
+                    Variant::Ghost,
+                    Size::Sm,
+                    Some(&I::SHIELD),
+                    &t("connections:advanced.privacy"),
+                    true,
+                )
+                .on_press(|a: &mut App| super::request(a, super::Action::Privacy)),
+            );
+        } else {
+            for (key, label) in [
+                ("links", "connections:advanced.links"),
+                ("reuse", "connections:advanced.reuse"),
+                ("unknown", "connections:advanced.unknown"),
+            ] {
+                details = details.child(ui::detail_row(
+                    tk,
+                    &t(label),
+                    &f.privacy[key]
+                        .as_u64()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    ui::Val::Number,
+                    None,
+                ));
+            }
+            details = details.child(ui::helper(
+                tk,
+                &t(if f.privacy["complete"] == true {
+                    "connections:advanced.model"
+                } else {
+                    "connections:advanced.incomplete"
+                }),
+            ));
+        }
+    }
     let (recipients, change) = destinations(a, tk, r, f);
     let mut receipt = col().w_full().gap(tk.r(0.95));
     if let Some(plan) = &f.payment.bump {

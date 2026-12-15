@@ -269,8 +269,13 @@ pub fn signed_msat_sats(msat: i128) -> String {
 /// The editor retains every significant and trailing digit.
 #[cfg(feature = "pro")]
 pub fn decimal_input(s: &str) -> String {
+    decimal_input_in(s, crate::i18n::lang())
+}
+
+#[cfg(feature = "pro")]
+pub fn decimal_input_in(s: &str, lang: crate::i18n::Lang) -> String {
     use crate::i18n::Lang;
-    match crate::i18n::lang() {
+    match lang {
         Lang::De | Lang::DeDe => s.replace('.', ","),
         Lang::En | Lang::DeCh => s.to_owned(),
     }

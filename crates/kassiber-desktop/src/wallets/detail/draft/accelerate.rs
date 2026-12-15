@@ -59,7 +59,7 @@ fn base(
         {
             return None;
         }
-    } else if method != "rbf" || original.is_empty() {
+    } else if !matches!(method, "rbf" | "cancel") || original.is_empty() {
         return None;
     }
     let parent_fee = facts["parent_fee_sat"]
@@ -140,7 +140,7 @@ impl Plan {
         got.starts_with(&self.original)
             && got.len() == selected.len()
             && got.iter().all(|(p, n)| selected.get(p) == Some(n))
-            && (!self.child()
+            && ((!self.child() && self.source["method"] != "cancel")
                 || (r["wallet_outputs"] == json!([true])
                     && r["change_sat"] == 0
                     && r["send_max"] == true))
@@ -170,28 +170,34 @@ impl Plan {
             )?
         } else {
             let rbf = &v["rbf"];
-            let recipients = rbf["recipients"].as_array()?;
-            if !(1..=intent::MAX_RECIPIENTS).contains(&recipients.len())
-                || recipients.len() != rbf["recipient_count"]
-            {
-                return None;
-            }
-            for (i, dest) in recipients.iter().enumerate() {
-                if i > 0 {
-                    payment.append()?;
+            if v["cancel"] == true {
+                source["method"] = json!("cancel");
+                payment.max = true;
+                base(v, source, v, points(rbf)?, false)?
+            } else {
+                let recipients = rbf["recipients"].as_array()?;
+                if !(1..=intent::MAX_RECIPIENTS).contains(&recipients.len())
+                    || recipients.len() != rbf["recipient_count"]
+                {
+                    return None;
                 }
-                let row = &mut payment.payees[i];
-                let address = dest["recipient"].as_str()?.to_owned();
-                row.address = TextEdit::new(&address);
-                row.validated = address;
-                row.amount = TextEdit::new(dest["amount_sat"].as_u64()?.to_string());
+                for (i, dest) in recipients.iter().enumerate() {
+                    if i > 0 {
+                        payment.append()?;
+                    }
+                    let row = &mut payment.payees[i];
+                    let address = dest["recipient"].as_str()?.to_owned();
+                    row.address = TextEdit::new(&address);
+                    row.validated = address;
+                    row.amount = TextEdit::new(dest["amount_sat"].as_u64()?.to_string());
+                }
+                source["method"] = json!("rbf");
+                let plan = base(v, source, v, points(rbf)?, rbf["change_sat"].is_null())?;
+                if plan.needs_coin && !plan.can_add {
+                    return None;
+                }
+                plan
             }
-            source["method"] = json!("rbf");
-            let plan = base(v, source, v, points(rbf)?, rbf["change_sat"].is_null())?;
-            if plan.needs_coin && !plan.can_add {
-                return None;
-            }
-            plan
         };
         let suggested = (plan.parent_fee * 10)
             .div_ceil(plan.parent_size)
@@ -207,7 +213,8 @@ impl Plan {
 /// Keep transaction tabs and their unsaved metadata. The full wallet task
 /// suppresses the dock until it closes.
 pub(crate) fn open(a: &mut App, data: &Value, vout: Option<u32>) -> bool {
-    if a.locked
+    if !a.prefs.experimental_pro
+        || a.locked
         || a.prefs.hide_sensitive()
         || a.wallets.detail.draft.is_some()
         || a.wallets.detail.queue.pending.is_some()
@@ -231,7 +238,10 @@ pub(crate) fn open(a: &mut App, data: &Value, vout: Option<u32>) -> bool {
         return false;
     };
     let w = &a.wallets.detail;
-    if w.wallet == plan.wallet && w.queue.saved.is_some() {
+    if w.wallet == plan.wallet
+        && (w.queue.saved.is_some() && w.queue.held.is_null()
+            || selected.keys().any(|op| w.queue.blocked(op)))
+    {
         return false;
     }
     a.navigate(&format!("/connections/{}", plan.wallet));
@@ -255,7 +265,9 @@ pub(crate) fn open(a: &mut App, data: &Value, vout: Option<u32>) -> bool {
 }
 
 pub(super) fn method(source: &Value) -> &'static str {
-    if source["method"] == "cpfp" {
+    if source["method"] == "cancel" {
+        "RBF ↩"
+    } else if source["method"] == "cpfp" {
         "CPFP"
     } else {
         "RBF"
@@ -326,7 +338,9 @@ pub(super) fn comparison(tk: &Tk, plan: &Plan, quote: Option<&Value>) -> El {
     }
     panel.child(rates).child(ui::helper(
         tk,
-        &t(if plan.child() {
+        &t(if plan.source["method"] == "cancel" {
+            "connections:advanced.cancelHelp"
+        } else if plan.child() {
             "connections:bump.childHelp"
         } else {
             "connections:bump.replaceHelp"
@@ -340,7 +354,9 @@ pub(super) fn extra_controls(a: &App, tk: &Tk, f: &Form, plan: &Plan) -> Option<
     }
     let inv = a.wallets.detail.utxos.ready()?;
     let pool = spendable(inv)
-        .filter(|(p, _)| !plan.original.iter().any(|(id, _)| id == p))
+        .filter(|(p, _)| {
+            !a.wallets.detail.queue.blocked(p) && !plan.original.iter().any(|(id, _)| id == p)
+        })
         .collect::<Vec<_>>();
     let extra = plan.source["additional"].as_str();
     if pool.is_empty() && extra.is_none() {

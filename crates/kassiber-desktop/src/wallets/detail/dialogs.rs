@@ -87,6 +87,19 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         true,
         false,
     );
+    if super::overview::active(c) && !app.prefs.hide_sensitive() {
+        let l = t("chrome:marks.title");
+        p.item(
+            menu_item(tk, "wd-mark", &I::PALETTE, &l, false, true).on_press(|a: &mut App| {
+                close_menu(a);
+                super::super::marks::open(a)
+            }),
+            "wd-mark",
+            l,
+            true,
+            false,
+        );
+    }
     if crate::wallets::accounts::eligible(app, c) {
         let l = t("connections:accounts.manage");
         let anchor = c.id.clone();
@@ -222,6 +235,7 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
 }
 
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
+    super::super::marks::mount(app, tk, layer, c);
     if app.wallets.detail.edit.is_some() {
         edit(app, tk, layer, c);
     }
@@ -1266,10 +1280,20 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .and_then(|p| super::f(p, "transactions_to_delete"))
         .or_else(|| super::f(&r.batch, "rows_present"))
         .unwrap_or(0.0) as usize;
-    let file = s(&r.batch, "source_filename")
-        .or_else(|| s(&r.batch, "source_format"))
-        .unwrap_or("")
-        .to_owned();
+    let file = if app.prefs.hide_sensitive() {
+        t("review:versions.hidden")
+    } else {
+        r.plan
+            .as_ref()
+            .and_then(|p| s(&p["batch"], "source_filename"))
+            .or_else(|| s(&r.batch, "source_filename"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                s(&r.batch, "source_format")
+                    .unwrap_or("")
+                    .to_ascii_uppercase()
+            })
+    };
     let mut items: Vec<El> = vec![ui::dialog_header(
         tk,
         &t("connections:detail.imports.confirmTitle"),
@@ -1289,12 +1313,14 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         let list = also
             .iter()
             .map(|(k, v)| {
-                format!(
-                    "{} {k}",
-                    v.as_f64()
-                        .map(|x| format!("{}", x as i64))
-                        .unwrap_or_else(|| v.to_string())
-                )
+                let name = match k.as_str() {
+                    "journal_entries"
+                    | "transaction_edit_events"
+                    | "transaction_edit_fields"
+                    | "transaction_tags" => t(&format!("connections:detail.imports.related.{k}")),
+                    _ => k.replace('_', " "),
+                };
+                format!("{name} ({v})")
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -1303,6 +1329,7 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 "connections:detail.imports.alsoRemoved",
                 &[("items", &list)],
             ))
+            .key("wd-rollback-related")
             .font(tk.tsm(400.0))
             .color(tk.muted_fg)
             .wrap()
@@ -1329,22 +1356,25 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if enabled {
         ok = ok.on_press(actions::confirm_rollback);
     }
-    items.push(ui::dialog_footer(
-        tk,
-        vec![
-            button(
-                tk,
-                "wd-rollback-cancel",
-                Variant::Outline,
-                Size::Sm,
-                None,
-                &t("connections:detail.imports.cancel"),
-                true,
-            )
-            .on_press(close_rollback),
-            ok,
-        ],
-    ));
+    items.push(
+        ui::dialog_footer(
+            tk,
+            vec![
+                button(
+                    tk,
+                    "wd-rollback-cancel",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("connections:detail.imports.cancel"),
+                    true,
+                )
+                .on_press(close_rollback),
+                ok,
+            ],
+        )
+        .key("wd-rollback-footer"),
+    );
     ui::dialog(
         app,
         tk,

@@ -54,12 +54,16 @@ pub enum Privacy {
 
 #[derive(Clone, Debug)]
 pub struct Prefs {
+    pub wallet_options: std::collections::BTreeMap<String, String>,
     pub theme: ThemeMode,
     pub currency: Currency,
     pub privacy: Privacy,
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
     pub developer_tools: bool,
+    pub experimental_pro: bool,
+    pub experimental_sync: bool,
+    pub experimental_sharing: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
     /// The web app's `--app-ui-scale` (0.8–1.2). The default is [`DEFAULT_SCALE`] (100 %), the
@@ -76,12 +80,16 @@ pub const DEFAULT_SCALE: f32 = 1.0;
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            wallet_options: Default::default(),
             theme: ThemeMode::Dark,
             currency: Currency::Btc,
             privacy: Privacy::Normal,
             hide_on_unlock: false,
             nav_collapsed: false,
             developer_tools: false,
+            experimental_pro: false,
+            experimental_sync: false,
+            experimental_sharing: false,
             ai_features: true,
             alpha_visible: true,
             scale: DEFAULT_SCALE,
@@ -681,6 +689,10 @@ impl App {
         crate::wallets::checks::read_book(self);
     }
 
+    pub(crate) fn refreshing_book(&self) -> bool {
+        self.cycle.phase != Phase::Idle
+    }
+
     /// Re-reads everything the screen shows (after a mutation, a sync, a journal run or a
     /// background freshness event) as one book refresh cycle; a request while one runs merges
     /// into one follow-up cycle.
@@ -688,7 +700,7 @@ impl App {
         if self.locked {
             return;
         }
-        if self.cycle.phase != Phase::Idle {
+        if self.refreshing_book() || crate::wallets::holds_draft(self) {
             self.cycle.queued = true;
             return;
         }
@@ -742,6 +754,16 @@ impl App {
         } else {
             None
         };
+        // A proposal may have opened between the revision request and its reply.
+        // Keep the editor and its original inputs together until the user leaves.
+        // All signing and submission requests still revalidate against the daemon.
+        if self.cycle.phase == Phase::StartRev && crate::wallets::holds_draft(self) {
+            self.cycle = BookRefresh {
+                queued: true,
+                ..Default::default()
+            };
+            return;
+        }
         match self.cycle.phase {
             Phase::StartRev => {
                 self.cycle.start_rev = rev;
@@ -749,7 +771,10 @@ impl App {
             }
             Phase::EndRev => {
                 let moved = matches!((&self.cycle.start_rev, &rev), (Some(a), Some(b)) if a != b);
-                if moved && self.cycle.attempt < MAX_ATTEMPTS {
+                if moved && crate::wallets::holds_draft(self) {
+                    self.cycle.queued = true;
+                    self.release_cycle();
+                } else if moved && self.cycle.attempt < MAX_ATTEMPTS {
                     // A write landed during the re-reads: read again.
                     self.cycle.attempt += 1;
                     self.cycle.start_rev = rev;
@@ -765,6 +790,10 @@ impl App {
     /// Every pump: the cycle's next step, and the hold limit.
     fn cycle_step(&mut self) -> bool {
         if self.cycle.phase == Phase::Idle {
+            if self.cycle.queued && !self.locked && !crate::wallets::holds_draft(self) {
+                self.refresh_reads();
+                return true;
+            }
             return false;
         }
         if self.cycle.holding && self.cycle.started.is_some_and(|s| s.elapsed() > HOLD_LIMIT) {
@@ -787,7 +816,11 @@ impl App {
     /// than an assistant answer, or a book refresh's replies held until they swap in together.
     /// Read from the requests themselves, so no path can leave it on (or off) by miscounting.
     pub fn foreground_busy(&self) -> bool {
-        !self.cycle.held.is_empty() || self.pending.values().any(|(_, kind, _)| kind != "ai.chat")
+        !self.cycle.held.is_empty()
+            || self
+                .pending
+                .values()
+                .any(|(_, kind, _)| kind != "ai.chat" && kind != "ui.wallets.watch")
     }
 
     fn deliver_held(&mut self) {
@@ -823,7 +856,13 @@ impl App {
     pub fn send(&mut self, kind: &str, args: Value, tag: &'static str) -> Option<String> {
         let id = self.daemon.alloc_id();
         let args = scope_args(kind, args, &self.expected_scope());
-        if let Err(e) = kinds::check(kind, self.prefs.ai_features) {
+        if let Err(e) = kinds::check_request(
+            kind,
+            self.prefs.ai_features,
+            self.prefs.experimental_pro,
+            self.prefs.experimental_sync,
+            self.prefs.experimental_sharing,
+        ) {
             self.register(&id, kind, tag, &args);
             self.local.push_back((
                 0,
@@ -1224,7 +1263,13 @@ impl App {
             // dialog. Never retain their payloads in the shared read cache.
             if !matches!(
                 kind.as_str(),
-                "ui.wallets.configuration" | "ui.wallets.inspection" | "ui.wallets.draft"
+                "ui.books.exchange"
+                    | "ui.onboarding.receive"
+                    | "ui.wallets.peer"
+                    | "ui.wallets.configuration"
+                    | "ui.wallets.inspection"
+                    | "ui.wallets.watch"
+                    | "ui.wallets.draft"
             ) && !tag.starts_with("wallets.pro.")
                 && !matches!(
                     tag,
@@ -1377,6 +1422,7 @@ impl App {
         crate::art::begin_sunrise(self);
         // Whatever screens did behind the lock starts over now.
         self.reset_book_state();
+        self.wallets.watch.unlocked = true;
         // The unlock's own status names the book it opened (Touch ID's Keychain account).
         crate::secrets::note_status_root(self, &status);
         if status.is_object() {
@@ -1827,7 +1873,11 @@ impl App {
     }
 
     fn refresh_book_with(&mut self, force_full: bool, exchanges: bool) {
-        if self.busy.syncing || self.busy.processing {
+        if self.busy.syncing
+            || self.busy.processing
+            || crate::wallets::holds_draft(self)
+            || crate::wallets::watch::running(self)
+        {
             return;
         }
         let mut args = json!({"all": true, "journals": true, "auto_pair": true, "run": true, "force_full": force_full});
@@ -1851,7 +1901,11 @@ impl App {
     /// `runJournalProcessingWith`: `auto_pair: false` recalculates without pairing exact
     /// matches (a Retry repeats the failed run's choice).
     pub fn process_journals_with(&mut self, auto_pair: bool) {
-        if self.busy.processing || self.busy.syncing {
+        if self.busy.processing
+            || self.busy.syncing
+            || crate::wallets::holds_draft(self)
+            || crate::wallets::watch::running(self)
+        {
             return;
         }
         let mut args = json!({"expected_scope": self.expected_scope()});

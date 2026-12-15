@@ -12,9 +12,10 @@ struct Snapshot {
     values: Vec<(String, String)>,
     selected: std::collections::BTreeMap<String, u64>,
     flags: [bool; 5],
-    fees: [String; 2],
+    policy: (Option<&'static str>, Option<u64>),
+    fees: [String; 3],
     bump: Option<Value>,
-    complete: bool,
+    missing: Option<&'static str>,
     subtotal: Option<u64>,
 }
 impl Snapshot {
@@ -33,9 +34,14 @@ impl Snapshot {
                 .collect(),
             selected: f.selected.clone(),
             flags: Self::flags(f),
-            fees: [p.rate.text.clone(), p.fixed.text.clone()],
+            policy: (f.automatic, p.deduct),
+            fees: [
+                p.rate.text.clone(),
+                p.fixed.text.clone(),
+                p.height.text.clone(),
+            ],
             bump: p.bump.as_ref().map(|b| b.source.clone()),
-            complete: p.complete(),
+            missing: p.missing(),
             subtotal: p.subtotal(),
         }
     }
@@ -43,8 +49,10 @@ impl Snapshot {
         let p = &f.payment;
         self.wallet == wallet
             && self.flags == Self::flags(f)
+            && self.policy == (f.automatic, p.deduct)
             && self.fees[0] == p.rate.text
             && self.fees[1] == p.fixed.text
+            && self.fees[2] == p.height.text
             && self.bump.as_ref() == p.bump.as_ref().map(|b| &b.source)
             && self.selected == f.selected
             && self.values.len() == p.payees.len()
@@ -91,9 +99,13 @@ pub(super) fn large_fee(f: &Form, wallet: &str) -> Option<u64> {
 pub(super) fn composing(a: &App) -> bool {
     payment_scope(a)
         && payment_active(a)
-        && a.wallets.detail.queue.saved.is_none()
         && a.wallets.detail.draft.as_ref().is_some_and(|f| {
-            !f.batch.importing() && f.review.is_none() && f.pending.is_none() && !f.receiving
+            !f.opening
+                && f.scan.is_none()
+                && !f.batch.importing()
+                && f.review.is_none()
+                && f.pending.is_none()
+                && !f.receiving
         })
 }
 
@@ -131,12 +143,15 @@ pub(super) fn current<'a>(f: &'a Form, wallet: &str) -> Option<&'a Quote> {
 }
 
 pub(super) fn ready(f: &Form) -> bool {
-    f.fiat.is_none()
-        && f.quote
-            .snapshot
-            .as_ref()
-            .filter(|s| s.matches(f, &s.wallet))
-            .map_or_else(|| f.payment.complete(), |s| s.complete)
+    f.fiat.is_none() && missing(f).is_none()
+}
+
+pub(super) fn missing(f: &Form) -> Option<&'static str> {
+    f.quote
+        .snapshot
+        .as_ref()
+        .filter(|s| s.matches(f, &s.wallet))
+        .map_or_else(|| f.payment.missing(), |s| s.missing)
 }
 
 pub(super) fn subtotal(f: &Form) -> Option<u64> {
@@ -164,18 +179,26 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         .as_ref()
         .is_some_and(|s| s.matches(f, &d.wallet))
     {
+        if f.automatic.is_some() {
+            f.show_auto_inputs = false;
+            f.selected.clear();
+        }
         let snapshot = Snapshot::capture(f, &d.wallet);
-        let request = if !f.selected.is_empty() && f.fiat.is_none() && snapshot.complete {
+        let request = if !f.selected.is_empty() && f.fiat.is_none() && snapshot.missing.is_none() {
             preview(f, &d.wallet)
         } else {
             None
         };
-        let due = request
-            .as_ref()
-            .map(|_| Instant::now() + Duration::from_millis(330));
+        let due = (request.is_some()
+            || (f.automatic.is_some() && snapshot.missing.is_none() && f.fiat.is_none()))
+        .then(|| Instant::now() + Duration::from_millis(330));
         // Preserve a just-requested suggestion for this exact input set.
         // Selection replies also re-check every candidate before adoption.
-        let selection = f.quote.selection.take();
+        let selection = if f.automatic.is_none() {
+            f.quote.selection.take()
+        } else {
+            None
+        };
         if f.quote.snapshot.is_some() {
             f.error = None;
         }
@@ -201,6 +224,12 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     f.quote.due = None;
+    if let Some(mode) = f.automatic
+        && f.selected.is_empty()
+    {
+        suggest(a, mode);
+        return true;
+    }
     if let Some(args) = f.quote.request.clone() {
         let ticket = a.send_ticket(KIND, args, TAG);
         if let Some(f) = &mut a.wallets.detail.draft {
@@ -220,7 +249,8 @@ fn selection_args(a: &App, mode: &str) -> Option<Value> {
     let f = d.draft.as_ref()?;
     if f.fiat.is_some()
         || f.payment.bump.is_some()
-        || !matches!(mode, "oldest" | "largest")
+        || !matches!(mode, "oldest" | "largest" | "privacy")
+        || f.automatic.is_some_and(|m| m != mode)
         || !f.payment.payees.iter().all(intent::Payee::valid_address)
         || !composing(a)
         || f.payment.max
@@ -233,7 +263,9 @@ fn selection_args(a: &App, mode: &str) -> Option<Value> {
     if f.payment.payees.len() > 1 {
         args["fee_preview"] = json!(true);
     }
-    let choices = spendable(pool(a, f)?).map(|(op, _)| op).collect::<Vec<_>>();
+    let choices = coins::eligible(a, pool(a, f)?)
+        .map(|(op, _)| op)
+        .collect::<Vec<_>>();
     if choices.is_empty() || choices.len() > 500 {
         return None;
     }
@@ -298,6 +330,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
     if let Some((ticket, args)) = &f.quote.selection
         && ticket.answers(a)
     {
+        let wallet = a.wallets.detail.wallet.clone();
         let chosen = valid_suggestion(a, r, args);
         let same = selection_args(a, args["selection"].as_str().unwrap_or_default()).as_ref()
             == Some(args);
@@ -308,6 +341,11 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
                 f.choosing = false;
                 f.page = 0;
                 f.error = None;
+                if f.automatic.is_some() {
+                    f.quote.snapshot = Some(Snapshot::capture(f, &wallet));
+                    f.quote.request = preview(f, &wallet);
+                    f.quote.due = Some(Instant::now());
+                }
             } else if same {
                 f.error = Some(t(error_key(r)));
             }
@@ -359,6 +397,8 @@ pub(super) fn error_key(r: &Reply) -> &'static str {
         Some("bump_low") => "connections:bump.low",
         Some("bump_high") => "connections:bump.high",
         Some("bump_funds") => "connections:bump.funds",
+        Some("draft_policy") => "connections:advanced.blocked",
+        Some("draft_locked") => "connections:advanced.locked",
         Some("draft_queued") => "connections:bump.queued",
         Some("draft_amount") => "connections:draft.amountError",
         Some("draft_unsupported") => "connections:draft.unsupported",
@@ -451,6 +491,12 @@ mod tests {
             let f = a.wallets.detail.draft.as_ref().unwrap();
             assert!(!selecting(f) && f.review.is_none());
             assert_eq!(f.selected.contains_key("op:1"), case == "ok");
+            if case == "ok" {
+                assert!(f.quote.due.is_some());
+                let fixed = f.quote.request.as_ref().unwrap();
+                assert_eq!(fixed["outpoint"], "op:1");
+                assert!(fixed.get("selection").is_none() && fixed.get("review_id").is_none());
+            }
             assert_eq!(f.selected.contains_key("manual:0"), case == "new_choice");
             if case == "invalid_address" {
                 assert!(selection_args(&a, "largest").is_none());

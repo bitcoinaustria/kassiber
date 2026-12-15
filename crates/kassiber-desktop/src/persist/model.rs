@@ -106,6 +106,7 @@ pub struct UiPrefs {
     pub chat_modes: BTreeMap<String, &'static str>,
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
+    pub wallet_options: BTreeMap<String, String>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -176,6 +177,7 @@ impl Default for UiPrefs {
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             book_periods: BTreeMap::new(),
+            wallet_options: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
@@ -410,6 +412,23 @@ impl UiPrefs {
                 .take(MAX_PROFILES)
                 .collect(),
             book_periods,
+            wallet_options: ui["walletOptions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| {
+                    let value = v.as_str()?;
+                    if k.len() != 64
+                        || !k.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !(value == "unlock"
+                            || matches!(value.as_bytes(), [b'1'..=b'9', b'0'..=b'5']))
+                    {
+                        return None;
+                    }
+                    Some((k.clone(), value.to_owned()))
+                })
+                .take(16384)
+                .collect(),
             table_sorts,
             holdings_view: HoldingsView::from_json(&ui["holdingsView"]),
             overview_layout: crate::overview::grid::model::Layout::from_json(&ui["overviewLayout"]),
@@ -538,6 +557,9 @@ impl UiPrefs {
             "assistantChatPermissionModes".into(),
             json!(self.chat_modes),
         );
+        if !self.wallet_options.is_empty() {
+            ui.insert("walletOptions".into(), json!(self.wallet_options));
+        }
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
@@ -779,6 +801,11 @@ mod tests {
             agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
+            wallet_options: [
+                ("a".repeat(64), "12".into()),
+                ("c".repeat(64), "unlock".into()),
+            ]
+            .into(),
             book_periods: [(
                 book_key(Some(std::path::Path::new("/b"))),
                 "2024".to_owned(),

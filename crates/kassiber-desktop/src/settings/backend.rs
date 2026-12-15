@@ -1643,7 +1643,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         let mut g = group();
         if show_source {
             let mut dsc = col().w_full();
-            if d.blocked && app.read("ui.networks.binding").is_some() {
+            if d.blocked && pubs.is_empty() && app.read("ui.networks.binding").is_some() {
                 dsc = dsc.child(
                     text(tr(
                         "settings:bookNetwork.customBackend",
@@ -1757,22 +1757,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
-    let mut fields = col()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .child(field(
-            tk,
-            &f.name,
-            "set-be-name",
-            &t("settings:backendModal.displayNameLabel"),
-            &t("settings:backendModal.displayNamePlaceholder"),
-            false,
-            true,
-            false,
-            |a| &mut a.settings.backend.name,
-        ));
+    let mut fields = col().w_full().py(tk.r(1.0)).gap(tk.r(0.75)).child(field(
+        tk,
+        &f.name,
+        "set-be-name",
+        &t("settings:backendModal.displayNameLabel"),
+        &t("settings:backendModal.displayNamePlaceholder"),
+        false,
+        true,
+        false,
+        |a| &mut a.settings.backend.name,
+    ));
     let endpoint = if d.is_electrum {
         let host_ph = t(if d.tp.net_kind == Net::Liquid {
             "settings:backendModal.hostPlaceholderLiquid"
@@ -1936,8 +1931,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             opts = opts.row(
                 col()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.75))
                     .child(muted(
                         tk,
@@ -2111,22 +2105,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     },
                 )],
             ));
-            let mut cert = col()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .gap(tk.r(0.5))
-                .child(field(
-                    tk,
-                    &f.certificate,
-                    "set-be-cert",
-                    &t("settings:backendModal.certificateLabel"),
-                    &t("settings:backendModal.certificatePlaceholder"),
-                    false,
-                    f.e_ssl && !f.trust_ssl,
-                    false,
-                    |a| &mut a.settings.backend.certificate,
-                ));
+            let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+                tk,
+                &f.certificate,
+                "set-be-cert",
+                &t("settings:backendModal.certificateLabel"),
+                &t("settings:backendModal.certificatePlaceholder"),
+                false,
+                f.e_ssl && !f.trust_ssl,
+                false,
+                |a| &mut a.settings.backend.certificate,
+            ));
             if f.e_ssl && f.trust_ssl {
                 cert = cert.child(muted(tk, t("settings:backendModal.certificateIgnored")));
             }
@@ -2150,22 +2139,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     },
                 )],
             ));
-            let mut cert = col()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .gap(tk.r(0.5))
-                .child(field(
-                    tk,
-                    &f.certificate,
-                    "set-be-http-cert",
-                    &t("settings:backendModal.certificateLabel"),
-                    &t("settings:backendModal.certificatePlaceholder"),
-                    false,
-                    !f.trust_ssl,
-                    false,
-                    |a| &mut a.settings.backend.certificate,
-                ));
+            let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+                tk,
+                &f.certificate,
+                "set-be-http-cert",
+                &t("settings:backendModal.certificateLabel"),
+                &t("settings:backendModal.certificatePlaceholder"),
+                false,
+                !f.trust_ssl,
+                false,
+                |a| &mut a.settings.backend.certificate,
+            ));
             if f.trust_ssl {
                 cert = cert.child(muted(tk, t("settings:backendModal.certificateIgnored")));
             }
@@ -2176,8 +2160,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 rows.push(
                     col()
                         .w_full()
-                        .px(tk.r(1.0))
-                        .py(tk.r(0.75))
+                        .py(tk.r(0.9375))
                         .child(
                             text(t("settings:backendModal.onionDetectedTitle"))
                                 .font(tk.tsm(500.0))
@@ -2207,8 +2190,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 rows.push(
                     row()
                         .w_full()
-                        .px(tk.r(1.0))
-                        .py(tk.r(0.75))
+                        .py(tk.r(0.9375))
                         .gap(tk.r(0.75))
                         .child(
                             field(
@@ -2267,22 +2249,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // LND TLS.
     if d.is_lnd {
-        let mut cert = col()
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .child(field(
-                tk,
-                &f.certificate,
-                "set-be-lnd-cert",
-                &t("settings:backendModal.tlsCertLabel"),
-                &t("settings:backendModal.tlsCertPlaceholder"),
-                false,
-                !f.trust_ssl,
-                false,
-                |a| &mut a.settings.backend.certificate,
-            ));
+        let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+            tk,
+            &f.certificate,
+            "set-be-lnd-cert",
+            &t("settings:backendModal.tlsCertLabel"),
+            &t("settings:backendModal.tlsCertPlaceholder"),
+            false,
+            !f.trust_ssl,
+            false,
+            |a| &mut a.settings.backend.certificate,
+        ));
         cert = cert.min_w(0.0);
         body = body.child(
             group()
@@ -2353,8 +2330,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 };
                 let mut c = col()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.375))
                     .child(field(
                         tk,
@@ -2373,7 +2349,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 g = g.row(c);
             }
             "bearer" => {
-                g = g.row(col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(field(
+                g = g.row(col().w_full().py(tk.r(0.9375)).child(field(
                     tk,
                     &f.auth_val,
                     "set-be-bearer",
@@ -2389,8 +2365,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 g = g.row(
                     row()
                         .w_full()
-                        .px(tk.r(1.0))
-                        .py(tk.r(0.75))
+                        .py(tk.r(0.9375))
                         .gap(tk.r(0.75))
                         .child(
                             field(

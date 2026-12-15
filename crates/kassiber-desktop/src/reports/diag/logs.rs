@@ -981,17 +981,18 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     ),
             )
     };
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let area = TextArea::new(&s.support_issue)
-        .placeholder(t("review:logs.support.issuePlaceholder"))
-        .label(t("review:logs.support.issueDescription"))
-        .on_edit(|a: &mut App| &mut a.reports.diag.logs.support_issue)
-        .build(&k)
-        .key("logs-issue")
-        .w_full()
-        .min_h(tk.r(6.0))
-        .border(1.0, tk.input)
-        .radius(tk.r(0.375));
+    let k = crate::ui::fields::form_kit(tk);
+    let area = crate::ui::fields::field(
+        tk,
+        TextArea::new(&s.support_issue)
+            .placeholder(t("review:logs.support.issuePlaceholder"))
+            .label(t("review:logs.support.issueDescription"))
+            .on_edit(|a: &mut App| &mut a.reports.diag.logs.support_issue)
+            .build(&k)
+            .key("logs-issue")
+            .w_full()
+            .min_h(tk.r(6.0)),
+    );
     let win_h = if app.shell.window_h > 0.0 {
         app.shell.window_h
     } else {

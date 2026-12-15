@@ -79,12 +79,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
                 .w_full()
                 .max_w(width * if page { 0.72 } else { 0.82 })
                 .child(
-                    row()
-                        .w_full()
-                        .radius(tk.r(1.0))
-                        .fill(message_fill(tk))
-                        .border(1.0, tk.input)
-                        .border_layout()
+                    crate::ui::fields::editor(tk, row().w_full())
                         .px(tk.r(0.75))
                         .py(tk.r(0.5))
                         .child(field),

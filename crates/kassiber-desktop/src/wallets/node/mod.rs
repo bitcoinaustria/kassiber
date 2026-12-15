@@ -72,7 +72,7 @@ pub struct State {
 }
 
 /// The connection with its live snapshot merged in (`resolvedConnection.node`).
-fn node_value<'a>(app: &'a App, c: &'a Conn) -> Option<&'a Value> {
+pub(super) fn node_value<'a>(app: &'a App, c: &'a Conn) -> Option<&'a Value> {
     app.wallets.node.live.as_ref().or(c.node.as_ref())
 }
 
@@ -140,7 +140,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// `onSync`: the page's Refresh buttons. Contacts the Lightning node (egress): only ever called
+/// `onSync`: the explicit node refresh action. Contacts the Lightning node (egress): only ever called
 /// from a press. A running refresh already shows on the page, so a second press is ignored.
 pub fn sync(app: &mut App, id: &str) {
     if app.wallets.node.fetching {

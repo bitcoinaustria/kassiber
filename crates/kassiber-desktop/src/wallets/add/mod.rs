@@ -772,18 +772,8 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
-    let width = (if st(app).step == Step::Source {
-        max_w.min(860.)
-    } else {
-        max_w
-    })
-    .min(win_w - tk.r(2.0));
-    let height = (if st(app).step == Step::Source {
-        614.0f32
-    } else {
-        740.0f32
-    })
-    .min(crate::shell::dialog_max_h(tk, win_h));
+    let width = max_w.min(win_w - tk.r(2.0));
+    let height = 740.0f32.min(crate::shell::dialog_max_h(tk, win_h));
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;

@@ -10,8 +10,8 @@
 //!   book is named there by its book key, and its path lives only in the approved-projects
 //!   store (`projects`).
 //! - Nothing here reaches the network on its own: Welcome reads nothing from the book; setup
-//!   reads the built-in server list from the local daemon; the only egress is the Electrum
-//!   "Test connection" button, sent on its press, as the web does.
+//!   reads the built-in server list from the local daemon; the Electrum test and device
+//!   invitation each require an explicit press to start their connection.
 //! - The regtest demo tile is the web's dev-build feature: it shows only when the app was
 //!   launched on an explicit data root (`--data-root` / `KASSIBER_DEMO_DATA_ROOT`, the dev
 //!   bridge's `KASSIBER_DEV_DATA_ROOT` here) whose `status` names the regtest demo, and then it

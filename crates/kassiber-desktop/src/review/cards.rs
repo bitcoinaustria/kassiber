@@ -988,19 +988,9 @@ fn transaction_list(
             t("journals:quarantine.price.unitValue")
         };
         let gk = g.key.clone();
-        let trigger = row()
+        let trigger = crate::ui::fields::select(tk)
             .key(sel_key.clone())
             .h(tk.r(1.75))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .border(1.0, tk.input)
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
             .role("combobox")
             .label(t("journals:quarantine.price.unitLabel"))
             .a11y_value(value.clone())
@@ -1029,7 +1019,7 @@ fn transaction_list(
         );
     }
     let k = tk.kit();
-    let mut form = crate::txdetail::widgets::form_kit(tk);
+    let mut form = crate::ui::fields::form_kit(tk);
     form.ty.ui = tk.tsm(400.0).features("'tnum' 1");
     let _ = k;
     let mut ul = col().w_full().role("list");
@@ -1138,10 +1128,11 @@ fn transaction_list(
                 .build(&form)
                 .key(format!("{key_id}-price-{}", it.id))
                 .blur(if hidden { 3.5 } else { 0.0 });
-            let mut cell = col().py(tk.r(0.25)).gap(tk.r(0.125)).items_end().child(
-                crate::txdetail::widgets::field(tk, input)
-                    .border(1.0, if invalid { tk.destructive } else { tk.input }),
-            );
+            let mut cell = col()
+                .py(tk.r(0.25))
+                .gap(tk.r(0.125))
+                .items_end()
+                .child(crate::ui::fields::field(tk, input));
             if rate {
                 cell = cell.child(text(unit).font(tk.t2xs(400.0)).color(tk.muted_fg));
             }

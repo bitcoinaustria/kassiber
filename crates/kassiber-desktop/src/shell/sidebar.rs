@@ -235,15 +235,23 @@ fn action_row(
 
 /// A collapsible footer group header (Support, Extras) with its rotating chevron. Folded, a
 /// press unfolds the nav and opens the group.
-fn group_header(
-    tk: &Tk,
-    key: &str,
-    glyph: &'static Icon,
-    label: &str,
-    open: bool,
-    folded: bool,
-    support: bool,
-) -> El {
+fn group_header(tk: &Tk, open: bool, folded: bool, support: bool, tree: bool) -> El {
+    let (key, glyph, label) = if support {
+        ("sh-support", &I::LIFE_BUOY, t("chrome:shell.support.title"))
+    } else {
+        ("sh-extras", &I::PLUS, t("chrome:shell.extras.title"))
+    };
+    let label = &label;
+    if tree {
+        let popup = if support {
+            Popup::RailSupport
+        } else {
+            Popup::RailExtras
+        };
+        return nav_button(tk, key.to_owned(), glyph, label, open, true, false)
+            .role("button")
+            .menu_trigger(open, move |s: &mut App| s.shell.toggle(popup));
+    }
     let mut r = nav_button(tk, key.to_owned(), glyph, label, false, folded, false)
         .role("button")
         .expanded(open)
@@ -288,7 +296,33 @@ fn sub_list(tk: &Tk, rows: Vec<El>) -> El {
         .children(rows)
 }
 
-/// A sub row (`h-7 px-2 rounded-md text-sm`, 0.875 rem icons).
+/// The permanent icon rail opens the same actions in a popover.
+fn footer_group(
+    actions: El,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    tree: bool,
+    key: &str,
+    rows: Vec<El>,
+) -> El {
+    if tree {
+        super::mount_popup(
+            tk,
+            layer,
+            "sh-rail-menu",
+            key,
+            Placement::RightStart,
+            col()
+                .w(tk.r(16.))
+                .padding(super::menu_pad(tk))
+                .children(rows),
+        );
+        actions
+    } else {
+        actions.child(sub_list(tk, rows))
+    }
+}
+
 fn sub_row(
     app: &App,
     tk: &Tk,
@@ -614,45 +648,53 @@ fn version_line(app: &App, tk: &Tk) -> El {
         )
 }
 
-pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
+    if crate::wallets::tree::visible(app, cx) {
+        row()
+            .h_full()
+            .w(tk.r(crate::wallets::tree::WIDTH + 3.))
+            .child(primary(app, tk, true, true, layer))
+            .child(crate::wallets::tree::view(app, cx, tk))
+    } else {
+        primary(app, tk, folded, false, layer)
+    }
+}
+
+fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) -> El {
     let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
     let pad = tk.r(0.5);
 
-    // Header: brand and the search row.
-    // SidebarBrand: an `h-8 px-2` row (folded `pl-[calc(1rem-4.5px)]`, inside the header's own
-    // `px-2`) around the `h-7 rounded-md` link that holds the wordmark.
-    const MARK_CELL: f32 = 1.0;
-    let brand = row()
-        .key("sh-brand-row")
-        .h(tk.r(2.0))
+    // The folded K shares the rail's square hit target and icon centre.
+    let link = row()
+        .key("sh-brand")
         .center_y()
-        .pl(if folded { tk.r(1.0) - 4.5 } else { pad })
-        .pr(pad)
-        .child(
-            row()
-                .key("sh-brand")
-                .h(tk.r(1.75))
-                .center_y()
-                .radius(tk.r(0.375))
-                .role("link")
-                .label(t("chrome:shell.overviewLink"))
-                .focusable(true)
-                .on_press(|s: &mut App| go(s, "/overview"))
-                .child(wordmark::animated(
-                    app,
-                    wordmark::Site::Shell,
-                    MARK_CELL,
-                    tk.sidebar_fg,
-                    folded,
-                )),
-        );
-    let brand = if app.prefs.alpha_visible && !app.locked {
-        let chip = super::titlebar::alpha_chip(app, tk, layer, folded);
+        .radius(tk.r(0.375))
+        .role("link")
+        .label(t("chrome:shell.overviewLink"))
+        .focusable(true)
+        .on_press(|s: &mut App| go(s, "/overview"))
+        .child(wordmark::animated(
+            app,
+            wordmark::Site::Shell,
+            1.,
+            tk.sidebar_fg,
+            folded,
+        ));
+    let brand = row().key("sh-brand-row").h(tk.r(2.0)).center_y();
+    let brand = if folded {
+        brand.child(
+            link.size(tk.r(2.), tk.r(2.))
+                .justify_center()
+                .hover(tk.row_hover),
+        )
+    } else {
+        brand.px(pad).child(link.h(tk.r(1.75)))
+    };
+    let brand = if !folded && app.prefs.alpha_visible && !app.locked {
+        let chip = super::titlebar::alpha_chip(app, tk, layer);
         // Centred in the brand row, the 13 pt block's bottom lands on the wordmark's baseline
         // (the R's tail drops below it), as on the lock screen.
-        brand
-            .gap(if folded { 0.0 } else { tk.r(0.375) })
-            .child(chip)
+        brand.gap(tk.r(0.375)).child(chip)
     } else {
         brand
     };
@@ -695,16 +737,8 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .pt(tk.r(0.25))
         .pb(tk.r(0.25))
         .gap(tk.r(0.25))
-        .child(brand);
-    #[cfg(feature = "pro")]
-    let header = header.children(folded.then(|| {
-        row()
-            .key("sh-compact-edition")
-            .w_full()
-            .center()
-            .child(wordmark::compact_pro(MARK_CELL, tk.sidebar_fg))
-    }));
-    let header = header.child(search);
+        .child(brand)
+        .child(search);
 
     // The Main group.
     let mut nav = col().w_full().gap(tk.r(0.25));
@@ -740,10 +774,12 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(
+        .child(if tree {
+            group.child(nav)
+        } else {
             crate::wallets::detail::sidebar(app, tk, folded, pad)
-                .unwrap_or_else(|| group.child(nav)),
-        );
+                .unwrap_or_else(|| group.child(nav))
+        });
 
     // Footer actions.
     let mut actions = col().w_full().gap(tk.r(0.25));
@@ -768,16 +804,19 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             folded,
         ));
     }
-    actions = actions.child(group_header(
-        tk,
-        "sh-support",
-        &I::LIFE_BUOY,
-        &t("chrome:shell.support.title"),
-        app.shell.support_open && !folded,
-        folded,
-        true,
-    ));
-    if app.shell.support_open && !folded {
+    let flyout = folded && crate::wallets::tree::area(app);
+    let support = if flyout {
+        app.shell.popup == Some(Popup::RailSupport)
+    } else {
+        app.shell.support_open && !folded
+    };
+    let extras = if flyout {
+        app.shell.popup == Some(Popup::RailExtras)
+    } else {
+        app.shell.extras_open && !folded
+    };
+    actions = actions.child(group_header(tk, support, folded, true, flyout));
+    if support {
         let rows = SUPPORT_LINKS
             .iter()
             .enumerate()
@@ -785,6 +824,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                 let url = *url;
                 sub_row(app, tk, format!("sh-support-{i}"), glyph, &t(label), None).on_press(
                     move |s: &mut App, tx: &mut rune::Tx| {
+                        s.shell.close_popups();
                         if tx.open_url(url).is_err() {
                             s.toast(
                                 crate::app::ToastTone::Error,
@@ -797,18 +837,10 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                 )
             })
             .collect();
-        actions = actions.child(sub_list(tk, rows));
+        actions = footer_group(actions, tk, layer, flyout, "sh-support", rows);
     }
-    actions = actions.child(group_header(
-        tk,
-        "sh-extras",
-        &I::PLUS,
-        &t("chrome:shell.extras.title"),
-        app.shell.extras_open && !folded,
-        folded,
-        false,
-    ));
-    if app.shell.extras_open && !folded {
+    actions = actions.child(group_header(tk, extras, folded, false, flyout));
+    if extras {
         let mut rows = Vec::new();
         for (i, e) in EXTRAS.iter().enumerate() {
             match e {
@@ -835,7 +867,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                 }
             }
         }
-        actions = actions.child(sub_list(tk, rows));
+        actions = footer_group(actions, tk, layer, flyout, "sh-extras", rows);
     }
     let settings_active = app.shell.settings_open;
     // The web's Settings row has no shortcut hint (⌘, lives in the native menu only).
@@ -886,7 +918,16 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .key("sh-rail")
         .w(tk.r(1.0))
         .h_full()
-        .absolute(width - tk.r(0.5), 0.0)
+        .absolute(
+            width
+                + if tree {
+                    tk.r(crate::wallets::tree::WIDTH)
+                } else {
+                    0.
+                }
+                - tk.r(0.5),
+            0.0,
+        )
         .paint_order(20)
         .role("button")
         .label(crate::i18n::t("chrome:shell.toggleSidebar"))

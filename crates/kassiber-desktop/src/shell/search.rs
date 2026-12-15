@@ -866,7 +866,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.shell.popup != Some(Popup::Search) {
         return;
     }
-    let k = tk.kit();
+    let k = crate::ui::fields::form_kit(tk);
     let (placeholder, label) = match route_meta(app.route.path()) {
         Some(id) => (
             t(&format!("chrome:routeMeta.{id}.placeholder")),

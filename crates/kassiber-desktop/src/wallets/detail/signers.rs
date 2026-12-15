@@ -46,11 +46,18 @@ pub(super) fn request_policy(a: &mut App) -> bool {
     {
         return false;
     }
-    #[cfg(not(feature = "pro"))]
-    let args = json!({"wallet":a.wallets.detail.wallet,"action":"summary"});
-    #[cfg(feature = "pro")]
-    let args = json!({"wallet":a.wallets.detail.wallet,"summary":true,"include_queue":true});
-    a.wallets.detail.policy = Policy::Pending(a.send_ticket(POLICY, args, "wallets.detail.policy"));
+    let (kind, args) = if a.prefs.experimental_pro {
+        (
+            POLICY,
+            json!({"wallet":a.wallets.detail.wallet,"summary":true,"include_queue":true}),
+        )
+    } else {
+        (
+            super::INSPECTION,
+            json!({"wallet":a.wallets.detail.wallet,"action":"summary"}),
+        )
+    };
+    a.wallets.detail.policy = Policy::Pending(a.send_ticket(kind, args, "wallets.detail.policy"));
     true
 }
 
@@ -75,7 +82,10 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
         #[cfg(feature = "pro")]
         {
             d.queue.set_saved(&r.data["queued"]);
+            d.queue.workspace = r.data["workspace"].clone();
+            d.queue.held = r.data["held"].clone();
         }
+        d.taproot = r.data["taproot"] == true;
         d.policy = Policy::Ready {
             required: required as usize,
             total: total as usize,
@@ -191,8 +201,10 @@ fn request(a: &mut App, mut args: Value) {
     }
     let kind = if args["action"] == "export" {
         crate::wallets::pro::CONFIG
-    } else {
+    } else if a.prefs.experimental_pro {
         SIGNERS
+    } else {
+        super::INSPECTION
     };
     let ticket = a.send_ticket(kind, args, TAG);
     a.wallets.detail.signers.as_mut().unwrap().pending = Some(ticket);
@@ -1065,6 +1077,7 @@ mod tests {
 
     fn history() -> App {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = cfg!(feature = "pro");
         a.route = Route("/connections/w".into());
         a.prefs.privacy = Privacy::Normal;
         let d = &mut a.wallets.detail;

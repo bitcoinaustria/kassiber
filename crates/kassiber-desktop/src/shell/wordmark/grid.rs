@@ -25,7 +25,7 @@ pub const GRID: [&str; 18] = [
     ".............................................................................#..",
 ];
 
-const BASE_COLUMNS: usize = GRID[0].len();
+pub const BASE_COLUMNS: usize = GRID[0].len();
 pub const ROWS: usize = 18;
 // PRO shares the wordmark's three-cell stems, baseline and descending R.
 // Keep it in the same grid so all three reveals play across the whole name.
@@ -53,7 +53,7 @@ const PRO: [&str; ROWS] = [
 #[cfg(feature = "pro")]
 const PRO_START: usize = BASE_COLUMNS + 7;
 #[cfg(feature = "pro")]
-pub const PRO_COLUMNS: usize = PRO[0].len();
+const PRO_COLUMNS: usize = PRO[0].len();
 #[cfg(feature = "pro")]
 pub const COLUMNS: usize = PRO_START + PRO_COLUMNS;
 #[cfg(not(feature = "pro"))]
@@ -148,15 +148,6 @@ pub fn word() -> Frame {
 fn word_at_width(columns: usize) -> Frame {
     Frame {
         solid: cells(filled, columns, ROWS),
-        noise: vec![],
-    }
-}
-
-/// The collapsed rail puts the same letters below the K.
-#[cfg(feature = "pro")]
-pub fn pro() -> Frame {
-    Frame {
-        solid: cells(|x, y| filled(PRO_START + x, y), PRO_COLUMNS, ROWS),
         noise: vec![],
     }
 }
@@ -470,23 +461,13 @@ mod tests {
 
     #[cfg(feature = "pro")]
     #[test]
-    fn pro_matches_the_wordmark_and_the_folded_rail() {
+    fn pro_matches_the_full_wordmark() {
         for (row, base) in PRO.iter().zip(GRID) {
             assert_eq!(row.len(), PRO_COLUMNS);
             assert!(row.bytes().all(|b| b == b'#' || b == b'.'));
             assert_eq!(&row[10..20], &base[BASE_COLUMNS - 10..], "same R");
         }
-        let suffix: Vec<_> = word()
-            .solid
-            .into_iter()
-            .filter(|r| r.x >= BASE_COLUMNS as i32)
-            .map(|r| Run {
-                x: r.x - PRO_START as i32,
-                ..r
-            })
-            .collect();
-        assert_eq!(suffix, pro().solid);
-        assert!(!suffix.is_empty());
+        assert!(word().solid.iter().any(|r| r.x >= PRO_START as i32));
         assert_eq!(decrypt(Reveal::Decrypt.ms(), COLUMNS, ROWS), word());
     }
 

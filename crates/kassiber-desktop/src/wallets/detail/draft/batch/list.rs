@@ -161,9 +161,9 @@ pub(in crate::wallets::detail::draft) fn controls(tk: &Tk, f: &Form, w: &Window,
     let label = t("connections:draft.batchSearch");
     let search = ui::field_frame(tk, "wd-batch-search")
         .w_full()
-        .h(tk.r(2.2))
+        .h(tk.r(2.25))
         .center_y()
-        .px(tk.r(0.65))
+        .px(tk.r(0.75))
         .gap(tk.r(0.55))
         .child(ic(&I::SEARCH, tk.r(1.), tk.muted_fg))
         .child(
@@ -278,6 +278,7 @@ pub(in crate::wallets::detail::draft) fn compose_list(a: &App, tk: &Tk, f: &Form
             pane = pane.child(controls(tk, f, &view, len));
         }
     }
+    let mut active = None;
     for i in view.indices {
         let p = &f.payment.payees[i];
         let id = p.id;
@@ -305,6 +306,8 @@ pub(in crate::wallets::detail::draft) fn compose_list(a: &App, tk: &Tk, f: &Form
                     ),
                 );
             }
+            active = Some(item);
+            continue;
         } else if f.fiat.is_none() {
             let name = format!(
                 "{} {} · {}",
@@ -341,6 +344,13 @@ pub(in crate::wallets::detail::draft) fn compose_list(a: &App, tk: &Tk, f: &Form
             continue;
         }
         pane = pane.child(workspace::divider(tk)).child(item);
+    }
+    // Anchor the edited output above paging and filters, even while choosing a rate.
+    if let Some(item) = active {
+        if f.fiat.is_some() {
+            return item;
+        }
+        return col().w_full().gap(tk.r(0.65)).child(item).child(pane);
     }
     pane
 }

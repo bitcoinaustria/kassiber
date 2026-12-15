@@ -849,8 +849,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         .child(
             row()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(head_btn)
@@ -1341,8 +1340,7 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
         row()
             .key(key)
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
+            .py(tk.r(0.9375))
             .gap(tk.r(0.75))
             .center_y()
             .hover(tk.muted.alpha(0.4))
@@ -1533,7 +1531,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         )],
         Some("permissionMode"),
     );
-    let mut first = group().row(features).row(perm);
+    let mut first = group()
+        .title(t("settings:groups.chats"))
+        .row(features)
+        .row(perm);
     for r in chat_history(app, tk, layer) {
         first = first.row(r);
     }
@@ -1990,8 +1991,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .child(code_block(app, tk, &key, &setup, copy_label)),
             );
         }

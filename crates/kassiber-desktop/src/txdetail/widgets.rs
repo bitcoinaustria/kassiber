@@ -105,35 +105,7 @@ pub fn value(tk: &Tk, s: impl Into<String>) -> El {
         .help_when_truncated(s)
 }
 
-/// The rune-kit tokens for shadcn form fields (`Input`, `Textarea`): `border-input`, `dark:bg-input/30`
-/// (`dark:hover:bg-input/50`), the ring colour on focus, muted placeholders, `rounded-md`.
-pub fn form_kit(tk: &Tk) -> rune_kit::Kit {
-    let mut k = tk.kit();
-    k.c.bg_base = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
-    k.c.hover = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.2)
-    } else {
-        Color::TRANSPARENT
-    };
-    k.c.text_faint = tk.muted_fg;
-    k.c.text_base = tk.fg;
-    k.c.border_focus = tk.ring;
-    // The border is drawn by `field` (a 1 px `border-input`); the kit's own ring is cleared.
-    k.elevation = k.elevation.clone().with_input(vec![rune::Shadow {
-        color: Color::TRANSPARENT,
-        ..Default::default()
-    }]);
-    k
-}
-
-/// A built rune-kit field in shadcn's frame: `border border-input`.
-pub fn field(tk: &Tk, e: El) -> El {
-    e.border(1.0, tk.input)
-}
+pub use crate::ui::fields::{field, form_kit};
 
 /// A `Label` (`flex items-center gap-2 text-sm leading-none font-medium`; call sites use
 /// `gap-1.5`), then the hint and dirty dot.
@@ -217,29 +189,12 @@ pub fn muted_badge(tk: &Tk, label: &str) -> El {
     badge(tk, label, tk.muted_fg, tk.muted, tk.border)
 }
 
-/// A `SelectTrigger` (`w-fit h-9 rounded-md border border-input px-3 py-2 text-sm`,
-/// `dark:bg-input/30 dark:hover:bg-input/50`, a muted 1 rem chevron); `.w_full()` where the web
-/// says `w-full`.
+/// Form select with a trailing chevron.
 pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, enabled: bool) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
-    row()
+    crate::ui::fields::select(tk)
         .key(key.to_owned())
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .fill(fill)
-        .hover(hover)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value.to_owned())

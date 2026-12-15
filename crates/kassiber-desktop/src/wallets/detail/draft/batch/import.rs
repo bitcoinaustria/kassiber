@@ -336,18 +336,16 @@ pub(in crate::wallets::detail::draft) fn import_view(
             })
             .replace_ranges(address::list_ranges(&upload.text.text));
         entry = entry.child(
-            ui::field_frame(tk, "wd-paste-frame")
-                .clip_rounded(tk.r(0.4))
-                .child(
-                    col()
-                        .w_full()
-                        .key("wd-paste-scroll")
-                        .max_h(tk.r(15.))
-                        .scroll(rune::ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(field),
-                ),
+            ui::field_frame(tk, "wd-paste-frame").child(
+                col()
+                    .w_full()
+                    .key("wd-paste-scroll")
+                    .max_h(tk.r(15.))
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(field),
+            ),
         );
     }
     let mut source = row().w_full().center_y().flex_wrap().gap(tk.r(0.7)).child(

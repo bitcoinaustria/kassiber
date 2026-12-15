@@ -1,13 +1,9 @@
 //! A fee rate is a user choice. Network estimates use the same fixed
 //! question as Settings, only for this account's named Electrum backend.
+use super::compose::{segment, segmented};
 use super::*;
 use crate::wallets::workspace;
-use crate::{
-    i18n::tr,
-    txdetail::graph::sources::offline,
-    ui::{segment, segmented},
-};
-use rune::{Drag, Phase};
+use crate::{i18n::tr, txdetail::graph::sources::offline};
 mod outlook;
 use outlook::{Pool, panel};
 pub(super) use outlook::{depth, forecast};
@@ -152,59 +148,6 @@ fn choose(a: &mut App, rate: u64) {
     }
 }
 
-// A logarithmic track gives the lower rates more room. Only integer
-// tenths are written back to the editor and sent to the daemon.
-fn scale(pos: f32) -> u64 {
-    (10. * 100_f32.powf(pos.clamp(0., 1.))).round() as u64
-}
-
-fn track(tk: &Tk, rate: u64) -> El {
-    let position = (rate as f32 / 10.).log(100.);
-    let height = tk.r(1.35);
-    let radius = tk.r(0.44);
-    let line = |colour| {
-        rune::el()
-            .h(tk.r(0.19))
-            .radius(tk.r(0.1))
-            .fill(colour)
-            .inert()
-    };
-    let advance =
-        move |a: &mut App, by: i32| choose(a, ((rate as i32) + by.signum()).clamp(10, 1000) as u64);
-    row()
-        .key("wd-fee-track")
-        .w_full()
-        .h(height)
-        .center_y()
-        .role("slider")
-        .label(t("connections:draft.rate"))
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .range_value(rate as f64 / 10., 1., 100.)
-        .range_step(0.1)
-        .a11y_value(format!("{} sat/vB", intent::localized_rate(rate)))
-        .on_step(move |a: &mut App, d: i32, _| advance(a, d))
-        .on_step_limit(|a: &mut App, last, _| choose(a, if last { 1000 } else { 10 }))
-        .on_drag(move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if !d.cancelled()
-                && d.w > radius * 2.
-                && matches!(d.phase, Phase::Down | Phase::Move | Phase::Up)
-            {
-                choose(a, scale((d.x - radius) / (d.w - 2. * radius)));
-                tx.instant();
-            }
-        })
-        .child(line(tk.chart_btc).w(0.).grow(position))
-        .child(
-            rune::el()
-                .size(radius * 2., radius * 2.)
-                .radius(radius)
-                .fill(tk.fg)
-                .inert(),
-        )
-        .child(line(tk.border).w(0.).grow(1. - position))
-}
-
 fn mode(tk: &Tk, f: &Form) -> El {
     segmented(
         tk,
@@ -243,9 +186,67 @@ fn mode(tk: &Tk, f: &Form) -> El {
     )
 }
 
-pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
+pub(super) fn summary(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form) -> El {
+    let p = &f.payment;
+    let mut labels = vec![
+        if p.absolute {
+            intent::amount(&p.fixed.text, false).map(sats)
+        } else {
+            intent::tenths(&p.rate.text).map(|n| format!("{} sat/vB", intent::localized_rate(n)))
+        }
+        .unwrap_or_else(|| "—".into()),
+    ];
+    if p.deduct.is_some() {
+        labels.push(t("connections:draft.inclusive"));
+    }
+
+    let mut section = col().w_full().gap(tk.r(0.65)).child(
+        compose::disclosure(
+            tk,
+            "wd-fee-toggle",
+            &t("connections:draft.networkFee"),
+            &labels.join(" · "),
+            f.fee_open,
+        )
+        .on_press(|a: &mut App| {
+            if quote::composing(a)
+                && let Some(f) = &mut a.wallets.detail.draft
+            {
+                f.fee_open = !f.fee_open;
+            }
+        }),
+    );
+    if f.fee_open {
+        section = section.child(editor(a, tk, f));
+        if let Some(blocks) = depth(a, cx, tk, f) {
+            section = section.child(
+                compose::disclosure(
+                    tk,
+                    "wd-pool-toggle",
+                    &t("connections:forecast.mempool"),
+                    "",
+                    f.pool_open,
+                )
+                .on_press(|a: &mut App| {
+                    if quote::composing(a)
+                        && let Some(f) = &mut a.wallets.detail.draft
+                    {
+                        f.pool_open = !f.pool_open;
+                    }
+                }),
+            );
+            if f.pool_open {
+                section = section.child(blocks);
+            }
+        }
+    }
+    section
+}
+
+fn rate_control(tk: &Tk, f: &Form) -> El {
     let p = &f.payment;
     let fixed = p.absolute;
+    let mut pane = col().w_full().gap(tk.r(0.55));
     let key = if fixed {
         "wd-total-fee"
     } else {
@@ -258,9 +259,10 @@ pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
         "connections:draft.rate"
     });
     let input = ui::field_frame(tk, key)
-        .h(tk.r(2.7))
+        .fill(tk.background)
+        .h(tk.r(2.5))
         .center_y()
-        .pr(tk.r(0.7))
+        .pr(tk.r(0.75))
         .gap(tk.r(0.35))
         .child(
             compose::amount_field(field, tk.tbase(600.).mono(), fixed)
@@ -288,41 +290,17 @@ pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
                 .font(tk.tsm(500.))
                 .color(tk.muted_fg),
         );
-    let mut pane = col().key("output:fee").w_full().gap(tk.r(0.68)).child(
+    pane = pane.child(
         row()
             .w_full()
             .center_y()
-            .justify_between()
             .flex_wrap()
-            .gap(tk.r(0.6))
-            .child(crate::ui::ic(
-                &I::SLIDERS_HORIZONTAL,
-                tk.r(1.12),
-                tk.chart_btc,
-            ))
-            .child(
-                workspace::heading(
-                    tk,
-                    &t(if p.bump.as_ref().is_some_and(accelerate::Plan::child) {
-                        if fixed {
-                            "connections:bump.childFee"
-                        } else {
-                            "connections:bump.packageRate"
-                        }
-                    } else {
-                        "connections:draft.networkFee"
-                    }),
-                )
-                .w(0.)
-                .grow(1.),
-            )
+            .gap(tk.r(0.7))
+            .child(input.w(tk.r(10.)))
             .child(mode(tk, f)),
     );
-    let rate = intent::tenths(&p.rate.text);
     if fixed {
-        pane = pane
-            .child(input)
-            .child(ui::helper(tk, &t("connections:draft.fixedHelp")));
+        pane = pane.child(ui::helper(tk, &t("connections:draft.fixedHelp")));
         let max = p.max_fixed_sat();
         if !p.fixed.text.trim().is_empty()
             && intent::amount(&p.fixed.text, false).is_none_or(|n| n > max)
@@ -332,71 +310,71 @@ pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
                 crate::i18n::tr("connections:draft.fixedInvalid", &[("limit", &sats(max))]),
             ));
         }
-    } else {
-        let ticks = row().w_full().justify_between().children(
-            [10u64, 20, 50, 100, 250, 500, 1000].into_iter().map(|n| {
-                let label = intent::localized_rate(n);
-                text(label.clone())
-                    .key(format!("wd-rate-{n}"))
-                    .label(format!("{label} sat/vB"))
-                    .role("button")
-                    .focusable(true)
-                    .font(tk.txs(if rate == Some(n) { 650. } else { 450. }).mono())
-                    .color(if rate == Some(n) { tk.fg } else { tk.muted_fg })
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |a: &mut App| choose(a, n))
-            }),
-        );
-        let control = col()
-            .grow(1.)
-            .w(0.)
-            .min_w(tk.r(12.))
-            .child(track(tk, rate.unwrap_or(10)))
-            .child(ticks);
+    } else if intent::tenths(&p.rate.text).is_none() {
+        pane = pane.child(crate::ui::error_line(tk, t("connections:draft.rateHelp")));
+    }
+    pane
+}
+
+pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
+    let p = &f.payment;
+    let mut pane = col().key("output:fee").w_full().gap(tk.r(0.8));
+    if let Some(plan) = &p.bump {
+        let title = if plan.child() {
+            if p.absolute {
+                "connections:bump.childFee"
+            } else {
+                "connections:bump.packageRate"
+            }
+        } else {
+            "connections:draft.networkFee"
+        };
         pane = pane.child(
             row()
                 .w_full()
                 .center_y()
-                .flex_wrap()
-                .gap(tk.r(1.15))
-                .child(input.w(tk.r(9.4)))
-                .child(control),
+                .gap(tk.r(0.6))
+                .child(crate::ui::ic(
+                    &I::SLIDERS_HORIZONTAL,
+                    tk.r(1.12),
+                    tk.chart_btc,
+                ))
+                .child(workspace::heading(tk, &t(title)).w(0.).grow(1.)),
         );
-        if rate.is_none() {
-            pane = pane.child(crate::ui::error_line(tk, t("connections:draft.rateHelp")));
-        }
     }
-    pane = pane.child(panel(a, tk, f));
-    if p.bump.is_some() {
-        return pane;
+    pane = pane.child(rate_control(tk, f));
+    if p.bump.is_none() && !p.max && p.payees.len() == 1 {
+        pane = pane.child(compose::deduction(tk, p, p.payees[0].id));
     }
-    pane.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.48))
-            .key("wd-fee-rbf")
-            .role("checkbox")
-            .checked(!p.no_rbf)
-            .label(t("connections:draft.rbf"))
-            .help(t("connections:draft.rbfHelp"))
-            .focusable(true)
-            .cursor(rune::Cursor::Pointer)
-            .child(ui::checkbox_box(tk, !p.no_rbf, true))
-            .child(
-                text(t("connections:draft.rbf"))
-                    .font(tk.tsm(500.))
-                    .color(tk.fg),
-            )
-            .on_press(|a: &mut App| {
-                if quote::composing(a)
-                    && let Some(f) = &mut a.wallets.detail.draft
-                    && f.payment.bump.is_none()
-                {
-                    f.payment.no_rbf = !f.payment.no_rbf;
-                }
-            }),
-    )
+    pane.child(panel(a, tk, f))
+}
+
+pub(super) fn rbf(tk: &Tk, p: &intent::Payment) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.48))
+        .key("wd-fee-rbf")
+        .role("checkbox")
+        .checked(!p.no_rbf)
+        .label(t("connections:draft.rbf"))
+        .help(t("connections:draft.rbfHelp"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .child(ui::checkbox_box(tk, !p.no_rbf, true))
+        .child(
+            text(t("connections:draft.rbf"))
+                .font(tk.tsm(500.))
+                .color(tk.fg),
+        )
+        .on_press(|a: &mut App| {
+            if quote::composing(a)
+                && let Some(f) = &mut a.wallets.detail.draft
+                && f.payment.bump.is_none()
+            {
+                f.payment.no_rbf = !f.payment.no_rbf;
+            }
+        })
 }
 
 // Synthetic scene data only. No ticket, network request or signed proposal.
@@ -591,13 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn rate_track_and_estimates_respect_precision_and_caps() {
-        assert_eq!(scale(0.), 10);
-        assert_eq!(scale(0.5), 100);
-        assert_eq!(scale(1.), 1000);
-        for n in 10..=1000 {
-            assert_eq!(scale((n as f32 / 10.).log(100.)), n);
-        }
+    fn estimates_respect_precision_and_caps() {
         for (rate, want) in [
             (json!(1.01), Some(11)),
             (json!(3.0), Some(30)),

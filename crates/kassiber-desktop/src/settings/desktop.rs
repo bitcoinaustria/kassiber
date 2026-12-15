@@ -30,7 +30,6 @@ pub struct TerminalStatus {
     pub command_path: String,
     pub target_path: String,
     pub path_hint: String,
-    pub message: String,
 }
 
 #[derive(Default)]
@@ -54,7 +53,6 @@ pub fn inspect(_app: &App) -> Result<TerminalStatus, String> {
         command_path: s.command_path,
         target_path: s.target_path,
         path_hint: s.path_hint,
-        message: s.message,
     })
 }
 
@@ -151,7 +149,9 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
     let intro = t("settings:terminal.intro")
         .replace("<0>", "")
         .replace("</0>", "");
-    let mut g = group().footer(intro);
+    let mut g = group()
+        .title(t("settings:groups.installation"))
+        .footer(intro);
     if let Some(e) = &term.error {
         g = g.row(para(tk, e.clone(), tk.destructive).role("alert"));
     }
@@ -197,14 +197,23 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
     }
     let d = match s {
         Some(s) => Some(
-            text(s.message.clone())
-                .font(tk.tsm(400.0))
-                .color(if s.installed && s.path_on_path {
-                    emerald(tk)
-                } else {
-                    amber(tk)
-                })
-                .wrap_anywhere(),
+            text(t(match s {
+                _ if s.installed && !s.managed => "settings:terminal.packaged",
+                _ if cfg!(target_os = "windows") => "settings:terminal.windows",
+                _ if !s.available => "settings:terminal.moveApp",
+                _ if s.conflict => "settings:terminal.conflict",
+                _ if s.needs_repair => "settings:terminal.stale",
+                _ if s.installed && s.path_on_path => "settings:terminal.ready",
+                _ if s.installed => "settings:terminal.addPath",
+                _ => "settings:terminal.notInstalled",
+            }))
+            .font(tk.tsm(400.0))
+            .color(if s.installed && s.path_on_path {
+                emerald(tk)
+            } else {
+                amber(tk)
+            })
+            .wrap_anywhere(),
         ),
         None => desc(tk, t("settings:terminal.inspecting")),
     };
@@ -294,6 +303,7 @@ pub fn developer_view(app: &App, tk: &Tk) -> El {
     }
     let records = crate::format::count(10_000);
     group()
+        .title(t("settings:groups.tools"))
         .row(srow_a(
             app,
             tk,

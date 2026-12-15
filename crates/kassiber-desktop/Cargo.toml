@@ -11,12 +11,12 @@ description = "Kassiber's native desktop app, built with Rune"
 [workspace]
 
 # Rune's agent tooling (headless `--snap`, `--tree`, `--script`, `--scene`, ...) is on for development
-# and the parity harness, and off in shipped builds: packaging builds with `--no-default-features`
+# and the parity harness, and off in shipped builds: packaging builds with `--no-default-features --features pro`
 # (packaging/macos/build-app.sh), which also drops the scene table, so a release binary refuses
 # every headless argument. Debug builds always carry Rune's tooling regardless.
 [features]
 pro = ["dep:psbt-v2"]
-default = ["tooling"]
+default = ["tooling", "pro"]
 tooling = ["rune/tooling"]
 
 [dependencies]

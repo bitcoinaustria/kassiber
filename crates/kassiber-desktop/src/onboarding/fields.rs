@@ -10,8 +10,8 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{Size, Variant, button, button_busy, button_trailing};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -120,8 +120,7 @@ impl<'a> Text<'a> {
 
     pub fn build(self, tk: &Tk) -> El {
         let show_hint = self.hint.is_some() && (self.touched || !self.edit.text.is_empty());
-        let mut k = form_kit(tk);
-        k.c.text_faint = tk.muted_fg;
+        let k = form_kit(tk);
         let mut input = TextInput::new(self.edit)
             .label(self.label.clone())
             .placeholder(self.placeholder.clone())
@@ -159,17 +158,7 @@ impl<'a> Text<'a> {
             });
             input = input.trailing(row().pr(tk.r(0.125)).child(reveal));
         }
-        let mut f = field(tk, input.build(&k).key(self.key.to_owned())).border(
-            1.0,
-            if show_hint {
-                tk.destructive
-            } else {
-                ink(tk).line
-            },
-        );
-        if self.disabled {
-            f = f.opacity(0.5);
-        }
+        let f = field(tk, input.build(&k).key(self.key.to_owned()));
         let mut c = col()
             .w_full()
             .min_w(0.0)
@@ -238,14 +227,6 @@ pub fn select(
 ) -> El {
     let open = app.onboarding.select.as_deref() == Some(key);
     let shown = options.iter().find(|o| o.value == current).cloned();
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .as_ref()
         .map(|o| o.label.clone())
@@ -260,19 +241,12 @@ pub fn select(
     if let Some(b) = shown.as_ref().and_then(|o| o.badge.as_deref()) {
         value = value.child(badge(tk, b));
     }
-    let trigger = row()
+    let trigger = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .w_full()
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, ink(tk).line)
         .border_layout()
-        .fill(fill)
-        .hover(hover)
         .role("combobox")
         .label(label_text.to_owned())
         .a11y_value(value_text)

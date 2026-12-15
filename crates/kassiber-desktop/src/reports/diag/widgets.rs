@@ -74,7 +74,7 @@ pub fn input(
     height: f32,
     on_edit: fn(&mut App) -> &mut TextEdit,
 ) -> El {
-    let k = crate::txdetail::widgets::form_kit(tk);
+    let k = crate::ui::fields::form_kit(tk);
     let style = if mono {
         tk.txs(400.0).mono()
     } else {
@@ -88,17 +88,7 @@ pub fn input(
         .on_edit(move |a: &mut App| on_edit(a))
         .build(&k)
         .key(key.to_owned());
-    let field = field.radius(tk.r(0.375)).border(1.0, tk.input);
-    if tk.dark {
-        field
-    } else {
-        field.box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-    }
+    crate::ui::fields::field(tk, field)
 }
 
 /// A toolbar select (the period): the shared `button::trigger` with the select's semantics (named

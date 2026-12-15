@@ -765,10 +765,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
         .min_w(0.0)
         .h(tk.r(1.5))
         .color(tk.fg)
-        .placeholder(
-            t("assistant:modelPicker.searchModels"),
-            tk.muted_fg.alpha(0.7),
-        )
+        .placeholder(t("assistant:modelPicker.searchModels"), tk.muted_fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(t("assistant:modelPicker.searchModels"))
         .description(tr(

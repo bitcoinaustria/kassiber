@@ -312,6 +312,7 @@ mod tests {
             "address", "network", "index", "branch", "wallet", "verified", "ok",
         ] {
             let mut a = quiet_app();
+            a.prefs.experimental_pro = true;
             a.prefs.privacy = Privacy::Normal;
             a.route = crate::app::Route("/connections/w".into());
             a.wallets.detail.wallet = "w".into();

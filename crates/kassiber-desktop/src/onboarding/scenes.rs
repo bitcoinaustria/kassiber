@@ -163,6 +163,21 @@ fn import_long_unlocked(a: &mut App) {
 
 pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-start", welcome),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-join", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "join")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-compare", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "compare")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-copy", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "preview")
+    }),
     ("onboarding-start-light", |a| {
         light(a);
         welcome(a);

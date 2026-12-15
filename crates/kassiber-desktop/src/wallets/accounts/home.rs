@@ -306,7 +306,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
                 entry = entry.child(ic(&I::CIRCLE_ALERT, tk.r(0.9), tk.warn.text));
             }
             #[cfg(feature = "pro")]
-            if c.pending {
+            if a.prefs.experimental_pro && c.pending {
                 right = right.child(
                     text(t("connections:workspace.savedProposal"))
                         .font(tk.txs(500.))

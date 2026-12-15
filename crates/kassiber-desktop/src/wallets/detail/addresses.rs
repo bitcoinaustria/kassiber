@@ -382,14 +382,17 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         };
         let line = ui::strip(tk).key(format!("wa-row-{index}"));
         #[cfg(feature = "pro")]
-        let line = line
-            .role("button")
-            .focusable(true)
-            .label(format!(
-                "{branch} / {index} · {} · {status} · {amount}",
-                crate::ui::address::grouped(addr)
-            ))
-            .hover(tk.accent);
+        let line = if a.prefs.experimental_pro {
+            line.role("button")
+                .focusable(true)
+                .label(format!(
+                    "{branch} / {index} · {} · {status} · {amount}",
+                    crate::ui::address::grouped(addr)
+                ))
+                .hover(tk.accent)
+        } else {
+            line
+        };
         let mut line = line.child(
             text(index)
                 .font(tk.txs(500.).mono())
@@ -426,8 +429,7 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                         .w(tk.r(7.75)),
                 );
         }
-        #[cfg(not(feature = "pro"))]
-        {
+        if !a.prefs.experimental_pro {
             let key = format!("wa-copy-{i}");
             list = list.child(line.child(ui::copy_button(
                 tk,
@@ -437,6 +439,7 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                 true,
                 a.wallets.detail.is_copied(&key, a.clock),
             )));
+            continue;
         }
         #[cfg(feature = "pro")]
         {

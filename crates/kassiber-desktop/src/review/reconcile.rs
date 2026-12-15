@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use rune::{Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextArea, TextInput};
+use rune_kit::{Placement, TextArea};
 use serde_json::{Value, json};
 
 use super::kit;
@@ -774,37 +774,38 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     });
     let head = crate::reports::ledger::common::card_head(tk, title.clone(), None, count)
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
-    let mut k = crate::txdetail::widgets::form_kit(tk);
-    k.c.bg_base = Color::TRANSPARENT;
-    k.c.hover = Color::TRANSPARENT;
-    k.ty.ui = tk.txs(400.0).mono();
-    let area = TextArea::new(&rc.input)
-        .replace_ranges(crate::ui::address::list_ranges(&rc.input.text))
-        .on_change(|a: &mut App, _| crate::ui::address::normalize_list(&mut a.review.rc.input))
-        .label(title.clone())
-        .placeholder(t("review:reconcile.placeholder"))
-        .rows(if side_by_side { 16 } else { 8 })
-        .width(None)
-        .spellcheck(false)
-        .on_edit(|a: &mut App| &mut a.review.rc.input)
-        .on_key(|a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
-            if ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) {
-                on_check(a);
-                return true;
-            }
-            false
-        })
-        .build(&k)
-        .key("rc-input")
-        .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }))
-        .blur(if hidden { 3.5 } else { 0.0 });
+    let mut k = crate::ui::fields::form_kit(tk);
+    k.metrics.text_area = Some(crate::ui::fields::area(tk, tk.txs(400.).mono()));
+    let area = crate::ui::fields::field(
+        tk,
+        TextArea::new(&rc.input)
+            .replace_ranges(crate::ui::address::list_ranges(&rc.input.text))
+            .on_change(|a: &mut App, _| crate::ui::address::normalize_list(&mut a.review.rc.input))
+            .label(title.clone())
+            .placeholder(t("review:reconcile.placeholder"))
+            .rows(if side_by_side { 16 } else { 8 })
+            .width(None)
+            .spellcheck(false)
+            .on_edit(|a: &mut App| &mut a.review.rc.input)
+            .on_key(|a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
+                if ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) {
+                    on_check(a);
+                    return true;
+                }
+                false
+            })
+            .build(&k)
+            .key("rc-input"),
+    )
+    .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }))
+    .blur(if hidden { 3.5 } else { 0.0 });
     let mut sec = surface(tk)
         .key("rc-input-section")
         .role("region")
         .label(title)
         .clip_rounded(tk.r(0.75))
         .child(head)
-        .child(col().w_full().px(tk.r(0.75)).py(tk.r(0.25)).child(area));
+        .child(col().w_full().padding(tk.r(0.75)).child(area));
     if let Some(name) = &rc.csv_name {
         sec = sec.child(
             row().w_full().px(tk.card_pad()).pb(tk.r(0.75)).child(
@@ -1080,22 +1081,13 @@ fn results_column(
         })
         .collect();
     let group = lc::seg_tabs_wrap(tk, "rc-filters", t("common:actions.filter"), false, segs);
-    let fk = {
-        let mut k = crate::txdetail::widgets::form_kit(tk);
-        k.ty.ui = tk.tsm(400.0);
-        k
-    };
-    let search = crate::txdetail::widgets::field(
+    let fk = crate::ui::fields::form_kit(tk);
+    let search = crate::ui::fields::field(
         tk,
-        TextInput::new(&rc.query)
+        crate::ui::fields::search(tk, &rc.query, |a: &mut App| &mut a.review.rc.query, None)
             .label(t("review:reconcile.filterPlaceholder"))
             .placeholder(t("review:reconcile.filterPlaceholder"))
-            .height(tk.r(2.0))
             .width(None)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.review.rc.query)
             .build(&fk)
             .key("rc-filter-query"),
     );

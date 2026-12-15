@@ -2,7 +2,7 @@
 //! Label, the destructive error box and the page's outline/ghost buttons. Popups close through
 //! this part's own state (`app.reports.books`), so they are copies of the shell's helpers.
 
-use rune::{Color, El, Icon, Shadow, col, el, row, text};
+use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use crate::app::App;
@@ -270,9 +270,7 @@ pub fn amber(tk: &Tk) -> Color {
     rune::color::hex(if tk.dark { "#fcd34d" } else { "#b45309" }).unwrap_or(tk.fg)
 }
 
-/// `SelectTrigger`: `h-9 gap-2 rounded-md border border-input px-3 text-sm shadow-xs`
-/// (`dark:bg-input/30`), the value (with an optional badge) and a 50 % chevron. `full` is
-/// `w-full`; otherwise it is `w-fit`.
+/// Form select with a trailing chevron.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
@@ -282,14 +280,6 @@ pub fn select_trigger(
     enabled: bool,
     full: bool,
 ) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, Color::TRANSPARENT)
-    };
     let mut v = row().min_w(0.0).center_y().child(
         text(value.to_owned())
             .font(tk.tsm(400.0))
@@ -299,25 +289,10 @@ pub fn select_trigger(
     if let Some(b) = badge {
         v = v.child(b);
     }
-    let mut r = row()
+    let mut r = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .fill(fill)
-        .hover(hover)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-        // Named by its value, as the web's trigger is (its text content); the field label
-        // describes it.
         .role("combobox")
         .label(value.to_owned())
         .description(label.to_owned())

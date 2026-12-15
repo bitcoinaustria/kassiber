@@ -88,6 +88,9 @@ pub fn asset_badge(
     let lightning = core_ln || lnd || c.kind == "nwc" || c.kind == "phoenix";
     let liquid = asset == "LBTC";
     let side = tk.r(if md { 2.25 } else { 2.0 });
+    if let Some(mark) = super::marks::badge(app, tk, c, side) {
+        return mark;
+    }
     // Only Core Lightning's light artwork needs its brand's dark tile behind it.
     let fill: Option<Color> = core_ln.then(|| h("#09090b"));
     // The web pads and zooms each asset differently (`p-0.5 scale-115`, `p-0 scale-115`,

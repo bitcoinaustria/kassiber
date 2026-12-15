@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::super::kit::{self, Entry};
@@ -303,14 +303,16 @@ pub fn view(
     });
     // The search field.
     let n_rows = rows.len();
-    let input = TextInput::new(&p.search)
+    let input = crate::ui::fields::field(
+        tk,
+        crate::ui::fields::search(
+            tk,
+            &p.search,
+            |a: &mut App| &mut a.custody.link.pick.search,
+            None,
+        )
         .label(t("review:transfersPage.link.search"))
         .placeholder(t("review:transfersPage.link.searchPlaceholder"))
-        .leading_icon(&I::SEARCH)
-        .leading_icon_size(tk.r(0.875))
-        .height(tk.r(2.0))
-        .text_style(tk.tsm(400.0))
-        .on_edit(|a: &mut App| &mut a.custody.link.pick.search)
         .on_key(move |_a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             if ev.key == Key::Down && n_rows > 0 {
                 tx.focus(row_key(0), true);
@@ -318,10 +320,11 @@ pub fn view(
             }
             false
         })
-        .build(&tk.kit())
-        .key("link-search")
-        .grow(1.0)
-        .min_w(0.0);
+        .build(&crate::ui::fields::form_kit(tk))
+        .key("link-search"),
+    )
+    .grow(1.0)
+    .min_w(0.0);
     // The time (or year) choice.
     let (sel_label, sel_value) = if anchor.is_some() {
         (

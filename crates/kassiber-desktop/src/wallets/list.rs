@@ -59,6 +59,7 @@ pub struct State {
     pub period_generation: u64,
     /// BTCPay store groups (`ui.sources.groups`); the list stays flat until they answer.
     pub groups: Option<Value>,
+    pub(super) groups_failed: bool,
     /// The book refresh cycle the groups read follows.
     pub groups_generation: Option<u64>,
     /// The pending groups read (`App::send_ticket`): a read a newer cycle re-sent, or one sent
@@ -94,6 +95,7 @@ impl Default for State {
             period_coverage: None,
             period_generation: 0,
             groups: None,
+            groups_failed: false,
             groups_generation: None,
             groups_ticket: None,
             collapsed: Default::default(),
@@ -1964,7 +1966,8 @@ fn wallet_row(
             .border_layout();
     }
     let id = c.id.clone();
-    r = r.on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}")));
+    let store = member.map(|(key, _)| key.to_owned());
+    r = r.on_press(move |a: &mut App| super::tree::open(a, &id, store.as_deref()));
     let id = c.id.clone();
     r = r.on_secondary_press(move |a: &mut App, p: rune::PointerPress, _: &mut Tx| {
         a.wallets.list.row_menu = Some(super::store_link::Menu {
@@ -2197,7 +2200,7 @@ pub fn skeleton(tk: &Tk) -> El {
 /// A chosen period (`?period=`) reads its own coverage (a local read; today's rides with the
 /// overview), again after each book refresh cycle.
 pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
-    if app.route.path() != "/connections" {
+    if !super::tree::area(app) {
         return false;
     }
     let mut sent = false;
@@ -2206,6 +2209,9 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
         app.wallets.list.groups_ticket = Some(ticket);
         sent = true;
+    }
+    if app.route.path() != "/connections" {
+        return sent;
     }
     let Some(period) = search(app).period else {
         return sent;
@@ -2243,7 +2249,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             return;
         }
         app.wallets.list.groups_ticket = None;
-        // A failed read keeps the last groups (or the flat list): grouping is display only.
+        // The list keeps its previous groups on failure. Navigation falls back to actual connections.
+        app.wallets.list.groups_failed = r.error.is_some();
         if r.error.is_none() {
             app.wallets.list.groups = Some(r.data.clone());
         }

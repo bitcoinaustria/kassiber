@@ -9,8 +9,13 @@ pub(in crate::wallets) mod exchange;
 mod fees;
 mod fiat;
 mod intent;
+mod invoice;
 mod message;
+pub(super) mod organize;
+mod own;
 mod page;
+mod peer;
+pub(super) use peer::scene_peer;
 mod quote;
 pub(in crate::wallets) use page::{payment_active, payment_page};
 pub(super) mod queue;
@@ -55,7 +60,7 @@ pub(crate) fn reveal_input(a: &mut App, index: usize) -> Option<String> {
     }
     let d = &mut a.wallets.detail;
     let f = d.draft.as_mut()?;
-    if f.fiat.is_some() || f.batch.importing() || !f.graph_open {
+    if f.fiat.is_some() || f.batch.importing() || !f.graph_expanded() {
         return None;
     }
     let review = f
@@ -70,6 +75,8 @@ pub(crate) fn reveal_input(a: &mut App, index: usize) -> Option<String> {
         f.review_page = index / coins::PER_PAGE;
         Some(format!("wd-review-coin-{index}"))
     } else {
+        f.options_open = true;
+        f.show_auto_inputs = f.automatic.is_some();
         f.choosing = false;
         f.page = index / coins::PER_PAGE;
         Some(format!("wd-selected-{index}"))
@@ -90,6 +97,13 @@ pub(super) struct Form {
     source: Option<Value>,
     message: Option<message::State>,
     choosing: bool,
+    automatic: Option<&'static str>,
+    show_auto_inputs: bool,
+    fee_open: bool,
+    unit_menu: Option<u64>,
+    pool_open: bool,
+    options_open: bool,
+    own: own::State,
     page: usize,
     review_page: usize,
     payment: intent::Payment,
@@ -105,13 +119,21 @@ pub(super) struct Form {
     // Keep an exact baseline only while the saved transaction is open.
     // Equal signature counts do not imply the same keys signed.
     resumed_signers: Value,
+    saved_revision: Value,
     destination: Option<Destination>,
     exporting: bool,
+    peer: Option<peer::Panel>,
+    more_formats: bool,
+    clear_restriction: bool,
     copy_pending: Option<zeroize::Zeroizing<String>>,
     details: bool,
-    graph_open: bool,
+    graph_open: Option<bool>,
     qr: Option<exchange::Frames>,
     scan: Option<airgap::Scan>,
+    scan_recipient: Option<u64>,
+    opening: bool,
+    privacy: Value,
+    privacy_pending: bool,
     target: Option<String>,
     device: Option<usb::Device>,
     usb: Option<usb::Job>,
@@ -132,6 +154,11 @@ enum Leave {
 }
 
 impl Form {
+    fn graph_expanded(&self) -> bool {
+        self.graph_open
+            .unwrap_or_else(|| self.payment.bump.is_none() && self.step() == 1)
+    }
+
     fn step(&self) -> usize {
         match &self.review {
             None => 0,
@@ -153,6 +180,14 @@ fn begin_signing(a: &mut App) {
         && f.usb.is_none()
     {
         f.signing = true;
+        if let Some(partial) = f
+            .review
+            .as_mut()
+            .and_then(|view| view.as_object_mut()?.remove("sync_partial"))
+            .and_then(|v| exchange::bytes(&v))
+        {
+            request(a, Action::Import(partial));
+        }
     }
 }
 
@@ -168,7 +203,9 @@ fn edit(a: &mut App) {
         f.serial = d.dialogs;
         f.slider = slider::State::default();
         f.review = None;
+        f.privacy = Value::Null;
         f.graph = None;
+        f.graph_open = None;
         f.quote = quote::Quote::default();
         f.exporting = false;
         f.copy_pending = None;
@@ -199,7 +236,8 @@ pub(super) fn available(inv: &Value) -> bool {
 }
 
 pub(super) fn inspect(a: &mut App, location: Value) {
-    if !super::signers::visible(a) || a.wallets.detail.draft.is_some() {
+    if !a.prefs.experimental_pro || !super::signers::visible(a) || a.wallets.detail.draft.is_some()
+    {
         return;
     }
     let args = json!({"wallet":a.wallets.detail.wallet,"inspect":location});
@@ -226,7 +264,8 @@ pub(super) fn receive(tk: &Tk) -> El {
         true,
     )
     .on_press(|a: &mut App| {
-        if a.locked
+        if !a.prefs.experimental_pro
+            || a.locked
             || a.prefs.hide_sensitive()
             || a.wallets.detail.generation != a.book_generation
             || a.wallets.detail.queue.pending.is_some()
@@ -247,7 +286,7 @@ pub(super) fn receive(tk: &Tk) -> El {
 pub(super) const MAX_INPUTS: usize = 128;
 
 fn start_payment(a: &mut App) {
-    if super::sync_running(a) {
+    if !a.prefs.experimental_pro || super::sync_running(a) {
         return;
     }
     let d = &mut a.wallets.detail;
@@ -256,7 +295,6 @@ fn start_payment(a: &mut App) {
         || d.generation != a.book_generation
         || d.draft.is_some()
         || d.queue.pending.is_some()
-        || d.queue.saved.is_some()
     {
         return;
     }
@@ -268,6 +306,9 @@ fn start_payment(a: &mut App) {
         };
         if d.selected.len() > MAX_INPUTS
             || d.selected.iter().any(|(op, value)| {
+                if d.queue.blocked(op) {
+                    return true;
+                }
                 let off_page = inv["summary"]["truncated"] == true
                     && inv["utxos"].as_array().is_some_and(|coins| {
                         coins.iter().all(|coin| coin["outpoint"] != op.as_str())
@@ -282,6 +323,7 @@ fn start_payment(a: &mut App) {
     d.draft = Some(Form {
         serial: d.dialogs,
         choosing: d.selected.is_empty(),
+        automatic: d.selected.is_empty().then_some("largest"),
         selected: std::mem::take(&mut d.selected),
         ..Default::default()
     });
@@ -306,22 +348,35 @@ pub(super) fn send(tk: &Tk, inventory: &Value, key: &str, has_selection: bool) -
 }
 
 pub(super) fn has_panel(f: &Form) -> bool {
-    (f.receive.checking
+    (f.peer.is_some()
+        || f.receive.checking
         || f.leaving.is_some()
         || f.message.is_some()
         || f.exporting
         || f.target.is_some()
-        || f.scan.is_some())
+        || f.scan.is_some()
+        || f.opening)
         && f.pending.is_none()
         && f.usb.is_none()
 }
 pub(super) fn back(a: &mut App) {
+    if peer::dismiss(a) {
+        return;
+    }
     if let Some(f) = &mut a.wallets.detail.draft {
         if f.leaving.take().is_some() {
             f.slider = slider::State::default();
             return;
         }
         f.scan = None;
+        if f.scan_recipient.take().is_some() {
+            return;
+        }
+        if f.opening {
+            f.opening = false;
+            f.error = None;
+            return;
+        }
         if f.receiving {
             if f.pending.is_some() || f.usb.is_some() {
                 close(a);
@@ -350,6 +405,7 @@ pub(super) fn back(a: &mut App) {
     exchange::back(a);
 }
 pub(super) fn close(a: &mut App) {
+    peer::dismiss(a);
     fiat::dismiss_calendar(a);
     a.wallets.detail.draft = None;
 }
@@ -357,13 +413,14 @@ pub(super) fn close(a: &mut App) {
 /// Never drop newly collected signatures on a single Back, Edit or Close.
 /// A saved proposal can be reopened without losing its existing signatures.
 fn leave(a: &mut App, how: Leave) {
+    peer::dismiss(a);
     let d = &mut a.wallets.detail;
     let Some(f) = &mut d.draft else { return };
     let unsaved = f.review.as_ref().is_some_and(|r| {
         r["signed_by"]
             .as_array()
             .is_some_and(|keys| !keys.is_empty())
-            && (d.queue.saved.is_none() || f.resumed_signers != r["signed_by"])
+            && (f.saved_revision.is_null() || f.resumed_signers != r["signed_by"])
     });
     if unsaved && f.outcome.is_none() && !f.sending {
         f.pending = None;
@@ -400,7 +457,10 @@ pub(in crate::wallets) fn previous(a: &mut App) {
     } else if f.step() == 2 {
         f.signing = false;
         f.error = None;
-    } else if f.step() == 1 && a.wallets.detail.queue.saved.is_none() {
+    } else if f.step() == 1
+        && f.saved_revision.is_null()
+        && f.review.as_ref().is_none_or(|v| v["external"] != true)
+    {
         leave(a, Leave::Edit);
     } else {
         leave(a, Leave::Close);
@@ -408,7 +468,10 @@ pub(in crate::wallets) fn previous(a: &mut App) {
 }
 
 enum Action {
+    Share,
     Review,
+    Privacy,
+    Note,
     Queue,
     Save(Destination),
     Sign(usb::Device),
@@ -416,9 +479,17 @@ enum Action {
     Broadcast,
 }
 
+pub(super) fn editing(a: &App) -> bool {
+    payment_active(a)
+        && a.wallets.detail.draft.as_ref().is_some_and(|f| {
+            f.review.is_none() && !f.receiving && f.pending.is_none() && f.leaving.is_none()
+        })
+}
+
 fn payment_scope(a: &App) -> bool {
     let d = &a.wallets.detail;
-    !a.locked
+    a.prefs.experimental_pro
+        && !a.locked
         && !a.prefs.hide_sensitive()
         && d.generation == a.book_generation
         && crate::wallets::route_id(a).as_deref() == Some(&d.wallet)
@@ -441,6 +512,15 @@ fn same_inputs(f: &Form, review: &Value) -> bool {
     if let Some(bump) = &f.payment.bump {
         return bump.matches_review(review, &f.selected);
     }
+    if review["external"] == true {
+        let Some(old) = &f.review else {
+            return false;
+        };
+        return old["external"] == true
+            && old["outpoints"] == review["outpoints"]
+            && old["input_values_sat"] == review["input_values_sat"]
+            && old["review_id"] == review["review_id"];
+    }
     !f.selected.is_empty()
         && review.get("fee_bump").is_none()
         && review["outpoints"] == json!(f.selected.keys().collect::<Vec<_>>())
@@ -448,9 +528,14 @@ fn same_inputs(f: &Form, review: &Value) -> bool {
 }
 
 fn request(a: &mut App, action: Action) {
+    request_with_fee(a, action, None);
+}
+
+fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
     let d = &a.wallets.detail;
     let Some(f) = &d.draft else { return };
     if !payment_scope(a)
+        || f.peer.is_some() != matches!(action, Action::Share)
         || f.pending.is_some()
         || f.usb.is_some()
         || f.outcome.is_some()
@@ -466,13 +551,24 @@ fn request(a: &mut App, action: Action) {
     {
         return;
     }
+    if matches!(action, Action::Review)
+        && (f.own.pending.is_some()
+            || f.automatic.is_some()
+                && quote::current(f, &d.wallet).is_none_or(|q| q.view.is_none()))
+    {
+        return;
+    }
     let Some(mut args) = f.payment.request(&d.wallet, &f.selected) else {
         return;
     };
     let mut kind = KIND;
     let mut pending_large_fee = None;
     if !matches!(action, Action::Review) {
-        if (!f.signing && !matches!(action, Action::Save(_) | Action::Queue))
+        if (!f.signing
+            && !matches!(
+                action,
+                Action::Share | Action::Save(_) | Action::Queue | Action::Privacy | Action::Note
+            ))
             || f.receiving
             || (f.step() == 3 && matches!(action, Action::Import(_) | Action::Sign(_)))
         {
@@ -483,7 +579,20 @@ fn request(a: &mut App, action: Action) {
             return;
         };
         args["review_id"] = json!(id);
-        // A saved proposal may predate the exact-fee slider. Reproduce the
+        if r["external"] == true {
+            args["external"] = json!(true);
+            if r["lock_time"] == 0 {
+                args["zero_lock"] = json!(true);
+            }
+            let Some(points) = r["outpoints"].as_array().filter(|v| !v.is_empty()) else {
+                return;
+            };
+            args["outpoint"] = points[0].clone();
+            if points.len() > 1 {
+                args["additional"] = json!(points[1..]);
+            }
+        }
+        // A saved proposal may predate the exact-fee confirmation. Reproduce the
         // original digest-bound field, never an editor-wide allowance.
         if let Some(n) = r["batch_fee_limit_sat"].as_u64() {
             args["batch_fee_limit_sat"] = json!(n.to_string());
@@ -496,13 +605,50 @@ fn request(a: &mut App, action: Action) {
             more["previous"] = exchange::wire(&bytes);
         }
         match &action {
+            Action::Share => {
+                peer::share(a, more);
+                return;
+            }
+            Action::Note => {
+                let Some(txid) = r["proposal_txid"].as_str() else {
+                    return;
+                };
+                let mut detail = json!({"text":d.queue.tools.note.text});
+                if r["change"].is_string() {
+                    detail["change"] = json!(d.queue.tools.change.text);
+                }
+                queue::send(
+                    a,
+                    json!({"action":"organize","wallet":d.wallet,"revision":d.queue.workspace["revision"],"kind":"note","subjects":[txid],"proposal":args,"detail":detail}),
+                    queue::Action::Organize,
+                );
+                return;
+            }
+            Action::Privacy => {
+                kind = "ui.wallets.signatures";
+                more["document"] = json!("privacy");
+                args = more;
+            }
+            Action::Save(Destination::File(_, Format::Pdf)) => {
+                kind = "ui.wallets.signatures";
+                more["document"] = json!(if crate::i18n::lang() == crate::i18n::Lang::En {
+                    "en"
+                } else {
+                    "de"
+                });
+                args = more;
+            }
             Action::Queue => {
-                if f.target.is_some() || f.step() == 3 || d.queue.pending.is_some() {
+                if f.target.is_some()
+                    || f.step() == 3
+                    || r["sync_partial"].is_array()
+                    || d.queue.pending.is_some()
+                {
                     return;
                 }
                 more["action"] = json!("queue");
                 more["wallet"] = json!(d.wallet);
-                more["revision"] = d.queue.revision();
+                more["revision"] = f.saved_revision.clone();
                 queue::send(a, more, queue::Action::Save(f.serial));
                 return;
             }
@@ -530,7 +676,8 @@ fn request(a: &mut App, action: Action) {
                 args = more;
             }
             Action::Broadcast => {
-                if !f.slider.completed()
+                if r["waiting_height"] == true
+                    || !f.slider.completed()
                     || has_panel(f)
                     || crate::txdetail::graph::sources::offline(a)
                     || !r["txid"].is_string()
@@ -551,7 +698,7 @@ fn request(a: &mut App, action: Action) {
     } else if f.review.is_some() {
         return;
     } else if let Some(sat) = quote::large_fee(f, &d.wallet) {
-        if !f.slider.completed() {
+        if confirmed_fee != Some(sat) {
             return;
         }
         args["batch_fee_limit_sat"] = json!(sat.to_string());
@@ -563,6 +710,7 @@ fn request(a: &mut App, action: Action) {
         f.pending_large_fee = pending_large_fee;
         f.quote = quote::Quote::default();
         match action {
+            Action::Privacy => f.privacy_pending = true,
             Action::Sign(d) => f.device = Some(d),
             Action::Save(p) => f.destination = Some(p),
             Action::Broadcast => f.sending = true,
@@ -607,6 +755,9 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         close(a);
         return true;
     }
+    if f.peer.is_some() {
+        return peer::poll(a, tx);
+    }
     if let Some(value) = f.copy_pending.take() {
         // The daemon answered in a context without a Rune Tx. Only complete
         // the explicit copy in the same still-visible export view.
@@ -628,10 +779,28 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some(scan) = &mut f.scan {
+        if let Some(id) = f.scan_recipient {
+            let (changed, data) = scan.poll(airgap::Purpose::Address);
+            if let Some(bytes) = data {
+                f.scan = None;
+                f.scan_recipient = None;
+                if let Ok(raw) = String::from_utf8(bytes)
+                    && let Some(row) = f.payment.row(id)
+                {
+                    row.address = TextEdit::new(raw);
+                    row.validated.clear();
+                }
+            }
+            return changed;
+        }
         let (changed, bytes) = scan.poll(airgap::Purpose::Payment);
         if let Some(bytes) = bytes {
             f.scan = None;
-            if let Some(psbt) = exchange::decode(bytes) {
+            if f.opening {
+                if let Some(token) = ImportBinding::current(a) {
+                    token.finish(a, || exchange::decode(bytes));
+                }
+            } else if let Some(psbt) = exchange::decode(bytes) {
                 request(a, Action::Import(psbt));
             } else {
                 f.error = Some(t("connections:draft.badSignature"))
@@ -685,14 +854,23 @@ impl ImportBinding {
         let f = d.draft.as_ref()?;
         if !payment_scope(a)
             || !payment_active(a)
-            || f.step() != 2
-            || has_panel(f)
+            || f.peer.is_some()
+            || !(f.opening && f.step() == 0 && f.scan.is_none() || f.step() == 2 && !has_panel(f))
             || f.pending.is_some()
             || f.usb.is_some()
             || d.queue.pending.is_some()
             || f.outcome.is_some()
         {
             return None;
+        }
+        if f.opening {
+            return Some(Self {
+                generation: a.book_generation,
+                wallet: d.wallet.clone(),
+                serial: f.serial,
+                id: String::new(),
+                signed_by: Value::Null,
+            });
         }
         let r = f.review.as_ref()?;
         Some(Self {
@@ -705,11 +883,23 @@ impl ImportBinding {
     }
 
     fn finish(self, a: &mut App, read: impl FnOnce() -> Option<Vec<u8>>) {
-        if Self::current(a) != Some(self) {
+        if Self::current(a).as_ref() != Some(&self) {
             return;
         }
         if let Some(bytes) = read() {
-            request(a, Action::Import(bytes));
+            if self.id.is_empty() {
+                let ticket = a.send_ticket(
+                    "ui.wallets.signatures",
+                    json!({"wallet":self.wallet,"open":exchange::wire(&bytes)}),
+                    TAG,
+                );
+                if let Some(f) = &mut a.wallets.detail.draft {
+                    f.pending = Some(ticket);
+                    f.error = None;
+                }
+            } else {
+                request(a, Action::Import(bytes));
+            }
         } else if let Some(f) = &mut a.wallets.detail.draft {
             f.error = Some(t("connections:draft.badSignature"));
         }
@@ -777,7 +967,9 @@ fn save(a: &mut App, tx: &mut Tx, format: Format) {
 }
 
 pub(super) fn on_reply(a: &mut App, r: &Reply) {
-    if queue::on_reply(a, r)
+    if peer::reply(a, r)
+        || own::reply(a, r)
+        || queue::on_reply(a, r)
         || fees::on_reply(a, r)
         || fiat::on_reply(a, r)
         || quote::on_reply(a, r)
@@ -810,12 +1002,44 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         receive::reply(f, r, &a.wallets.detail.wallet);
         return;
     }
+    if f.opening {
+        if r.kind == "ui.wallets.signatures"
+            && r.error.is_none()
+            && r.data["wallet"] == a.wallets.detail.wallet
+            && r.data["external"] == true
+            && let Some(restored) = queue::restore(&r.data, f.serial)
+            && restored.graph.is_some()
+        {
+            *f = restored;
+        } else {
+            f.error = Some(t("connections:advanced.externalFailed"));
+        }
+        return;
+    }
     let path = f.destination.take();
     let device = f.device.take();
     let matches_review = f
         .review
         .as_ref()
         .is_none_or(|v| v["review_id"] == r.data["review_id"]);
+    if std::mem::take(&mut f.privacy_pending) {
+        if r.error.is_none()
+            && matches_review
+            && r.data["wallet"] == a.wallets.detail.wallet
+            && r.data["privacy"]["links"].is_u64()
+        {
+            f.privacy = r.data["privacy"].clone();
+        } else {
+            f.error = Some(t("connections:advanced.privacyFailed"));
+        }
+        return;
+    }
+    if matches!(path, Some(Destination::File(_, Format::Pdf)))
+        && (r.error.is_some() || !matches_review || !r.data["pdf"].is_string())
+    {
+        f.error = Some(t("connections:draft.writeError"));
+        return;
+    }
     if std::mem::take(&mut f.sending) {
         if r.error_detail["code"] == "network_egress_disabled" {
             f.error = Some(t("connections:draft.offline"));
@@ -828,8 +1052,13 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
                 .as_ref()
                 .is_some_and(|v| v["txid"].is_string() && v["txid"] == r.data["txid"]);
         f.outcome = Some(sent);
-        if sent && a.wallets.detail.queue.saved.is_some() {
-            queue::discard(a);
+        if sent {
+            a.wallets
+                .inbox
+                .submitted(&a.wallets.detail.wallet, &r.data["txid"]);
+        }
+        if sent && !f.saved_revision.is_null() {
+            queue::discard(a, None);
         }
         return;
     }
@@ -902,6 +1131,19 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         f.graph = crate::txdetail::graph::Proposal::from_review(&r.data);
         f.slider = slider::State::default();
         f.batch.reset_page();
+        if f.review.is_none() {
+            f.graph_open = None;
+        }
+        let signatures = |v: &Value| v["signed_by"].as_array().map_or(0, Vec::len);
+        if signatures(&r.data) > f.review.as_ref().map_or(0, signatures) {
+            let key = if r.data["confirmation"].is_string() {
+                "chrome:signing.ready"
+            } else {
+                "chrome:signing.verified"
+            };
+            a.shell
+                .note(&t(key), None, crate::app::ToastTone::Success, a.clock);
+        }
         f.review = Some(r.data.clone());
     }
 }
@@ -1013,7 +1255,7 @@ pub(super) fn scene_receive(a: &mut App, checking: bool, compared: bool) {
             ..Default::default()
         },
         review: Some(
-            json!({"network":"signet","branch":0,"index":12,"address":address.to_string(),"total":3,"required":2,"device_display":true,"path":"m/48'/1'/0'/2'/0/12"}),
+            json!({"network":"signet","wallet":a.wallets.detail.wallet,"branch":0,"index":12,"next_index":13,"address":address.to_string(),"total":3,"required":2,"device_display":true,"path":"m/48'/1'/0'/2'/0/12"}),
         ),
         ..Default::default()
     });
@@ -1080,6 +1322,7 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
     r["wallet_outputs"] = json!([false, true]);
     f.signing = kind == "rbf-sign";
     let id = "d91fdac984c24e0b93cb5a22568ba6ef69415721cc33168720296fa392dd5272";
+    f.fee_open = kind == "fees";
     if kind == "batch" {
         batch::scene(f, false);
         let rows = f
@@ -1149,6 +1392,24 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
     }
 }
 
+pub(super) fn scene_tools(a: &mut App, mode: &str) {
+    let d = &mut a.wallets.detail;
+    if let Some(f) = &mut d.draft {
+        f.payment = Default::default();
+        f.selected.clear();
+        f.quote = Default::default();
+        match mode {
+            "empty" => (),
+            "recipient" => f.own.open = Some(0),
+            "invoice" => {
+                f.payment.payees[0].address = TextEdit::new(
+                    "bitcoin:tb1qru0378clru0378clru0378clru0378clnfp0rf?amount=0.00125&label=Studio%20Wien",
+                )
+            }
+            _ => f.opening = true,
+        }
+    }
+}
 pub(super) fn scene(a: &mut App, step: usize) {
     let point = format!("{}:1", "bf3a87560d2c5871".repeat(4));
     a.wallets.detail.draft = Some(Form {
@@ -1169,7 +1430,8 @@ pub(super) fn scene(a: &mut App, step: usize) {
             f.review = None;
             f.graph = None;
             if step == 9 {
-                fiat::scene(f, &a.wallets.detail.wallet);
+                f.automatic = Some("largest");
+                fiat::scene(f, &a.wallets.detail.wallet, a.prefs.lang);
             } else {
                 batch::scene(f, step == 11);
             }
@@ -1197,6 +1459,7 @@ pub(super) fn scene(a: &mut App, step: usize) {
             f.exporting = true;
         }
         if step == 0 {
+            f.automatic = Some("largest");
             quote::scene(f, &a.wallets.detail.wallet);
         } else if step == 1
             && let Some(r) = &mut f.review
@@ -1250,6 +1513,7 @@ mod tests {
             json!({"review_id":"test","outpoints":["test:0"],"input_values_sat":[200001]}),
         ] {
             let mut a = quiet_app();
+            a.prefs.experimental_pro = true;
             a.prefs.privacy = Privacy::Normal;
             let id = start(&mut a);
             answer(&mut a, &id, KIND, review);
@@ -1262,6 +1526,7 @@ mod tests {
     #[test]
     fn only_a_pending_origin_can_open_a_device_picker() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         let id = start(&mut a);
         answer(
@@ -1289,6 +1554,7 @@ mod tests {
     #[test]
     fn selecting_coins_never_spends_an_implicit_input() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         a.wallets.detail.generation = a.book_generation;
         start_payment(&mut a);
@@ -1306,6 +1572,7 @@ mod tests {
     #[test]
     fn coin_table_passes_exact_inputs_or_refuses_the_whole_selection() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         a.wallets.detail.generation = a.book_generation;
         a.wallets.detail.utxos = super::super::Read::Ready(json!({
@@ -1335,6 +1602,7 @@ mod tests {
     #[test]
     fn explicit_review_precedes_signing_and_edits_invalidate_approvals() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         let id = start(&mut a);
         answer(
@@ -1375,6 +1643,7 @@ mod tests {
     #[test]
     fn review_can_export_without_entering_signing() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         let id = start(&mut a);
         answer(
@@ -1401,6 +1670,7 @@ mod tests {
     #[test]
     fn only_a_current_visible_review_can_save_to_a_new_file() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         let path = std::env::temp_dir().join(format!(
             "kassiber-draft-test-{}-{}.psbt",
@@ -1480,6 +1750,7 @@ mod tests {
     #[test]
     fn signatures_never_trigger_send_and_send_requires_a_complete_visible_review() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.prefs.privacy = Privacy::Normal;
         let id = start(&mut a);
         let review = json!({"outpoints":["test:0"],"input_values_sat":[200000],"review_id":"first","signed_by":["c7d82f40"],"psbt":[1],"txid":"signed","confirmation":"commitment"});

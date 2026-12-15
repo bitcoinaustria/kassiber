@@ -33,8 +33,16 @@ pub mod conn;
 pub mod coverage;
 pub mod detail;
 mod frames;
+#[cfg(feature = "pro")]
+pub(crate) use airgap::{Purpose as ScanPurpose, Scan as DeviceScanner};
+#[cfg(feature = "pro")]
+pub(crate) fn device_qr(tk: &crate::theme::Tk, ticket: &str) -> Option<rune::El> {
+    frames::Frames::address(tk, ticket)
+}
 pub mod groups;
 pub mod imports;
+#[cfg(feature = "pro")]
+pub(crate) mod inbox;
 pub mod list;
 pub mod node;
 mod pro;
@@ -45,10 +53,13 @@ pub(crate) use signer_view::bitcoin_identity;
 pub(crate) use signer_view::{
     payment_identity, receipt as signature_receipt, signer_difference, signing_rule,
 };
+mod marks;
 pub mod sources;
 pub mod store_link;
 pub mod store_methods;
+pub(crate) mod tree;
 mod usb;
+pub(crate) mod watch;
 mod workspace;
 
 use rune::{Cx, El, KeyEvent, Tx};
@@ -59,6 +70,11 @@ use crate::theme::Tk;
 /// This area's UI state (`app.wallets`).
 #[derive(Default)]
 pub struct Ui {
+    tree: tree::State,
+    pub(crate) watch: watch::State,
+    mark: Option<marks::Editor>,
+    #[cfg(feature = "pro")]
+    pub(crate) inbox: inbox::State,
     accounts: accounts::State,
     pro: pro::Setup,
     pub list: list::State,
@@ -90,6 +106,60 @@ pub fn route_id(app: &App) -> Option<String> {
         .strip_prefix("/connections/")
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches('/').to_owned())
+}
+
+/// A menu entry is bound to the displayed connection and book. Opening
+/// the menu reads only the local snapshot, including for Lightning nodes.
+#[derive(PartialEq, Eq)]
+pub(crate) struct RefreshTarget {
+    id: String,
+    generation: u64,
+    pub node: bool,
+    pub busy: bool,
+}
+
+impl RefreshTarget {
+    pub fn current(a: &App) -> Option<Self> {
+        if a.locked || holds_draft(a) || focused(a) || a.onboarding.import_root_error.is_some() {
+            return None;
+        }
+        let id = route_id(a)?;
+        let c = conn::find(a, &id)?;
+        let node = c.is_node();
+        let d = &a.wallets.detail;
+        let busy = if node {
+            node::node_value(a, &c)?;
+            a.wallets.node.fetching
+        } else {
+            // The exchange card owns exchange sync. File imports have no server.
+            if c.is_backend()
+                || d.wallet != id
+                || d.generation != a.book_generation
+                || detail::exchange_kind(a, &c).is_some()
+                || detail::sync_mode(a, &c) == "file_import"
+            {
+                return None;
+            }
+            detail::sync_running(a) || d.core_testing
+        };
+        Some(Self {
+            id,
+            generation: a.book_generation,
+            node,
+            busy,
+        })
+    }
+
+    pub fn run(&self, a: &mut App) {
+        if self.busy || Self::current(a).as_ref() != Some(self) {
+            return;
+        }
+        if self.node {
+            node::sync(a, &self.id);
+        } else {
+            detail::sync_now(a);
+        }
+    }
 }
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
@@ -130,6 +200,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page
 }
 
+pub(crate) fn holds_draft(a: &App) -> bool {
+    #[cfg(feature = "pro")]
+    if a.prefs.experimental_pro
+        && !a.locked
+        && !a.prefs.hide_sensitive()
+        && route_id(a).as_deref() == Some(&a.wallets.detail.wallet)
+    {
+        return detail::draft_open(a);
+    }
+    #[cfg(not(feature = "pro"))]
+    let _ = a;
+    false
+}
+
 /// The shell gives these two flows the full window below its title bar.
 pub(crate) fn focused(app: &App) -> bool {
     if !owns(app.route.path()) || app.locked || app.onboarding.import_root_error.is_some() {
@@ -164,6 +248,11 @@ pub(crate) fn task_back(app: &mut App) -> bool {
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = add::poll(app, tx);
+    changed |= watch::poll(app, tx);
+    #[cfg(feature = "pro")]
+    {
+        changed |= inbox::poll(app);
+    }
     {
         changed |= pro::poll(app, tx);
     }
@@ -172,6 +261,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= accounts::poll(app);
     changed |= list::poll(app, tx);
+    changed |= tree::poll(app, tx);
     changed |= imports::poll(app, tx);
     changed |= detail::poll(app, tx);
     changed |= node::poll(app, tx);
@@ -182,7 +272,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// in `useState` starts over; the reads (React Query's cache), the remembered sort and the
 /// Add connection dialog (mounted over every Wallets route, closed by its own controls) stay.
 pub fn on_leave(app: &mut App, from: &str) {
+    app.wallets.mark = None;
+    watch::leave(app, from);
     accounts::leave(app);
+    if !tree::area(app) {
+        app.wallets.tree = Default::default();
+    }
     if from == "/imports" {
         // `selectedId`, the dialog's source.
         app.wallets.imports = imports::State::default();
@@ -219,6 +314,15 @@ pub fn on_leave(app: &mut App, from: &str) {
 
 /// Every daemon reply; act only on this area's own request tags (`"wallets.…"`).
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag.starts_with("wallets.watch.") {
+        watch::reply(app, tag, r);
+        return;
+    }
+    #[cfg(feature = "pro")]
+    if tag == "wallets.pro.inbox" {
+        inbox::reply(app, r);
+        return;
+    }
     if !tag.starts_with("wallets.") {
         return;
     }
@@ -252,6 +356,9 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &serde_json:
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if focused(app) && (app.shell.popup.is_some() || app.shell.settings_open) {
         return false;
+    }
+    if matches!(ev.key, rune::Key::Escape) && tree::dismiss_search(app) {
+        return true;
     }
     if focused(app) {
         return matches!(ev.key, rune::Key::Escape) && task_back(app);

@@ -13,7 +13,7 @@ pub(super) const PER_PAGE: usize = 5;
 
 fn coin(tk: &Tk, f: &Form, id: String, point: &str, value: u64) -> El {
     let selected = f.selected.contains_key(point);
-    let enabled = selected || f.selected.len() < MAX_INPUTS;
+    let enabled = f.automatic.is_none() && (selected || f.selected.len() < MAX_INPUTS);
     let amount = sats(value);
     let item = row()
         .w_full()
@@ -46,6 +46,7 @@ fn coin(tk: &Tk, f: &Form, id: String, point: &str, value: u64) -> El {
     item.on_press(move |a: &mut App| {
         if let Some(form) = &mut a.wallets.detail.draft
             && form.serial == serial
+            && form.automatic.is_none()
             && form.review.is_none()
             && !form.receiving
             && form.pending.is_none()
@@ -57,16 +58,24 @@ fn coin(tk: &Tk, f: &Form, id: String, point: &str, value: u64) -> El {
                     form.page = 0;
                 }
             } else if form.selected.len() < MAX_INPUTS {
+                form.options_open = true;
                 form.selected.insert(point.clone(), value);
             }
         }
     })
 }
 
-pub(super) fn editor(tk: &Tk, f: &Form, inventory: Option<&Value>) -> El {
+pub(super) fn eligible<'a>(
+    a: &'a App,
+    inventory: &'a Value,
+) -> impl Iterator<Item = (&'a str, u64)> {
+    spendable(inventory).filter(|(op, _)| !a.wallets.detail.queue.blocked(op))
+}
+
+pub(super) fn editor(a: &App, tk: &Tk, f: &Form, inventory: Option<&Value>) -> El {
     let available = inventory
         .into_iter()
-        .flat_map(spendable)
+        .flat_map(|inv| eligible(a, inv))
         .collect::<Vec<_>>();
     let show_pool = f.selected.is_empty();
     let truncated = inventory.is_some_and(|i| i["summary"]["truncated"] == true);
@@ -120,6 +129,64 @@ pub(super) fn editor(tk: &Tk, f: &Form, inventory: Option<&Value>) -> El {
             list = list.child(ui::helper(tk, &t("connections:explorer.limit")));
         }
     }
+    if f.source.is_none() && !f.payment.max {
+        use super::compose::{segment, segmented};
+        let modes = [
+            (Some("largest"), "connections:draft.efficient"),
+            (Some("privacy"), "connections:draft.private"),
+            (None, "connections:draft.manual"),
+        ];
+        list = list.child(segmented(
+            tk,
+            modes
+                .into_iter()
+                .map(|(mode, key)| {
+                    segment(
+                        tk,
+                        &format!("wd-mode-{}", mode.unwrap_or("manual")),
+                        t(key),
+                        f.automatic == mode,
+                    )
+                    .grow(1.)
+                    .on_press(move |a: &mut App| {
+                        if quote::composing(a)
+                            && let Some(f) = &mut a.wallets.detail.draft
+                            && mode != f.automatic
+                            && !f.payment.max
+                            && f.payment.bump.is_none()
+                        {
+                            f.options_open = true;
+                            f.automatic = mode;
+                            f.show_auto_inputs = false;
+                            f.quote = Default::default();
+                            f.error = None;
+                            f.page = 0;
+                            if mode.is_some() {
+                                f.selected.clear();
+                            }
+                            f.choosing = f.selected.is_empty();
+                        }
+                    })
+                })
+                .collect(),
+        ));
+        if let Some(mode) = f.automatic {
+            list = list.child(ui::helper(
+                tk,
+                &t(if mode == "privacy" {
+                    "connections:draft.privateHint"
+                } else {
+                    "connections:draft.efficientHint"
+                }),
+            ));
+            if truncated {
+                list = list.child(ui::helper(tk, &t("connections:draft.currentPage")));
+            }
+            if !f.show_auto_inputs || f.selected.is_empty() {
+                return list;
+            }
+        }
+    }
     let choosing = f.choosing || show_pool;
     let mut rows = col().key("wd-coin-rows").w_full();
     let count = if choosing {
@@ -138,6 +205,9 @@ pub(super) fn editor(tk: &Tk, f: &Form, inventory: Option<&Value>) -> El {
         }
     }
     let mut nav = window.navigation(tk, f).key("wd-coin-actions");
+    if f.automatic.is_some() {
+        return list.child(rows).child(nav);
+    }
     // The local selection can span more than one inventory page. Returning
     // to "selected" must always be possible, even on a fully checked page.
     if !show_pool
@@ -347,7 +417,7 @@ mod tests {
         f.graph = crate::txdetail::graph::Proposal::from_review(&reviewed);
         assert!(f.graph.as_ref().unwrap().folded());
         f.review = Some(reviewed.clone());
-        f.graph_open = true;
+        f.graph_open = Some(true);
         let requests = a.sent.len();
         assert_eq!(reveal_input(&mut a, 7).as_deref(), Some("wd-review-coin-7"));
         assert!(reveal_input(&mut a, MAX_INPUTS).is_none());

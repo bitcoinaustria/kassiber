@@ -447,7 +447,8 @@ pub(super) fn body(
         open,
         move |a| a.wallets.add.select = (!open).then(|| anchor.to_owned()),
     );
-    if open {
+    let wide = width >= tk.r(55.);
+    if !wide && open {
         let mut menu = crate::ui::popup::Popup::listbox(anchor, |a| a.wallets.add.select = None);
         for c in CATEGORIES
             .iter()
@@ -483,7 +484,7 @@ pub(super) fn body(
             text_input(&app.ov.add_search, tk.tbase(400.0))
                 .key("add-search")
                 .single_line()
-                .placeholder(t("connections:pro.searchSources"), tk.muted_fg.alpha(0.8))
+                .placeholder(t("connections:pro.searchSources"), tk.muted_fg)
                 .color(tk.fg)
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .label(t("connections:add.searchPlaceholder"))
@@ -491,7 +492,7 @@ pub(super) fn body(
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(filter);
+        .children((!wide).then_some(filter));
     let mut list = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
     if shown.is_empty() {
         let msg = if app.ov.add_search.text.trim().is_empty() {
@@ -546,7 +547,27 @@ pub(super) fn body(
                 .padding(tk.r(1.0))
                 .children(selected.map(|src| summary_of(app, cx, tk, src))),
         );
-    row().w_full().h_full().child(middle).child(right)
+    let mut body = row().w_full().h_full();
+    if wide {
+        let mut categories = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
+        for c in CATEGORIES
+            .iter()
+            .filter(|c| !history || super::source_for_category(c.id, true).is_some())
+        {
+            categories = categories.child(category_button(app, tk, c).role("button"));
+        }
+        body = body.child(
+            col()
+                .w(190.)
+                .h_full()
+                .border_sides([0., 1., 0., 0.], tk.border)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(categories),
+        );
+    }
+    body.child(middle).child(right)
 }
 
 #[cfg(test)]

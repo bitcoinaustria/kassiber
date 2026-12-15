@@ -9,14 +9,32 @@ pub(in crate::wallets::detail) struct State {
     pub(in crate::wallets::detail) saved: Option<Value>,
     pub(super) pending: Option<(Ticket, Action)>,
     pub(super) removing: bool,
-    pub(super) slider: slider::State,
-    failed: bool,
+    pub(in crate::wallets::detail) failed: bool,
+    pub(in crate::wallets::detail) workspace: Value,
+    pub(in crate::wallets::detail) tools: super::organize::Tools,
+    items: Vec<Value>,
+    page: usize,
+    pub(in crate::wallets::detail) held: Value,
 }
 impl State {
+    pub(in crate::wallets::detail) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Keep a count-only projection even when reopening an older draft.
     /// Names, fingerprints and partial PSBTs belong to the transaction.
     pub(in crate::wallets::detail) fn set_saved(&mut self, r: &Value) {
-        self.saved = r["revision"].as_str().map(|revision| {
+        self.page = 0;
+        self.items = std::iter::once(r)
+            .chain(r["others"].as_array().into_iter().flatten())
+            .filter_map(Self::project)
+            .take(64)
+            .collect();
+        self.saved = self.items.first().cloned();
+        self.removing = false;
+    }
+    fn project(r: &Value) -> Option<Value> {
+        r["revision"].as_str().map(|revision| {
             let count = r["signed_count"]
                 .as_u64()
                 .or_else(|| r["signed_by"].as_array().map(|v| v.len() as u64));
@@ -28,6 +46,7 @@ impl State {
                 "recipient_count",
                 "extra_fee_sat",
                 "observed",
+                "conflict",
             ] {
                 if let Some(value) = r.get(key) {
                     item[key] = value.clone();
@@ -37,9 +56,17 @@ impl State {
                 item["fee_bump"] = json!({"txid":bump["txid"],"method":bump["method"]});
             }
             item
-        });
+        })
     }
 
+    pub(in crate::wallets::detail) fn blocked(&self, point: &str) -> bool {
+        self.held.get(point).is_some() || self.locked(point)
+    }
+    pub(in crate::wallets::detail) fn locked(&self, point: &str) -> bool {
+        let coin = &self.workspace["coin"][point];
+        coin["locked"] == true
+            || self.workspace["collection"][coin["tag"].as_str().unwrap_or("")]["locked"] == true
+    }
     pub(super) fn revision(&self) -> Value {
         self.saved
             .as_ref()
@@ -49,24 +76,48 @@ impl State {
 }
 pub(super) enum Action {
     Save(u64),
+    Organize,
     Resume,
     Discard,
 }
 
 pub(super) fn send(a: &mut App, args: Value, action: Action) {
-    if !signers::visible(a) || a.wallets.detail.queue.pending.is_some() {
+    if !a.prefs.experimental_pro || !signers::visible(a) || a.wallets.detail.queue.pending.is_some()
+    {
         return;
     }
-    let ticket = a.send_ticket(pro::SIGNERS, args, TAG);
+    let ticket = if matches!(action, Action::Resume)
+        && a.prefs.experimental_sharing
+        && a.wallets.inbox.complete(&args["revision"])
+    {
+        let mut args = args;
+        args["purpose"] = json!("queue");
+        a.send_ticket("ui.wallets.peer", args, TAG)
+    } else {
+        a.send_ticket(pro::SIGNERS, args, TAG)
+    };
     let queue = &mut a.wallets.detail.queue;
     queue.pending = Some((ticket, action));
     queue.removing = false;
-    queue.slider = slider::State::default();
     queue.failed = false;
+}
+pub(in crate::wallets::detail) fn focus(a: &mut App, revision: &str) {
+    let q = &mut a.wallets.detail.queue;
+    if q.pending.is_some() || q.removing {
+        return;
+    }
+    if let Some(i) = q.items.iter().position(|v| v["revision"] == revision) {
+        q.page = i;
+        q.saved = Some(q.items[i].clone());
+        q.failed = false;
+    } else {
+        q.failed = true;
+        a.wallets.inbox.invalidate();
+    }
 }
 fn resume(a: &mut App) {
     let d = &a.wallets.detail;
-    if d.draft.is_some() || d.queue.saved.is_none() {
+    if d.draft.is_some() || d.queue.saved.as_ref().is_none_or(|v| v["conflict"] == true) {
         return;
     }
     send(
@@ -75,16 +126,23 @@ fn resume(a: &mut App) {
         Action::Resume,
     );
 }
-pub(super) fn discard(a: &mut App) {
+pub(super) fn discard(a: &mut App, expected: Option<&str>) {
     let d = &a.wallets.detail;
-    if !(d.queue.removing && d.queue.slider.completed())
-        && !d.draft.as_ref().is_some_and(|f| f.outcome == Some(true))
-    {
-        return;
-    }
+    let rev = if let Some(f) = &d.draft {
+        if expected.is_some() || f.outcome != Some(true) || f.saved_revision.is_null() {
+            return;
+        }
+        f.saved_revision.clone()
+    } else {
+        let rev = d.queue.revision();
+        if !d.queue.removing || expected.is_none() || rev.as_str() != expected {
+            return;
+        }
+        rev
+    };
     send(
         a,
-        json!({"wallet":d.wallet,"action":"discard","revision":d.queue.revision()}),
+        json!({"wallet":d.wallet,"action":"discard","revision":rev}),
         Action::Discard,
     );
 }
@@ -95,7 +153,7 @@ pub(super) fn restore(review: &Value, serial: u64) -> Option<Form> {
     if points.len() != amounts.len()
         || !(1..=MAX_INPUTS).contains(&points.len())
         || !review["review_id"].is_string()
-        || review["confirmation"].is_string()
+        || (review["confirmation"].is_string() && review["external"] != true)
     {
         return None;
     }
@@ -109,6 +167,7 @@ pub(super) fn restore(review: &Value, serial: u64) -> Option<Form> {
     }
     let form = Form {
         serial,
+        saved_revision: review["revision"].clone(),
         selected,
         resumed_signers: review["signed_by"].clone(),
         review: Some(review.clone()),
@@ -143,23 +202,44 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
     };
     if r.error.is_none() && r.data["wallet"] == d.wallet {
         match action {
+            Action::Organize if r.data["workspace"]["revision"].is_i64() => {
+                d.queue.workspace = r.data["workspace"].clone();
+                d.queue.tools = Default::default();
+                d.selected.retain(|p, _| !d.queue.blocked(p));
+                if let Some(f) = &mut d.draft {
+                    f.clear_restriction = false;
+                    f.own = Default::default();
+                    f.quote = Default::default();
+                    f.error = None;
+                }
+                return true;
+            }
             Action::Save(serial) if r.data["queued"]["revision"].is_string() => {
                 d.queue.set_saved(&r.data["queued"]);
+                d.queue.held = r.data["held"].clone();
                 if d.draft.as_ref().is_some_and(|f| f.serial == serial) {
                     d.draft = None;
                 }
+                a.wallets.inbox.invalidate();
                 crate::txdetail::proposal_changed(a);
                 return true;
             }
-            Action::Resume if d.draft.is_none() => {
+            Action::Resume
+                if r.data["revision"].is_string()
+                    && d.draft.is_none()
+                    && !r.data["confirmation"].is_string() =>
+            {
                 d.dialogs += 1;
                 d.draft = restore(&r.data, d.dialogs);
+
                 if d.draft.is_some() {
                     return true;
                 }
             }
             Action::Discard if r.data["discarded"] == true => {
-                d.queue = State::default();
+                d.queue.set_saved(&r.data["queued"]);
+                d.queue.held = r.data["held"].clone();
+                a.wallets.inbox.invalidate();
                 crate::txdetail::proposal_changed(a);
                 return true;
             }
@@ -171,6 +251,11 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
         && f.serial == serial
     {
         f.error = Some(t("connections:draft.queueFailed"));
+    }
+    if matches!(action, Action::Organize)
+        && let Some(f) = &mut d.draft
+    {
+        f.error = Some(t("connections:advanced.failed"));
     }
     d.queue.failed = true;
     true
@@ -184,7 +269,56 @@ pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
     if !(1..=15).contains(&k) || signed >= k {
         return None;
     }
+    let ready = a.prefs.experimental_sharing
+        && a.wallets.inbox.complete(&q.revision())
+        && r["conflict"] != true
+        && r["observed"] != true;
+    let signed = if ready { k } else { signed };
     let mut panel = ui::card(tk).padding(tk.r(1.)).gap(tk.r(0.5));
+    if q.items.len() > 1 && q.pending.is_none() && !q.removing {
+        let mut nav = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(
+                text(t("connections:advanced.queue"))
+                    .font(tk.tsm(550.))
+                    .color(tk.fg),
+            )
+            .child(rune::el().grow(1.));
+        for (i, icon, label) in [
+            (-1, &I::CHEVRON_LEFT, "common:actions.back"),
+            (1, &I::CHEVRON_RIGHT, "common:actions.next"),
+        ] {
+            if i == 1 {
+                nav = nav.child(
+                    text(format!("{} / {}", q.page + 1, q.items.len()))
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg),
+                );
+            }
+            nav = nav.child(
+                icon_button(
+                    tk,
+                    format!("wd-queue-{i}"),
+                    Variant::Ghost,
+                    tk.r(1.8),
+                    icon,
+                    tk.r(1.),
+                    t(label),
+                )
+                .on_press(move |a: &mut App| {
+                    let q = &mut a.wallets.detail.queue;
+                    if !q.removing && q.pending.is_none() && !q.items.is_empty() {
+                        q.page = (q.page as isize + i).rem_euclid(q.items.len() as isize) as usize;
+                        q.saved = q.items.get(q.page).cloned();
+                        q.failed = false;
+                    }
+                }),
+            );
+        }
+        panel = panel.child(nav);
+    }
     let mut header = row()
         .w_full()
         .gap(tk.r(0.65))
@@ -206,13 +340,17 @@ pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
         )
         .child(pro::view::meter(tk, signed, k))
         .child(
-            text(tr(
-                "connections:workspace.savedCount",
-                &[
-                    ("signed", &signed.to_string()),
-                    ("required", &k.to_string()),
-                ],
-            ))
+            text(if ready {
+                t("settings:devices.queueComplete")
+            } else {
+                tr(
+                    "connections:workspace.savedCount",
+                    &[
+                        ("signed", &signed.to_string()),
+                        ("required", &k.to_string()),
+                    ],
+                )
+            })
             .font(tk.txs(500.))
             .color(tk.muted_fg),
         )
@@ -238,7 +376,7 @@ pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
                     Size::Sm,
                     Some(&I::ARROW_RIGHT),
                     &t("connections:draft.resume"),
-                    true,
+                    r["conflict"] != true,
                 )
                 .on_press(resume),
             )
@@ -271,6 +409,9 @@ pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
         .font(tk.txs(400.).mono())
         .color(tk.muted_fg),
     );
+    if r["conflict"] == true {
+        panel = panel.child(crate::ui::error_line(tk, t("chrome:signing.conflict")));
+    }
     if r["observed"] == true {
         panel = panel.child(
             ui::helper(tk, &t("connections:workspace.savedObserved")).key("wd-queued-observed"),
@@ -300,7 +441,6 @@ pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
                         )
                         .on_press(|a: &mut App| {
                             a.wallets.detail.queue.removing = false;
-                            a.wallets.detail.queue.slider = slider::State::default();
                         }),
                         slider::control(a, tk, slider::Target::Remove),
                     ],
@@ -320,8 +460,44 @@ mod tests {
     };
 
     #[test]
+    fn synced_quorum_requires_review_before_import_and_never_asks_to_sign_or_send() {
+        let mut a = page::tests::payment();
+        a.wallets.detail.draft = None;
+        a.wallets.inbox.applied(&json!(["rev"]));
+        a.wallets.detail.queue.set_saved(&json!({"revision":"rev","signed_count":1,"required":2,"amount_sat":10000,"recipient":"demo"}));
+        let peer = "ui.wallets.peer";
+        let (id, ticket) = inject_ticket(&mut a, peer, TAG);
+        a.wallets.detail.queue.pending = Some((ticket, Action::Resume));
+        answer(
+            &mut a,
+            &id,
+            peer,
+            json!({"wallet":"w","revision":"rev","review_id":"r","outpoints":["a:0"],"input_values_sat":[12345],"recipient":"demo","amount_sat":10000,"sat_vb":1,"signed_by":["deadbeef"],"psbt":[1],"sync_partial":[2]}),
+        );
+        a.pump();
+        let f = a.wallets.detail.draft.as_ref().unwrap();
+        assert_eq!(f.step(), 1);
+        assert!(f.pending.is_none() && f.usb.is_none() && f.slider.idle());
+        assert!(a.read(peer).is_none());
+        begin_signing(&mut a);
+        assert!(
+            a.pending
+                .values()
+                .any(|(_, kind, _)| kind == "ui.wallets.signatures")
+        );
+        assert!(
+            !a.pending
+                .values()
+                .any(|(_, kind, _)| kind == "ui.wallets.broadcast")
+        );
+        let f = a.wallets.detail.draft.as_ref().unwrap();
+        assert!(f.usb.is_none() && f.slider.idle());
+    }
+
+    #[test]
     fn late_save_reply_does_not_close_a_new_dialog() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.route = Route("/connections/w".into());
         a.prefs.privacy = Privacy::Normal;
         let (id, ticket) = inject_ticket(&mut a, pro::SIGNERS, TAG);
@@ -346,6 +522,7 @@ mod tests {
     #[test]
     fn queue_keeps_no_signer_identity_and_still_warns_on_a_changed_key() {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         let mut r = json!({"revision":"x","wallet":"w","review_id":"r","outpoints":["a:0"],
             "input_values_sat":[1234],"recipient":"demo","amount_sat":1000,"sat_vb":1,
             "required":2,"signed_by":["deadbeef"],"names":{"deadbeef":"Finance"},
@@ -370,6 +547,7 @@ mod tests {
     fn resume_always_returns_to_review_without_authorizing_signing() {
         for masked in [false, true] {
             let mut a = quiet_app();
+            a.prefs.experimental_pro = true;
             a.route = Route("/connections/w".into());
             a.prefs.privacy = if masked {
                 Privacy::HideAll
@@ -386,7 +564,7 @@ mod tests {
                 &mut a,
                 &id,
                 pro::SIGNERS,
-                json!({"wallet":"w","review_id":"r","outpoints":["a:0"],"input_values_sat":[1234],
+                json!({"wallet":"w","revision":"requested","review_id":"r","outpoints":["a:0"],"input_values_sat":[1234],
                 "recipient":"demo","amount_sat":1000,"sat_vb":1,"signed_by":["deadbeef"]}),
             );
             a.pump();
@@ -396,6 +574,7 @@ mod tests {
                 continue;
             }
             let f = a.wallets.detail.draft.as_ref().unwrap();
+            assert_eq!(f.saved_revision, "requested");
             assert_eq!(f.selected["a:0"], 1234);
             assert_eq!(f.step(), 1);
             assert!(f.slider.idle() && f.pending.is_none() && f.usb.is_none());

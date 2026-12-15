@@ -8,6 +8,7 @@ pub mod address;
 pub mod button;
 pub mod date_picker;
 pub mod feedback;
+pub mod fields;
 pub mod kit_menu;
 mod loading;
 pub mod more;

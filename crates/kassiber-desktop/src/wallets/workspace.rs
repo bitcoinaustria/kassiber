@@ -15,6 +15,8 @@ const RAIL: f32 = 14.75;
 pub(super) struct Layout {
     rail: bool,
     transaction: bool,
+    tree: bool,
+    focused: bool,
     width: f32,
     pub split: bool,
     pad: f32,
@@ -28,6 +30,8 @@ impl Layout {
         Self {
             rail,
             transaction: false,
+            tree: false,
+            focused: false,
             width,
             split: width >= tk.r(54.),
             pad: (width * 0.016).clamp(tk.r(1.), tk.r(1.45)),
@@ -36,14 +40,36 @@ impl Layout {
 
     #[cfg(feature = "pro")]
     pub fn transaction(a: &App, cx: &Cx<App>, tk: &Tk) -> Self {
-        let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
+        let tree = super::detail::composing(a) && super::tree::visible(a, cx);
+        let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0])
+            - if super::detail::composing(a) {
+                tk.r(if tree {
+                    super::tree::WIDTH + 3.
+                } else if crate::shell::nav_folded(a, cx) {
+                    3.
+                } else {
+                    16.
+                })
+            } else {
+                0.
+            };
         Self {
             rail: false,
             transaction: true,
+            tree,
+            focused: false,
             width,
             split: width >= tk.r(57.),
             pad: (width * 0.027).clamp(tk.r(1.), tk.r(2.4)),
         }
+    }
+
+    #[cfg(feature = "pro")]
+    pub fn composer(mut self, tk: &Tk) -> Self {
+        self.focused = true;
+        // Leave room for the amount editor and the full high-fee confirmation.
+        self.split = self.width >= tk.r(61.);
+        self
     }
 
     #[cfg(feature = "pro")]
@@ -209,7 +235,14 @@ impl Page<'_> {
             .w_full()
             .center_y()
             .gap(tk.r(if layout.split { 1.1 } else { 0.75 }));
-        if inline {
+        if layout.tree {
+            group = group.child(
+                text(format!("{}  ·  Bitcoin  ·  {}", self.wallet, self.network))
+                    .font(tk.txs(500.))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            );
+        } else if inline {
             head = head
                 .child(
                     self.identity(tk)
@@ -227,7 +260,7 @@ impl Page<'_> {
                     .child(self.progress(tk, false)),
             );
         }
-        let size = if layout.transaction && layout.split {
+        let size = if layout.transaction && (layout.split || layout.focused) {
             1.45
         } else {
             1.28
@@ -242,8 +275,11 @@ impl Page<'_> {
                 .grow(1.)
                 .w(0.),
         );
-        if inline {
-            head = head.child(self.progress(tk, layout.split));
+        if inline || layout.tree {
+            head = head.child(self.progress(
+                tk,
+                layout.split || (layout.focused && layout.width >= tk.r(42.)),
+            ));
         }
         group = group.child(
             head.child(
@@ -258,6 +294,10 @@ impl Page<'_> {
     }
 
     pub fn render(self, tk: &Tk, layout: Layout) -> El {
+        self.render_with_preview(tk, layout, None)
+    }
+
+    pub fn render_with_preview(self, tk: &Tk, layout: Layout, preview: Option<El>) -> El {
         let mut body = row()
             .key("wallet-workspace")
             .w_full()
@@ -274,29 +314,70 @@ impl Page<'_> {
         let section = || {
             col()
                 .w_full()
-                .max_w(tk.r(if layout.transaction { 83. } else { 96. }))
+                .max_w(tk.r(if layout.focused && !layout.split {
+                    48.
+                } else if layout.transaction {
+                    83.
+                } else {
+                    96.
+                }))
                 .px(layout.pad)
         };
-        let scroll = col()
-            .key(format!("{}-body", self.key))
-            .w_full()
-            .min_h(0.)
-            .grow(1.)
-            .items_center()
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(
-                section()
-                    .py(layout.pad)
-                    .gap(tk.r(if layout.transaction && layout.split {
-                        1.55
-                    } else {
-                        1.05
-                    }))
-                    .child(header)
-                    .child(self.content),
-            );
+        // The preview stays in view while a long recipient list or coin picker
+        // scrolls. A short window can still scroll the preview independently.
+        let split_preview = preview.is_some();
+        let scroll = if let Some(preview) = preview {
+            let pane = |key: String, child: El| {
+                col()
+                    .key(key)
+                    .min_h(0.)
+                    .h_full()
+                    .min_w(0.)
+                    .w(0.)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(child.w_full().pb(layout.pad))
+            };
+            section()
+                .min_h(0.)
+                .grow(1.)
+                .pt(layout.pad)
+                .child(header)
+                .child(
+                    row()
+                        .w_full()
+                        .min_h(0.)
+                        .grow(1.)
+                        .mt(tk.r(1.4))
+                        .gap(tk.r(2.))
+                        .child(pane(format!("{}-body", self.key), self.content).grow(1.18))
+                        .child(pane("wallet-task-viewport".into(), preview).grow(1.)),
+                )
+        } else {
+            col()
+                .key(format!("{}-body", self.key))
+                .w_full()
+                .min_h(0.)
+                .grow(1.)
+                .items_center()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    section()
+                        .py(layout.pad)
+                        .gap(
+                            tk.r(if layout.transaction && (layout.split || layout.focused) {
+                                1.55
+                            } else {
+                                1.05
+                            }),
+                        )
+                        .child(header)
+                        .child(self.content),
+                )
+        };
         let mut page = col()
             .key("app-main")
             .role("main")
@@ -310,7 +391,11 @@ impl Page<'_> {
             .clip_rounded(tk.r(1.))
             .child(
                 col()
-                    .key("wallet-task-viewport")
+                    .key(if split_preview {
+                        "wd-columns"
+                    } else {
+                        "wallet-task-viewport"
+                    })
                     .w_full()
                     .min_h(0.)
                     .grow(1.)

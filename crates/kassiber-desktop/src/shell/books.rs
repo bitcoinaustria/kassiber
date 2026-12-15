@@ -225,7 +225,7 @@ pub fn crumb(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 }
 
 fn popover(app: &App, tk: &Tk) -> El {
-    let k = tk.kit();
+    let k = crate::ui::fields::form_kit(tk);
     let input = TextInput::new(&app.shell.books_filter)
         .placeholder(t("chrome:bookSwitcher.searchPlaceholder"))
         .label(t("chrome:bookSwitcher.title"))

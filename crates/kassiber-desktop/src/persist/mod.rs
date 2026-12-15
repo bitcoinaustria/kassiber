@@ -59,6 +59,82 @@ fn loaded() -> &'static Loaded {
     })
 }
 
+/// Separate from debounced UI writes and always outside the book. The daemon
+/// checks this same marker on every Pro operation.
+pub fn pro_path() -> Option<PathBuf> {
+    loaded()
+        .path
+        .as_ref()
+        .map(|p| p.with_added_extension("experimental-pro"))
+}
+
+fn opted_in(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 5)
+        && std::fs::read(path).is_ok_and(|b| b == b"true\n")
+}
+
+#[cfg(feature = "pro")]
+pub fn set_pro(app: &mut App, enabled: bool) {
+    set_pro_at(app, enabled, pro_path());
+}
+
+#[cfg(feature = "pro")]
+fn set_pro_at(app: &mut App, enabled: bool, path: Option<PathBuf>) {
+    if app.locked || enabled == app.prefs.experimental_pro || crate::wallets::detail::pro_busy(app)
+    {
+        return;
+    }
+    if save_marker(app, enabled, path) {
+        app.prefs.experimental_pro = enabled;
+        crate::reports::diag::activity::transfer::prune(app);
+        crate::wallets::detail::mode_changed(app);
+        crate::txdetail::proposal_changed(app);
+    }
+}
+
+#[cfg(feature = "pro")]
+pub fn set_sync(app: &mut App, enabled: bool) {
+    if !app.locked
+        && save_marker(
+            app,
+            enabled,
+            pro_path().map(|p| p.with_extension("experimental-sync")),
+        )
+    {
+        app.prefs.experimental_sync = enabled;
+        crate::reports::diag::activity::versions::close(app);
+        crate::reports::diag::activity::transfer::prune(app);
+    }
+}
+
+#[cfg(feature = "pro")]
+pub fn set_sharing(app: &mut App, enabled: bool) {
+    if !app.locked
+        && !crate::wallets::detail::pro_busy(app)
+        && save_marker(
+            app,
+            enabled,
+            pro_path().map(|p| p.with_extension("experimental-sharing")),
+        )
+    {
+        app.prefs.experimental_sharing = enabled;
+        crate::reports::diag::activity::transfer::prune(app);
+    }
+}
+#[cfg(feature = "pro")]
+fn save_marker(app: &mut App, enabled: bool, path: Option<PathBuf>) -> bool {
+    let saved = path.is_some_and(|p| file::write(&p, &json!(enabled)).is_ok());
+    if !saved {
+        app.toast(
+            crate::app::ToastTone::Warning,
+            &crate::i18n::t("settings:experimentalPro.failed"),
+            None,
+            None,
+        );
+    }
+    saved
+}
+
 /// The saved frame for the window factory (see `window::run`).
 pub fn launch_window() -> Option<Frame> {
     loaded().window
@@ -94,7 +170,13 @@ pub fn restore(app: &mut App) {
     let l = loaded();
     let book = model::book_key(app.launch.data_root.as_deref());
     let p = &l.prefs;
+    app.prefs.experimental_sync = cfg!(feature = "pro")
+        && pro_path().is_some_and(|p| opted_in(&p.with_extension("experimental-sync")));
+    app.prefs.experimental_sharing = cfg!(feature = "pro")
+        && pro_path().is_some_and(|p| opted_in(&p.with_extension("experimental-sharing")));
+    app.prefs.experimental_pro = cfg!(feature = "pro") && pro_path().is_some_and(|p| opted_in(&p));
     apply(app, p);
+    app.prefs.wallet_options = p.wallet_options.clone();
     if let Some(period) = p.book_periods.get(&book) {
         apply_period(app, period);
     }
@@ -129,7 +211,7 @@ pub fn restore(app: &mut App) {
 }
 
 /// Whether a saved page can open at launch: a page some area renders, not gated behind
-/// developer tools or the assistant switch, and not a redirect or the settings modal.
+/// developer tools or the assistant switch, and not a redirect or the Settings page.
 pub fn restorable(app: &App, route: &str) -> bool {
     let dev = app.prefs.developer_tools;
     if !dev
@@ -413,6 +495,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .take(model::MAX_CHAT_MODES)
             .collect(),
         book_periods: store.book_periods.clone(),
+        wallet_options: a.wallet_options.clone(),
         table_sorts,
         holdings_view: app.ov.holdings.clone(),
         overview_layout: app.ov.layout.clone(),
@@ -512,6 +595,26 @@ pub(crate) fn follow_book(app: &mut App, store: &mut Store) {
     store.seen_periods = None;
 }
 
+/// Record the requested network preference immediately so a failed
+/// revocation cannot look like a successful persistent change.
+pub(crate) fn save_wallet_options(app: &mut App) -> bool {
+    if app.persist.read_only || app.persist.path.is_none() {
+        return cfg!(test) && app.persist.path.is_none();
+    }
+    let mut store = std::mem::take(&mut app.persist);
+    let doc = document(app, &mut store, None);
+    store.pending = None;
+    let saved = store
+        .path
+        .as_deref()
+        .is_some_and(|p| file::write(p, &doc).is_ok());
+    if saved {
+        store.written = Some(doc);
+    }
+    app.persist = store;
+    saved
+}
+
 /// Writes whatever changed, now (window close, quit).
 pub fn flush(app: &mut App) {
     if app.persist.path.is_none() || app.persist.read_only {
@@ -556,6 +659,28 @@ mod tests {
     use super::*;
     use crate::transactions::model::{Period, Range};
     use std::path::Path;
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn pro_is_opt_in_atomic_and_independent_of_book_or_ui_writes() {
+        let path = file::temp_dir("pro-mode").join("mode");
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        assert!(!a.prefs.experimental_pro && !opted_in(&path));
+        set_pro_at(&mut a, true, None);
+        assert!(!a.prefs.experimental_pro);
+        set_pro_at(&mut a, true, Some(path.clone()));
+        assert!(a.prefs.experimental_pro && opted_in(&path));
+        set_pro_at(&mut a, false, None);
+        assert!(a.prefs.experimental_pro && opted_in(&path));
+        set_pro_at(&mut a, false, Some(path.clone()));
+        assert!(!a.prefs.experimental_pro && !opted_in(&path));
+        a.locked = true;
+        set_pro_at(&mut a, true, Some(path.clone()));
+        assert!(!opted_in(&path));
+        std::fs::write(&path, "true\nextra").unwrap();
+        assert!(!opted_in(&path));
+    }
 
     #[test]
     fn the_agent_host_survives_a_book_reset() {

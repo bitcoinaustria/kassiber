@@ -41,19 +41,7 @@ fn label(tk: &Tk, s: String) -> El {
 
 /// A `SelectTrigger` surface (`rounded-md border border-input`, `dark:bg-input/30`).
 fn trigger_surface(tk: &Tk, el: El) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
-    el.radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .fill(fill)
-        .hover(hover)
-        .cursor(rune::Cursor::Pointer)
+    crate::ui::fields::frame(tk, el).cursor(rune::Cursor::Pointer)
 }
 
 /// `ExportFormatMark`: a tool's logo on a white bordered tile, or a Kassiber format's icon on
@@ -869,19 +857,20 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
         .filter(|w| filter.is_empty() || w.label.to_lowercase().contains(&filter))
         .collect();
     if ws.len() > 6 {
-        let k = tk.kit();
-        c = c.child(
-            rune_kit::TextInput::new(&e.wallet_filter)
-                .label(t("transactions:dashboard.export.filterWallets"))
-                .placeholder(t("transactions:dashboard.export.filterWallets"))
-                .leading_icon(&I::SEARCH)
-                .leading_icon_size(tk.r(0.875))
-                .height(tk.r(2.0))
-                .text_style(tk.tsm(400.0))
-                .on_edit(|a: &mut App| &mut a.txs.export.wallet_filter)
-                .build(&k)
-                .w_full(),
-        );
+        let k = crate::ui::fields::form_kit(tk);
+        c = c.child(crate::ui::fields::field(
+            tk,
+            crate::ui::fields::search(
+                tk,
+                &e.wallet_filter,
+                |a: &mut App| &mut a.txs.export.wallet_filter,
+                None,
+            )
+            .label(t("transactions:dashboard.export.filterWallets"))
+            .placeholder(t("transactions:dashboard.export.filterWallets"))
+            .build(&k)
+            .w_full(),
+        ));
     }
     let ids: Vec<String> = visible.iter().map(|w| w.id.clone()).collect();
     let ids2 = ids.clone();

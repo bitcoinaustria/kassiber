@@ -1,10 +1,13 @@
-//! Activity (routes/Activity.tsx): the book's metadata provenance. Filters map onto
-//! `ui.activity.history` args (paged by cursor, "Load more"); `ui.activity.stale` counts edits
+//! Activity combines metadata provenance with local transfer receipts. Edit filters map onto
+//! `ui.activity.history` args (one cursor page at a time); `ui.activity.stale` counts edits
 //! after the last journal run, with "Process" (`ui.journals.process`, local). The timeline is
 //! `TransactionHistoryTimeline` (TransactionEditHistoryPanel.tsx) with `showTransaction` and
 //! revert (`ui.transactions.history.revert` after a confirm, then a notification).
 
+pub(crate) mod transfer;
+pub(crate) mod versions;
 use std::collections::{HashSet, VecDeque};
+use transfer::Entry;
 
 use rune::{Color, Cx, El, KeyEvent, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
@@ -21,7 +24,8 @@ use crate::txdetail::widgets::{Size, Variant, button};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed_sensitive};
 
-const DATES: [(&str, &str); 4] = [
+const DATES: [(&str, &str); 5] = [
+    ("year", "review:versions.year"),
     ("7", "review:activity.dateLast7"),
     ("30", "review:activity.dateLast30"),
     ("365", "review:activity.dateLastYear"),
@@ -40,7 +44,18 @@ const FAMILIES: [(&str, &str); 4] = [
     ("tax", "review:activity.fieldTax"),
 ];
 
+#[derive(Clone, Copy)]
+enum Page {
+    Latest,
+    Older,
+    Previous,
+}
+
 pub struct State {
+    scroll_top: bool,
+    year: TextEdit,
+    cursor: Option<String>,
+    trail: VecDeque<Option<String>>,
     pub date: &'static str,
     pub source: &'static str,
     pub family: &'static str,
@@ -52,15 +67,18 @@ pub struct State {
     /// `start` for the date filter, fixed when the filter changes (the web's memo).
     start: Option<String>,
     start_for: &'static str,
+    transfers: VecDeque<transfer::Transfer>,
+    transfers_only: bool,
+    versions: versions::Versions,
     pub events: Vec<Value>,
     pub next_cursor: Option<String>,
     /// First page in flight with nothing loaded yet (`isLoading`).
     pub loading: bool,
     /// Any page in flight (`isFetching`).
     pub fetching: bool,
-    pub fetching_next: bool,
+
     pub args_key: String,
-    queue: VecDeque<(String, bool)>,
+    pending: Option<(crate::app::Ticket, Page)>,
     pub stale: Option<Value>,
     stale_sent: bool,
     pub expanded: HashSet<String>,
@@ -92,7 +110,10 @@ impl State {
     /// `useState`s (default again next visit); the history read and its paging stay cached.
     pub fn leave(&mut self) {
         let d = State::default();
+        self.transfers_only = false;
+        self.versions = Default::default();
         self.date = d.date;
+        self.year = d.year;
         self.source = d.source;
         self.family = d.family;
         self.wallet = d.wallet;
@@ -123,13 +144,19 @@ impl Default for State {
             stale_only: false,
             start: None,
             start_for: "",
+            transfers: VecDeque::new(),
+            transfers_only: false,
+            versions: Default::default(),
             events: vec![],
             next_cursor: None,
             loading: false,
             fetching: false,
-            fetching_next: false,
+            scroll_top: false,
+            year: TextEdit::new(&super::logstore::now_iso()[..4]),
+            cursor: None,
+            trail: VecDeque::new(),
             args_key: String::new(),
-            queue: VecDeque::new(),
+            pending: None,
             stale: None,
             stale_sent: false,
             expanded: HashSet::new(),
@@ -152,7 +179,11 @@ fn args(s: &mut State) -> Value {
         });
     }
     let mut a = json!({"limit": 50, "include_stale": false});
-    if let Some(st) = &s.start {
+    if s.date == "year" {
+        let year = s.year.text.trim();
+        a["start"] = json!(format!("{year}-01-01T00:00:00Z"));
+        a["end"] = json!(format!("{year}-12-31T23:59:59.999999Z"));
+    } else if let Some(st) = &s.start {
         a["start"] = json!(st);
     }
     if s.source != "all" {
@@ -189,7 +220,14 @@ fn reload(app: &mut App) {
     app.reports.diag.act.stale_sent = false;
 }
 
-pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
+pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    if versions::activity_open(app) {
+        versions::scroll(app, tx, false);
+        return false;
+    }
+    if std::mem::take(&mut app.reports.diag.act.scroll_top) {
+        tx.scroll_to_instant("app-main", 0., 0.);
+    }
     step(app)
 }
 
@@ -211,12 +249,19 @@ fn step(app: &mut App) -> bool {
     s.was_processing = processing;
     let k = key(s);
     if k != s.args_key {
-        s.args_key = k.clone();
-        s.queue.push_back((k.clone(), false));
-        s.fetching = true;
-        s.loading = s.events.is_empty();
-        let a: Value = serde_json::from_str(&k).unwrap_or(Value::Null);
-        app.send("ui.activity.history", a, "reports.diag.act.history");
+        s.args_key = k;
+        s.events.clear();
+        s.pending = None;
+        s.fetching = false;
+        s.loading = false;
+        s.accept_page(Page::Latest);
+        s.next_cursor = None;
+        if s.date != "year"
+            || (s.year.text.trim().len() == 4
+                && s.year.text.trim().parse::<u16>().is_ok_and(|v| v >= 1000))
+        {
+            load_page(app, Page::Latest);
+        }
         changed = true;
     }
     let s = &mut app.reports.diag.act;
@@ -228,44 +273,68 @@ fn step(app: &mut App) -> bool {
     changed
 }
 
-fn load_more(app: &mut App) {
+impl State {
+    fn accept_page(&mut self, page: Page) {
+        match page {
+            Page::Latest => {
+                self.cursor = None;
+                self.trail.clear();
+            }
+            Page::Older => {
+                if self.trail.len() >= 128 {
+                    self.trail.pop_front();
+                }
+                self.trail.push_back(self.cursor.take());
+                self.cursor = self.next_cursor.take();
+            }
+            Page::Previous => self.cursor = self.trail.pop_back().flatten(),
+        }
+        self.expanded.clear();
+        self.hover_field = None;
+        self.row_menu = None;
+    }
+}
+fn load_page(app: &mut App, page: Page) {
     let s = &mut app.reports.diag.act;
-    let Some(cursor) = s.next_cursor.clone() else {
-        return;
-    };
-    if s.fetching_next {
+    if s.fetching || s.args_key.is_empty() {
         return;
     }
-    let mut a: Value = serde_json::from_str(&s.args_key).unwrap_or(json!({}));
-    a["cursor"] = json!(cursor);
-    s.fetching_next = true;
+    let cursor = match page {
+        Page::Older => s.next_cursor.clone(),
+        Page::Latest => None,
+        Page::Previous => s.trail.back().cloned().flatten(),
+    };
+    let mut args: Value = serde_json::from_str(&s.args_key).unwrap_or_default();
+    if let Some(value) = cursor {
+        args["cursor"] = json!(value);
+    }
     s.fetching = true;
-    s.queue.push_back((s.args_key.clone(), true));
-    app.send("ui.activity.history", a, "reports.diag.act.history");
+    s.loading = s.events.is_empty();
+    let ticket = app.send_ticket("ui.activity.history", args, "reports.diag.act.history");
+    app.reports.diag.act.pending = Some((ticket, page));
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "reports.diag.act.versions" => versions::reply(app, r),
         "reports.diag.act.history" => {
-            let s = &mut app.reports.diag.act;
-            let (k, more) = s.queue.pop_front().unwrap_or_default();
-            if k != s.args_key {
+            let Some((ticket, page)) = &app.reports.diag.act.pending else {
+                return;
+            };
+            if !ticket.answers(app) {
                 return;
             }
-            s.fetching = !s.queue.is_empty();
+            let page = *page;
+            let s = &mut app.reports.diag.act;
+            s.pending = None;
+            s.fetching = false;
             s.loading = false;
-            if more {
-                s.fetching_next = false;
-            }
             if r.error.is_some() {
                 return;
             }
-            let evs = r.data["events"].as_array().cloned().unwrap_or_default();
-            if more {
-                s.events.extend(evs);
-            } else {
-                s.events = evs;
-            }
+            s.accept_page(page);
+            s.scroll_top = true;
+            s.events = r.data["events"].as_array().cloned().unwrap_or_default();
             s.next_cursor = r.data["next_cursor"]
                 .as_str()
                 .map(str::to_owned)
@@ -279,6 +348,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "reports.diag.act.revert" => {
             app.reports.diag.act.reverting = false;
+            if versions::activity_open(app) && r.error.is_none() {
+                versions::open(app, false);
+            }
             match &r.error {
                 Some(e) => app.toast(
                     ToastTone::Error,
@@ -317,7 +389,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 
 pub fn prime(app: &mut App) {
     step(app);
-    super::super::pump_until(app, |a| a.reports.diag.act.queue.is_empty());
+    super::super::pump_until(app, |a| a.reports.diag.act.pending.is_none());
     step(app);
     super::super::pump_until(app, |a| {
         a.reports.diag.act.stale.is_some() || a.pending.is_empty()
@@ -335,7 +407,7 @@ fn revert(app: &mut App, event: Value, field: Option<Value>) {
 // toolbar (the transaction search, a Filters menu holding every other filter, the period) with
 // the stale-edits signal and Process on the right only while there are stale edits; the edits as
 // a table on the kit grouped by day, each row unfolding into its field diffs, its actions (open
-// the transaction, undo) in its "⋯" menu; Load more in the card's footer.
+// the transaction, undo) in its "⋯" menu; page controls in the card's footer.
 
 fn select_value(list: &[(&str, &str)], v: &str) -> String {
     list.iter()
@@ -577,23 +649,22 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     // The toolbar's height: the `Sm` buttons beside it.
     let h8 = tk.r(2.0);
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let mut search = rune_kit::TextInput::new(&st.transaction)
+    let k = crate::ui::fields::form_kit(tk);
+    let search = crate::ui::fields::field(
+        tk,
+        crate::ui::fields::search(
+            tk,
+            &st.transaction,
+            |a: &mut App| &mut a.reports.diag.act.transaction,
+            None,
+        )
         .label(t("review:activity.transaction"))
         .placeholder(t("review:activity.transactionPlaceholder"))
         .height(h8)
-        .text_style(tk.tsm(400.0))
-        .leading_icon(&I::SEARCH);
-    if !st.transaction.text.is_empty() {
-        search = search.clear_button();
-    }
-    let search = search
-        .on_edit(|a: &mut App| &mut a.reports.diag.act.transaction)
         .build(&k)
-        .key("act-transaction".to_owned())
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input);
-    let left = row()
+        .key("act-transaction".to_owned()),
+    );
+    let mut left = row()
         .min_w(0.0)
         .gap(tk.r(0.5))
         .center_y()
@@ -614,6 +685,21 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Popup::ActDate,
             popup == Some(Popup::ActDate),
         ));
+    if st.date == "year" {
+        left = left.child(
+            crate::ui::fields::field(
+                tk,
+                rune_kit::TextInput::new(&st.year)
+                    .label(t("review:versions.year"))
+                    .height(h8)
+                    .text_style(tk.tsm(400.))
+                    .on_edit(|a: &mut App| &mut a.reports.diag.act.year)
+                    .build(&k)
+                    .key("act-year"),
+            )
+            .w(tk.r(5.)),
+        );
+    }
     let stale = st
         .stale
         .as_ref()
@@ -748,8 +834,41 @@ fn edit_meta(tk: &Tk, id: &str, wallet: &str, hide: bool) -> El {
         .children(parts)
 }
 
-/// One edit: the time, its source, the summary over the transaction and wallet, its field
-/// families (and "stale reports" as a signal), the "⋯" menu; pressing it unfolds the diffs.
+/// Field changes and individual undo controls shared by Activity and book versions.
+fn edit_fields(app: &App, tk: &Tk, ev: &Value, left: f32, right: f32) -> El {
+    let st = &app.reports.diag.act;
+    let hide = app.prefs.hide_sensitive();
+    let s = |k: &str| ev[k].as_str().unwrap_or("").to_owned();
+    let ctx = super::changes::RowCtx {
+        key: "act",
+        expanded: true,
+        hide,
+        reverting: st.reverting,
+        hover_field: st.hover_field.clone(),
+        toggle: |_, _| {},
+        confirm: |a, ev, f| a.reports.diag.act.confirm = Some((ev, f)),
+        hover: |a, f| a.reports.diag.act.hover_field = f,
+    };
+    let mut body = col()
+        .w_full()
+        .pl(tk.r(left))
+        .pr(tk.r(right))
+        .pb(tk.r(0.875))
+        .gap(tk.r(0.5));
+    if !s("reason").is_empty() {
+        body = body.child(
+            sens(tk, s("reason"), tk.txs(400.0), tk.muted_fg, hide)
+                .wrap()
+                .w_full(),
+        );
+    }
+    for f in ev["fields"].as_array().cloned().unwrap_or_default() {
+        body = body.child(super::changes::field_diff(tk, ev, &f, &ctx));
+    }
+
+    body
+}
+
 fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> El {
     use crate::ui::table as tb;
     let st = &app.reports.diag.act;
@@ -836,7 +955,12 @@ fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> 
     for fam in ev["families"].as_array().cloned().unwrap_or_default() {
         chips = chips.child(chip(
             tk,
-            fam.as_str().unwrap_or("").to_owned(),
+            match fam.as_str().unwrap_or("") {
+                "metadata" => t("review:activity.fieldMetadata"),
+                "pricing" => t("review:activity.fieldPricing"),
+                "tax" => t("review:activity.fieldTax"),
+                name => name.to_owned(),
+            },
             tk.muted_fg,
             tk.muted,
         ));
@@ -883,32 +1007,7 @@ fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> 
         .role("listitem")
         .child(line);
     if expanded {
-        let ctx = super::changes::RowCtx {
-            key: "act",
-            expanded: true,
-            hide,
-            reverting: st.reverting,
-            hover_field: st.hover_field.clone(),
-            toggle: |_, _| {},
-            confirm: |a, ev, f| a.reports.diag.act.confirm = Some((ev, f)),
-            hover: |a, f| a.reports.diag.act.hover_field = f,
-        };
-        let mut body = col()
-            .w_full()
-            .pl(tk.r(tb::EDGE + 6.0))
-            .pr(tk.r(tb::EDGE))
-            .pb(tk.r(0.875))
-            .gap(tk.r(0.5));
-        if !s("reason").is_empty() {
-            body = body.child(
-                sens(tk, s("reason"), tk.txs(400.0), tk.muted_fg, hide)
-                    .wrap()
-                    .w_full(),
-            );
-        }
-        for f in ev["fields"].as_array().cloned().unwrap_or_default() {
-            body = body.child(super::changes::field_diff(tk, ev, &f, &ctx));
-        }
+        let body = edit_fields(app, tk, ev, tb::EDGE + 6.0, tb::EDGE);
         item = item.fill(tk.muted.alpha(0.25)).child(body);
     }
     if !last {
@@ -1005,49 +1104,97 @@ fn loading(tk: &Tk) -> El {
 pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::ui::table as tb;
     let st = &app.reports.diag.act;
-    let head = toolbar(app, tk, layer);
+    if versions::activity_open(app) {
+        let body = versions::view(app, tk);
+        mount_revert(tk, layer, st);
+        return widgets::shell(tk).child(body);
+    }
+    let entries = transfer::timeline(app);
     let n = st.events.len();
+    let mixed = transfer::recent(app).next().is_some();
+    let title = t(if mixed {
+        "review:activity.bookActivity"
+    } else {
+        "review:activity.provenance"
+    });
     let mut status = row().gap(tk.r(0.5)).center_y();
-    if st.fetching && !st.loading {
+    if cfg!(feature = "pro") && app.prefs.experimental_sync {
+        status = status.child(
+            button(
+                tk,
+                "act-versions",
+                Variant::Ghost,
+                Size::Sm,
+                Some(&I::GIT_BRANCH),
+                &t("review:versions.title"),
+                true,
+            )
+            .on_press(|a: &mut App| versions::open(a, false)),
+        );
+    }
+    if mixed {
+        status = status.child(crate::ui::segmented(
+            tk,
+            vec![
+                crate::ui::segment(tk, "act-all", t("review:activity.all"), !st.transfers_only)
+                    .on_press(|a: &mut App| a.reports.diag.act.transfers_only = false),
+                crate::ui::segment(
+                    tk,
+                    "act-transfers",
+                    t("review:activity.transfers"),
+                    st.transfers_only,
+                )
+                .on_press(|a: &mut App| {
+                    close_menu(a);
+                    a.reports.diag.act.transfers_only = true;
+                }),
+            ],
+        ));
+    }
+    if st.fetching && !st.loading && !st.transfers_only {
         status = status.child(crate::reports::ledger::common::inline_status(
             tk,
             t("review:activity.refreshing"),
         ));
     }
-    let desc = (!st.loading && n > 0).then(|| {
-        format!(
-            "{} {}",
-            crate::format::count(n),
-            tc(
-                "review:activity.loadedEdits",
-                n,
-                &[("count", &n.to_string())]
+    let desc = if st.transfers_only {
+        Some(t("review:activity.session"))
+    } else {
+        (!st.loading && n > 0).then(|| {
+            format!(
+                "{} {}",
+                crate::format::count(n),
+                tc(
+                    "review:activity.loadedEdits",
+                    n,
+                    &[("count", &n.to_string())]
+                )
             )
-        )
-    });
+        })
+    };
     let mut card = widgets::surface(tk)
         .key("act-card")
         .w_full()
         .clip_rounded(tk.r(0.75))
         .role("region")
-        .label(t("review:activity.provenance"))
+        .label(title.clone())
         .child(crate::reports::ledger::common::card_head(
             tk,
-            t("review:activity.provenance"),
+            title,
             desc,
             Some(status),
         ));
-    let body = if st.loading && st.events.is_empty() {
+    let body = if st.loading && entries.is_empty() {
         loading(tk)
-    } else if st.events.is_empty() {
+    } else if entries.is_empty() {
         empty(tk, any_filter(st))
     } else {
         // Grouped by local day, newest first as the daemon pages them.
         let now = crate::format::now_secs();
         let mut list = col().w_full().role("list");
         let mut day: Option<Option<i64>> = None;
-        for (i, ev) in st.events.iter().enumerate() {
-            let d = time::local_day(ev["changed_at"].as_str());
+        for (i, entry) in entries.iter().enumerate() {
+            let d = time::local_day(entry.when());
             if day != Some(d) {
                 day = Some(d);
                 let label = d
@@ -1072,37 +1219,71 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         ),
                 );
             }
-            let next_same = st
-                .events
-                .get(i + 1)
-                .map(|e| time::local_day(e["changed_at"].as_str()) == d)
-                .unwrap_or(false);
-            list = list.child(edit_row(app, tk, layer, ev, !next_same && i + 1 == n));
+            let last = i + 1 == entries.len();
+            list = list.child(match entry {
+                Entry::Edit(ev) => edit_row(app, tk, layer, ev, last),
+                Entry::Transfer(event) => event.row(app, tk, false, last),
+            });
         }
         list.border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
             .border_layout()
     };
     card = card.child(body);
-    if st.next_cursor.is_some() {
-        // The next changes load as the list's end scrolls into view.
-        card = card.child(crate::ui::more::end("act", st.events.len(), load_more));
-        if st.fetching_next {
-            card = card.child(
-                row()
-                    .w_full()
-                    .py(tk.r(0.75))
-                    .justify_center()
-                    .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                    .border_layout()
-                    .role("status")
-                    .child(
-                        text(t("review:activity.loadingMore"))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg),
-                    ),
-            );
+    if !st.transfers_only && (st.cursor.is_some() || st.next_cursor.is_some()) {
+        let mut nav = row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .padding(tk.r(0.75))
+            .center_y()
+            .flex_wrap();
+        for (page, id, show) in [
+            (Page::Latest, "latestEdits", st.cursor.is_some()),
+            (Page::Previous, "previous", !st.trail.is_empty()),
+            (Page::Older, "olderEdits", st.next_cursor.is_some()),
+        ] {
+            if show {
+                nav = nav.child(
+                    button(
+                        tk,
+                        format!("act-{id}"),
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t(&format!("review:versions.{id}")),
+                        !st.fetching,
+                    )
+                    .on_press(move |a: &mut App| load_page(a, page)),
+                );
+            }
         }
+        card = card.child(nav);
     }
+    mount_revert(tk, layer, st);
+    let mut page = widgets::shell(tk);
+    if st.transfers_only {
+        page = page.child(
+            row()
+                .w_full()
+                .min_h(tk.r(2.))
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(ic(&I::NETWORK, tk.r(1.), tk.muted_fg))
+                .child(
+                    text(t("review:activity.localOnly"))
+                        .font(tk.tsm(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .w(0.)
+                        .grow(1.),
+                ),
+        );
+    } else {
+        page = page.child(toolbar(app, tk, layer));
+    }
+    page.child(card)
+}
+
+fn mount_revert(tk: &Tk, layer: &mut Vec<El>, st: &State) {
     super::changes::mount_confirm(
         tk,
         layer,
@@ -1114,7 +1295,6 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
         |a| a.reports.diag.act.confirm = None,
     );
-    widgets::shell(tk).child(head).child(card)
 }
 
 /// SYNTHETIC events for the `reports-activity-sample` scene (the demo book has none).
@@ -1180,6 +1360,28 @@ mod tests {
         assert!(hovers(&menu("")).is_empty());
     }
 
+    #[test]
+    fn browsing_years_retains_only_bounded_navigation_state() {
+        let mut st = State {
+            date: "year",
+            year: TextEdit::new("2021"),
+            ..Default::default()
+        };
+        let a = args(&mut st);
+        assert_eq!(a["start"], "2021-01-01T00:00:00Z");
+        assert_eq!(a["end"], "2021-12-31T23:59:59.999999Z");
+        for i in 1..=2000 {
+            st.next_cursor = Some(i.to_string());
+            st.expanded.insert(i.to_string());
+            st.accept_page(Page::Older);
+        }
+        assert_eq!(st.trail.len(), 128);
+        assert!(st.expanded.is_empty());
+        st.accept_page(Page::Previous);
+        assert_eq!(st.cursor.as_deref(), Some("1999"));
+        st.accept_page(Page::Latest);
+        assert!(st.cursor.is_none() && st.trail.is_empty());
+    }
     #[test]
     fn filter_count_covers_the_menu_and_any_filter_the_toolbar() {
         let mut s = State::default();

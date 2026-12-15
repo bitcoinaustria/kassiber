@@ -737,25 +737,24 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let fetching = !e.in_flight.is_empty();
 
     // ---- Toolbar: the filter on the left, Refresh (the page's one action) on the right.
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let mut query = rune_kit::TextInput::new(&e.query)
+    let k = crate::ui::fields::form_kit(tk);
+    let query = crate::ui::fields::field(
+        tk,
+        crate::ui::fields::search(
+            tk,
+            &e.query,
+            |a: &mut App| &mut a.reports.diag.egress.query,
+            None,
+        )
         .label(t("review:egress.queryPlaceholder"))
         .placeholder(t("review:egress.queryPlaceholder"))
         .height(tk.r(2.25))
-        .text_style(tk.tsm(400.0))
-        .leading_icon(&I::SEARCH);
-    if !e.query.text.is_empty() {
-        query = query.clear_button();
-    }
-    let query = query
-        .on_edit(|a: &mut App| &mut a.reports.diag.egress.query)
         .build(&k)
-        .key("eg-query".to_owned())
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .w(tk.r(20.0))
-        .min_w(tk.r(9.0))
-        .shrink();
+        .key("eg-query".to_owned()),
+    )
+    .w(tk.r(20.0))
+    .min_w(tk.r(9.0))
+    .shrink();
     let mut refresh = crate::ui::button::button_busy(
         tk,
         "eg-refresh",

@@ -397,7 +397,7 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
         return None;
     }
     const MARK_CELL: f32 = 4.0;
-    let mark_w = crate::shell::wordmark::COLUMNS as f32 * MARK_CELL;
+    let mark_w = crate::shell::wordmark::BASE_COLUMNS as f32 * MARK_CELL;
     let mark_h = crate::shell::wordmark::ROWS as f32 * MARK_CELL;
     let (mx, my) = match app.dawn.mark {
         Some(m) => (m[0] - origin[0], m[1] - origin[1]),

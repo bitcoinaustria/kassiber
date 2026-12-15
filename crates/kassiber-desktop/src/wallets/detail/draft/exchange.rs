@@ -26,6 +26,7 @@ pub(super) enum Format {
     Base64,
     Hex,
     Transaction,
+    Pdf,
 }
 pub(super) enum Destination {
     File(PathBuf, Format),
@@ -42,6 +43,7 @@ impl Format {
             Self::Base64 => "transaction.psbt.txt",
             Self::Hex => "transaction.psbt.hex",
             Self::Transaction => "transaction.hex",
+            Self::Pdf => "transaction.pdf",
         }
     }
     fn encode(self, bytes: Vec<u8>, review: &Value) -> Option<Vec<u8>> {
@@ -62,6 +64,16 @@ impl Format {
             }
             Self::Base64 => STANDARD.encode(bytes).into_bytes(),
             Self::Hex => bytes.to_lower_hex_string().into_bytes(),
+            Self::Pdf => {
+                let encoded = review["pdf"]
+                    .as_str()
+                    .filter(|s| s.len() <= 4 * 1024 * 1024)?;
+                let pdf = Vec::from_hex(encoded).ok()?;
+                if !pdf.starts_with(b"%PDF-") {
+                    return None;
+                }
+                pdf
+            }
             Self::Transaction => {
                 let hex = review["transaction_hex"].as_str()?;
                 let tx: bitcoin::Transaction =
@@ -178,7 +190,7 @@ pub(super) fn back(a: &mut App) {
     }
 }
 
-pub(super) fn menu(tk: &Tk, f: &Form, items: &mut Vec<El>, buttons: &mut Vec<El>) {
+pub(super) fn menu(tk: &Tk, f: &Form, sharing: bool, items: &mut Vec<El>, buttons: &mut Vec<El>) {
     if let Some(qr) = &f.qr {
         items.push(qr.display(tk));
         if qr.parts.len() > 1 {
@@ -207,40 +219,66 @@ pub(super) fn menu(tk: &Tk, f: &Form, items: &mut Vec<El>, buttons: &mut Vec<El>
         let mut list = col().w_full();
         for (format, label, icon, detail) in [
             (Some(Format::Binary), "binary", &I::FILE_DOWN, ".psbt"),
+            (None, "copyPsbt", &I::COPY, "Base64"),
+            (None, "qr", &I::SCAN_LINE, "BBQr"),
+            (None, "ur", &I::SCAN_LINE, "BC-UR"),
             (Some(Format::V2), "v2", &I::FILE_DOWN, "BIP 370"),
             (Some(Format::Base64), "base64", &I::FILE_TEXT, ".txt"),
             (Some(Format::Hex), "hex", &I::FILE_TEXT, ".psbt.hex"),
-            (None, "qr", &I::SCAN_LINE, "BBQr"),
-            (None, "ur", &I::SCAN_LINE, "BC-UR"),
-            (None, "copyPsbt", &I::COPY, "Base64"),
             (Some(Format::Transaction), "raw", &I::FILE_CHECK, ".hex"),
+            (Some(Format::Pdf), "receipt", &I::FILE_TEXT, "PDF"),
         ] {
-            if format == Some(Format::Transaction) && f.step() != 3 {
+            if format == Some(Format::V2) {
+                list = list
+                    .children(sharing.then(|| {
+                        page::choice(
+                            tk,
+                            "wd-invite-peer".into(),
+                            &I::NETWORK,
+                            &t("connections:peer.invite"),
+                            "LAN",
+                        )
+                        .on_press(peer::send)
+                    }))
+                    .child(
+                        button(
+                            tk,
+                            "export-more",
+                            Variant::Ghost,
+                            Size::Sm,
+                            Some(if f.more_formats {
+                                &I::CHEVRON_UP
+                            } else {
+                                &I::CHEVRON_DOWN
+                            }),
+                            &t("connections:advanced.formats"),
+                            true,
+                        )
+                        .on_press(|a: &mut App| {
+                            if let Some(f) = &mut a.wallets.detail.draft
+                                && f.exporting
+                                && f.qr.is_none()
+                            {
+                                f.more_formats = !f.more_formats;
+                            }
+                        }),
+                    );
+            }
+            if (!f.more_formats
+                && matches!(format, Some(Format::V2 | Format::Base64 | Format::Hex)))
+                || (format == Some(Format::Transaction) && f.step() != 3)
+            {
                 continue;
             }
-            let title = t(&format!("connections:draft.{label}"));
-            let item = row()
-                .w_full()
-                .key(format!("export-{label}"))
-                .role("button")
-                .focusable(true)
-                .label(title.clone())
-                .center_y()
-                .gap(tk.r(0.8))
-                .padding(tk.r(0.75))
-                .radius(tk.r(0.5))
-                .hover(tk.accent)
-                .child(crate::ui::ic(icon, tk.r(1.25), tk.muted_fg))
-                .child(
-                    text(title)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .grow(1.0)
-                        .w(0.)
-                        .wrap(),
-                )
-                .child(text(detail).font(tk.txs(400.0).mono()).color(tk.muted_fg))
-                .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(0.95), tk.muted_fg));
+            if label == "receipt" {
+                list = list.child(crate::wallets::workspace::divider(tk));
+            }
+            let title = if label == "receipt" {
+                t("connections:advanced.receipt")
+            } else {
+                t(&format!("connections:draft.{label}"))
+            };
+            let item = page::choice(tk, format!("export-{label}"), icon, &title, detail);
             list = list.child(if let Some(format) = format {
                 item.on_press(move |a: &mut App, tx: &mut Tx| save(a, tx, format))
             } else {

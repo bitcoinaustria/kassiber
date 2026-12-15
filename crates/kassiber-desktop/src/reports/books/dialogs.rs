@@ -15,7 +15,8 @@ use super::{Dialog, error_text};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant, button};
+use crate::ui::fields::{field, form_kit};
 
 const DEFAULT_SOURCE: &str = "__default_settings__";
 

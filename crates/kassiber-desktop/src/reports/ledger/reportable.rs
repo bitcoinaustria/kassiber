@@ -3,7 +3,6 @@
 //! processed entries worklist with search, a date sort, the active-filter strip and pages of 8.
 
 use rune::{Color, Cx, El, TextEdit, col, row, text};
-use rune_kit::TextInput;
 use serde_json::Value;
 
 use super::common::{self as c, Tone, sens, tnum};
@@ -496,22 +495,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     );
 
     // Card header: title and its line, the search on the right (below it when narrow).
-    let k = w::form_kit(tk);
-    let search = w::field(
+    let k = crate::ui::fields::form_kit(tk);
+    let search = crate::ui::fields::field(
         tk,
-        TextInput::new(&ui.search)
-            .placeholder(t("journals:reportable.searchPlaceholder"))
-            .label(t("journals:reportable.searchPlaceholder"))
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .height(tk.r(2.0))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.reports.ledger.journals.table.search)
-            .on_change(|a: &mut App, _| a.reports.ledger.journals.table.page = 0)
-            .build(&k)
-            .key("lg-rep-search"),
-    )
-    .radius(tk.r(0.375));
+        crate::ui::fields::search(
+            tk,
+            &ui.search,
+            |a: &mut App| &mut a.reports.ledger.journals.table.search,
+            Some(|a: &mut App| a.reports.ledger.journals.table.page = 0),
+        )
+        .placeholder(t("journals:reportable.searchPlaceholder"))
+        .label(t("journals:reportable.searchPlaceholder"))
+        .build(&k)
+        .key("lg-rep-search"),
+    );
     let detail = summary["freshnessReason"].as_str().unwrap_or("");
     let desc = tr(
         "journals:review.tableDescription.detail",

@@ -6,7 +6,7 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    PressIf, amber, desc, emerald, group, input, opt, select, srow, srow_a, switch,
+    PressIf, amber, desc, emerald, group, input, link, opt, select, srow, srow_a, switch,
 };
 use super::model;
 use super::send;
@@ -388,8 +388,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         live_group = live_group.row(
             col()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .gap(tk.r(0.25))
                 .role("status")
                 .child(
@@ -544,21 +543,16 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
     } else {
         t("settings:marketData.resultRebuilt")
     };
-    let mut col_ = col()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.25))
-        .child(
-            text(headline)
-                .font(tk.tsm(400.0))
-                .color(if blocker.is_some() {
-                    amber(tk)
-                } else {
-                    emerald(tk)
-                })
-                .wrap_anywhere(),
-        );
+    let mut col_ = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.25)).child(
+        text(headline)
+            .font(tk.tsm(400.0))
+            .color(if blocker.is_some() {
+                amber(tk)
+            } else {
+                emerald(tk)
+            })
+            .wrap_anywhere(),
+    );
     if let Some(b) = blocker {
         col_ = col_.child(text(b).font(tk.tsm(400.0)).color(amber(tk)).wrap_anywhere());
     }
@@ -586,22 +580,6 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
             .color(tk.muted_fg)
             .wrap_anywhere(),
     )
-}
-
-/// Opens a market-data link in the browser (an explicit press; the web opens it externally).
-fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
-    button(tk, key, Variant::Link, Size::Xs, None, &label, true)
-        .role("link")
-        .on_press(move |a: &mut App, tx: &mut Tx| {
-            if tx.open_url(url).is_err() {
-                a.toast(
-                    ToastTone::Warning,
-                    &t("settings:marketData.openLinkErrorTitle"),
-                    Some(t("settings:marketData.openLinkErrorBody")),
-                    Some("open-link"),
-                );
-            }
-        })
 }
 
 fn kraken(app: &App, tk: &Tk) -> El {
@@ -691,8 +669,7 @@ fn kraken(app: &App, tk: &Tk) -> El {
     };
     let path_row = row()
         .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
+        .py(tk.r(0.9375))
         .gap(tk.r(0.5))
         .center_y()
         .child(path)
@@ -762,8 +739,7 @@ fn kraken(app: &App, tk: &Tk) -> El {
     if let Some(e) = &m.import_error {
         let row_ = col()
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
+            .py(tk.r(0.9375))
             .child(error_line(tk, e.clone()));
         g = g.row(super::controls::dismissable(
             tk,
@@ -789,16 +765,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
         } else {
             t("settings:marketData.noRowsImported")
         };
-        let mut col_ = col()
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.25))
-            .child(text(headline).font(tk.tsm(400.0)).color(if pairs > 0 {
+        let mut col_ = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.25)).child(
+            text(headline).font(tk.tsm(400.0)).color(if pairs > 0 {
                 emerald(tk)
             } else {
                 amber(tk)
-            }));
+            }),
+        );
         for r in res["summary"].as_array().into_iter().flatten() {
             let range = match (r["first_timestamp"].as_str(), r["last_timestamp"].as_str()) {
                 (Some(a), Some(b)) => format!("{a} to {b}"),

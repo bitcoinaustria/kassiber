@@ -200,6 +200,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
     }
     let page = match app.route.path() {
+        _ if settings::showing(app) => settings::page(app, &tk, &mut layer),
         "/overview" | "/" => overview::view(app, cx, &tk, &mut layer),
         "/transactions" => transactions::view(app, cx, &tk, &mut layer),
         // Dev harnesses, in tooling builds only: the graph section full-page
@@ -327,6 +328,11 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // The full-window settings page owns keyboard input. A suspended screen
+    // must not react to its shortcuts or consume input meant for a form.
+    if settings::showing(app) {
+        return settings::on_key(app, ev, tx);
+    }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
         || settings::on_key(app, ev, tx)
@@ -451,16 +457,7 @@ fn main() {
         } else {
             &[]
         },
-        ..AppSpec::new(
-            if cfg!(feature = "pro") {
-                "Kassiber Pro"
-            } else {
-                "Kassiber"
-            },
-            persist::window::FALLBACK_SIZE,
-            App::new,
-            view,
-        )
+        ..AppSpec::new("Kassiber", persist::window::FALLBACK_SIZE, App::new, view)
     })
     .font_smoothing(rune::FontSmoothing::Off)
     // The shell draws its own 40 pt title bar (WINDOW_TITLEBAR_HEIGHT_PX). Declaring it gives the

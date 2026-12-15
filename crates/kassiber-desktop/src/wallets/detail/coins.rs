@@ -792,7 +792,23 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
     } else {
         head
     };
+    #[cfg(feature = "pro")]
+    let tools =
+        !hide && inv.is_some_and(|v| can_select(app, v)) && d.queue.workspace["revision"].is_i64();
+    #[cfg(feature = "pro")]
+    let head = if tools {
+        head.flex_wrap()
+            .child(super::draft::organize::actions(app, tk))
+    } else {
+        head
+    };
     let card = ui::card(tk).key("wd-utxos").child(head);
+    #[cfg(feature = "pro")]
+    let card = if tools {
+        card.children(super::draft::organize::panel(app, tk))
+    } else {
+        card
+    };
     let card = card.children(super::pages::controls(app, tk, super::Tab::Coins));
     let content: El = match &d.utxos {
         Read::Loading => col()
@@ -835,8 +851,7 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
 
 #[cfg(feature = "pro")]
 fn can_select(app: &App, inv: &Value) -> bool {
-    app.wallets.detail.queue.saved.is_none()
-        && super::current(app).is_some_and(|c| super::overview::eligible(app, &c))
+    super::current(app).is_some_and(|c| super::overview::eligible(app, &c))
         && !super::sync_running(app)
         && super::draft::available(inv)
 }
@@ -850,6 +865,27 @@ fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
     else {
         return el().w(tk.r(2.));
     };
+    if app.wallets.detail.queue.held.get(&point).is_some() {
+        return row()
+            .size(tk.r(2.), tk.r(2.))
+            .center()
+            .help(t("connections:advanced.reserved"))
+            .child(ic(&I::CLOCK, tk.r(1.), tk.warn.text));
+    }
+    let q = &app.wallets.detail.queue;
+    if q.locked(&point) {
+        let tag = q.workspace["coin"][&point]["tag"]
+            .as_str()
+            .unwrap_or_default();
+        if q.workspace["collection"][tag]["locked"] == true {
+            return row()
+                .size(tk.r(2.), tk.r(2.))
+                .center()
+                .help(t("connections:advanced.locked"))
+                .child(ic(&I::LOCK_KEYHOLE, tk.r(1.), tk.warn.text));
+        }
+        return super::draft::organize::unlock(tk, key, point);
+    }
     let chosen = &app.wallets.detail.selected;
     let on = chosen.contains_key(&point);
     let enabled = on || chosen.len() < super::draft::MAX_INPUTS;
@@ -878,6 +914,9 @@ fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
                 .ready()
                 .is_some_and(|inv| can_select(a, inv))
             {
+                return;
+            }
+            if a.wallets.detail.queue.blocked(&point) {
                 return;
             }
             let chosen = &mut a.wallets.detail.selected;
@@ -1147,6 +1186,15 @@ fn table(
                 &[("outpoint", &op)],
             ));
         }
+        #[cfg(feature = "pro")]
+        let loc = if can_draft && !hide {
+            col()
+                .w_full()
+                .child(loc)
+                .children(super::draft::organize::marker(app, tk, &op))
+        } else {
+            loc
+        };
         let rf2 = reference.clone();
         let line = row();
         #[cfg(feature = "pro")]

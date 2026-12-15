@@ -666,6 +666,17 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         let id = r.id.clone();
         let (fb, ff, fr) = flow_chip(tk, r.flow);
         let mut label = row_label(&r, hide, &cur);
+        #[cfg(feature = "pro")]
+        let local_note = (!hide)
+            .then(|| {
+                s(&rows[i], "externalId").and_then(|id| d.queue.workspace["note"][id].as_str())
+            })
+            .flatten();
+        #[cfg(feature = "pro")]
+        if let Some(note) = local_note {
+            label.push_str(" · ");
+            label.push_str(note);
+        }
         let marker = super::proofs::marker(app, tk, &rows[i]).map(|(status, el)| {
             label.push_str(" · ");
             label.push_str(&status);
@@ -718,6 +729,17 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             sensitive(r.counterparty.clone(), tk.tsm(400.0), tk.fg, true).truncate()
         } else {
             tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
+        };
+        #[cfg(feature = "pro")]
+        let desc = if let Some(note) = local_note {
+            col().grow(1.).min_w(0.).child(desc).child(
+                text(note.to_owned())
+                    .font(tk.txs(440.))
+                    .color(tk.muted_fg)
+                    .truncate(),
+            )
+        } else {
+            desc
         };
         tr_ = tr_.child(
             row()

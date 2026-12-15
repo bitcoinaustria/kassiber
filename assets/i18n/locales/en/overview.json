@@ -7,7 +7,7 @@
   "birdsEye": {
     "badge": "Book set",
     "mixedFiatBadge": "Mixed fiat",
-    "refresh": "Refresh book set",
+    "refresh": "Refresh active book",
     "booksLink": "Books",
     "readonlyNote": "Read-only view across books. Opening a book or transaction switches to that book first.",
     "couldNotLoad": "Could not load Book Set Overview.",

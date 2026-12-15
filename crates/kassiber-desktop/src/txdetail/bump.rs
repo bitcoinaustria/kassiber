@@ -33,7 +33,8 @@ pub(super) struct State {
 
 fn identity(a: &App, o: &Open) -> Option<Value> {
     let r = o.record.as_ref()?;
-    if !active(a, o)
+    if !a.prefs.experimental_pro
+        || !active(a, o)
         || wallets::focused(a)
         || r["conf"].as_f64() != Some(0.)
         || r["queueStatus"] == "failed"
@@ -169,7 +170,7 @@ pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
     let outputs = v["outputs"].as_array()?;
     let replace =
         v["rbf"].is_object() && (v["rbf"]["change_sat"].is_u64() || v["rbf"]["can_add"] == true);
-    if !replace && outputs.is_empty() {
+    if !v["rbf"].is_object() && outputs.is_empty() {
         return None;
     }
     let size = v["parent_vbytes"].as_u64()?;
@@ -214,6 +215,31 @@ pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
             )
             .help(t("connections:bump.replaceHelp"))
             .on_press(move |a: &mut App| begin(a, serial, None)),
+        );
+    }
+    if v["rbf"].is_object() {
+        actions = actions.child(
+            button(
+                tk,
+                "txd-cancel",
+                Variant::Ghost,
+                Size::Sm,
+                None,
+                &t("connections:advanced.cancel"),
+                true,
+            )
+            .help(t("connections:advanced.cancelHelp"))
+            .on_press(move |a: &mut App| {
+                if let Some(s) = current(a, serial).filter(|s| s.data["rbf"].is_object()) {
+                    let mut data = s.data.clone();
+                    data["cancel"] = json!(true);
+                    if !accelerate_transaction(a, &data, None)
+                        && let Some(o) = &mut a.detail.open
+                    {
+                        o.bump.message = Some("connections:bump.busy");
+                    }
+                }
+            }),
         );
     }
     if let Some(coin) = outputs.get(s.output) {
@@ -330,6 +356,7 @@ mod tests {
     };
     fn app() -> App {
         let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
         a.locked = false;
         a.onboarding.identity = Some(Default::default());
         a.route = Route("/transactions".into());
@@ -383,6 +410,7 @@ mod tests {
         for case in [
             "incoming",
             "outgoing",
+            "watch-only",
             "confirmed",
             "switched",
             "liquid",
@@ -397,6 +425,7 @@ mod tests {
             let r = o.record.as_mut().unwrap();
             match case {
                 "outgoing" => r["amountSat"] = json!(-14200),
+                "watch-only" => a.prefs.experimental_pro = false,
                 "confirmed" => r["conf"] = json!(1),
                 "switched" => a.book_generation += 1,
                 "liquid" => r["chain"] = json!("liquid"),

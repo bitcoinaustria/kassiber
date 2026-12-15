@@ -28,11 +28,13 @@ pub(super) struct Payment {
     next_id: u64,
     pub btc: bool,
     pub max: bool,
+    pub deduct: Option<u64>,
     pub rate: TextEdit,
     pub fixed: TextEdit,
     pub bump: Option<accelerate::Plan>,
     pub absolute: bool,
     pub no_rbf: bool,
+    pub height: TextEdit,
 }
 
 impl Default for Payment {
@@ -42,11 +44,13 @@ impl Default for Payment {
             next_id: 1,
             btc: false,
             max: false,
+            deduct: None,
             rate: TextEdit::new("2"),
             fixed: TextEdit::default(),
             bump: None,
             absolute: false,
             no_rbf: false,
+            height: Default::default(),
         }
     }
 }
@@ -155,6 +159,7 @@ impl Payment {
     }
 
     pub fn replace_rows(&mut self, rows: Vec<Payee>) {
+        self.deduct = None;
         self.payees = rows;
         for row in &mut self.payees {
             row.id = self.next_id;
@@ -165,6 +170,9 @@ impl Payment {
 
     pub fn remove(&mut self, id: u64) {
         if self.payees.len() > 1 {
+            if self.deduct == Some(id) {
+                self.deduct = None;
+            }
             self.payees.retain(|d| d.id != id);
         }
     }
@@ -193,23 +201,51 @@ impl Payment {
         })
     }
 
+    #[cfg(test)]
     pub fn complete(&self) -> bool {
+        self.missing().is_none()
+    }
+
+    pub fn missing(&self) -> Option<&'static str> {
         let valid_fee = if self.absolute {
             amount(&self.fixed.text, false).is_some_and(|s| s <= self.max_fixed_sat())
         } else {
             tenths(&self.rate.text).is_some()
         };
-        if let Some(b) = &self.bump {
-            return valid_fee && b.ready();
+        if !valid_fee {
+            return Some("connections:draft.checkFee");
         }
-        valid_fee
-            && (1..=MAX_RECIPIENTS).contains(&self.payees.len())
-            && (!self.max || self.payees.len() == 1)
-            && self.payees.iter().all(|p| {
-                p.valid_address() && (self.max || amount(&p.amount.text, self.btc).is_some())
-            })
+        if let Some(b) = &self.bump {
+            return (!b.ready()).then_some("connections:draft.checkInputs");
+        }
+        if !self.height.text.trim().is_empty() && self.lock_height().is_none() {
+            return Some("connections:advanced.badHeight");
+        }
+        if !(1..=MAX_RECIPIENTS).contains(&self.payees.len())
+            || (self.max && self.payees.len() != 1)
+        {
+            return Some("connections:draft.checkInputs");
+        }
+        for p in &self.payees {
+            if !p.valid_address() {
+                return Some("connections:draft.addressHint");
+            }
+            if !self.max && amount(&p.amount.text, self.btc).is_none() {
+                return Some("connections:draft.enterValue");
+            }
+        }
+        None
     }
 
+    pub fn lock_height(&self) -> Option<u32> {
+        let s = self.height.text.trim();
+        if s.len() > 9 || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u32>()
+            .ok()
+            .filter(|n| (1..500_000_000).contains(n))
+    }
     /// The caller adds either a proposed candidate pool or a fixed set of
     /// inputs. Network, dust, fee and transaction policy stay in the daemon.
     pub fn fields(&self, wallet: &str) -> Option<Value> {
@@ -232,6 +268,15 @@ impl Payment {
             }
             args["fee_bump"] = b.source.clone();
             return Some(args);
+        }
+        if let Some(id) = self.deduct {
+            if self.max {
+                return None;
+            }
+            args["subtract_fee_from"] = json!(self.payees.iter().position(|row| row.id == id)?);
+        }
+        if !self.height.text.trim().is_empty() {
+            args["lock_height"] = json!(self.lock_height()?);
         }
         if self.no_rbf {
             args["rbf"] = json!(false);
@@ -280,6 +325,12 @@ impl Payment {
         let mut payment = Self {
             max: review["send_max"] == true,
             no_rbf: review["rbf"] == false,
+            height: TextEdit::new(
+                review["lock_height"]
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+            ),
             ..Default::default()
         };
         if review.get("fee_bump").is_some() {
@@ -306,8 +357,16 @@ impl Payment {
             }
             payment.payees[i].address = TextEdit::new(dest["recipient"].as_str()?);
             if !payment.max {
-                payment.payees[i].amount = TextEdit::new(dest["amount_sat"].as_u64()?.to_string());
+                let mut n = dest["amount_sat"].as_u64()?;
+                if review["subtract_fee_from"] == i {
+                    payment.deduct = Some(payment.payees[i].id);
+                    n = n.checked_add(review["fee_sat"].as_u64()?)?;
+                }
+                payment.payees[i].amount = TextEdit::new(n.to_string());
             }
+        }
+        if review.get("subtract_fee_from").is_some() && payment.deduct.is_none() {
+            return None;
         }
         Some(payment)
     }
@@ -364,6 +423,23 @@ mod tests {
         for v in ["2.01", "100.1", "0.1", "+5", "5.", "10e1", "1,0.0"] {
             assert_eq!(tenths(v), None);
         }
+    }
+
+    #[test]
+    fn deduct_restores_gross_and_follows_the_recipient() {
+        let review = json!({"recipients":[{"recipient":"a","amount_sat":1000},{"recipient":"b","amount_sat":2000}],"fee_sat":210,"subtract_fee_from":1,"rate_tenths":23});
+        let mut p = Payment::restore(&review).unwrap();
+        assert_eq!(
+            p.fields("w").unwrap()["recipients"][1]["amount_sat"],
+            "2210"
+        );
+        p.remove(0);
+        let args = p.fields("w").unwrap();
+        assert_eq!(args["subtract_fee_from"], 0);
+        assert_eq!(args["amount_sat"], "2210");
+        p.append();
+        p.remove(1);
+        assert_eq!(p.deduct, None);
     }
 
     #[test]

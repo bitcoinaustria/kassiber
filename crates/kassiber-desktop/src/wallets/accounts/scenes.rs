@@ -4,6 +4,22 @@ use crate::app::Scene;
 
 const ID: &str = "7c7a61e3-48ca-4bdb-b281-40d4465f72b4";
 
+#[cfg(feature = "pro")]
+pub(in crate::wallets) fn scene_tree(a: &mut App) {
+    let mut state = State {
+        generation: Some(a.book_generation),
+        scope: a.expected_scope(),
+        ..Default::default()
+    };
+    state.install(
+        &json!({"groups":[{"group":ID,"label":"BitBox","network":"signet","accounts":[
+            {"wallet":"ops","name":"Operations","index":0,"script":"wpkh","available":true},
+            {"wallet":"reserve","name":"Reserve","index":1,"script":"wpkh","available":true}
+        ]}]}),
+    );
+    a.wallets.accounts = state;
+}
+
 fn seed(a: &mut App, details: bool) -> Value {
     if details {
         super::super::detail::scene_policy(a);
