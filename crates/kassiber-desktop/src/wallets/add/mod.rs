@@ -1164,10 +1164,11 @@ fn scene_continue(a: &mut App, id: &str) {
 /// The generic ledger form with a synthetic BTC-only file picked (its preview read is local).
 fn scene_ledger(a: &mut App, file: &str) {
     scene_setup(a, "generic-ledger");
-    // Synthetic, BTC-only sample files kept beside this module.
+    // Synthetic, BTC-only sample files kept beside this module. Scenes run in tooling builds only,
+    // the ones that know their checkout.
     let path = format!(
         "{}/src/wallets/add/fixtures/{file}",
-        env!("CARGO_MANIFEST_DIR")
+        crate::daemon::BUILD_CRATE_DIR.unwrap_or(".")
     );
     setup::pick_ledger_file(a, path);
     settle(a);

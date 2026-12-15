@@ -9,27 +9,11 @@ pub use csv::read_archive_member as read_kraken_archive_member;
 mod desktop;
 pub use desktop::{coverage, coverage_settling, run as desktop_command, Settled};
 
-/// The packaged Kraken seed directory as Python's `resources.files("kassiber")`
-/// names it: the compiled-in location with `..` resolved lexically.
+/// The bundled Kraken seed directory, relative to the source checkout. Display
+/// only: the CSVs are compiled in (`csv::sync_bundled`), and an absolute build
+/// path would make the release binary depend on where it was built.
 pub fn bundled_seed_path(hourly: bool) -> String {
-    let mut parts: Vec<std::path::Component<'_>> = Vec::new();
-    let path = csv::bundled_path(hourly);
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir
-                if matches!(parts.last(), Some(std::path::Component::Normal(_))) =>
-            {
-                parts.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => parts.push(other),
-        }
-    }
-    parts
-        .iter()
-        .collect::<std::path::PathBuf>()
-        .to_string_lossy()
-        .into_owned()
+    csv::bundled_path(hourly).to_string_lossy().into_owned()
 }
 mod providers;
 pub mod time;

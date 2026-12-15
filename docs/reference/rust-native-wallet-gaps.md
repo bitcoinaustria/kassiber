@@ -231,12 +231,12 @@ type the planner builds, so the plan no longer refuses `freshness_source`.
   offline cache fill), then answers `market_rates_disabled` when the class is
   off, else checks the class (also for explicit runs, as Python does) and
   runs the latest-quote refresh and, for Coinbase Exchange and mempool, the
-  transaction-need sync without idle warming. `bundled_seed.path` is the
-  compiled-in seed directory with `..` resolved
-  (`kassiber_rates::bundled_seed_path`); Python reports its package's
-  `crates/rates/data/kraken/btc_hourly`, the same directory in a source
-  checkout. That stored path is environment-specific in both and is masked
-  in the parity tests.
+  transaction-need sync without idle warming. `bundled_seed.path` is
+  the seed's checkout-relative directory `crates/rates/data/kraken/btc_hourly`
+  (`kassiber_rates::bundled_seed_path`); the CSVs are compiled in, so the path
+  is display only and no build path reaches the binary. Python reported its
+  package's absolute directory. That stored path is environment-specific in
+  Python and is masked in the parity tests.
 
 S5: the plan no longer refuses books holding `coreln`, `lnd`, `nwc`,
 `phoenix`, `silent-payment` or file-sourced wallets. Python plans no job for
@@ -555,10 +555,10 @@ Refusals that remain on this group's paths, each before any write:
 Parity choices listed for review, all pinned by tests: a report-read on-chain
 job reads BTCPay routes under the on-chain permission (S3); Python's
 Samourai multipath Electrum failure is kept (S2); the market-rate job's
-bundled seed path is environment-specific (S4); native Core Lightning errors
-omit `lightning-cli` details (S7); silent-payment scanner paths of the form
-`~user` resolve through the account database only, and decimal NaN or
-infinity amounts surface Python's exception names (S6).
+bundled seed path is checkout-relative where Python's was absolute (S4);
+native Core Lightning errors omit `lightning-cli` details (S7); silent-payment
+scanner paths of the form `~user` resolve through the account database only,
+and decimal NaN or infinity amounts surface Python's exception names (S6).
 
 ## Native chain routes, round 2
 

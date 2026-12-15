@@ -468,12 +468,10 @@ fn ingest(
     result.sort_by(|a, b| text(a, "pair").cmp(&text(b, "pair")));
     Ok(Value::List(result))
 }
+/// Where the compiled-in seed lives in the source checkout, for display only.
+/// Never `CARGO_MANIFEST_DIR`: that would put the build path into the binary.
 pub fn bundled_path(hourly: bool) -> PathBuf {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data/kraken")).join(if hourly {
-        "btc_hourly"
-    } else {
-        "btc_daily"
-    })
+    Path::new("crates/rates/data/kraken").join(if hourly { "btc_hourly" } else { "btc_daily" })
 }
 
 pub fn sync_bundled(conn: &Connection, pair: Option<&str>, hourly: bool) -> Result<Value> {
