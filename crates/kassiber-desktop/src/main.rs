@@ -88,6 +88,15 @@ const SANS: &str =
 /// and their families appended to the sans stack.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn sans_stack() -> &'static str {
+    // Let Rune discover fallback fonts while we resolve the platform stack.
+    // New windows and headless runtimes share that stack for the process lifetime.
+    rune::text::prewarm_system_fonts();
+    static STACK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    STACK.get_or_init(linux_sans_stack)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn linux_sans_stack() -> String {
     const UI_SYMBOLS: [char; 3] = ['⌘', '⇧', '₿'];
     let mut stack = SANS.to_owned();
     for ch in UI_SYMBOLS {
@@ -98,7 +107,7 @@ fn sans_stack() -> &'static str {
             stack.push_str(&family);
         }
     }
-    Box::leak(stack.into_boxed_str())
+    stack
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
