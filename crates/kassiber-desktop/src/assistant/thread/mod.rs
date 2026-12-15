@@ -79,6 +79,8 @@ pub struct State {
     pub decided: HashMap<String, work::Decided>,
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
+    /// Incremental Markdown parse and table-measurement cache for answers in this thread.
+    pub(super) md_cache: RefCell<md::Cache>,
 }
 
 /// The thread column's laid-out width; before its first layout, the page's or panel's usual one.
