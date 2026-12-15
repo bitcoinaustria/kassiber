@@ -340,9 +340,11 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     if let Some(p) = r.data["pruned"].as_bool() {
         n.pruned = p;
     } else if !n.chose_mode
+        && !active(r.data["stage"].as_str().unwrap_or(""))
         && let Some(gb) = r.data["available_gb"].as_u64()
     {
-        // Too small a drive for a full archive: space-saving is the starting choice.
+        // Too small a drive for a full archive: space-saving is the starting choice. Only on
+        // the stopped configuration screen: a running start keeps the mode it was sent with.
         n.pruned = gb < ARCHIVE_GB;
     }
     let stage = r.data["stage"].as_str().unwrap_or("");
@@ -1544,6 +1546,17 @@ mod tests {
         status(&mut a, 2000);
         assert!(!a.onboarding.node.pruned);
         status(&mut a, 300);
+        assert!(a.onboarding.node.pruned);
+        // A start in progress keeps the mode it was sent with, whatever the drive says now.
+        let (id, ticket) = inject_ticket(&mut a, "ui.node.status", TAG);
+        a.onboarding.node.request = Some(ticket);
+        answer(
+            &mut a,
+            &id,
+            "ui.node.status",
+            json!({"stage":"downloading","available_gb":2000}),
+        );
+        a.pump();
         assert!(a.onboarding.node.pruned);
         // Once the user picks, free space no longer overrides it.
         a.onboarding.node.pruned = false;

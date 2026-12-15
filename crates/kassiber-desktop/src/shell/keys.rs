@@ -10,7 +10,7 @@ fn set_scale(app: &mut App, scale: f32) {
     app.prefs.scale = ((scale * 20.0).round() / 20.0).clamp(0.8, 1.2);
 }
 
-pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let m = ev.mods;
     // ⌘L locks from anywhere; locked, only the passphrase unlocks (the menu item is disabled).
     if ev.is_command('l') && !m.shift {
@@ -18,7 +18,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     if app.locked {
-        return super::overlays::on_lock_key(app, ev);
+        return super::overlays::on_lock_key(app, ev, tx);
     }
     match &ev.key {
         Key::Escape if app.shell.donate_confirm => {

@@ -1412,7 +1412,12 @@ fn auto_prompt(app: &mut App) -> bool {
         }
         return false;
     }
-    if can_use(app) && app.settings.fx.window_focused != Some(false) && !app.lock.submitting {
+    if can_use(app)
+        && app.settings.fx.window_focused != Some(false)
+        && !app.lock.submitting
+        // Already typing a passphrase: no prompt over it.
+        && !app.lock.use_passphrase
+    {
         app.secrets.auto_prompt_pending = false;
         start_touch_unlock(app);
         return true;

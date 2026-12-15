@@ -8,7 +8,9 @@ use rune_kit::{Placement, ScrollBar, ScrollBarStyle};
 use serde_json::Value;
 
 use super::fields::{self as f, Choice, Text, ink, opt};
-use super::model::{self as m, BackendKind, BackendMode, DbMode, Folder, Reach, Strength};
+use super::model::{
+    self as m, BackendKind, BackendMode, DbMode, Folder, Reach, Strength, is_native_locator,
+};
 use super::{BackendRow, Flow, STEPS, Test};
 use crate::app::App;
 use crate::i18n::{Lang, t, tc, tr};
@@ -1774,16 +1776,33 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "onboarding:node.archive"
         }),
         Some(BackendMode::Skip) => t("onboarding:review.sync.valueManual"),
-        Some(BackendMode::Default) => t("onboarding:review.sync.valueDefault"),
+        // The operator chosen on the Sync step (Bitcoin Austria's pair unless another server).
+        Some(BackendMode::Default) => tr(
+            "onboarding:review.sync.valueDefault",
+            &[(
+                "server",
+                &form
+                    .public_server
+                    .and_then(crate::settings::backend::setup_server)
+                    .map_or_else(
+                        || t("onboarding:connections.default.pairOption"),
+                        |p| p.name.to_owned(),
+                    ),
+            )],
+        ),
         _ => fallback(
             &form.backend_name.text,
             "onboarding:review.sync.customFallbackName",
         ),
     };
-    // The address the user typed, under its name; protocol labels stay on the Sync step.
-    let sync_address =
-        (form.backend_mode == Some(BackendMode::Custom) && !managed && !custom_endpoint.is_empty())
-            .then(|| custom_endpoint.clone());
+    // Under the name: the address the user typed (protocol labels stay on the Sync step), or how
+    // a local node reaches the network (over Tor or directly).
+    let sync_address = if managed {
+        Some(app.onboarding.node.peers())
+    } else {
+        (form.backend_mode == Some(BackendMode::Custom) && !custom_endpoint.is_empty())
+            .then(|| custom_endpoint.clone())
+    };
     let sync_note = match form.backend_mode {
         _ if managed && form.folder.has_books() => Some(format!(
             "{} {}",
@@ -1826,9 +1845,28 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     } else {
         sync_note
     };
+    // Liquid servers ride along with the public ones only when asked for.
+    let sync_note = if form.backend_mode == Some(BackendMode::Default)
+        && !kept_servers
+        && form.include_liquid
+    {
+        let liquid = t("onboarding:review.sync.noteLiquid");
+        Some(match sync_note {
+            Some(note) => format!("{note} {liquid}"),
+            None => liquid,
+        })
+    } else {
+        sync_note
+    };
     let kept_ai = form.keeps_assistant();
     let ai_off = offline || form.ai_off;
     let choice = if ai_off { None } else { form.ai_choice() };
+    // A provider address the user entered (native app locators are not addresses).
+    let ai_url = choice
+        .as_ref()
+        .filter(|c| !is_native_locator(&c.base_url))
+        .map(|c| c.base_url.clone())
+        .filter(|u| !u.is_empty());
     let ai_value = match &choice {
         _ if kept_ai => t("onboarding:review.ai.valueKept"),
         _ if offline => t("onboarding:ai.offlineNote"),
@@ -1915,7 +1953,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         ReviewRow {
             area: "ai",
             value: ai_value,
-            address: None,
+            address: ai_url,
             note: choice
                 .as_ref()
                 .filter(|c| c.kind != "local")

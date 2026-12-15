@@ -69,7 +69,7 @@ pub fn touch_first(app: &App) -> bool {
 /// Keys on the lock screen outside the passphrase field: Escape closes the alpha popover, and
 /// text typed while the Touch ID button leads switches to the passphrase, starting it with that
 /// text.
-pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent) -> bool {
+pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     // The title bar's alpha popover closes with Escape here too.
     if ev.key == rune::Key::Escape && app.shell.popup.is_some() {
         app.shell.popup = None;
@@ -90,6 +90,8 @@ pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent) -> bool {
     app.lock.revealed = false;
     app.lock.passphrase = TextEdit::new(s);
     app.lock.passphrase.focused = true;
+    // The field's own key preview is not there yet for this first letter.
+    app.lock.caps_lock = tx.key_modifier_state().caps_lock();
     true
 }
 
@@ -449,7 +451,14 @@ fn passphrase_field(app: &App, tk: &Tk, busy: bool) -> El {
         .disabled(busy)
         .trailing(trailing)
         .on_edit(|a: &mut App| &mut a.lock.passphrase)
-        .on_change(|a: &mut App, _tx: &mut rune::Tx| a.lock.error = None)
+        // Typing is a choice of the passphrase: a Touch ID status arriving meanwhile keeps the
+        // field (and skips the launch prompt) rather than swap the draft away.
+        .on_change(|a: &mut App, _tx: &mut rune::Tx| {
+            a.lock.error = None;
+            if !a.lock.passphrase.text.is_empty() {
+                a.lock.use_passphrase = true;
+            }
+        })
         .on_submit(|a: &mut App, _tx: &mut rune::Tx| unlock(a))
         .build(&k)
         .key("sh-lock-passphrase");

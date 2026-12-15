@@ -597,7 +597,7 @@
     },
     "custom": {
       "title": "Use my own node or server",
-      "description": "Bitcoin Core or your own Electrum server. Only you see your addresses.",
+      "description": "Bitcoin Core or your own Electrum server. Only that server sees your addresses.",
       "tradeoff": "Only that server sees your addresses."
     },
     "skip": {
@@ -751,13 +751,14 @@
     },
     "sync": {
       "valueManual": "Offline",
-      "valueDefault": "Public servers",
+      "valueDefault": "Public servers · {{server}}",
       "customFallbackName": "Your server",
       "noteDefaultLoading": "Loading the server list…",
       "noteCustomProxy": "Routed through your proxy.",
       "valueKept": "Current servers, unchanged",
       "noteAdded": "Added to the current servers.",
-      "noteDefault": "The server operator can see which addresses you check."
+      "noteDefault": "The server operator can see which addresses you check.",
+      "noteLiquid": "Liquid servers are added too."
     },
     "ai": {
       "valueDisabled": "Off",

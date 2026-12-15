@@ -359,7 +359,7 @@
   },
   "frame": {
     "setup": "Setup",
-    "setupConnects": "Während der Einrichtung geht nichts online, außer du testest oder startest eine Node.",
+    "setupConnects": "Während der Einrichtung geht nichts online, außer du testest oder startest einen Node.",
     "return": "Zurück zur Übersicht",
     "later": "Später einrichten",
     "name": "Gib deinen Büchern einen Namen.",
@@ -460,7 +460,7 @@
     "wallets_other": "{{count}} Wallets"
   },
   "node": {
-    "title": "Eine neue Node auf diesem Computer betreiben",
+    "title": "Einen neuen Node auf diesem Computer betreiben",
     "description": "Installiert Bitcoin Core hier. Die erste Synchronisierung kann Tage dauern; du kannst weiterarbeiten.",
     "core": "Bitcoin Core  ·  Mainnet",
     "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
@@ -469,8 +469,8 @@
     "prune": "Alte Blöcke löschen, um Speicherplatz zu sparen",
     "archiveHint": "Behält alle Blöcke. Am besten für viele oder alte Wallets.",
     "prunedHint": "Behält nur neuere Blöcke. Ältere Wallets können einen erneuten Download erfordern; gib daher das tatsächliche Startdatum jeder Wallet an.",
-    "scope": "Nur Programme auf diesem Computer erreichen deine Node.",
-    "manage": "Lokale Node einrichten oder verwalten",
+    "scope": "Nur Programme auf diesem Computer erreichen deinen Node.",
+    "manage": "Lokalen Node einrichten oder verwalten",
     "download": "Herunterladen, prüfen und starten",
     "start": "Bitcoin Core starten",
     "stop": "Stoppen",
@@ -485,7 +485,7 @@
     "finding": "Lokale Nodes werden geprüft …",
     "use": "Mit {{url}} verbinden",
     "detected": "Kassiber verwendet für diese Adresse die gefundenen Core-Zugangsdaten.",
-    "empty": "Keine Mainnet-Node hat geantwortet. Prüfe, ob Core mit aktivierter RPC-Schnittstelle läuft.",
+    "empty": "Kein Mainnet-Node hat geantwortet. Prüfe, ob Core mit aktivierter RPC-Schnittstelle läuft.",
     "detectFailed": "Lokale Nodes konnten nicht geprüft werden. Prüfe den Offline-Modus und die RPC-Einstellungen von Core.",
     "ready": "Bereit zur Installation",
     "downloading": "Bitcoin Core wird heruntergeladen · {{percent}} %",
@@ -496,10 +496,10 @@
     "synced": "Bitcoin Core ist aktuell",
     "stopping": "Bitcoin Core wird beendet …",
     "stopped": "Gestoppt. Deine Core-Daten bleiben auf dem gewählten Laufwerk.",
-    "offline": "Netzwerkzugriff deaktiviert. Geh online, bevor du eine Node startest.",
+    "offline": "Netzwerkzugriff deaktiviert. Geh online, bevor du einen Node startest.",
     "invalid": "Prüfung fehlgeschlagen. Core wurde nicht gestartet. Prüfe die Installationsdateien vor dem nächsten Versuch.",
     "storageError": "Prüfe freien Speicherplatz und Zugriffsrechte für den lokalen Node-Ordner.",
-    "unsupported": "Die verwaltete Installation ist hier nicht verfügbar. Verbinde eine bestehende Node.",
+    "unsupported": "Die verwaltete Installation ist hier nicht verfügbar. Verbinde einen bestehenden Node.",
     "downloadFailed": "Download fehlgeschlagen. Prüfe die Verbindung zu bitcoincore.org und versuche es erneut.",
     "exited": "Core wurde beendet. Prüfe den freien Speicherplatz und ob eine andere Instanz Port 38329 verwendet.",
     "failed": "Die Aktion ist fehlgeschlagen. Prüfe die aktuelle Verbindung und versuche es erneut.",
@@ -517,12 +517,12 @@
     "finishPending": "Du kannst jetzt abschließen und es unter Einstellungen → Bitcoin erneut versuchen.",
     "reviewScope": "Synchronisiere deine Wallets, sobald Core aufgeholt hat.",
     "keptDefault": "Der Standardserver dieses Ordners bleibt unverändert. Wähle direkt beim Node „Wallet hinzufügen“, um Core zu verwenden.",
-    "unknown": "Status von Core unbekannt. Die Node läuft möglicherweise noch.",
+    "unknown": "Status von Core unbekannt. Der Node läuft möglicherweise noch.",
     "checkStatus": "Prüfe den Status erneut oder stoppe Core in der Node-Verwaltung.",
     "import": "Dateien importieren",
     "override": "Speicherbedarf für Pruning prüfen",
     "checkLater": "Du kannst jetzt abschließen und Core unter Einstellungen → Bitcoin prüfen.",
-    "diskRisk": "Der Start kann das Laufwerk füllen und die Prüfung unterbrechen. Gib Speicher frei oder wähle eine andere Node.",
+    "diskRisk": "Der Start kann das Laufwerk füllen und die Prüfung unterbrechen. Gib Speicher frei oder wähle einen anderen Node.",
     "addWallet": "Wallet hinzufügen",
     "addHint": "Füge eine Watch-only-Wallet hinzu, um ihren Verlauf zu prüfen.",
     "wallets": "Zu den Wallets",
@@ -596,8 +596,8 @@
       "pairOption": "Bitcoin Austria"
     },
     "custom": {
-      "title": "Eigene Node oder eigenen Server nutzen",
-      "description": "Bitcoin Core oder dein eigener Electrum-Server. Nur du siehst deine Adressen.",
+      "title": "Eigenen Node oder eigenen Server nutzen",
+      "description": "Bitcoin Core oder dein eigener Electrum-Server. Nur dieser Server sieht deine Adressen.",
       "tradeoff": "Nur dieser Server sieht deine Adressen."
     },
     "skip": {
@@ -751,13 +751,14 @@
     },
     "sync": {
       "valueManual": "Offline",
-      "valueDefault": "Öffentliche Server",
+      "valueDefault": "Öffentliche Server · {{server}}",
       "customFallbackName": "Dein Server",
       "noteDefaultLoading": "Serverliste wird geladen…",
       "noteCustomProxy": "Über deinen Proxy geleitet.",
       "valueKept": "Bisherige Server, unverändert",
       "noteAdded": "Kommt zu den bisherigen Servern hinzu.",
-      "noteDefault": "Der Betreiber sieht, welche Adressen du abfragst."
+      "noteDefault": "Der Betreiber sieht, welche Adressen du abfragst.",
+      "noteLiquid": "Liquid-Server kommen dazu."
     },
     "ai": {
       "valueDisabled": "Aus",
