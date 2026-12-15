@@ -34,6 +34,21 @@ use crate::ui::ic;
 pub use keys::on_key;
 pub use transient::on_leave;
 
+/// Rune treats a zero delay from poll as a request for the next display frame.
+/// Only query the native window during motion. Hidden windows just recheck visibility.
+pub(crate) fn animation_delay(
+    moving: bool,
+    hidden: impl FnOnce() -> bool,
+) -> Option<std::time::Duration> {
+    moving.then(|| {
+        if hidden() {
+            std::time::Duration::from_millis(250)
+        } else {
+            std::time::Duration::ZERO
+        }
+    })
+}
+
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {

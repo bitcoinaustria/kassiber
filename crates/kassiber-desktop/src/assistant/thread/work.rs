@@ -68,6 +68,8 @@ fn ease(p: f64) -> f32 {
 #[derive(Default)]
 pub struct Timing {
     replies: HashMap<String, Watched>,
+    /// Reuse the timeline's classification so waiting for more text costs no frames.
+    loader: bool,
 }
 
 /// One reply as watched.
@@ -273,6 +275,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let a = &mut app.assistant;
     let (messages, th) = (&a.messages, &mut a.thread);
     let timing = &mut th.timing;
+    timing.loader = false;
     if messages.is_empty() {
         let had = !timing.replies.is_empty();
         timing.replies.clear();
@@ -284,11 +287,13 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut ticking = false;
     for m in messages.iter().filter(|m| m.role == Role::Assistant) {
+        timing.loader |= m.tool_calls.iter().any(tool::is_active);
         let streams = streaming(m);
         if !streams && !timing.replies.contains_key(&m.id) {
             continue;
         }
         let w = work(m);
+        timing.loader |= matches!(sign(m, &w), Some(Sign::Loader | Sign::Step));
         let r = timing
             .replies
             .entry(m.id.clone())
@@ -357,10 +362,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Something in a timeline moves at `now`: a step sliding in, a fold easing open or shut.
+/// A loader, a sliding step, a folding timeline or a departing decision needs another frame.
 pub fn moving(app: &App, now: f64) -> bool {
     let leaving = |d: &Decided| (0.0..CARD_OUT).contains(&(now - d.at));
-    app.assistant.thread.decided.values().any(leaving)
+    app.assistant.thread.timing.loader
+        || app.assistant.thread.decided.values().any(leaving)
         || app.assistant.thread.timing.replies.values().any(|r| {
             (0.0..FOLD).contains(&(now - r.since))
                 || r.shown.iter().any(|s| (0.0..STEP_IN).contains(&(now - s)))

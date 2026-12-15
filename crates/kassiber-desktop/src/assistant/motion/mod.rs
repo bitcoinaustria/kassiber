@@ -3,10 +3,9 @@
 //!
 //! Everything drawn here is a pure function of the frame clock (`app.clock`) and a little state
 //! kept on changes (when a figure started drawing), so no
-//! per-frame state is stepped. The poll asks for frames only while something on screen animates,
-//! at most `FRAME` apart; it asks for none while the assistant rests, while the window is hidden
-//! (it looks again every `HIDDEN_RECHECK`) or under Reduce Motion, where every state draws
-//! still.
+//! per-frame state is stepped. The poll asks for each display frame while something on screen
+//! animates. A hidden window only rechecks visibility. The assistant stays still at
+//! rest and under Reduce Motion.
 
 mod dots;
 
@@ -14,15 +13,11 @@ use std::collections::HashMap;
 
 use rune::Tx;
 
-use super::model::{Msg, MsgStatus, Role, ToolCall, ToolStatus};
+use super::model::{Msg, ToolCall, ToolStatus};
 use crate::app::App;
+use crate::shell::animation_delay;
 
 pub use dots::{figure, loader};
-
-/// The frame cadence while something animates: 30 fps.
-pub const FRAME: f64 = 1.0 / 30.0;
-/// While the window is hidden, how often to look whether it shows again.
-const HIDDEN_RECHECK: f64 = 0.25;
 
 /// What the assistant is doing, as its loader shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,8 +61,8 @@ pub fn activity(m: &Msg) -> Kind {
 pub struct State {
     /// When each figure still drawing started (call id → clock).
     figures: HashMap<String, f64>,
-    /// The clock the last animation frame was drawn at.
-    drawn: f64,
+    /// Commit the settled pose once when a fold or slide finishes between frames.
+    moving: bool,
 }
 
 impl State {
@@ -85,15 +80,6 @@ fn thread_shown(app: &App) -> bool {
     super::owns(app.route.path()) || super::assistant_in_view(app)
 }
 
-/// Something in the conversation draws a loader or a figure placeholder.
-fn thread_moves(messages: &[Msg]) -> bool {
-    messages.iter().any(|m| {
-        m.role == Role::Assistant
-            && (matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending)
-                || m.tool_calls.iter().any(running))
-    })
-}
-
 /// Reduce Motion as the view last saw it (the wordmark's poll reads the same flag).
 pub fn reduced(app: &App) -> bool {
     app.shell.marks.reduced_motion()
@@ -101,16 +87,13 @@ pub fn reduced(app: &App) -> bool {
 
 /// Whether anything on screen animates now.
 fn animates(app: &App) -> bool {
-    let now = app.clock;
-    thread_shown(app)
-        && (thread_moves(&app.assistant.messages) || super::thread::work::moving(app, now))
+    !reduced(app) && thread_shown(app) && super::thread::work::moving(app, app.clock)
 }
 
 /// Every frame: notes when the work starts or stops and when figures start drawing, and asks for
 /// the next animation frame while something animates. True when a frame should be drawn.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let now = app.clock;
-    let mut changed = false;
     // Figures start drawing when their call first shows pending.
     let pending: Vec<String> = app
         .assistant
@@ -124,36 +107,19 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     for id in pending {
         figures.entry(id).or_insert(now);
     }
-    let Some(wait) = next_frame(app, now, crate::shell::wordmark::window_hidden) else {
-        return changed;
+    let moving = animates(app);
+    let was_moving = std::mem::replace(&mut app.assistant.motion.moving, moving);
+    let Some(wait) = animation_delay(moving, crate::shell::wordmark::window_hidden) else {
+        return was_moving;
     };
-    if wait == 0.0 {
-        app.assistant.motion.drawn = now;
-        changed = true;
-        tx.wake_after(std::time::Duration::from_secs_f64(FRAME));
-    } else {
-        tx.wake_after(std::time::Duration::from_secs_f64(wait));
-    }
-    changed
-}
-
-/// How long until the next animation frame: None while nothing animates (or under Reduce
-/// Motion, which draws still), `HIDDEN_RECHECK` while the window is hidden, 0 when one is due
-/// now. `hidden` is only asked while something animates.
-fn next_frame(app: &App, now: f64, hidden: impl FnOnce() -> bool) -> Option<f64> {
-    if !animates(app) || reduced(app) {
-        return None;
-    }
-    if hidden() {
-        return Some(HIDDEN_RECHECK);
-    }
-    let due = app.assistant.motion.drawn + FRAME;
-    Some(if now + 1e-4 >= due { 0.0 } else { due - now })
+    tx.wake_after(wait);
+    wait.is_zero()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::model::MsgStatus;
 
     fn runtime(scene: fn(&mut App)) -> rune::Runtime<App> {
         let app = rune::App::new(rune::AppSpec::<App> {
@@ -203,29 +169,36 @@ mod tests {
             0,
             "an idle assistant draws nothing"
         );
-        let now = rt.state.clock;
         assert_eq!(
-            next_frame(&rt.state, now, || false),
+            animation_delay(animates(&rt.state), || false),
             None,
             "and asks for no wake"
         );
     }
 
-    /// While an answer is being prepared the loader draws at most `FRAME` apart; once it ends
-    /// the frames stop.
+    /// Follow the display even if its refresh rate changes while the loader is active.
     #[test]
-    fn work_animates_capped_then_rests() {
+    fn work_follows_display_frames_then_rests() {
         let mut rt = runtime(|a| {
             page(a);
             crate::assistant::synthetic::load_pending(a);
         });
         // The launch's own reads and entrances settle first.
         commits_over(&mut rt, 2.5);
-        let n = commits_over(&mut rt, 1.0);
-        assert!(
-            (20..=40).contains(&n),
-            "about 30 frames a second while working, got {n}"
-        );
+        for hz in [60.0, 120.0, 144.0] {
+            let before = rt.stats.commits;
+            for _ in 0..12 {
+                rt.frame(1.0 / hz);
+            }
+            assert_eq!(rt.stats.commits - before, 12, "loader at {hz} Hz");
+        }
+        rt.update(|a, _| {
+            let m = a.assistant.messages.last_mut().unwrap();
+            m.status = MsgStatus::Streaming;
+            m.content.push_str("Partial answer");
+        });
+        commits_over(&mut rt, 1.0);
+        assert_eq!(commits_over(&mut rt, 0.5), 0, "between text chunks");
         rt.update(|a, _| {
             a.assistant.streaming = false;
             if let Some(m) = a.assistant.messages.last_mut() {
@@ -246,19 +219,18 @@ mod tests {
             crate::assistant::synthetic::load_pending(a);
         });
         rt.frame(1.0 / 60.0);
-        let now = rt.state.clock;
         assert!(
-            next_frame(&rt.state, now, || false).is_some(),
+            animation_delay(animates(&rt.state), || false).is_some(),
             "working animates"
         );
         assert_eq!(
-            next_frame(&rt.state, now, || true),
-            Some(HIDDEN_RECHECK),
+            animation_delay(animates(&rt.state), || true),
+            Some(std::time::Duration::from_millis(250)),
             "a hidden window only looks again now and then"
         );
         rt.state.shell.marks.set_reduced_for_test(true);
         assert_eq!(
-            next_frame(&rt.state, now, || false),
+            animation_delay(animates(&rt.state), || false),
             None,
             "reduced motion asks for no frames"
         );

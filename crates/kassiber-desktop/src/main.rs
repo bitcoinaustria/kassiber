@@ -475,6 +475,14 @@ fn main() {
     // draw with wgpu everywhere (wgpu still uses Metal on macOS). RUNE_GPU_BACKEND overrides.
     .gpu_backend(rune::GpuBackend::Wgpu)
     .compositor(txdetail::graph::gpu::compositor())
+    // Let Rune follow the display for all focused motion. Live input also lifts
+    // the background cap immediately, even over an unfocused window.
+    .unfocused_fps(30.0)
+    .prewarm_effects(
+        rune::PrewarmEffects::ISOLATION
+            | rune::PrewarmEffects::LAYER_BLUR
+            | rune::PrewarmEffects::BACKDROP_BLUR,
+    )
     // Preferences and the window frame survive the launch (`persist`): the frame is sampled
     // through the window's handle and written as the window closes or the app quits.
     .on_window(persist::window::remember_handle)
