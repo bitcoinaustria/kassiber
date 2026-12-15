@@ -190,22 +190,28 @@ buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen centres the wordmark over the app's usual passphrase
-field, with the reveal button, Touch ID when a passphrase is saved for it, and the
-unlock button inside it (a plaintext book gets an Open books button instead). One
-line under the field shows the error, or else the book's own name and whether it is
-encrypted. Open other books sits at the foot of the panel. That action only
-clears the UI session and returns to the start screen; it deletes no books.
-While the native Touch ID prompt is open, the field gives way to a single
-waiting status and Touch ID guidance. Cancelling or failing that prompt restores
-the passphrase field and keyboard focus.
+Inside it the lock screen is one glass card about the book it opens, a little
+above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
+button and a "Use passphrase instead" link; typing anything switches to the
+passphrase too. Otherwise the passphrase field (only the reveal button inside)
+sits over a full-width Unlock button, with "Use Touch ID instead" under it when
+Touch ID can be used; a plaintext book gets an Open books button. One reserved
+line under the button shows a refusal, or a Caps Lock note while the passphrase
+is typed. Open other books and Try the demo sit in a tray along the card's foot,
+the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
+screen and in setup. Open other books only clears the UI session and returns to
+the start screen; it deletes no books. While the native Touch ID prompt is open,
+the Touch ID button shows a spinner and the waiting status. Cancelling the
+prompt leaves the button ready again; a refusal that asks for the passphrase
+brings the field forward.
 
 Touch ID belongs to a book: each encrypted book has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened
-from the switcher; cancelling the prompt just returns to the field, and Forget
+from the switcher; cancelling the prompt returns to the button, and Forget
 in Settings → Lock & encryption removes it. A book never saved offers "Use
-Touch ID next time" under the field once: the next passphrase unlock saves the
+Touch ID next time" under the Unlock button once: the next passphrase unlock saves the
 passphrase if it is switched on, and either way the lock screen does not ask
 that book again (Settings sets it up later). The app remembers which books were
 saved (hashed book keys, `touchIdSaved`), so a saved passphrase that stopped
@@ -224,7 +230,8 @@ It is dimmed behind text and appears nowhere else, never behind book data. The
 lock shows the night side; a refused unlock dims it for a moment. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
 0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
-sits low behind the wizard card's glass and rises a little with each step. Light
+sits low behind the step and rises a little with each step; the step's column
+stays clear of it from the top to just under its content. Light
 mode prints it in muted orange. The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves (at most
 30 frames a second); still frames, hidden windows and reduced motion draw
@@ -244,8 +251,14 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-Setup keeps the step track and actions visible while the form scrolls.
-Completed steps can be revisited. A change from Review returns there as soon
+Setup has no card: the step sits open on the panel in one centred column, with
+Back and Continue in a frosted band along the panel's foot. In windows 1024 pt
+and wider a rail runs down the panel's left like the app's sidebar: the
+wordmark and the steps down a line, each completed one with what was chosen on
+one line under its name. Narrower windows put a
+small wordmark over the column, one thin segment per step, and "Step 3 of 5 ·
+AI" under it. The progress and the actions stay visible while the form scrolls. Completed steps can be revisited from
+either. A change from Review returns there as soon
 as the required answers are complete. The controls lock while creating books.
 
 Sync recommends an existing node and waits for an explicit choice. Users can
@@ -269,17 +282,19 @@ defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
 from the Tor Project. Core downloads over Tor and uses onion peers.
 If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
 through a bundled Tor bridge. The three-minute timeout covers both attempts.
-**Use my Tor** uses an existing service at `127.0.0.1:9050` instead.
-Before first start, **Choose folder…** puts Core data on another disk.
+**Use my own Tor** uses an existing service at `127.0.0.1:9050` instead.
+Before first start, **Change folder…** puts Core data on another disk.
 Stop Core before ejecting. Without the disk, saved history remains readable.
 Reconnect at the same path, use **Check drive**, then start Core.
-Unchecking **Use Tor only for Bitcoin Core** applies
+Switching off **Connect through Tor** applies
 to one start. The next start defaults to Tor again. With managed Core,
 the user can finish setup during the download. The fixed footer keeps installation
 and drive recovery actions visible. **Keep Core running after I quit Kassiber**
 lets this download and node session continue independently. **Start Bitcoin Core
 at sign-in** enables future starts with installed Tor on Linux, macOS and Windows.
-Both default to off. Manage the running session and login item in **Settings →
+Both default to off and sit behind **More options** until a start. The step
+opens without a card: **Disk space** (space-saving or full archive as a radio
+choice, then the folder) and **Privacy** (the Tor switch). Manage the running session and login item in **Settings →
 Bitcoin**. Setup and the first Overview
 show validation progress and a **Manage node** action. An empty book has
 **Import files** while waiting. After validation, **Add wallet** opens the
@@ -300,9 +315,11 @@ on completion. Its key goes to the daemon's keychain store.
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
-[privacy and security](privacy-and-security.md). Review groups connections and
-permissions ahead of books and storage. Update checks and credential migration
-can be changed directly in Review before creating books.
+[privacy and security](privacy-and-security.md). Review lists every choice in
+step order as one open list, each with a plain note on who it reaches. Update
+checks and credential migration can be changed directly in Review before
+creating books. Setup copy avoids protocol and file names: the public server
+choice shows its operator, not its URLs.
 
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
@@ -374,7 +391,7 @@ The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
 yourself. Kassiber never downloads or installs an update on its own.
 
-- **Consent.** Setup shows **Check GitHub for updates** switched on; nothing is
+- **Consent.** Setup shows **Check for updates** switched on; nothing is
   saved or contacted until setup finishes with it still on, and the Review
   step lists it. **Settings → Privacy** turns it on or off. The app reads the
   owner-only `<state-root>/config/update-checks.json` the CLI uses, fails

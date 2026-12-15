@@ -1362,6 +1362,8 @@ fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, TouchError>) {
             if code == "touch_id_passphrase_not_found" {
                 refresh_status(app);
             }
+            // "Unlock once with the passphrase": the field comes forward.
+            app.lock.use_passphrase = true;
             app.lock.error = Some(t("chrome:lock.touchIdNotFound"));
             app.lock.passphrase.focused = true;
         }
@@ -1410,7 +1412,12 @@ fn auto_prompt(app: &mut App) -> bool {
         }
         return false;
     }
-    if can_use(app) && app.settings.fx.window_focused != Some(false) && !app.lock.submitting {
+    if can_use(app)
+        && app.settings.fx.window_focused != Some(false)
+        && !app.lock.submitting
+        // Already typing a passphrase: no prompt over it.
+        && !app.lock.use_passphrase
+    {
         app.secrets.auto_prompt_pending = false;
         start_touch_unlock(app);
         return true;
@@ -1453,9 +1460,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         match r.error_detail["code"].as_str() {
             Some("touch_id_passphrase_not_found") => {
+                // Its words ask for the passphrase: the field comes forward.
+                app.lock.use_passphrase = true;
                 refresh_status(app);
             }
             Some("local_auth_denied") => {
+                app.lock.use_passphrase = true;
                 // The saved passphrase passed Touch ID but no longer opens these books: remove it
                 // instead of offering a known-stale credential on every lock screen; the book
                 // stays `saved`, so the next lock offers to save the current one.
@@ -1712,6 +1722,12 @@ pub const SCENES: &[crate::app::Scene] = &[
             a.secrets.asked.insert(k);
         }
         lock_scene(a);
+    }),
+    // Lock screen, enrolled, after "Use passphrase instead": the field and the way back.
+    ("secrets-lock-enrolled-passphrase", |a| {
+        fake(a, Ok(()), true, true);
+        lock_scene(a);
+        a.lock.use_passphrase = true;
     }),
     // Lock screen after a refused Touch ID attempt.
     ("secrets-lock-refused", |a| {

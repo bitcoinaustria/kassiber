@@ -2873,7 +2873,7 @@ Remaining:
   skip the window cap of `ui::popup::surface_width`; the overview menu's
   separators keep a fixed width and its sub-trigger labels still `grow`;
   `custody/kit.rs` `menu_of` sets `.w` on rows while the surface may now be
-  wider. Still cut outside dropdowns (German): onboarding stepper, AI preset
+  wider. Still cut outside dropdowns (German): AI preset
   cards, journals sort button, overview goal value, assistant picker hints and
   reasoning column. Headless scenes never learn the window size
   (`shell.window_w` stays 0), so window-sized surfaces render at their

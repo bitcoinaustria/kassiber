@@ -43,7 +43,7 @@ is available as an alternate public Liquid Electrum endpoint.
 
 Desktop setup offers four choices. The Sync step waits for an explicit choice.
 
-- **Connect my existing node** is recommended. Enter an Electrum, Fulcrum,
+- **Use my own node or server** is recommended. Enter an Electrum, Fulcrum,
   Esplora or Core endpoint, or press **Find Bitcoin Core on this computer** and
   select a responding mainnet node to reuse its local authentication.
   Electrum testing checks for Bitcoin mainnet with the same proxy and certificate
@@ -51,11 +51,11 @@ Desktop setup offers four choices. The Sync step waits for an explicit choice.
   An incomplete proxy blocks testing and completion. Onion addresses require
   a proxy.
 - **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
-- **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. Its
-  **Bitcoin server** menu can name one public server instead of that
+- **Public servers** enables `mempool` and `fulcrum`. Its
+  **Server** menu can name one public server instead of that
   Bitcoin Austria pair: Blockstream or Emzy Electrum, or the mempool.space
   or Blockstream Explorer API (the presets below marked for setup), each
-  listed by its URL. The chosen server
+  listed by its preset name. The chosen server
   is saved under its preset id and becomes the default; `mempool` and
   `fulcrum` are then recorded as removed. The two Liquid presets join only
   when **Also add Liquid servers** is ticked; otherwise they are recorded
@@ -948,7 +948,7 @@ If you already use managed Core, stop the running node and open
 reuses the selected data folder and watch-only wallets. Sign-in startup
 waits until you install the new version.
 
-**Use Tor only for Bitcoin Core** is checked by default. **Install Tor and
+**Connect through Tor** is on by default. **Install Tor and
 Bitcoin Core** fetches the Tor Expert Bundle directly from
 `archive.torproject.org` first. That server sees your IP. Kassiber checks
 the pinned size and SHA-256 digest, starts a private Tor client, waits for
@@ -967,7 +967,7 @@ checks the cached bundle again before using its Lyrebird helper and bridge
 list. No extra download is needed. The progress display restarts for the
 bridge attempt. This also applies to background and sign-in starts.
 
-To skip the direct Tor download, choose **Use my Tor** with your trusted
+To skip the direct Tor download, choose **Use my own Tor** with your trusted
 local Tor service running on `127.0.0.1:9050`. The SOCKS5 greeting on Start
 checks protocol support and cannot authenticate the service. In both Tor
 modes the installer sends the Core download hostname to Tor. Core restricts automatic
@@ -975,7 +975,7 @@ connections to onion peers, disables DNS seeding and local DNS lookups, and
 routes outbound connections through the same proxy. Initial sync can be
 slower. A proxy failure never enables direct networking. If the private Tor
 client cannot connect within three minutes, Core stays stopped. Retry or
-choose **Use my Tor** if you have a working local Tor service.
+choose **Use my own Tor** if you have a working local Tor service.
 
 Uncheck the box to permit direct download and Bitcoin networking for that
 start only. This exposes your IP to the servers and peers you contact.
@@ -999,7 +999,7 @@ pointing to the directory containing all three bundles.
 
 Choose storage before the first start. The choice sticks for this data directory.
 
-**Choose folder…** selects an existing folder on a trusted local disk, including
+**Change folder…** selects an existing folder on a trusted local disk, including
 an external SSD. Kassiber shows free space for that disk where available.
 On the first verified start it creates a new **Kassiber Bitcoin Core**
 subfolder for blocks, chainstate, indexes and watch-only wallets. Use an
@@ -1023,9 +1023,9 @@ download, a switch to the internal drive or a public server.
   for growth. A wallet birthday before retained history can require downloading
   the chain again. Do not move the birthday forward to bypass a coverage error.
 
-Kassiber shows available space when the filesystem reports it. If an
-archive looks too large and at least 50 GB is free, **Use pruning** changes
-the storage choice without starting Core. Starting with too little space
+Kassiber shows available space when the filesystem reports it. If the
+drive has less than 1 TB free, setup preselects **Space-saving** until the
+user picks a mode; neither choice starts Core. Starting with too little space
 requires explicit risk confirmation. If the estimate is unavailable,
 check free space on the selected drive before starting. Initial
 validation can take days. Core uses a basic block filter index for rescans

@@ -745,6 +745,13 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("alpha", |a| a.shell.toggle(shell::Popup::Alpha)),
     ("locked", |a| a.locked = true),
+    // Typing the passphrase with Caps Lock on: the note under the button.
+    ("locked-caps-lock", |a| {
+        a.locked = true;
+        a.encrypted = true;
+        a.lock.passphrase = rune::TextEdit::new("secret");
+        a.lock.caps_lock = true;
+    }),
     // An unlock attempt while the daemon has not answered yet: the wordmark decrypts again.
     ("locked-attempt", |a| {
         a.locked = true;

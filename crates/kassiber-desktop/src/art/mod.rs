@@ -67,6 +67,8 @@ pub struct State {
     pub content: Option<[f32; 4]>,
     /// The start page's wordmark, headline and buttons, in window points.
     pub hero: Option<[f32; 4]>,
+    /// Setup's step column (scrolled with it), in window points.
+    pub step_column: Option<[f32; 4]>,
     /// Scenes: the elapsed time the sunrise or dim is held at, so a snapshot shows that frame.
     pin: Option<f64>,
     /// Scenes: draw as under Reduce Motion.
@@ -246,6 +248,7 @@ pub fn lock_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
             y: cy,
             rx: (w * 0.3).max(300.0),
             ry: (h * 0.24).max(170.0),
+            column: false,
         }),
         ..Light::night(LOCK_LIFT, ink(tk))
     }
@@ -266,17 +269,34 @@ fn setup_lift(app: &App, now: f64) -> f32 {
     }
 }
 
-/// Setup's limb, low behind the card's glass: the hole is the card's column.
-pub fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
+/// Setup's limb, low behind the step: the step's column is clear of it from the top to just
+/// under its content, so the light never runs behind text and shows beside and below the step.
+fn setup_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Light {
+    let (x0, x1, bottom) = match app.dawn.step_column {
+        Some(r) => (
+            r[0] - origin[0],
+            r[0] - origin[0] + r[2],
+            r[1] - origin[1] + r[3],
+        ),
+        // Before the first layout: the column where `onboarding::view::setup` puts it.
+        None => {
+            let rail = if crate::onboarding::view::rail_shown(app) {
+                crate::onboarding::view::RAIL_W
+            } else {
+                0.0
+            };
+            let c = rail + (w - rail) / 2.0;
+            (c - tk.r(20.0), c + tk.r(20.0), h * 0.6)
+        }
+    };
     Light {
         stars: true,
-        // Over the brand and the card's upper part; the card's lower edge lets the rim through
-        // its glass as a soft band.
         hole: Some(Hole {
-            x: w / 2.0,
-            y: h * 0.42,
-            rx: (w * 0.3).max(320.0),
-            ry: h * 0.5,
+            x: (x0 + x1) / 2.0,
+            y: bottom.min(h),
+            rx: (x1 - x0) / 2.0 + tk.r(1.0),
+            ry: tk.r(6.0),
+            column: true,
         }),
         ..Light::night(setup_lift(app, app.clock), ink(tk))
     }
@@ -286,7 +306,7 @@ pub fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
 /// start page's hero or setup's limb; None for the opened-folder panel.
 pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Option<Light> {
     if setup_step(app).is_some() {
-        return Some(setup_light(app, tk, w, h));
+        return Some(setup_light(app, tk, w, h, origin));
     }
     let o = &app.onboarding;
     if !crate::onboarding::shows(app) || o.import_selection.is_some() {
@@ -299,18 +319,30 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Op
             y: r[1] - origin[1] + r[3] / 2.0,
             rx: (r[2].min(640.0) * 0.75).max(320.0),
             ry: (r[3] * 0.8).max(180.0),
+            column: false,
         },
         None => Hole {
             x: w / 2.0,
             y: h / 2.0,
             rx: w * 0.3,
             ry: h * 0.24,
+            column: false,
         },
     };
     Some(Light {
         hole: Some(hole),
         ..Light::night(START_LIFT, ink(tk))
     })
+}
+
+/// The frost of `glass` without its edge and shadow: for panes flush with the panel (setup's
+/// rail and foot), which carry their own hairline.
+pub fn veil(tk: &Tk, e: El) -> El {
+    if tk.dark {
+        e.frost(rune::color::hex("#101010").expect("hex").alpha(0.74), 20.0)
+    } else {
+        e.frost(Color::WHITE.alpha(0.74), 20.0)
+    }
 }
 
 /// Glass over the light: `base` tinted at `tint` (dark; light mode is white at least 0.72) over
@@ -395,7 +427,7 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
     if opacity <= 0.0 {
         return None;
     }
-    const MARK_CELL: f32 = 4.0;
+    const MARK_CELL: f32 = crate::shell::overlays::LOCK_MARK_CELL;
     let mark_w = crate::shell::wordmark::COLUMNS as f32 * MARK_CELL;
     let mark_h = crate::shell::wordmark::ROWS as f32 * MARK_CELL;
     let (mx, my) = match app.dawn.mark {
