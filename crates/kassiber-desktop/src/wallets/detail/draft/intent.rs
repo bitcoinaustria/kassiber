@@ -13,6 +13,7 @@ pub(super) struct Payee {
     // Display only. The accepted sat amount is fixed until manually changed.
     pub conversion: Option<Value>,
     pub label: TextEdit,
+    pub own: Option<Value>,
     pub validated: String,
 }
 
@@ -28,6 +29,7 @@ pub(super) struct Payment {
     next_id: u64,
     pub btc: bool,
     pub max: bool,
+    pub self_spend: bool,
     pub deduct: Option<u64>,
     pub rate: TextEdit,
     pub fixed: TextEdit,
@@ -44,6 +46,7 @@ impl Default for Payment {
             next_id: 1,
             btc: false,
             max: false,
+            self_spend: false,
             deduct: None,
             rate: TextEdit::new("2"),
             fixed: TextEdit::default(),
@@ -150,7 +153,7 @@ impl Payment {
     }
 
     pub fn append(&mut self) -> Option<u64> {
-        if self.max || self.payees.len() >= MAX_RECIPIENTS {
+        if self.max || self.self_spend || self.payees.len() >= MAX_RECIPIENTS {
             return None;
         }
         let id = self.next_id;
@@ -170,6 +173,7 @@ impl Payment {
             self.next_id += 1;
         }
         self.max = false;
+        self.self_spend = false;
     }
 
     pub fn remove(&mut self, id: u64) {
@@ -289,6 +293,12 @@ impl Payment {
         if !self.height.text.trim().is_empty() {
             args["lock_height"] = json!(self.lock_height()?);
         }
+        if self.self_spend {
+            if self.payees.len() != 1 || self.max || self.deduct.is_some() || self.bump.is_some() {
+                return None;
+            }
+            args["self_spend"] = json!(true);
+        }
         if self.no_rbf {
             args["rbf"] = json!(false);
         }
@@ -335,6 +345,7 @@ impl Payment {
     pub fn restore(review: &Value) -> Option<Self> {
         let mut payment = Self {
             max: review["send_max"] == true,
+            self_spend: review["self_spend"].is_object(),
             no_rbf: review["rbf"] == false,
             height: TextEdit::new(
                 review["lock_height"]
@@ -436,6 +447,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restore_self_spend_rebuilds_only_the_external_payment() {
+        let r = json!({"recipient":"a","amount_sat":10000,"sat_vb":2,"self_spend":{"index":0,"amount_sat":10000,"address":"mine"}});
+        let p = Payment::restore(&r).unwrap();
+        assert_eq!(
+            p.fields("w").unwrap(),
+            json!({"wallet":"w","recipient":"a","amount_sat":"10000","sat_vb":"2","self_spend":true})
+        );
+    }
     #[test]
     fn deduct_restores_gross_and_follows_the_recipient() {
         let review = json!({"recipients":[{"recipient":"a","amount_sat":1000},{"recipient":"b","amount_sat":2000}],"fee_sat":210,"subtract_fee_from":1,"rate_tenths":23});

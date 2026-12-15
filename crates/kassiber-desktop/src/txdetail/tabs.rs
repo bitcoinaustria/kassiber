@@ -260,7 +260,9 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             note,
         ));
     }
-    body = body.key("txd-details-grid");
+    body = body
+        .key("txd-details-grid")
+        .children(super::hex::view(app, tk, o));
     let _ = layer;
     col()
         .w_full()

@@ -10,10 +10,7 @@ use crate::{
         self,
         button::{Size, Variant, button},
     },
-    wallets::{
-        self,
-        detail::{accelerate_transaction, sats},
-    },
+    wallets::{self, detail::accelerate_transaction},
 };
 use rune::{El, row, text};
 use serde_json::{Value, json};
@@ -107,8 +104,10 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     if !o.bump.ticket.as_ref().is_some_and(|t| t.answers(a)) {
         return;
     }
-    let current =
-        o.bump.generation == a.book_generation && identity(a, o).as_ref() == Some(&o.bump.source);
+    let serial = o.serial;
+    let current = !o.saving
+        && o.bump.generation == a.book_generation
+        && identity(a, o).as_ref() == Some(&o.bump.source);
     let s = &mut a.detail.open.as_mut().unwrap().bump;
     s.ticket = None;
     if !current {
@@ -120,6 +119,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         && r.data["fee_bump"] == s.source
         && r.data["wallet"].is_string()
         && r.data["network"].is_string()
+        && r.data.get("cancel").is_none()
         && r.data.get("psbt").is_none()
         && r.data.get("review_id").is_none()
         && r.data["parent_vbytes"]
@@ -132,6 +132,9 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             s.message = Some("connections:bump.noOptions");
         } else {
             s.data = r.data.clone();
+            if replaceable(&s.data) && available(&s.data["rbf"]) {
+                begin(a, serial, false);
+            }
         }
     } else if r.error_detail["code"] == "draft_queued" {
         s.message = Some("connections:bump.queued");
@@ -149,6 +152,10 @@ fn current(a: &App, serial: u64) -> Option<&State> {
         && s.data["fee_bump"] == s.source
         && !o.saving)
         .then_some(s)
+}
+
+fn replaceable(v: &Value) -> bool {
+    v["rbf"]["change_sat"].is_u64() || v["rbf"]["can_add"] == true
 }
 
 fn available(option: &Value) -> bool {
@@ -193,10 +200,15 @@ fn begin(a: &mut App, serial: u64, cancel: bool) {
     if cancel {
         data["cancel"] = json!(true);
     }
-    if !accelerate_transaction(a, &data, None)
-        && let Some(o) = &mut a.detail.open
+    let opened = accelerate_transaction(a, &data, None);
+    if let Some(o) = &mut a.detail.open
+        && o.serial == serial
     {
-        o.bump.message = Some("connections:bump.busy");
+        if opened {
+            o.bump = State::default();
+        } else {
+            o.bump.message = Some("connections:bump.busy");
+        }
     }
 }
 
@@ -233,45 +245,25 @@ pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
                         .grow(1.),
                 ),
         );
-        if s.data.is_null() {
-            return Some(panel);
-        }
+        return Some(panel);
     }
     let s = current(a, serial)?;
     let v = &s.data;
-    let replace =
-        v["rbf"].is_object() && (v["rbf"]["change_sat"].is_u64() || v["rbf"]["can_add"] == true);
-    let size = v["parent_vbytes"].as_u64()?;
-    let fee = v["parent_fee_sat"].as_u64()?;
-    let value = sats(fee);
-    let tenths = fee
-        .checked_mul(10)?
-        .checked_add(size / 2)?
-        .checked_div(size)?;
-    let rate = crate::format::decimal_input(&format!("{}.{:01}", tenths / 10, tenths % 10));
-    let mut actions = row().w_full().center_y().gap(tk.r(0.4)).flex_wrap().child(
-        text(format!("{value} · {size} vB · {rate} sat/vB"))
-            .font(tk.txs(480.).mono())
-            .color(tk.muted_fg),
-    );
-    panel = panel.children(reserved(tk, &v["rbf"], "connections:bump.replace"));
-    if replace && available(&v["rbf"]) {
-        actions = actions.child(
-            button(
-                tk,
-                "txd-rbf",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::REFRESH_CW),
-                &t("connections:bump.replace"),
-                true,
-            )
-            .help(t("connections:bump.replaceHelp"))
-            .on_press(move |a: &mut App| begin(a, serial, false)),
-        );
+    if !available(&v["rbf"]) {
+        return Some(panel.children(reserved(tk, &v["rbf"], "connections:bump.replace")));
     }
-    if available(&v["rbf"]) {
-        actions = actions.child(
+    // Some parents can only be cancelled. A speed-up must never
+    // silently replace the recipient with our own wallet.
+    if !replaceable(v) {
+        let actions = row().w_full().center_y().gap(tk.r(0.4)).flex_wrap().child(
+            text(t("connections:bump.noOptions"))
+                .font(tk.tsm(440.))
+                .color(tk.muted_fg)
+                .wrap()
+                .grow(1.)
+                .min_w(0.),
+        );
+        let actions = actions.child(
             button(
                 tk,
                 "txd-rbf-cancel",
@@ -284,8 +276,9 @@ pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
             .help(t("connections:advanced.cancelHelp"))
             .on_press(move |a: &mut App| begin(a, serial, true)),
         );
+        return Some(panel.child(actions));
     }
-    Some(panel.child(actions))
+    None
 }
 
 pub(super) fn scene(a: &mut App) {
@@ -452,7 +445,8 @@ mod tests {
         assert!(current(&a, serial).is_none());
         answer(&mut a, &new_id, KIND, data);
         a.pump();
-        assert!(current(&a, serial).is_some());
+        assert!(wallets::focused(&a));
+        assert_eq!(a.route.path(), "/connections/w");
         assert!(a.read(KIND).is_none());
         crate::txdetail::proposal_changed(&mut a);
         assert!(current(&a, serial).is_none());
@@ -489,6 +483,9 @@ mod tests {
             "id",
             "txid",
             "unexpected_psbt",
+            "unexpected_cancel",
+            "saving",
+            "cancel_only",
             "reserved",
             "confirmed",
         ] {
@@ -505,6 +502,9 @@ mod tests {
                 "new_tab" => o.bump = State::default(),
                 "id" => o.record.as_mut().unwrap()["id"] = json!("other"),
                 "txid" => data["fee_bump"]["txid"] = json!("de".repeat(32)),
+                "unexpected_cancel" => data["cancel"] = json!(true),
+                "cancel_only" => data["rbf"]["change_sat"] = Value::Null,
+                "saving" => o.saving = true,
                 "unexpected_psbt" => data["psbt"] = json!([1]),
                 "reserved" => data["rbf"]["reserved_by"] = json!(["aa".repeat(32)]),
                 "confirmed" => o.record.as_mut().unwrap()["conf"] = json!(1),
@@ -513,9 +513,9 @@ mod tests {
             answer(&mut a, &id, KIND, data);
             a.pump();
             assert!(a.read(KIND).is_none());
-            begin(&mut a, serial + 1, false);
-            assert_eq!(a.route.path(), "/transactions");
-            begin(&mut a, serial, false);
+            if case != "match" {
+                assert_eq!(a.route.path(), "/transactions", "{case}");
+            }
             assert_eq!(wallets::focused(&a), case == "match", "{case}");
             assert_eq!(a.detail.open.as_ref().unwrap().serial, serial);
             if case == "match" {

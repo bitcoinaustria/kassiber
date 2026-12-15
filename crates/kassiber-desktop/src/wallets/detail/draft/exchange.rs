@@ -31,6 +31,7 @@ pub(super) enum Format {
 pub(super) enum Destination {
     File(PathBuf, Format),
     Clipboard,
+    PreviewTransaction,
     Qr,
     Ur,
 }
@@ -74,18 +75,7 @@ impl Format {
                 }
                 pdf
             }
-            Self::Transaction => {
-                let hex = review["transaction_hex"].as_str()?;
-                let tx: bitcoin::Transaction =
-                    bitcoin::consensus::deserialize(&Vec::from_hex(hex).ok()?).ok()?;
-                if tx.input.is_empty()
-                    || tx.input.iter().any(|i| i.witness.is_empty())
-                    || review["txid"] != tx.compute_txid().to_string()
-                {
-                    return None;
-                }
-                hex.as_bytes().to_vec()
-            }
+            Self::Transaction => transaction_hex::validated(review)?.0.as_bytes().to_vec(),
         })
     }
 }
@@ -146,6 +136,9 @@ pub(super) fn deliver(a: &mut App, destination: Destination, review: &Value) {
         return;
     };
     match destination {
+        Destination::PreviewTransaction => {
+            transaction_hex::show(a, review);
+        }
         Destination::Clipboard => {
             if f.exporting {
                 f.copy_pending = Some(zeroize::Zeroizing::new(STANDARD.encode(bytes)));

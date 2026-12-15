@@ -51,7 +51,8 @@ impl Proposal {
         for (i, dest) in dests.iter().enumerate() {
             let sats = dest["amount_sat"].as_u64()?;
             paid = paid.checked_add(sats)?;
-            let owned = r["wallet_outputs"][i] == true;
+            let index = if r["self_spend"]["index"] == 0 { 1 } else { i };
+            let owned = r["wallet_outputs"][index] == true;
             let mut out = node(
                 format!("payee-{i}"),
                 if owned { "owned_destination" } else { "output" },
@@ -61,10 +62,26 @@ impl Proposal {
             out.address = Some(dest["recipient"].as_str()?.to_owned());
             payload.outputs.push(out);
         }
+        if paid != r["amount_sat"].as_u64()? {
+            return None;
+        }
+        if let Some(own) = r.get("self_spend") {
+            let index = usize::try_from(own["index"].as_u64()?).ok()?;
+            if index > 1
+                || dests.len() != 1
+                || r["wallet_outputs"][index] != true
+                || own["amount_sat"] != paid
+            {
+                return None;
+            }
+            let mut out = node("self-spend".into(), "owned_destination", paid, true);
+            out.address = Some(own["address"].as_str()?.to_owned());
+            payload.outputs.insert(index, out);
+            paid = paid.checked_add(paid)?;
+        }
         let change = r["change_sat"].as_u64()?;
         let fee = r["fee_sat"].as_u64()?;
-        if paid != r["amount_sat"].as_u64()? || paid.checked_add(change)?.checked_add(fee)? != total
-        {
+        if paid.checked_add(change)?.checked_add(fee)? != total {
             return None;
         }
         fold(&mut payload.inputs, model::Side::Input);

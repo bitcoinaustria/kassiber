@@ -1216,7 +1216,7 @@
     "silentPaymentsScanPathPlaceholder": "/silent-payments/scan",
     "silentPaymentsScannerConfigHint": "Gib eine Scanner-Datei auf diesem Gerät oder einen Scan-Pfad auf diesem Backend an. Gespeicherte Pfade bleiben verborgen; ein leeres Feld behält sie.",
     "infraOwnerLabel": "Wer es betreibt",
-    "infraOwnerHint": "Ändert nur, wie die Privatsphäre-Übersicht es kennzeichnet.",
+    "infraOwnerHint": "Bestimmt die Kennzeichnung in der Privatsphäre-Übersicht. Nur eigene Electrum-Server können fehlende Rohdaten für die Hex-Ansicht liefern.",
     "infraOwnerMine": "Ich",
     "infraOwnerThirdParty": "Jemand anderes",
     "optionsTitle": "Optionen",

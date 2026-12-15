@@ -153,8 +153,9 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     };
     // Pending (no confirmation time yet) is not a review item and blocks no report: it gets its
     // own quiet row instead of counting as "needs review".
-    let review = n("review") + n("failed");
-    let pending = n("pending");
+    let waiting = n("awaitingConfirmation").min(n("review"));
+    let review = n("review") - waiting + n("failed");
+    let pending = n("pending") + waiting;
     let missing: f64 = ["incoming", "outgoing", "transfers", "swaps"]
         .iter()
         .map(|k| {

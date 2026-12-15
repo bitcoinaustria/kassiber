@@ -10,9 +10,12 @@ pub(super) struct State {
     pub(super) open: Option<u64>,
     pub(super) search: TextEdit,
     pub(super) pending: Option<Lookup>,
+    pub(super) checking: Option<u64>,
+    pub(super) displayed: bool,
 }
 pub(super) struct Lookup {
     ticket: Ticket,
+    device: Option<usb::Device>,
     row: u64,
     previous: String,
     target: String,
@@ -66,6 +69,7 @@ fn choose(a: &mut App, id: u64, target: &str) {
         f.own.open = None;
         f.error = None;
         f.own.pending = Some(Lookup {
+            device: None,
             ticket,
             row: id,
             previous,
@@ -93,11 +97,60 @@ pub(super) fn consolidate(a: &mut App) {
     let ticket = a.send_ticket(pro::POLICY, json!({"wallet":c.id}), TAG);
     if let Some(f) = &mut a.wallets.detail.draft {
         f.own.pending = Some(Lookup {
+            device: None,
             ticket,
             row: 0,
             previous: String::new(),
             target: c.id,
             network,
+        });
+    }
+}
+pub(super) fn matching(dest: &intent::Payee) -> Option<&Value> {
+    let own = dest.own.as_ref()?;
+    let raw = dest.address.text.trim();
+    let normalized = crate::ui::address::ungroup(raw);
+    (own["address"] == normalized.as_deref().unwrap_or(raw)).then_some(own)
+}
+
+pub(super) fn display(a: &mut App, model: usb::Device) {
+    if !quote::composing(a) || !model.can_display() {
+        return;
+    }
+    let Some(f) = &a.wallets.detail.draft else {
+        return;
+    };
+    let Some(id) = f.own.checking else { return };
+    let Some(row) = f.payment.payees.iter().find(|r| r.id == id) else {
+        return;
+    };
+    let Some(v) = matching(row) else { return };
+    let Some(peer) = targets(a)
+        .into_iter()
+        .find(|c| v["wallet"] == c.id && c.network.as_deref() == v["network"].as_str())
+    else {
+        return;
+    };
+    if f.own.pending.is_some()
+        || f.usb.is_some()
+        || v["device_display"] != true
+        || !receive::valid(v)
+    {
+        return;
+    }
+    let previous = row.address.text.clone();
+    let args = json!({"wallet":peer.id,"network":v["network"],"index":v["index"],"receive_index":v["index"],"display_address":v["address"]});
+    let ticket = a.send_ticket(pro::POLICY, args, TAG);
+    if let Some(f) = &mut a.wallets.detail.draft {
+        f.error = None;
+        f.own.displayed = false;
+        f.own.pending = Some(Lookup {
+            ticket,
+            device: Some(model),
+            row: id,
+            previous,
+            target: peer.id,
+            network: peer.network.unwrap_or_default(),
         });
     }
 }
@@ -121,8 +174,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
         && v["network"] == p.network
         && v["branch"] == 0
         && v["inspected"] != true
-        && v.get("accounts").is_none()
-        && v.get("policy").is_none()
+        && (p.device.is_some() || (v.get("accounts").is_none() && v.get("policy").is_none()))
         && receive::valid(v)
         && (consolidate
             || targets(a)
@@ -133,9 +185,45 @@ pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
         && let Some(dest) = f.payment.row(p.row)
         && dest.address.text == p.previous
     {
+        if let Some(model) = p.device {
+            if valid
+                && f.own.checking == Some(p.row)
+                && f.usb.is_none()
+                && matching(dest).is_some_and(|old| {
+                    [
+                        "wallet",
+                        "network",
+                        "address",
+                        "branch",
+                        "index",
+                        "path",
+                        "required",
+                        "total",
+                        "device_display",
+                    ]
+                    .iter()
+                    .all(|key| old[*key] == v[*key])
+                })
+                && let Some(check) = usb::Receive::from_review(v, model)
+            {
+                f.usb = Some(usb::Job::start(
+                    model,
+                    &p.network,
+                    usb::Action::Display(check),
+                ));
+            } else {
+                f.error = Some(t("connections:draft.receiveError"));
+            }
+            return true;
+        }
         if valid && let Some(address) = v["address"].as_str() {
             dest.address = TextEdit::new(address);
             dest.validated.clear();
+            dest.own = Some(v.clone());
+            f.own.open = None;
+            f.own.checking = None;
+            f.own.displayed = false;
+            f.quote = Default::default();
             if consolidate
                 && dest.amount.text.is_empty()
                 && f.payment.payees.len() == 1
@@ -214,10 +302,83 @@ pub(super) fn picker(a: &App, tk: &Tk, f: &Form, id: u64, field: El) -> El {
             .child(scan)
             .children((!peers.is_empty() || loading).then_some(toggle)),
     );
+    if f.scan_recipient == Some(id)
+        && let Some(scan) = &f.scan
+    {
+        return col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(field)
+            .child(scan.panel(tk))
+            .child(page::return_button(tk, "scan-address-back"));
+    }
     if let Some(request) = invoice::panel(tk, f, id, raw, &network) {
         return col().w_full().gap(tk.r(0.4)).child(field).child(request);
     }
     if !open {
+        if let Some(v) = matching(dest)
+            && let Some(peer) = peers
+                .iter()
+                .find(|c| v["wallet"] == c.id && v["network"] == network)
+        {
+            let path = v["path"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{} 0 / {}", t("connections:draft.branch"), v["index"]));
+            let mut line = row().w_full().center_y().gap(tk.r(0.45)).child(
+                text(format!("{} · {path}", peer.label))
+                    .font(tk.tsm(500.).mono())
+                    .color(tk.muted_fg)
+                    .grow(1.)
+                    .min_w(0.)
+                    .wrap(),
+            );
+            let check = f.own.checking == Some(id);
+            if v["device_display"] == true {
+                line = line.child(
+                    crate::ui::icon_button(
+                        tk,
+                        &format!("wd-own-check-{id}"),
+                        &I::SHIELD_CHECK,
+                        &t("connections:draft.showDevice"),
+                    )
+                    .disabled(f.own.pending.is_some())
+                    .on_press(move |a: &mut App| {
+                        if quote::composing(a)
+                            && let Some(f) = &mut a.wallets.detail.draft
+                            && f.own.pending.is_none()
+                        {
+                            f.own.checking = (!check).then_some(id);
+                            f.own.displayed = false;
+                        }
+                    }),
+                );
+            }
+            let mut content = col().w_full().gap(tk.r(0.4)).child(field).child(line);
+            if check && v["device_display"] == true {
+                if loading {
+                    return content.child(ui::helper(tk, &t("connections:draft.loadingAddress")));
+                }
+                let mut devices = row().w_full().flex_wrap().gap(tk.r(0.5));
+                for model in [
+                    usb::Device::Ledger,
+                    usb::Device::BitBox,
+                    usb::Device::Trezor,
+                ] {
+                    if model.can_display() {
+                        devices = devices.child(receive::device_button(a, tk, model, false));
+                    }
+                }
+                content = content.child(devices);
+                if v["total"] != 1 {
+                    content = content.child(ui::helper(tk, &t("connections:draft.usbPrivacy")));
+                }
+                if f.own.displayed {
+                    content = content.child(ui::helper(tk, &t("connections:draft.displayed")));
+                }
+            }
+            return content;
+        }
         return field;
     }
     let mut list = ui::card(tk).padding(tk.r(0.4)).gap(tk.r(0.25));
@@ -311,6 +472,7 @@ mod tests {
             let dest = &mut f.payment.payees[0];
             dest.address = TextEdit::new(if case == "edited" { "new" } else { "" });
             f.own.pending = Some(Lookup {
+                device: None,
                 ticket,
                 row: 0,
                 previous: String::new(),
@@ -325,10 +487,38 @@ mod tests {
             if case == "change" {
                 data["branch"] = json!(1);
             }
-            answer(&mut a, &id, pro::POLICY, data);
+            data["path"] = json!("m/84'/1'/0'/0/4");
+            data["device_display"] = json!(true);
+            answer(&mut a, &id, pro::POLICY, data.clone());
             a.pump();
             let f = a.wallets.detail.draft.as_ref().unwrap();
             assert!(f.own.pending.is_none());
+            assert_eq!(matching(&f.payment.payees[0]).is_some(), case == "ok");
+            assert!(f.usb.is_none());
+            if case == "ok" {
+                assert_eq!(
+                    matching(&f.payment.payees[0]).unwrap()["path"],
+                    data["path"]
+                );
+                let (id, ticket) = inject_ticket(&mut a, pro::POLICY, TAG);
+                let f = a.wallets.detail.draft.as_mut().unwrap();
+                f.own.checking = Some(0);
+                f.own.pending = Some(Lookup {
+                    ticket,
+                    device: Some(usb::Device::Ledger),
+                    target: "peer".into(),
+                    row: 0,
+                    previous: address.into(),
+                    network: "signet".into(),
+                });
+                f.payment.payees[0].address = TextEdit::new("edited");
+                answer(&mut a, &id, pro::POLICY, data);
+                a.pump();
+                let f = a.wallets.detail.draft.as_ref().unwrap();
+                assert!(matching(&f.payment.payees[0]).is_none());
+                assert!(f.usb.is_none() && f.own.pending.is_none() && !f.own.displayed);
+                continue;
+            }
             assert_eq!(
                 f.payment.payees[0].address.text,
                 match case {

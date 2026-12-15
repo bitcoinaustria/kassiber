@@ -23,6 +23,7 @@ pub(super) mod queue;
 mod receive;
 mod safety;
 mod slider;
+mod transaction_hex;
 use super::ui;
 pub(super) use super::{sats, write_new};
 use crate::app::{App, Reply, Ticket, ToastTone};
@@ -99,6 +100,8 @@ pub(super) struct Form {
     source: Option<Value>,
     message: Option<message::State>,
     choosing: bool,
+    replacement: Option<Value>,
+    before_max: Option<&'static str>,
     automatic: Option<&'static str>,
     show_auto_inputs: bool,
     fee_open: bool,
@@ -127,6 +130,7 @@ pub(super) struct Form {
     peer: Option<peer::Panel>,
     more_formats: bool,
     clear_restriction: bool,
+    transaction_hex: Option<transaction_hex::Preview>,
     copy_pending: Option<zeroize::Zeroizing<String>>,
     details: bool,
     graph_open: Option<bool>,
@@ -215,6 +219,7 @@ fn edit(a: &mut App) {
         f.graph_open = None;
         f.quote = quote::Quote::default();
         f.exporting = false;
+        f.transaction_hex = None;
         f.copy_pending = None;
         f.qr = None;
         f.target = None;
@@ -438,6 +443,7 @@ fn leave(a: &mut App, how: Leave) {
         f.target = None;
         f.qr = None;
         f.exporting = false;
+        f.transaction_hex = None;
         f.copy_pending = None;
         f.error = None;
         return;
@@ -557,7 +563,8 @@ fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
         return;
     }
     if matches!(action, Action::Review)
-        && (f.own.pending.is_some()
+        && (f.scan.is_some()
+            || f.own.pending.is_some()
             || f.automatic.is_some()
                 && quote::current(f, &d.wallet).is_none_or(|q| q.view.is_none()))
     {
@@ -660,7 +667,14 @@ fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
                 queue::send(a, more, queue::Action::Save(f.serial));
                 return;
             }
-            Action::Save(Destination::File(_, Format::Transaction)) => {
+            Action::Save(
+                Destination::PreviewTransaction | Destination::File(_, Format::Transaction),
+            ) => {
+                if matches!(action, Action::Save(Destination::PreviewTransaction))
+                    && (!payment_active(a) || has_panel(f))
+                {
+                    return;
+                }
                 if f.step() != 3 || !r["txid"].is_string() || more["previous"].is_null() {
                     return;
                 }
@@ -719,6 +733,7 @@ fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
             f.privacy_failed = false;
             return;
         }
+        f.transaction_hex = None;
         f.pending = Some(ticket);
         f.pending_large_fee = pending_large_fee;
         f.quote = quote::Quote::default();
@@ -802,6 +817,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
                 if let Ok(raw) = String::from_utf8(bytes)
                     && let Some(row) = f.payment.row(id)
                 {
+                    row.own = None;
                     row.address = TextEdit::new(raw);
                     row.validated.clear();
                 }
@@ -841,6 +857,9 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
                 message::verify(a, proof)
             }
             _ if f.message.is_some() => f.error = Some(t("connections:pro.usbError")),
+            usb::Output::Displayed if f.own.checking.is_some() && f.review.is_none() => {
+                f.own.displayed = true
+            }
             usb::Output::Displayed if f.receiving => f.receive.displayed = true,
             _ if f.receiving => f.error = Some(t("connections:draft.displayFailed")),
             usb::Output::Signed(bytes) if bytes.len() <= 128 * 1024 => {
@@ -1038,6 +1057,23 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         .review
         .as_ref()
         .is_none_or(|v| v["review_id"] == r.data["review_id"]);
+    if matches!(
+        path,
+        Some(Destination::PreviewTransaction | Destination::File(_, Format::Transaction))
+    ) && (r.kind != "ui.wallets.signatures"
+        || r.error.is_some()
+        || !same_inputs(f, &r.data)
+        || f.step() != 3
+        || !r.data["review_id"].is_string()
+        || f.review.as_ref().is_none_or(|current| {
+            ["review_id", "txid", "signed_by", "wallet", "network"]
+                .iter()
+                .any(|k| current[*k] != r.data[*k])
+        }))
+    {
+        f.error = Some(t("connections:draft.writeError"));
+        return;
+    }
     if matches!(path, Some(Destination::File(_, Format::Pdf)))
         && (r.error.is_some() || !matches_review || !r.data["pdf"].is_string())
     {

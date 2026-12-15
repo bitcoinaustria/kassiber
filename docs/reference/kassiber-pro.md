@@ -390,7 +390,7 @@ action. Narrow windows put the preview below the form and keep the total
 debit and review action in the bottom bar. Editing a transaction hides its
 previous total and graph until a matching local preview is available.
 Expand **Network fee** for fee options and mempool estimates. Open
-**Coin control and options** to inspect inputs, RBF signalling and spending rules.
+**Coin control and options** to inspect inputs and spending rules.
 During signing, wide windows show keys, USB devices and PSBT exchange
 beside the transaction details. Narrow windows show signing options first.
 The bottom action bar stays in view while you scroll.
@@ -403,9 +403,26 @@ The bottom action bar stays in view while you scroll.
   strings. Use the scan icon in the address field for a QR code.
   The wallet icon (**My wallets**) fills the unused receive
   address of another configured Bitcoin descriptor on the same network
-  from its local sync. Check the full destination before signing.
+  from its local sync. The field shows the destination wallet and shared
+  derivation path, or branch and index when origins differ. The shield
+  offers a separate address display on supported devices. Compare the
+  full address before signing. After wallet sync, the existing
+  [custody rules](custody-resolution.md#automatic-evidence-and-remaining-boundaries)
+  recognize exact observations of the same transfer in both wallets.
+  Selecting a destination or submitting a payment alone cannot establish
+  a transfer.
   **Add recipient** creates another recipient. **Import** opens the batch importer.
-  **Max** sends manually selected inputs less the fee to one recipient.
+  **Max** selects all available confirmed coins across the picker pages
+  and displays the net payment after the local fee calculation. It preserves
+  a manual selection. Locked and reserved coins stay unavailable. If the
+  loaded inventory is incomplete or exceeds 128 inputs, select coins manually.
+- **Efficiency** pays the recipient and returns change. **Privacy** adds
+  an equal payment to a fresh internal address of the same script type.
+  Both internal addresses are reserved while queued. The preview separates
+  the payment, self-payment, change and fee. Only the payment and fee count
+  toward the displayed debit. This costs more and does not guarantee
+  anonymity. Use it for one fixed payment with fees paid on top. Coin
+  selection remains independently adjustable.
 - By default the sender pays the fee on top of the entered amount.
   Under **Network fee**, choose **Subtract network fee from amount**
   to deduct it from the recipient's payout. With multiple recipients the
@@ -453,9 +470,8 @@ The bottom action bar stays in view while you scroll.
   sats for one recipient or a CPFP child and 10,000,000 sats for a batch.
   The fee must also stay within 10% of the amount sent and 100 sat/vB
   using the conservative signed size. A device may have stricter rules.
-  Each signature commits to one transaction. RBF signalling
-  is on by default. Turning it off cannot guarantee that an unconfirmed
-  transaction will never be replaced.
+  Each signature commits to one transaction. New payments signal RBF
+  automatically. Previously reviewed transactions keep their sequence.
 - **Preview.** With valid fields and selected inputs, BDK calculates the
   transaction locally. Expand **Transaction graph** below the total to see
   inputs, change and the same flow as in transaction detail. The graph
@@ -481,8 +497,11 @@ and are unavailable offline. Editing the transaction makes no requests.
 
 For an unconfirmed outgoing Bitcoin transaction, open **Transactions**
 and select the speedometer in the transaction details. Pro checks local
-replacement options when you click. Verify the original transaction ID,
-the new fee and the additional cost.
+replacement options when you click. If eligible, the sending wallet opens
+a new draft with the original inputs, recipients and amounts. Verify the
+original transaction ID, the new fee and the additional cost. Review the
+replacement, collect fresh signatures and confirm the broadcast separately.
+A cancellation always requires an explicit choice.
 
 - **Replace · RBF** uses BDK to rebuild an explicitly replaceable outgoing
   transaction. The recipients and their amounts remain unchanged. The
@@ -582,6 +601,12 @@ limit including signature headroom can require smaller batches. Signers
 and QR formats may have lower limits. Split the list if needed.
 
 ### Review, sign and broadcast
+
+Saved drafts in wallet activity show the next signing step and the
+signature count. Opening one always starts with review. A transaction in
+the mempool already has its signatures and is waiting for a block.
+The wallet separates this wait from manual review tasks. Its journal
+hold remains until confirmation and sync.
 
 1. **Review Transaction** rebuilds the exact draft. Check all addresses,
    including change, amounts, fee, network, sync time and server. Expand
@@ -946,6 +971,27 @@ Every option revalidates the transaction. Files are created at new paths only.
 | Animated QR | Scan the [BBQr](https://github.com/coinkite/BBQr/blob/master/BBQr.md) sequence with a compatible reader. Frames use hex encoding and PSBT type. BC-UR uses CBOR-wrapped `crypto-psbt`. |
 | Transaction record · PDF | A review copy with destinations, amounts, fee, network and transaction ID. It provides no evidence of submission or confirmation. |
 | Signed transaction · Hex | After quorum only. The finalized transaction including witnesses (`transaction.hex`) can be broadcast by another wallet or node. |
+
+For manual broadcast, expand **Signed transaction · Hex** below the transaction ID
+on the broadcast screen. Hover over the coloured fields to see their meaning,
+decoded values and byte positions counted from zero. Click a field to keep its
+details visible and highlight related bytes, including an input's witness.
+Click it again to clear the selection. **Copy hex** copies the entire signed transaction, even
+when the preview spans several pages. **Save .hex** writes the same format to
+a new file. Both work offline. Neither action submits the transaction.
+Use **PSBT · Hex** only for exchanging a PSBT.
+
+In either desktop edition, open a Bitcoin transaction and expand
+**Transaction · Hex** at the bottom of the **Details** fields to inspect,
+copy or save the transaction bytes. The same field highlighting works
+for incoming and outgoing transactions, including legacy transactions.
+Kassiber checks local data first. When bytes are missing, expanding the
+section can retrieve them by transaction ID from the wallet's synced
+Electrum server if you selected **Me** under **Who runs it** and enabled
+**Settings → Privacy → Fill in transaction details from the wallet's backend**.
+The panel identifies data retrieved from Electrum. Offline mode keeps
+this lookup local. The signed transaction on the broadcast screen always
+comes from the local signing workflow.
 
 **Load signed PSBT** recognizes binary, Base64 and hex files with a decoded
 size up to 128 KiB. **Paste signed PSBT** reads Base64 or hex from the

@@ -216,6 +216,7 @@ Changing the connection invalidates any pending test result.
 | `wallets sync` against a `bitcoinrpc` backend | your configured URL | HTTP(S) POST with Basic auth | nothing leaves your machine if the node is local |
 | Successful daemon wallet sync explicitly requested by the user (including a consented Assistant sync), or sync under its enabled automatic-sync feature; follow-up starts after sync returns | only that synced wallet's selected backend, including an explicitly chosen default; no fallback to another server | existing Esplora HTTP(S), Core RPC, or Electrum transport, with its proxy policy and no redirects | transaction IDs and spent previous-transaction IDs from that wallet's incomplete graph rows, IP and request timing; at most 50 transactions and 250 uncached prevout fetches per pass; launch, display, status and idle paths do not grant this access |
 | Opening a transaction in the desktop's detail panel whose stored graph lacks spent-output amounts (or inputs and outputs), while **Settings → Privacy → Fill in transaction details from the wallet's backend** is on (the default) and offline mode and `KASSIBER_NO_EGRESS` are off; the owner-approved exception to "display reads send nothing", because the user already syncs that wallet through that backend | only the backend that transaction's own Bitcoin on-chain wallet syncs from (its chosen backend or the book default it uses), and only once that wallet has synced; never the book's default or another backend in its place, never for Liquid, file-import, BTCPay, Lightning, exchange or never-synced wallets | existing Esplora HTTP(S), Core RPC, or Electrum transport through `kassiber-net` with a narrowly scoped grant, its proxy policy and no redirects; 6-second budget, at most 250 uncached prevout fetches | the transaction id and the ids of the transactions it spends, IP and request timing (which tells that server which transaction the user opened); local, stored and cached references answer first, and the sanitized result is cached so reopening sends nothing. One request per transaction opened; the AI's graph tool, MCP and the CLI cannot ask for it. Rows without such a backend keep the explicit **Look up on-chain** |
+| Expanding **Transaction · Hex** in desktop **Details** when the transaction bytes are missing locally and the wallet-backend setting above is on | only the previously synced Bitcoin wallet's selected Electrum server marked as operated by you, with no fallback | Electrum via the configured route, six seconds total, subject to offline mode and `KASSIBER_NO_EGRESS` | IP or proxy address, timing, a genesis header request and, only on a matching network, the selected transaction ID |
 | Explicit **Acquire observations** confirmation, CLI `chain-analysis acquire apply --plan …`, or once-only consent to the Assistant's acquisition tool (full agent access only) | only the backend and proxy bound into that plan | bounded, genesis-checked Esplora HTTP(S), Core RPC, or Electrum requests; HTTP redirects refused | selected transaction IDs and queried ancestors/spenders, query timing and IP; the plan itself, local graph queries, PSBT analysis and dataset imports make no network requests |
 | `wallets sync` for a `silent-payment` wallet with a local scanner file | local filesystem path configured by you | local file read | no network request by Kassiber; scanner output and detected Taproot outputs stay local; on POSIX the scanner file must be user-owned and `0600` |
 | `wallets sync` for a `silent-payment` wallet in server-assisted mode | your explicitly configured HTTP(S) SP-capable backend URL/path | HTTP(S) POST through that backend's proxy setting, if any | IP, User-Agent, scan request timing, scan birthday/range, the watch-only `sp()` scan material needed by that backend, and scan completeness depends on that backend not omitting candidates |
@@ -2083,11 +2084,17 @@ an explicit LAN connection. Wallet creation stores public
 descriptors. The desktop writes unencrypted PSBTs and wallet configurations
 to new files only (0600 on Unix). Configuration backups and QR codes can
 reveal every cosigner's public account. Explicit export offers PSBT v0,
-v2, Base64, hex, BBQr and BC-UR. A fully signed transaction can also be
-exported as raw hex for independent broadcast.
+v2, Base64, hex, BBQr and BC-UR. Expanding **Signed transaction · Hex**
+asks the paired daemon to recheck the reviewed transaction and signatures
+locally. Only **Copy hex** places the full transaction on the clipboard,
+using the same protections as PSBT copies. Anyone with the hex can broadcast
+the transaction. Previewing, copying and saving it make no network requests.
 
 Only **Scan** starts capture. Linux Pro requests YUYV from `/dev/video0`.
 macOS uses AVFoundation subject to permissions and signing entitlements.
+The standalone executable embeds the bundle's camera usage description.
+The scanner copies a bounded central square while the pixel buffer is
+read-locked and uses that same square for local decoding and preview.
 Closing the scanner drops the session and requests capture cancellation.
 The desktop decodes camera frames and selected QR images locally. No camera
 frame is logged, saved or uploaded. File import remains available without
@@ -2109,6 +2116,16 @@ They add no copies of raw signatures, PSBTs or account keys. The ordinary
 wallet observation still contains transaction data. Labels never enter
 exported PSBTs, USB policies or the assistant. Book backups and network
 partitions containing the wallet can carry its labels and history.
+
+Expanding **Transaction · Hex** in **Details** first reads the selected
+Bitcoin observation and local wallet from the active book. Only a local
+miss can trigger the Electrum lookup above. The daemon checks the transaction
+ID and any stored witness ID, and the desktop recomputes both IDs before
+displaying the bytes. A failed check stops the read. Retrieved bytes never
+modify wallet or accounting records. They stay out of the shared read cache
+and AI tools. Collapsing the section or switching transactions drops the
+preview. Explicit copies use the protected clipboard, and saved hex files
+are unencrypted. A matching transaction ID alone does not verify signatures.
 
 Only a completed **Slide to broadcast** confirmation for the current
 transaction contacts the named server for final checks and submission.

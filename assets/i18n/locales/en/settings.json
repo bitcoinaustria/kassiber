@@ -1216,7 +1216,7 @@
     "silentPaymentsScanPathPlaceholder": "/silent-payments/scan",
     "silentPaymentsScannerConfigHint": "Set a scanner file on this device, or a scan path on this backend. Saved paths stay hidden; leave a field blank to keep it.",
     "infraOwnerLabel": "Who runs it",
-    "infraOwnerHint": "Only changes how the privacy overview labels it.",
+    "infraOwnerHint": "Sets the label in the privacy overview. Only your own Electrum servers can supply missing transaction bytes for the hex view.",
     "infraOwnerMine": "Me",
     "infraOwnerThirdParty": "Someone else",
     "optionsTitle": "Options",

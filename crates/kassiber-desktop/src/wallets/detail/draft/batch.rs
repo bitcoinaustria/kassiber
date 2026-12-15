@@ -245,6 +245,7 @@ fn parse(data: &str, btc: bool, wallet_network: bitcoin::Network) -> Result<Impo
         }
         let raw = addr.to_string();
         out.push(Payee {
+            own: None,
             id: i as u64,
             address: TextEdit::new(raw.clone()),
             validated: raw,

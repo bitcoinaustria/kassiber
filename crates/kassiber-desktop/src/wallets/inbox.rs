@@ -270,7 +270,7 @@ pub(crate) fn panel(a: &App, tk: &Tk) -> Option<El> {
         } else if v["observed"] == true {
             t("chrome:signing.observed")
         } else if a.prefs.experimental_sharing && s.complete(&v["revision"]) {
-            t("settings:devices.queueComplete")
+            t("connections:workspace.checkSignatures")
         } else if v["revision"].is_null() {
             t(if v["state"]["id"].is_string() {
                 "chrome:signing.unconfirmed"
@@ -278,13 +278,19 @@ pub(crate) fn panel(a: &App, tk: &Tk) -> Option<El> {
                 "chrome:signing.sent"
             })
         } else {
-            tr(
+            let action = t(if v["signed"] == 0 {
+                "connections:workspace.signDraft"
+            } else {
+                "connections:workspace.continueSigning"
+            });
+            let progress = tr(
                 "chrome:signing.progress",
                 &[
                     ("n", &v["signed"].to_string()),
                     ("k", &v["required"].to_string()),
                 ],
-            )
+            );
+            format!("{action} · {progress}")
         };
         let item = v.clone();
         let label = format!("{} · {status}", c.label);

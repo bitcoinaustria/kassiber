@@ -58,7 +58,7 @@ pub(in crate::wallets) fn payment_page(
         "wd-batch-editor"
     } else if f.leaving.is_some() {
         "wd-leave"
-    } else if f.scan.is_some() {
+    } else if f.scan.is_some() && f.scan_recipient.is_none() {
         "wd-scan"
     } else if f.exporting {
         "wd-export"
@@ -95,13 +95,6 @@ pub(in crate::wallets) fn payment_page(
                 .justify_center()
                 .child(side.max_w(tk.r(36.)).mt(tk.r(1.2)))
         });
-    } else if let Some(scan) = &f.scan
-        && f.scan_recipient.is_some()
-    {
-        actions.push(return_button(tk, "scan-address-back"));
-        content = content
-            .child(workspace::heading(tk, &t("connections:advanced.scan")))
-            .child(scan.panel(tk));
     } else if f.opening {
         if pending {
             content = content.child(progress(tk, f));
@@ -182,12 +175,15 @@ pub(in crate::wallets) fn payment_page(
             summary,
             (step == 1 && layout.split && !pending && !has_panel(f)).then_some(&mut recipients),
         );
-        let side = if pending {
+        // Keep the transaction ID and the footer in place during the local
+        // hex check, particularly in the stacked layout.
+        let checking_hex = matches!(f.destination, Some(Destination::PreviewTransaction));
+        let side = if pending && !checking_hex {
             progress(tk, f)
         } else {
             controls(a, tk, layout, f, review, &mut actions)
         };
-        let transient = step == 2 || has_panel(f) || pending;
+        let transient = step == 2 || has_panel(f) || (pending && !checking_hex);
         let side = if let Some(list) = recipients {
             col().w_full().gap(tk.r(1.)).child(list).child(side)
         } else {
@@ -249,6 +245,27 @@ pub(in crate::wallets) fn payment_page(
 
 fn progress(tk: &Tk, f: &Form) -> El {
     if let Some(job) = &f.usb {
+        if f.review.is_none()
+            && let Some(id) = f.own.checking
+            && let Some(v) = f
+                .payment
+                .payees
+                .iter()
+                .find(|r| r.id == id)
+                .and_then(own::matching)
+            && let Some(address) = v["address"].as_str()
+        {
+            return col()
+                .w_full()
+                .gap(tk.r(0.7))
+                .child(receive::address_block(
+                    tk,
+                    v,
+                    address,
+                    receive::compare("", address),
+                ))
+                .child(job.status(tk));
+        }
         return job.status(tk);
     }
     row()
@@ -464,6 +481,15 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             crate::ui::error_line(tk, t("connections:draft.unknown"))
         });
     }
+    if f.step() == 3 && r["txid"].is_string() {
+        side = side.child(
+            if matches!(f.destination, Some(Destination::PreviewTransaction)) {
+                progress(tk, f)
+            } else {
+                transaction_hex::view(tk, f)
+            },
+        );
+    }
     if f.saved_revision.is_null() && r["external"] != true {
         actions.push(
             button(
@@ -475,6 +501,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
                 &t("connections:draft.edit"),
                 true,
             )
+            .disabled(f.pending.is_some())
             .on_press(|a: &mut App| leave(a, Leave::Edit)),
         );
     }
@@ -516,6 +543,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             &t("connections:draft.save"),
             true,
         )
+        .disabled(f.pending.is_some())
         .on_press(open_export),
     );
     side = side.child(workspace::divider(tk));
@@ -591,6 +619,7 @@ fn open_export(a: &mut App) {
         && f.scan.is_none()
     {
         f.target = None;
+        f.transaction_hex = None;
         f.exporting = true;
         f.more_formats = false;
         f.slider = slider::State::default();
@@ -730,7 +759,7 @@ fn external(tk: &Tk, sharing: bool) -> El {
         )
 }
 
-fn return_button(tk: &Tk, key: &str) -> El {
+pub(super) fn return_button(tk: &Tk, key: &str) -> El {
     button(
         tk,
         key,
@@ -1092,7 +1121,6 @@ pub(super) mod tests {
                 for key in [
                     "wd-mode-privacy",
                     "wd-coin-rows",
-                    "wd-fee-rbf",
                     "wd-draft-rate",
                     "wd-graph-view",
                     "wd-rules",
@@ -1125,6 +1153,47 @@ pub(super) mod tests {
             }
             assert_eq!(frames[0], frames[1]);
             assert_eq!(frames[0], frames[2]);
+        }
+    }
+
+    #[test]
+    fn wide_send_page_centres_the_columns_and_keeps_scan_inline() {
+        let size = (2000., 1255.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-send-wide", size, payment, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.shell.window_w = size.0;
+            offline(a);
+            scene(a, 0);
+        });
+        for scan in [false, true] {
+            if scan {
+                rt.update(|a, _| {
+                    let f = a.wallets.detail.draft.as_mut().unwrap();
+                    f.scan_recipient = Some(0);
+                    f.scan = Some(airgap::Scan::default());
+                });
+            }
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            let elements = rt.elements();
+            let rect = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .map(|e| e.rect)
+            };
+            let main = rect("wd-columns").unwrap();
+            let left = rect("wd-draft-recipient").unwrap();
+            let right = rect("wd-debit").unwrap();
+            assert!(
+                ((left[0] - main[0]) - (main[0] + main[2] - right[0] - right[2])).abs() < 30.,
+                "{main:?} {left:?} {right:?}"
+            );
+            assert!(rect("wd-fee-rbf").is_none());
+            assert!(rect("wd-strategyPrivate").is_some());
+            assert_eq!(rect("scan-address-back").is_some(), scan);
         }
     }
 
@@ -1216,7 +1285,7 @@ pub(super) mod tests {
         click(&mut rt, "wd-graph-toggle");
         assert!(rect(&rt, "wd-graph-view").is_none());
         for (toggle, keys) in [
-            ("wd-options", &["wd-mode-privacy", "wd-fee-rbf"][..]),
+            ("wd-options", &["wd-mode-privacy"][..]),
             ("wd-fee-toggle", &["wd-deduct-0", "wd-draft-rate"][..]),
         ] {
             let origin = rect(&rt, toggle).unwrap();
@@ -1429,6 +1498,7 @@ pub(super) mod tests {
                 assert!(!has("wd-draft-dialog") && !has("wallet-detail"));
                 assert_eq!(has("wd-send"), step == 3);
                 assert_eq!(has("wd-submit-destination"), step == 3);
+                assert_eq!(has("wd-tx-hex"), step == 3);
                 if step == 3 {
                     let rings: Vec<_> = els
                         .iter()

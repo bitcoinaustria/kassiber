@@ -428,7 +428,11 @@ pub(super) fn note(a: &App, tk: &Tk, r: &Value) -> Option<El> {
         return None;
     }
     let id = r["proposal_txid"].as_str()?.to_owned();
-    let op = format!("{}:{}", id, r["recipients"].as_array().map_or(1, Vec::len));
+    let op = format!(
+        "{}:{}",
+        id,
+        r["recipients"].as_array().map_or(1, Vec::len) + usize::from(r["self_spend"].is_object())
+    );
     let note = q.workspace["note"][&id]
         .as_str()
         .unwrap_or_default()

@@ -44,6 +44,7 @@ mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
+mod transaction_hex;
 mod transactions;
 mod txdetail;
 mod ui;

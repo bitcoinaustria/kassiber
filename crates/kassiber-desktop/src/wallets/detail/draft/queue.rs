@@ -381,7 +381,14 @@ pub(in crate::wallets::detail) fn entries<'a>(
             } else if r["observed"] == true {
                 t("connections:workspace.draftObserved")
             } else {
-                format!("{signed}/{required}")
+                let next = t(if ready {
+                    "connections:workspace.checkSignatures"
+                } else if signed == 0 {
+                    "connections:workspace.signDraft"
+                } else {
+                    "connections:workspace.continueSigning"
+                });
+                format!("{next} · {signed}/{required}")
             };
             let destination =
                 if let Some(bump) = r.get("fee_bump").filter(|b| b["method"] != "spend") {
@@ -574,7 +581,15 @@ impl Entry<'_> {
                             Variant::Default,
                             Size::Sm,
                             Some(&I::ARROW_RIGHT),
-                            &t("connections:draft.resume"),
+                            &t(if r["observed"] == true {
+                                "connections:draft.resume"
+                            } else if a.prefs.experimental_sharing
+                                && a.wallets.inbox.complete(&r["revision"])
+                            {
+                                "connections:workspace.checkSignatures"
+                            } else {
+                                "connections:workspace.reviewAndSign"
+                            }),
                             true,
                         )
                         .on_press(move |a: &mut App| resume(a, &rev)),
@@ -630,7 +645,8 @@ mod tests {
         assert!(a.pending.is_empty());
         assert_eq!(a.wallets.detail.txs.ready().unwrap().len(), 1);
         a.wallets.inbox.applied(&json!(["first"]));
-        assert!(entries(&a, &c).any(|e| e.revision == "first" && e.status == "2/2"));
+        assert!(entries(&a, &c).any(|e| e.revision == "first"
+            && e.status == format!("{} · 2/2", t("connections:workspace.checkSignatures"))));
         a.prefs.privacy = Privacy::HideAmounts;
         assert_eq!(entries(&a, &c).count(), 0);
         a.prefs.privacy = Privacy::Normal;

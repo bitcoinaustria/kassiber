@@ -399,6 +399,7 @@ impl Page<'_> {
                     .w_full()
                     .min_h(0.)
                     .grow(1.)
+                    .items_center()
                     .child(scroll),
             );
         if !self.actions.is_empty() {

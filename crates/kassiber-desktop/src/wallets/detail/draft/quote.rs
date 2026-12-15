@@ -11,7 +11,7 @@ struct Snapshot {
     wallet: String,
     values: Vec<(String, String)>,
     selected: std::collections::BTreeMap<String, u64>,
-    flags: [bool; 5],
+    flags: [bool; 6],
     policy: (Option<&'static str>, Option<u64>),
     fees: [String; 3],
     bump: Option<Value>,
@@ -19,9 +19,16 @@ struct Snapshot {
     subtotal: Option<u64>,
 }
 impl Snapshot {
-    fn flags(f: &Form) -> [bool; 5] {
+    fn flags(f: &Form) -> [bool; 6] {
         let p = &f.payment;
-        [p.btc, p.max, p.absolute, p.no_rbf, f.fiat.is_some()]
+        [
+            p.btc,
+            p.max,
+            p.self_spend,
+            p.absolute,
+            p.no_rbf,
+            f.fiat.is_some(),
+        ]
     }
     fn capture(f: &Form, wallet: &str) -> Self {
         let p = &f.payment;
@@ -102,6 +109,7 @@ pub(super) fn composing(a: &App) -> bool {
         && a.wallets.detail.draft.as_ref().is_some_and(|f| {
             !f.opening
                 && f.scan.is_none()
+                && f.usb.is_none()
                 && !f.batch.importing()
                 && f.review.is_none()
                 && f.pending.is_none()
@@ -390,6 +398,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
 
 pub(super) fn error_key(r: &Reply) -> &'static str {
     match r.error_detail["code"].as_str() {
+        Some("draft_script_mismatch") => "connections:draft.scriptMismatch",
         Some("draft_invalid") => "connections:draft.invalid",
         Some("draft_too_large") => "connections:draft.tooLarge",
         Some("draft_fee_limit") => "connections:draft.overBudget",
@@ -416,7 +425,7 @@ mod tests {
     #[test]
     fn only_a_current_complete_edit_can_receive_a_local_quote() {
         for case in [
-            "matching", "amount", "rate", "max", "rbf", "hidden", "extra",
+            "matching", "amount", "rate", "max", "rbf", "hidden", "extra", "privacy",
         ] {
             let mut a = payment();
             super::super::scene(&mut a, 0);
@@ -431,6 +440,7 @@ mod tests {
                 "amount" => f.payment.payees[0].amount = TextEdit::new("120000"),
                 "rate" => f.payment.rate = TextEdit::new("3.4"),
                 "max" => f.payment.max = true,
+                "privacy" => f.payment.self_spend = true,
                 "rbf" => f.payment.no_rbf = true,
                 "hidden" => a.prefs.privacy = crate::app::Privacy::HideAll,
                 "extra" => data["psbt"] = json!([1]),

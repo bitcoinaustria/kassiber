@@ -247,6 +247,7 @@
     "unassigned": "Nicht zugeordnet"
   },
   "txStatus": {
+    "mempool": "Im Mempool",
     "confirmed": "Bestätigt",
     "pending": "Ausstehend",
     "review": "Prüfung",

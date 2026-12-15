@@ -214,7 +214,11 @@ fn parse_row(tx: &Value) -> RowData {
         .get("tags")
         .and_then(Value::as_array)
         .is_some_and(Vec::is_empty);
+    let waiting = s(tx, "quarantineReason") == Some("pending_onchain_confirmation")
+        && s(tx, "reviewStatus").is_none_or(str::is_empty)
+        && f(tx, "conf").unwrap_or(0.) == 0.;
     let type_label = match first {
+        "Review" if waiting && untagged => t(&format!("overview:txFlow.{}", flow.param())),
         "" => t(&format!("overview:txFlow.{}", flow.param())),
         "outbound" | "inbound" | "Unlabeled" if untagged => {
             t(&format!("overview:txFlow.{}", flow.param()))
@@ -223,6 +227,7 @@ fn parse_row(tx: &Value) -> RowData {
         _ => crate::overview::l10n::transaction_type(first),
     };
     let status = match s(tx, "queueStatus") {
+        Some("review") if waiting => "mempool",
         Some("review") => "review",
         Some("pending") => "pending",
         Some("failed") => "failed",
@@ -381,11 +386,7 @@ fn recent(app: &App, tk: &Tk, _c: &Conn, rows: &[Value], width: f32) -> El {
             let sub = format!(
                 "{} · {}",
                 t("connections:workspace.savedProposal"),
-                if warning {
-                    &draft.status
-                } else {
-                    &draft.progress
-                }
+                draft.status
             );
             let item = draft
                 .row(app, tk, i, rows.is_empty() && i + 1 == drafts.len())
@@ -591,6 +592,7 @@ fn status_chip(tk: &Tk, status: &str) -> Option<El> {
     use crate::ui::table::{Tone, chip};
     let tone = match status {
         "confirmed" => return None,
+        "mempool" => Tone::Info,
         "pending" => Tone::Warning,
         "review" => Tone::Info,
         _ => Tone::Danger,
@@ -1122,6 +1124,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn mempool_does_not_imply_a_signature_or_manual_task() {
+        let mut tx = json!({"queueStatus":"review","tag":"Review","tags":[],"quarantineReason":"pending_onchain_confirmation","amountSat":-1000});
+        let row = parse_row(&tx);
+        assert_eq!(row.status, "mempool");
+        assert_eq!(row.type_label, t("overview:txFlow.outgoing"));
+        tx["reviewStatus"] = json!("review");
+        assert_eq!(parse_row(&tx).status, "review");
+    }
+
+    #[test]
     fn localize_daemon_directions_only_when_there_are_no_real_tags() {
         for (tag, amount, flow) in [
             ("outbound", -220_000, "outgoing"),
@@ -1212,7 +1224,10 @@ mod tests {
             #[cfg(feature = "pro")]
             {
                 check(&t("connections:workspace.savedProposal"));
-                check("1/2");
+                check(&format!(
+                    "{} · 1/2",
+                    t("connections:workspace.continueSigning")
+                ));
             }
         }
         set_lang(previous);

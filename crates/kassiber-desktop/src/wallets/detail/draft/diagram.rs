@@ -74,6 +74,15 @@ pub(super) fn receipt(
             None,
         ));
     }
+    if composing && let Some(own) = r.get("self_spend") {
+        totals = totals.child(ui::detail_row(
+            tk,
+            &t("connections:draft.selfSpend"),
+            &amount(&own["amount_sat"]),
+            ui::Val::Number,
+            None,
+        ));
+    }
     if let Some(i) = r["subtract_fee_from"].as_u64() {
         let recipient_amount = if count == 1 {
             &r["amount_sat"]
@@ -392,7 +401,8 @@ fn recipient(a: &App, tk: &Tk, r: &Value, f: &Form, i: usize) -> El {
     }) {
         label = format!("{label} · {}", t("connections:advanced.seen"));
     }
-    if !child && r["wallet_outputs"][i] == true {
+    let output_index = if r["self_spend"]["index"] == 0 { 1 } else { i };
+    if !child && r["wallet_outputs"][output_index] == true {
         label = format!("{} · {}", label, t("connections:draft.ownAddress"));
     }
     card = card.child(output(
@@ -479,7 +489,30 @@ fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
             if i > 0 {
                 card = card.child(workspace::divider(tk));
             }
-            card = card.child(recipient(a, tk, r, f, i));
+            let payee = recipient(a, tk, r, f, i);
+            if let Some(own) = r.get("self_spend") {
+                let extra = output(
+                    a,
+                    tk,
+                    false,
+                    "self-spend".into(),
+                    t("connections:draft.selfSpend"),
+                    own["address"].as_str().unwrap_or_default(),
+                    &own["amount_sat"],
+                    true,
+                );
+                let (first, second) = if own["index"] == 0 {
+                    (extra, payee)
+                } else {
+                    (payee, extra)
+                };
+                card = card
+                    .child(first)
+                    .child(workspace::divider(tk))
+                    .child(second);
+            } else {
+                card = card.child(payee);
+            }
         }
     }
     let change = r["change"]

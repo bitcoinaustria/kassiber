@@ -51,6 +51,7 @@ fn coin(tk: &Tk, f: &Form, id: String, point: &str, value: u64) -> El {
             && !form.receiving
             && form.pending.is_none()
         {
+            form.before_max = None;
             if selected {
                 form.selected.remove(&point);
                 if form.selected.is_empty() {
@@ -70,6 +71,53 @@ pub(super) fn eligible<'a>(
     inventory: &'a Value,
 ) -> impl Iterator<Item = (&'a str, u64)> {
     spendable(inventory).filter(|(op, _)| !a.wallets.detail.queue.blocked(op))
+}
+
+pub(super) fn toggle_max(a: &mut App) {
+    if !quote::composing(a) {
+        return;
+    }
+    let d = &a.wallets.detail;
+    let Some(f) = &d.draft else { return };
+    if f.fiat.is_some() || f.payment.payees.len() != 1 || f.payment.self_spend {
+        return;
+    }
+    // A deliberate selection (including a mempool spend) limits the sweep.
+    // Auto suggestions are ephemeral and must never limit it to the last quote.
+    let fill = !f.payment.max && (f.automatic.is_some() || f.selected.is_empty());
+    let pool = if fill {
+        let inv = f.source.as_ref().or_else(|| d.utxos.ready());
+        inv.filter(|i| i["summary"]["truncated"] != true && i["more_coins"] != true)
+            .map(|inv| {
+                eligible(a, inv)
+                    .map(|(op, n)| (op.to_owned(), n))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            })
+            .filter(|coins| (1..=MAX_INPUTS).contains(&coins.len()))
+    } else {
+        None
+    };
+    let Some(f) = &mut a.wallets.detail.draft else {
+        return;
+    };
+    f.error = None;
+    if fill {
+        let Some(pool) = pool else {
+            f.options_open = true;
+            f.error = Some(t("connections:draft.maxLimit"));
+            return;
+        };
+        f.before_max = f.automatic.take();
+        f.selected = pool;
+    } else if f.payment.max && f.before_max.is_some() {
+        f.automatic = f.before_max.take();
+        f.selected.clear();
+    }
+    f.payment.max = !f.payment.max;
+    f.payment.deduct = None;
+    f.choosing = f.selected.is_empty();
+    f.page = 0;
+    f.quote = Default::default();
 }
 
 pub(super) fn editor(a: &App, tk: &Tk, f: &Form, inventory: Option<&Value>) -> El {
@@ -379,6 +427,39 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_uses_all_pages_but_respects_manual_picks_and_locks() {
+        let mut a = super::super::page::tests::payment();
+        super::super::scene(&mut a, 0);
+        let d = &mut a.wallets.detail;
+        d.utxos = crate::wallets::detail::Read::Ready(
+            json!({"wallet":{"id":"w"},"utxos":(0..10).map(|n| json!({"asset":"BTC","amount_sat":10000,"outpoint":format!("op:{n}"),"confirmation_status":if n==9 {"pending"} else {"confirmed"}})).collect::<Vec<_>>()}),
+        );
+        d.queue.held = json!({"op:8":"other"});
+        d.queue.workspace = json!({"coin":{"op:7":{"locked":true}}});
+        let f = d.draft.as_mut().unwrap();
+        f.automatic = Some("largest");
+        f.selected.clear();
+        toggle_max(&mut a);
+        let f = a.wallets.detail.draft.as_ref().unwrap();
+        assert!(f.payment.max);
+        assert_eq!(f.selected.len(), 7);
+        assert!(f.selected.contains_key("op:6"));
+        let args = f.payment.request("w", &f.selected).unwrap();
+        assert_eq!(args["send_max"], true);
+        assert_eq!(args["additional"].as_array().unwrap().len(), 6);
+        assert!(args.get("rbf").is_none());
+        toggle_max(&mut a);
+        let f = a.wallets.detail.draft.as_mut().unwrap();
+        assert!(f.selected.is_empty() && f.automatic == Some("largest"));
+        f.automatic = None;
+        f.selected.insert("op:2".into(), 10000);
+        toggle_max(&mut a);
+        let f = a.wallets.detail.draft.as_ref().unwrap();
+        assert_eq!(f.selected.len(), 1);
+        assert!(f.payment.max && f.selected.contains_key("op:2"));
+    }
 
     #[test]
     fn paging_never_changes_which_coins_are_in_the_transaction() {

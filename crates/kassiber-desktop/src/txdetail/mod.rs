@@ -22,6 +22,7 @@ pub mod dialogs;
 pub mod draft;
 pub mod graph;
 pub mod header;
+mod hex;
 pub mod linked;
 pub mod rail;
 pub mod scenes;
@@ -157,6 +158,7 @@ pub struct Open {
     pub tab: Tab,
     pub record: Option<Value>,
     proofs: signatures::State,
+    hex: Option<hex::State>,
     #[cfg(feature = "pro")]
     bump: bump::State,
     pub loading: bool,
@@ -231,6 +233,7 @@ impl Open {
             tab,
             record: None,
             proofs: Default::default(),
+            hex: None,
             #[cfg(feature = "pro")]
             bump: Default::default(),
             loading: true,
@@ -495,6 +498,7 @@ fn park_active(app: &mut App) {
     }
     if let Some(o) = cur.as_deref_mut() {
         o.proofs = Default::default();
+        o.hex = None;
         #[cfg(feature = "pro")]
         {
             o.bump = Default::default();
@@ -676,6 +680,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         o.trail.push(from);
     }
     o.proofs = Default::default();
+    o.hex = None;
     o.record = Some(record);
     if o.generation.is_none() {
         o.generation = Some(generation);
@@ -851,6 +856,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         bump::reply(app, r);
         return;
     }
+    if tag == hex::TAG {
+        hex::reply(app, r);
+        return;
+    }
     if tag == signatures::TAG {
         signatures::reply(app, r);
         return;
@@ -992,6 +1001,7 @@ pub fn follow_generation(app: &mut App) -> bool {
     }
     want_loans(app);
     let proofs = signatures::poll(app);
+    let proofs = hex::poll(app) || proofs;
     #[cfg(feature = "pro")]
     let proofs = bump::poll(app) || proofs;
     let Some(o) = app.detail.open.as_mut() else {

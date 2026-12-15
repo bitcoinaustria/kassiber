@@ -260,12 +260,70 @@ pub(crate) fn open(a: &mut App, data: &Value, vout: Option<u32>) -> bool {
     let choosing = plan.needs_coin;
     d.draft = Some(Form {
         serial: d.dialogs,
+        replacement: (plan.source["method"] == "rbf").then(|| data.clone()),
         selected,
         payment,
         choosing,
         ..Default::default()
     });
     true
+}
+
+/// Switching to a cancellation is a separate choice. Recreate the draft
+/// from the original options and invalidate every previous quote and input.
+pub(super) fn alternative(tk: &Tk, f: &Form) -> Option<El> {
+    f.replacement.as_ref()?;
+    let cancel = f.payment.bump.as_ref()?.source["method"] == "rbf";
+    let serial = f.serial;
+    Some(
+        button(
+            tk,
+            "wd-replacement-mode",
+            Variant::Ghost,
+            Size::Sm,
+            None,
+            &t(if cancel {
+                "connections:advanced.cancel"
+            } else {
+                "connections:bump.rbfTitle"
+            }),
+            true,
+        )
+        .help(t(if cancel {
+            "connections:advanced.cancelHelp"
+        } else {
+            "connections:bump.replaceHelp"
+        }))
+        .on_press(move |a: &mut App| switch_replacement(a, serial, cancel)),
+    )
+}
+fn switch_replacement(a: &mut App, serial: u64, cancel: bool) {
+    if !quote::composing(a) {
+        return;
+    }
+    let d = &mut a.wallets.detail;
+    let Some(f) = &mut d.draft else { return };
+    let Some(mut options) = f
+        .replacement
+        .clone()
+        .filter(|v| f.serial == serial && v["wallet"] == d.wallet)
+    else {
+        return;
+    };
+    options["cancel"] = json!(cancel);
+    let Some((payment, selected)) = Plan::from_options(&options, None) else {
+        return;
+    };
+    let choosing = payment.bump.as_ref().is_some_and(|p| p.needs_coin);
+    d.dialogs += 1;
+    *f = Form {
+        serial: d.dialogs,
+        selected,
+        payment,
+        choosing,
+        replacement: Some(options),
+        ..Default::default()
+    };
 }
 
 pub(super) fn method(source: &Value) -> &'static str {
@@ -649,4 +707,41 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn replacement_and_cancellation_are_separate_unsigned_drafts() {
+    let mut a = super::page::tests::payment();
+    let data = json!({"wallet":"w","network":"signet","fee_bump":{"row":"row","txid":"ab".repeat(32)},"parent_fee_sat":125,"parent_vbytes":144,
+        "rbf":{"input_values_sat":[22000],"outpoints":[format!("{}:1","ac".repeat(32))],
+        "recipient_count":1,"amount_sat":21000,"change_sat":875,
+        "recipients":[{"recipient":"tb1qru0378clru0378clru0378clru0378clnfp0rf","amount_sat":21000}]}});
+    let (payment, selected) = Plan::from_options(&data, None).unwrap();
+    let d = &mut a.wallets.detail;
+    d.dialogs += 1;
+    let first = d.dialogs;
+    d.draft = Some(Form {
+        serial: first,
+        payment,
+        selected,
+        replacement: Some(data),
+        ..Default::default()
+    });
+    let sent = a.sent.len();
+    switch_replacement(&mut a, first, true);
+    let cancel = a.wallets.detail.draft.as_ref().unwrap();
+    assert_eq!(
+        cancel.payment.bump.as_ref().unwrap().source["method"],
+        "cancel"
+    );
+    assert!(cancel.payment.max && cancel.review.is_none());
+    let serial = cancel.serial;
+    switch_replacement(&mut a, first, false);
+    assert_eq!(a.wallets.detail.draft.as_ref().unwrap().serial, serial);
+    switch_replacement(&mut a, serial, false);
+    let fee = a.wallets.detail.draft.as_ref().unwrap();
+    assert_eq!(fee.payment.bump.as_ref().unwrap().source["method"], "rbf");
+    assert_eq!(fee.payment.payees[0].amount.text, "21000");
+    assert!(!fee.payment.max && fee.review.is_none() && fee.usb.is_none());
+    assert_eq!(a.sent.len(), sent);
 }

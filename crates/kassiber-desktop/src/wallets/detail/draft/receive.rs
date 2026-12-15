@@ -66,6 +66,9 @@ fn display(a: &mut App, model: usb::Device, signing: bool) {
     }
     let d = &a.wallets.detail;
     let Some(f) = &d.draft else { return };
+    if !f.receiving && !signing {
+        return own::display(a, model);
+    }
     let Some(r) = &f.review else { return };
     if !f.receiving
         || f.receive.checking == signing

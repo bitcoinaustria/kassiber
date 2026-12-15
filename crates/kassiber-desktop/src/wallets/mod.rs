@@ -49,7 +49,6 @@ pub mod node;
 mod pro;
 pub mod reimport;
 mod signer_view;
-#[cfg(feature = "pro")]
 pub(crate) use signer_view::bitcoin_identity;
 pub(crate) use signer_view::{
     payment_identity, proof_style, receipt as signature_receipt, signer_difference, signing_rule,

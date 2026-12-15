@@ -262,7 +262,7 @@ pub(super) fn payee(a: &App, tk: &Tk, f: &Form, row_data: &intent::Payee, index:
         fiat::amount(ed, tk, style)
     } else if p.max {
         text(amt.map_or_else(
-            || "—".into(),
+            || "…".into(),
             |sat| {
                 if btc {
                     intent::btc(sat)
@@ -324,7 +324,7 @@ pub(super) fn payee(a: &App, tk: &Tk, f: &Form, row_data: &intent::Payee, index:
                 .w(0.)
                 .grow(1.),
         );
-    if !many && fiat.is_none() {
+    if !many && fiat.is_none() && !p.self_spend {
         line = line.child(
             button(
                 tk,
@@ -341,22 +341,7 @@ pub(super) fn payee(a: &App, tk: &Tk, f: &Form, row_data: &intent::Payee, index:
             )
             .checked(p.max)
             .help(t("connections:draft.maxHelp"))
-            .on_press(|a: &mut App| {
-                if quote::composing(a)
-                    && let Some(f) = &mut a.wallets.detail.draft
-                    && f.payment.payees.len() == 1
-                {
-                    if f.fiat.is_some() {
-                        return;
-                    }
-                    if f.automatic.take().is_some() {
-                        f.selected.clear();
-                        f.choosing = true;
-                    }
-                    f.payment.deduct = None;
-                    f.payment.max = !f.payment.max;
-                }
-            }),
+            .on_press(coins::toggle_max),
         );
     }
     entry = entry.child(line).child(
@@ -484,6 +469,7 @@ pub(super) fn form(
         if let Some(extra) = accelerate::extra_controls(a, tk, f, plan) {
             options = options.child(workspace::divider(tk)).child(extra);
         }
+        options = options.children(accelerate::alternative(tk, f));
         let q = quote::current(f, &a.wallets.detail.wallet);
         let left = if let Some((r, graph)) = q.and_then(|q| q.view.as_ref()) {
             let summary = diagram::receipt(a, cx, tk, r, Some(graph), f);
@@ -525,7 +511,7 @@ pub(super) fn form(
             );
         }
     }
-    if !f.payment.max && f.fiat.is_none() && f.payment.bump.is_none() {
+    if !f.payment.max && !f.payment.self_spend && f.fiat.is_none() && f.payment.bump.is_none() {
         let actions = recipient_actions(tk, f).w_full().child(rune::el().grow(1.));
         payments = payments.child(if table || f.payment.payees.len() > 1 {
             actions.child(batch::export_button(tk))
@@ -558,6 +544,38 @@ pub(super) fn form(
 }
 
 fn options(a: &App, tk: &Tk, f: &Form, mut fields: El) -> El {
+    if !f.payment.max && f.payment.payees.len() == 1 && f.payment.deduct.is_none() {
+        let strategies = [(false, "strategyEconomy"), (true, "strategyPrivate")]
+            .into_iter()
+            .map(|(private, key)| {
+                segment(
+                    tk,
+                    &format!("wd-{key}"),
+                    t(&format!("connections:draft.{key}")),
+                    f.payment.self_spend == private,
+                )
+                .grow(1.)
+                .on_press(move |a: &mut App| {
+                    if quote::composing(a)
+                        && let Some(f) = &mut a.wallets.detail.draft
+                        && f.payment.bump.is_none()
+                        && !f.payment.max
+                        && f.payment.payees.len() == 1
+                        && f.payment.deduct.is_none()
+                        && f.payment.self_spend != private
+                    {
+                        f.payment.self_spend = private;
+                        f.quote = Default::default();
+                        f.error = None;
+                    }
+                })
+            })
+            .collect();
+        fields = fields.child(segmented(tk, strategies));
+        if f.payment.self_spend {
+            fields = fields.child(ui::helper(tk, &t("connections:draft.selfSpendHint")));
+        }
+    }
     let choose = f.automatic.is_none() && f.selected.is_empty();
     let options = f.options_open || choose;
     let mode = t(match f.automatic {
@@ -616,7 +634,7 @@ fn options(a: &App, tk: &Tk, f: &Form, mut fields: El) -> El {
         fields = fields.child(ui::helper(tk, &t("connections:draft.currentPage")));
     }
     if options {
-        fields = fields.child(fees::rbf(tk, &f.payment)).child(coins::editor(
+        fields = fields.child(coins::editor(
             a,
             tk,
             f,
@@ -720,17 +738,10 @@ fn preview(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form, actions: Option<Vec<E
         totals = totals.child(ui::helper(tk, &t(hint)).key("wd-review-hint"));
     }
     if let Some(actions) = actions {
-        let debit = view.and_then(|(r, _)| diagram::debit(r));
-        let amount = debit.map(sats).unwrap_or_else(|| "—".into());
-        let total_row = if debit.is_some() {
-            row().key("wd-debit")
-        } else {
-            row()
-        };
-        totals = totals
-            .child(workspace::divider(tk))
-            .child(
-                total_row
+        if let Some(amount) = view.and_then(|(r, _)| diagram::debit(r)).map(sats) {
+            totals = totals.child(workspace::divider(tk)).child(
+                row()
+                    .key("wd-debit")
                     .w_full()
                     .center_y()
                     .flex_wrap()
@@ -747,14 +758,15 @@ fn preview(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form, actions: Option<Vec<E
                             .color(tk.fg)
                             .wrap(),
                     ),
-            )
-            .child(
-                col()
-                    .key("wallet-task-actions")
-                    .w_full()
-                    .items_center()
-                    .children(actions),
             );
+        }
+        totals = totals.child(
+            col()
+                .key("wallet-task-actions")
+                .w_full()
+                .items_center()
+                .children(actions),
+        );
     }
     if let Some((r, graph)) = view {
         totals = totals.child(diagram::breakdown(a, cx, tk, r, Some(graph), f));
@@ -871,10 +883,15 @@ fn footer(a: &App, tk: &Tk, layout: workspace::Layout, f: &Form, buttons: &mut V
             .on_press(|_: &mut App, tx: &mut Tx| tx.scroll_into_view("payment-inputs")),
         );
     } else {
-        let ready = f.own.pending.is_none()
+        let ready = f.scan.is_none()
+            && f.own.pending.is_none()
             && !f.selected.is_empty()
             && complete
-            && ((f.automatic.is_none() && f.payment.bump.is_none() && f.payment.payees.len() == 1)
+            && ((f.automatic.is_none()
+                && !f.payment.max
+                && !f.payment.self_spend
+                && f.payment.bump.is_none()
+                && f.payment.payees.len() == 1)
                 || quote::current(f, &a.wallets.detail.wallet).is_some_and(|q| q.view.is_some()));
         let mut next = button(
             tk,

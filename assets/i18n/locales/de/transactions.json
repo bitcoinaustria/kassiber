@@ -853,7 +853,7 @@
     "autoSetting": {
       "heading": "Transaktionsdetails",
       "label": "Transaktionsdetails vom Backend der Wallet ergänzen",
-      "on": "Beim Öffnen einer Transaktion wird nur das eigene Backend der Wallet nach fehlenden Beträgen gefragt, per Transaktions-ID.",
+      "on": "Beim Öffnen fragt Kassiber das Wallet-Backend nach fehlenden Beträgen. Beim Aufklappen der Hex-Ansicht kann Kassiber fehlende Rohdaten per Transaktions-ID von deinem eigenen Electrum-Server laden.",
       "off": "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain nachschlagen“ funktioniert weiterhin auf Klick.",
       "fixed": "Aktiviert. Ohne Einstellungsdatei lässt sich diese Einstellung hier nicht ändern.",
       "failed": "Die Einstellung konnte nicht gespeichert werden."
@@ -1261,6 +1261,7 @@
       "linked": "Verknüpft"
     },
     "banner": {
+      "inMempool": "Im Mempool · Wartet auf die erste Blockbestätigung. Keine weitere Signatur nötig.",
       "journalQuarantine": "Journal-Quarantäne",
       "missingFiatPrice": "Fehlender Fiat-Preis",
       "noPricingSource": "Keine Preisquelle",

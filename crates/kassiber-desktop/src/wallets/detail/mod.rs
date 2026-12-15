@@ -59,7 +59,7 @@ pub(super) fn watch_only(a: &App, c: &Conn) -> bool {
             && matches!(a.wallets.detail.policy, signers::Policy::Unsupported))
 }
 const INSPECTION: &str = "ui.wallets.inspection";
-pub(super) fn write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);

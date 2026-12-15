@@ -353,38 +353,10 @@ pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
         );
     }
     pane = pane.child(rate_control(tk, f));
-    if p.editable() && !p.max && p.payees.len() == 1 {
+    if p.editable() && !p.max && !p.self_spend && p.payees.len() == 1 {
         pane = pane.child(compose::deduction(tk, p, p.payees[0].id));
     }
     pane.child(panel(a, tk, f))
-}
-
-pub(super) fn rbf(tk: &Tk, p: &intent::Payment) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.48))
-        .key("wd-fee-rbf")
-        .role("checkbox")
-        .checked(!p.no_rbf)
-        .label(t("connections:draft.rbf"))
-        .help(t("connections:draft.rbfHelp"))
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .child(ui::checkbox_box(tk, !p.no_rbf, true))
-        .child(
-            text(t("connections:draft.rbf"))
-                .font(tk.tsm(500.))
-                .color(tk.fg),
-        )
-        .on_press(|a: &mut App| {
-            if quote::composing(a)
-                && let Some(f) = &mut a.wallets.detail.draft
-                && f.payment.bump.is_none()
-            {
-                f.payment.no_rbf = !f.payment.no_rbf;
-            }
-        })
 }
 
 // Synthetic scene data only. No ticket, network request or signed proposal.

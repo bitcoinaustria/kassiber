@@ -612,6 +612,28 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     }
     let hide = app.prefs.hide_sensitive();
     let q = quarantine(app, o, r);
+    if q.as_ref()
+        .is_some_and(|q| q.reason == "pending_onchain_confirmation")
+    {
+        let label = t("transactions:sheet.banner.inMempool");
+        return Some(
+            row()
+                .key("txd-banner")
+                .role("status")
+                .label(label.clone())
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(ic(&I::CLOCK, tk.r(1.), tk.muted_fg))
+                .child(
+                    text(label)
+                        .font(tk.tsm(500.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
+        );
+    }
     let missing = draft::pricing_missing(&o.draft, r) && !o.draft.excluded;
     if q.is_none() && !(o.tab != Tab::Pricing && missing) {
         return None;
