@@ -948,8 +948,9 @@ const EXCHANGE_RECORDED_COUNTERPART_LINKS: OneTime = OneTime {
 
 // SQLite's Julian dates have millisecond resolution. Include both edges
 // conservatively. Journal pricing checks exact instants on rebuild.
+pub(crate) const RATE_WINDOW_AUDIT: &str = "cached-rate-age-v1";
 const RATE_WINDOW: OneTime = OneTime {
-    name: "cached-rate-age-v1",
+    name: RATE_WINDOW_AUDIT,
     requires: None,
     row_sql: "EXISTS (SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.excluded=0
         AND t.fiat_price_source='rates_cache' AND coalesce(t.pricing_method,'')!='swap_counter_leg'
@@ -1580,6 +1581,8 @@ mod tests {
         assert_eq!(book.connection.total_changes(), changes);
         let dirty:String=book.connection.query_row("SELECT group_concat(id) FROM profiles WHERE last_processed_at IS NULL AND journal_input_version=1",[],|r|r.get(0)).unwrap();
         assert_eq!(dirty, "at");
+        // alpha.5 wrote this audit and then refused to reopen the book.
+        crate::schema::verify(&book.connection).unwrap();
     }
     #[test]
     fn wallet_disposal_slices_invalidate_processed_austrian_outflows_once() {
